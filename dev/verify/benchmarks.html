@@ -40,6 +40,12 @@ details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); le
   border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
 details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
 details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
 .badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
@@ -61,6 +67,11 @@ nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line);
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
 nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
 nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
@@ -89,6 +100,11 @@ pre code { font-size: inherit; }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
 th { text-align: left; }
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
+th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
@@ -122,30 +138,77 @@ header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decor
 .pass { color: #1a7f37; font-weight: 600; } .fail { color: #cf222e; font-weight: 600; } .warn { color: #9a6700; font-weight: 600; }
 @media (prefers-color-scheme: dark) { .pass { color: #3fb950; } .fail { color: #f85149; } .warn { color: #d29922; } }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.matrix td.cell { text-align: center; padding: 2px 6px; } table.matrix td.cell a { text-decoration: none; }
+table.matrix th.case { vertical-align: bottom; padding: 4px 2px; } table.matrix th.case span { writing-mode: vertical-rl;
+  transform: rotate(180deg); white-space: nowrap; font-size: 13px; }
+table.matrix th[scope=row] { position: sticky; left: 0; background: var(--bg); z-index: 1; }
+th.case button.sort::after { content: none; } th.case[aria-sort] span { text-decoration: underline; }
+td.cell.pass { background: rgba(26, 127, 55, 0.15); }
+td.cell.fail { background: rgba(207, 34, 46, 0.18); }
+td.cell.fail.known { background: rgba(207, 34, 46, 0.07); }
+
+td.cell.pass a, td.cell.pass span { color: var(--cell-pass); } td.cell.fail a, td.cell.fail span { color: var(--cell-fail); font-weight: 700; }
+td.cell.fail.known a, td.cell.fail.known span { color: var(--cell-known); font-weight: 400; }
+:root { --cell-pass: #116329; --cell-fail: #a40e26; --cell-known: #985252; }
+@media (prefers-color-scheme: dark) { :root { --cell-pass: #3fb950; --cell-fail: #ff7b72; --cell-known: #c47070; } }
+.rfc-filter { margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.rfc-filter > input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.rfc-filter > label { cursor: pointer; border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px; font-size: 14px; }
+.rfc-filter > input:checked + label { background: var(--hi); border-color: var(--link); font-weight: 600; }
+.rfc-filter > input:focus-visible + label { outline: 2px solid var(--link); outline-offset: 2px; }
+.rfc-filter > h3, .rfc-filter > table { flex: 0 0 100%; }
+#im-red:checked ~ table tbody tr.green { display: none; }
+td.cell.req { box-shadow: inset 0 0 0 2px var(--fg); }
+details.failed-cell { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; margin: 0 0 6px; }
+details.failed-cell:target { border-color: var(--link); } details.failed-cell pre { max-height: 20em; }
 .badges img { margin-right: 6px; }
+figure.metric { margin: 8px 0 4px; overflow-x: auto; }
+svg.chart { max-width: 100%; height: auto; }
+svg.chart .grid { stroke: var(--line); stroke-width: 1; }
+svg.chart .boundary { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+svg.chart .axis { fill: var(--muted); font-size: 11px; font-family: inherit; }
+svg.chart .line { fill: none; stroke: var(--link); stroke-width: 2; stroke-linejoin: round; }
+svg.chart .dot { fill: var(--link); stroke: var(--bg); stroke-width: 2; }
+svg.chart .spread { stroke: var(--link); stroke-width: 2; opacity: .5; }
+svg.chart .hit { fill: transparent; }
+svg.chart g:hover .dot { r: 5; }
 </style>
 </head>
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
-<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/verify/benchmarks.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/verify/benchmarks.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html">Guide</a><a href="../api/index.html">API reference</a><a href="../verify/index.html" aria-current="true">How we verify</a><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div><nav class="lang" aria-label="Language"><a hreflang="en" lang="en" href="../verify/benchmarks.html" aria-current="page">English</a> <a hreflang="ru" lang="ru" href="../ru/verify/benchmarks.html">Русский</a> <a hreflang="zh-CN" lang="zh-CN" href="../zh/verify/benchmarks.html">简体中文</a></nav></header>
-<div class="snapshot" role="note">Development snapshot of e1198453818fd9bdd5ba601f2263e0c31e7c0b5c (2026-12-13T15:37:06Z), not a release. <a href="../../index.html">All releases</a></div>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>b7c249d</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/verify/benchmarks.html" aria-current="true"><span>dev</span><span class="devof">main at <code>b7c249d</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/verify/benchmarks.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html">Guide</a><a href="../api/index.html">API reference</a><a href="../verify/index.html" aria-current="true">How we verify</a><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div><nav class="lang" aria-label="Language"><a hreflang="en" lang="en" href="../verify/benchmarks.html" aria-current="page">English</a> <a hreflang="ru" lang="ru" href="../ru/verify/benchmarks.html">Русский</a> <a hreflang="zh-CN" lang="zh-CN" href="../zh/verify/benchmarks.html">简体中文</a></nav></header>
+<div class="snapshot" role="note" title="b7c249d3d2be25ed8a435537486cc94831674123">Development snapshot of b7c249d3d2be (2026-12-19T23:53:10Z), not a release. <a href="../../index.html">All releases</a></div>
 <div class="layout"><nav class="pages" aria-label="How we verify"><ul><li><a href="index.html">How we verify</a></li><li><a href="platforms.html">Platform matrix</a></li><li><a href="interop.html">Engine interop</a></li><li><a href="conformance.html">Conformance suites</a></li><li><a href="fuzzing.html">Fuzzing and mutation</a></li><li><a href="sizes.html">Artifact sizes</a></li><li class=current><a href="benchmarks.html" aria-current=page>Benchmarks</a></li><li><a href="rfc.html">RFC compliance</a></li><li><a href="how.html">The process</a></li></ul></nav><main id="content">
 <h1>Benchmarks</h1>
-<p class="prov">Data from the successful build.yml run of commit e1198453818fd9bdd5ba601f2263e0c31e7c0b5c, started 2026-12-13 23:54 UTC. <a href="https://github.com/kuicksilver/kuicksilver/actions/runs/49181508003">CI run 49181508003</a></p><p>How the measurements are taken, and how to read them: <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/benchmarks.md">docs/benchmarks.md</a></p>
+<p class="prov">Data from the successful build.yml run of commit b7c249d3d2be25ed8a435537486cc94831674123, started 2026-12-20 02:20 UTC. <a href="https://github.com/kuicksilver/kuicksilver/actions/runs/50569814234">CI run 50569814234</a></p><p>How the measurements are taken, and how to read them: <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/benchmarks.md">docs/benchmarks.md</a></p>
+<h2>Allocation and idle footprint of this commit</h2>
+<table class=sortable><thead><tr><th scope="col">Figure</th><th scope="col" class=num>Value</th><th scope="col">CI host</th></tr></thead><tbody><tr><td>Send path, client to server, 100 000 packets</td><td class=num>6 088 B</td><td>macOS arm64</td></tr><tr><td>Receive path, server to client, 100 000 packets</td><td class=num>6 312 B</td><td>macOS arm64</td></tr><tr><td>With a key update midway, 100 000 packets</td><td class=num>5 192 B</td><td>macOS arm64</td></tr><tr><td>DATAGRAM frames, 100 000 packets</td><td class=num>6 464 B</td><td>macOS arm64</td></tr><tr><td>CUBIC stated explicitly, 100 000 packets</td><td class=num>5 040 B</td><td>macOS arm64</td></tr><tr><td>BBR, 100 000 packets</td><td class=num>10 352 B</td><td>macOS arm64</td></tr><tr><td>One whole connection (handshake and close), per connection</td><td class=num>102 259 B</td><td>macOS arm64</td></tr><tr><td>Idle HTTP/3 server connection</td><td class=num>78 976 B</td><td>macOS arm64</td></tr><tr><td>Idle QUIC server core</td><td class=num>33 848 B</td><td>macOS arm64</td></tr></tbody></table>
+<p class="note">Printed by the kuicksilver-bench tests in this commit&#x27;s build.yml run (the allocation gate step); the gate fails the run when a figure passes its ceiling.</p>
+<h2>History over commits</h2>
+<p class="note">The history is added when the pages workflow publishes these pages.</p>
 <h2>perf.yml (QUIC Interop Runner goodput)</h2>
 <p class="nodata">No perf.yml run for this commit: perf.yml is started by hand, since goodput on shared CI runners is too noisy for every commit.</p>
 <h2>Committed measurements</h2>
-<p class="note">Measured on a developer machine on 2026-10-20T19:55Z to 23:55Z at commit 01da5c08d2e1, not in CI; the environment is described in <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/benchmarks/env.txt">docs/benchmarks/env.txt</a></p>
+<p class="note">Measured on a developer machine on 2026-10-20T19:55Z to 23:55Z at commit 01da5c08d2e1, not in CI; the environment is described in <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/benchmarks/env.txt">docs/benchmarks/env.txt</a></p>
 <h3>Goodput (median of the successful runs)</h3>
-<table><thead><tr><th>Server</th><th>Client</th><th>Measurement</th><th class=num>Runs</th><th class=num>kbit/s</th></tr></thead><tbody><tr><td>kuicksilver</td><td>msquic</td><td>crosstraffic</td><td class=num>0/1</td><td class=num>—</td></tr><tr><td>kuicksilver</td><td>msquic</td><td>goodput</td><td class=num>5/5</td><td class=num>9 429</td></tr><tr><td>kuicksilver</td><td>quiche</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>5 392</td></tr><tr><td>kuicksilver</td><td>quiche</td><td>goodput</td><td class=num>5/5</td><td class=num>9 273</td></tr><tr><td>kuicksilver</td><td>quinn</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>3 903</td></tr><tr><td>kuicksilver</td><td>quinn</td><td>goodput</td><td class=num>5/5</td><td class=num>9 401</td></tr><tr><td>kuicksilver-native</td><td>msquic</td><td>crosstraffic</td><td class=num>0/1</td><td class=num>—</td></tr><tr><td>kuicksilver-native</td><td>msquic</td><td>goodput</td><td class=num>5/5</td><td class=num>9 434</td></tr><tr><td>kuicksilver-native</td><td>quiche</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>5 812</td></tr><tr><td>kuicksilver-native</td><td>quiche</td><td>goodput</td><td class=num>5/5</td><td class=num>9 286</td></tr><tr><td>kuicksilver-native</td><td>quinn</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>4 186</td></tr><tr><td>kuicksilver-native</td><td>quinn</td><td>goodput</td><td class=num>5/5</td><td class=num>9 404</td></tr><tr><td>msquic</td><td>kuicksilver</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>7 978</td></tr><tr><td>msquic</td><td>kuicksilver</td><td>goodput</td><td class=num>5/5</td><td class=num>9 204</td></tr><tr><td>msquic</td><td>kuicksilver-native</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>8 732</td></tr><tr><td>msquic</td><td>kuicksilver-native</td><td>goodput</td><td class=num>5/5</td><td class=num>9 248</td></tr><tr><td>quiche</td><td>kuicksilver</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>5 008</td></tr><tr><td>quiche</td><td>kuicksilver</td><td>goodput</td><td class=num>5/5</td><td class=num>9 378</td></tr><tr><td>quiche</td><td>kuicksilver-native</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>5 378</td></tr><tr><td>quiche</td><td>kuicksilver-native</td><td>goodput</td><td class=num>5/5</td><td class=num>9 386</td></tr><tr><td>quinn</td><td>kuicksilver</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>3 826</td></tr><tr><td>quinn</td><td>kuicksilver</td><td>goodput</td><td class=num>5/5</td><td class=num>9 313</td></tr><tr><td>quinn</td><td>kuicksilver-native</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>3 898</td></tr><tr><td>quinn</td><td>kuicksilver-native</td><td>goodput</td><td class=num>5/5</td><td class=num>9 348</td></tr></tbody></table>
+<table class=sortable><thead><tr><th scope="col">Server</th><th scope="col">Client</th><th scope="col">Measurement</th><th scope="col" class=num>Runs</th><th scope="col" class=num>kbit/s</th></tr></thead><tbody><tr><td>kuicksilver</td><td>msquic</td><td>crosstraffic</td><td class=num>0/1</td><td class=num>—</td></tr><tr><td>kuicksilver</td><td>msquic</td><td>goodput</td><td class=num>5/5</td><td class=num>9 429</td></tr><tr><td>kuicksilver</td><td>quiche</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>5 392</td></tr><tr><td>kuicksilver</td><td>quiche</td><td>goodput</td><td class=num>5/5</td><td class=num>9 273</td></tr><tr><td>kuicksilver</td><td>quinn</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>3 903</td></tr><tr><td>kuicksilver</td><td>quinn</td><td>goodput</td><td class=num>5/5</td><td class=num>9 401</td></tr><tr><td>kuicksilver-native</td><td>msquic</td><td>crosstraffic</td><td class=num>0/1</td><td class=num>—</td></tr><tr><td>kuicksilver-native</td><td>msquic</td><td>goodput</td><td class=num>5/5</td><td class=num>9 434</td></tr><tr><td>kuicksilver-native</td><td>quiche</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>5 812</td></tr><tr><td>kuicksilver-native</td><td>quiche</td><td>goodput</td><td class=num>5/5</td><td class=num>9 286</td></tr><tr><td>kuicksilver-native</td><td>quinn</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>4 186</td></tr><tr><td>kuicksilver-native</td><td>quinn</td><td>goodput</td><td class=num>5/5</td><td class=num>9 404</td></tr><tr><td>msquic</td><td>kuicksilver</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>7 978</td></tr><tr><td>msquic</td><td>kuicksilver</td><td>goodput</td><td class=num>5/5</td><td class=num>9 204</td></tr><tr><td>msquic</td><td>kuicksilver-native</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>8 732</td></tr><tr><td>msquic</td><td>kuicksilver-native</td><td>goodput</td><td class=num>5/5</td><td class=num>9 248</td></tr><tr><td>quiche</td><td>kuicksilver</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>5 008</td></tr><tr><td>quiche</td><td>kuicksilver</td><td>goodput</td><td class=num>5/5</td><td class=num>9 378</td></tr><tr><td>quiche</td><td>kuicksilver-native</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>5 378</td></tr><tr><td>quiche</td><td>kuicksilver-native</td><td>goodput</td><td class=num>5/5</td><td class=num>9 386</td></tr><tr><td>quinn</td><td>kuicksilver</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>3 826</td></tr><tr><td>quinn</td><td>kuicksilver</td><td>goodput</td><td class=num>5/5</td><td class=num>9 313</td></tr><tr><td>quinn</td><td>kuicksilver-native</td><td>crosstraffic</td><td class=num>5/5</td><td class=num>3 898</td></tr><tr><td>quinn</td><td>kuicksilver-native</td><td>goodput</td><td class=num>5/5</td><td class=num>9 348</td></tr></tbody></table>
 <h3>Handshakes per second (median)</h3>
-<table><thead><tr><th>Server</th><th>Client</th><th class=num>Runs</th><th class=num>Handshakes/s</th></tr></thead><tbody><tr><td>kuicksilver</td><td>kuicksilver-native</td><td class=num>5</td><td class=num>1750</td></tr><tr><td>kuicksilver-native</td><td>kuicksilver-native</td><td class=num>5</td><td class=num>1524</td></tr><tr><td>kuicksilver-native-amd64</td><td>kuicksilver-native</td><td class=num>5</td><td class=num>1100</td></tr><tr><td>msquic</td><td>kuicksilver-native</td><td class=num>5</td><td class=num>3543</td></tr><tr><td>quiche</td><td>kuicksilver-native</td><td class=num>5</td><td class=num>228</td></tr><tr><td>quinn</td><td>kuicksilver-native</td><td class=num>5</td><td class=num>3452</td></tr></tbody></table>
+<table class=sortable><thead><tr><th scope="col">Server</th><th scope="col">Client</th><th scope="col" class=num>Runs</th><th scope="col" class=num>Handshakes/s</th></tr></thead><tbody><tr><td>kuicksilver</td><td>kuicksilver-native</td><td class=num>5</td><td class=num>1750</td></tr><tr><td>kuicksilver-native</td><td>kuicksilver-native</td><td class=num>5</td><td class=num>1524</td></tr><tr><td>kuicksilver-native-amd64</td><td>kuicksilver-native</td><td class=num>5</td><td class=num>1100</td></tr><tr><td>msquic</td><td>kuicksilver-native</td><td class=num>5</td><td class=num>3543</td></tr><tr><td>quiche</td><td>kuicksilver-native</td><td class=num>5</td><td class=num>228</td></tr><tr><td>quinn</td><td>kuicksilver-native</td><td class=num>5</td><td class=num>3452</td></tr></tbody></table>
 </main></div>
 <script>
 (function () {
   "use strict";
   var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
   var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
   if (navigator.clipboard) each("main pre", function (pre) {
     var wrap = d.createElement("div"), btn = d.createElement("button");
     wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
@@ -178,6 +241,57 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   d.addEventListener("keydown", function (e) {
     if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
   });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
   var box = d.getElementById("ksl-search");
   if (!box) return;
   var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
@@ -207,12 +321,18 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     if (!terms.length) return show(false);
     index.forEach(function (p) {
       var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
-      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
-      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
       p.h.forEach(function (h, j) {
-        var hsc = score(terms, hs[j], t);
-        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
       });
+      // the page itself only when its title has every term and no section heading has them all, or no section
+      // matched: one page is listed once (a section hit leads into it already)
+      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
     });
     hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
     if (!hits.length) {

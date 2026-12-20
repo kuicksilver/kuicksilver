@@ -35,6 +35,12 @@ details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); le
   border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
 details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
 details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
 .badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
@@ -56,6 +62,11 @@ nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line);
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
 nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
 nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
@@ -84,6 +95,11 @@ pre code { font-size: inherit; }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
 th { text-align: left; }
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
+th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
@@ -112,9 +128,9 @@ p.note { color: var(--muted); }
 </head>
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
-<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/client-http3.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/client-http3.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html" aria-current="page">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>b7c249d</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/client-http3.html" aria-current="true"><span>dev</span><span class="devof">main at <code>b7c249d</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/guide/client-http3.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/b7c249d3d2be25ed8a435537486cc94831674123" title="b7c249d3d2be25ed8a435537486cc94831674123"><code>b7c249d3d2be</code></a> (2026-12-19T23:53:10Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html" aria-current="page">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li><li><a href="troubleshooting-reference.html">Exceptions, Ktor engines and key logging</a></li></ul></li><li><a href="platforms.html">Platforms</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="http3-in-the-ktor-client">HTTP/3 in the Ktor client</h1>
 <p><strong>What this page is for.</strong> How the client engine finds a server's HTTP/3 and when it uses it: the discovery
 modes, <code>Alt-Svc</code> and HTTPS records, the race against TCP and the fallback, stalled connections, the remote kill switch and
@@ -160,7 +176,7 @@ leaves out: <code>engine { observability { logger = KuicksilverLogger.platform(L
 <p>HTTP/3 responses report <code>HttpProtocolVersion.HTTP_3_0</code>; what happens to a request when HTTP/3 fails under it is in
 <a href="#behaviour-reference">Behaviour reference</a>, WebSockets over HTTP/3 in <a href="realtime.html#websockets-over-http3">WebSockets</a>.</p>
 <h2 id="discovery-and-alt-svc">Discovery and Alt-Svc <a class="anchor" href="#discovery-and-alt-svc" aria-label="Link to this section">#</a></h2>
-<p>In <code>Auto</code> mode the engine learns alternatives from <code>Alt-Svc</code> headers (RFC 7838) of HTTPS responses, and from ALTSVC
+<p>In <code>Auto</code> mode the engine learns alternatives from <code>Alt-Svc</code> headers (<a class="rfc" href="../rfc/7838.html">RFC 7838</a>) of HTTPS responses, and from ALTSVC
 frames on HTTP/2 connections (section 4: &quot;semantically equivalent to receiving an Alt-Svc header field&quot;; one on stream
 0 counts only when its Origin is the connection's own origin), and sends the next requests to the origin over HTTP/3,
 with an <code>Alt-Used</code> header; SNI and certificate verification still use the origin's host. The rules:</p>
@@ -171,7 +187,7 @@ nothing is learned through a proxy;</li>
 3: &quot;including those specified in the same response&quot;); this applies to every response, over HTTP/1.1, HTTP/2 and
 HTTP/3, including the ones served while a cached alternative is broken or lost the race. A 421 from the origin
 changes nothing (it is not authoritative for the origin, RFC 9110 section 15.5.20, so its <code>Alt-Svc</code> is ignored too);
-a 421 over HTTP/3 from an alternative removes that alternative and keeps the others (RFC 7838 section 6);</li>
+a 421 over HTTP/3 from an alternative removes that alternative and keeps the others (<a class="rfc" href="../rfc/7838.html#r-alt-svc">RFC 7838 section 6</a>);</li>
 <li><code>ma</code> defaults to 86400 seconds and counts from the response's generation (section 3.1): the response's <code>Age</code> and the
 time from sending the request to the response are subtracted, so a copy a CDN kept for a day does not get a fresh
 day; expired entries are ignored;</li>
@@ -205,7 +221,7 @@ is no change callback: wrap the store to see what it learns, as the engine calls
 <code>clear</code> for every change. Both built-in stores keep at most 8 alternatives
 per origin (the first ones of the header) and 1000 origins, dropping the least recently used; <code>FileAltSvcStore</code> skips
 the rewrite when a repeated header only refreshes the expiry, and the engine writes it after releasing its lock. Entries
-without <code>persist=1</code> are dropped when the network changes (RFC 7838 section 2.2): when <code>network { networkId }</code> reports a
+without <code>persist=1</code> are dropped when the network changes (<a class="rfc" href="../rfc/7838.html#r-2-2-cache-bounds">RFC 7838 section 2.2</a>): when <code>network { networkId }</code> reports a
 new network, or, while <code>networkId</code> is not set (null, the default), when the networks <code>http3 { migration }</code> follows do
 (the <code>followDefaultNetwork</code> factories). With <code>networkId</code>, a store also keeps the network its entries were learned on (<code>AltSvcStore.networkId</code>,
 experimental; <code>FileAltSvcStore</code> writes it to its file), so the first request after a restart on another network drops
@@ -218,7 +234,7 @@ the network as changed, as it does for what it learned before that value came; r
 200 ms after the client was created, one deadline for all, then go on without it. Give <code>networkId</code> an identity of your
 own for detection across restarts. <code>http3 { expert { clearAltSvcOnNetworkChange = false } }</code> keeps them. Without either source the engine sees no
 network change.</p>
-<p>RFC 7838 section 9.4: &quot;In a user agent, any alternative service information MUST be removed when origin-specific data is
+<p><a class="rfc" href="../rfc/7838.html#r-9-4-clear-origin-data">RFC 7838 section 9.4</a>: &quot;In a user agent, any alternative service information MUST be removed when origin-specific data is
 cleared (typically, when cookies [RFC6265] are cleared)&quot;. Call <code>client.clearAlternativeServices(url)</code> (experimental) where
 the application clears an origin's cookies or other site data, or <code>client.clearAlternativeServices()</code> for all of them:
 the cached alternatives (persistent ones too, and from the store file before it returns), broken marks and RTTs go;
@@ -241,13 +257,17 @@ HttpClient(Kuicksilver) {
 </code></pre>
 <h2 id="https-records-experimental">HTTPS records (experimental) <a class="anchor" href="#https-records-experimental" aria-label="Link to this section">#</a></h2>
 <p><code>network { httpsRecords = HttpsRecordSource.System }</code> (or <code>HttpsRecordSource.Exchange { query -&gt; ... }</code> for your own
-DNS-over-HTTPS client) makes the engine an HTTPS-record client (RFC 9460) in <code>Auto</code> mode: the origin's records say where
-to connect, so the first request to an origin that publishes one with <code>alpn=h3</code> races HTTP/3 at once instead of waiting
+DNS-over-HTTPS client) makes the engine an HTTPS-record client (RFC 9460) in every discovery mode: the origin's records
+say where to connect, so the first request to an origin that publishes one with <code>alpn=h3</code> races HTTP/3 at once instead of waiting
 for an <code>Alt-Svc</code> header, as browsers do. Off by default. The rules:</p>
 <ul>
-<li>for an <code>https://</code> request to a host name; never for <code>Preferred</code>, <code>H3Only</code>, <code>http3 { hints }</code>, IP addresses, requests
-through a proxy, or while <code>http3 { allowed }</code> says no; <code>localhost</code> and the names under it are answered &quot;no records&quot;
-without a query to the system's resolver or the exchange (RFC 6761 section 6.3);</li>
+<li>for an <code>https://</code> request to a host name and for a WebTransport session, also with <code>http3 { enabled = false }</code> or
+while <code>http3 { allowed }</code> says no (then only the records' TCP endpoints are used, and a record that needs QUIC is
+ignored, RFC 9460 section 8); never for IP addresses; through a proxy only when it takes names (HTTP CONNECT, <code>socks5h</code>,
+CONNECT-UDP) and <code>httpsRecords</code> is an exchange marked private (<code>Exchange(private = true)</code>: DNS over HTTPS or TLS to a
+resolver the application trusts; <code>secure</code> alone, DNSSEC's integrity, is not privacy): the proxy is then given the endpoint's TargetName and port and looks it up, the engine looks up no address of its
+own (RFC 9460 section 3.2); with any other source nothing is looked up through a proxy; <code>localhost</code> and the names under it are answered &quot;no records&quot;
+without a query to the system's resolver or the exchange (<a class="rfc" href="../rfc/6761.html#r-6-3-loopback-answer">RFC 6761 section 6.3</a>);</li>
 <li>the name asked is the host for port 443, <code>_&lt;port&gt;._https.&lt;host&gt;</code> otherwise (section 9.1); AliasMode records are
 followed (one at random among several; at most 8 steps; a loop or a longer chain is treated as no record; an AliasMode
 &quot;.&quot; is ignored); the ServiceMode records of the final name, by ascending priority and shuffled within a priority, are
@@ -258,11 +278,37 @@ AliasMode chain the last name with the origin's port is one more endpoint, last 
 <code>alpn=h3</code> means QUIC and TCP, <code>alpn=h2</code> TCP, and <code>no-default-alpn</code> with <code>alpn=h3</code> QUIC only); QUIC and TCP race as for
 an <code>Alt-Svc</code> alternative (<a href="#racing-and-fallback">Racing and fallback</a>), TCP connecting to the endpoint's target and
 port, both offering the engine's usual ALPN lists. An endpoint that cannot be connected to is followed by the next one,
-and after the last by the origin as without records. TLS and the request still name the origin, and the certificate is
-checked against the origin's name whatever the record says; a QUIC endpoint that fails is marked broken like an
-alternative (<code>httpsRecordUsed</code> and <code>altSvcMarkedBroken</code> report both). The address hints are not used; the <code>ech</code> parameter is
+and after the last by the origin as without records. A request that went out and lost its connection before the
+response goes to the next endpoint only when it is idempotent with a body that can be sent again, and only once per
+call (RFC 9110 section 9.2.2: a failed automatic retry is not retried): a second such failure, at an endpoint or in
+HTTP/3's fallback to TCP at the origin, is the call's, and the repeat counts in <code>ProtocolDiagnostics.attempts</code> and
+emits <code>retry</code> (or <code>fallback</code>, when it goes from HTTP/3 to TCP: an alternative's or a dual endpoint's race). Ktor's
+<code>HttpRequestRetry</code> runs the whole call again, each run with its own repeat: with <code>maxRetries = n</code> such a request goes
+out up to 2 × (n + 1) times. The records'
+resolution and the endpoints share twice the connect timeout (the call's), each endpoint at most one, or what is
+left when that is less (an endpoint is tried while anything is left; once nothing is, the rest are not), and the
+origin, tried after them, gets a full connect timeout for each setup. A call's connection setup takes at most
+2 × connectTimeout for the records phase (the resolution within it) plus the origin's: up to 5 × for <code>Auto</code>'s TCP
+(the first setup, two repeats of a request the server did not process, HTTP_1_1_REQUIRED, a 421), up to 5 × for
+<code>H3Only</code> (up to three HTTP/3 connections, an ECH retry, a 421), up to 10 × for <code>Preferred</code> and the hints (HTTP/3 as
+<code>H3Only</code>, then TCP as <code>Auto</code>), none when every endpoint has <code>ech</code> (no origin to go to), and for WebTransport one for
+all its connections, then 10 s each for SETTINGS and the CONNECT's answer per try, up to five tries. Later requests skip the endpoints
+marked broken, below;
+<code>HttpTimeout</code>'s <code>requestTimeoutMillis</code>, when set (it has no default), bounds the whole call. A WebTransport session's setup has the same budget
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/endpoint-selection.md#budgets">endpoint selection</a>). TLS and the request still name the origin, and the certificate is
+checked against the origin's name whatever the record says; a QUIC endpoint that fails while its TCP side works is
+marked broken like an alternative (<code>httpsRecordUsed</code> and <code>altSvcMarkedBroken</code> report both). An endpoint reached over
+QUIC alone (<code>no-default-alpn</code>, or <code>H3Only</code>) that fails is marked only once another way served the same call (the next
+endpoint or the origin), and not for a TargetName that did not resolve, a transient refusal, a refused request, one
+stream's error, a close after GOAWAY or SETTINGS without Extended CONNECT, nor under the origin's own name and port; a marked one is skipped, or tried last when the request has no other way (every endpoint has <code>ech</code>;
+in <code>H3Only</code> too, the origin over HTTP/3 is another way), and a pooled connection to it is used first. The address hints are not used; the <code>ech</code> parameter is
 offered with <code>tls { ech { fromHttpsRecords } }</code> (on by default; without it a record that requires <code>ech</code> is skipped,
 <a href="engine-tls.html#encrypted-client-hello-experimental">Encrypted Client Hello</a>), and a malformed record makes the whole answer unusable (section 2.2);</li>
+<li><code>Preferred</code> and the hosts in <code>http3 { hints }</code> try the records' endpoints as <code>Auto</code> does and, when none can be
+reached, race HTTP/3 to the origin as without records; <code>H3Only</code> and WebTransport sessions try only the endpoints whose
+ALPN set has <code>h3</code>, over QUIC, then the origin over HTTP/3. In every mode, with <code>ech</code> from the records, no ClientHello
+goes out before the resolution completed (RFC 9848 section 5.3), and when every endpoint has <code>ech</code> the request or
+session never goes to the origin without it (section 5.1);</li>
 <li>a cached <code>Alt-Svc</code> alternative is tried first, its TCP side going to the origin's first TCP endpoint; the
 alternative's own HTTPS records are looked up too (RFC 9460 section 9.3), and when it has some, HTTP/3 goes to their
 targets and ports that offer <code>h3</code>, and not to the alternative at all when none does (<code>Alt-Used</code> still names the
@@ -280,8 +326,9 @@ same for the system resolver when your check says its answers are protected; on 
 <code>HttpsRecordSource.followingPrivateDns(connectivity)</code> says so while strict Private DNS is on (the engine has no
 <code>Context</code>: with plain <code>System</code> strict Private DNS is not taken into account, so opt in with this builder). Elsewhere no public API
 tells whether the system's DNS is encrypted, so <code>System</code> treats failures as &quot;no records&quot;;</li>
-<li>answers are cached for their TTL (at most a day, expired once the monotonic or the wall clock has seen it pass, so
-neither a clock stepped back nor a device that slept keeps them longer; &quot;no records&quot; for the negative
+<li>answers are cached for their TTL (at most a day, counted on the boot clock, so a wall clock stepped back keeps
+none longer and a device that slept keeps none past its TTL; on the JVM the wall clock is read too, as
+<code>System.nanoTime</code> stops while a desktop sleeps; &quot;no records&quot; for the negative
 TTL of the answer's SOA record, RFC 2308 section 5, no longer than a CNAME that led there, and not at all without one; at most
 1000 names and about 1 MiB, and no answer of over 64 records), together with the other HTTPS records and the A/AAAA records the answer carried, which spare follow-up
 queries (RFC 9460 section 5; when only the A or only the AAAA records came, those are used at once and the other
@@ -289,8 +336,8 @@ family is still looked up, joining the <a href="client.html#happy-eyeballs">Happ
 when the network changes (<code>network { networkId }</code>, or the networks <code>http3 { migration }</code> follows); without either the engine
 cannot see a network change and keeps no answers
 of its own (RFC 9460 section 12: a forged record must not follow the device to the next network), so every request
-asks the source (the system resolver keeps its own cache); a failed lookup is not cached, and one lookup per name runs at a time, for at
-most the connect timeout (30 s at most); closing the client cancels the lookups still running.</li>
+asks the source (the system resolver keeps its own cache); a failed lookup is not cached, and one lookup per name runs at a time, for
+30 s at most (each request waits for it at most its own connect timeout); closing the client cancels the lookups still running.</li>
 </ul>
 <p><code>HttpsRecordSource.System</code> asks the operating system's resolver, so lookups follow the system's DNS settings:
 <code>res_nquery</code> on Linux (JVM and Kotlin/Native), <code>DNSServiceQueryRecord</code> on macOS and iOS, <code>DnsQuery_W</code> on Windows, and
@@ -304,7 +351,7 @@ HTTPS and DNS over TLS do; an exchange over plain UDP or TCP sets a random ID of
 bytes) and accepts only a response with that ID. An answer is read in time linear in its size, at most 65535 bytes
 (RFC 8484 section 6: &quot;This media type restricts the maximum size of the DNS message to 65535 bytes&quot;), and
 a lookup's timeout stops the read: a hostile resolver cannot hold a thread with one answer.</p>
-<p>An <code>http://</code> request (not <code>ws://</code>, not through a proxy, not to an IP address) first looks up the records of the same URL
+<p>An <code>http://</code> request (not <code>ws://</code>, not to an IP address, through a proxy only as above) first looks up the records of the same URL
 with <code>https</code> (port 80 becomes 443), waiting for the answer as an <code>https</code> request does (while the origin's addresses
 resolve and <code>httpsRecordWait</code> longer; the whole lookup with a secure source); when the origin
 has an AliasMode record or a ServiceMode record the engine could use, the engine answers <code>307 Temporary Redirect</code> to the
@@ -330,9 +377,9 @@ back to TCP after the HTTP/3 connection failed as a whole: setup, QUIC transport
 single stream reset or a malformed response falls back for that request only) — per origin and alternative, never &quot;UDP is blocked&quot; for everything: 5 minutes, doubling up to 2 days, and forgotten when the network changes
 (<code>network { networkId }</code>, or the networks <code>http3 { migration }</code> follows). Broken alternatives are skipped (straight to TCP).
 The first alternative marked broken on a network is one Warn line of the engine's logger: <code>HTTP/3 to &lt;origin&gt; failed (&lt;reason&gt;); using TCP for &lt;backoff&gt;. See response.kuicksilverDiagnostics</code>; a network change arms it again. A server that refuses the QUIC setup with
-<code>CONNECTION_REFUSED</code> (it is in <code>Drain</code>, stopping, or its accept queue is full: RFC 9000 section 5.2.2) has not shown the
+<code>CONNECTION_REFUSED</code> (it is in <code>Drain</code>, stopping, or its accept queue is full: <a class="rfc" href="../rfc/9000.html#r-5-2-2-refusing-a-connection-the-server-cannot">RFC 9000 section 5.2.2</a>) has not shown the
 alternative broken: that call falls back to TCP once (<code>fallback = Refused</code>), the alternative stays cached and
-unmarked (RFC 7838 sections 2.2 and 3), and the next call tries HTTP/3 again. Any other close of the setup by the
+unmarked (<a class="rfc" href="../rfc/7838.html">RFC 7838</a> sections 2.2 and 3), and the next call tries HTTP/3 again. Any other close of the setup by the
 server still marks it broken. Likewise a connection the server closes with H3_NO_ERROR after it sent GOAWAY (a graceful
 stop whose grace period ended with requests still open: RFC 9114 section 5.2) ended in order: a request in flight on it
 falls back to TCP when it may (idempotent, before its response), and the alternative is not marked broken; a close
@@ -341,7 +388,7 @@ and the next calls use HTTP/3 again, instead of minutes to days of TCP for the w
 <h2 id="stalled-http3-connections">Stalled HTTP/3 connections <a class="anchor" href="#stalled-http3-connections" aria-label="Link to this section">#</a></h2>
 <p>Some networks cut UDP flows: no answer to the first QUIC packet at all, or a handshake that completes and a flow that
 stops carrying packets in both directions a moment later. On its own a QUIC connection notices only at its idle timeout
-(RFC 9000 section 10.1; 30 s by default), so a request on it would wait that long before it fell back to TCP. The engine
+(<a class="rfc" href="../rfc/9000.html#r-10-closing-idle-timeout-stateless-reset">RFC 9000 section 10.1</a>; 30 s by default), so a request on it would wait that long before it fell back to TCP. The engine
 watches the HTTP/3 connections it chose over TCP (<code>Auto</code>, <code>Preferred</code>, <code>http3 { hints }</code>; <code>http3 { stall { enabled } }</code>,
 experimental, on by default) while a request runs on one: from before its wait for the handshake until its whole response arrived (the
 server's FIN; from then on the exchange needs the network no more) or the call ended. The signal is the transport's,
@@ -360,7 +407,7 @@ loses keeps going in the background until its handshake timeout.</li>
 </ul>
 <p>A slow server acknowledges the request while it thinks, and an idle long-lived response (a long poll, server-sent events
 between two events) has nothing in flight: neither shows a probe timeout, so neither is a stall. Such a quiet watched
-connection sends a PING now and then (RFC 9000 section 10.1.2: after half of <code>minSilence</code> without a packet, then at
+connection sends a PING now and then (<a class="rfc" href="../rfc/9000.html#r-10-1-datagrams-waiting-at-the-idle-deadline">RFC 9000 section 10.1.2</a>: after half of <code>minSilence</code> without a packet, then at
 twice the previous gap, up to 15 s or half the idle timeout in force, the smaller of both sides', whichever is shorter),
 so that a path cut while nothing is in flight shows as well: a live server acknowledges it, a dead path turns it into
 probe timeouts. Between two PINGs the watch sleeps. The PINGs also keep the connection open past the idle timeout while
@@ -369,7 +416,7 @@ that the transport keep connections open while there are responses outstanding&q
 mobile device: a client that holds long-lived responses open on a mobile network for minutes (a long poll, server-sent
 events) may prefer <code>stall { enabled = false }</code> for them, or for the whole client.</p>
 <p>On a stall the engine drains the connection: it takes no new request, the alternative is marked broken for its origin
-(RFC 7838 section 2.4: 5 minutes, doubling; the backoff of a stall carries over the handshakes that work in between,
+(the engine's mark rule, after Chromium's broken alternative services, not <a class="rfc" href="../rfc/7838.html">RFC 7838</a>'s: 5 minutes, doubling; the backoff of a stall carries over the handshakes that work in between,
 since such a network lets handshakes through, and walks one level back down for each later connection that carried a
 whole exchange and that the client closed in order without it ever stalling; one that stalls after its first exchanges,
 or dies by an idle timeout, never lowers it), and then, per request:</p>
@@ -435,11 +482,11 @@ allowed), so a broken configuration cannot take down traffic; the engine logs th
 minutes. A <code>CancellationException</code> or an <code>Error</code> out of it fails the call instead.</p>
 <h2 id="connection-migration">Connection migration <a class="anchor" href="#connection-migration" aria-label="Link to this section">#</a></h2>
 <p><code>http3 { migration = ... }</code> (experimental, off by default) lets the engine's pooled HTTP/3 connections follow
-the device's network (RFC 9000 section 9): when the default network changes, say from Wi-Fi to the mobile network,
+the device's network (<a class="rfc" href="../rfc/9000.html#r-9-migration-path-challenge-passive-and-active">RFC 9000 section 9</a>): when the default network changes, say from Wi-Fi to the mobile network,
 each connection opens a socket on the new network, validates the path to the server and moves there, so a download
 and the requests in flight carry on. Without it, as in 0.2, the outcome depends on the system: the engine's socket is
 bound to no network, so the system may send its datagrams over the new default network from a new address, which the
-server then takes as a NAT rebinding (RFC 9000 section 9.3; that is what an Android emulator does when its default
+server then takes as a NAT rebinding (<a class="rfc" href="../rfc/9000.html#r-9-migration-path-challenge-passive-and-active">RFC 9000 section 9.3</a>; that is what an Android emulator does when its default
 network goes away), or keep them on an interface that is gone, and then the connection ends at its idle timeout (an
 idempotent request still waiting for its response falls back to TCP). What the option adds over such a rebinding:</p>
 <ul>
@@ -459,7 +506,7 @@ migration = Http3ConnectionMigration.followDefaultNetwork(connectivity)
 </code></pre>
 <p>On iOS and macOS, <code>Http3ConnectionMigration.followDefaultNetwork()</code> does the same with the Network framework
 (<code>NWPathMonitor</code>, sockets bound to the new interface; it also replaces a socket iOS reclaimed while the app was
-suspended). These are the <code>NetworkMigrator</code>s of <a href="quic.html#network-changes">QUIC: Network changes</a>, one per
+suspended). These are the <code>NetworkMigrator</code>s of <a href="quic-transport.html#network-changes">QUIC: Network changes</a>, one per
 connection over one shared system callback. The JVM, Linux and Windows have no network source of their own: pass
 <code>Http3ConnectionMigration { connection, scope -&gt; NetworkMigrator(connection, yourNetworks, yourOpenIo, scope) }</code>.</p>
 <p>What the engine does:</p>
@@ -467,7 +514,7 @@ connection over one shared system callback. The JVM, Linux and Windows have no n
 <li>it starts the migrator once the connection's handshake has completed (a 0-RTT connection serves early requests
 first) and closes it when the connection closes (idle, lifetime, <code>closeHttp3Connections()</code>) or the client closes;</li>
 <li>the QUIC rules hold whatever the source says: no new path before the handshake is confirmed, none towards a server
-that sent <code>disable_active_migration</code> or uses zero-length connection IDs (RFC 9000 sections 9 and 9.5; no packet leaves
+that sent <code>disable_active_migration</code> or uses zero-length connection IDs (<a class="rfc" href="../rfc/9000.html">RFC 9000</a> sections 9 and 9.5; no packet leaves
 the new socket), and every new path is validated before the connection sends on it. A refused or failed move leaves
 the connection where it was;</li>
 <li>every step reaches <code>KuicksilverEventListener.connectionMigrated(origin, event)</code>: <code>Migrated</code>, <code>Failed</code> (also logged at
@@ -475,7 +522,7 @@ the connection where it was;</li>
 timeout decides if no network comes back) and <code>SourceFailed</code>;</li>
 <li>a migration itself neither marks the alternative broken nor forgets marks, but while <code>network { networkId }</code> is not set the
 network the factories follow (<code>Http3ConnectionMigration.networks</code>) is the engine's network: a new one gives
-alternatives marked broken on the old one a fresh chance, drops the alternatives without <code>persist=1</code> (RFC 7838 section
+alternatives marked broken on the old one a fresh chance, drops the alternatives without <code>persist=1</code> (<a class="rfc" href="../rfc/7838.html">RFC 7838</a> section
 2.2) and flushes the HTTPS record cache, as a <code>networkId</code> change does, within the limits of the platform's handle
 (<a href="#discovery-and-alt-svc">Discovery and Alt-Svc</a>). A <code>networkId</code> that is set wins.</li>
 </ul>
@@ -493,7 +540,7 @@ client</a>); otherwise it opens over HTTP/1.1 or HTTP/2.</p>
 <p>What does not survive a network change: HTTP/1.1 and HTTP/2 run over TCP, which cannot move, and so do WebSockets over
 HTTP/1.1 and HTTP/2; a call on such a connection fails and the application repeats it. The extra connections a
 server's WebTransport session limit makes (beyond the pooled one) do not follow the network either.</p>
-<p>The Compose Multiplatform demo, <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/samples/compose-demo/README.md">samples/compose-demo</a> (Android and iOS, not
+<p>The Compose Multiplatform demo, <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/samples/compose-demo/README.md">samples/compose-demo</a> (Android and iOS, not
 published), shows both sides: a download over HTTP/3 with <code>followDefaultNetwork</code> and the same download over OkHttp
 (Android) or CIO and Darwin (iOS), while Wi-Fi is turned off, with the <code>connectionMigrated</code> events, an optional resume of
 the TCP download with <code>Range</code>, and the limits of such a comparison on an emulator.</p>
@@ -518,6 +565,15 @@ hands out Ktor's copy of the body, which keeps ktor-io's contract: its <code>rea
   "use strict";
   var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
   var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
   if (navigator.clipboard) each("main pre", function (pre) {
     var wrap = d.createElement("div"), btn = d.createElement("button");
     wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
@@ -550,6 +606,57 @@ hands out Ktor's copy of the body, which keeps ktor-io's contract: its <code>rea
   d.addEventListener("keydown", function (e) {
     if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
   });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
   var box = d.getElementById("ksl-search");
   if (!box) return;
   var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
@@ -579,12 +686,18 @@ hands out Ktor's copy of the body, which keeps ktor-io's contract: its <code>rea
     if (!terms.length) return show(false);
     index.forEach(function (p) {
       var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
-      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
-      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
       p.h.forEach(function (h, j) {
-        var hsc = score(terms, hs[j], t);
-        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
       });
+      // the page itself only when its title has every term and no section heading has them all, or no section
+      // matched: one page is listed once (a section hit leads into it already)
+      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
     });
     hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
     if (!hits.length) {

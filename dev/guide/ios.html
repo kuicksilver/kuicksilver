@@ -35,6 +35,12 @@ details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); le
   border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
 details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
 details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
 .badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
@@ -56,6 +62,11 @@ nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line);
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
 nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
 nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
@@ -84,6 +95,11 @@ pre code { font-size: inherit; }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
 th { text-align: left; }
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
+th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
@@ -112,9 +128,9 @@ p.note { color: var(--muted); }
 </head>
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
-<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/ios.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/ios.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html" aria-current="page">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>b7c249d</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/ios.html" aria-current="true"><span>dev</span><span class="devof">main at <code>b7c249d</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/guide/ios.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/b7c249d3d2be25ed8a435537486cc94831674123" title="b7c249d3d2be25ed8a435537486cc94831674123"><code>b7c249d3d2be</code></a> (2026-12-19T23:53:10Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li><li><a href="troubleshooting-reference.html">Exceptions, Ktor engines and key logging</a></li></ul></li><li><a href="platforms.html">Platforms</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html" aria-current="page">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="kuicksilver-on-ios">Kuicksilver on iOS</h1>
 <p><strong>What this page is for.</strong> It is for an iOS app developer who considers Kuicksilver: whether you need it at all, how to
 add it through Kotlin Multiplatform, what Apple's privacy manifest and networking rules mean for it, what happens when
@@ -128,8 +144,9 @@ itself when the server advertises it (iOS 15 and later), with the system's encry
 (<a href="app-store.html#5-do-you-need-your-own-crypto-at-all">App Store: Do you need your own crypto at all?</a>). Be clear about
 what that path is: Apple's stack, outside Kuicksilver's control and outside its test matrix. Do not expect the
 guarantees Kuicksilver documents (RFC-strict behaviour, the same errors, timeouts and trust settings as on the other
-platforms). Kuicksilver checks interoperability with Apple's stack (the Safari rows of
-<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/spec/interop.md">interop.md</a>), nothing more.</li>
+platforms). What Kuicksilver checks of Apple's stack is one manual run, nothing more: Safari's WebTransport over HTTP/3
+against the Ktor server (the Safari row of <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23">interop.md</a>).
+No test runs <code>URLSession</code> or Ktor's Darwin engine against a Kuicksilver server.</li>
 <li><strong>WebTransport, CONNECT-UDP, raw QUIC, a server inside the app, Encrypted Client Hello, or the same behaviour on every
 platform:</strong> use Kuicksilver through Kotlin Multiplatform, as this page describes, together with the OpenSSL and App
 Store steps of <a href="app-store.html">app-store.md</a>.</li>
@@ -137,20 +154,20 @@ Store steps of <a href="app-store.html">app-store.md</a>.</li>
 <p><strong>Before you start</strong></p>
 <ul>
 <li>A Kotlin Multiplatform app (a <code>shared</code> module that builds the app's one Kotlin framework) with the targets <code>iosArm64</code>
-and <code>iosSimulatorArm64</code>, on Kotlin 2.4.x (Kotlin/Native needs it, <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#kotlin-version">Kotlin version</a>);
+and <code>iosSimulatorArm64</code>, on Kotlin 2.4.x (Kotlin/Native needs it, <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/stability.md#kotlin-version">Kotlin version</a>);
 iOS 15 or newer. Swift calls your Kotlin code, never Kuicksilver directly (<a href="#swift-only-kuicksilverxcframework-and-swiftpm">Swift only</a>).</li>
 <li>Kuicksilver's binaries are built with Xcode 27.0; apps on Kotlin 2.4.20 may build with Xcode 26.4 or 27.0
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#platforms">Platforms</a>).</li>
-<li>Dependencies: the BOMs and modules of <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/install.md">Install</a>: <code>io.kuicksilver:kuicksilver-ktor-client</code> for HTTP
+(<a href="platforms.html">Platforms</a>).</li>
+<li>Dependencies: the BOMs and modules of <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/install.md">Install</a>: <code>io.kuicksilver:kuicksilver-ktor-client</code> for HTTP
 requests (<code>HttpClient(Kuicksilver)</code>), <code>-http3</code> or <code>-quic</code> for HTTP/3-only protocols and raw QUIC.</li>
 </ul>
 <p><strong>Minimal example.</strong> The Gradle setup is in <a href="#kotlin-multiplatform-klibs-and-one-framework">Kotlin Multiplatform: klibs and one framework</a>,
-and a running app in <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/samples/ios/README.md"><code>samples/ios</code></a>.</p>
+and a running app in <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/samples/ios/README.md"><code>samples/ios</code></a>.</p>
 <p>Kuicksilver runs on iOS through Kotlin/Native (<code>iosArm64</code>, <code>iosSimulatorArm64</code>). OpenSSL 4.1 and the <code>ksl</code> C shim are
 linked statically into your app with every OpenSSL symbol renamed to <code>ksl_ossl_*</code> (ADR-0007), so another OpenSSL or
 BoringSSL in the same app does not clash with it. The QUIC socket is the accelerated <code>ksl</code> socket (ECN, DF; no GSO/GRO
 on Darwin). Certificates are checked by SecTrust when you use <code>TrustConfig.Platform</code>.</p>
-<p>The working example is <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/samples/ios/README.md"><code>samples/ios</code></a>: a SwiftUI app over a small Kotlin facade, with
+<p>The working example is <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/samples/ios/README.md"><code>samples/ios</code></a>: a SwiftUI app over a small Kotlin facade, with
 GET through one shared <code>HttpClient(Kuicksilver)</code> (HTTP/3 first, TCP when it fails) or, for comparison, on a raw
 <code>Http3Endpoint</code>, a raw QUIC echo with an RTT and path-event log, and a server mode advertised over Bonjour.</p>
 <h2 id="choosing-how-to-consume-it">Choosing how to consume it <a class="anchor" href="#choosing-how-to-consume-it" aria-label="Link to this section">#</a></h2>
@@ -231,7 +248,7 @@ serve to try the low-level API and to check what a release ships; the rest of th
 repository with no source code: its <code>Package.swift</code> declares one binary target, <code>Kuicksilver.xcframework.zip</code> of this
 repository's GitHub release, with its checksum, and each of its tags (<code>0.3.0</code>, ...) is made by the release of that
 version. It is added like any package (the URL <code>https://github.com/kuicksilver/kuicksilver-swift</code>, <em>Up to Next Minor
-Version</em> from 0.3.0: before 1.0 a minor version may break the API, <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#stability-levels">Stability levels</a>):</p>
+Version</em> from 0.3.0: before 1.0 a minor version may break the API, <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/stability.md#stability-levels">Stability levels</a>):</p>
 <pre><code class="language-swift">dependencies: [
     .package(url: <span class="tok-s">"https://github.com/kuicksilver/kuicksilver-swift"</span>, .upToNextMinor(from: <span class="tok-s">"0.3.0"</span>)),
 ],
@@ -243,7 +260,7 @@ targets: [
 <code>https://github.com/kuicksilver/kuicksilver/releases/download/v0.3.0/Kuicksilver.xcframework.zip</code>, which it accepts only
 if its SHA-256 is the checksum there. The release signs the zip with the release key (<code>.asc</code> next to it) and lists it in
 the build provenance; <code>tools/verify/verify-release.sh</code> checks both and that the Swift package's <code>Package.swift</code> names
-exactly that zip (<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/verifying.md#the-swift-package">Verifying a release</a>). A release candidate is tagged too
+exactly that zip (<a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/verifying.md#the-swift-package">Verifying a release</a>). A release candidate is tagged too
 (<code>0.3.0-rc1</code>); SwiftPM never picks a prerelease for a version range, so name it with <code>exact: &quot;0.3.0-rc1&quot;</code>. In Swift
 (<code>import Kuicksilver</code>), <code>KuicksilverInfo.shared.VERSION</code> names the version you got.</p>
 <p>The framework is dynamic, so its dSYMs travel with it and Apple finds its privacy manifest in its own bundle; the
@@ -258,15 +275,19 @@ commit, or to compare with the release asset), from a checkout:</p>
 <pre><code class="language-sh">tools/release/xcframework.sh 0.3.0
 <span class="tok-c">#   build/release/Kuicksilver.xcframework.zip and its SwiftPM checksum (what `swift package compute-checksum` prints)</span>
 </code></pre>
-<p>The zip is reproducible on the same toolchain: the klibs, the symbols and the dSYMs name the sources relative to the
-checkout, the zip has fixed
+<p>The dSYMs hold the framework's symbol table and no DWARF debug information: a crash report symbolicated with them
+names the Kotlin function of each frame (<code>kfun:io.kuicksilver.quic…</code>), not its source file and line. Debug information
+would carry the compilation directories and source paths of the Kotlin/Native distribution and of every dependency,
+which the release does not ship.</p>
+<p>The zip is reproducible on the same toolchain: the klibs name the sources relative to the checkout, the dSYMs name
+the framework binary relative to it, the zip has fixed
 timestamps and order, and the slices are listed in a fixed order, so the same commit and Xcode give the same checksum
 in any checkout directory. Only the native libraries inside are compared with an independent rebuild by
-<code>verify-release.sh</code> (<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/verifying.md#which-native-libraries-are-reproducible">Which native libraries are reproducible</a>);
+<code>verify-release.sh</code> (<a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/verifying.md#which-native-libraries-are-reproducible">Which native libraries are reproducible</a>);
 the Kotlin code is not.</p>
 <h2 id="privacy-manifest">Privacy manifest <a class="anchor" href="#privacy-manifest" aria-label="Link to this section">#</a></h2>
 <p>Apple requires a privacy manifest that declares every &quot;required reason&quot; API an app or SDK uses. Kuicksilver's is
-<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/kuicksilver-native/apple/PrivacyInfo.xcprivacy"><code>kuicksilver-native/apple/PrivacyInfo.xcprivacy</code></a>: no tracking,
+<a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/kuicksilver-native/apple/PrivacyInfo.xcprivacy"><code>kuicksilver-native/apple/PrivacyInfo.xcprivacy</code></a>: no tracking,
 no collected data, one API category.</p>
 <table>
 <thead>
@@ -352,7 +373,7 @@ hard-code IPv4 literals.</li>
 <li><strong>Network changes.</strong> A QUIC connection survives a move to another socket (<code>QuicConnection.migrate</code>, <code>rebind</code>).
 <code>QuicConnection.followDefaultNetwork(scope)</code> (experimental) follows the default network automatically (Wi-Fi to
 cellular and back) through one shared <code>NWPathMonitor</code>, and also replaces a socket iOS reclaimed while the app was
-suspended (<a href="quic.html#network-changes">QUIC: Network changes</a>). The sample's echo screen has a &quot;Follow the default
+suspended (<a href="quic-transport.html#network-changes">QUIC: Network changes</a>). The sample's echo screen has a &quot;Follow the default
 network&quot; toggle for it and a manual Rebind button. For <code>HttpClient(Kuicksilver)</code>,
 <code>http3 { migration = Http3ConnectionMigration.followDefaultNetwork() }</code> (experimental, off by default) does
 the same for every pooled HTTP/3 connection (<a href="client-http3.html#connection-migration">Connection migration</a>).</li>
@@ -515,6 +536,15 @@ with Sample CA trust, and open the <code>https://</code> address with the HTTP/3
   "use strict";
   var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
   var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
   if (navigator.clipboard) each("main pre", function (pre) {
     var wrap = d.createElement("div"), btn = d.createElement("button");
     wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
@@ -547,6 +577,57 @@ with Sample CA trust, and open the <code>https://</code> address with the HTTP/3
   d.addEventListener("keydown", function (e) {
     if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
   });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
   var box = d.getElementById("ksl-search");
   if (!box) return;
   var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
@@ -576,12 +657,18 @@ with Sample CA trust, and open the <code>https://</code> address with the HTTP/3
     if (!terms.length) return show(false);
     index.forEach(function (p) {
       var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
-      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
-      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
       p.h.forEach(function (h, j) {
-        var hsc = score(terms, hs[j], t);
-        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
       });
+      // the page itself only when its title has every term and no section heading has them all, or no section
+      // matched: one page is listed once (a section hit leads into it already)
+      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
     });
     hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
     if (!hits.length) {

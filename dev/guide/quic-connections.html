@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QUIC connections and streams - Kuicksilver 0.3.0-SNAPSHOT</title>
+<meta name="robots" content="noindex">
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
+th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
+header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
+p.note { color: var(--muted); }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>b7c249d</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/quic-connections.html" aria-current="true"><span>dev</span><span class="devof">main at <code>b7c249d</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/index.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/b7c249d3d2be25ed8a435537486cc94831674123" title="b7c249d3d2be25ed8a435537486cc94831674123"><code>b7c249d3d2be</code></a> (2026-12-19T23:53:10Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html" aria-current="page">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li><li><a href="troubleshooting-reference.html">Exceptions, Ktor engines and key logging</a></li></ul></li><li><a href="platforms.html">Platforms</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<div class="part-of">Part of <a href="quic.html">QUIC with Kuicksilver</a></div>
+<h1>QUIC connections and streams</h1>
+<h2 id="binding-an-endpoint-and-connecting">Binding an endpoint and connecting <a class="anchor" href="#binding-an-endpoint-and-connecting" aria-label="Link to this section">#</a></h2>
+<p>A socket error inside the endpoint loop ends the endpoint: every connection fails with <code>ConnectionLost.Internal</code>,
+<code>accept()</code> and <code>connect()</code> throw <code>EndpointClosing</code>. A send that the socket refuses (a packet filter answering EPERM, an
+unreachable route) only loses that batch of datagrams; loss detection resends what mattered. <code>close()</code> closes the socket
+first, waits for a receive that is still inside the socket call, and frees the packet buffers only then. On a closed
+connection <code>trySendDatagram</code> throws the connection's <code>ConnectionLost</code> instead of answering <code>QueueFull</code>, and a write on a
+stream the peer stopped with <code>STOP_SENDING</code> fails with <code>ClosedWriteChannelException</code> whose cause is
+<code>StreamError.Stopped</code>, including <code>flushAndClose()</code>.</p>
+<p><code>QuicEndpoint.bind</code> starts one endpoint loop that drives every connection it owns (docs/architecture.md, <code>kuicksilver-quic</code>). A client-only endpoint
+needs no <code>server</code> in its <code>QuicEndpointConfig</code>.</p>
+<p>The endpoint's socket comes from <code>DatagramIo.open(local, prefer)</code>. On Linux and Android the default
+(<code>IoPreference.Accelerated</code>) is the <code>ksl</code> socket: batches of up to 64 datagrams per syscall with UDP GSO and GRO,
+ECN marks read and written per datagram, DF in probe mode for PMTUD, and <code>SO_REUSEPORT</code> for several loops on one
+port. On macOS and iOS (JVM and Kotlin/Native) it is the same <code>ksl</code> socket without GSO and GRO, which Darwin lacks:
+batches leave as one <code>sendmsg</code> per datagram, ECN marks and DF work as on Linux, and <code>SO_REUSEPORT</code> is not offered
+(several loops share one socket there, <a href="quic-servers.html#several-loops-on-one-port">Several loops on one port</a>).
+On Linux, Android and Apple a wildcard address (<code>0.0.0.0</code> or <code>::</code>) gives a dual-stack socket, as NIO does: one socket
+bound to <code>::</code> sends to and receives from IPv4 and IPv6 peers, and IPv4 peers appear as IPv4 addresses. A specific address
+keeps its own family. On Windows (Kotlin/Native and the JVM) the <code>ksl</code> socket is Winsock: <code>WSASendMsg</code>/<code>WSARecvMsg</code>,
+USO/URO and ECN where the Windows version grants them (<code>io.capabilities</code> tells), DF, an exclusive bind and no
+<code>SO_REUSEPORT</code> (several loops share one socket); a wildcard address gives a dual-stack socket there too (on a host without IPv6,
+<code>0.0.0.0</code> falls back to an IPv4 socket).
+With <code>IoPreference.Portable</code>, or where <code>ksl</code> cannot open its socket, the portable socket is used (NIO on the JVM,
+<code>ktor-network</code> on Native); <code>io.capabilities</code> says what the socket can do and the core adapts (ECN validation, PMTUD) per
+path. A QUIC server on Kotlin/Native needs the accelerated socket (Linux, Apple, Windows): without it <code>bind</code> with a <code>server</code> throws
+<code>UnsupportedOperationException</code>, since the portable Native socket is client-only (ADR-0006). Socket buffer sizes, GSO
+and GRO on a server host: <a href="deployment.html#the-host">Deploying the HTTP/3 server: The host</a>.</p>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> client = QuicEndpoint.bind(InetSocketAddress(<span class="tok-s">"0.0.0.0"</span>, <span class="tok-n">0</span>))
+<span class="tok-k">val</span> connection = client.connect(
+    serverAddress,   <span class="tok-c">// an InetSocketAddress; the TLS config carries the name to verify</span>
+    quicClientConfig(tlsClientConfig) { <span class="tok-k">this</span>.quic = quic },
+)
+</code></pre>
+<h2 id="opening-a-stream-and-echoing">Opening a stream and echoing <a class="anchor" href="#opening-a-stream-and-echoing" aria-label="Link to this section">#</a></h2>
+<p><code>QuicStream</code> exposes a ktor-io <code>ByteReadChannel</code>/<code>ByteWriteChannel</code> pair; closing <code>output</code> sends a FIN, cancelling
+<code>input</code> sends <code>STOP_SENDING</code> and the connection survives.</p>
+<p>Only the peer's FIN, with every byte before it read, ends <code>input</code>: then <code>isClosedForRead</code> is true, <code>readAvailable</code>
+returns -1 and <code>closedCause</code> is null. Any other end — a <code>RESET_STREAM</code>, a connection closed by either side (also
+with code 0), an idle timeout, a stateless reset, our own <code>stopSending</code> — fails every read with its cause
+(<code>QuicException.StreamError.Reset</code>, <code>QuicException.ConnectionLost</code>, …): <code>readAvailable</code>, <code>readByte</code>, <code>readRemaining</code>,
+<code>copyTo</code> and the rest throw instead of reporting an end, and the channel is not <code>isClosedForRead</code>. A loop that stops at
+-1 therefore cannot take a truncated stream for a complete one; <code>closedCause</code> still says why a channel failed. (ktor-io's
+own <code>ByteChannel</code> reports a cancelled channel as closed and answers -1 from <code>readAvailable</code>; <code>QuicStream.input</code> does not.)</p>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> stream = connection.openBidi()
+stream.output.writeStringUtf8(<span class="tok-s">"ping\n"</span>)
+stream.output.flushAndClose()
+<span class="tok-k">val</span> reply = stream.input.readLine(LineEnding.Lenient)
+connection.close(code = <span class="tok-n">0</span>, reason = <span class="tok-s">"done"</span>)
+</code></pre>
+<h2 id="accepting-on-the-server">Accepting on the server <a class="anchor" href="#accepting-on-the-server" aria-label="Link to this section">#</a></h2>
+<p>The server side accepts connections whose handshake already completed, then streams the peer opened in id order.</p>
+<pre><code class="language-kotlin"><span class="tok-k">val</span> server = QuicEndpoint.bind(
+    InetSocketAddress(<span class="tok-s">"0.0.0.0"</span>, <span class="tok-n">4433</span>),
+    quicEndpointConfig { <span class="tok-k">this</span>.server = quicServerConfig(tlsServerConfig) { <span class="tok-k">this</span>.quic = quic } },
+)
+<span class="tok-k">val</span> incoming = server.accept()
+<span class="tok-k">val</span> echoed = incoming.acceptStream()
+echoed.output.writeStringUtf8(echoed.input.readLine(LineEnding.Lenient) ?: <span class="tok-s">""</span>)
+echoed.output.flushAndClose()
+</code></pre>
+<p>A server that serves several names gives its <code>TlsConfig</code> an <code>sniSelector</code>: each handshake's identity is chosen from its
+ClientHello as over TCP (<a href="tls.html#certificate-per-name-sni">TLS: Certificate per name</a>). The selector runs off the connection's
+loop while that handshake waits; a name it refuses closes the connection with CRYPTO_ERROR <code>unrecognized_name</code> (0x170),
+a failing selector with <code>internal_error</code> (0x150). <code>QuicConnection.localCertificates</code> is the chosen chain. Retry and the
+admission policy act before any TLS session exists, so they are the same with or without a selector.</p>
+<h2 id="0-rtt-opt-in-experimental">0-RTT (opt-in, experimental) <a class="anchor" href="#0-rtt-opt-in-experimental" aria-label="Link to this section">#</a></h2>
+<p>0-RTT lets a returning client send data with its first flight instead of one round trip later (RFC 9001 section 4.6;
+design in <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>). It is off on both sides by default.</p>
+<blockquote>
+<p><strong>Replay warning.</strong> An attacker who sees the client's first flight can send it to the server again. Write early only
+what is safe to execute twice, and act on anything else only after <code>awaitHandshake()</code>. When 0-RTT helps, what must
+not run early and how the server limits replays: <a href="zero-rtt.html">0-RTT</a>, the one page about it.</p>
+</blockquote>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> server = QuicEndpoint.bind(addr, quicEndpointConfig {
+    <span class="tok-k">this</span>.server = quicServerConfig(tlsServerConfig) { acceptEarlyData = <span class="tok-k">true</span> }   <span class="tok-c">// tickets that allow 0-RTT</span>
+})
+<span class="tok-k">val</span> client = QuicEndpoint.bind(InetSocketAddress(<span class="tok-s">"0.0.0.0"</span>, <span class="tok-n">0</span>))
+<span class="tok-k">val</span> config = quicClientConfig(tlsClientConfig) { earlyData = EarlyDataState.Allowed }
+<span class="tok-k">val</span> first = client.connect(addr, config)             <span class="tok-c">// a full handshake; the server's ticket arrives shortly after it</span>
+<span class="tok-c">// ... the application uses `first`; once the ticket is in, later connections of this endpoint can resume</span>
+<span class="tok-k">val</span> c = client.connectEarly(addr, config)            <span class="tok-c">// returns once the 0-RTT keys exist (a full handshake without a ticket)</span>
+<span class="tok-k">val</span> s = c.openBidi(); s.output.writeFully(safeRequest); s.output.flush()   <span class="tok-c">// travels in 0-RTT</span>
+c.awaitHandshake()                                   <span class="tok-c">// from here the connection is authenticated</span>
+println(<span class="tok-s">"0-RTT accepted: ${c.earlyDataAccepted}"</span>)    <span class="tok-c">// false: the server refused it; null: there was no ticket yet</span>
+</code></pre>
+<p>The ticket is not there the moment <code>connect</code> returns: the server sends it after the handshake, so a <code>connectEarly</code> right
+after the first <code>connect</code> usually finds none and does a full handshake (<code>earlyDataAccepted</code> is then null).</p>
+<ul>
+<li><strong>Tickets</strong> are kept per client endpoint, used once, and checked against the current trust again before use. The
+remembered transport parameters (<a class="rfc" href="../rfc/9000.html#r-7-4-1-remembered-transport-parameters-for-0-rtt">RFC 9000 section 7.4.1</a>) set the limits of 0-RTT. Closing the endpoint drops them.</li>
+<li><strong>Rejection.</strong> When the server refuses 0-RTT (a changed configuration, a stale or replayed ticket), the client resets
+every stream it opened before the handshake completed (RFC 9001 section 4.6.2: it &quot;MUST reset the state of all
+streams&quot;): they fail with <code>QuicException.StreamError.EarlyDataRejected</code>, nothing of them reached the server, and
+<code>earlyDataAccepted</code> is false. The connection goes on with the server's new limits; send again on new streams what you
+still want. <code>Http3Connection.request</code> does that itself for its early requests. If the server chose another ALPN, or
+<code>EarlyDataState.Required</code> was asked for, the connection closes with <code>QuicException.ConnectionLost.ZeroRttRejected</code>.</li>
+<li><strong>Server side.</strong> With <code>acceptEarlyData = true</code>, <code>accept()</code> returns a connection as soon as its 0-RTT is accepted, so the
+application can answer in 0.5-RTT. <code>QuicStream.receivedEarly</code> marks streams whose data came in 0-RTT.
+<code>earlyDataContext</code> binds application settings into tickets, and <code>Http3Endpoint</code> puts its SETTINGS there.</li>
+<li><strong>Client certificates.</strong> A server that asks for client certificates cannot accept 0-RTT: building a
+<code>QuicServerConfig</code> with <code>acceptEarlyData = true</code> and a <code>clientAuth</code> other than <code>None</code> throws <code>IllegalArgumentException</code>
+(&quot;acceptEarlyData cannot be combined with client certificates&quot;), and the Ktor server's <code>http3 { earlyData { enabled } }</code>
+fails the start the same way. A client with an identity may still ask for 0-RTT; such a server never offers it.</li>
+<li><strong>Keys.</strong> The client drops its 0-RTT key when the 1-RTT key arrives. The server drops its 0-RTT key 3 PTO after the
+first 1-RTT packet (RFC 9001 section 4.9.3).</li>
+</ul>
+<h2 id="address-tokens-new_token">Address tokens (NEW_TOKEN) <a class="anchor" href="#address-tokens-new_token" aria-label="Link to this section">#</a></h2>
+<p>A server sends each client an address-validation token once the handshake is confirmed (see
+<a href="quic-servers.html#admission-and-endpoint-limits">Admission and endpoint limits</a>). A client that keeps it and shows it on its next
+connection to that server skips the Retry round trip a busy or <code>AlwaysRetry</code> server asks unvalidated clients for, and
+the server's first flight is not held to three times what the client sent. Clients keep nothing by default: give the
+client configuration a <code>tokenStore</code> (experimental).</p>
+<pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
+<span class="tok-k">val</span> tokens = MemoryTokenStore(maxServers = <span class="tok-n">256</span>, tokensPerServer = <span class="tok-n">4</span>)   <span class="tok-c">// share it between connections</span>
+<span class="tok-k">val</span> config = quicClientConfig(tlsClientConfig) { tokenStore = tokens }
+<span class="tok-k">val</span> first = client.connect(addr, config)    <span class="tok-c">// the server's NEW_TOKEN lands in `tokens` after the handshake</span>
+<span class="tok-k">val</span> next = client.connect(addr, config)     <span class="tok-c">// its Initials carry the token: no Retry</span>
+</code></pre>
+<blockquote>
+<p><strong>Privacy.</strong> A token is an identifier the server gave this client: a connection that presents it tells the server it
+comes from the same client as the earlier one, even from another network. Keep a store only where the server may link
+the connections anyway, and drop it when the user or the network identity changes.</p>
+</blockquote>
+<ul>
+<li><strong>Keys.</strong> Tokens are kept under <code>&quot;&lt;server name&gt;:&lt;port&gt;&quot;</code> (the TLS server name), or the IP literal and port without
+one, so a token never goes to another name on the same address (<a class="rfc" href="../rfc/9000.html#r-8-1-3-new-token-server-side">RFC 9000 section 8.1.3</a>).</li>
+<li><strong>Single use.</strong> <code>take</code> removes the token; the server sends a fresh one on every connection. A Retry replaces the
+token for the rest of that connection's Initials.</li>
+<li><strong>Bounds.</strong> A connection keeps at most eight NEW_TOKEN tokens of at most 1024 bytes each; every further NEW_TOKEN
+frame spends a glitch token (<a href="quic-transport.html#glitch-protection">Glitch protection</a>). <code>MemoryTokenStore</code> keeps the newest
+<code>tokensPerServer</code> per key and the <code>maxServers</code> keys used most recently (quic-go's LRU store).</li>
+<li><strong>Your own store.</strong> <code>take</code> runs in the coroutine that calls <code>connect</code>, <code>put</code> on the endpoint loop; both should be
+quick. A call that has not returned after 250 ms is cancelled (a warning, once per endpoint loop), and a store that
+throws is logged as a warning: either way the connection goes on without a token, so <code>connect</code> never waits longer
+than that for the store.</li>
+<li><strong>One process.</strong> A server's token keys live only in its process: a token survives neither a server restart nor a
+move to another server instance behind the same name (no shared keys between processes in 0.3.0). Such a token is
+treated as absent, so the client only loses the round trip it would have saved. A token presented to a server that no
+longer accepts it (another process, an expired one) costs nothing: the server treats it as absent.</li>
+</ul>
+<h2 id="serving-many-connections">Serving many connections <a class="anchor" href="#serving-many-connections" aria-label="Link to this section">#</a></h2>
+<p><code>incomingConnections()</code> turns <code>accept()</code> into a <code>Flow</code> that completes when the endpoint closes, and
+<code>incomingStreams()</code> does the same for <code>acceptStream()</code>: it completes when the connection ends for any reason, whose
+cause stays in <code>closed</code>. Cancelling a collector leaves the endpoint or the connection alone.</p>
+<pre><code class="language-kotlin">supervisorScope {                                     <span class="tok-c">// one failing connection or stream does not stop the others</span>
+    server.incomingConnections().collect { connection -&gt;
+        launch {
+            connection.incomingStreams().collect { stream -&gt;
+                launch {
+                    <span class="tok-k">try</span> {
+                        <span class="tok-k">if</span> (stream.isUnidirectional) { stream.input.discard(); <span class="tok-k">return</span><span class="tok-a">@launch</span> }   <span class="tok-c">// a peer's uni stream: input only</span>
+                        <span class="tok-k">val</span> line = stream.input.readLine(LineEnding.Lenient) ?: <span class="tok-k">return</span><span class="tok-a">@launch</span>
+                        stream.output.writeStringUtf8(line + <span class="tok-s">"\n"</span>)
+                        stream.output.flushAndClose()
+                    } <span class="tok-k">catch</span> (e: IOException) { <span class="tok-c">/* the peer reset the stream or left */</span> }
+                }
+            }
+        }
+    }
+}
+</code></pre>
+<p>A stream id says who opened it and in which directions (<a class="rfc" href="../rfc/9000.html">RFC 9000 section 2.1</a>): <code>isUnidirectional</code> and
+<code>isClientInitiated</code> read it. A unidirectional stream has one half: ours only <code>output</code>, the peer's only <code>input</code>; touching
+the missing half throws <code>IllegalStateException</code>.</p>
+
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="quic.html"><span>Previous</span>QUIC with Kuicksilver</a><a rel="next" href="quic-transport.html"><span>Next</span>QUIC transport: congestion, paths and resets</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#binding-an-endpoint-and-connecting">Binding an endpoint and connecting</a></li><li class="h2"><a href="#opening-a-stream-and-echoing">Opening a stream and echoing</a></li><li class="h2"><a href="#accepting-on-the-server">Accepting on the server</a></li><li class="h2"><a href="#0-rtt-opt-in-experimental">0-RTT (opt-in, experimental)</a></li><li class="h2"><a href="#address-tokens-new_token">Address tokens (NEW_TOKEN)</a></li><li class="h2"><a href="#serving-many-connections">Serving many connections</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
+      });
+      // the page itself only when its title has every term and no section heading has them all, or no section
+      // matched: one page is listed once (a section hit leads into it already)
+      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>

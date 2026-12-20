@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC compliance - Kuicksilver 0.3.0-SNAPSHOT</title>
+<meta name="robots" content="noindex">
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
+th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
+header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
+p.note { color: var(--muted); }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+
+:root { --st-done-bg: #dafbe1; --st-done: #116329; --st-partial-bg: #fff1c2; --st-partial: #7d4e00;
+  --st-open-bg: #eaeef2; --st-open: #424a53; --st-na-bg: #f6f8fa; --st-na: #6e7781; --lv-bg: #f6f8fa; }
+@media (prefers-color-scheme: dark) { :root { --st-done-bg: rgba(46, 160, 67, .22); --st-done: #56d364;
+  --st-partial-bg: rgba(187, 128, 9, .25); --st-partial: #e3b341; --st-open-bg: rgba(110, 118, 129, .25); --st-open: #c9d1d9;
+  --st-na-bg: rgba(110, 118, 129, .12); --st-na: #8b949e; --lv-bg: rgba(110, 118, 129, .18); } }
+.rfc-counts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; padding: 0; list-style: none; }
+.rfc-counts li { font-size: 14px; }
+.rfc-tools { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 8px 0 12px; }
+.rfc-tools > input[type=radio] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.rfc-tools > label.chip { cursor: pointer; border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; font-size: 13px; }
+.rfc-tools > input:checked + label.chip { background: var(--hi); border-color: var(--link); font-weight: 600; }
+.rfc-tools > input:focus-visible + label.chip { outline: 2px solid var(--link); outline-offset: 2px; }
+.rfc-tools > .sep { flex-basis: 100%; height: 0; }
+.rfc-tools > .group-label { font-size: 13px; color: var(--muted); }
+.rfc-tools > p.filter, .rfc-tools > .expand { margin: 0; }
+.rfc-tools > table, .rfc-tools > .after { flex: 0 0 100%; }
+.expand button { font: inherit; font-size: 13px; color: var(--link); background: none; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; cursor: pointer; }
+#f-done:checked ~ table tbody tr:not(.s-done), #f-partial:checked ~ table tbody tr:not(.s-partial),
+#f-open:checked ~ table tbody tr:not(.s-open), #f-n-a:checked ~ table tbody tr:not(.s-n-a),
+#l-must:checked ~ table tbody tr:not(.l-must), #l-must-not:checked ~ table tbody tr:not(.l-must-not),
+#l-should:checked ~ table tbody tr:not(.l-should), #l-should-not:checked ~ table tbody tr:not(.l-should-not),
+#l-may:checked ~ table tbody tr:not(.l-may), #l-none:checked ~ table tbody tr:not(.l-none) { display: none; }
+.badge-st, .badge-lv { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600;
+  white-space: nowrap; line-height: 1.6; }
+.badge-lv { background: var(--lv-bg); border: 1px solid var(--line); font-weight: 500; letter-spacing: .02em; }
+.st-done { background: var(--st-done-bg); color: var(--st-done); } .st-partial { background: var(--st-partial-bg); color: var(--st-partial); }
+.st-open { background: var(--st-open-bg); color: var(--st-open); } .st-n-a { background: var(--st-na-bg); color: var(--st-na); }
+table.rfc-req { display: table; width: 100%; table-layout: fixed; font-size: 14px; }
+table.rfc-req th, table.rfc-req td { padding: 4px 8px; vertical-align: top; }
+table.rfc-req col.c-clause { width: 9em; } table.rfc-req tr:target { background: var(--hi); } table.rfc-req col.c-level { width: 8.5em; } table.rfc-req col.c-st { width: 7em; }
+table.rfc-req col.c-since { width: 5.5em; } table.rfc-req col.c-n { width: 9.5em; }
+td.req details > summary { cursor: pointer; list-style-position: outside; }
+td.req details > summary .line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.req details[open] > summary .line { white-space: normal; }
+td.req .more { margin: 6px 0 4px; padding: 8px 10px; border-left: 3px solid var(--line); background: var(--code); border-radius: 0 6px 6px 0; }
+td.req .more h4 { margin: 8px 0 2px; font-size: 13px; color: var(--muted); font-weight: 600; }
+td.req .more h4:first-child, td.req .more p.src { margin-top: 0; } td.req .more p.src { font-size: 13px; }
+td.req .more ul { margin: 0; padding-left: 0; list-style: none; }
+td.req .more li.group { margin: 2px 0 6px; }
+td.req .more ul.names { columns: 20em; column-gap: 24px; margin: 2px 0 0 12px; font-size: 12.5px; }
+td.req .more ul.names li { break-inside: avoid; overflow-wrap: normal; word-break: normal; padding-left: 1.5em; text-indent: -1.5em; }
+td.req .more code { overflow-wrap: normal; word-break: normal; }
+td.n { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.rfc-bar { display: flex; height: 10px; min-width: 120px; border-radius: 5px; overflow: hidden; background: var(--st-na-bg); }
+.rfc-bar span { display: block; height: 100%; }
+.rfc-bar .b-done { background: #2da44e; } .rfc-bar .b-partial { background: #d4a72c; } .rfc-bar .b-open { background: #8c959f; }
+.rfc-bar .b-n-a { background: repeating-linear-gradient(45deg, #8c959f55 0 3px, transparent 3px 6px); }
+table.rfc-index { display: table; width: 100%; } table.rfc-index td.bar { width: 28%; vertical-align: middle; }
+table.rfc-index td.num, table.rfc-index th.num { width: 4.5em; }
+td.bar small.bar-n { display: none; }
+@media (max-width: 760px) { table.rfc-index { display: table; } table.rfc-index td.num, table.rfc-index th.num { display: none; }
+  td.bar small.bar-n { display: block; color: var(--muted); margin-top: 2px; } table.rfc-index td.bar { width: 40%; } }
+@media (max-width: 760px) {
+  table.rfc-req, table.rfc-req tbody { display: block; } table.rfc-req colgroup, table.rfc-req thead { display: none; }
+  table.rfc-req tr { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center;
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; }
+  table.rfc-req td { display: block; padding: 0; border: 0; }
+  table.rfc-req td.req, table.rfc-req td.n { flex: 0 0 100%; min-width: 0; overflow: hidden; }
+  table.rfc-req td.since::before { content: "since "; color: var(--muted); }
+  table.rfc-index td.bar { width: auto; }
+}
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>b7c249d</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/rfc/index.html" aria-current="true"><span>dev</span><span class="devof">main at <code>b7c249d</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/index.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/b7c249d3d2be25ed8a435537486cc94831674123" title="b7c249d3d2be25ed8a435537486cc94831674123"><code>b7c249d3d2be</code></a> (2026-12-19T23:53:10Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<main id="content">
+<h1>RFC compliance</h1>
+<p>Every requirement Kuicksilver tracks, with its clause, level, status, the release since which it holds, the code that meets it and the tests that pin it, at <code>b7c249d3d2be25ed8a435537486cc94831674123</code>. Data for tools: <a href="rfc-compliance.json">rfc-compliance.json</a>; the summary on GitHub: <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc-compliance.md">docs/spec/rfc-compliance.md</a>. Migration to requirement blocks is under way: 3 of 58 notes so far.</p>
+<p>69 requirements in the migrated notes.</p><ul class="rfc-counts"><li><span class="badge-st st-done">done 61</span></li><li><span class="badge-st st-partial">partial 1</span></li><li><span class="badge-st st-open">open 1</span></li><li><span class="badge-st st-n-a">not applicable 6</span></li></ul><div class="rfc-bar" role="img" aria-label="61 done, 1 partial, 1 open, 6 not applicable" title="61 done, 1 partial, 1 open, 6 not applicable"><span class="b-done" style="width:88.4%"></span><span class="b-partial" style="width:1.4%"></span><span class="b-open" style="width:1.4%"></span><span class="b-n-a" style="width:8.7%"></span></div>
+<div class="rfc-tools" role="group" aria-label="Filter the notes"><span class="group-label">Notes</span><input type="radio" name="rfc-f" id="f-all" checked><label class="chip" for="f-all">all (58)</label><input type="radio" name="rfc-f" id="f-done"><label class="chip" for="f-done">all done (1)</label><input type="radio" name="rfc-f" id="f-partial"><label class="chip" for="f-partial">with partial (1)</label><input type="radio" name="rfc-f" id="f-open"><label class="chip" for="f-open">with open (1)</label><span class="sep"></span><p class="filter"><label>Text <input type="search" data-filter="rfc-index" autocomplete="off" spellcheck="false"></label></p><table class="rfc-index sortable" data-filtered="rfc-index"><thead><tr><th scope="col">Note</th><th scope="col">Status</th><th scope="col" class="num">Reqs</th><th scope="col" class="num"><abbr title="done">done</abbr></th><th scope="col" class="num"><abbr title="partial">partial</abbr></th><th scope="col" class="num"><abbr title="open">open</abbr></th><th scope="col" class="num"><abbr title="not applicable">n-a</abbr></th></tr></thead><tbody><tr class="s-open"><th scope="row"><a href="6761.html">RFC 6761 — Special-Use Domain Names</a></th><td class="bar" data-sort="0.909"><div class="rfc-bar" role="img" aria-label="4 done, 0 partial, 1 open, 6 not applicable" title="4 done, 0 partial, 1 open, 6 not applicable"><span class="b-done" style="width:36.4%"></span><span class="b-open" style="width:9.1%"></span><span class="b-n-a" style="width:54.5%"></span></div><small class="bar-n" aria-hidden="true">4 done · 0 partial · 1 open · 6 n-a</small></td><td class="num">11</td><td class="num">4</td><td class="num">0</td><td class="num">1</td><td class="num">6</td></tr><tr class="s-done"><th scope="row"><a href="7838.html">RFC 7838 — HTTP Alternative Services</a></th><td class="bar" data-sort="1.000"><div class="rfc-bar" role="img" aria-label="16 done, 0 partial, 0 open, 0 not applicable" title="16 done, 0 partial, 0 open, 0 not applicable"><span class="b-done" style="width:100.0%"></span></div><small class="bar-n" aria-hidden="true">16 done · 0 partial · 0 open · 0 n-a</small></td><td class="num">16</td><td class="num">16</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr><tr class="s-partial"><th scope="row"><a href="9000.html">RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport</a></th><td class="bar" data-sort="0.976"><div class="rfc-bar" role="img" aria-label="41 done, 1 partial, 0 open, 0 not applicable" title="41 done, 1 partial, 0 open, 0 not applicable"><span class="b-done" style="width:97.6%"></span><span class="b-partial" style="width:2.4%"></span></div><small class="bar-n" aria-hidden="true">41 done · 1 partial · 0 open · 0 n-a</small></td><td class="num">42</td><td class="num">41</td><td class="num">1</td><td class="num">0</td><td class="num">0</td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/10015.md">RFC 10015 — TLS 1.2 key exchange restrictions</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/1928-1929.md">RFC 1928/1929 — SOCKS Protocol Version 5 (RFC 1928) and Username/Password Authentication for SOCKS V5 (RFC 1929)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/5246.md">RFC 5246 — The Transport Layer Security (TLS) Protocol Version 1.2</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/5705.md">RFC 5705 — Keying Material Exporters for TLS</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/6066.md">RFC 6066 — TLS Extensions: Extension Definitions (SNI)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/6455.md">RFC 6455 — The WebSocket Protocol</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/6585.md">RFC 6585 — Additional HTTP Status Codes</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/6960.md">RFC 6960 — Online Certificate Status Protocol (OCSP) and stapling</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/6961.md">RFC 6961 — Multiple Certificate Status Request (`status_request_v2`)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/7301.md">RFC 7301 — TLS Application-Layer Protocol Negotiation Extension</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/7469.md">RFC 7469 — Public Key Pinning Extension for HTTP (the idea)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/7541.md">RFC 7541 — HPACK: Header Compression for HTTP/2</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/7627.md">RFC 7627 — TLS Session Hash and Extended Master Secret Extension</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/7633.md">RFC 7633 — X.509v3 Transport Layer Security (TLS) Feature Extension</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/7692.md">RFC 7692 — Compression Extensions for WebSocket</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/8305.md">RFC 8305 — Happy Eyeballs Version 2</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/8441.md">RFC 8441 — Bootstrapping WebSockets with HTTP/2</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/8470.md">RFC 8470 — Using Early Data in HTTP</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/8879.md">RFC 8879 — TLS Certificate Compression</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/8899.md">RFC 8899 — Packetization Layer Path MTU Discovery for Datagram Transports</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/8941.md">RFC 8941 — Structured Field Values for HTTP</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9001.md">RFC 9001 — Using TLS to Secure QUIC</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9002.md">RFC 9002 — QUIC Loss Detection and Congestion Control</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9110.md">RFC 9110 — HTTP Semantics</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9111.md">RFC 9111 — HTTP Caching</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9112.md">RFC 9112 — HTTP/1.1</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9113.md">RFC 9113 — HTTP/2</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9114.md">RFC 9114 — HTTP/3</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9204.md">RFC 9204 — QPACK: Field Compression for HTTP/3</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9218.md">RFC 9218 — Extensible Prioritization Scheme for HTTP</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9220.md">RFC 9220 — Bootstrapping WebSockets with HTTP/3</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9221.md">RFC 9221 — An Unreliable Datagram Extension to QUIC</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9266.md">RFC 9266 — Channel Bindings for TLS 1.3</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9287.md">RFC 9287 — Greasing the QUIC Bit</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9297.md">RFC 9297 — HTTP Datagrams and the Capsule Protocol</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9298.md">RFC 9298 — Proxying UDP in HTTP (CONNECT-UDP)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9325.md">RFC 9325 — Recommendations for Secure Use of TLS and DTLS</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9368-9369.md">RFC 9368/9369 — Compatible Version Negotiation for QUIC (RFC 9368) and QUIC Version 2 (RFC 9369)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9406.md">RFC 9406 — HyStart++: Modified Slow Start for TCP</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9438.md">RFC 9438 — CUBIC for Fast and Long-Distance Networks</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9460.md">RFC 9460 — Service Binding and Parameter Specification via the DNS (SVCB and HTTPS RRs)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9525.md">RFC 9525 — Service Identity in TLS</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9846.md">RFC 9846 — The Transport Layer Security (TLS) Protocol Version 1.3 (obsoletes RFC 8446)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9848.md">RFC 9848 — Bootstrapping TLS Encrypted ClientHello with DNS Service Bindings</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9849.md">RFC 9849 — TLS Encrypted Client Hello</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9850.md">RFC 9850 — The SSLKEYLOGFILE Format for TLS</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9852.md">RFC 9852 — BCP 195: TLS 1.3 as the default</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/9931.md">RFC 9931 — HTTP CONNECT (updates RFC 9112)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/draft-ietf-ccwg-bbr.md">draft-ietf-ccwg-bbr — BBR Congestion Control (draft-ietf-ccwg-bbr-06)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/draft-ietf-quic-load-balancers.md">draft-ietf-quic-load-balancers — QUIC-LB: Generating Routable QUIC Connection IDs (draft-ietf-quic-load-balancers)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/draft-ietf-quic-multipath.md">RFC 10069 — Managing Multiple Paths for a QUIC Connection (draft-ietf-quic-multipath)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/draft-ietf-quic-qlog.md">draft-ietf-quic-qlog — qlog (draft-ietf-quic-qlog-*)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/draft-ietf-quic-reliable-stream-reset.md">draft-ietf-quic-reliable-stream-reset — QUIC Stream Resets with Partial Delivery (draft-ietf-quic-reliable-stream-reset-11, RESET_STREAM_AT)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/draft-ietf-webtrans-http3.md">draft-ietf-webtrans-http3 — WebTransport over HTTP/3 (draft-ietf-webtrans-http3-17)</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr><tr class="s-prose"><th scope="row"><a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/rfc/spec-haproxy-proxy-protocol.md">PROXY protocol — HAProxy, &quot;The PROXY protocol&quot;, versions 1 and 2</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr></tbody></table></div>
+
+</main>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
+      });
+      // the page itself only when its title has every term and no section heading has them all, or no section
+      // matched: one page is listed once (a section hit leads into it already)
+      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>

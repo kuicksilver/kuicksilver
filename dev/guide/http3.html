@@ -35,6 +35,12 @@ details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); le
   border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
 details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
 details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
 .badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
@@ -56,6 +62,11 @@ nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line);
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
 nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
 nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
@@ -84,6 +95,11 @@ pre code { font-size: inherit; }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
 th { text-align: left; }
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
+th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
@@ -112,9 +128,9 @@ p.note { color: var(--muted); }
 </head>
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
-<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/http3.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/http3.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html" aria-current="page">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>b7c249d</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/http3.html" aria-current="true"><span>dev</span><span class="devof">main at <code>b7c249d</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/guide/http3.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/b7c249d3d2be25ed8a435537486cc94831674123" title="b7c249d3d2be25ed8a435537486cc94831674123"><code>b7c249d3d2be</code></a> (2026-12-19T23:53:10Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="http3.html" aria-current="page">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li><li><a href="troubleshooting-reference.html">Exceptions, Ktor engines and key logging</a></li></ul></li><li><a href="platforms.html">Platforms</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="http3-with-kuicksilver">HTTP/3 with Kuicksilver</h1>
 <p><strong>What this page is for.</strong> It explains the HTTP/3 layer on its own, without Ktor: QPACK, requests and responses, endpoints,
 0-RTT, shutdown, priorities, Extended CONNECT, capsules and WebTransport. If you use Ktor, start with <a href="ktor.html">Ktor engines</a>.</p>
@@ -122,9 +138,9 @@ p.note { color: var(--muted); }
 <ul>
 <li>Dependency: <code>io.kuicksilver:kuicksilver-http3:0.3.0-rc1</code> or newer (it brings <code>kuicksilver-quic</code> and <code>kuicksilver-tls</code>).
 Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/stability.md#kotlin-version">Kotlin version</a>).</li>
 <li>Platforms: JVM 17 or newer, Android <code>minSdk</code> 24, iOS 15, macOS 12 (macOS 11 on the JVM), Linux, Windows
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#platforms">Platforms</a>).</li>
+(<a href="platforms.html">Platforms</a>).</li>
 <li>A server needs a <code>TlsIdentity</code> (certificate chain and private key); a client needs a trust configuration
 (<code>TrustConfig.Platform</code> by default). See <a href="tls.html#configuration">TLS: Configuration</a>.</li>
 </ul>
@@ -133,7 +149,7 @@ Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Nativ
 <p><a id="imports"></a>
 <strong>Imports.</strong> The code blocks on this page start after their imports; these are the imports they use, and the test that
 compiles them fails when a name moves. <code>InetSocketAddress</code> is ktor-network's, on every target. Experimental API needs
-<code>@file:OptIn(ExperimentalKuicksilverApi::class)</code> or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#stability-levels">stability</a>).</p>
+<code>@file:OptIn(ExperimentalKuicksilverApi::class)</code> or the module-wide opt-in (<a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/stability.md#stability-levels">stability</a>).</p>
 <pre><code class="language-kotlin"><span class="tok-k">import</span> io.ktor.network.sockets.InetSocketAddress
 <span class="tok-k">import</span> io.ktor.utils.io.copyTo
 <span class="tok-k">import</span> io.ktor.utils.io.readBuffer
@@ -222,7 +238,7 @@ keeps serving other requests.</p>
 </tr>
 <tr>
 <td><code>Http3Exception.RequestNotProcessed(retrySafe)</code></td>
-<td>the server did not process the request (<code>GOAWAY</code>, <code>H3_REQUEST_REJECTED</code>); safe to retry on a new connection</td>
+<td>the server did not process the request (<code>GOAWAY</code>, <code>H3_REQUEST_REJECTED</code>); safe to retry on a new connection. <code>neverSent</code> (<em>experimental</em>): nothing of it left this client, after a known <code>GOAWAY</code>, or an Extended CONNECT or WebTransport session on a connection that ended, or ended before the server's SETTINGS came</td>
 </tr>
 <tr>
 <td><code>Http3Exception.MessageError(streamId, reason)</code></td>
@@ -327,7 +343,7 @@ connection itself. The other way round, a section above the peer's <code>SETTING
 writing; refused trailers also reset the stream with <code>H3_REQUEST_CANCELLED</code>, since the body already went out. Refused request
 trailers reset the stream with <code>H3_REQUEST_CANCELLED</code>, and <code>request</code> (or, once the response began, its body and
 <code>trailers</code>) fails with <code>FieldSectionTooLarge</code>. <code>request.remoteAddress</code> follows the client's path when it migrates.</p>
-<p>Slow and oversized heads (RFC 9114 section 10.5, RFC 9000 section 21.6): a request head must be complete within
+<p>Slow and oversized heads (RFC 9114 section 10.5, <a class="rfc" href="../rfc/9000.html#r-21-6-slowloris">RFC 9000 section 21.6</a>): a request head must be complete within
 <code>Http3Settings.maxHeaderBlockTime</code> (10 s) of its stream's first byte, or the stream is reset with <code>H3_REQUEST_REJECTED</code>
 before the application sees it (the client may send it again); any other field section (trailers, and on a client each
 response head) must arrive within the same time of its frame header, or the request is cancelled with
@@ -366,9 +382,9 @@ GREASE frames and empty DATA frames beyond the first 8 of a stream, the control 
 unidirectional streams that end or are reset before their type, PRIORITY_UPDATE floods) spends tokens of a glitch bucket (1000 tokens, 33 per second); an empty bucket closes the
 connection with <code>H3_EXCESSIVE_LOAD</code>. <code>http3Settings { expert { glitchProtection = false } }</code> (delicate) turns this off.</p>
 <h2 id="qlog">qlog <a class="anchor" href="#qlog" aria-label="Link to this section">#</a></h2>
-<p>A connection whose QUIC configuration has a qlog sink (<a href="quic.html#qlog">QUIC: qlog</a>) gets its HTTP/3 events in the same
+<p>A connection whose QUIC configuration has a qlog sink (<a href="quic-operations.html#qlog">QUIC: qlog</a>) gets its HTTP/3 events in the same
 trace as the transport's, in the schema of that trace: qlog 0.3 with the events of draft-ietf-quic-qlog-h3-events-04
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/adr/0021-qlog-http3-events.md">ADR-0021</a>). Every frame sent and read is there as <code>http:frame_created</code> or
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/adr/0021-qlog-http3-events.md">ADR-0021</a>). Every frame sent and read is there as <code>http:frame_created</code> or
 <code>http:frame_parsed</code> with its stream, its length and its contents (the fields of a HEADERS frame, the settings of a
 SETTINGS frame, the identifier of a GOAWAY); unidirectional streams as <code>http:stream_type_set</code>; SETTINGS also as
 <code>http:parameters_set</code> and, for a 0-RTT client, the remembered ones as <code>http:parameters_restored</code>; the QPACK dynamic
@@ -470,7 +486,7 @@ DATAGRAM frame is answered <code>TooLarge</code>, not sent as a capsule. <code>C
 so collect <code>capsules</code> even when only datagrams matter, or list no <code>knownTypes</code>. <code>send</code>, <code>close()</code> and a falling-back
 <code>sendDatagram</code> have no deadline of their own while the peer withholds flow-control credit; cancelling <code>close()</code> leaves
 the writer running in the connection, so bound them with <code>withTimeout</code> and <code>reset</code> the stream when it expires. Options:
-<a href="configuration.html#low-level">configuration reference</a>. The Capsule Protocol is only available on HTTP/3;
+<a href="configuration-low-level.html#low-level">configuration reference</a>. The Capsule Protocol is only available on HTTP/3;
 HTTP/1.1 and HTTP/2 upgrades are not supported. CONNECT-UDP builds on it: <a href="#connect-udp-experimental">CONNECT-UDP</a>.</p>
 <h2 id="connect-udp-experimental">CONNECT-UDP (experimental) <a class="anchor" href="#connect-udp-experimental" aria-label="Link to this section">#</a></h2>
 <p>CONNECT-UDP (RFC 9298, &quot;Proxying UDP in HTTP&quot;, the UDP part of MASQUE) tunnels UDP through an HTTP/3 proxy: the client
@@ -522,7 +538,7 @@ unreachable is ignored and counted in <code>stats.ignoredUnreachable</code>). Th
 with its socket, when the client ends the stream (our side ends too), resets it or its connection is gone; when the
 socket fails (the stream is reset and stopped with <code>H3_CONNECT_ERROR</code>); or after <code>idleTimeout</code> without traffic (two
 minutes, the floor section 3.1 sets; FIN and <code>STOP_SENDING H3_NO_ERROR</code>). <code>activeTunnels</code> and <code>stats</code> show what it does.
-Options: <a href="configuration.html#low-level">configuration reference</a>.</p>
+Options: <a href="configuration-low-level.html#low-level">configuration reference</a>.</p>
 <p>A client opens a tunnel with <code>connectUdp</code> on a connection to the proxy. The template is checked against section 2 when
 it is parsed and the target against section 3 before anything is sent (<code>IllegalArgumentException</code>); an answer other than
 a 2xx fails with <code>Http3Exception.ConnectRejected</code>, whose <code>headers</code> carry the proxy's <code>proxy-status</code>.</p>
@@ -545,7 +561,7 @@ connection runs end to end through the proxy (TLS to the target, the proxy sees 
 no ECN, GSO or Don't Fragment, so the inner connection keeps to 1200-byte datagrams; those must fit the HTTP datagrams of
 the connection to the proxy, which needs that connection's path MTU above about 1250 bytes: the accelerated socket sets
 Don't Fragment and DPLPMTUD finds it within a few round trips, while over a 1200-byte path the inner handshake times out
-(RFC 9000 section 14 needs 1200-byte datagrams end to end). A server's preferred address is unreachable through a tunnel;
+(<a class="rfc" href="../rfc/9000.html#r-14-dplpmtud-mtu-1200-minimum">RFC 9000 section 14</a> needs 1200-byte datagrams end to end). A server's preferred address is unreachable through a tunnel;
 closing the inner endpoint closes its tunnel.</p>
 <h2 id="webtransport-experimental">WebTransport (experimental) <a class="anchor" href="#webtransport-experimental" aria-label="Link to this section">#</a></h2>
 <p>WebTransport over HTTP/3 (draft-ietf-webtrans-http3-17) is experimental (<code>@ExperimentalKuicksilverApi</code>): sessions,
@@ -570,7 +586,7 @@ name a draft), and after 0-RTT a client takes a draft-17 server's
 WebTransport settings as the new connection sends them, while it holds a draft-16 or draft-14 server to those it kept
 (their section 3.2).
 Interop note: Safari 27.2 speaks draft-14 and sends <code>reset_stream_at</code>, which draft-14 needs
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23">interop</a>). The client waits
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23">interop</a>). The client waits
 ten seconds for the server's SETTINGS and ten more for the answer to its CONNECT (<code>WebTransportException.Timeout</code>). Check the <code>origin</code> field before accepting a browser's session. The client offers application
 protocols in <code>WT-Available-Protocols</code> and the server picks one of <code>availableProtocols</code>; a choice the client did not
 offer fails <code>webTransport</code> with <code>WebTransportException.Alpn</code> (a <code>WT-Protocol</code> that is not a valid Structured Field
@@ -714,13 +730,22 @@ println(session.receiveDatagram().size)
 session.close(<span class="tok-n">0</span>, <span class="tok-s">"done"</span>)
 </code></pre>
 
-<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="quic.html"><span>Previous</span>QUIC with Kuicksilver</a><a rel="next" href="tls.html"><span>Next</span>TLS with Kuicksilver</a></nav>
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="quic-operations.html"><span>Previous</span>QUIC testing, errors, shutdown and qlog</a><a rel="next" href="tls.html"><span>Next</span>TLS with Kuicksilver</a></nav>
 </main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#qpack">QPACK</a></li><li class="h2"><a href="#messages-and-errors">Messages and errors</a></li><li class="h2"><a href="#endpoints-and-connections">Endpoints and connections</a></li><li class="h2"><a href="#client-requests">Client requests</a></li><li class="h2"><a href="#0-rtt-opt-in-experimental">0-RTT (opt-in, experimental)</a></li><li class="h2"><a href="#serving-requests">Serving requests</a></li><li class="h2"><a href="#shutdown-and-goaway">Shutdown and GOAWAY</a></li><li class="h2"><a href="#qlog">qlog</a></li><li class="h2"><a href="#priorities">Priorities</a></li><li class="h2"><a href="#extended-connect-and-datagrams">Extended CONNECT and datagrams</a></li><li class="h3"><a href="#capsules-experimental">Capsules (experimental)</a></li><li class="h2"><a href="#connect-udp-experimental">CONNECT-UDP (experimental)</a></li><li class="h2"><a href="#webtransport-experimental">WebTransport (experimental)</a></li></ul></nav></aside></div>
 <script>
 (function () {
   "use strict";
   var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
   var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
   if (navigator.clipboard) each("main pre", function (pre) {
     var wrap = d.createElement("div"), btn = d.createElement("button");
     wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
@@ -753,6 +778,57 @@ session.close(<span class="tok-n">0</span>, <span class="tok-s">"done"</span>)
   d.addEventListener("keydown", function (e) {
     if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
   });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
   var box = d.getElementById("ksl-search");
   if (!box) return;
   var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
@@ -782,12 +858,18 @@ session.close(<span class="tok-n">0</span>, <span class="tok-s">"done"</span>)
     if (!terms.length) return show(false);
     index.forEach(function (p) {
       var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
-      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
-      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
       p.h.forEach(function (h, j) {
-        var hsc = score(terms, hs[j], t);
-        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
       });
+      // the page itself only when its title has every term and no section heading has them all, or no section
+      // matched: one page is listed once (a section hit leads into it already)
+      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
     });
     hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
     if (!hits.length) {

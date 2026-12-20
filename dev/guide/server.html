@@ -35,6 +35,12 @@ details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); le
   border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
 details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
 details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
 .badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
@@ -56,6 +62,11 @@ nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line);
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
 nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
 nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
@@ -84,6 +95,11 @@ pre code { font-size: inherit; }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
 th { text-align: left; }
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
+th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
@@ -112,9 +128,9 @@ p.note { color: var(--muted); }
 </head>
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
-<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/server.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/server.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html" aria-current="page">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>b7c249d</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/server.html" aria-current="true"><span>dev</span><span class="devof">main at <code>b7c249d</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/guide/server.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/b7c249d3d2be25ed8a435537486cc94831674123" title="b7c249d3d2be25ed8a435537486cc94831674123"><code>b7c249d3d2be</code></a> (2026-12-19T23:53:10Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html" aria-current="page">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li><li><a href="troubleshooting-reference.html">Exceptions, Ktor engines and key logging</a></li></ul></li><li><a href="platforms.html">Platforms</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="ktor-server-engine">Ktor server engine</h1>
 <p><strong>What this page is for.</strong> What <code>embeddedServer(Kuicksilver)</code> serves and how: the TLS connector, connection
 limits, HTTP/3 and HTTP/2 on the server, h2c, turning HTTP/3 off, the CONNECT-UDP proxy and a graceful stop.</p>
@@ -222,7 +238,7 @@ full: EMFILE, ENFILE) is retried after 5 ms, doubling up to 1 s, instead of at o
 10 s with the number of failures left out. A listener that can no longer accept (its socket closed under the loop:
 on the JVM and Android, the TCP selector of the connector died or closed; or any other failure of the accept loop)
 closes its socket and logs an ERROR; it is never reopened, while the other connectors and the server keep running, so a
-health check needs one probe per TCP port (<a href="troubleshooting.html#a-tcp-connector-stops-accepting">troubleshooting</a>).
+health check needs one probe per TCP port (<a href="troubleshooting-reference.html#a-tcp-connector-stops-accepting">troubleshooting</a>).
 How many connections a connector holds, in all and per client address, is bounded too:
 <a href="#connection-limits">Connection limits</a>.</li>
 <li>A TLS handshake failure closes only that connection. <code>resolvedConnectors()</code> reports the real ports when you bind port
@@ -275,7 +291,7 @@ warning that says so, then one at most every 5 minutes (<a href="deployment.html
 picks the TCP port first, so its UDP twin may be taken: the pair is then bound again on a new port, up to 16 times,
 every other time with the UDP port picked first and TCP taking the same number, after which the connector serves
 HTTP/1.1 alone with a warning. A fixed port whose UDP side is taken fails the start. HTTP/1.1
-responses then carry <code>Alt-Svc: h3=&quot;:&lt;port&gt;&quot;; ma=86400</code> so clients can switch (RFC 7838) — unless the application set
+responses then carry <code>Alt-Svc: h3=&quot;:&lt;port&gt;&quot;; ma=86400</code> so clients can switch (<a class="rfc" href="../rfc/7838.html">RFC 7838</a>) — unless the application set
 its own <code>Alt-Svc</code>, or the response is a 421; HTTP/2 responses carry it too, with an ALTSVC frame besides (see
 <a href="#http2-on-the-server">HTTP/2 on the server</a>); <code>http3 { altSvc = false }</code> turns both off. At the start the engine logs
 at Info that HTTP/3 is advertised for the UDP port, which must be open.</p>
@@ -291,14 +307,14 @@ idle timeout, streams, windows, path MTU), <code>settings { }</code> (<code>Http
 <code>endpoint { }</code> for each listener's QUIC endpoint: <code>loops</code> (endpoint loops on the UDP port, every platform with a QUIC
 server), <code>maxConnections</code>, <code>maxConnectionsPerIp</code>, <code>acceptQueue</code>, <code>admission</code> (Retry policy, Ktor-Netty's
 <code>quicTokenHandler</code>), <code>maxConnectionLifetime</code>, <code>loadBalancer</code> (QUIC-LB connection IDs, experimental;
-<code>engine.updateLoadBalancer</code> changes them, <a href="quic.html#behind-a-load-balancer">QUIC: Behind a load balancer</a>; the connection
+<code>engine.updateLoadBalancer</code> changes them, <a href="quic-servers.html#behind-a-load-balancer">QUIC: Behind a load balancer</a>; the connection
 ID length follows it) and <code>expert { }</code> (<code>connectionIdLength</code>, 8 bytes by default and refused next to <code>loadBalancer</code>, and
 the admission internals). The engine derives what follows from other options (<code>expert { resetStreamAt }</code>
 and <code>cancelErrorCode</code> in <code>quic { }</code>; <code>enableConnectProtocol</code>, <code>h3Datagram</code>, <code>webTransport</code>, <code>earlyData</code> in
 <code>settings { }</code>) and refuses them when assigned, naming the option. UDP socket buffer sizes are not configurable yet.</p>
 <p>The engine serves HTTP/3 on every target, Kotlin/Native Linux, Apple and Windows included (the accelerated <code>ksl</code> socket,
 ADR-0006); <code>http3 { endpoint { loops } }</code> above 1 works wherever HTTP/3 does: a socket per loop with <code>SO_REUSEPORT</code> on Linux and Android,
-one socket routed by connection ID in process on macOS, iOS and Windows (<a href="quic.html#several-loops-on-one-port">QUIC: Several loops on one port</a>).
+one socket routed by connection ID in process on macOS, iOS and Windows (<a href="quic-servers.html#several-loops-on-one-port">QUIC: Several loops on one port</a>).
 Where a QUIC server cannot run, the engine logs a warning and serves
 HTTP/1.1 only, without <code>Alt-Svc</code>. A <code>tlsConnector</code> with an <code>sniSelector</code> serves HTTP/3 too: the same selector picks the
 identity of each QUIC handshake (<a href="engine-tls.html#certificate-per-name-sni">Certificate per name</a>).</p>
@@ -329,7 +345,7 @@ section 9.2).</p>
 connection's, whatever the request's <code>:scheme</code>), <code>:authority</code> appears as the <code>Host</code> header and split <code>cookie</code> fields as one (RFC 9113 section 8.2.3). Responses
 go out without connection-specific headers (<code>Connection</code>, <code>Keep-Alive</code>, <code>Transfer-Encoding</code>, <code>Upgrade</code> are dropped), a
 response to HEAD, a 204 or a 304 without content. The engine's <code>Alt-Svc</code> goes out both ways: as the field on every
-response, as on HTTP/1.1, and as an ALTSVC frame (RFC 7838 section 4) on the request stream ahead of the response, once
+response, as on HTTP/1.1, and as an ALTSVC frame (<a class="rfc" href="../rfc/7838.html#r-4-altsvc-frame-server">RFC 7838 section 4</a>) on the request stream ahead of the response, once
 per origin and value on the connection and again 12 hours (half the advertised <code>ma</code>) after the last one, so a client on a
 long-lived connection learns it again. Section 3 recommends the frame (&quot;When using HTTP/2 ([RFC7540]), servers SHOULD
 instead send an ALTSVC frame&quot;) and keeps the field valid (&quot;Note that, despite this recommendation, Alt-Svc header fields
@@ -354,7 +370,7 @@ indexed must keep that representation: pass its name to <code>neverIndex</code> 
 Over HTTP/3 the same API carries QPACK's 'N' bit (RFC 9204 section 4.5.4); over HTTP/1.1 the list is empty and
 <code>neverIndex</code> changes nothing.</p>
 <p><code>http2 { settings { } }</code> (<code>Http2Settings.Builder</code>) holds the windows, <code>maxConcurrentStreams</code> (100), the field-section
-limit and, in <code>floodLimits { }</code>, the flood limits of the core (<a href="configuration.html#ktor-server">configuration reference</a>).
+limit and, in <code>floodLimits { }</code>, the flood limits of the core (<a href="configuration-ktor.html#ktor-server">configuration reference</a>).
 The engine's deadlines apply: the client's connection preface must arrive within <code>requestHeaderTimeout</code> of the accepted
 connection (TLS included), else GOAWAY and close; each field block must arrive within it too (else GOAWAY with
 ENHANCE_YOUR_CALM); a request body that sends no byte for <code>tcp { idleTimeout }</code> fails the handler's read and is
@@ -382,7 +398,7 @@ address, and one flooder would lock them all out.</p>
 <p>The server passes h2spec 2.6.0 (all 146 cases, <code>tools/interop/h2spec.sh</code>, over TLS and over h2c), with its default
 configuration. HTTP/2 is on by default since 0.3.0; its tuning API is experimental.</p>
 <h2 id="h2c-on-the-server">h2c on the server <a class="anchor" href="#h2c-on-the-server" aria-label="Link to this section">#</a></h2>
-<p>HTTP/2 over cleartext TCP with prior knowledge (h2c, RFC 9113 section 3.3; experimental, off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>)
+<p>HTTP/2 over cleartext TCP with prior knowledge (h2c, RFC 9113 section 3.3; experimental, off by default; <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/adr/0018-h2c-and-coalescing-in-030.md">ADR-0018</a>)
 is for a server behind a TLS-terminating proxy or load balancer, inside a service mesh whose sidecar does the TLS, and
 for gRPC between services: the hop from the proxy to the server keeps HTTP/2's multiplexing instead of falling back to
 HTTP/1.1. It is turned on per plain connector:</p>
@@ -419,7 +435,7 @@ on a plain connection (RFC 9110 section 7.4): 421, unless the connector's client
 <p><strong>Cleartext.</strong> Nothing authenticates the client or protects the bytes (CWE-319): serve h2c only behind a trusted network
 or proxy (a loopback hop, a private network, a sidecar that does mTLS), never on a port the internet reaches. When the
 front is an HTTP/1.1 proxy that turns requests into h2c, the server's HTTP/2 message checks (connection-specific fields,
-<code>content-length</code> against the content) reject what would smuggle a second request (<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/spec/threat-model.md#3-23-1-h2c">threat model 3.23.1</a>).</p>
+<code>content-length</code> against the content) reject what would smuggle a second request (<a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/threat-model.md#3-23-1-h2c">threat model 3.23.1</a>).</p>
 <h2 id="turning-http3-off-on-the-server">Turning HTTP/3 off on the server <a class="anchor" href="#turning-http3-off-on-the-server" aria-label="Link to this section">#</a></h2>
 <p>A running server can stop advertising HTTP/3, or take it out of service, without a restart: set
 <code>engine.http3Advertising</code> (experimental) from wherever your remote configuration arrives — a config poll, an admin
@@ -474,7 +490,7 @@ server.engine.http3Advertising = Http3Advertising.On
 </tr>
 </tbody>
 </table>
-<p>RFC 7838 section 3: &quot;A field value containing the special value &quot;clear&quot; indicates that the origin requests all
+<p><a class="rfc" href="../rfc/7838.html#r-alt-svc">RFC 7838 section 3</a>: &quot;A field value containing the special value &quot;clear&quot; indicates that the origin requests all
 alternatives for that origin to be invalidated&quot;. An HTTP/3 response may send it too, since section 2.2 says
 &quot;Alternative services are fully authoritative for the origin in question, including the ability to clear or update
 cached alternative service entries&quot;.</p>
@@ -485,7 +501,7 @@ change; every new client Initial is checked when the QUIC endpoint admits it. Th
 <code>http3 { altSvc = true }</code>. With <code>altSvc = false</code> no <code>Alt-Svc</code> is sent in any mode, but <code>Drain</code> still sends GOAWAY and refuses new
 QUIC connections. An <code>Alt-Svc</code> the application sets itself is left as it is in every mode, and a 421 gets none.</li>
 <li><code>Clear</code> stops the advertising and withdraws it: a client drops the alternative at its next response, over HTTP/1.1 or
-HTTP/3. A connection it already has may go on serving it (RFC 7838 section 2.2 lets a client keep using one); to move
+HTTP/3. A connection it already has may go on serving it (<a class="rfc" href="../rfc/7838.html#r-2-2-cache-bounds">RFC 7838 section 2.2</a> lets a client keep using one); to move
 those connections to TCP, use <code>Drain</code>.</li>
 <li><code>Drain</code> sends GOAWAY to every live HTTP/3 connection at once, as a <a href="#graceful-stop">graceful stop</a> does, and to every
 connection whose handshake completes while it is set. The requests in flight complete; once the last response is
@@ -493,7 +509,7 @@ acknowledged the client closes the connection (a Kuicksilver client does), or th
 <strong>Not bounded:</strong> <code>Drain</code> has no grace deadline (RFC 9114 section 5.2 sets none), so a long-lived stream (a WebSocket
 or WebTransport session over HTTP/3) keeps its connection until the application or the client ends it.
 To cut such sessions, stop the server (its grace period applies) or end them in the application.</li>
-<li>A new client is refused with a stateless Initial CONNECTION_CLOSE carrying CONNECTION_REFUSED, as RFC 9000 section
+<li>A new client is refused with a stateless Initial CONNECTION_CLOSE carrying CONNECTION_REFUSED, as <a class="rfc" href="../rfc/9000.html">RFC 9000</a> section
 5.2.2 asks: &quot;If a server refuses to accept a new connection, it SHOULD send an Initial packet containing a
 CONNECTION_CLOSE frame with error code CONNECTION_REFUSED&quot; (sections 10.2.3 and 20.1). It is under the endpoint's
 stateless rate limit, runs before <code>http3 { endpoint { admission } }</code> (which is not asked), unless a hard limit
@@ -551,7 +567,7 @@ of it goes out as it is. The proxy's configuration is code (a filter, a resolver
 <h2 id="graceful-stop">Graceful stop <a class="anchor" href="#graceful-stop" aria-label="Link to this section">#</a></h2>
 <p><code>stop(gracePeriodMillis, timeoutMillis)</code> stops accepting TCP connections, sends GOAWAY on every live HTTP/3 connection at
 once (RFC 9114 section 5.2) and shuts each HTTP/3 endpoint down with the same grace period
-(<a href="quic.html#graceful-shutdown">QUIC: Graceful shutdown</a>): a new QUIC client is refused at its first Initial with
+(<a href="quic-operations.html#graceful-shutdown">QUIC: Graceful shutdown</a>): a new QUIC client is refused at its first Initial with
 CONNECTION_REFUSED instead of waiting for a handshake timeout, a handshake already in flight still completes and its
 connection gets GOAWAY at once, and the calls in flight finish. An HTTP/1.1 connection reads no further request: one
 idle between requests (keep-alive) closes at once, one with a request in flight (or whose request head has started to
@@ -568,7 +584,7 @@ Kuicksilver client does), or the server a quarter of the grace period later (thr
 smoothed round trips). A browser or curl keeps an idle connection open, so that wait is what a stop takes with one
 connected; with the quarter, <code>ApplicationEngine.stop()</code>'s defaults (500, 500) end gracefully on a low-latency path (a few milliseconds of
 RTT). Where the round trip is longer, the GOAWAY round (two RTTs, at least 50 ms), that wait and the QUIC closing period
-(three PTOs, RFC 9000 section 10.2) can exceed a short grace period: give it a second or more. At the end of the grace
+(three PTOs, <a class="rfc" href="../rfc/9000.html#r-5-2-2-refusing-a-connection-the-server-cannot">RFC 9000 section 10.2</a>) can exceed a short grace period: give it a second or more. At the end of the grace
 period the calls still running are cancelled and the connections left are closed with H3_NO_ERROR (TCP connections still
 writing a response are aborted instead of drained); the stop then waits for those calls to end, until <code>timeoutMillis</code>
 after it began at most. As in Ktor's CIO engine, a stop with the timeout equal to the grace period, as
@@ -633,6 +649,15 @@ one and no cleartext port can sit next to it there; use <code>embeddedServer</co
   "use strict";
   var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
   var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
   if (navigator.clipboard) each("main pre", function (pre) {
     var wrap = d.createElement("div"), btn = d.createElement("button");
     wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
@@ -665,6 +690,57 @@ one and no cleartext port can sit next to it there; use <code>embeddedServer</co
   d.addEventListener("keydown", function (e) {
     if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
   });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
   var box = d.getElementById("ksl-search");
   if (!box) return;
   var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
@@ -694,12 +770,18 @@ one and no cleartext port can sit next to it there; use <code>embeddedServer</co
     if (!terms.length) return show(false);
     index.forEach(function (p) {
       var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
-      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
-      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
       p.h.forEach(function (h, j) {
-        var hsc = score(terms, hs[j], t);
-        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
       });
+      // the page itself only when its title has every term and no section heading has them all, or no section
+      // matched: one page is listed once (a section hit leads into it already)
+      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
     });
     hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
     if (!hits.length) {

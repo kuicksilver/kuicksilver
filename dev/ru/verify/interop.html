@@ -40,6 +40,12 @@ details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); le
   border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
 details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
 details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
 .badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
@@ -61,6 +67,11 @@ nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line);
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
 nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
 nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
@@ -89,6 +100,11 @@ pre code { font-size: inherit; }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
 th { text-align: left; }
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
+th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
@@ -122,23 +138,57 @@ header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decor
 .pass { color: #1a7f37; font-weight: 600; } .fail { color: #cf222e; font-weight: 600; } .warn { color: #9a6700; font-weight: 600; }
 @media (prefers-color-scheme: dark) { .pass { color: #3fb950; } .fail { color: #f85149; } .warn { color: #d29922; } }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.matrix td.cell { text-align: center; padding: 2px 6px; } table.matrix td.cell a { text-decoration: none; }
+table.matrix th.case { vertical-align: bottom; padding: 4px 2px; } table.matrix th.case span { writing-mode: vertical-rl;
+  transform: rotate(180deg); white-space: nowrap; font-size: 13px; }
+table.matrix th[scope=row] { position: sticky; left: 0; background: var(--bg); z-index: 1; }
+th.case button.sort::after { content: none; } th.case[aria-sort] span { text-decoration: underline; }
+td.cell.pass { background: rgba(26, 127, 55, 0.15); }
+td.cell.fail { background: rgba(207, 34, 46, 0.18); }
+td.cell.fail.known { background: rgba(207, 34, 46, 0.07); }
+
+td.cell.pass a, td.cell.pass span { color: var(--cell-pass); } td.cell.fail a, td.cell.fail span { color: var(--cell-fail); font-weight: 700; }
+td.cell.fail.known a, td.cell.fail.known span { color: var(--cell-known); font-weight: 400; }
+:root { --cell-pass: #116329; --cell-fail: #a40e26; --cell-known: #985252; }
+@media (prefers-color-scheme: dark) { :root { --cell-pass: #3fb950; --cell-fail: #ff7b72; --cell-known: #c47070; } }
+.rfc-filter { margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.rfc-filter > input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.rfc-filter > label { cursor: pointer; border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px; font-size: 14px; }
+.rfc-filter > input:checked + label { background: var(--hi); border-color: var(--link); font-weight: 600; }
+.rfc-filter > input:focus-visible + label { outline: 2px solid var(--link); outline-offset: 2px; }
+.rfc-filter > h3, .rfc-filter > table { flex: 0 0 100%; }
+#im-red:checked ~ table tbody tr.green { display: none; }
+td.cell.req { box-shadow: inset 0 0 0 2px var(--fg); }
+details.failed-cell { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; margin: 0 0 6px; }
+details.failed-cell:target { border-color: var(--link); } details.failed-cell pre { max-height: 20em; }
 .badges img { margin-right: 6px; }
+figure.metric { margin: 8px 0 4px; overflow-x: auto; }
+svg.chart { max-width: 100%; height: auto; }
+svg.chart .grid { stroke: var(--line); stroke-width: 1; }
+svg.chart .boundary { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+svg.chart .axis { fill: var(--muted); font-size: 11px; font-family: inherit; }
+svg.chart .line { fill: none; stroke: var(--link); stroke-width: 2; stroke-linejoin: round; }
+svg.chart .dot { fill: var(--link); stroke: var(--bg); stroke-width: 2; }
+svg.chart .spread { stroke: var(--link); stroke-width: 2; opacity: .5; }
+svg.chart .hit { fill: transparent; }
+svg.chart g:hover .dot { r: 5; }
 </style>
 </head>
 <body data-copy="Копировать" data-copied="Скопировано" data-noresults="Ничего не найдено" data-anchor="Ссылка на этот раздел">
 <a class="skip" href="#content">Перейти к содержимому</a>
-<header><a class="name" href="../../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Версия </span>dev</summary><ul><li><a href="../../../dev/ru/verify/interop.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../../0.3.0-rc1/ru/verify/interop.html"><span>0.3.0-rc1</span><span class="badge prerelease">предрелиз</span> <span class="badge latest">последняя</span></a></li><li class="all"><a href="../../../index.html">Все версии</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../../guide/index.html">Руководство</a><a href="../../api/index.html">Справочник API</a><a href="../../verify/index.html" aria-current="true">Как мы проверяем</a><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../../search-index.js" data-root="../../" hidden><label class="sr" for="ksl-q">Поиск по руководству</label><input id="ksl-q" type="search" placeholder="Поиск по руководству" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div><nav class="lang" aria-label="Язык"><a hreflang="en" lang="en" href="../../verify/interop.html">English</a> <a hreflang="ru" lang="ru" href="../../ru/verify/interop.html" aria-current="page">Русский</a> <a hreflang="zh-CN" lang="zh-CN" href="../../zh/verify/interop.html">简体中文</a></nav></header>
-<div class="snapshot" role="note">Снимок разработки (development snapshot) коммита e1198453818fd9bdd5ba601f2263e0c31e7c0b5c (2026-12-13T15:37:06Z), не релиз. <a href="../../../index.html">Все релизы</a></div>
+<header><a class="name" href="../../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Версия </span>dev <span class="devof">main на <code>b7c249d</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Сборки для разработки</span><ul role="group" aria-label="Сборки для разработки"><li><a href="../../../dev/ru/verify/interop.html" aria-current="true"><span>dev</span><span class="devof">main на <code>b7c249d</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Свежий предрелиз</span><ul role="group" aria-label="Свежий предрелиз"><li><a href="../../../0.3.0-rc1/ru/verify/interop.html"><span>0.3.0-rc1</span><span class="badge prerelease">предрелиз</span> <span class="badge latest">последняя</span></a></li></ul></li><li class="all"><a href="../../../index.html">Все версии</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../../guide/index.html">Руководство</a><a href="../../api/index.html">Справочник API</a><a href="../../verify/index.html" aria-current="true">Как мы проверяем</a><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../../search-index.js" data-root="../../" hidden><label class="sr" for="ksl-q">Поиск по руководству</label><input id="ksl-q" type="search" placeholder="Поиск по руководству" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div><nav class="lang" aria-label="Язык"><a hreflang="en" lang="en" href="../../verify/interop.html">English</a> <a hreflang="ru" lang="ru" href="../../ru/verify/interop.html" aria-current="page">Русский</a> <a hreflang="zh-CN" lang="zh-CN" href="../../zh/verify/interop.html">简体中文</a></nav></header>
+<div class="snapshot" role="note" title="b7c249d3d2be25ed8a435537486cc94831674123">Снимок разработки (development snapshot) коммита b7c249d3d2be (2026-12-19T23:53:10Z), не релиз. <a href="../../../index.html">Все релизы</a></div>
 <div class="layout"><nav class="pages" aria-label="Как мы проверяем"><ul><li><a href="index.html">Как мы проверяем</a></li><li><a href="platforms.html">Матрица платформ</a></li><li class=current><a href="interop.html" aria-current=page>Взаимодействие движков (engine interop)</a></li><li><a href="conformance.html">Наборы тестов соответствия</a></li><li><a href="fuzzing.html">Фаззинг и мутационное тестирование</a></li><li><a href="sizes.html">Размеры артефактов</a></li><li><a href="benchmarks.html">Бенчмарки</a></li><li><a href="rfc.html">Соответствие RFC</a></li><li><a href="how.html">Процесс</a></li></ul></nav><main id="content">
 <p class="note">Перевод не вычитан носителем языка. Основной считается английская страница: <a href="../../verify/interop.html" hreflang="en" lang="en">English</a></p>
 <h1>Взаимодействие движков (engine interop)</h1>
-<p class="prov">Данные из успешного прогона build.yml для коммита e1198453818fd9bdd5ba601f2263e0c31e7c0b5c, запущенного 2026-12-13 23:54 UTC. <a href="https://github.com/kuicksilver/kuicksilver/actions/runs/49181508003">Прогон CI 49181508003</a></p><p>Ktor-движки Kuicksilver (клиент и сервер) против движков Netty и CIO из Ktor, OkHttp, HttpClient из JDK и кодеков HTTP/2 и HTTP/3 из Netty — в одной JVM через loopback. Сценарии и найденные расхождения описаны в <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/spec/interop.md">docs/spec/interop.md</a></p>
+<p class="prov">Данные из успешного прогона build.yml для коммита b7c249d3d2be25ed8a435537486cc94831674123, запущенного 2026-12-20 02:20 UTC. <a href="https://github.com/kuicksilver/kuicksilver/actions/runs/50569814234">Прогон CI 50569814234</a></p><p>Ktor-движки Kuicksilver (клиент и сервер) против движков Netty и CIO из Ktor, OkHttp, HttpClient из JDK и кодеков HTTP/2 и HTTP/3 из Netty — в одной JVM через loopback. Сценарии и найденные расхождения описаны в <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/interop.md">docs/spec/interop.md</a></p>
 <h2>Клиент × сервер</h2>
-<table><thead><tr><th>Клиент \ сервер</th><th>Ktor CIO</th><th>Ktor Netty</th><th>Kuicksilver</th><th>Netty</th></tr></thead><tbody><tr><td>JDK HttpClient</td><td>—</td><td>—</td><td><span class="pass">h1/clear (Upgrade: h2c not taken) ✓</span> <span class="pass">h2 ✓</span> <span class="pass">wss ✓</span></td><td>—</td></tr><tr><td>Ktor CIO</td><td>—</td><td>—</td><td><span class="pass">TLS 1.2 refused ✓</span> <span class="pass">h1/clear ✓</span> <span class="pass">ws ✓</span></td><td>—</td></tr><tr><td>Ktor Java</td><td>—</td><td>—</td><td><span class="pass">h1/TLS ✓</span> <span class="pass">h2 ✓</span> <span class="pass">wss ✓</span></td><td>—</td></tr><tr><td>Ktor OkHttp</td><td>—</td><td>—</td><td><span class="pass">h1/TLS ✓</span> <span class="pass">h2 ✓</span> <span class="pass">h2c ✓</span> <span class="pass">wss ✓</span></td><td>—</td></tr><tr><td>Kuicksilver</td><td><span class="pass">h1/clear ✓</span> <span class="pass">ws ✓</span></td><td><span class="pass">h1/TLS ✓</span> <span class="pass">h2 ✓</span> <span class="pass">h2c ✓</span> <span class="pass">h3 ✓</span> <span class="pass">wss ✓</span></td><td>—</td><td><span class="pass">h2 ✓</span> <span class="pass">h2c ✓</span></td></tr><tr><td>Netty HTTP/3</td><td>—</td><td>—</td><td><span class="pass">h3 ✓</span></td><td>—</td></tr><tr><td>OkHttp</td><td>—</td><td>—</td><td><span class="pass">h2 ✓</span> <span class="pass">h2c ✓</span> <span class="pass">wss ✓</span></td><td>—</td></tr></tbody></table>
+<table class=sortable><thead><tr><th scope="col">Клиент \ сервер</th><th scope="col">Ktor CIO</th><th scope="col">Ktor Netty</th><th scope="col">Kuicksilver</th><th scope="col">Netty</th></tr></thead><tbody><tr><td>JDK HttpClient</td><td>—</td><td>—</td><td><span class="pass">h1/clear (Upgrade: h2c not taken) ✓</span> <span class="pass">h2 ✓</span> <span class="pass">wss ✓</span></td><td>—</td></tr><tr><td>Ktor CIO</td><td>—</td><td>—</td><td><span class="pass">TLS 1.2 refused ✓</span> <span class="pass">h1/clear ✓</span> <span class="pass">ws ✓</span></td><td>—</td></tr><tr><td>Ktor Java</td><td>—</td><td>—</td><td><span class="pass">h1/TLS ✓</span> <span class="pass">h2 ✓</span> <span class="pass">wss ✓</span></td><td>—</td></tr><tr><td>Ktor OkHttp</td><td>—</td><td>—</td><td><span class="pass">h1/TLS ✓</span> <span class="pass">h2 ✓</span> <span class="pass">h2c ✓</span> <span class="pass">wss ✓</span></td><td>—</td></tr><tr><td>Kuicksilver</td><td><span class="pass">h1/clear ✓</span> <span class="pass">ws ✓</span></td><td><span class="pass">h1/TLS ✓</span> <span class="pass">h2 ✓</span> <span class="pass">h2c ✓</span> <span class="pass">h3 ✓</span> <span class="pass">wss ✓</span></td><td>—</td><td><span class="pass">h2 ✓</span> <span class="pass">h2c ✓</span></td></tr><tr><td>Netty HTTP/3</td><td>—</td><td>—</td><td><span class="pass">h3 ✓</span></td><td>—</td></tr><tr><td>OkHttp</td><td>—</td><td>—</td><td><span class="pass">h2 ✓</span> <span class="pass">h2c ✓</span> <span class="pass">wss ✓</span></td><td>—</td></tr></tbody></table>
 <h2>Пары</h2>
-<table><thead><tr><th>Клиент</th><th>Сервер</th><th>Протокол</th><th class=num>Тесты</th><th class=num>Прошли</th><th class=num>Упали</th><th class=num>Пропущены</th><th>Статус</th></tr></thead><tbody><tr><td>JDK HttpClient</td><td>Kuicksilver</td><td>h1/clear (Upgrade: h2c not taken)</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>JDK HttpClient</td><td>Kuicksilver</td><td>h2</td><td class=num>2</td><td class=num>2</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>JDK HttpClient</td><td>Kuicksilver</td><td>wss</td><td class=num>3</td><td class=num>3</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor CIO</td><td>Kuicksilver</td><td>TLS 1.2 refused</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor CIO</td><td>Kuicksilver</td><td>h1/clear</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor CIO</td><td>Kuicksilver</td><td>ws</td><td class=num>9</td><td class=num>9</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor Java</td><td>Kuicksilver</td><td>h1/TLS</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor Java</td><td>Kuicksilver</td><td>h2</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor Java</td><td>Kuicksilver</td><td>wss</td><td class=num>9</td><td class=num>9</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor OkHttp</td><td>Kuicksilver</td><td>h1/TLS</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor OkHttp</td><td>Kuicksilver</td><td>h2</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor OkHttp</td><td>Kuicksilver</td><td>h2c</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor OkHttp</td><td>Kuicksilver</td><td>wss</td><td class=num>9</td><td class=num>9</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor CIO</td><td>h1/clear</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor CIO</td><td>ws</td><td class=num>9</td><td class=num>9</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor Netty</td><td>h1/TLS</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor Netty</td><td>h2</td><td class=num>20</td><td class=num>20</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor Netty</td><td>h2c</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor Netty</td><td>h3</td><td class=num>20</td><td class=num>20</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor Netty</td><td>wss</td><td class=num>12</td><td class=num>12</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Netty</td><td>h2</td><td class=num>5</td><td class=num>5</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Netty</td><td>h2c</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Netty HTTP/3</td><td>Kuicksilver</td><td>h3</td><td class=num>5</td><td class=num>5</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>OkHttp</td><td>Kuicksilver</td><td>h2</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>OkHttp</td><td>Kuicksilver</td><td>h2c</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>OkHttp</td><td>Kuicksilver</td><td>wss</td><td class=num>3</td><td class=num>3</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr></tbody></table>
+<table class=sortable><thead><tr><th scope="col">Клиент</th><th scope="col">Сервер</th><th scope="col">Протокол</th><th scope="col" class=num>Тесты</th><th scope="col" class=num>Прошли</th><th scope="col" class=num>Упали</th><th scope="col" class=num>Пропущены</th><th scope="col">Статус</th></tr></thead><tbody><tr><td>JDK HttpClient</td><td>Kuicksilver</td><td>h1/clear (Upgrade: h2c not taken)</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>JDK HttpClient</td><td>Kuicksilver</td><td>h2</td><td class=num>2</td><td class=num>2</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>JDK HttpClient</td><td>Kuicksilver</td><td>wss</td><td class=num>3</td><td class=num>3</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor CIO</td><td>Kuicksilver</td><td>TLS 1.2 refused</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor CIO</td><td>Kuicksilver</td><td>h1/clear</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor CIO</td><td>Kuicksilver</td><td>ws</td><td class=num>9</td><td class=num>9</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor Java</td><td>Kuicksilver</td><td>h1/TLS</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor Java</td><td>Kuicksilver</td><td>h2</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor Java</td><td>Kuicksilver</td><td>wss</td><td class=num>9</td><td class=num>9</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor OkHttp</td><td>Kuicksilver</td><td>h1/TLS</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor OkHttp</td><td>Kuicksilver</td><td>h2</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor OkHttp</td><td>Kuicksilver</td><td>h2c</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Ktor OkHttp</td><td>Kuicksilver</td><td>wss</td><td class=num>9</td><td class=num>9</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor CIO</td><td>h1/clear</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor CIO</td><td>ws</td><td class=num>9</td><td class=num>9</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor Netty</td><td>h1/TLS</td><td class=num>19</td><td class=num>19</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor Netty</td><td>h2</td><td class=num>20</td><td class=num>20</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor Netty</td><td>h2c</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor Netty</td><td>h3</td><td class=num>20</td><td class=num>20</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Ktor Netty</td><td>wss</td><td class=num>12</td><td class=num>12</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Netty</td><td>h2</td><td class=num>5</td><td class=num>5</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Kuicksilver</td><td>Netty</td><td>h2c</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>Netty HTTP/3</td><td>Kuicksilver</td><td>h3</td><td class=num>5</td><td class=num>5</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>OkHttp</td><td>Kuicksilver</td><td>h2</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>OkHttp</td><td>Kuicksilver</td><td>h2c</td><td class=num>1</td><td class=num>1</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr><tr><td>OkHttp</td><td>Kuicksilver</td><td>wss</td><td class=num>3</td><td class=num>3</td><td class=num>0</td><td class=num>0</td><td><span class="pass">успех</span></td></tr></tbody></table>
 <p class="warn">Тестов без пары в tools/docs/engine-pairs.tsv (не показаны): 1.</p>
 <h2>QUIC Interop Runner</h2>
+
 <p class="nodata">Для этого коммита не запускался: матрица QUIC Interop Runner гоняется раз в неделю и по запросу, а не на каждый коммит.</p>
 </main></div>
 <script>
@@ -146,6 +196,15 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   "use strict";
   var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
   var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
   if (navigator.clipboard) each("main pre", function (pre) {
     var wrap = d.createElement("div"), btn = d.createElement("button");
     wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
@@ -178,6 +237,57 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   d.addEventListener("keydown", function (e) {
     if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
   });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
   var box = d.getElementById("ksl-search");
   if (!box) return;
   var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
@@ -207,12 +317,18 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     if (!terms.length) return show(false);
     index.forEach(function (p) {
       var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
-      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
-      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
       p.h.forEach(function (h, j) {
-        var hsc = score(terms, hs[j], t);
-        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
       });
+      // the page itself only when its title has every term and no section heading has them all, or no section
+      // matched: one page is listed once (a section hit leads into it already)
+      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
     });
     hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
     if (!hits.length) {

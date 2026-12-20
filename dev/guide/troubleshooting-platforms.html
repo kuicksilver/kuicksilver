@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troubleshooting platforms and the native library - Kuicksilver 0.3.0-SNAPSHOT</title>
+<meta name="robots" content="noindex">
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
+th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
+header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
+p.note { color: var(--muted); }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>b7c249d</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/troubleshooting-platforms.html" aria-current="true"><span>dev</span><span class="devof">main at <code>b7c249d</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/index.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/b7c249d3d2be25ed8a435537486cc94831674123" title="b7c249d3d2be25ed8a435537486cc94831674123"><code>b7c249d3d2be</code></a> (2026-12-19T23:53:10Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html" aria-current="page">Troubleshooting platforms and the native library</a></li><li><a href="troubleshooting-reference.html">Exceptions, Ktor engines and key logging</a></li></ul></li><li><a href="platforms.html">Platforms</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<div class="part-of">Part of <a href="troubleshooting.html">Troubleshooting</a></div>
+<h1>Troubleshooting platforms and the native library</h1>
+<h2 id="platforms">Platforms <a class="anchor" href="#platforms" aria-label="Link to this section">#</a></h2>
+<h3 id="the-accelerated-socket-is-not-used">The accelerated socket is not used <a class="anchor" href="#the-accelerated-socket-is-not-used" aria-label="Link to this section">#</a></h3>
+<p>The accelerated <code>ksl</code> socket brings batching, ECN, DF (so PMTUD) and, on Linux, GSO/GRO. When it cannot open, the
+endpoint uses the portable socket (NIO on the JVM, <code>ktor-network</code> on Kotlin/Native): MTU 1200, no ECN marks read, one
+datagram per call.</p>
+<ul>
+<li>When a bind of the accelerated socket is refused, the logger says once per process at <code>Warn</code>: &quot;accelerated UDP socket
+refused on <address> (<reason>); using the portable socket&quot;. The reason is the failing system call and its error
+(&quot;<step>: <strerror>&quot;, on Windows &quot;<step>: WSA error <n>&quot;).</li>
+<li>When the one-time loopback probe fails, for example because a sandbox refuses every <code>bind</code>, the same once-per-process
+warning reads &quot;accelerated UDP socket unavailable (<reason>); using the portable socket&quot;. Without a logger line (a
+<code>KuicksilverLogger.None</code> endpoint), tell by <code>QuicConnection.stats.pathMtu</code> staying at 1200 and <code>ecnState</code> never
+reaching <code>Capable</code>.</li>
+<li>A QUIC server on Kotlin/Native needs the accelerated socket; without it <code>bind</code> with a <code>server</code> throws
+<code>UnsupportedOperationException</code> (&quot;a QUIC server on Kotlin/Native needs the accelerated ksl socket (Linux, Apple,
+Windows), which is unavailable here&quot;), not <code>DontFragmentUnavailable</code>: the portable socket, client-only there (and
+without Don't Fragment), is not tried; the once-per-process warning then ends in &quot;no QUIC server without it&quot;. An
+accelerated socket the system gave no DF (a seccomp filter) fails it with <code>QuicException.DontFragmentUnavailable</code>. In
+both cases the Ktor server serves HTTP/1.1 and HTTP/2 only, logging &quot;HTTP/3 is not served on port <port>: <reason>&quot;
+(<code>http3Status</code> names the exception). A UDP port in use fails the bind with the bind's own <code>IOException</code>, as on the
+JVM: a Ktor server on a fixed port fails its start, one on port 0 tries another TCP and UDP pair.</li>
+</ul>
+<h3 id="quic-is-not-used-dontfragmentunavailable">QUIC is not used (<code>DontFragmentUnavailable</code>) <a class="anchor" href="#quic-is-not-used-dontfragmentunavailable" aria-label="Link to this section">#</a></h3>
+<p>QUIC is used only on a UDP socket that sets the Don't Fragment bit (<a class="rfc" href="../rfc/9000.html#r-14-dplpmtud-mtu-1200-minimum">RFC 9000 section 14</a>). Where it cannot,
+<code>DatagramIo.open</code> and <code>QuicEndpoint.bind</code> throw <code>QuicException.DontFragmentUnavailable</code> (&quot;QUIC not used: the UDP socket
+cannot set Don't Fragment (<a class="rfc" href="../rfc/9000.html#r-14-dplpmtud-mtu-1200-minimum">RFC 9000 section 14</a>) <on any traffic>: <why>&quot;), a Ktor server serves HTTP/1.1 and HTTP/2 only
+(<code>KuicksilverApplicationEngine.http3Status</code> says why), and the Ktor client sends the call over TCP at once
+(<code>fallback = QuicUnavailable</code>). Where only one address family lacks it, nothing is sent to that family: the connection
+ends with <code>TransportClosed</code> (NO_VIABLE_PATH) caused by the error, a server drops that family's Initials and a Ktor server
+sends no <code>Alt-Svc</code> to its clients (<code>http3Status</code> names <code>notServedFamily</code>; <code>QuicEndpoint.noDontFragmentFamily</code>).</p>
+<ul>
+<li>The JVM without the <code>ksl</code> native library below JDK 19 (no <code>IP_DONTFRAGMENT</code>): load <code>ksl</code>
+(<a href="#kslexceptionnativeload-or-kslloaderavailability-is-unavailable">native library</a>) or use JDK 19 or later. QUIC with
+kuicksilver's TLS needs <code>ksl</code> anyway.</li>
+<li>The system refuses both DF modes (probe and DO), for example a seccomp filter or a sandboxed network stack: allow
+<code>setsockopt</code> of <code>IP_MTU_DISCOVER</code> / <code>IPV6_MTU_DISCOVER</code>.</li>
+<li>Kotlin/Native when the accelerated socket cannot open: the portable <code>ktor-network</code> socket cannot set DF.</li>
+<li>Without <code>ksl</code> on Linux and Windows, an IPv6-bound dual-stack socket has no DF for IPv4-mapped traffic: IPv4
+destinations are refused, IPv6 works.</li>
+</ul>
+<h3 id="a-quic-lb-configuration-is-refused">A QUIC-LB configuration is refused <a class="anchor" href="#a-quic-lb-configuration-is-refused" aria-label="Link to this section">#</a></h3>
+<p><code>QuicEndpointConfig.Builder.build()</code> refuses a <code>loadBalancer</code> whose <code>1 + serverId + nonceLength</code> differs from
+<code>connectionIdLength</code> (&quot;loadBalancer connection IDs are N bytes…&quot;), a <code>connectionIdLength</code> below 8, an endpoint without a
+server, and a plaintext configuration (no <code>key</code>) next to a <code>preferredAddress</code>. <code>updateLoadBalancer</code> throws
+<code>IllegalStateException</code> on an endpoint built without <code>loadBalancer</code> (the Ktor engine: without <code>http3 { endpoint { loadBalancer } }</code>), and
+<code>IllegalArgumentException</code> for another length, for a server ID this endpoint used in clear that is now encrypted, or the
+other way round (draft-ietf-quic-load-balancers-21 section 9.7: give the encrypted configuration other server IDs), and for
+a <code>configId</code> the current or previous configuration still holds with another key, server ID or nonce length (&quot;configId N
+still names the configuration before it&quot;: use another codepoint, or wait one more change). <code>EndpointStats.loadBalancerNoncesExhausted</code>
+above 0, with the <code>Warn</code> line &quot;QUIC-LB: the nonces of configuration … are spent&quot;, means the endpoint issues unroutable IDs:
+roll out a configuration with a new key. <code>loadBalancerReservationFailures</code> above 0, with the <code>Warn</code> line &quot;QUIC-LB: the nonce
+reservation could not be stored&quot;, means <code>QuicLbNonceReservation.store</code> threw (a full disk, say): fix the store; it is
+retried after a back-off. <code>IllegalArgumentException</code> &quot;every configuration with this key … must bring the same
+nonceReservation&quot; means two configurations of one key (or, in clear, one nonce length) disagree about the reservation. &quot;a plaintext configuration needs a nonceReservation&quot; and &quot;an encrypted configuration needs a nonceReservation too&quot; mean a <code>QuicLbConfig</code> without a reservation:
+no nonce may repeat across restarts (draft section 9.6), so give it a <code>QuicLbNonceReservation</code>. See <a href="quic-servers.html#behind-a-load-balancer">QUIC: Behind a load balancer</a>.</p>
+<h3 id="unsupportedoperationexception-for-loops--1"><code>UnsupportedOperationException</code> for <code>loops &gt; 1</code> <a class="anchor" href="#unsupportedoperationexception-for-loops--1" aria-label="Link to this section">#</a></h3>
+<p>Since 0.3.0 <code>loops &gt; 1</code> runs on every platform: where the kernel does not balance <code>SO_REUSEPORT</code> sockets (macOS, iOS,
+Windows) or with a custom <code>io</code>, the loops share one socket (<a href="quic-servers.html#several-loops-on-one-port">QUIC: Several loops on one port</a>).
+<code>bind</code> still throws &quot;loops &gt; 1 needs the accelerated transport&quot; where the accelerated socket cannot open (a sandbox
+that refuses <code>bind</code>, a platform without <code>ksl_udp</code>) and no <code>io</code> is given: use <code>loops = 1</code> there (Ktor server:
+<code>http3 { endpoint { loops = 1 } }</code>), or several processes behind a QUIC-aware load balancer (a QUIC-LB one: <a href="quic-servers.html#behind-a-load-balancer">QUIC: Behind a load balancer</a>)
+(<a href="deployment.html#connection-ids-and-several-instances">Deploying the HTTP/3 server: Connection IDs and several instances</a>).</p>
+<h3 id="datagrams-lost-with-loops--1-on-macos-or-windows">Datagrams lost with <code>loops &gt; 1</code> on macOS or Windows <a class="anchor" href="#datagrams-lost-with-loops--1-on-macos-or-windows" aria-label="Link to this section">#</a></h3>
+<p><code>EndpointStats.datagramsDispatchDropped</code> above 0: a loop fell more than 512 datagrams behind the socket's receiver (more
+loops than cores, a blocking call on the loop, a flood of one loop's connection IDs). Its peers retransmit; the other
+loops are not held up. Use fewer loops than cores and keep blocking work off the endpoint's dispatchers.</p>
+<h3 id="windows">Windows <a class="anchor" href="#windows" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>The accelerated socket is Winsock with <code>SO_EXCLUSIVEADDRUSE</code>: a port another socket holds is refused, and one socket serves the
+port: <code>loops</code> above 1 share it (<a href="quic-servers.html#several-loops-on-one-port">Several loops on one port</a>). ECN needs a Windows that accepts <code>IP_ECN</code> (probed when the socket opens, verified on Windows 11); USO/URO are used where Windows grants them
+(<code>DatagramIo.capabilities</code> tells).</li>
+<li>A wildcard bind (<code>0.0.0.0</code> or <code>::</code>) is dual-stack; on a host without IPv6, <code>0.0.0.0</code> falls back to an IPv4 socket.</li>
+<li><code>TrustConfig.Platform</code> verifies with CryptoAPI and the Windows root store, fetching missing intermediates through
+AIA; a revoked leaf is <code>Revoked</code>, an unknown revocation status is ignored.</li>
+<li>A server must be allowed through the Windows firewall for inbound UDP and TCP on its port
+(<a href="deployment.html#firewalls-and-security-groups">Deploying the HTTP/3 server</a>).</li>
+<li><code>keylogFile</code> on the JVM is refused (Windows has no POSIX permission view); on Kotlin/Native the file is only
+created (<a href="troubleshooting-reference.html#key-logging-is-refused">key logging is refused</a>).</li>
+</ul>
+<h3 id="macos-and-ios">macOS and iOS <a class="anchor" href="#macos-and-ios" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>App Sandbox (macOS)</strong>: a client needs <code>com.apple.security.network.client</code>, an app that accepts connections (a
+QUIC endpoint with <code>server</code>, the Ktor server) also <code>com.apple.security.network.server</code>. Test the signed, sandboxed
+build: a refused bind may only show as the <a href="#the-accelerated-socket-is-not-used">portable-socket symptoms</a>.
+<a href="app-store.html#4-infoplist-and-entitlements">Publishing on the App Store</a> has the entitlement templates.</li>
+<li><strong>Local network (iOS 14+, macOS 15+)</strong>: talking to LAN devices needs <code>NSLocalNetworkUsageDescription</code> (and
+<code>NSBonjourServices</code> for Bonjour); without it the system blocks the traffic. Loopback and Internet traffic need
+neither.</li>
+<li><strong>App Transport Security</strong> does not apply to Kuicksilver's own sockets.</li>
+<li>One socket per port (several loops share it); no GSO/GRO on Darwin.</li>
+<li>See <a href="ios.html#networking-rules-on-ios">iOS</a> for NAT64, backgrounding and the device checklist.</li>
+</ul>
+<h3 id="android">Android <a class="anchor" href="#android" aria-label="Link to this section">#</a></h3>
+<p><code>INTERNET</code> (declared by the <code>kuicksilver-native</code> AAR) and <code>ACCESS_NETWORK_STATE</code> (by <code>kuicksilver-quic</code>, for
+<code>followDefaultNetwork</code>) come with the libraries. Doze and app standby cut network access whatever Kuicksilver does; a
+frozen background process reconnects when it runs again.</p>
+<p>Code shrinking (R8, <code>isMinifyEnabled</code> or <code>optimization { enable = true }</code>): <code>libksl</code>'s <code>JNI_OnLoad</code> finds the natives
+of <code>io.kuicksilver.native.KslNative</code> and the field <code>PacketBuffer.buffer</code> by name, so R8 must neither remove nor rename
+them. The <code>kuicksilver-native</code> AAR carries these rules as <code>proguard.txt</code>, and R8 applies them without any setup (since
+0.2.1; with 0.2.0 a minified release build failed to load the library, <code>KslLoader.availability()</code> answered
+<code>Unavailable</code> with <code>LoadFailed</code>, while debug builds worked). A build that ignores consumer rules from dependencies
+copies the <code>proguard.txt</code> of every <code>io.kuicksilver</code> AAR into its own rules, verbatim. As of 0.3.0 they are the two
+blocks below (<code>kuicksilver-native</code>: the JNI names), the <code>ServiceLoader</code> rule further down (<code>kuicksilver-ktor-client</code>),
+and four blocks that keep helpers out of R8's inlining, so that no loop Android 7 (API 24 and 25) can deoptimize into
+a GC abort comes back (<a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/art7-deopt-loops.md">ART 7 loops</a>; they matter only there, not on the JVM):</p>
+<pre><code class="language-proguard">-keep,includedescriptorclasses class io.kuicksilver.native.KslNative {
+    native &lt;methods&gt;;
+}
+-keep class io.kuicksilver.native.PacketBuffer {
+    java.nio.ByteBuffer buffer;
+}
+</code></pre>
+<p>The four Android 7 blocks (<code>kuicksilver-quic</code>, then <code>kuicksilver-ktor-client</code>):</p>
+<pre><code class="language-proguard">-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.quic.qlog.AsyncQlogSink {
+    private void perform(...);
+    private void closeLive(...);
+}
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.ktor.client.KuicksilverEngine {
+    private *** takeAltSvcFrames();
+    private *** learnAltSvcFrameBatch(...);
+    private *** finishAltSvcFrames(...);
+}
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.ktor.client.EngineEvents {
+    *** deliver(...);
+}
+-keepclassmembers,allowobfuscation,allowshrinking class io.kuicksilver.ktor.client.h3.H3PoolKt {
+    *** h3FailureFacts(...);
+    *** h3RequestMark(...);
+}
+</code></pre>
+<p>A JVM application that shrinks its jar (ProGuard in a Compose Desktop release build, R8 for a server) needs the JNI and
+<code>ServiceLoader</code> rules, not the Android 7 blocks. The <code>kuicksilver-native</code> jar carries them as <code>META-INF/proguard/kuicksilver-native.pro</code>, which R8 reads by
+itself; with ProGuard, add the lines above to its configuration unless your setup applies rules embedded in jars.</p>
+<p>The Ktor client engine is found by <code>HttpClient()</code> (without an engine argument) through <code>ServiceLoader</code>, which creates
+<code>io.kuicksilver.ktor.client.KuicksilverEngineContainer</code> by name. The <code>kuicksilver-ktor-client</code> AAR and jar carry its keep
+rule in the same way (<code>proguard.txt</code>, <code>META-INF/proguard/kuicksilver-ktor-client.pro</code>; since 0.2.1). Without it, a
+shrunk JVM application lost the class and its <code>META-INF/services</code> entry, and <code>HttpClient()</code> picked another engine or
+none. With ProGuard, or a build that ignores embedded rules, add:</p>
+<pre><code class="language-proguard">-keep class io.kuicksilver.ktor.client.KuicksilverEngineContainer {
+    public &lt;init&gt;();
+}
+</code></pre>
+<p>Other Android failures (<a href="android.html">Android</a> has the setup):</p>
+<ul>
+<li><strong><code>KslException.NativeLoad</code> because the system loader cannot find <code>libksl.so</code></strong> (<code>NoLibraryForPlatform</code>): the APK has no <code>libksl.so</code> for the
+device's ABI. The AAR ships <code>arm64-v8a</code>, <code>armeabi-v7a</code> and <code>x86_64</code>; there is none for 32-bit <code>x86</code> (use an <code>x86_64</code>
+or <code>arm64</code> emulator image), and an <code>abiFilters</code> or ABI split can drop a shipped one. <code>LoadFailed</code> on Android carries
+the <code>dlopen</code> text.</li>
+<li><strong>An <code>http://</code> request fails</strong> although the server answers: the app's Network Security Config does not permit
+cleartext to that host (with <code>targetSdk</code> 28 and up nothing is permitted by default). Permit the host in the Network
+Security Config, or use <code>https://</code>.</li>
+<li><strong>A user-installed CA (a debugging proxy's) is not trusted:</strong> Android trusts user CAs only where the Network Security
+Config says so, typically in <code>&lt;debug-overrides&gt;</code>, and only with the default <code>TrustConfig.Platform</code>; another
+<code>TrustConfig</code> ignores the Network Security Config.</li>
+<li><strong>A native abort in the GC on Android 7.0 or 7.1</strong> (ART's log says it tried to mark an object not contained by any
+space) in a debug build:
+ART 7 deoptimizes loops of the debug dex that the release dex does not have. Test API 24 and 25 with a release build
+(<a href="android.html#android-70-and-71-api-24-and-25">Android: Android 7.0 and 7.1</a>); report an abort that a release build
+shows.</li>
+</ul>
+<h2 id="native-library">Native library <a class="anchor" href="#native-library" aria-label="Link to this section">#</a></h2>
+<h3 id="the-native-library-does-not-load-on-alpine-or-another-musl-linux">The native library does not load on Alpine or another musl Linux <a class="anchor" href="#the-native-library-does-not-load-on-alpine-or-another-musl-linux" aria-label="Link to this section">#</a></h3>
+<p>The JVM jar's Linux libraries are built against glibc 2.17 (manylinux2014); musl is not supported, so on Alpine the
+library is not found or does not load (<code>NoLibraryForPlatform</code>, or <code>NativeLoad</code> with a linker error). Use a glibc base
+image (Debian or Ubuntu slim, Red Hat UBI, distroless <code>java</code> images) (<a href="platforms.html">Platforms</a>).</p>
+<h3 id="kslexceptionnativeload-or-kslloaderavailability-is-unavailable"><code>KslException.NativeLoad</code> or <code>KslLoader.availability()</code> is <code>Unavailable</code> <a class="anchor" href="#kslexceptionnativeload-or-kslloaderavailability-is-unavailable" aria-label="Link to this section">#</a></h3>
+<p>Check once at startup with <code>KslLoader.isAvailable()</code> / <code>availability()</code> (experimental) instead of catching the
+exception from the first connection. <code>NativeUnavailableReason</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Reason</th>
+<th>Message (in <code>KslException.NativeLoad</code>, &quot;cannot load libksl for <platform>/<classifier>: <reason>&quot;)</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>NoLibraryForPlatform</code></td>
+<td>&quot;resource META-INF/native/<name> not on the classpath&quot;</td>
+<td>the JVM jar has no library for this OS and CPU (see <a href="platforms.html">stability: Platforms</a>); musl (Alpine) is not supported</td>
+</tr>
+<tr>
+<td><code>LoadFailed</code></td>
+<td>the <code>UnsatisfiedLinkError</code> text &quot;…; if the work directory is mounted noexec set -Dkuicksilver.native.workdir&quot;</td>
+<td>the extraction directory (<code>&lt;java.io.tmpdir&gt;/kuicksilver-native-&lt;user&gt;</code>) is <code>noexec</code>: point <code>-Dkuicksilver.native.workdir</code> at an executable directory you own</td>
+</tr>
+<tr>
+<td><code>IntegrityMismatch</code></td>
+<td>&quot;work directory <dir> is a symbolic link / is not a directory / is owned by <owner>, not by this user / keeps group/other permissions … / cannot be read: …; set -Dkuicksilver.native.workdir to a directory only you own&quot; (a <code>-Dkuicksilver.native.workdir</code>; the default directory is replaced by a new private one instead, with a warning), or &quot;sha256 mismatch for <file>: resource was tampered with or corrupted&quot;, &quot;duplicate native resources with different content on the classpath&quot;</td>
+<td>use a private directory; remove the second, different copy of <code>kuicksilver-native</code> from the classpath (two Kuicksilver versions)</td>
+</tr>
+<tr>
+<td><code>AbiMismatch</code></td>
+<td><code>KslException.AbiMismatch</code> &quot;ksl ABI <n> in the native library, <m> expected&quot;</td>
+<td>the native library belongs to another Kuicksilver release, usually through <code>-Dkuicksilver.native.path</code> or <code>-Dkuicksilver.native.system=true</code>; use the library of the same version (<a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/stability.md#the-native-library-abi-ksl">stability</a>)</td>
+</tr>
+</tbody>
+</table>
+<p><code>KslException.Version</code> (&quot;OpenSSL <found> found, OpenSSL 3.5+ (not 4.x) required&quot;) and <code>KslException.MissingSymbol</code>
+appear only with a library built against a system OpenSSL, as does <code>KslException.NativeLoad</code> &quot;SSLKEYLOGFILE is set and
+the system libssl may honour it; unset it (keylog)&quot;: such a library refuses to load while <code>SSLKEYLOGFILE</code> is set. The outcome of the first load attempt is cached for the
+process: fix the cause and restart.</p>
+<p>The loader also logs warnings, and loads anyway. They go to the <code>System.Logger</code> named <code>io.kuicksilver.native</code> at
+<code>WARNING</code>: with no logging setup that is <code>java.util.logging</code>, which prints them on standard error; an application whose
+logging framework provides a <code>System.LoggerFinder</code> (for example through an SLF4J or Log4j bridge) gets them there:</p>
+<ul>
+<li>&quot;native library work directory <dir>: <parent> is writable by others without the sticky bit / is writable by its
+group without the sticky bit / belongs to <owner>, not to this user or root, so another user could replace the library
+before it is loaded&quot;: a directory above <code>&lt;java.io.tmpdir&gt;/kuicksilver-native-&lt;user&gt;</code> lets another user rename the work
+directory, and neither <code>$XDG_RUNTIME_DIR</code> nor the user's cache directory could be used instead (a Kubernetes <code>emptyDir</code>
+mounted at <code>/tmp</code> is world-writable without the sticky bit). Set <code>-Dkuicksilver.native.workdir</code> to a directory below
+ones only you or root can write to; on a volume no other user's process can reach the warning is harmless.</li>
+<li>&quot;work directory <dir> is a symbolic link … ; this process uses the new private directory <dir> instead&quot;: the default
+directory exists but is not usable (another user created it, or it is a link); a new private directory for this
+process is used. It is removed at exit, or on Windows, where a loaded library cannot be deleted, by a later start
+(directories <code>kuicksilver-native-&lt;user&gt;-*</code> of this user untouched for ten minutes; never below a directory
+another user could rename them in, and on Linux without following a link). Remove the old directory if you
+created it yourself.</li>
+<li>&quot;work directory <dir> is owned by <owner>, not by this user; another user may be able to replace the library&quot; (or &quot;is a
+junction&quot;, &quot;keeps group/other permissions for <names>&quot;): Windows, a <code>-Dkuicksilver.native.workdir</code> that is not private
+to this user. Point it at a directory of your own.</li>
+</ul>
+
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="troubleshooting-connections.html"><span>Previous</span>Troubleshooting connections</a><a rel="next" href="troubleshooting-reference.html"><span>Next</span>Exceptions, Ktor engines and key logging</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#platforms">Platforms</a></li><li class="h3"><a href="#the-accelerated-socket-is-not-used">The accelerated socket is not used</a></li><li class="h3"><a href="#quic-is-not-used-dontfragmentunavailable">QUIC is not used (DontFragmentUnavailable)</a></li><li class="h3"><a href="#a-quic-lb-configuration-is-refused">A QUIC-LB configuration is refused</a></li><li class="h3"><a href="#unsupportedoperationexception-for-loops--1">UnsupportedOperationException for loops &gt; 1</a></li><li class="h3"><a href="#datagrams-lost-with-loops--1-on-macos-or-windows">Datagrams lost with loops &gt; 1 on macOS or Windows</a></li><li class="h3"><a href="#windows">Windows</a></li><li class="h3"><a href="#macos-and-ios">macOS and iOS</a></li><li class="h3"><a href="#android">Android</a></li><li class="h2"><a href="#native-library">Native library</a></li><li class="h3"><a href="#the-native-library-does-not-load-on-alpine-or-another-musl-linux">The native library does not load on Alpine or another musl Linux</a></li><li class="h3"><a href="#kslexceptionnativeload-or-kslloaderavailability-is-unavailable">KslException.NativeLoad or KslLoader.availability() is Unavailable</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
+      });
+      // the page itself only when its title has every term and no section heading has them all, or no section
+      // matched: one page is listed once (a section hit leads into it already)
+      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>

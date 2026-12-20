@@ -35,6 +35,12 @@ details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); le
   border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
 details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
 details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
 .badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
@@ -56,6 +62,11 @@ nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line);
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
 nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
 nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
@@ -84,6 +95,11 @@ pre code { font-size: inherit; }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
 th { text-align: left; }
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
+th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
@@ -112,9 +128,9 @@ p.note { color: var(--muted); }
 </head>
 <body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
-<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev</summary><ul><li><a href="../../dev/guide/deployment.html" aria-current="true"><span>dev</span><span class="badge dev">dev</span></a></li><li><a href="../../0.3.0-rc1/guide/deployment.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <code>e1198453818fd9bdd5ba601f2263e0c31e7c0b5c</code> (2026-12-13T15:37:06Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html" aria-current="page">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>b7c249d</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/deployment.html" aria-current="true"><span>dev</span><span class="devof">main at <code>b7c249d</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/guide/deployment.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/b7c249d3d2be25ed8a435537486cc94831674123" title="b7c249d3d2be25ed8a435537486cc94831674123"><code>b7c249d3d2be</code></a> (2026-12-19T23:53:10Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html" aria-current="page">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li><li><a href="troubleshooting-reference.html">Exceptions, Ktor engines and key logging</a></li></ul></li><li><a href="platforms.html">Platforms</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
 <h1 id="deploying-the-http3-server">Deploying the HTTP/3 server</h1>
 <p><strong>What this page is for.</strong> It is for the person who runs <code>embeddedServer(Kuicksilver)</code> in production and needs HTTP/3 to
 work: ports, firewalls, containers, load balancers, certificates, host settings and how to check from both ends.</p>
@@ -122,7 +138,7 @@ work: ports, firewalls, containers, load balancers, certificates, host settings 
 <ul>
 <li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
 <li>A server built with <code>io.kuicksilver:kuicksilver-ktor-server</code> (version <code>0.3.0-rc1</code> or newer) and Ktor 3.6.x, on JVM 17 or
-newer or as a Kotlin/Native server on Linux, macOS or Windows (<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#platforms">Platforms</a>).</li>
+newer or as a Kotlin/Native server on Linux, macOS or Windows (<a href="platforms.html">Platforms</a>).</li>
 <li>A certificate chain and private key (PEM) for the host name clients use. HTTP/3 uses the same certificate as TLS over TCP.</li>
 <li>Control over the network path: you can open the same port number on TCP and on UDP.</li>
 </ul>
@@ -146,7 +162,7 @@ newer or as a Kotlin/Native server on Linux, macOS or Windows (<a href="https://
 <p>This guide is for running <code>embeddedServer(Kuicksilver)</code> in production with HTTP/3 working: what has to reach the server,
 what the host and the network in front of it need, and how to check from both ends why a client does or does not use
 HTTP/3. The engine's options are in <a href="server.html">Server</a> and the
-<a href="configuration.html#ktor-server">configuration reference</a>; error messages are in
+<a href="configuration-ktor.html#ktor-server">configuration reference</a>; error messages are in
 <a href="troubleshooting.html">troubleshooting</a>. This page links there instead of repeating them.</p>
 <p>Statements about other products (Docker, Kubernetes, cloud load balancers, proxies) were checked against their
 documentation on 2026-11-05 and link to it. Products and details this page does not name were not checked: read their
@@ -156,7 +172,7 @@ documentation before you rely on them.</p>
 <li>The client connects over TCP and TLS, ALPN <code>h2</code> or <code>http/1.1</code>: HTTP/2 to a client that offers it (browsers, curl,
 OkHttp, the JDK's and Kuicksilver's clients), HTTP/1.1 to one that does not. The server's HTTP/2 is on by default
 since 0.3.0; <code>http2 { enabled = false }</code> (<code>kuicksilver.http2.enabled = false</code>) offers <code>http/1.1</code> alone.</li>
-<li>The response carries <code>Alt-Svc: h3=&quot;:&lt;port&gt;&quot;; ma=86400</code> (RFC 7838): HTTP/3 is on UDP, on that port of the same host,
+<li>The response carries <code>Alt-Svc: h3=&quot;:&lt;port&gt;&quot;; ma=86400</code> (<a class="rfc" href="../rfc/7838.html">RFC 7838</a>): HTTP/3 is on UDP, on that port of the same host,
 for 24 hours.</li>
 <li>The client opens QUIC to that UDP port. The TLS handshake there uses the origin's host name (SNI) and checks the
 same certificate, with ALPN <code>h3</code>.</li>
@@ -224,7 +240,7 @@ request; for a port other than 443 the name is <code>_&lt;port&gt;._https.&lt;ho
 <h2 id="firewalls-and-security-groups">Firewalls and security groups <a class="anchor" href="#firewalls-and-security-groups" aria-label="Link to this section">#</a></h2>
 <ul>
 <li>Allow inbound <strong>UDP</strong> on the port, next to TCP: in the host firewall (<code>ufw</code>, <code>firewalld</code>, <code>nftables</code>; Windows
-Defender Firewall, see <a href="troubleshooting.html#windows">troubleshooting: Windows</a>) and in the cloud's security group or
+Defender Firewall, see <a href="troubleshooting-platforms.html#windows">troubleshooting: Windows</a>) and in the cloud's security group or
 network ACL. A rule for TCP 443 alone is the most common reason a server serves HTTP/2 and HTTP/1.1 but no client ever arrives over
 QUIC.</li>
 <li>Answers leave from the same UDP port, and from the address the kernel's route picks (the address the client sent to
@@ -257,7 +273,7 @@ library does not load, <code>KslLoader.availability()</code> is <code>Unavailabl
 image built on a glibc distribution (Debian, Ubuntu, RHEL and its derivatives). A Kotlin/Native server on Linux needs
 glibc too (2.19 on x64, 2.25 on arm64), plus the system zlib (<code>libz.so.1</code>) and <code>libresolv.so.2</code>, so <code>scratch</code> and
 images without a C library do not work; a Native client that verifies with <code>TrustConfig.Platform</code> also needs a CA
-bundle (<code>ca-certificates</code>; <a href="tls.html#linux-trust-store">TLS: Linux trust store</a>). <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/stability.md#platforms">Platforms</a>
+bundle (<code>ca-certificates</code>; <a href="tls.html#linux-trust-store">TLS: Linux trust store</a>). <a href="platforms.html">Platforms</a>
 has every floor.</li>
 <li><strong>A read-only root file system, or a <code>noexec</code> temporary directory.</strong> On the JVM the native library is extracted on
 first use into <code>&lt;java.io.tmpdir&gt;/kuicksilver-native-&lt;user&gt;</code> and loaded from there (<a href="tls.html#native-library-availability">TLS: Native library
@@ -495,12 +511,12 @@ trusts it with <code>allowMisdirectedHosts</code> (<a href="server-proxies.html#
 </ul>
 <h3 id="nats-and-idle-connections">NATs and idle connections <a class="anchor" href="#nats-and-idle-connections" aria-label="Link to this section">#</a></h3>
 <p>A QUIC connection with no packets for the idle timeout ends (<code>maxIdleTimeout</code>, 30 s by default, the smaller of both
-sides'). A NAT, a stateful firewall or the node's connection tracking can forget an idle UDP flow sooner. RFC 9000
+sides'). A NAT, a stateful firewall or the node's connection tracking can forget an idle UDP flow sooner. <a class="rfc" href="../rfc/9000.html">RFC 9000</a>
 section 10.1.2: &quot;Though REQ-5 in [RFC4787] recommends a 2-minute timeout interval, experience shows that sending packets
 every 30 seconds is necessary to prevent the majority of middleboxes from losing state for UDP flows&quot;. What happens then:</p>
 <ul>
 <li>The client sends next: its packet gets a new mapping, often a new port, and the server sees a NAT rebinding. The
-connection survives (path validation, <a href="quic.html#migration-and-paths">QUIC: Migration and paths</a>), unless a 4-tuple
+connection survives (path validation, <a href="quic-transport.html#migration-and-paths">QUIC: Migration and paths</a>), unless a 4-tuple
 hashing load balancer sends the new flow to another instance (<a href="#connection-ids-and-several-instances">Connection IDs and several
 instances</a>).</li>
 <li>The server sends next (a response the client waits for, a WebSocket message): its packets go to the forgotten mapping
@@ -516,12 +532,12 @@ server with many idle clients pays for). The Ktor client closes HTTP/3 connectio
 <p>A process that was frozen (an Android app frozen in the background or in Doze, a laptop that slept, a debugger stopped
 at a breakpoint) wakes with its idle timers overdue. Before an idle timer closes a connection, the endpoint reads what
 its sockets hold, without waiting, and processes it: a packet the peer sent meanwhile keeps the connection, and only a
-connection none of whose packets arrived closes (RFC 9000 section 10.1). Such a close can come up to about 100 ms after
+connection none of whose packets arrived closes (<a class="rfc" href="../rfc/9000.html#r-10-closing-idle-timeout-stateless-reset">RFC 9000 section 10.1</a>). Such a close can come up to about 100 ms after
 the deadline on the accelerated socket, which ends its receive in flight with its current wait. A <code>DatagramIo</code> of your own
 is not read this way. After a long freeze the peer has usually closed its side by its own idle timer, so keep-alive
 still decides whether a quiet connection survives.</p>
 <h3 id="reply-addresses">Reply addresses <a class="anchor" href="#reply-addresses" aria-label="Link to this section">#</a></h3>
-<p>A client drops QUIC packets from an address it did not send to (RFC 9000 section 9), so every answer must leave from the
+<p>A client drops QUIC packets from an address it did not send to (<a class="rfc" href="../rfc/9000.html#r-9-migration-path-challenge-passive-and-active">RFC 9000 section 9</a>), so every answer must leave from the
 address the client used. With a wildcard host (the default, no <code>host</code>, which binds <code>::</code>; or <code>host = &quot;0.0.0.0&quot;</code>) the engine's accelerated UDP socket (Linux,
 Android, macOS, iOS, Windows; 0.3.0) learns the destination of every datagram (<code>IP_PKTINFO</code> / <code>IPV6_PKTINFO</code>) and
 sends that connection's packets, and any stateless answer to it, from that address. This covers a host with several
@@ -536,28 +552,28 @@ connects while TCP works. There, bind the connector's <code>host</code> to the a
 when there are several).</p>
 <h3 id="connection-ids-and-several-instances">Connection IDs and several instances <a class="anchor" href="#connection-ids-and-several-instances" aria-label="Link to this section">#</a></h3>
 <p>A QUIC connection is identified by connection IDs, not by the 4-tuple, so it survives a client's change of address (NAT
-rebinding, Wi-Fi to cellular; <a href="quic.html#migration-and-paths">QUIC: Migration and paths</a>). An L4 load balancer that hashes
+rebinding, Wi-Fi to cellular; <a href="quic-transport.html#migration-and-paths">QUIC: Migration and paths</a>). An L4 load balancer that hashes
 the 4-tuple does not know this:</p>
 <ul>
 <li>While the client's address and port stay the same, all its packets reach the same instance, and everything works.</li>
 <li>When they change, the packets may hash to another instance. That instance has no state for the connection and
 cannot end it either: Stateless Reset tokens come from a key of the endpoint that issued the connection
-(<a href="quic.html#stateless-reset">QUIC: Stateless reset</a>). The connection then stalls until the client's idle timeout and
+(<a href="quic-transport.html#stateless-reset">QUIC: Stateless reset</a>). The connection then stalls until the client's idle timeout and
 the client reconnects. With a single instance behind the load balancer this cannot happen.</li>
 <li>Retry tokens and NEW_TOKEN address tokens are sealed with keys of one server process. A Retry token is valid for
 10 s and bound to the client's address and port; one that another instance issued does not open, so the attempt is
-refused with a stateless CONNECTION_CLOSE carrying INVALID_TOKEN (RFC 9000 section 8.1.3) and that connection attempt
+refused with a stateless CONNECTION_CLOSE carrying INVALID_TOKEN (<a class="rfc" href="../rfc/9000.html#r-8-1-3-new-token-server-side">RFC 9000 section 8.1.3</a>) and that connection attempt
 fails. Under per-flow routing the Initial after a Retry comes from the same 4-tuple and reaches the same instance, so
 this happens only when the flow moves within those seconds. A NEW_TOKEN token from another instance counts as no
-token (<a href="quic.html#admission-and-endpoint-limits">QUIC: Admission and endpoint limits</a>): the client may be asked for a
+token (<a href="quic-servers.html#admission-and-endpoint-limits">QUIC: Admission and endpoint limits</a>): the client may be asked for a
 Retry again, at the cost of a round trip.</li>
 </ul>
 <p>QUIC-LB (draft-ietf-quic-load-balancers-21) lets a load balancer route by a server ID encoded in the connection ID. Since
 0.3.0 the engine offers it, experimentally: <code>http3 { endpoint { loadBalancer = QuicLbConfig(...) } }</code> with the values your load balancer's
 configuration agent assigned each instance and a <code>nonceReservation</code> (a durable counter, required with a key as well as in clear), and <code>engine.updateLoadBalancer(next)</code> to roll out a new configuration
-(<a href="quic.html#behind-a-load-balancer">QUIC: Behind a load balancer</a>). Without a QUIC-LB load balancer, put one instance behind
+(<a href="quic-servers.html#behind-a-load-balancer">QUIC: Behind a load balancer</a>). Without a QUIC-LB load balancer, put one instance behind
 each address, or accept that a client that changes address while connected to a multi-instance pool reconnects. The engine does not offer a QUIC
-preferred address (<code>QuicServerConfig.preferredAddress</code>, <a href="quic.html#migration-and-paths">QUIC: Migration and paths</a>) either;
+preferred address (<code>QuicServerConfig.preferredAddress</code>, <a href="quic-transport.html#migration-and-paths">QUIC: Migration and paths</a>) either;
 that needs the QUIC API directly.</p>
 <h2 id="the-host">The host <a class="anchor" href="#the-host" aria-label="Link to this section">#</a></h2>
 <h3 id="udp-socket-buffers">UDP socket buffers <a class="anchor" href="#udp-socket-buffers" aria-label="Link to this section">#</a></h3>
@@ -614,23 +630,23 @@ if the kernel or the driver fails a send with it. Darwin has neither (one datagr
 where the system grants them. Nothing needs to be set, but older kernels lack the options: UDP GSO arrived in Linux 4.18
 and UDP GRO in 5.0. The engine does not log whether they were granted; <code>DatagramIo.open(...).capabilities</code>
 (<code>gsoMaxSegments</code>, <code>gro</code>) shows it for a socket you open yourself on the same host
-(<a href="quic.html#binding-an-endpoint-and-connecting">QUIC: Binding an endpoint and connecting</a>).</p>
+(<a href="quic-connections.html#binding-an-endpoint-and-connecting">QUIC: Binding an endpoint and connecting</a>).</p>
 <p><code>http3 { endpoint { loops } }</code> (<code>kuicksilver.http3.endpoint.loops</code>, default 1) runs that many endpoint loops on the port. On Linux and
 Android each has its own socket on <code>SO_REUSEPORT</code>, and the kernel spreads client flows over them; a connection whose
 packets the kernel hashes onto another loop's socket (after a NAT rebinding) is forwarded inside the process. On macOS,
 iOS and Windows the loops share one socket, whose receiver hands each datagram to the loop its connection ID names, so a
 rebound client needs no forwarding at all. Either way several loops have none of the load balancer problems above, and
-one connection is no faster with more loops (<a href="quic.html#several-loops-on-one-port">QUIC: Several loops on one port</a>).
+one connection is no faster with more loops (<a href="quic-servers.html#several-loops-on-one-port">QUIC: Several loops on one port</a>).
 Only a JVM that fell back to the portable socket cannot run more than one: there the start does not fail, the engine
 logs &quot;HTTP/3 is not served on port <port>: ...&quot; and serves TCP alone (HTTP/2 and HTTP/1.1), without <code>Alt-Svc</code>
-(<a href="troubleshooting.html#unsupportedoperationexception-for-loops--1">troubleshooting</a>).</p>
+(<a href="troubleshooting-platforms.html#unsupportedoperationexception-for-loops--1">troubleshooting</a>).</p>
 <p>If the accelerated socket cannot open, the JVM falls back to a portable socket without these features, with a warning
 in the log; a Kotlin/Native server then serves TCP only (HTTP/2 and HTTP/1.1)
-(<a href="troubleshooting.html#the-accelerated-socket-is-not-used">troubleshooting: The accelerated socket is not used</a>).</p>
+(<a href="troubleshooting-platforms.html#the-accelerated-socket-is-not-used">troubleshooting: The accelerated socket is not used</a>).</p>
 <h3 id="mtu">MTU <a class="anchor" href="#mtu" aria-label="Link to this section">#</a></h3>
 <p>QUIC starts at 1200-byte packets and raises them with DPLPMTUD. Tunnels with a small MTU (VPNs, some overlay networks)
-are covered by black-hole detection (<a href="quic.html#path-mtu">QUIC: Path MTU</a>,
-<a href="troubleshooting.html#transfers-stall-over-a-vpn-or-tunnel-mtu-black-hole">troubleshooting</a>).</p>
+are covered by black-hole detection (<a href="quic-transport.html#path-mtu">QUIC: Path MTU</a>,
+<a href="troubleshooting-connections.html#transfers-stall-over-a-vpn-or-tunnel-mtu-black-hole">troubleshooting</a>).</p>
 <h2 id="certificates">Certificates <a class="anchor" href="#certificates" aria-label="Link to this section">#</a></h2>
 <ul>
 <li>One identity serves both sides: the same chain and key over TCP and over QUIC. The certificate must cover the host
@@ -682,11 +698,11 @@ set it on every instance.</p>
 open connections out of use with <code>client.closeHttp3Connections()</code>
 (<a href="client-http3.html#turning-http3-off-remotely">Turning HTTP/3 off remotely</a>).</p>
 <h2 id="security-limits">Security limits <a class="anchor" href="#security-limits" aria-label="Link to this section">#</a></h2>
-<p>The HTTP/3 listener runs the QUIC endpoint's protections (<a href="quic.html#admission-and-endpoint-limits">QUIC: Admission and endpoint limits</a>,
-<a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/spec/threat-model.md#31-amplification">threat model 3.1</a> and <a href="https://github.com/kuicksilver/kuicksilver/blob/e1198453818fd9bdd5ba601f2263e0c31e7c0b5c/docs/spec/threat-model.md#32-resource-exhaustion">3.2</a>):</p>
+<p>The HTTP/3 listener runs the QUIC endpoint's protections (<a href="quic-servers.html#admission-and-endpoint-limits">QUIC: Admission and endpoint limits</a>,
+<a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/threat-model.md#31-amplification">threat model 3.1</a> and <a href="https://github.com/kuicksilver/kuicksilver/blob/b7c249d3d2be25ed8a435537486cc94831674123/docs/spec/threat-model.md#32-resource-exhaustion">3.2</a>):</p>
 <ul>
 <li><strong>Amplification.</strong> Before a client's address is validated, the server sends at most three times what it received
-(RFC 9000 section 8.1).</li>
+(<a class="rfc" href="../rfc/9000.html#r-8-address-validation-retry-amplification-limit">RFC 9000 section 8.1</a>).</li>
 <li><strong>Retry.</strong> <code>http3 { endpoint { admission } }</code> (a <code>ConnectionAdmission</code>) decides per new client. The default asks unvalidated clients for a
 Retry under handshake load; <code>ConnectionAdmission.AlwaysRetry</code> always does. Clients that bring a valid address token skip
 it.</li>
@@ -708,7 +724,7 @@ HTTP/2 alike (<a href="server.html#connection-limits">Connection limits</a>).</l
 <h3 id="quic-connection-limits">QUIC connection limits <a class="anchor" href="#quic-connection-limits" aria-label="Link to this section">#</a></h3>
 <p>Three options of <code>http3 { endpoint { } }</code> (stable since 0.3.0) set the QUIC endpoint limits of every HTTP/3 listener.
 Each bounds the listener as a whole, over all its <code>loops</code>, whatever loop a connection lands on
-(<a href="configuration.html#ktor-server">configuration</a>; with <code>EngineMain</code> the keys <code>kuicksilver.http3.endpoint.maxConnections</code>,
+(<a href="configuration-ktor.html#ktor-server">configuration</a>; with <code>EngineMain</code> the keys <code>kuicksilver.http3.endpoint.maxConnections</code>,
 <code>kuicksilver.http3.endpoint.maxConnectionsPerIp</code>, <code>off</code> for no limit, and <code>kuicksilver.http3.endpoint.acceptQueue</code>):</p>
 <table>
 <thead>
@@ -768,7 +784,7 @@ server.start(wait = <span class="tok-k">false</span>)
 <span class="tok-c">// for a metrics gauge: clients dropped by maxConnections or maxConnectionsPerIp since the start</span>
 <span class="tok-k">val</span> refusedByLimits = server.engine.http3Stats.sumOf { it.connectionsRefusedLimits }
 </code></pre>
-<p>With <code>EngineMain</code> the same limit is a key of <code>application.conf</code> (<a href="configuration.html#hocon-keys">HOCON keys</a>), where
+<p>With <code>EngineMain</code> the same limit is a key of <code>application.conf</code> (<a href="configuration-ktor.html#hocon-keys">HOCON keys</a>), where
 <code>off</code> turns it off and <code>0</code> is refused (&quot;use off instead of 0&quot;):</p>
 <pre><code class="language-hocon"><span class="tok-p">kuicksilver.http3.endpoint</span> {
 <span class="tok-p">    maxConnectionsPerIp</span> = <span class="tok-k">off</span>      <span class="tok-c"># or a number, e.g. 4096, behind kube-proxy (externalTrafficPolicy: Cluster)</span>
@@ -835,7 +851,7 @@ with <code>fallback=HandshakeTimeout</code> or <code>marked broken</code> is a s
 <tbody>
 <tr>
 <td>No <code>Alt-Svc</code> in responses</td>
-<td>the server log (&quot;HTTP/3 is not served ...&quot;: the UDP bind, no QUIC server on the platform, <code>http3 { endpoint { loops } }</code> above 1 without the accelerated socket); <code>http3 { enabled }</code> and <code>altSvc</code> on; a proxy in front that strips the header (<a href="troubleshooting.html#the-server-serves-http11-or-http2-but-no-http3">troubleshooting</a>)</td>
+<td>the server log (&quot;HTTP/3 is not served ...&quot;: the UDP bind, no QUIC server on the platform, <code>http3 { endpoint { loops } }</code> above 1 without the accelerated socket); <code>http3 { enabled }</code> and <code>altSvc</code> on; a proxy in front that strips the header (<a href="troubleshooting-reference.html#the-server-serves-http11-or-http2-but-no-http3">troubleshooting</a>)</td>
 </tr>
 <tr>
 <td><code>Alt-Svc: clear</code></td>
@@ -891,6 +907,15 @@ with <code>fallback=HandshakeTimeout</code> or <code>marked broken</code> is a s
   "use strict";
   var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
   var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
   if (navigator.clipboard) each("main pre", function (pre) {
     var wrap = d.createElement("div"), btn = d.createElement("button");
     wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
@@ -923,6 +948,57 @@ with <code>fallback=HandshakeTimeout</code> or <code>marked broken</code> is a s
   d.addEventListener("keydown", function (e) {
     if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
   });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
   var box = d.getElementById("ksl-search");
   if (!box) return;
   var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
@@ -952,12 +1028,18 @@ with <code>fallback=HandshakeTimeout</code> or <code>marked broken</code> is a s
     if (!terms.length) return show(false);
     index.forEach(function (p) {
       var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
-      var s = score(terms, t, (p.x || "").toLowerCase(), function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
-      if (s) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
       p.h.forEach(function (h, j) {
-        var hsc = score(terms, hs[j], t);
-        if (hsc > terms.length) hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] });
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
       });
+      // the page itself only when its title has every term and no section heading has them all, or no section
+      // matched: one page is listed once (a section hit leads into it already)
+      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
     });
     hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
     if (!hits.length) {

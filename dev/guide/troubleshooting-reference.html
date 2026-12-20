@@ -1,0 +1,1095 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exceptions, Ktor engines and key logging - Kuicksilver 0.3.0-SNAPSHOT</title>
+<meta name="robots" content="noindex">
+<style>
+:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
+  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
+    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { text-decoration: none; }
+header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
+.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
+@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted); }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main.landing { max-width: 960px; margin: 0 auto; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
+th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.pitch { font-size: 20px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
+header nav.lang { display: flex; gap: 12px; font-size: 14px; }
+header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
+p.note { color: var(--muted); }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>b7c249d</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/troubleshooting-reference.html" aria-current="true"><span>dev</span><span class="devof">main at <code>b7c249d</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/index.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/b7c249d3d2be25ed8a435537486cc94831674123" title="b7c249d3d2be25ed8a435537486cc94831674123"><code>b7c249d3d2be</code></a> (2026-12-19T23:53:10Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li><li><a href="troubleshooting-reference.html" aria-current="page">Exceptions, Ktor engines and key logging</a></li></ul></li><li><a href="platforms.html">Platforms</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<div class="part-of">Part of <a href="troubleshooting.html">Troubleshooting</a></div>
+<h1>Exceptions, Ktor engines and key logging</h1>
+<h2 id="exception-types">Exception types <a class="anchor" href="#exception-types" aria-label="Link to this section">#</a></h2>
+<p>Every exception type of Kuicksilver, and where this page or the guides cover it. All of them but <code>KslException</code>'s
+<code>KslException</code> (a <code>RuntimeException</code>), <code>MigrationRefusedException</code> and <code>PathValidationException</code> (both
+<code>IllegalStateException</code>s) are <code>IOException</code>s.</p>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>What it means</th>
+<th>Entry</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TlsException.Verify</code>, <code>.Config</code>, <code>.Protocol</code>, <code>.AlertReceived</code></td>
+<td>the certificate check, a TLS configuration, a TLS protocol failure, the peer's alert</td>
+<td><a href="troubleshooting-connections.html#the-handshake-fails-with-a-certificate-error">certificate errors</a>, <a href="troubleshooting-connections.html#quicclientconfig-or-quicserverconfig-cannot-be-built">configuration</a>, <a href="troubleshooting-connections.html#the-handshake-fails-with-tlsexceptionprotocol-or-alertreceived">other TLS failures</a></td>
+</tr>
+<tr>
+<td><code>TlsException.EchRejected</code></td>
+<td>the server rejected Encrypted Client Hello; its <code>retryConfigs</code> are for one retry on a new connection</td>
+<td><a href="engine-tls.html#encrypted-client-hello-experimental">Encrypted Client Hello</a></td>
+</tr>
+<tr>
+<td><code>PacketProtectionException</code></td>
+<td>a QUIC packet whose authentication tag did not verify; the transport discards the packet (<code>PacketProtection.kt</code>), an application never sees it</td>
+<td>none needed</td>
+</tr>
+<tr>
+<td><code>QuicException.ConnectionLost</code>, <code>TransportClosed</code>, <code>StatelessReset</code>, <code>ApplicationClosed</code></td>
+<td>the connection ended</td>
+<td><a href="troubleshooting-connections.html#connections-that-end">Connections that end</a></td>
+</tr>
+<tr>
+<td><code>QuicException.Stopped</code></td>
+<td>the peer sent STOP_SENDING on a stream (<code>code</code> is its application code), or this side stopped reading</td>
+<td><a href="quic.html">QUIC</a></td>
+</tr>
+<tr>
+<td><code>QuicException.DatagramTooLarge</code>, <code>DatagramUnsupported</code></td>
+<td><code>sendDatagram</code> above <code>maxDatagramSize</code>, or on a connection where one side turned datagrams off</td>
+<td><a href="quic.html">QUIC</a></td>
+</tr>
+<tr>
+<td><code>QuicException.EndpointClosing</code></td>
+<td><code>connect</code> or <code>accept</code> after the endpoint's <code>close()</code></td>
+<td><a href="quic.html">QUIC</a></td>
+</tr>
+<tr>
+<td><code>QuicException.DontFragmentUnavailable</code>, <code>QuicStalledException</code></td>
+<td>QUIC unusable on this socket; a stalled connection</td>
+<td><a href="troubleshooting-platforms.html#quic-is-not-used-dontfragmentunavailable">Don't Fragment</a>, <a href="#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled">stalled</a></td>
+</tr>
+<tr>
+<td><code>MigrationRefusedException</code>, <code>PathValidationException</code></td>
+<td>a new path refused before anything was sent; a path that did not validate</td>
+<td><a href="troubleshooting-connections.html#migrate-throws-pathvalidationexception"><code>migrate</code> throws</a></td>
+</tr>
+<tr>
+<td><code>Http3Exception.RequestNotProcessed</code></td>
+<td>the server did not process the request (GOAWAY, H3_REQUEST_REJECTED), or, with <code>neverSent</code>, nothing of it was sent (an Extended CONNECT or WebTransport session on a connection that ended before the server's SETTINGS or the CONNECT); safe to send again on a new connection</td>
+<td><a href="http3.html">HTTP/3</a></td>
+</tr>
+<tr>
+<td><code>Http3Exception.MessageError</code></td>
+<td>a malformed message: the stream was reset with H3_MESSAGE_ERROR, the connection lives on</td>
+<td><a href="http3.html">HTTP/3</a></td>
+</tr>
+<tr>
+<td><code>Http3Exception.Qpack</code>, <code>Settings</code>, <code>ConnectRejected</code></td>
+<td>a QPACK error (the connection closes); a setting the operation needs is missing; an Extended CONNECT answered with a non-2xx <code>status</code></td>
+<td><a href="http3.html">HTTP/3</a></td>
+</tr>
+<tr>
+<td><code>Http2Exception</code>, <code>Http11RequiredException</code></td>
+<td>HTTP/2 failures</td>
+<td><a href="#calls-over-http2-fail-or-a-server-misbehaves-with-http2">HTTP/2 failures</a></td>
+</tr>
+<tr>
+<td><code>WebTransportException.SessionClosed</code></td>
+<td>the session is over (either side closed it, its CONNECT stream ended, or the connection was lost); <code>session.closed</code> says how</td>
+<td><a href="realtime.html">Realtime: WebTransport</a></td>
+</tr>
+<tr>
+<td><code>WebTransportException.StreamReset</code>, <code>StreamStopped</code></td>
+<td>the peer reset a stream or asked to stop sending; <code>code</code> is null for a code outside the WebTransport range or above 255 on draft-02</td>
+<td><a href="realtime.html">Realtime: WebTransport</a></td>
+</tr>
+<tr>
+<td><code>WebTransportException.Alpn</code>, <code>ConnectionFull</code>, <code>FlowControl</code>, <code>Timeout</code></td>
+<td>the server chose a protocol not offered; no room for one more session on the connection (another connection can take it); the peer broke flow control; a handshake step had no answer within ten seconds</td>
+<td><a href="realtime.html">Realtime: WebTransport</a></td>
+</tr>
+<tr>
+<td><code>ConnectionEndedException</code> (<code>PeerClosed</code>, <code>PeerUnresponsive</code>, <code>LocalClose</code>)</td>
+<td>the TCP connection under an HTTP/1.1 or HTTP/2 exchange ended, and who ended it</td>
+<td><a href="observability.html#who-ended-the-connection">Who ended the connection</a></td>
+</tr>
+<tr>
+<td><code>WebSocketFrameCutException</code></td>
+<td>a WebSocket's writer stopped inside a frame (a cancelled session): the transport is reset, never closed in order</td>
+<td><a href="realtime.html">Realtime</a></td>
+</tr>
+<tr>
+<td><code>ProxyException</code>, <code>ProxyTlsException</code></td>
+<td>a proxy refused or failed the connection (<code>replyCode</code>: the SOCKS5 reply or the CONNECT status); TLS to an <code>https://</code> proxy failed</td>
+<td><a href="#requests-go-through-a-proxy-or-not-unexpectedly">proxies</a></td>
+</tr>
+<tr>
+<td><code>KslException.NativeLoad</code>; <code>KslError</code></td>
+<td>the native library did not load; <code>KslError</code> is the native error snapshot an exception's message is built from</td>
+<td><a href="troubleshooting-platforms.html#kslexceptionnativeload-or-kslloaderavailability-is-unavailable">native library</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="ktor-engines">Ktor engines <a class="anchor" href="#ktor-engines" aria-label="Link to this section">#</a></h2>
+<h3 id="the-engine-fails-to-start-with-a-ktor-version-error">The engine fails to start with a Ktor version error <a class="anchor" href="#the-engine-fails-to-start-with-a-ktor-version-error" aria-label="Link to this section">#</a></h3>
+<p><code>IllegalStateException</code>: &quot;Kuicksilver's Ktor engines support Ktor 3.6.x, but <artifact> <version> is on the classpath.
+…&quot;. Creating <code>HttpClient(Kuicksilver)</code> checks <code>ktor-client-core</code>, <code>ktor-http-cio</code>, <code>ktor-network</code>, <code>ktor-io</code> and
+<code>ktor-websockets</code>; starting the server checks <code>ktor-server-core</code>, <code>ktor-http-cio</code>, <code>ktor-network</code> and <code>ktor-io</code>. Align every <code>io.ktor</code> dependency to 3.6.x, best with
+<code>platform(&quot;io.ktor:ktor-bom:3.6.&lt;patch&gt;&quot;)</code>, and look for a library that pulls a newer Ktor
+(<code>./gradlew dependencies</code>). <code>-Dkuicksilver.ktor.versionCheck=false</code> skips the check at your own risk
+(<a href="ktor.html#supported-ktor-versions">Ktor: Supported Ktor versions</a>). On Android this error never appears: the check
+cannot read a version from dex classes, and a wrong Ktor shows up later as <code>NoSuchMethodError</code> or
+another linkage error; hold Ktor at 3.6.x in the build instead (same section).</p>
+<h3 id="the-server-refuses-to-start-with-a-key-of-applicationconf">The server refuses to start with a key of application.conf <a class="anchor" href="#the-server-refuses-to-start-with-a-key-of-applicationconf" aria-label="Link to this section">#</a></h3>
+<p>Since 0.3.0 every key under <code>kuicksilver.</code> must be one <code>EngineMain</code> knows: a key is the path of its option in the
+server's DSL (<code>kuicksilver.http3.endpoint.maxConnections</code> is <code>http3 { endpoint { maxConnections } }</code>), and the list of
+keys is in the <a href="configuration-ktor.html#hocon-keys">configuration reference</a>. Anything else stops the start with an
+<code>IllegalArgumentException</code> that names the key, instead of leaving a misspelt option at its default without a word:</p>
+<ul>
+<li>&quot;<key> was replaced in 0.3.0 by <key>&quot;: a key of 0.2.x or of an earlier 0.3.0 snapshot. Rename it as the message says
+(the whole table is in <a href="configuration-migrating.html#migrating-from-02x">Migrating from 0.2.x</a>); the old key is never read, there
+are no aliases. The 0.2.x switch <code>kuicksilver.http3 = true</code> gets &quot;kuicksilver.http3 = true|false was replaced in 0.3.0
+by kuicksilver.http3.enabled&quot;: HOCON cannot hold <code>kuicksilver.http3</code> as a value and as a block at once, so it is
+<code>kuicksilver.http3.enabled</code> now (or <code>kuicksilver.http3 { enabled = true }</code>). If one file has both, HOCON keeps the
+later definition, so search the file for the old line.</li>
+<li>&quot;<key> is not a Kuicksilver key[; did you mean <key>?]&quot;: a misspelt or invented key; the hint is the closest known
+key (a renamed key or a known one within three edits, or the known key with the same last name).</li>
+<li>&quot;<key>: use off instead of 0&quot;: &quot;none&quot; or &quot;no limit&quot; is <code>off</code> for the keys that have one (<code>tls.reloadInterval</code>,
+<code>http2.repeatOffenderPenalty</code>, <code>http3.endpoint.maxConnectionsPerIp</code>, <code>http3.quic.maxIdleTimeout</code>,
+<code>http3.quic.keepAlive</code>, <code>tcp.maxConnectionsPerIp</code>); <code>0</code> there was &quot;off&quot; for some keys in 0.2.x and is refused.</li>
+</ul>
+<p><code>application.yaml</code> takes the same keys and fails the same way. Keys of your own belong outside <code>kuicksilver.</code>.</p>
+<h3 id="the-engine-refuses-an-option-is-derived-by-the-engine">The engine refuses an option: &quot;is derived by the engine&quot; <a class="anchor" href="#the-engine-refuses-an-option-is-derived-by-the-engine" aria-label="Link to this section">#</a></h3>
+<p><code>IllegalArgumentException</code> &quot;<block> is derived by the engine (<reason>); remove it&quot;, when the client engine is created
+or the server starts: the block sets an option whose value follows from another one, which the engine sets itself
+(since 0.3.0). Remove the assignment; the reason in parentheses says where the value comes from.</p>
+<table>
+<thead>
+<tr>
+<th>Engine</th>
+<th>Derived option</th>
+<th>Its source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>client</td>
+<td><code>http3 { quic { handshakeTimeout } }</code></td>
+<td>the engine's <code>connectTimeout</code></td>
+</tr>
+<tr>
+<td>client and server</td>
+<td><code>http3 { quic { expert { resetStreamAt } } }</code></td>
+<td>on for WebTransport</td>
+</tr>
+<tr>
+<td>client and server</td>
+<td><code>http3 { quic { expert { cancelErrorCode } } }</code></td>
+<td>HTTP/3 resets streams with its own codes</td>
+</tr>
+<tr>
+<td>client and server</td>
+<td><code>http3 { settings { enableConnectProtocol } }</code></td>
+<td>on for WebSockets and WebTransport (the server: and CONNECT-UDP)</td>
+</tr>
+<tr>
+<td>client and server</td>
+<td><code>http3 { settings { h3Datagram } }</code></td>
+<td>follows the QUIC datagrams</td>
+</tr>
+<tr>
+<td>client</td>
+<td><code>http3 { settings { webTransport { enabled, maxSessions } } }</code></td>
+<td><code>http3 { webTransport { } }</code>; the per-session limits <code>initialMaxStreamsBidi</code>, <code>initialMaxStreamsUni</code> and <code>initialMaxData</code> stay the client's to set here</td>
+</tr>
+<tr>
+<td>server</td>
+<td><code>http3 { settings { webTransport { } } }</code></td>
+<td><code>http3 { webTransport { } }</code></td>
+</tr>
+<tr>
+<td>client and server</td>
+<td><code>http3 { settings { earlyData } }</code></td>
+<td>the server's <code>http3 { earlyData { policy } }</code>; the client's 0-RTT is <code>http3 { earlyData { enabled } }</code></td>
+</tr>
+</tbody>
+</table>
+<p>The client also refuses <code>http3 { enabled = false }</code> together with <code>discovery = Http3Discovery.H3Only</code> (&quot;http3 {
+discovery = H3Only } needs http3 { enabled }: with HTTP/3 off no request could be sent&quot;).</p>
+<h3 id="the-engine-refuses-its-configuration">The engine refuses its configuration <a class="anchor" href="#the-engine-refuses-its-configuration" aria-label="Link to this section">#</a></h3>
+<p>A value out of range fails as soon as it is assigned in the DSL (or, from <code>application.conf</code>, when the server starts), and
+a combination of options when the client engine is created or the server starts, with an <code>IllegalArgumentException</code> that names the option by its block path and says what it takes:
+&quot;tcp { maxConnectionsPerIp } must be at least 1, or null (off)&quot;, &quot;tls { reloadInterval } must be at least 1 second, or
+null&quot;. The ranges are in the <a href="configuration.html">configuration reference</a>. Two refusals are about combinations:</p>
+<ul>
+<li>&quot;tls { identity } and tls { pemFiles(...) } are two sources of one identity: set one&quot;, and the same for
+<code>tls { clientTrust }</code> and <code>tls { clientCaFile(...) }</code> (&quot;are two sources of one trust: set one&quot;): keep the one you
+mean. <code>pemFiles</code> with <code>reloadInterval</code> is the one that picks up renewed files.</li>
+<li>&quot;proxyProtocol { } needs at least one trusted source: trust(...)&quot;: a connector that reads the PROXY protocol must
+name the load balancers allowed to send it (<a href="server-proxies.html#proxy-protocol">Behind a proxy or load balancer</a>).</li>
+<li>&quot;socketTimeout must be at least 1 ms or null (none)&quot;: the client's <code>engine { socketTimeout }</code>; <code>null</code> turns it off.</li>
+<li>The client's pins: <a href="#tls--pins----is-refused"><code>tls { pins { } }</code> is refused</a>.</li>
+</ul>
+<h3 id="tls--pins----is-refused"><code>tls { pins { } }</code> is refused <a class="anchor" href="#tls--pins----is-refused" aria-label="Link to this section">#</a></h3>
+<p>The client's per-host pins are checked when they are added (<code>add</code>) and when the client engine is created, each with an
+<code>IllegalArgumentException</code>:</p>
+<ul>
+<li>&quot;<pin> is a sha1/ pin, which is not supported&quot;: OkHttp also takes SHA-1 pins; use the
+<code>sha256/</code> pin of the same key (OkHttp's pin failure message prints both).</li>
+<li>&quot;… is not a pin: expected sha256/ and the base64 of 32 bytes&quot;: a pin with another prefix, damaged base64 or the wrong
+length.</li>
+<li>&quot;… not a host pattern: …&quot;, the reason after it: a non-ASCII name (write its A-labels, <code>xn--…</code>), an <code>xn--</code> label that is
+not valid Punycode, a <code>*</code> anywhere but a leading <code>*.</code> or <code>**.</code>, a wildcard in front of an IP literal, or a name the TLS
+layer would not take as a server name (an empty label, a label over 63 characters, <code>_</code>, a hyphen first or last, a last
+label of digits only, an IPv6 zone).</li>
+<li>&quot;… needs at least one pin&quot;: <code>add</code> without pins.</li>
+<li>&quot;<block> and <block> are two sources of pins&quot;: use <code>pins { }</code> for pins per host,
+or <code>Pinned</code> for every host of the client, not both. The same for <code>proxies { tls { } }</code>.</li>
+<li>&quot;<block> cannot be combined with trust = <trust>&quot;: pins never sit on <code>TrustConfig.Tofu</code> or <code>TrustConfig.Custom</code>
+(also inside <code>ExpectedName</code>), which decide alone (ADR-0011).</li>
+</ul>
+<p>With pins configured, a request whose host the TLS layer cannot take as a server name (<code>https://127.1/</code>, <code>2130706433</code>, an
+IPv6 zone, a non-ASCII host) fails with <code>TlsException.Config</code> (&quot;invalid host name …&quot; and the like) before it connects:
+pins fail closed, never open.</p>
+<h3 id="trustconfigfrompemfile-refuses-the-file"><code>TrustConfig.fromPemFile</code> refuses the file <a class="anchor" href="#trustconfigfrompemfile-refuses-the-file" aria-label="Link to this section">#</a></h3>
+<p><code>TrustConfig.fromPem(text)</code> and <code>fromPemFile(path)</code> take CA certificates (<code>-----BEGIN CERTIFICATE-----</code> blocks) only:</p>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Meaning and fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TlsException.Config</code> &quot;… holds no certificate (-----BEGIN CERTIFICATE-----): only &quot;X509 CRL&quot; blocks&quot; (or &quot;no PEM block at all&quot;)</td>
+<td>the file has other blocks, or is DER (binary): convert with <code>openssl x509 -inform der -in ca.der -out ca.pem</code></td>
+</tr>
+<tr>
+<td><code>TlsException.Config</code> &quot;<what> holds a private key; a trust anchor is a CA certificate&quot;</td>
+<td>a key instead of (or next to) the certificate: pass the CA's certificate; a key never goes into a client</td>
+</tr>
+<tr>
+<td><code>TlsException.Config</code> &quot;… holds an encrypted PEM block (a password-protected key); …&quot;</td>
+<td>an <code>ENCRYPTED PRIVATE KEY</code> or a legacy key with <code>Proc-Type: 4,ENCRYPTED</code>: the same mistake, password-protected</td>
+</tr>
+<tr>
+<td><code>IOException</code> &quot;<path> contains <kind> private key; it must hold <what> only&quot; (kind &quot;a&quot; or &quot;an encrypted&quot;; what &quot;CA certificates&quot;)</td>
+<td>the same from a file, refused before the library makes a <code>String</code> of it</td>
+</tr>
+<tr>
+<td><code>IOException</code> &quot;<path> is larger than 1048576 bytes&quot;</td>
+<td>a CA file is a few KiB; a larger one is not a CA bundle</td>
+</tr>
+<tr>
+<td><code>TlsException.Config</code> &quot;malformed PEM: …&quot;, &quot;malformed certificate DER&quot;, &quot;unterminated PEM block CERTIFICATE&quot;</td>
+<td>a damaged or cut file</td>
+</tr>
+</tbody>
+</table>
+<p>A client with your CA fails on every public host with <code>UnknownIssuer</code>: the CA replaces the platform's roots
+(<a href="engine-tls.html#your-own-ca">Your own CA</a>).</p>
+<h3 id="the-servers-private-key-is-refused">The server's private key is refused <a class="anchor" href="#the-servers-private-key-is-refused" aria-label="Link to this section">#</a></h3>
+<p><code>TlsException.Config</code> &quot;expected exactly one PKCS#8 PRIVATE KEY block&quot; when the server starts, from <code>tls { pemFiles(…) }</code>,
+<code>TlsIdentity.fromPem</code> or the <code>kuicksilver.tls.privateKey</code> key: the key file is not an unencrypted PKCS#8 key. Its first
+line must be <code>-----BEGIN PRIVATE KEY-----</code>. A key in the older formats (<code>BEGIN EC PRIVATE KEY</code>, <code>BEGIN RSA PRIVATE KEY</code>)
+converts once, without a passphrase on the result:</p>
+<pre><code class="language-sh">openssl pkcs8 <span class="tok-a">-topk8</span> <span class="tok-a">-nocrypt</span> <span class="tok-a">-in</span> key.pem <span class="tok-a">-out</span> privkey.pem
+</code></pre>
+<p>An encrypted key (<code>BEGIN ENCRYPTED PRIVATE KEY</code>) is not supported: decrypt it the same way, and protect the file with
+its permissions instead. The same message comes when the file holds two keys.</p>
+<h3 id="http2-instead-of-http11-after-upgrading">HTTP/2 instead of HTTP/1.1 after upgrading <a class="anchor" href="#http2-instead-of-http11-after-upgrading" aria-label="Link to this section">#</a></h3>
+<p>Since 0.3.0 the server engine serves HTTP/2 on its TLS connectors by default: their ALPN offers <code>h2</code>, then <code>http/1.1</code>,
+so every client that offers both (browsers, curl, OkHttp, the JDK's client, Kuicksilver's) gets HTTP/2 where 0.2 gave
+it HTTP/1.1 (<a href="server.html#http2-on-the-server">HTTP/2 on the server</a>). Plain connectors and h2c are unchanged. Signs
+of it: <code>call.request.httpVersion</code> is <code>HTTP/2</code>, access logs and metrics show <code>h2</code>
+(<code>HTTP_2_0</code> in <code>connectionOpened</code> of the server's event listener).</p>
+<ul>
+<li>To serve HTTP/1.1 alone again, for a middlebox or a client whose HTTP/2 is broken: <code>http2 { enabled = false }</code>
+(<code>kuicksilver.http2.enabled = false</code> with <code>EngineMain</code>).</li>
+<li>WebSockets come over HTTP/2 with it (RFC 8441, Extended CONNECT): a browser's <code>wss://</code> opens on its HTTP/2 connection
+to the origin. A proxy in front that does not know RFC 8441 breaks those WebSockets; turn them off with
+<code>webSockets { overHttp2 = false }</code> (<code>kuicksilver.webSockets.overHttp2 = false</code>), and they go over HTTP/1.1 again
+(<a href="realtime.html#websockets-over-http2">WebSockets over HTTP/2</a>).</li>
+<li>A client without the certificate a server with <code>tls { clientAuth = ClientAuth.Required }</code> asks for sees the refusal
+differently over HTTP/2: the Ktor client's call fails with <code>Http2Exception.ConnectionClosed</code> carrying the TLS alert, where over HTTP/1.1 it failed with
+the <code>TlsException</code> itself.</li>
+</ul>
+<h3 id="quic-per-ip-limit-reached">QUIC per-IP limit reached <a class="anchor" href="#quic-per-ip-limit-reached" aria-label="Link to this section">#</a></h3>
+<p>The server logs &quot;QUIC per-IP limit (<n>) reached for <address>; behind NAT or kube-proxy set …&quot; (at <code>Warn</code>, the first
+time and then at most once every 5 minutes per endpoint) when a client address already holds the most QUIC connections
+one address may hold (256 by default) and a new client from it is dropped: that client gets no answer and, if it can,
+falls back to TCP after its handshake timeout. Behind a NAT, a carrier-grade NAT or Kubernetes <code>kube-proxy</code> with
+<code>externalTrafficPolicy: Cluster</code> many clients share one address: raise the limit or turn it off with
+<code>http3 { endpoint { maxConnectionsPerIp = null } }</code> (<code>kuicksilver.http3.endpoint.maxConnectionsPerIp = off</code>); where the
+server sees real client addresses, keep it, since it stops one address from taking every connection slot
+(<a href="deployment.html#quic-connection-limits">Deploying: QUIC connection limits</a>). <code>EndpointStats.connectionsRefusedLimits</code>
+(Ktor server: <code>engine.http3Stats</code>) counts these refusals.</p>
+<h3 id="httpclient-uses-another-engine"><code>HttpClient()</code> uses another engine <a class="anchor" href="#httpclient-uses-another-engine" aria-label="Link to this section">#</a></h3>
+<p>Responses come over HTTP/2 or HTTP/1.1 and never HTTP/3, the engine logs nothing, and <code>response.kuicksilverDiagnostics</code>
+is <code>null</code>: the request did not go through Kuicksilver. <code>HttpClient()</code> without an engine argument takes the engine Ktor
+finds first, through <code>ServiceLoader</code> on the JVM and Android: OkHttp's and the Android engine (priority 1.0) come before
+Kuicksilver (0.5), which comes before CIO (0.0); on Kotlin/Native Ktor's engine list decides. An app that has
+<code>ktor-client-okhttp</code> or <code>ktor-client-android</code> among its dependencies, even only through another library, gets that
+engine.</p>
+<p>Pass the engine: <code>HttpClient(Kuicksilver)</code> (<code>io.kuicksilver.ktor.client.Kuicksilver</code>), everywhere a client is created,
+including the clients of libraries that accept an <code>HttpClient</code>. To see which engine a client has, print
+<code>client.engine</code>. A shrunk JVM application that lost Kuicksilver's <code>ServiceLoader</code> entry has the same symptom
+(<a href="troubleshooting-platforms.html#android">the keep rules</a>).</p>
+<h3 id="the-ktor-client-never-uses-http3-or-stops-using-it">The Ktor client never uses HTTP/3, or stops using it <a class="anchor" href="#the-ktor-client-never-uses-http3-or-stops-using-it" aria-label="Link to this section">#</a></h3>
+<p>Go through these in order:</p>
+<ol>
+<li><strong>Is it Kuicksilver?</strong> <code>response.kuicksilverDiagnostics</code> is <code>null</code> for another engine: <a href="#httpclient-uses-another-engine"><code>HttpClient()</code> uses another
+engine</a>.</li>
+<li><strong>Is it the first request to the host?</strong> In the default <code>Auto</code> mode the first request goes over TCP and learns the
+server's <code>Alt-Svc</code>; the next one races HTTP/3 against the TCP connection already open, and HTTP/3 serves the requests
+once its connection is up. <code>fallback</code> is <code>NoAlternative</code>, then <code>H3NotReady</code>: both are normal.</li>
+<li><strong>Does the server announce HTTP/3?</strong> <code>curl -sI https://&lt;host&gt;/ | grep -i alt-svc</code> must show <code>h3=&quot;:&lt;port&gt;&quot;</code>. A proxy or
+CDN in front may strip it; an alternative on an unprivileged port (1024 and up) is ignored for an origin on a
+privileged one (<a href="client-http3.html#discovery-and-alt-svc">Discovery and Alt-Svc</a>).</li>
+<li><strong>Does a proxy apply?</strong> <code>fallback = Proxy</code>: HTTP/3 never goes through an HTTP or SOCKS proxy (an emulator's or a
+debugging proxy's settings count) (<a href="#requests-go-through-a-proxy-or-not-unexpectedly">proxies</a>).</li>
+<li><strong>Does UDP get through?</strong> <code>fallback = HandshakeTimeout</code>, later <code>BrokenAlternative</code>: a firewall, VPN or security group
+blocks UDP to the port. <code>curl --http3-only https://&lt;host&gt;/</code> from the same network tells.</li>
+</ol>
+<p>Every response says why: <code>response.kuicksilverDiagnostics?.fallback</code> is a <code>FallbackReason</code> (<code>HandshakeTimeout</code> when UDP
+is blocked, <code>NoAlternative</code> without <code>Alt-Svc</code>, <code>BrokenAlternative</code>, <code>TlsFailure</code>, ...), with what to check for each in
+the <code>FallbackReason</code> table below; with
+<code>engine { observability { logger = KuicksilverLogger.platform(LogLevel.Info) } }</code> the engine logs one line per call that
+HTTP/3 could have served and did not (at <code>observability { protocolChoiceLogLevel }</code>, <code>Info</code> by default, which the
+default logger at <code>Warn</code> leaves out; <code>engine { observability { protocolChoiceLogLevel = LogLevel.Warn } }</code> instead
+logs those lines at <code>Warn</code>, so the default logger shows them). An origin whose responses advertise no HTTP/3 gets one line of its own, on its
+first call: &quot;<origin>: no usable HTTP/3 alternative, using <protocol>&quot; means the server sends no <code>Alt-Svc</code>, while
+a line with <code>HandshakeTimeout</code> or <code>marked broken</code> means it announces HTTP/3 and the client cannot reach it. The
+first time an alternative is marked broken on a network the engine also logs one warning that the default logger shows:
+&quot;HTTP/3 to <origin> failed (<reason>); using TCP for <duration>. See response.kuicksilverDiagnostics&quot;; after it the
+alternative is skipped for that long, and the next warning comes only after a network change. The event
+listener tells the same story as it happens; check <code>KuicksilverEventListener.protocolSelected</code>'s <code>ProtocolReason</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Reason</th>
+<th>Meaning and fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Configuration</code></td>
+<td>the configuration decided: <code>http3 { enabled = false }</code> sends the call over TCP; <code>discovery = Http3Discovery.H3Only</code> sends it over HTTP/3 (it is not a reason HTTP/3 was left out)</td>
+</tr>
+<tr>
+<td><code>NotSecure</code></td>
+<td>the URL is not <code>https</code> (or <code>wss</code>): HTTP/3 needs TLS</td>
+</tr>
+<tr>
+<td><code>Proxy</code></td>
+<td>a proxy applies to the URL: HTTP/3 never goes through one (QUIC is UDP); exempt the host from the proxy for HTTP/3</td>
+</tr>
+<tr>
+<td><code>Http3Disabled</code></td>
+<td><code>http3 { allowed }</code> returned false: check the remote configuration behind it</td>
+</tr>
+<tr>
+<td><code>NoAlternative</code></td>
+<td><code>Auto</code> mode and the origin has not announced <code>h3</code> in <code>Alt-Svc</code> yet, or the entry expired; the first request always goes over TCP (HTTP/2 or HTTP/1.1). Use <code>http3 { hints }</code> or <code>Preferred</code> for origins you know speak HTTP/3, and <code>FileAltSvcStore</code> to keep alternatives across restarts</td>
+</tr>
+<tr>
+<td><code>BrokenAlternative</code></td>
+<td>HTTP/3 to this origin failed while TCP worked (UDP blocked, a QUIC error), so the alternative is skipped for 5 minutes, doubling per repeat up to 2 days; <code>altSvcMarkedBroken</code> reported it. Set <code>network { networkId }</code> so a network change forgets the marks</td>
+</tr>
+<tr>
+<td><code>Race</code></td>
+<td>the race went to TCP: QUIC did not finish within its head start (1.5 x the origin's smoothed RTT, 250 ms without history, 100 ms..2 s; <code>http3 { expert { raceHeadStart } }</code> overrides it), and (since 0.3.0) on a network where QUIC was never seen working TCP starts after 10 ms. The QUIC setup goes on and serves the next requests</td>
+</tr>
+<tr>
+<td><code>ExistingConnection</code></td>
+<td>an HTTP/3 connection to the origin was already open and carries the call</td>
+</tr>
+<tr>
+<td><code>WebSocket</code></td>
+<td>a WebSocket goes over TCP until the origin has an HTTP/3 connection that allows Extended CONNECT (RFC 9220): over an HTTP/2 connection of the origin that is open already and whose server allows Extended CONNECT (RFC 8441; <code>response.version</code> is <code>HTTP_2_0</code>), else over HTTP/1.1</td>
+</tr>
+<tr>
+<td><code>Fallback</code></td>
+<td>HTTP/3 failed for this request and it is repeated over TCP; <code>fallback</code> says why (<a href="#the-ktor-client-never-uses-http3-or-stops-using-it">the <code>FallbackReason</code> table</a>)</td>
+</tr>
+<tr>
+<td><code>HttpsRecord</code></td>
+<td>an endpoint of the origin's HTTPS record (<code>network { httpsRecords }</code>) that offers one transport only: TCP (its ALPN set has no <code>h3</code>), or HTTP/3 without TCP (<code>no-default-alpn</code>), so nothing raced</td>
+</tr>
+<tr>
+<td><code>AltSvcStoreFailed</code></td>
+<td>your <code>AltSvcStore</code> threw while the engine recorded the network (the log has one Warn, &quot;the Alt-Svc store threw while it was recorded&quot;): <code>Auto</code> calls go on without Alt-Svc until the store works (over TCP; with <code>network { httpsRecords }</code> to the endpoints of the origin's HTTPS records first; <code>FallbackReason</code> is <code>Configuration</code>); <code>H3Only</code>, <code>Preferred</code> and hinted calls and WebTransport sessions, which read no Alt-Svc, go on as usual. Fix the store</td>
+</tr>
+</tbody>
+</table>
+<p><code>response.kuicksilverDiagnostics?.fallback</code> (<code>FallbackReason</code>, also <code>fallback=</code> in the engine's log line) names the cause
+when a call that could have used HTTP/3 went over TCP; <code>null</code> when it went over HTTP/3. Every value:</p>
+<table>
+<thead>
+<tr>
+<th><code>FallbackReason</code></th>
+<th>Cause and action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>NotSecure</code></td>
+<td>an <code>http://</code> or <code>ws://</code> URL; HTTP/3 needs TLS</td>
+</tr>
+<tr>
+<td><code>Proxy</code></td>
+<td>a proxy applies; exempt the host for HTTP/3</td>
+</tr>
+<tr>
+<td><code>Configuration</code></td>
+<td><code>http3 { enabled = false }</code>; or your <code>AltSvcStore</code> threw while the network was recorded (<code>ProtocolReason.AltSvcStoreFailed</code>, see the reasons above): fix the store</td>
+</tr>
+<tr>
+<td><code>Http3Disabled</code></td>
+<td><code>http3 { allowed }</code> returned false</td>
+</tr>
+<tr>
+<td><code>NoAlternative</code></td>
+<td><code>Auto</code> mode without <code>Alt-Svc</code> for the origin yet: the first call to an origin always goes over TCP; or the server sends none, a proxy strips it, or it names an unprivileged port for a privileged origin. See <code>http3 { hints }</code>, <code>Preferred</code>, <code>FileAltSvcStore</code></td>
+</tr>
+<tr>
+<td><code>MisdirectedRequest</code></td>
+<td>the HTTP/3 alternative answered 421; it was dropped from the origin's alternatives (<a class="rfc" href="../rfc/7838.html#r-alt-svc">RFC 7838 section 6</a>) and the call went over TCP. The server's virtual host does not cover this authority on that port</td>
+</tr>
+<tr>
+<td><code>BrokenAlternative</code></td>
+<td>HTTP/3 failed earlier on this network while TCP worked; skipped for 5 minutes, doubling</td>
+</tr>
+<tr>
+<td><code>WebSocket</code></td>
+<td>a WebSocket without an Extended CONNECT HTTP/3 connection</td>
+</tr>
+<tr>
+<td><code>HandshakeTimeout</code></td>
+<td>QUIC got no answer within the handshake or connect timeout: UDP to the port is blocked (a firewall, a VPN, a cloud security group open for TCP only), see <a href="troubleshooting-connections.html#connect-fails-with-handshake-timeout-after-10s">handshake timeout</a></td>
+</tr>
+<tr>
+<td><code>UdpUnreachable</code></td>
+<td>not produced in 0.3.0; a blocked UDP port shows as <code>HandshakeTimeout</code></td>
+</tr>
+<tr>
+<td><code>QuicUnavailable</code></td>
+<td>this host's UDP socket cannot set Don't Fragment, so QUIC is not used: <a href="troubleshooting-platforms.html#quic-is-not-used-dontfragmentunavailable">QUIC is not used without Don't Fragment</a></td>
+</tr>
+<tr>
+<td><code>H3NotReady</code></td>
+<td>TCP won the race before HTTP/3 answered; not a failure, the QUIC setup goes on</td>
+</tr>
+<tr>
+<td><code>Refused</code></td>
+<td>the server closed the connection during setup without a TLS alert, or version negotiation failed. CONNECTION_REFUSED (0x2: the server is draining, stopping or its accept queue is full); transient, the next call tries HTTP/3 again (<a href="troubleshooting-connections.html#connections-are-refused-or-dropped">refusals</a>). Any other code marks the alternative broken</td>
+</tr>
+<tr>
+<td><code>TlsFailure</code></td>
+<td>a TLS alert or a local verification failure in the QUIC handshake: <a href="troubleshooting-connections.html#the-handshake-fails-with-a-certificate-error">certificate errors</a>, <a href="troubleshooting-connections.html#the-handshake-fails-with-an-alpn-mismatch">ALPN mismatch</a></td>
+</tr>
+<tr>
+<td><code>Http3Error</code></td>
+<td>the HTTP/3 connection failed as a whole: an HTTP/3 or QPACK error, a stateless reset, an idle timeout, no viable path</td>
+</tr>
+<tr>
+<td><code>ZeroRttRejected</code></td>
+<td>the server rejected 0-RTT: <a href="troubleshooting-connections.html#0-rtt-is-rejected">0-RTT is rejected</a></td>
+</tr>
+<tr>
+<td><code>GoAway</code></td>
+<td>the server did not process the request (GOAWAY, <code>H3_REQUEST_REJECTED</code>) on any attempt</td>
+</tr>
+<tr>
+<td><code>StreamFailed</code></td>
+<td>one request stream failed (reset, malformed response) and the idempotent request was repeated over TCP</td>
+</tr>
+<tr>
+<td><code>Other</code></td>
+<td>any other HTTP/3 failure; <code>h3Failure</code> has the exception</td>
+</tr>
+<tr>
+<td><code>QuicStalled</code></td>
+<td>the HTTP/3 connection stopped carrying packets under the request (a network that cuts UDP flows): the connection was closed, the alternative marked broken, and the request went over TCP: <a href="#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled">stalled HTTP/3 connections</a></td>
+</tr>
+<tr>
+<td><code>H2Refused</code></td>
+<td>the server answered HTTP/2 with <code>HTTP_1_1_REQUIRED</code>: <a href="#calls-over-http2-fail-or-a-server-misbehaves-with-http2">HTTP/2 failures</a></td>
+</tr>
+<tr>
+<td><code>ServerConnectionIdChanged</code></td>
+<td>the server switched its Source Connection ID during the QUIC handshake (an msquic server given a ClientHello of 3 or more datagrams): this call went over TCP at once; after a resumed handshake the next ones use HTTP/3 without resumption (no 0-RTT) for a while, after a full one the alternative is marked broken: <a href="troubleshooting-connections.html#msquic-servers-and-a-large-clienthello">msquic servers</a></td>
+</tr>
+</tbody>
+</table>
+<p>An alternative on an unprivileged port (1024 and up) is ignored for an origin on a privileged port, and only <code>h3</code>
+alternatives over verified TLS count (<a href="client-http3.html#discovery-and-alt-svc">Discovery and Alt-Svc</a>).</p>
+<h3 id="quic-misbehaves-in-production">QUIC misbehaves in production <a class="anchor" href="#quic-misbehaves-in-production" aria-label="Link to this section">#</a></h3>
+<p>When HTTP/3 causes trouble on some networks or after a release and you need it off before a fix ships, flip
+<code>http3 { allowed }</code> from your remote configuration and, to drop the open connections at once, call
+<code>client.closeHttp3Connections()</code>: requests go over TCP (HTTP/2 or HTTP/1.1) from the next one on, calls in flight finish, and switching
+back needs no warm-up (<a href="client-http3.html#turning-http3-off-remotely">Turning HTTP/3 off remotely</a>). Clients in
+<code>H3Only</code> mode fail instead of using TCP. Before that, <code>response.kuicksilverDiagnostics</code> and a qlog trace
+(<a href="troubleshooting.html#getting-more-information">Getting more information</a>) usually tell what goes wrong.</p>
+<h3 id="calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled">Calls fail with <code>QuicStalledException</code>, or fall back with <code>QuicStalled</code> <a class="anchor" href="#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled" aria-label="Link to this section">#</a></h3>
+<p>The HTTP/3 connection under the call stopped carrying packets in both directions: its probe timeouts went unanswered and
+nothing came back from the server for <code>http3 { stall { minSilence } }</code> (2 s), or a 0-RTT request got no answer at all (<a href="client-http3.html#stalled-http3-connections">Stalled
+HTTP/3 connections</a>). Networks that cut UDP flows do this: a firewall or NAT that
+drops a UDP flow after its first packets or after a few seconds, a VPN, a captive portal. The engine drained the
+connection and marked the alternative broken (5 minutes, doubling at each new stall on this network). An idempotent
+request without a response yet went over TCP at once (<code>fallback = QuicStalled</code>); a POST, a streamed body, or a response
+body under way waited <code>stall { abandonAfter }</code> (10 s) for the path to come back and then failed with <code>QuicStalledException</code>,
+which the application may retry (the next call goes over TCP).</p>
+<ul>
+<li>One stall now and then is the detection working. Many on one network: QUIC does not work there; the broken mark
+already keeps the calls on TCP, and <code>network { networkId }</code> makes a new network start afresh.</li>
+<li>On a path with very long RTTs or long loss bursts, raise <code>stall { minSilence }</code> or <code>stall { probeTimeouts }</code>; for outages
+longer than 10 s that should not fail a POST (a slow handover), raise <code>stall { abandonAfter }</code>.</li>
+<li>A qlog trace (<code>observability { qlog }</code>) shows the probe timeouts (<code>pto_count</code>) and the silence.</li>
+<li><code>http3 { stall { enabled = false } }</code> waits for the QUIC idle timeout instead, as before 0.3.0.</li>
+</ul>
+<h3 id="requests-go-through-a-proxy-or-not-unexpectedly">Requests go through a proxy, or not, unexpectedly <a class="anchor" href="#requests-go-through-a-proxy-or-not-unexpectedly" aria-label="Link to this section">#</a></h3>
+<p>Since 0.3.0 the Ktor client follows the platform's proxy settings by default (<code>proxies { resolver = ProxyResolvers.System }</code>), so a
+request may go through a proxy you did not configure in code, over HTTP/1.1, or HTTP/2 inside the tunnel (<code>protocolSelected</code> reports
+<code>ProtocolReason.Proxy</code>). Set <code>proxies { resolver = ProxyResolvers.None }</code> to connect directly, exempt the host in the
+settings (<code>no_proxy</code>, the OS bypass list), or set <code>proxy</code> explicitly. On macOS, iOS and Windows a proxy
+auto-configuration (a PAC URL or script, or WPAD) is run (on Apple platforms by the engine itself, on Windows by
+WinHTTP), and a lookup waits for it at most 5 seconds; one that cannot be fetched or run in that time makes the engine
+log one warning (&quot;proxy auto-configuration (PAC or WPAD) script that could not be fetched or run&quot;) and those requests
+use the next setting (on Windows the fixed proxy), else connect directly. On Windows, when automatic detection finds no
+script, the engine logs that once at Info level instead (&quot;detect the proxy automatically (WPAD), and no proxy
+auto-configuration script was found&quot;), as detection is on by default there: those requests use the fixed proxy setting,
+if any, else connect directly, and detection runs again after 5 minutes.
+Set <code>proxy</code> or a <code>proxies { resolver }</code> of your own to decide the route yourself.
+A request that fails with <code>UnsupportedOperationException</code> (&quot;the proxy URL's scheme is not supported&quot;) has a proxy
+setting the engine cannot use, such as <code>socks4://</code>; it is never bypassed. The message does not name the scheme a proxy
+URL from the environment gave: a user name before <code>://</code> reads as one.</p>
+<h3 id="requests-through-an-https-or-connect-udp-proxy-fail-with-proxytlsexception">Requests through an <code>https://</code> or CONNECT-UDP proxy fail with <code>ProxyTlsException</code> <a class="anchor" href="#requests-through-an-https-or-connect-udp-proxy-fail-with-proxytlsexception" aria-label="Link to this section">#</a></h3>
+<p>The TLS handshake with the proxy itself failed (over TCP to an <code>https://</code> proxy, over QUIC to a <code>proxies { connectUdp }</code> proxy);
+the proxy processed nothing of the request. Its <code>cause</code> says why: a
+<code>TlsException.Verify</code> whose <code>reason</code> is <code>HostnameMismatch</code> means the proxy's certificate does not name the proxy's host
+as configured (an address where the certificate names a host, or the reverse; the origin's <code>ExpectedName</code> and pins do
+not apply to the proxy), another reason that its chain is not trusted: the proxy's trust is the engine's <code>tls { trust }</code>
+without pins unless <code>proxies { tls { trust = ... } }</code> says otherwise, so a proxy under a corporate CA needs that CA there.
+An alert or a closed connection usually means the proxy does not speak TLS on that port (an <code>http://</code> proxy named as
+<code>https://</code>); <code>AlertReceived</code> with certificate_required (116) means the proxy wants a client certificate, which only
+<code>proxies { tls { identity = ... } }</code> gives (the engine's <code>tls { identity }</code> is the origin's). TLS 1.3 sends that alert
+after the client's side of the handshake completed, so it can come while the CONNECT, the CONNECT-UDP request or, for
+an <code>http://</code> origin through an <code>https://</code> proxy, the request itself (in the absolute form) is under way; it is still
+this exception, and the call's answer. From a CONNECT-UDP proxy, no_application_protocol (120)
+means that it does not offer <code>h3</code>. The QUIC hop to a CONNECT-UDP proxy is always TLS 1.3, whatever
+<code>proxies { tls { versions } }</code> allows over TCP. A failure of the origin's TLS behind the proxy is a <code>TlsException</code>, not a <code>ProxyTlsException</code>.</p>
+<h3 id="a-ktor-client-call-failed-over-which-transport">A Ktor client call failed: over which transport? <a class="anchor" href="#a-ktor-client-call-failed-over-which-transport" aria-label="Link to this section">#</a></h3>
+<p><code>e.kuicksilverDiagnostics</code> on the exception says it (<a href="observability.html#why-did-this-call-fail">Why did this call fail?</a>):
+<code>transport</code> is <code>Quic</code> or <code>Tcp</code>, <code>h3Failure</code> is HTTP/3's failure when TCP came after it, and <code>connectFailures</code> names each
+setup that failed with its stage and address (a QUIC one also with <code>quicProgress</code>: <code>NoPacketReceived</code> is UDP blocked or
+a silent server, <code>HandshakeStarted</code> a server that answered and then stopped), and a connect timeout as one failure per
+attempt it cut short, or as <code>NameLookup</code>, <code>PoolWait</code> or <code>H2DialWait</code> when the time went to waiting before any address
+was tried (<code>PoolWait</code>: raise <code>pool { maxConnectionsPerRoute }</code>, or find the calls holding the connections): a <code>TlsHandshake</code> failure with <code>TlsException.AlertReceived</code>
+(<code>protocol_version</code> or <code>handshake_failure</code>) is a client set to TLS 1.3 only (<code>TlsVersions.Tls13</code>) or an ECH host (always
+TLS 1.3) meeting a TLS 1.2 server, or a server that speaks neither TLS 1.2 with the client's suites nor TLS 1.3 (<a href="#the-client-cannot-connect-to-a-server-that-speaks-tls-12-only">a server
+that speaks TLS 1.2 only</a>); <code>TcpConnect</code> failures for every address mean nothing listens there or a
+firewall rejects it; a <code>QuicHandshake</code> timeout is UDP blocked (<a href="troubleshooting-connections.html#connect-fails-with-handshake-timeout-after-10s">handshake timeout</a>).
+It is null on a connection's failure met while reading a response body (the instance every request on the connection
+gets carries no call's diagnostics) and on a cancellation; <code>callFailed</code> has the request's own diagnostics in its
+attributes.</p>
+<h3 id="h3only-requests-time-out"><code>H3Only</code> requests time out <a class="anchor" href="#h3only-requests-time-out" aria-label="Link to this section">#</a></h3>
+<p>With <code>Http3Discovery.H3Only</code> there is no fallback: when UDP is blocked the call fails with Ktor's
+<code>ConnectTimeoutException</code> (the engine's <code>connectTimeout</code>, 10 s, or <code>HttpTimeout</code>'s connect timeout) or the QUIC
+<code>ConnectionLost.Timeout</code> (&quot;Handshake timeout after 10s&quot;), whichever comes first. Use <code>Preferred</code> where TCP must remain
+possible.</p>
+<h3 id="requests-wait-and-then-fail-with-connecttimeoutexception">Requests wait and then fail with <code>ConnectTimeoutException</code> <a class="anchor" href="#requests-wait-and-then-fail-with-connecttimeoutexception" aria-label="Link to this section">#</a></h3>
+<p>HTTP/1.1 requests beyond <code>pool { maxConnectionsPerRoute }</code> (100) or <code>pool { maxConnections }</code> (1000) wait in FIFO order and share
+the connect timeout. Over HTTP/2 a request waits only when every connection of its route is at the server's
+SETTINGS_MAX_CONCURRENT_STREAMS and the route has no room for another connection. A pile-up usually means response bodies that are never read or closed, which keep their
+connections. Read or cancel every body; raise the limits only for real concurrency. HTTP/3 requests instead wait for
+the server's stream credit (MAX_STREAMS) until the request or socket timeout
+(<a href="client.html#connection-pool">Connection pool</a>).</p>
+<p>A WebSocket over HTTP/1.1 fails with <code>ConnectTimeoutException</code> (&quot;The WebSocket was not connected within the connect
+timeout&quot;) when the server accepted the connection but did not answer the opening handshake within the connect timeout.
+WebSockets to one IP address connect one at a time (RFC 6455 section 4.1), so the next one to that address waited for
+this one until then. That queue does not count against the connect timeout of the WebSockets in it: many WebSockets
+started at once to one address connect one after another, bounded only by each call's request timeout (<code>HttpTimeout</code>)
+or its cancellation.</p>
+<h3 id="calls-fail-with-sockettimeoutexception-after-10-s">Calls fail with <code>SocketTimeoutException</code> after 10 s <a class="anchor" href="#calls-fail-with-sockettimeoutexception-after-10-s" aria-label="Link to this section">#</a></h3>
+<p>Since 0.3.0 the client has a socket timeout of its own, <code>engine { socketTimeout }</code>, 10 s as OkHttp's read and write
+timeouts: a call that makes no progress for that long, in either direction, fails with Ktor's <code>SocketTimeoutException</code>
+(&quot;Socket timeout has expired [url=…, socket_timeout=…] ms&quot;), also without <code>HttpTimeout</code>. A server that takes longer
+than that before it answers, or pauses longer inside a body, needs a longer value:</p>
+<ul>
+<li>for every call, <code>engine { socketTimeout = 30.seconds }</code> (<code>null</code>: none);</li>
+<li>for one call, <code>timeout { socketTimeoutMillis = 60_000 }</code> on the request (with <code>HttpTimeout</code> installed or not), or
+<code>HttpTimeoutConfig.INFINITE_TIMEOUT_MS</code> for none: a long poll, a report that takes a minute to build.</li>
+</ul>
+<p>A download or upload that keeps moving never trips it, however long it takes. WebSockets, SSE (Ktor's <code>SSE</code> plugin, and a
+<code>text/event-stream</code> body the request's <code>Accept</code> asked for) and WebTransport sessions are left alone unless a per-request
+<code>timeout { }</code> sets a value. <code>HttpTimeout</code>'s <code>socketTimeoutMillis</code> always wins over the engine's
+(<a href="client.html#timeouts">Timeouts</a>). Over HTTP/3 a stall stops the timer and fails the call with <code>QuicStalledException</code> at
+<code>stall { abandonAfter }</code> instead (<a href="#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled">stalled HTTP/3 connections</a>).</p>
+<p>Known issue of 0.3.0 snapshots: Ktor's <code>SSE</code> plugin received no events over HTTP/2 and HTTP/3 (the raw body arrived);
+fixed in 0.3.0.</p>
+<h3 id="the-client-cannot-connect-to-a-server-that-speaks-tls-12-only">The client cannot connect to a server that speaks TLS 1.2 only <a class="anchor" href="#the-client-cannot-connect-to-a-server-that-speaks-tls-12-only" aria-label="Link to this section">#</a></h3>
+<p>The client offers TLS 1.2 and 1.3 by default, so a TLS 1.2 server works, unless:</p>
+<ul>
+<li>the client is set to TLS 1.3 only (<code>tls { versions = TlsVersions.Tls13 }</code>), or the host has an Encrypted Client Hello
+configuration (<code>tls { ech { } }</code>, or one from its HTTPS record), which makes its connections TLS 1.3 only: the server
+answers <code>protocol_version</code>. Allow TLS 1.2 again for a client that must reach it, or give that server a client of its
+own;</li>
+<li>the server offers only suites outside the client's TLS 1.2 profile (CBC suites, static RSA key exchange, finite-field
+DHE): the handshake fails with <code>handshake_failure</code>. Only the server's configuration fixes that; the profile is fixed
+(<a href="engine-tls.html#tls-versions-on-the-client">TLS versions on the client</a>).</li>
+</ul>
+<p>HTTP/3 needs TLS 1.3, so such a server is reached over TCP only.</p>
+<h3 id="a-tls-12-client-cannot-connect-to-the-server">A TLS 1.2 client cannot connect to the server <a class="anchor" href="#a-tls-12-client-cannot-connect-to-the-server" aria-label="Link to this section">#</a></h3>
+<p>A client without TLS 1.3 (an older Android or JDK, an embedded HTTP stack, some scanners) gets a <code>protocol_version</code>
+alert: a TLS connector speaks TLS 1.3 only unless it allows TLS 1.2 with <code>tls { versions = TlsVersions.Tls12And13 }</code>, the
+<code>EngineMain</code> key <code>kuicksilver.tls.versions = tls12And13</code>, or Ktor's <code>enabledProtocols = listOf(&quot;TLSv1.2&quot;, &quot;TLSv1.3&quot;)</code>
+(<a href="engine-tls.html#tls-12-on-the-server">TLS 1.2 on the server</a>). A TLS 1.2 client that still gets <code>handshake_failure</code> offers
+none of the profile's suites (only CBC, SHA-1 or static RSA ones), offers only RSA suites to a server with an ECDSA
+certificate, or leaves out Extended Master Secret: these are refused on purpose (RFC 9325 sections 3.5, 4.1 and 4.2).
+At startup, &quot;tls { versions } (kuicksilver.tls.versions) does not apply to <connector>: use ktor.security.ssl.enabledProtocols there&quot;
+means the option was set for a port Ktor's own <code>sslConnector</code> (<code>-sslPort</code>) serves: set <code>ktor.security.ssl.enabledProtocols</code> for that port instead; and &quot;the Kuicksilver engine serves
+[TLSv1.3] or [TLSv1.2, TLSv1.3]&quot; means <code>enabledProtocols</code> asked for TLS 1.2 alone or an older version.</p>
+<h3 id="a-chunked-body-fails-with-whitespace-before-the-end-of-a-chunk-size-line">A chunked body fails with &quot;Whitespace before the end of a chunk size line&quot; <a class="anchor" href="#a-chunked-body-fails-with-whitespace-before-the-end-of-a-chunk-size-line" aria-label="Link to this section">#</a></h3>
+<p>The peer wrote a chunk-size line with SP or HTAB right before its CRLF (<code>5 \r\n</code>). RFC 9112 section 7.1 allows
+whitespace in that line only before the <code>;</code> of a chunk extension and around its <code>=</code>; since 0.3.0 both engines refuse
+any other (the server with 400, the client by failing the response), because a recipient that reads such a line
+otherwise than an intermediary is open to request smuggling. Fix the peer: it is out of the grammar, even where other
+implementations tolerate it.</p>
+<h3 id="requestbodyconsumedexception"><code>RequestBodyConsumedException</code> <a class="anchor" href="#requestbodyconsumedexception" aria-label="Link to this section">#</a></h3>
+<p>(<code>H3BodyConsumed</code> before 0.3.0.) &quot;421 Misdirected Request from the alternative, and the request body was already consumed&quot;: a streamed
+<code>ReadChannelContent</code> body that HTTP/3 already read cannot be replayed on another connection. The same holds over HTTP/2
+for a request the server did not process (GOAWAY, REFUSED_STREAM) or answered with HTTP_1_1_REQUIRED. Send bodies the
+engine can replay (bytes, a <code>WriteChannelContent</code> writer) when such retries matter.</p>
+<h3 id="calls-over-http2-fail-or-a-server-misbehaves-with-http2">Calls over HTTP/2 fail, or a server misbehaves with HTTP/2 <a class="anchor" href="#calls-over-http2-fail-or-a-server-misbehaves-with-http2" aria-label="Link to this section">#</a></h3>
+<p>The client offers HTTP/2 to every <code>https://</code> server over TCP since 0.3.0 (<a href="client.html#http2-on-the-client">HTTP/2 on the
+client</a>). A server or middlebox whose HTTP/2 is broken shows as <code>Http2Exception</code> failures
+(<code>StreamReset</code>, <code>ConnectionClosed</code>, <code>MalformedMessage</code>) where HTTP/1.1 worked before. <code>engine { http2 { enabled = false } }</code>
+offers only <code>http/1.1</code> again, as in 0.2; report the server's behaviour (with the <code>Http2Exception</code> and its code).</p>
+<ul>
+<li>A server that answers HTTP_1_1_REQUIRED is honoured: the route offers only <code>http/1.1</code> for 5 minutes, doubling up to
+2 days at each new refusal, and the request goes again over HTTP/1.1 when that is safe (idempotent with a body that
+can be sent again, or not processed). Otherwise, a POST say, the call fails with <code>Http11RequiredException</code>: send it
+again and it goes over HTTP/1.1. <code>ProtocolDiagnostics.fallback</code> is <code>H2Refused</code>
+for those calls, and the diagnostics line says <code>fallback=H2Refused</code> with the HTTP/3 reason as <code>h3Fallback=</code>.</li>
+<li><code>Http2Exception.MalformedMessage</code>: the server's response broke RFC 9113 section 8 (a connection-specific field such as
+<code>transfer-encoding</code> or <code>connection</code>, an uppercase field name, a content-length that does not match the body). Fix the
+server; the engine does not accept such responses over HTTP/2.</li>
+<li><code>Http2Exception.FieldSectionTooLarge</code>: the response's header fields exceed <code>http2 { settings { maxFieldSectionSize } }</code>
+(64 KiB); raise it only for a server you trust.</li>
+<li><code>Http2Exception.ConnectionClosed</code> mentioning PING: <code>pingInterval</code> is set and the server did not answer a PING within
+it; raise the interval or leave it at <code>null</code> (no PINGs, the default).</li>
+</ul>
+<h3 id="an-sse-session-gets-no-events-over-http3">An SSE session gets no events over HTTP/3 <a class="anchor" href="#an-sse-session-gets-no-events-over-http3" aria-label="Link to this section">#</a></h3>
+<p>A Ktor client before 0.3.0: its SSE sessions over HTTP/3 got no events (at most those that arrived with the response) and
+ended without an error, while the same session over HTTP/1.1, or the same stream read as a plain body, worked. The engine
+released the response's stream as soon as Ktor completed the call, which the <code>SSE</code> plugin does before the session reads.
+Fixed in 0.3.0: a session holds its stream until it ends, over HTTP/3 and HTTP/2 alike (<a href="realtime.html#server-sent-events">Server-sent
+events</a>). On 0.2, <code>engine { http3 { discovery = Http3DiscoveryMode.H1Only } }</code> keeps a
+client on HTTP/1.1; it applies to every request of that client, so give SSE a client of its own with it and keep HTTP/3
+for the rest.</p>
+<h3 id="the-server-serves-http11-or-http2-but-no-http3">The server serves HTTP/1.1 or HTTP/2 but no HTTP/3 <a class="anchor" href="#the-server-serves-http11-or-http2-but-no-http3" aria-label="Link to this section">#</a></h3>
+<p>The server logs why:</p>
+<ul>
+<li>&quot;HTTP/3 is not served on port <port>: <reason>&quot;: the platform cannot run a QUIC server here.</li>
+<li>&quot;HTTP/3 is not served: no TCP + UDP pair free on one port number after 16 attempts (<cause>)&quot;: <code>port = 0</code>, and
+neither the UDP twin of a TCP port nor the TCP twin of a UDP port the OS picked was free.</li>
+<li>A fixed port whose UDP side is taken fails the start instead.</li>
+</ul>
+<p>Without HTTP/3 the server sends no <code>Alt-Svc</code>. Also check <code>http3 { enabled }</code> (on by default), that a firewall passes UDP to the port, and
+that <code>http3 { altSvc }</code> is on so clients learn about HTTP/3 (<a href="deployment.html">Deploying the HTTP/3 server</a> has a checklist for
+the network in front of the server). <code>Alt-Svc: clear</code> instead of <code>h3=…</code>, or new QUIC clients refused with
+CONNECTION_REFUSED (0x2) while TCP answers, mean <code>engine.http3Advertising</code> is <code>Clear</code> or <code>Drain</code>
+(<a href="server.html#turning-http3-off-on-the-server">Turning HTTP/3 off on the server</a>).</p>
+<h3 id="the-server-answers-421-misdirected-request">The server answers <code>421 Misdirected Request</code> <a class="anchor" href="#the-server-answers-421-misdirected-request" aria-label="Link to this section">#</a></h3>
+<p>Since 0.3.0 a TLS connector answers 421 to a request whose host the certificate of its connection does not name, and
+the application never sees the request (neither routing nor plugins such as CallLogging) (RFC 9110 section 7.4 requires the rejection). Browsers that reuse a connection
+for another host retry on a new connection and need nothing; the other causes are configuration. The engine logs each 421
+at debug level with the reason:</p>
+<ul>
+<li>&quot;421 Misdirected Request for <host>: the certificate of this connection does not name it&quot;: the certificate's
+subjectAltName must list every host and address clients use, <code>localhost</code>, <code>127.0.0.1</code> and the server's IP addresses
+included (as IP entries: a DNS entry <code>127.0.0.1</code> does not count). Wildcards cover one label (<code>*.example.com</code> covers
+<code>api.example.com</code>, not <code>example.com</code> or <code>a.b.example.com</code>), and the subject CN is never used. Clients that pin the
+key or use <code>TrustConfig.ExpectedName</code> to accept a certificate that names something else get 421 too: reissue the
+certificate with the name they connect to.</li>
+<li>&quot;421 Misdirected Request for <host>: the sniSelector chose this connection's TLS settings for another name&quot;: with an
+<code>sniSelector</code>, a request must be for the connection's SNI name, or an address when the client sent no SNI. A client
+that sends one name in TLS and another in <code>Host</code> (some test tools, <code>curl --resolve</code> set up for another name) gets this;
+send the same name in both. The same holds over HTTP/3, whose handshake the same selector chose for.</li>
+<li>&quot;421 Misdirected Request for <host>: an https request over a plain connection&quot;: a plain connector received
+<code>GET https://… HTTP/1.1</code>. Send origin-form requests, or terminate TLS here.</li>
+<li>&quot;421 Misdirected Request for <host>: not a valid host name or address&quot;: an internationalised name must arrive as an
+A-label (<code>xn--…</code>).</li>
+</ul>
+<p>Only when every client of a connector is a trusted gateway, such as a TLS-terminating proxy that re-encrypts with an
+internal certificate or forwards absolute <code>https://</code> targets, turn the check off for that connector:
+<code>tlsConnector { allowMisdirectedHosts = true }</code> or <code>plainConnector { allowMisdirectedHosts = true }</code> (both
+<code>@DelicateKuicksilverApi</code>; <code>kuicksilver.connector.allowMisdirectedHosts</code> for the deployment port)
+(<a href="server-proxies.html#misdirected-requests">Misdirected requests</a>). Never set it on a connector that clients reach directly.</p>
+<h3 id="the-server-answers-431-request-header-fields-too-large">The server answers <code>431 Request Header Fields Too Large</code> <a class="anchor" href="#the-server-answers-431-request-header-fields-too-large" aria-label="Link to this section">#</a></h3>
+<p>Since 0.3.0 an HTTP/1.1 request head with more field lines than <code>http1 { maxFieldLines }</code> (100 by default) is answered
+431 with the text &quot;The request head has more than <n> field lines&quot;, and the connection closes; the application never
+sees the request (RFC 9110 section 5.4, RFC 6585 section 5). A head larger than <code>http1 { maxRequestHeadSize }</code> (64 KiB)
+gets the same status. Browsers send a few dozen lines, so the usual cause is a client or proxy in front that adds many
+fields of its own. Raise the limit only as far as those clients need: <code>http1 { maxFieldLines = 200 }</code> (1..1,000), or
+<code>kuicksilver.http1.maxFieldLines</code> in application.conf (<a href="configuration.html">Configuration</a>). HTTP/2 and HTTP/3 bound
+their field sections by size instead (<code>maxFieldSectionSize</code> of <code>http2 { settings { } }</code> and <code>http3 { settings { } }</code>).</p>
+<h3 id="a-tcp-connector-stops-accepting">A TCP connector stops accepting <a class="anchor" href="#a-tcp-connector-stops-accepting" aria-label="Link to this section">#</a></h3>
+<p>The server logs an ERROR &quot;<connector>: accepting ended, the listener is closed: …&quot;, &quot;<connector>: accepting ended by a
+cancellation not the server's, the listener is closed: …&quot;, &quot;<connector>: accepting failed, the listener is closed: …&quot; or
+&quot;<connector>: the TCP selector died, the connector accepts no more connections: …&quot;, and that port refuses new
+connections while the server and its other connectors keep running. The connector's accept loop met a failure it cannot
+recover from: on the JVM and Android, the ktor-network selector its sockets wait on closed or its selection loop failed
+(the error names the cause), and the connections on it fail too. A connector at <code>tcp { maxConnections }</code> when its
+selector dies waits for a free slot first: its listener stays open until a connection ends, then closes. The connector
+is not reopened; restart the server.</p>
+<p>The Ktor client logs the ERROR &quot;the TCP selector died, the engine's TCP connections fail from now on: …&quot; through its
+<code>observability { logger }</code> when the same happens to its selector: every TCP connection of that engine fails from then on
+(HTTP/3 is not affected). Close that <code>HttpClient</code> and create a new one. Earlier builds let such a failure reach the thread's uncaught exception handler, which kills an
+Android process. A health check that probes one port does not see the others: probe each TCP port the server listens on.</p>
+<h3 id="a-proxy-protocol-connector-resets-connections">A PROXY protocol connector resets connections <a class="anchor" href="#a-proxy-protocol-connector-resets-connections" aria-label="Link to this section">#</a></h3>
+<p>A connector with <code>proxyProtocol { }</code> serves only connections that start with a PROXY protocol header from one of the
+sources its <code>trust(...)</code> names (<a href="server-proxies.html#proxy-protocol">PROXY protocol</a>).</p>
+<table>
+<thead>
+<tr>
+<th>Cause</th>
+<th>How to tell</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The proxy's address is not among the <code>trust(...)</code> sources (<code>kuicksilver.connector.proxyProtocol.trustedSources</code>) (a new load balancer node, an IPv6 address, an address after SNAT)</td>
+<td>a warning &quot;Refused a connection from <address>&quot; ending &quot;it is not a trusted source of the PROXY protocol&quot;, <code>connectionRefused</code> with <code>PROXY protocol untrusted source</code></td>
+<td>add the address the server sees (the warning names it) or its block</td>
+</tr>
+<tr>
+<td>The proxy sends no header (PROXY protocol not turned on there, a health check without it)</td>
+<td><code>connectionRefused</code> with <code>PROXY protocol header</code>; the debug log &quot;the connection does not start with a PROXY protocol header&quot;</td>
+<td>turn it on in the proxy (HAProxy <code>send-proxy</code> or <code>send-proxy-v2</code>, nginx <code>proxy_protocol on</code>, AWS NLB target group attribute) for traffic and checks alike</td>
+</tr>
+<tr>
+<td>A version 2 header larger than <code>maxHeaderSize</code> (many or large TLVs)</td>
+<td>the debug log &quot;a PROXY protocol version 2 header of <n> bytes, over the limit of <max>&quot;</td>
+<td>raise <code>maxHeaderSize</code> (at most 65 551)</td>
+</tr>
+<tr>
+<td>The header takes longer than <code>headerTimeout</code></td>
+<td>the debug log &quot;no complete PROXY protocol header within <duration>&quot;</td>
+<td>a proxy sends it at once; check what sits between the proxy and the server</td>
+</tr>
+<tr>
+<td>Clients reach the port directly, not through the proxy</td>
+<td><code>connectionRefused</code> with <code>PROXY protocol untrusted source</code> for client addresses</td>
+<td>intended: only the proxy may connect; serve direct clients on another connector</td>
+</tr>
+</tbody>
+</table>
+<h2 id="key-logging-is-refused">Key logging is refused <a class="anchor" href="#key-logging-is-refused" aria-label="Link to this section">#</a></h2>
+<p><code>keylogFile(path)</code> (<code>@DelicateKuicksilverApi</code>) refuses with <code>IllegalArgumentException</code> a path that is a symbolic link
+or not a regular file, a file with other hard links or owned by another user, and a file system without POSIX
+permissions (&quot;keylog file <path>: the file system has no POSIX permissions, refusing to log secrets there&quot;, which
+includes the JVM on Windows); on Android below API 26 &quot;… java.nio.file is unavailable (Android below API 26), refusing
+to log secrets there&quot;. Kotlin/Native says &quot;keylog file <path> refused: not a regular file of this user, a symlink, or
+not writable&quot;. On Android, <code>keylogFile(context)</code> returns <code>null</code> in a non-debuggable build. Use a fresh path in a
+directory only you can write. <code>SSLKEYLOGFILE</code> is never read implicitly; <code>keylogFromEnvironment()</code> reads it when you
+ask (<a href="tls.html#key-logging">TLS: Key logging</a>).</p>
+
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="troubleshooting-platforms.html"><span>Previous</span>Troubleshooting platforms and the native library</a><a rel="next" href="platforms.html"><span>Next</span>Platforms</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#exception-types">Exception types</a></li><li class="h2"><a href="#ktor-engines">Ktor engines</a></li><li class="h3"><a href="#the-engine-fails-to-start-with-a-ktor-version-error">The engine fails to start with a Ktor version error</a></li><li class="h3"><a href="#the-server-refuses-to-start-with-a-key-of-applicationconf">The server refuses to start with a key of application.conf</a></li><li class="h3"><a href="#the-engine-refuses-an-option-is-derived-by-the-engine">The engine refuses an option: &quot;is derived by the engine&quot;</a></li><li class="h3"><a href="#the-engine-refuses-its-configuration">The engine refuses its configuration</a></li><li class="h3"><a href="#tls--pins----is-refused">tls { pins { } } is refused</a></li><li class="h3"><a href="#trustconfigfrompemfile-refuses-the-file">TrustConfig.fromPemFile refuses the file</a></li><li class="h3"><a href="#the-servers-private-key-is-refused">The server&#x27;s private key is refused</a></li><li class="h3"><a href="#http2-instead-of-http11-after-upgrading">HTTP/2 instead of HTTP/1.1 after upgrading</a></li><li class="h3"><a href="#quic-per-ip-limit-reached">QUIC per-IP limit reached</a></li><li class="h3"><a href="#httpclient-uses-another-engine">HttpClient() uses another engine</a></li><li class="h3"><a href="#the-ktor-client-never-uses-http3-or-stops-using-it">The Ktor client never uses HTTP/3, or stops using it</a></li><li class="h3"><a href="#quic-misbehaves-in-production">QUIC misbehaves in production</a></li><li class="h3"><a href="#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled">Calls fail with QuicStalledException, or fall back with QuicStalled</a></li><li class="h3"><a href="#requests-go-through-a-proxy-or-not-unexpectedly">Requests go through a proxy, or not, unexpectedly</a></li><li class="h3"><a href="#requests-through-an-https-or-connect-udp-proxy-fail-with-proxytlsexception">Requests through an https:// or CONNECT-UDP proxy fail with ProxyTlsException</a></li><li class="h3"><a href="#a-ktor-client-call-failed-over-which-transport">A Ktor client call failed: over which transport?</a></li><li class="h3"><a href="#h3only-requests-time-out">H3Only requests time out</a></li><li class="h3"><a href="#requests-wait-and-then-fail-with-connecttimeoutexception">Requests wait and then fail with ConnectTimeoutException</a></li><li class="h3"><a href="#calls-fail-with-sockettimeoutexception-after-10-s">Calls fail with SocketTimeoutException after 10 s</a></li><li class="h3"><a href="#the-client-cannot-connect-to-a-server-that-speaks-tls-12-only">The client cannot connect to a server that speaks TLS 1.2 only</a></li><li class="h3"><a href="#a-tls-12-client-cannot-connect-to-the-server">A TLS 1.2 client cannot connect to the server</a></li><li class="h3"><a href="#a-chunked-body-fails-with-whitespace-before-the-end-of-a-chunk-size-line">A chunked body fails with &quot;Whitespace before the end of a chunk size line&quot;</a></li><li class="h3"><a href="#requestbodyconsumedexception">RequestBodyConsumedException</a></li><li class="h3"><a href="#calls-over-http2-fail-or-a-server-misbehaves-with-http2">Calls over HTTP/2 fail, or a server misbehaves with HTTP/2</a></li><li class="h3"><a href="#an-sse-session-gets-no-events-over-http3">An SSE session gets no events over HTTP/3</a></li><li class="h3"><a href="#the-server-serves-http11-or-http2-but-no-http3">The server serves HTTP/1.1 or HTTP/2 but no HTTP/3</a></li><li class="h3"><a href="#the-server-answers-421-misdirected-request">The server answers 421 Misdirected Request</a></li><li class="h3"><a href="#the-server-answers-431-request-header-fields-too-large">The server answers 431 Request Header Fields Too Large</a></li><li class="h3"><a href="#a-tcp-connector-stops-accepting">A TCP connector stops accepting</a></li><li class="h3"><a href="#a-proxy-protocol-connector-resets-connections">A PROXY protocol connector resets connections</a></li><li class="h2"><a href="#key-logging-is-refused">Key logging is refused</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
+  if (navigator.clipboard) each("main pre", function (pre) {
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () { index = []; run(); };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
+      });
+      // the page itself only when its title has every term and no section heading has them all, or no section
+      // matched: one page is listed once (a section hit leads into it already)
+      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) {
+      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
+    }
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>
