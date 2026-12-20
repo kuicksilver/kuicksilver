@@ -5200,6 +5200,10 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.GuideCompleteExampleTest.cus
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.LoopbackLocalTest.anIpv4MappedLoopbackIsIpv4Loopback
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.LoopbackLocalTest.loopbackPeersGetTheLoopbackOfTheirFamily
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.LoopbackLocalTest.negative_lookalikesAreNoLoopback
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkConcurrencyTest.addressesCutOnSeveralThreadsAtOnceAreAllCut
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkConcurrencyTest.datagramsDeliveredOnSeveralThreadsAtOnceAreEachCountedOnce
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkConcurrencyTest.socketsClosedWhileOthersOpenLeaveOnlyTheOpenOnesBound
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkConcurrencyTest.socketsOpenedOnSeveralThreadsAtOnceAreAllBound
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkHoldTest.aDatagramSentRacingTheReleaseGoesBehindWhatTheHoldKept
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkHoldTest.aSecondHoldKeepsAgainAndCountsAfresh
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkHoldTest.anAddressNeverHeldGetsItsDatagramsAtOnce
@@ -8316,6 +8320,7 @@ samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.ArgsTest.helpAndVersion
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.ArgsTest.modes
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.ArgsTest.negative_invalidHeaders
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.ArgsTest.negative_usageErrors
+samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.ArgsTest.offeredVersionsAreTheEnginesOwn
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.ArgsTest.optionsBeforeTheCommandAndTheSeparator
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.ArgsTest.userinfoIsRedacted
 samples/kq-cli/src/commonTest	io.kuicksilver.sample.kq.KqTest.altSvcClearDropsTheStoredAlternative
