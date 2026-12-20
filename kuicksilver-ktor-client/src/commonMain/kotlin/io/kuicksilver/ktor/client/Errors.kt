@@ -14,6 +14,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.availableForRead
 import io.kuicksilver.io.keptCause
+import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.TrustConfig
@@ -232,7 +233,11 @@ internal class SetupTimedOut(
 ) : Exception("no QUIC connection within the connect timeout")
 
 /** Whether this failure is a setup timeout that ran under a capped budget, its own call's or another's it joined. */
-internal fun Throwable.ranUnderCap(): Boolean = generateSequence(this) { it.cause }.take(16).any { it is SetupTimedOut && it.capped }
+internal fun Throwable.ranUnderCap(): Boolean =
+    generateSequence(this) { it.cause }.take(MAX_CAUSE_DEPTH).any {
+        it is SetupTimedOut &&
+            it.capped
+    }
 
 /**
  * Whether [failure] is only a timeout ([isSetupTimeout]) under a capped budget, [capped] (the call's own) or the one of a

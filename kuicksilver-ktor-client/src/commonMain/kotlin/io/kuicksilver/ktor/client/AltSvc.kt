@@ -604,6 +604,12 @@ internal fun isAltSvcFrameOrigin(
 /** Moves [key] to the most recently used end of this insertion-ordered map and returns its value. */
 internal fun <K, V : Any> LinkedHashMap<K, V>.touch(key: K): V? = remove(key)?.also { put(key, it) }
 
+/**
+ * How many routes the engine's per-route memories keep (the HTTP/1.1 routes of [io.kuicksilver.ktor.client.h1.H1Pool]'s
+ * first-contact probes, the routes that refused HTTP/2), the most recent ones: one bound for each such memory.
+ */
+internal const val MAX_REMEMBERED_ROUTES: Int = 1000
+
 /** Drops the eldest entries until at most [max] remain. */
 internal fun <K, V> MutableMap<K, V>.evictEldest(max: Int) {
     val it = entries.iterator()

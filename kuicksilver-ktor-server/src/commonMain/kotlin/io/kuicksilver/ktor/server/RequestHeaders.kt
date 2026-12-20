@@ -43,7 +43,7 @@ internal fun webSocketUpgradeHeaders(
 ): Headers {
     val b = requestHeaders(fields, authority)
     b[HttpHeaders.Connection] = "Upgrade"
-    b[HttpHeaders.Upgrade] = "websocket"
+    b[HttpHeaders.Upgrade] = WEBSOCKET_PROTOCOL
     b.remove(HttpHeaders.SecWebSocketKey)
     b.append(HttpHeaders.SecWebSocketKey, Base64.encode(Random.nextBytes(16)))
     return b.build()
@@ -64,3 +64,9 @@ internal fun fieldLineCount(fields: List<Pair<String, String>>): Int {
 
 /** 431 Request Header Fields Too Large (RFC 6585 section 5): the answer to a header section over `maxFieldLines`. */
 internal const val REQUEST_HEADER_FIELDS_TOO_LARGE: Int = 431
+
+/**
+ * The `:protocol` of a WebSocket Extended CONNECT (RFC 8441 section 4, RFC 9220 section 3) and the `Upgrade` token it
+ * stands for (RFC 6455 section 4.1): the one value of both engines' WebSocket upgrades.
+ */
+internal const val WEBSOCKET_PROTOCOL: String = "websocket"

@@ -26,6 +26,7 @@ import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.http3.Http3Endpoint
+import io.kuicksilver.ktor.network.RateLimitedLog
 import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.ktor.network.bytesSent
@@ -298,10 +299,10 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                     }
                                 },
                         )
-                    val acceptFailures = AcceptFailureReporter(ACCEPT_FAILURE_LOG_INTERVAL) { log.warn("${l.config}: $it") }
-                    val refusals = RefusalReporter(ACCEPT_FAILURE_LOG_INTERVAL) { log.warn("${l.config}: $it") }
-                    val perIpRefusals = RefusalReporter(ACCEPT_FAILURE_LOG_INTERVAL) { log.warn("${l.config}: $it") }
-                    val untrustedRefusals = RefusalReporter(ACCEPT_FAILURE_LOG_INTERVAL) { log.warn("${l.config}: $it") }
+                    val acceptFailures = RateLimitedLog(ACCEPT_FAILURE_LOG_INTERVAL)
+                    val refusals = RateLimitedLog(ACCEPT_FAILURE_LOG_INTERVAL)
+                    val perIpRefusals = RateLimitedLog(ACCEPT_FAILURE_LOG_INTERVAL)
+                    val untrustedRefusals = RateLimitedLog(ACCEPT_FAILURE_LOG_INTERVAL)
                     val proxyProtocol = l.proxyProtocol
                     var fatal = false
                     try {
@@ -311,7 +312,12 @@ internal fun KuicksilverApplicationEngine.startTcp(
                         acceptLoop(
                             accept = { server.accept() },
                             isClosed = { server.isClosed },
-                            onError = acceptFailures::report,
+                            onError = {
+                                e,
+                                pause,
+                                ->
+                                acceptFailures.take()?.let { log.warn("${l.config}: ${acceptFailureLine(e, pause, it)}") }
+                            },
                             limits = limits,
                             ipKeyOf = { peerIpKey(it.remoteAddress as? InetSocketAddress) },
                             refuse = { client ->
@@ -319,10 +325,16 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 // throws once closed (the listener then got a null address for a known client)
                                 val from = runCatching { client.remoteAddress as? InetSocketAddress }.getOrNull()
                                 client.abort()
-                                perIpRefusals.report(
-                                    from?.let { peerAddressBytes(it) }?.let { describeIp(it) } ?: "an unknown address",
-                                    "it holds ${limits.maxPerIp} connections already (tcp { maxConnectionsPerIp })",
-                                )
+                                perIpRefusals.take()?.let {
+                                    val who = from?.let { a -> peerAddressBytes(a) }?.let { b -> describeIp(b) } ?: "an unknown address"
+                                    log.warn(
+                                        "${l.config}: ${refusalLine(
+                                            who,
+                                            "it holds ${limits.maxPerIp} connections already (tcp { maxConnectionsPerIp })",
+                                            it,
+                                        )}",
+                                    )
+                                }
                                 events.emit("connectionRefused") { connectionRefused(HttpProtocolVersion.HTTP_1_1, from, REFUSED_PER_IP) }
                                 refusedPerIp.update { it + 1 } // after the event: a test that sees the count sees the event
                             },
@@ -341,10 +353,10 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 !proxyProtocol.trusts(from?.let { runCatching { peerAddressBytes(it) }.getOrNull() })
                             ) {
                                 client.abort()
-                                untrustedRefusals.report(
-                                    from?.let { peerAddressBytes(it) }?.let { describeIp(it) } ?: "an unknown address",
-                                    "it is not a trusted source of the PROXY protocol",
-                                )
+                                untrustedRefusals.take()?.let {
+                                    val who = from?.let { a -> peerAddressBytes(a) }?.let { b -> describeIp(b) } ?: "an unknown address"
+                                    log.warn("${l.config}: ${refusalLine(who, "it is not a trusted source of the PROXY protocol", it)}")
+                                }
                                 events.emit("connectionRefused") {
                                     connectionRefused(HttpProtocolVersion.HTTP_1_1, from, REFUSED_PROXY_UNTRUSTED)
                                 }
@@ -362,7 +374,15 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 }
                             if (refused) {
                                 client.abort()
-                                refusals.report(RepeatOffenders.describe(from), "its HTTP/2 connections kept ending in ENHANCE_YOUR_CALM")
+                                refusals.take()?.let {
+                                    log.warn(
+                                        "${l.config}: ${refusalLine(
+                                            RepeatOffenders.describe(from),
+                                            "its HTTP/2 connections kept ending in ENHANCE_YOUR_CALM",
+                                            it,
+                                        )}",
+                                    )
+                                }
                                 events.emit("connectionRefused") {
                                     connectionRefused(HttpProtocolVersion.HTTP_1_1, from, REFUSED_REPEAT_OFFENDER)
                                 }
@@ -1119,63 +1139,26 @@ private suspend fun KuicksilverApplicationEngine.readProxyHeaderOrClose(
 }
 
 /**
- * Logs the connections closed at accept for one reason (an address under an HTTP/2 penalty, [RepeatOffenders]; an address
- * at `tcp { maxConnectionsPerIp }`, [TcpLimits]): the first at once, then at most one line per [interval], saying how many were
- * left out, as [AcceptFailureReporter]. A flooding client reconnects as fast as it can, and a line per refusal would flood
- * the log in its place. Used from the one accept-loop coroutine only.
+ * The warning for the connections closed at accept for one reason (an address under an HTTP/2 penalty, [RepeatOffenders];
+ * an address at `tcp { maxConnectionsPerIp }`, [TcpLimits]; an untrusted PROXY protocol source), rate-limited by a
+ * [RateLimitedLog] per reason: a flooding client reconnects as fast as it can, and a line per refusal would flood the log
+ * in its place. [leftOut] is what the log left out since its last line.
  */
-internal class RefusalReporter(
-    private val interval: Duration,
-    private val timeSource: TimeSource = TimeSource.Monotonic,
-    private val log: (String) -> Unit,
-) {
-    private var lastLogged: TimeMark? = null
-    private var leftOut = 0
+internal fun refusalLine(
+    who: String,
+    why: String,
+    leftOut: Int,
+): String = "Refused a connection from $who: $why" + if (leftOut > 0) " ($leftOut more since the last report)" else ""
 
-    fun report(
-        who: String,
-        why: String,
-    ) {
-        val last = lastLogged
-        if (last != null && last.elapsedNow() < interval) {
-            leftOut++
-            return
-        }
-        val more = if (leftOut > 0) " ($leftOut more since the last report)" else ""
-        log("Refused a connection from $who: $why$more")
-        lastLogged = timeSource.markNow()
-        leftOut = 0
-    }
-}
-
-/** At most one accept-failure warning per this interval. */
+/** At most one accept-failure warning, and one per reason of [refusalLine], per this interval. */
 internal val ACCEPT_FAILURE_LOG_INTERVAL: Duration = 10.seconds
 
 /**
- * Logs accept failures: the first at once, then at most one line per [interval], saying how many were left out. With
- * the descriptor table full they come every second (the longest pause of [acceptLoop]) for as long as it lasts, and a
- * line each would flood the log. Used from the one accept-loop coroutine only.
+ * The warning for an accept failure, rate-limited by a [RateLimitedLog]: with the descriptor table full they come every
+ * second (the longest pause of [acceptLoop]) for as long as it lasts, and a line each would flood the log.
  */
-internal class AcceptFailureReporter(
-    private val interval: Duration,
-    private val timeSource: TimeSource = TimeSource.Monotonic,
-    private val log: (String) -> Unit,
-) {
-    private var lastLogged: TimeMark? = null
-    private var leftOut = 0
-
-    fun report(
-        e: IOException,
-        pause: Duration,
-    ) {
-        val last = lastLogged
-        if (last != null && last.elapsedNow() < interval) {
-            leftOut++
-            return
-        }
-        val more = if (leftOut > 0) " ($leftOut more failures since the last report)" else ""
-        log("Accept failed: $e; retrying in $pause$more")
-        lastLogged = timeSource.markNow()
-        leftOut = 0
-    }
-}
+internal fun acceptFailureLine(
+    e: IOException,
+    pause: Duration,
+    leftOut: Int,
+): String = "Accept failed: $e; retrying in $pause" + if (leftOut > 0) " ($leftOut more failures since the last report)" else ""

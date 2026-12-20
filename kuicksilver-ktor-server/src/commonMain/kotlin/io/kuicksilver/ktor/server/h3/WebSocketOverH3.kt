@@ -42,8 +42,6 @@ import kotlin.coroutines.CoroutineContext
  * `Connection: Upgrade`, `Upgrade: websocket` and a `Sec-WebSocket-Key` — and the upgrade is answered with `:status 200`.
  */
 internal object WebSocketOverH3 {
-    const val PROTOCOL: String = "websocket"
-
     /** The synthetic HTTP/1.1 upgrade headers for an Extended CONNECT request ([webSocketUpgradeHeaders], as over HTTP/2). */
     fun upgradeHeaders(r: Http3ServerRequest): Headers = webSocketUpgradeHeaders(r.headers.fields, r.authority)
 

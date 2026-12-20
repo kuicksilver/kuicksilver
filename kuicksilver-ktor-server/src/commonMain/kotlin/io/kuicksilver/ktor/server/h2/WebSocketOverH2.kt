@@ -43,8 +43,6 @@ import kotlin.time.Duration.Companion.seconds
  * answered with `:status 200`; the stream then carries the frames (section 5).
  */
 internal object WebSocketOverH2 {
-    const val PROTOCOL: String = "websocket"
-
     /**
      * How long a session that ended in order waits, after its END_STREAM, for the client's (RFC 8441 section 5: "Orderly
      * TCP-level closures are represented as END_STREAM flags"); only a client that has not ended by then is stopped with

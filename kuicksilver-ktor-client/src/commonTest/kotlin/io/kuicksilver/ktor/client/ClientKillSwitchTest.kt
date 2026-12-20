@@ -249,18 +249,6 @@ class ClientKillSwitchTest {
             }
         }
 
-    @Test fun switchWarningAtMostOncePerFiveMinutes() {
-        var now = 0L
-        val w = RateLimitedWarning(5.minutes) { now }
-        assertTrue(w.tryAcquire())
-        assertFalse(w.tryAcquire())
-        now += 5.minutes.inWholeMilliseconds - 1
-        assertFalse(w.tryAcquire())
-        now += 1
-        assertTrue(w.tryAcquire())
-        assertFalse(w.tryAcquire())
-    }
-
     /** A raw HTTP/3 server: `/slow` sends "start", then "done" once [gate] completes; the rest "ok". Keeps its connections. */
     private suspend fun CoroutineScope.recordingH3(
         gate: CompletableDeferred<Unit>,

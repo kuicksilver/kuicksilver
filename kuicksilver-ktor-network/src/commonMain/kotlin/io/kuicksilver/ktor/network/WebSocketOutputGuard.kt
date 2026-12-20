@@ -13,6 +13,7 @@ import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.websocket.DeflateDataException
 import io.kuicksilver.ktor.network.websocket.INFLATE_CHUNK
 import io.kuicksilver.ktor.network.websocket.MessageInflater
+import io.kuicksilver.ktor.network.websocket.TAIL
 import io.kuicksilver.tls.KslCrypto
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.Buffer
@@ -230,14 +231,14 @@ private class OutputGuard(
 ) : ByteWriteChannel,
     OutputPongs {
     private val staged = Buffer()
-    private val pongBuffer = ByteArray(MAX_CONTROL.toInt())
+    private val pongBuffer = ByteArray(MAX_CONTROL_PAYLOAD.toInt())
     private var pongSize = -1 // -1: no Pong of the session being collected
     private var pongLength = 0
     private val chunk = ByteArray(CHUNK)
     private val header = ByteArray(MAX_HEADER)
     private val wireHeader = ByteArray(MAX_HEADER)
     private var headerLength = 0
-    private val closeBuffer = ByteArray(MAX_CONTROL.toInt())
+    private val closeBuffer = ByteArray(MAX_CONTROL_PAYLOAD.toInt())
     private var closeSize = -1 // -1: no Close being collected
     private var closeLength = 0
     private var closeWritten = false // this side's Close went to the output: data frames are discarded
@@ -477,7 +478,7 @@ private class OutputGuard(
         var sent = false
         while (true) {
             val data = pongs.nextWaiting() ?: break
-            writeControl(controlFrame(OPCODE_PONG_OUT, data, data.size))
+            writeControl(controlFrame(OPCODE_PONG, data, data.size))
             sent = true
         }
         if (sent && flush) output.flush()
@@ -515,7 +516,7 @@ private class OutputGuard(
         if (ktorMasked) unmask(pongBuffer, size, ktorMask, 0)
         pongs!!.takeRequests()
         if (pongs.owedTo(pongBuffer, size)) return
-        writeControl(controlFrame(OPCODE_PONG_OUT, pongBuffer, size))
+        writeControl(controlFrame(OPCODE_PONG, pongBuffer, size))
     }
 
     /** The next byte of a header; once the header is whole, it goes out rewritten (or a Close is collected). */
@@ -541,13 +542,13 @@ private class OutputGuard(
         headerLength = 0
         val b0 = header[0].toInt() and 0xff
         val opcode = b0 and 0x0f
-        if (opcode == OPCODE_PONG_OUT && pongs != null && length <= MAX_CONTROL) {
+        if (opcode == OPCODE_PONG && pongs != null && length <= MAX_CONTROL_PAYLOAD) {
             pongSize = length.toInt()
             pongLength = 0
             if (length == 0L) pongBody()
             return
         }
-        if (opcode == OPCODE_CLOSE && length <= MAX_CONTROL) { // Ktor's Frame.Close holds at most 125 bytes
+        if (opcode == OPCODE_CLOSE && length <= MAX_CONTROL_PAYLOAD) { // Ktor's Frame.Close holds at most 125 bytes
             closeSize = length.toInt()
             closeLength = 0
             if (length == 0L) closeBody()
@@ -833,12 +834,6 @@ private class OutputGuard(
 
     private companion object {
         const val CHUNK = 8 * 1024
-        const val MAX_HEADER = 14
-        const val MAX_CONTROL = 125L
         const val KEY_BATCH = 64
-        const val OPCODE_PONG_OUT = 0xA
-
-        /** The empty stored block a sync flush ends with (RFC 7692 section 7.2.1). */
-        val TAIL = byteArrayOf(0x00, 0x00, 0xff.toByte(), 0xff.toByte())
     }
 }

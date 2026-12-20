@@ -2924,7 +2924,7 @@ private val MAX_ATTEMPT_DELAY = 2.seconds
  * The routes known to handle HTTP/1.1 requests (RFC 9112 section 6.1: "such knowledge might be in the form of specific
  * user configuration or by remembering the version of a prior received response"): an HTTP/1.1 response on the route, or
  * ALPN `http/1.1` on one of its TLS connections; and the routes whose probe was answered with another version (HTTP/1.0),
- * which are not probed again. Kept for the engine's lifetime, the most recent [MAX_ROUTES].
+ * which are not probed again. Kept for the engine's lifetime, the most recent [io.kuicksilver.ktor.client.MAX_REMEMBERED_ROUTES].
  */
 internal class Http11Routes {
     private val lock = SpinLock()
@@ -2947,16 +2947,12 @@ internal class Http11Routes {
     ) {
         routes.remove(route)
         routes[route] = http11
-        routes.evictEldest(MAX_ROUTES)
+        routes.evictEldest(io.kuicksilver.ktor.client.MAX_REMEMBERED_ROUTES)
     }
 
     fun isKnown(route: String): Boolean = lock.withLock { routes[route] == true }
 
     fun wasProbed(route: String): Boolean = lock.withLock { route in routes }
-
-    private companion object {
-        const val MAX_ROUTES = 1000
-    }
 }
 
 /** The server closed the connection after answering the first-contact probe ([H1Pool.probeVersion]). */

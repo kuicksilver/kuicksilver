@@ -1068,19 +1068,13 @@ internal class KuicksilverEngine(
 
     /** Warns about a failing network check of [checkNetworkOrWarn] at most once per 5 minutes. */
     private val networkCheckWarning =
-        RateLimitedWarning(
-            5.minutes,
-            io.kuicksilver.ktor.client.h1
-                .monotonicMillis(),
-        )
+        io.kuicksilver.ktor.network
+            .RateLimitedLog(5.minutes)
 
     /** Warns about a throwing `http3 { allowed }` at most once per 5 minutes; internal for tests (its clock). */
     internal val http3SwitchWarning =
-        RateLimitedWarning(
-            5.minutes,
-            io.kuicksilver.ktor.client.h1
-                .monotonicMillis(),
-        )
+        io.kuicksilver.ktor.network
+            .RateLimitedLog(5.minutes)
 
     /**
      * `http3 { allowed }`, failing open: a switch that throws an Exception allows HTTP/3 (a broken remote configuration must not

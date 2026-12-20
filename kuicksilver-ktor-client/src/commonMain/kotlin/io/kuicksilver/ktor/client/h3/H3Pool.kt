@@ -96,6 +96,7 @@ import io.kuicksilver.ktor.client.wireAuthority
 import io.kuicksilver.ktor.client.withEchRetry
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.client.withSocketTimeout
+import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.network.WebSocketPongs
 import io.kuicksilver.ktor.network.guardWebSocketInput
@@ -3999,9 +4000,6 @@ internal class H3Pool(
 
         /** Looks [acquire] makes for a connection that ends before the request is counted on it (rv-plat13 n-4). */
         const val MAX_ACQUIRE_LOOKS = 4
-
-        /** How far down a failure's causes [endpointIsLost] looks. */
-        const val MAX_CAUSE_DEPTH = 16
 
         /**
          * The longest wait in [closeOrderly] before a closing connection repeats its CONNECTION_CLOSE (one probe timeout,

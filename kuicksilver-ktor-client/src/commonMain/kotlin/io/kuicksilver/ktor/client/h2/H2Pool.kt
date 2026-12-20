@@ -449,7 +449,7 @@ internal class H2RefusedRoutes(
                             .periodMillis(level),
                     level,
                 )
-            marks.evictEldest(MAX_ROUTES)
+            marks.evictEldest(io.kuicksilver.ktor.client.MAX_REMEMBERED_ROUTES)
         }
     }
 
@@ -462,8 +462,4 @@ internal class H2RefusedRoutes(
 
     /** The clock the marks run on (tests: the engine's runs on the boot clock). */
     internal val clockForTest: () -> Long get() = clock
-
-    private companion object {
-        const val MAX_ROUTES = 1000
-    }
 }

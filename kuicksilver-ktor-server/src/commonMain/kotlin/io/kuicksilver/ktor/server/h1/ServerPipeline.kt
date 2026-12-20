@@ -34,6 +34,7 @@ import io.ktor.utils.io.discard
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writePacket
 import io.kuicksilver.io.keptCause
+import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
 import io.kuicksilver.ktor.network.connectionOptions
 import io.kuicksilver.ktor.network.copyToKeepingCause
 import io.kuicksilver.ktor.network.fieldListElements
@@ -224,11 +225,6 @@ internal class CountedOutput(
             depth++
         }
         return false
-    }
-
-    private companion object {
-        /** How far [isStop] follows a chain of causes. */
-        const val MAX_CAUSE_DEPTH = 16
     }
 }
 

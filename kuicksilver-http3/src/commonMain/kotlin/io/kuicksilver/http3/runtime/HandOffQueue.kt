@@ -1,9 +1,10 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 
 package io.kuicksilver.http3.runtime
 
+import io.kuicksilver.native.SpinLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
@@ -11,7 +12,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
-import kotlin.concurrent.atomics.AtomicInt
 
 /**
  * A FIFO that hands elements carrying data or ownership (a capsule, a request, a peer's stream) from producers to
@@ -33,7 +33,7 @@ import kotlin.concurrent.atomics.AtomicInt
 internal class HandOffQueue<T : Any>(
     private val capacity: Int = Int.MAX_VALUE,
 ) {
-    private val lock = AtomicInt(0)
+    private val lock = SpinLock()
     private val items = ArrayDeque<T>()
     private var closed = false
     private var cause: Throwable? = null
@@ -44,16 +44,8 @@ internal class HandOffQueue<T : Any>(
     /** Signalled when an element was taken or the queue closed; only a bounded queue has senders that wait for it. */
     private val drained: Channel<Unit>? = if (capacity == Int.MAX_VALUE) null else Channel(Channel.CONFLATED)
 
-    private inline fun <R> locked(block: () -> R): R {
-        while (!lock.compareAndSet(0, 1)) {
-            // sections are a few deque operations: nothing in them suspends or blocks
-        }
-        try {
-            return block()
-        } finally {
-            lock.store(0)
-        }
-    }
+    /** Sections are a few deque operations: nothing in them suspends or blocks (the library's one [SpinLock]). */
+    private inline fun <R> locked(block: () -> R): R = lock.withLock(block)
 
     /** Adds [e] at the end without waiting; false when the queue is closed or full. */
     fun offer(e: T): Boolean {

@@ -385,7 +385,7 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
     // are not served here and get 501 (section 3).
     // Upgrade tokens match in any case (RFC 9110 section 7.8)
     val webSocket =
-        configuration.webSockets.overHttp3 && req.method == "CONNECT" && req.protocol.equals(WebSocketOverH3.PROTOCOL, ignoreCase = true)
+        configuration.webSockets.overHttp3 && req.method == "CONNECT" && req.protocol.equals(WEBSOCKET_PROTOCOL, ignoreCase = true)
 
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     val webTransport = configuration.http3.webTransport.enabled && req.isWebTransport

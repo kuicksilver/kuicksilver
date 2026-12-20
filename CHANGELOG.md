@@ -70,6 +70,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Internal: the engines' rate-limited warnings (the client's failing network check and `http3 { allowed }`
+  switch, the server's accept failures and refusals at accept) share one rate limit, `RateLimitedLog` in
+  `kuicksilver-ktor-network`; the HTTP/3 hand-off queue takes the library's `SpinLock` instead of a lock of its own; and
+  constants kept twice (the cause-chain depth of both engines, the WebSocket `:protocol` of both server upgrades, the
+  WebSocket frame header and control limits and the permessage-deflate tail of both frame guards, the client's route
+  memory bound) are kept once. No behaviour change.
 - Ktor client: the repeats after a 417 to `Expect: 100-continue` (RFC 9110 section 10.1.1) and after a 421 to a
   coalesced request (section 15.5.20) follow one table for HTTP/1.1, HTTP/2 and HTTP/3, and the `retry` event's cause
   for them is the same type on every protocol. Over HTTP/1.1 the cause of the repeat after a 417 was an

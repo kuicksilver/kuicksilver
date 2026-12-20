@@ -12,8 +12,11 @@ private const val WINDOW = 32 * 1024
 /** The output of an inflater is produced, counted and handed on in pieces of this size, never more at once. */
 internal const val INFLATE_CHUNK: Int = 64 * 1024
 
-/** The empty stored block a sync flush ends with, which RFC 7692 section 7.2.1 removes and section 7.2.2 appends again. */
-private val TAIL = byteArrayOf(0x00, 0x00, 0xff.toByte(), 0xff.toByte())
+/**
+ * The empty stored block a sync flush ends with, which RFC 7692 section 7.2.1 removes and section 7.2.2 appends again: the
+ * one copy of the module (the output guard appends it too). Never written to; a caller that hands it on copies it.
+ */
+internal val TAIL: ByteArray = byteArrayOf(0x00, 0x00, 0xff.toByte(), 0xff.toByte())
 
 /**
  * A message too big to process (RFC 6455 section 7.4.1: 1009): it inflates to more than [limit] bytes ([size] so far),
