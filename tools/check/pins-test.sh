@@ -74,5 +74,17 @@ case_ "negative: --require-hashes in a comment does not count" 1 "p.sh: pip inst
   sh -c "printf 'pip install foo # TODO --require-hashes\\n' > tools/p.sh"
 case_ "negative: a global option with its value before install" 1 "p.sh: pip install without --require-hashes" \
   sh -c "printf 'pip --index-url https://pypi.example/simple install foo\\npip --cache-dir /c install bar\\n' > tools/p.sh"
+case_ "negative: RUN --mount=from= as the mount's first key" 1 "y.Dockerfile: image not pinned by digest: --from=busybox:1" \
+  sh -c "printf 'FROM ubuntu:24.04@sha256:$d1\\nRUN --mount=from=busybox:1,target=/b true\\n' > tools/y.Dockerfile"
+case_ "negative: COPY --from= on a continued line" 1 "y.Dockerfile: image not pinned by digest: --from=busybox:1" \
+  sh -c "printf 'FROM ubuntu:24.04@sha256:$d1\\nCOPY \\\\\\n  --from=busybox:1 /a /a\\n' > tools/y.Dockerfile"
+case_ "negative: ONBUILD COPY --from= an image by tag" 1 "y.Dockerfile: image not pinned by digest: --from=busybox:1" \
+  sh -c "printf 'FROM ubuntu:24.04@sha256:$d1\\nONBUILD COPY --from=busybox:1 /a /a\\n' > tools/y.Dockerfile"
+case_ "a stage named in another case is no image" 0 "pins OK" \
+  sh -c "printf 'FROM ubuntu:24.04@sha256:$d1 AS Build\\nFROM ubuntu:24.04@sha256:$d1\\nCOPY --from=build /a /a\\n' > tools/y.Dockerfile"
+case_ "negative: pip3.12 install" 1 "p.sh: pip install without --require-hashes: pip3.12 install foo" \
+  sh -c "printf 'pip3.12 install foo\\n' > tools/p.sh"
+case_ "negative: pip in a command substitution, the flag outside it" 1 "p.sh: pip install without --require-hashes: pip install foo" \
+  sh -c "printf 'x=\$(pip install foo) --require-hashes\\n' > tools/p.sh"
 cd "$here" || exit 2
 [ "$fails" = 0 ] && echo "pins-test: all passed" || { echo "pins-test: $fails failed"; exit 1; }

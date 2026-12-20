@@ -168,8 +168,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   of a gzip stream or a zlib stream in a binary file; the UTF-16 decoding is the one `build-paths.py` uses. It fails
   closed: content it cannot read to its end (a zip or gzip bomb past 256 MiB, more than 100000 entries, an archive
   nested more than two deep, a corrupt, truncated or encrypted entry or stream, a zip local header that no central
-  directory lists) is refused as "not fully scanned", and what a corrupt stream gave before the error is still
-  searched. The paths a commit changes are searched too.
+  directory lists, an entry whose sizes in the directory do not match its data, bytes after the last gzip member) is
+  refused as "not fully scanned", and what a corrupt stream gave before the error is still searched; what lies before
+  or after a zip is read too. The paths a commit changes are searched too, and a merge against its first parent (an
+  evil merge's own binary passed). `docs/process.md` states the threat model, accidental leaks, and the hand-crafted
+  cases left open.
 - Repository checks: one base commit for every check that compares a branch with where it started
   (`tools/check/gitbase.py`: `KSL_BASE`, else the merge base with `origin/main`, else with `main`). The base was
   computed five ways: `test-sleeps.py` used the merge base with a local `main` only, else `HEAD`, so in the hosted lint
