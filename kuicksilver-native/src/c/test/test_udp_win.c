@@ -454,6 +454,20 @@ static void udp_sender_win_cases(void) {
         }
         uint32_t err = 0;
         CHECK(ksl_udp_sender(NULL, &err, NULL, 0) == NULL && err == KSL_E_BAD_ARG, "negative: no clone of nothing");
+        /* negative_udp_sender_after_shutdown_is_wsaeshutdown: what Winsock answers a send on a socket shut down (test_udp.c:
+           EPIPE on Linux and Darwin), *sent 0 */
+        if (base && clone) {
+            ksl_udp_shutdown(base);
+            uint8_t z[8] = {0}, ze[1] = {0}, eb[600];
+            uint8_t *zb[1] = {z};
+            uint32_t zl[1] = {8}, sent = 7;
+            size_t en = 0;
+            CHECK(ksl_udp_send(clone, zb, zl, la, ze, 1, &sent) == KSL_ERROR && sent == 0,
+                  "negative_udp_sender_after_shutdown_is_wsaeshutdown: KSL_ERROR, nothing sent");
+            CHECK(ksl_udp_get(clone, KSL_UDP_GET_ERROR, eb, sizeof eb, &en) == KSL_OK && en >= 4 &&
+                      rd32(eb) == WSAESHUTDOWN,
+                  "negative_udp_sender_after_shutdown_is_wsaeshutdown: the clone's error is WSAESHUTDOWN");
+        }
         ksl_udp_close(clone);
         ksl_udp_close(base);
         ksl_udp_close(peer);
@@ -1389,13 +1403,38 @@ void run_udp_win(void) {
             ksl_udp_shutdown(c);
             uint8_t buf[8] = {0};
             uint8_t *bufs[1] = {buf};
-            uint32_t lens[1] = {8}, rc[1] = {8}, got = 0, sent = 0;
+            uint32_t lens[1] = {8}, rc[1] = {8}, got = 0, sent = 7;
             uint8_t e[1] = {0};
-            CHECK(ksl_udp_send(c, bufs, lens, lb, e, 1, &sent) == KSL_ERROR, "send after shutdown is an error");
+            CHECK(ksl_udp_send(c, bufs, lens, lb, e, 1, &sent) == KSL_ERROR && sent == 0,
+                  "send after shutdown is an error, nothing sent");
             CHECK(ksl_udp_recv(c, bufs, rc, lens, lc, e, 1, &got, 1000) == KSL_ERROR && got == 0,
                   "recv after shutdown is an error, at once");
             ksl_udp_close(c);
         }
+    }
+    /* negative_udp_open_v6only_refused_is_not_supported: a refused IPV6_V6ONLY is a platform failure, not a caller error: the
+       open fails with KSL_E_NOT_SUPPORTED on every platform (ksl_udp.c and ksl_udp_win.c classify a failed step alike), the step
+       named in the message. Only the IPv6 half of a split needs the option set (KSL_UDP_SPLIT asked goes there at once) */
+    {
+        uint8_t any6[KSL_UDP_ADDR_LEN] = {6};
+        uint32_t err = 0;
+        char msg[128] = {0};
+        ksl_udp_refuse_v6only_for_test(1);
+        ksl_udp *w = ksl_udp_open(any6, KSL_UDP_SPLIT, &err, msg, sizeof msg);
+        ksl_udp_refuse_v6only_for_test(0);
+        CHECK(w == NULL && err == KSL_E_NOT_SUPPORTED && strncmp(msg, "IPV6_V6ONLY", 11) == 0,
+              "negative_udp_open_v6only_refused_is_not_supported: KSL_E_NOT_SUPPORTED, the step named");
+        if (w)
+            ksl_udp_close(w);
+        else if (err != KSL_E_NOT_SUPPORTED)
+            printf("    v6only refused: %u %s\n", err, msg);
+        /* the option off is no requirement of a plain :: socket: it opens (IPv6 alone where the system keeps it on) */
+        ksl_udp_refuse_v6only_for_test(1);
+        w = ksl_udp_open(any6, 0, &err, msg, sizeof msg);
+        ksl_udp_refuse_v6only_for_test(0);
+        CHECK(w != NULL, "udp_open_v6only_refused: a :: socket without KSL_UDP_SPLIT still opens");
+        if (w)
+            ksl_udp_close(w);
     }
     /* udp_win_pktinfo_*: a 0.0.0.0 socket with PKTINFO learns the address a datagram was sent to and sends from a named source. Windows
        answers all of 127/8 on loopback but assigns 127.0.0.1 alone, and it is a strong-host system: WSASendMsg refuses 127.0.0.2 as an

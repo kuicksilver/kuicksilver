@@ -206,6 +206,8 @@ void ksl_udp_no_df_v6_for_test(int on); /* Linux and Apple: DF refused on the IP
 void ksl_udp_transient_df_inet_for_test(int on);
 void ksl_udp_no_inet_for_test(int on);      /* 1: EAFNOSUPPORT; another value: socket(AF_INET) fails with that errno */
 void ksl_udp_split_port_for_test(int port); /* Linux and Apple: the first try of a port-0 split takes [port] */
+/* IPV6_V6ONLY is refused (EINVAL / WSAEINVAL) on every AF_INET6 socket */
+void ksl_udp_refuse_v6only_for_test(int on);
 uint32_t ksl_udp_split_retries_for_test(void); /* Linux and Apple: port-0 splits that gave a port up for IPv4 */
 void ksl_udp_set_err_for_test(ksl_udp *, int e, const char *what);
 void ksl_udp_push_ptb_for_test(ksl_udp *, const uint8_t *quote, uint32_t len, const uint8_t dst[KSL_UDP_ADDR_LEN],

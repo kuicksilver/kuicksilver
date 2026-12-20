@@ -716,7 +716,7 @@ int ksl_udp_fd_v6only(int64_t fd);
    sender thread. ksl_udp_send / ksl_udp_send_src, ksl_udp_get and ksl_udp_emsgsize work on it (its own counters and error);
    ksl_udp_recv / ksl_udp_recv_dst answer KSL_ERROR with KSL_E_NOT_SUPPORTED in its error (the socket's receiver alone reads).
    ksl_udp_shutdown and ksl_udp_close of a clone end that clone only; after the socket's shutdown a send on a clone fails
-   (KSL_ERROR, ESHUTDOWN / WSAESHUTDOWN in its error). The descriptor closes with the last ksl_udp_close of the group, in any order. NULL with KSL_E_BAD_ARG for NULL or
+   (KSL_ERROR, EPIPE / WSAESHUTDOWN in its error: what the system gives a send on a socket shut down). The descriptor closes with the last ksl_udp_close of the group, in any order. NULL with KSL_E_BAD_ARG for NULL or
    a socket already shut down, with KSL_E_NO_MEMORY when an allocation fails; never while another thread may close the socket. Each clone counts in KSL_LIVE_UDP and holds no
    wake descriptor. Additive in ABI 7 */
 ksl_udp *ksl_udp_sender(ksl_udp *base, uint32_t *err, char *msg, size_t msglen);

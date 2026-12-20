@@ -128,6 +128,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Native layer, `ksl_udp`: a send on a sender clone after its socket's shutdown now fails with `EPIPE` on Linux, Android
+  and Apple (what those systems give a send on a socket shut down), as it fails with `WSAESHUTDOWN` on Windows; it was
+  `ESHUTDOWN`, which the POSIX socket-lost classifiers do not count, so the same condition was `PathEvent.SocketLost` on
+  Windows and a plain `KslException.Internal` elsewhere. A failed open step is classified alike on every platform: a
+  refused `IPV6_V6ONLY` (or no Don't Fragment) is `KSL_E_NOT_SUPPORTED` on Linux and Apple too (it was `KSL_E_BAD_ARG`,
+  which means a caller error), and a send on a socket shut down sets the sent count to 0 there as on Windows.
 - Ktor client, proxies: a CONNECT-UDP proxy or an `https://` proxy that refuses the client's certificate
   (`certificate_required`, or an alert about the certificate the client sent) after the client's side of the TLS 1.3
   handshake completed now fails the call with `ProxyTlsException` around that alert, as a refusal in the handshake does.
