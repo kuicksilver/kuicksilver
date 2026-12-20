@@ -1411,7 +1411,8 @@ static void udp_release(ksl_udp *u) {
         closesocket(u->wake);
     free(u->scratch);
     free(u->tx);
-    memset(u, 0, sizeof *u);
+    /* no stale descriptors or pointers left in the freed block: OPENSSL_cleanse, which the compiler keeps */
+    OPENSSL_cleanse(u, sizeof *u);
     free(u);
 }
 void ksl_udp_close(ksl_udp *u) {
@@ -1422,7 +1423,7 @@ void ksl_udp_close(ksl_udp *u) {
     if (u->base) { /* a sender clone: its own scratch, then its reference to the socket */
         ksl_udp *root = u->base;
         free(u->tx);
-        memset(u, 0, sizeof *u);
+        OPENSSL_cleanse(u, sizeof *u);
         free(u);
         udp_release(root);
         return;
