@@ -300,7 +300,7 @@ internal fun offenderToStrike(
  * `http2 { repeatOffenderPenalty }`, one strike for its address ([offenderToStrike]: behind a PROXY protocol header the client it
  * names, or nobody). The
  * strike that starts a penalty is logged at debug level (many addresses may start one at once); the refusals that follow
- * are the warning, rate-limited per connector ([RefusalReporter]).
+ * are the warning, rate-limited per connector ([refusalLine], [io.kuicksilver.ktor.network.RateLimitedLog]).
  */
 private suspend fun KuicksilverApplicationEngine.strikeOffender(
     remote: InetSocketAddress?,
