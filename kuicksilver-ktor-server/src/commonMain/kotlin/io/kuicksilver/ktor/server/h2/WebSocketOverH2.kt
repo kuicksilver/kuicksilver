@@ -5,7 +5,6 @@
 package io.kuicksilver.ktor.server.h2
 
 import io.ktor.http.Headers
-import io.ktor.http.HeadersBuilder
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
@@ -22,6 +21,7 @@ import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.releaseHeldEndOnStop
 import io.kuicksilver.ktor.server.startServerWebSocket
 import io.kuicksilver.ktor.server.webSocketHandshakeRefusal
+import io.kuicksilver.ktor.server.webSocketUpgradeHeaders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -34,8 +34,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlin.coroutines.CoroutineContext
-import kotlin.io.encoding.Base64
-import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -60,23 +58,8 @@ internal object WebSocketOverH2 {
     /** A stop request that never comes (an upgrade made outside an engine: tests). */
     val NEVER_STOPS: Job = Job()
 
-    /**
-     * The synthetic HTTP/1.1 upgrade headers of an Extended CONNECT: its fields (split `cookie` fields joined, section
-     * 8.2.3 of RFC 9113), `Host` from `:authority`, the upgrade fields, and a random `Sec-WebSocket-Key`, which Ktor's
-     * handshake needs (RFC 8441 section 5: the key and its accept are not part of the exchange; neither goes on the wire).
-     */
-    fun upgradeHeaders(r: H2ServerStream): Headers {
-        val b = HeadersBuilder()
-        val cookies = ArrayList<String>()
-        for ((n, v) in r.fields) if (n == "cookie") cookies += v else b.append(n, v)
-        if (cookies.isNotEmpty()) b.append("cookie", cookies.joinToString("; "))
-        if (b["host"] == null) r.authority?.let { b.append("host", it) }
-        b[HttpHeaders.Connection] = "Upgrade"
-        b[HttpHeaders.Upgrade] = PROTOCOL
-        b.remove(HttpHeaders.SecWebSocketKey)
-        b.append(HttpHeaders.SecWebSocketKey, Base64.encode(Random.nextBytes(16)))
-        return b.build()
-    }
+    /** The synthetic HTTP/1.1 upgrade headers of an Extended CONNECT ([webSocketUpgradeHeaders], as over HTTP/3). */
+    fun upgradeHeaders(r: H2ServerStream): Headers = webSocketUpgradeHeaders(r.fields, r.authority)
 
     /**
      * Headers of the 101 that Ktor produced which the `:status 200` leaves out: `Sec-WebSocket-Accept` (RFC 8441 section

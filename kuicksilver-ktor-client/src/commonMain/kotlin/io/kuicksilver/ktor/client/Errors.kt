@@ -366,7 +366,9 @@ internal fun isEventStream(value: String): Boolean =
 /**
  * The TLS configuration of a connection to [host] with [alpn]: the same trust, pins and identity for HTTP/3 and its
  * HTTP/1.1 fallback (threat-model 3.18); SNI and verification use the origin's host, an IPv6 literal without its zone
- * ([wireHost]: the certificate names the address, and a zone is this host's own).
+ * ([wireHost]: the certificate names the address, and a zone is this host's own), in lower case (ASCII letters, RFC 9110
+ * section 4.2.3: the host is case-insensitive) on every transport, as an HTTP/3 target keeps it, so one origin names one
+ * server and keys one set of session tickets however its URL spells the host.
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal fun KuicksilverEngineConfig.tlsConfigFor(
@@ -377,7 +379,7 @@ internal fun KuicksilverEngineConfig.tlsConfigFor(
     // what the connection offers for ECH (RFC 9849), from its EchRoute; null: none, GREASE as configured
     ech: EchRoute.Offer? = null,
 ): TlsConfig {
-    val name = wireHost(host)
+    val name = asciiLowercase(wireHost(host))
     return tlsConfig(TlsRole.Client) {
         // the connection decides these: one configuration per endpoint, the retry's after a rejection. Every connection of an
         // ECH route is TLS 1.3 only, the retry after a rejection included, also when it offers nothing (RFC 9849 section 6.1:

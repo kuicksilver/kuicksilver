@@ -37,8 +37,10 @@ import io.kuicksilver.ktor.client.PriorityUpdaterKey
 import io.kuicksilver.ktor.client.RequestDns
 import io.kuicksilver.ktor.client.ResolvedProxy
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
+import io.kuicksilver.ktor.client.asciiLowercase
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
+import io.kuicksilver.ktor.client.canonicalOrigin
 import io.kuicksilver.ktor.client.checkCoalescing
 import io.kuicksilver.ktor.client.claimSentRepeat
 import io.kuicksilver.ktor.client.cleartextNotPermitted
@@ -892,13 +894,7 @@ internal class H1Pool(
     private fun keyOf(
         data: HttpRequestData,
         proxy: ResolvedProxy?,
-    ): String =
-        // the host in lower case (RFC 9110 section 4.2.3: it is case-insensitive): however a URL spells it, the origin has
-        // one route, so one HTTP/2 connection (RFC 9113 section 9.1) and one set of idle HTTP/1.1 connections. The
-        // connection itself is made for the host as the URL gives it (the name resolved, the SNI)
-        data.url.let {
-            "${it.protocol.name}://${io.kuicksilver.ktor.client.asciiLowercase(it.host)}:${it.port}|${proxy?.routeKey}"
-        }
+    ): String = routeKeyOf(data.url, proxy?.routeKey)
 
     /**
      * The HTTP/2 route of a [key]: a WebSocket's is its HTTP origin's (`wss` is `https`, RFC 8441 section 5: "The scheme of
@@ -3126,3 +3122,16 @@ private fun Throwable.failedVerification(): Boolean =
     generateSequence(this) { it.cause }.any {
         it is io.kuicksilver.tls.TlsException.Verify && it.reason != io.kuicksilver.tls.VerifyReason.UnknownRevocationStatus
     }
+
+/**
+ * The route key of a TCP request to [url] through the proxy whose route key is [proxyRouteKey] (null: direct): the
+ * origin as [io.kuicksilver.ktor.client.canonicalOrigin] writes it for every per-origin state of the client (the host
+ * in lower case, RFC 9110 section 4.2.3; an IPv6 literal in RFC 5952 text), the URL's scheme kept (a WebSocket's route
+ * is its own until [H1Pool]'s HTTP/2 route maps `wss` to `https`). However a URL spells the host, the origin has one
+ * route, so one HTTP/2 connection (RFC 9113 section 9.1) and one set of idle HTTP/1.1 connections. The connection
+ * itself is made for the host as the URL gives it (the name resolved).
+ */
+internal fun routeKeyOf(
+    url: io.ktor.http.Url,
+    proxyRouteKey: String?,
+): String = canonicalOrigin(asciiLowercase(url.protocol.name), url.host, url.port) + "|$proxyRouteKey"

@@ -155,22 +155,10 @@ internal class H3Call(
          * without the userinfo a scheme other than http and https may carry: Host is `uri-host [ ":" port ]` (RFC 9110
          * section 7.2).
          */
-        fun toKtorHeaders(r: Http3ServerRequest): Headers {
-            val b = HeadersBuilder()
-            appendFields(b, r)
-            if (b["host"] == null) r.authority?.let { b.append("host", hostField(it)) }
-            return b.build()
-        }
-
-        /** The request's fields into [b]; split `cookie` fields become one, joined with "; " (RFC 9114 section 4.2.1). */
-        fun appendFields(
-            b: HeadersBuilder,
-            r: Http3ServerRequest,
-        ) {
-            val cookies = ArrayList<String>()
-            for ((n, v) in r.headers.fields) if (n == "cookie") cookies += v else b.append(n, v)
-            if (cookies.isNotEmpty()) b.append("cookie", cookies.joinToString("; "))
-        }
+        fun toKtorHeaders(r: Http3ServerRequest): Headers =
+            io.kuicksilver.ktor.server
+                .requestHeaders(r.headers.fields, r.authority)
+                .build()
     }
 }
 

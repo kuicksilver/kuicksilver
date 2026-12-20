@@ -24,6 +24,24 @@ class EngineTlsConfigTest {
         assertEquals("origin.example", tls.serverName)
     }
 
+    /**
+     * The server name is the origin's host in lower case on every transport (RFC 9110 section 4.2.3: the host is
+     * case-insensitive; RFC 6066 section 3 names a host, not a spelling), as an HTTP/3 target keeps it ([io.kuicksilver.ktor.client.h3.H3Target]):
+     * an HTTP/1.1 or HTTP/2 connection to `Origin.EXAMPLE` and an HTTP/3 one to it name one server and key one set of
+     * session tickets. An IPv6 literal goes without its zone and in brackets, a non-ASCII letter stays as it is.
+     */
+    @Test fun negative_serverNameIsLowerCaseOnEveryTransport() {
+        val config = KuicksilverEngineConfig()
+        for (quic in listOf(false, true)) {
+            assertEquals("origin.example", config.tlsConfigFor("Origin.EXAMPLE", listOf("http/1.1"), quic = quic).serverName)
+        }
+        assertEquals("[fe80::a]", config.tlsConfigFor("[FE80::A%25en0]", listOf("h3"), quic = true).serverName)
+        assertEquals(
+            config.tlsConfigFor("API.Example.com", listOf("h3"), quic = true).serverName,
+            config.tlsConfigFor("api.example.COM", listOf("h2", "http/1.1"), quic = false).serverName,
+        )
+    }
+
     /** Every option of the `tls { }` block reaches the connection's TlsConfig. */
     @Test fun everyOptionOfTheBlockApplies() {
         val anchored = ClientFixtures.trust

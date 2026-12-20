@@ -137,14 +137,10 @@ internal class H2Call(
          * https may carry (Host is `uri-host [ ":" port ]`, RFC 9110 section 7.2), split `cookie` fields one (RFC 9113
          * section 8.2.3).
          */
-        fun toKtorHeaders(r: H2ServerStream): Headers {
-            val b = HeadersBuilder()
-            val cookies = ArrayList<String>()
-            for ((n, v) in r.fields) if (n == "cookie") cookies += v else b.append(n, v)
-            if (cookies.isNotEmpty()) b.append("cookie", cookies.joinToString("; "))
-            if (b["host"] == null) r.authority?.let { b.append("host", hostField(it)) }
-            return b.build()
-        }
+        fun toKtorHeaders(r: H2ServerStream): Headers =
+            io.kuicksilver.ktor.server
+                .requestHeaders(r.fields, r.authority)
+                .build()
 
         /** The method of [r] as Ktor's. */
         fun method(r: H2ServerStream): HttpMethod = HttpMethod.parse(r.method)
