@@ -128,7 +128,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Contributing, negative controls: a test named `negative_<what>` is a negative control, a test that fails when the
   check it covers is removed; the security checks' controls are listed in the threat model, the others in
   `tools/check/negative-controls.lock`, and `tools/check/negative-controls.py` fails on a `negative_*` test in neither
-  (the rule said every such test was in the threat model, which named about a quarter of them).
+  (the rule said every such test was in the threat model, which named about a quarter of them). It reads the C tests'
+  `CHECK`, `EXPECT_FAIL` and table-row labels as well as `SECTION`s, and fails on a name the threat model lists that
+  is no test. The threat model now names the 120 C controls of its security checks that were in neither list.
 - Tests: the test PKI (`TestCerts.kt`) has one source, the DER files and the Kotlin file `tools/certs/gen-testcerts.sh`
   writes; `tools/check/testcerts-sync.py` checks the ten copies in the other modules against it (four were hand copies
   nothing checked) and `--write` derives them.

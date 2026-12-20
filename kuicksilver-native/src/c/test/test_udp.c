@@ -3174,7 +3174,8 @@ void run_udp(void) {
                 __atomic_store_n(&ja.stop, 1, __ATOMIC_RELEASE);
                 if (up)
                     pthread_join(t, NULL);
-                CHECK(rc == KSL_WANT_READ && got == 0, "only empty datagrams: KSL_WANT_READ");
+                CHECK(rc == KSL_WANT_READ && got == 0,
+                      "negative_udp_dropped_datagrams_keep_the_timeout: only empty datagrams: KSL_WANT_READ");
                 CHECK(ms < 200, "a 20 ms receive answers within 200 ms while empty datagrams keep arriving");
                 int64_t ns = (int64_t)(t1.tv_sec - t0.tv_sec) * 1000000000 + (t1.tv_nsec - t0.tv_nsec);
                 CHECK(ns >= 20000000, "and not before its 20 ms: the deadline is not rounded down");
@@ -3215,7 +3216,7 @@ void run_udp(void) {
                 uint32_t caps[1] = {sizeof buf}, lens[1], got = 0;
                 uint8_t ra[KSL_UDP_ADDR_LEN], re[1];
                 CHECK(ksl_udp_recv(r, bufs, caps, lens, ra, re, 1, &got, 0) == KSL_WANT_READ && got == 0,
-                      "timeout 0: a run of 64 dropped datagrams ends the call");
+                      "negative_udp_dropped_run_is_bounded_per_call: timeout 0: 64 dropped datagrams end the call");
                 int64_t end = mono_ms() + 5000;
                 while (got == 0 && mono_ms() < end)
                     (void)ksl_udp_recv(r, bufs, caps, lens, ra, re, 1, &got, 100);

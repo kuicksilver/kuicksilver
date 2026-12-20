@@ -5,7 +5,10 @@
 # (bare, as Class.name, or through a listed prefix `negative_x_*`) and the ones the lock lists pass; a new negative_*
 # test in neither fails and is named, also a C SECTION("negative_...") and an @Ignore'd test; --update puts it in the
 # lock; a lock line whose test is gone, or that the threat model names now, is stale; a negative_ name in a string, a
-# comment or a helper that is no test does not count. Usage: negative-controls-test.sh
+# comment or a helper that is no test does not count. C labels count in any string literal that starts with the name
+# (CHECK, EXPECT_FAIL, a table row), not in a comment nor further into a string. The other way: a threat-model name that
+# is no test, or a prefix that covers none, fails unless marked `(no test yet: ...)`; a marked name that is a test
+# fails; a name inside another name's parenthesis counts. Usage: negative-controls-test.sh
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -55,4 +58,28 @@ update
 expect 0 "--update drops that too" "0 finding(s)"
 model 'Controls: `negative_qualified`, `negative_family_*`, `negative_c_listed`, `negative_regression`.'
 expect 1 "negative: a control dropped from the threat model must be put in the lock" "unlisted | negative_listed"
+base='Controls: `negative_listed`, `ATest.negative_qualified`, `negative_family_*`, `negative_c_listed`, `negative_regression`'
+model "$base."
+expect 0 "back to the recorded threat model" "0 finding(s)"
+cfile() { { printf 'void t(void) {\n    SECTION("negative_c_listed");\n'; printf '%s\n' "$@"; printf '}\n'; } > "$r/$c"; git -C "$r" add -A; }
+cfile '    CHECK(x == 1, "negative_c_check: the refusal");'
+expect 1 "negative: a C CHECK label in neither list is named" "unlisted | negative_c_check"
+cfile '    EXPECT_FAIL(f(), "negative_c_expect");'
+expect 1 "negative: a C EXPECT_FAIL label is named" "unlisted | negative_c_expect"
+cfile '    static const struct row rows[] = {{1, "negative_c_row"}, {2, "plain"}};'
+expect 1 "negative: a C table-row label is named" "unlisted | negative_c_row"
+cfile '    /* CHECK(x, "negative_c_block"); */' '    // CHECK(x, "negative_c_line");' '    CHECK(x, "see negative_c_inside");' "    char q = '\"'; /* \"negative_c_after_char\" */"
+expect 0 "a C label in a comment, or not at the start of its string, does not count" "0 finding(s)"
+cfile
+model "$base, \`negative_nowhere\`."
+expect 1 "negative: a threat-model name that is no test fails" "no test | negative_nowhere"
+model "$base, \`negative_empty_*\`."
+expect 1 "negative: a threat-model prefix that covers no test fails" "no test | negative_empty_*"
+model "$base, \`negative_nowhere\` (no test yet: the fixture cannot build such a peer)."
+expect 0 "a name marked (no test yet: ...) passes" "0 finding(s)"
+model 'Controls: `negative_listed` (no test of this name: a script), `ATest.negative_qualified`, `negative_family_*`, `negative_c_listed`, `negative_regression`.'
+expect 1 "negative: a marked name that is a test fails" "marked | negative_listed"
+tests negative_listed negative_qualified negative_family_one negative_family_two negative_regression negative_inner
+model "$base (also \`negative_inner\`)."
+expect 0 "a name inside another name's parenthesis counts" "0 finding(s)"
 exit $rc

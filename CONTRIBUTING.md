@@ -294,7 +294,9 @@ request without such tests is not merged. The tests run in the automated suites 
   refusal, a limit, a validation) is removed. Every security check has one, listed in the threat model; keep those names
   stable. A negative control of a check that guards no security property (a regression's, a protocol rule's) is listed
   in `tools/check/negative-controls.lock` instead, and `tools/check/negative-controls.py` fails on a `negative_*` test in
-  neither list, so the choice is made, and reviewed, in the commit that adds the test.
+  neither list, so the choice is made, and reviewed, in the commit that adds the test. In the C tests the name is the
+  start of the label (`CHECK(ok, "negative_<what>: ...")`, a `SECTION`, an `EXPECT_FAIL`, a table row). The check
+  works the other way too: a name the threat model lists is a test, or it says `(no test yet: ...)`.
 - **Determinism, no sleeps.** Do not wait with `sleep` or `delay` for something to happen. Use virtual time
   (`kotlinx-coroutines-test`, the sans-IO core takes time as a parameter), the network simulator in
   `kuicksilver-testing` (seeded and reproducible), `MemoryNetwork` for in-memory UDP, or wait for an explicit event with
