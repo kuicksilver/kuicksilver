@@ -620,6 +620,7 @@ jobs:
           sparse-checkout: |
             kuicksilver-native/src/c/test/testdata
             tools/docs
+            tools/release
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: mingw-c-test-exe, path: ctest }
       - name: 'c-tests: mingw-x64 ksl_test.exe'
