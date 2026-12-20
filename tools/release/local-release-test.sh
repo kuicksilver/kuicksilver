@@ -602,6 +602,58 @@ with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z: z.writestr("M
 hcommit UTC "zip home"; mhook "negative_hookZipHoldsHome" refuse "lib.jar\[zip entry META-INF/x.txt\]:1 [|] home path [(]binary[)]" main
 hg reset -q --hard HEAD~1; python3 -I -c 'import sys, gzip; open(sys.argv[1], "wb").write(gzip.compress(b"x zorbex_quill y" * 9))' "$hk/w/n.gz"
 hcommit UTC "gzip name"; mhook "negative_hookGzipName" refuse "n.gz\[gzip\]:1 [|] local name [(]binary[)]" main
+# what privacy.py cannot read to its end is refused as "not fully scanned", never passed: each way a reviewer found to
+# hide a name in binary content (KSL_PRIVACY_MAX_* lower the bounds so that the bombs are small; the gzip bomb is real)
+hbin() { # <file> <python, writing to sys.argv[1]; zipb(entries, method) and N, a configured name, at hand>
+  mkdir -p "$(dirname "$hk/w/$1")"; python3 -I -c 'import io, os, sys, zipfile, gzip, zlib, struct, tarfile
+N = b"zorbex quill"
+def zipb(entries, method=zipfile.ZIP_DEFLATED):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", method) as z:
+        for n, d in entries: z.writestr(n, d)
+    return b.getvalue()
+def w(b): open(sys.argv[1], "wb").write(b)
+'"$2" "$hk/w/$1"
+}
+hmiss() { # <label> <pattern> <file> <python>: the file is refused with the pattern, bounds lowered
+  hg reset -q --hard HEAD~1; hbin "$3" "$4"; hcommit UTC "${1#negative_}"
+  KSL_PRIVACY_MAX_INFLATED=1048576 KSL_PRIVACY_MAX_ENTRIES=100 mhook "$1" refuse "$2" main
+}
+hmiss negative_hookZipBombBeforeAName "big.bin\] [|] not fully scanned [(]zip entry over the inflate budget of 1 MiB[)]" a.zip \
+  'w(zipb([("big.bin", bytes(2 << 20)), ("s.txt", b"by " + N)]))'
+hmiss negative_hookZipOverTheBudgetInAll "p2.bin\] [|] not fully scanned [(]zip entry over the inflate budget" a.zip \
+  'w(zipb([("p%d.bin" % i, bytes(600 << 10)) for i in range(3)] + [("s.txt", N)]))'
+hmiss negative_hookZipTooManyEntries "a.zip [|] not fully scanned [(]zip has 102 entries, more than 100[)]" a.zip \
+  'w(zipb([("e%d" % i, b"x") for i in range(101)] + [("s.txt", N)]))'
+hmiss negative_hookZipNestedTooDeep "\[zip entry l2.zip\] [|] not fully scanned [(]a zip archive nested more than 2 deep[)]" a.zip \
+  'w(zipb([("l1.zip", zipb([("l2.zip", zipb([("s.txt", N)]))]))]))'
+hmiss negative_hookZipBadCrc "\[zip entry s.txt\] [|] not fully scanned [(]zip entry unreadable: BadZipFile[)]" a.zip \
+  'z = bytearray(zipb([("s.txt", b"k" * 99 + N)])); z[14] ^= 0xFF; c = z.find(b"PK\x01\x02"); z[c + 16] ^= 0xFF; w(bytes(z))'
+hmiss negative_hookZipTruncated "a.zip [|] not fully scanned [(]zip does not open: BadZipFile[)]" a.zip \
+  'z = zipb([("s.txt", b"k" * 99 + N)]); w(z[:z.find(b"PK\x01\x02")])'
+hmiss negative_hookZipEncryptedEntry "\[zip entry s.txt\] [|] not fully scanned [(]zip entry encrypted[)]" a.zip \
+  'z = bytearray(zipb([("s.txt", N)])); z[6] |= 1; c = z.find(b"PK\x01\x02"); z[c + 8] |= 1; w(bytes(z))'
+hmiss negative_hookZipAfterOtherBytes "a.bin\[zip entry s.txt\]:1 [|] local name [(]binary[)]" a.bin \
+  'w(b"\x89PNG\r\n\x1a\n" + bytes(64) + zipb([("s.txt", b"by " + N)]))'
+hmiss negative_hookZipHeaderWithoutDirectory "a.bin [|] not fully scanned [(]a zip local header at byte 68 without a central directory[)]" a.bin \
+  'z = zipb([("s.txt", b"k" * 99 + N)]); w(b"\x7fELF" + bytes(64) + z[:z.find(b"PK\x01\x02")])'
+hmiss negative_hookSecondZipUnlisted "\[gzip\] [|] not fully scanned [(]a zip local header at byte 512 that its central directory does not list[)]" a.tgz \
+  'b = io.BytesIO(); t = tarfile.open(fileobj=b, mode="w:gz")
+for n, j in [("a.jar", zipb([("s.txt", N)])), ("b.jar", zipb([("t.txt", b"clean")]))]:
+    i = tarfile.TarInfo(n); i.size = len(j); t.addfile(i, io.BytesIO(j))
+t.close(); w(b.getvalue())'
+hmiss negative_hookGzipCorruptAfterAName "n.gz\[gzip\]:1 [|] local name [(]binary[)]" n.gz \
+  'g = bytearray(gzip.compress(b"m" + N + os.urandom(1 << 16))); g[len(g) // 2] ^= 0xFF; w(bytes(g))'
+hmiss negative_hookGzipCorruptIsAFinding "n.gz\[gzip\] [|] not fully scanned [(]gzip stream corrupt[)]" n.gz \
+  'g = bytearray(gzip.compress(b"m" + N + os.urandom(1 << 16))); g[len(g) // 2] ^= 0xFF; w(bytes(g))'
+hmiss negative_hookGzipTruncated "n.gz\[gzip\] [|] not fully scanned [(]gzip stream truncated[)]" n.gz \
+  'g = gzip.compress(b"m" * 99 + os.urandom(1 << 16)); w(g[:len(g) // 2])'
+hmiss negative_hookGzipSecondMember "n.gz\[gzip member 2\]:1 [|] local name [(]binary[)]" n.gz \
+  'w(gzip.compress(b"hello " * 50) + gzip.compress(b"by " + N))'
+hmiss negative_hookNameInAPath "changed path 1 [(]git show --name-only [0-9a-f]+[)] [|] local name" "docs/zorbex-quill.txt" 'w(b"x\n")'
+hg reset -q --hard HEAD~1; python3 -I -c 'import sys, zlib
+c = zlib.compressobj(9, zlib.DEFLATED, 31); open(sys.argv[1], "wb").write(b"".join(c.compress(bytes(1 << 20)) for _ in range(300)) + c.compress(b"zorbex quill") + c.flush())' "$hk/w/bomb.gz"
+hcommit UTC "gzip bomb"; mhook "negative_hookGzipBomb" refuse "bomb.gz\[gzip\] [|] not fully scanned [(]gzip stream over the inflate budget of 256 MiB[)]" main
 hg reset -q --hard HEAD~1; hcommit UTC "placeholders" "see /Users/someone/x and /home/runner/work, TestRunner, zorbexian"
 mhook "privacy hook: placeholder homes and a longer word pass" ok - main
 hcommit UTC "spacer"   # the next case drops it (the commit above is on the remote now)

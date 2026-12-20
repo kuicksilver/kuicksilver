@@ -12,7 +12,8 @@
 #    required), or one whose name or e-mail matches the names below;
 #  - a pushed commit's message, author or committer, a line it adds to a text file, the content of a binary file it adds
 #    or changes (a .pyc names the checkout's path, a fuzz input may hold one; UTF-16 runs, zip entries and gzip or zlib
-#    streams decoded), or a pushed annotated tag, names the
+#    streams decoded, and content that cannot be read to its end, a bomb, a corrupt or encrypted entry, refused as
+#    "not fully scanned"), a path it changes, or a pushed annotated tag, names the
 #    maintainer: tools/check/privacy.py decides, the matcher tracked-files.py and build-paths.py use too (a name of
 #    `git config --get-all kuicksilver.privacy.names` or KSL_PRIVACY_NAMES, any case, anywhere, a space in one matching
 #    ' ', '.', '_', '-' or nothing; the user and host names of this machine, as words; the home directory of a real account,

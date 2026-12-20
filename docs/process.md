@@ -675,9 +675,11 @@ final release.
 ### Privacy pre-push hook
 
 Nothing published may say who or where the maintainer is: no time zone in a commit or tag, no identity but the
-configured one, no name, home directory or host name in an author, committer, commit message, added line or binary
-file (a `.pyc` names its checkout, a fuzz input may hold a name: the whole content of each binary file a commit adds
-or changes is searched, with its UTF-16 text, the entries of a zip or jar and a gzip or zlib stream decoded); and a
+configured one, no name, home directory or host name in an author, committer, commit message, added line, changed
+path or binary file (a `.pyc` names its checkout, a fuzz input may hold a name: the whole content of each binary file
+a commit adds or changes is searched, with its UTF-16 text, the entries of a zip or jar and every member of a gzip or
+zlib stream decoded; what cannot be read to its end, a bomb, a corrupt, truncated or encrypted entry, an archive nested
+too deep, is refused as "not fully scanned"); and a
 tag (only release tags are pushed here, whatever their name) is pushed only as an annotated tag signed by the release
 key (checked against `tools/release/kuicksilver-release-key.asc` and its pinned fingerprint).
 [`tools/hooks/pre-push`](../tools/hooks/pre-push) refuses such a push;
