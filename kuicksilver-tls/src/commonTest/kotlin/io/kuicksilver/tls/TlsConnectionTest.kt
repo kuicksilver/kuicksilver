@@ -612,9 +612,9 @@ class TlsConnectionTest {
     }
 
     /**
-     * Tls12And13 on both sides still negotiates TLS 1.3. The negative control for a TLS 1.2 peer without EMS
-     * (`negative_tls12WithoutEmsRejected`, threat model section 5) lives in the C suite (`tcp_tls12_profile_and_ems`): the Kotlin
-     * API cannot build a peer without extended master secret.
+     * Tls12And13 on both sides still negotiates TLS 1.3. The negative control for a TLS 1.2 peer without EMS (threat model
+     * section 5) lives in the C suite (`tcp_tls12_profile_and_ems`) and in `ServerTls12JdkClientTest`
+     * (`negative_jdkTls12ClientWithoutEmsRefused`): the Kotlin API cannot build a peer without extended master secret.
      */
     @Test fun tls12And13PeersNegotiateTls13() {
         val (c, s) =
