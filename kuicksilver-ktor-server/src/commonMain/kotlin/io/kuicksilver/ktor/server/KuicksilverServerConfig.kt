@@ -498,16 +498,28 @@ public class Http1ServerConfig internal constructor() {
      * The most field lines an HTTP/1.1 request head may have. A head with more gets `431 Request Header Fields Too Large`
      * (RFC 6585 section 5; RFC 9110 section 5.4: a server that receives a set of fields larger than it wishes to process
      * MUST respond with an appropriate 4xx) and the connection closes. 100 by default, as Apache httpd and Tomcat; a
-     * browser sends a few dozen. Raise it only as far as your clients need. 1..1,000.
+     * browser sends a few dozen. Raise it only as far as your clients need. 1..1,000. HTTP/2 and HTTP/3 requests have
+     * the same limit, `http2 { maxFieldLines }` and `http3 { maxFieldLines }`.
      *
      * @throws IllegalArgumentException when set outside 1..1,000.
      */
     @SecuritySensitive
     public var maxFieldLines: Int = 100
         set(value) {
-            require(value in 1..1_000) { "http1 { maxFieldLines } must be 1..1000, was $value" }
-            field = value
+            field = checkedMaxFieldLines("http1", value)
         }
+}
+
+/**
+ * [value] when it is a valid `maxFieldLines` of the [protocol] block (`http1`, `http2`, `http3`): one range for every
+ * protocol.
+ */
+internal fun checkedMaxFieldLines(
+    protocol: String,
+    value: Int,
+): Int {
+    require(value in 1..1_000) { "$protocol { maxFieldLines } must be 1..1000, was $value" }
+    return value
 }
 
 /**
@@ -546,6 +558,23 @@ public class Http2ServerConfig internal constructor() {
                 "http2 { repeatOffenderPenalty } must be a positive duration, or null (off)"
             }
             field = value
+        }
+
+    /**
+     * The most fields an HTTP/2 request's header section may have, as `http1 { maxFieldLines }` for HTTP/1.1: a request with
+     * more gets `431 Request Header Fields Too Large` (RFC 9113 section 10.5.1: "A server that receives a larger header
+     * section than it is willing to handle can send an HTTP 431 (Request Header Fields Too Large) status code"; RFC 9110
+     * section 5.4) on its stream, before the application sees it; the connection serves the client's other requests.
+     * Pseudo-header fields are not counted (they are HTTP/1.1's request line), and the `cookie` fields a client split
+     * (RFC 9113 section 8.2.3) count as the one field they are joined into. 100 by default; 1..1,000. The size of the
+     * section is bounded by `settings { maxFieldSectionSize }`.
+     *
+     * @throws IllegalArgumentException when set outside 1..1,000.
+     */
+    @SecuritySensitive
+    public var maxFieldLines: Int = 100
+        set(value) {
+            field = checkedMaxFieldLines("http2", value)
         }
 
     internal val settingsBuilder: Http2Settings.Builder = Http2Settings.Builder()
@@ -862,6 +891,23 @@ public class Http3ServerConfig internal constructor() {
                 "http3 { idleTimeout } must be a positive duration, or null (off)"
             }
             field = value
+        }
+
+    /**
+     * The most fields an HTTP/3 request's header section may have, as `http1 { maxFieldLines }` for HTTP/1.1: a request with
+     * more gets `431 Request Header Fields Too Large` (RFC 9114 section 4.2.2: "If a server receives a larger field section
+     * than it is willing to handle, it can send an HTTP 431 (Request Header Fields Too Large) status code"; RFC 9110
+     * section 5.4) on its stream, before the application sees it; the connection serves the client's other requests.
+     * Pseudo-header fields are not counted, and the `cookie` fields a client split (RFC 9114 section 4.2.1) count as the
+     * one field they are joined into. 100 by default; 1..1,000. The size of the section is bounded by
+     * `settings { maxFieldSectionSize }`.
+     *
+     * @throws IllegalArgumentException when set outside 1..1,000.
+     */
+    @SecuritySensitive
+    public var maxFieldLines: Int = 100
+        set(value) {
+            field = checkedMaxFieldLines("http3", value)
         }
 
     /**

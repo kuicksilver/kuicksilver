@@ -365,6 +365,21 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
     peer: List<Certificate>,
     authorityCheck: AuthorityCheck,
 ) {
+    // RFC 9114 section 4.2.2, RFC 9110 section 5.4: a header section with more fields than the server processes gets 431
+    // before anything looks at it, as an HTTP/1.1 head over `http1 { maxFieldLines }` does; the stream ends, the connection
+    // serves the client's other requests
+    val fieldLines = fieldLineCount(req.headers.fields)
+    if (fieldLines > configuration.http3.maxFieldLines) {
+        log.debug("HTTP/3 stream ${req.streamId}: $fieldLines fields, above http3 { maxFieldLines }: 431")
+        runCatching {
+            req
+                .respond(
+                    REQUEST_HEADER_FIELDS_TOO_LARGE,
+                    io.kuicksilver.http3.Http3Headers(listOf("date" to httpDateNow())),
+                ).finish()
+        }
+        return
+    }
     // Extended CONNECT (RFC 9220): WebSockets (when webSockets { overHttp3 } is on, also with Extended CONNECT advertised for
     // WebTransport), WebTransport and, with connectUdp, CONNECT-UDP (RFC 9298) go through Ktor's pipeline; other protocols
     // are not served here and get 501 (section 3).

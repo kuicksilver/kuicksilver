@@ -48,3 +48,19 @@ internal fun webSocketUpgradeHeaders(
     b.append(HttpHeaders.SecWebSocketKey, Base64.encode(Random.nextBytes(16)))
     return b.build()
 }
+
+/**
+ * How many field lines an HTTP/2 or HTTP/3 request's header section [fields] (regular fields, pseudo-header fields left
+ * out) counts against `maxFieldLines`, as an HTTP/1.1 head counts its lines: one per field, the `cookie` fields a client
+ * split into crumbs (RFC 9113 section 8.2.3, RFC 9114 section 4.2.1) as the one field they are joined into
+ * ([requestHeaders]), so a browser's many crumbs are one line, as they are over HTTP/1.1.
+ */
+internal fun fieldLineCount(fields: List<Pair<String, String>>): Int {
+    var count = 0
+    var cookie = false
+    for ((n, _) in fields) if (n == "cookie") cookie = true else count++
+    return if (cookie) count + 1 else count
+}
+
+/** 431 Request Header Fields Too Large (RFC 6585 section 5): the answer to a header section over `maxFieldLines`. */
+internal const val REQUEST_HEADER_FIELDS_TOO_LARGE: Int = 431

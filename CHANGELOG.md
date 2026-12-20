@@ -128,6 +128,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: HTTP/2 and HTTP/3 requests have the field-line limit HTTP/1.1 had alone, `http2 { maxFieldLines }` and
+  `http3 { maxFieldLines }` (100 by default, 1..1,000; `kuicksilver.http2.maxFieldLines`, `kuicksilver.http3.maxFieldLines`):
+  a header section with more regular fields gets 431 on its stream before the application sees it (RFC 9113 section
+  10.5.1, RFC 9114 section 4.2.2, RFC 9110 section 5.4), and the connection serves the client's other requests. Split
+  `cookie` fields count as the one field they are joined into. Before, only the section's size bounded it.
 - Ktor server, WebSockets over HTTP/2 and HTTP/3: the synthetic upgrade request a `webSocket {}` route sees is made by
   the same function as every other HTTP/2 and HTTP/3 call's headers, so its `Host` drops the userinfo of `:authority`
   as an ordinary call's does (RFC 9110 section 7.2: `uri-host [ ":" port ]`; it was copied raw) and its split `cookie`

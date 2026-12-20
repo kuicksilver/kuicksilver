@@ -374,6 +374,15 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
     var answered = false
     var cancelled: CancellationException? = null
     try {
+        // RFC 9113 section 10.5.1, RFC 9110 section 5.4: a header section with more fields than the server processes gets
+        // 431 before anything looks at it, as an HTTP/1.1 head over `http1 { maxFieldLines }` does; the stream ends, the
+        // connection serves the client's other requests
+        if (fieldLineCount(r.fields) > configuration.http2.maxFieldLines) {
+            log.debug("HTTP/2 stream ${r.id}: ${fieldLineCount(r.fields)} fields, above http2 { maxFieldLines }: 431")
+            answered =
+                runCatching { r.respond(REQUEST_HEADER_FIELDS_TOO_LARGE, listOf("date" to httpDateNow()), endStream = true) }.isSuccess
+            return
+        }
         // RFC 8441 section 5: `:protocol = websocket` (an upgrade token, matched in any case, RFC 9110 section 7.8); the
         // connection only takes `:protocol` when it advertised SETTINGS_ENABLE_CONNECT_PROTOCOL (webSockets { overHttp2 })
         val webSocket = r.method == "CONNECT" && r.protocol.equals(WebSocketOverH2.PROTOCOL, ignoreCase = true)
