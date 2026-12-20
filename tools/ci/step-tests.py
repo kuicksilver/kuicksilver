@@ -13,7 +13,8 @@ written since the step's start marker:
     several classes runs more often than it is listed, so this is a floor, not an equality);
   - skips are reported, never hidden: each skipped JUnit test and each `SKIPPED ...` or `KSL-SKIP ...` line of the step's
     log is listed after the summary;
-  - skips are counted per runner (each test task the command names, as `<-p dir>:<project>:<task>`), and a runner that
+  - skips are counted per runner (each test task the command names, as `<-p dir>:<project>:<task>`; a bare task name
+    after `cd <dir> && ../../gradlew`, as the samples' steps run, is `<dir>:<task>`), and a runner that
     tools/ci/test-skips.lock lists (`<runner> <TAB> <most skips>`) fails when it skipped more than that: a test that ran
     before and now skips (a lost server, a missing tool, a platform check gone wrong) is a failure, not a quiet pass. A
     runner the lock does not list is counted and printed, not held to a number.
@@ -40,6 +41,7 @@ SETS = {
     "linuxArm64Test": ("commonTest", "nativeTest", "posixTest", "linuxTest", "linuxArm64Test"),
     "mingwX64Test": ("commonTest", "nativeTest", "mingwTest", "mingwX64Test"),
 }
+BARE = re.compile(r"^(?:(?:jvm|macosArm64|iosSimulatorArm64|iosX64|linuxX64|linuxArm64|mingwX64)Test|test)$")
 CASE = re.compile(r'<testcase\b([^>]*?)(/>|>(.*?)</testcase>)', re.S)
 SKIP_LINE = re.compile(r"^\s*(?:SKIPPED|KSL-SKIP)\b.*$", re.M)
 PRUNE = {".git", ".worktrees", ".gradle", "node_modules"}
@@ -117,15 +119,27 @@ def main(argv):
                 continue
             ceilings[parts[0]] = int(parts[1])
     runners = []   # (runner, tests, skipped)
+    gradle = False   # inside a Gradle command of a `cd <dir> && ../../gradlew <tasks>` line: a bare task name is a task
     for i, w in enumerate(words):
         if w == "-p" and i + 1 < len(words):
             prefix = words[i + 1]
             continue
-        m = TASK.match(w)
-        if not m:
+        if w == "cd" and i + 1 < len(words):
+            prefix = words[i + 1]
             continue
-        project_dir = os.path.normpath(os.path.join(root, prefix, *m.group(1).strip(":").split(":")))
-        task = m.group(2)
+        if w in ("&&", "||", ";", "|"):
+            gradle = False
+            continue
+        if w.endswith("gradlew") or w == "gradle":
+            gradle = True
+            continue
+        bare = gradle and prefix and BARE.match(w)
+        m = TASK.match(":" + w if bare else w)
+        if not m and not bare:
+            continue
+        task = m.group(2) if m else w
+        w = ":" + w if bare else w
+        project_dir = os.path.normpath(os.path.join(root, prefix, *(m.group(1).strip(":").split(":") if m else [""])))
         results = os.path.join(project_dir, "build", "test-results", task)
         here = [c for d, v in fresh.items() if d == results or d.startswith(results + os.sep) for c in v]
         runner = (prefix.rstrip("/") if prefix else "") + w
@@ -135,10 +149,10 @@ def main(argv):
             problems.append(f"{runner} skipped {skipped} test(s); tools/ci/test-skips.lock allows it {ceilings[runner]}: "
                             "tests that ran before now skip (see the skip: lines)")
         if not here:
-            problems.append(f"{w} wrote no test results in this run (up to date, from the build cache, or no test "
+            problems.append(f"{runner} wrote no test results in this run (up to date, from the build cache, or no test "
                             f"class): {os.path.relpath(results, root)} has nothing newer than the step's start")
             continue
-        if not filtered and not prefix:
+        if not filtered and not prefix and task in SETS:
             module = m.group(1).strip(":").split(":")[0]
             floor = sum(1 for s in lock_lines if s.split("/")[0] == module and s.split("/")[-1] in SETS[task])
             if len(here) < floor:

@@ -470,6 +470,9 @@ if [ "$scoped" = 1 ]; then
   echo "  API 24:        ${scope_android:-no module (the step passes without running a test)}"
 fi
 [ "$skip_android" = 1 ] || echo "device of the current-API device steps: $dev (gate record: android.device_serial)"
+# the skip ceilings of the test runners (tools/ci/step-tests.py): until a full gate run has filled them, say so once
+grep -qvE '^(#|[[:space:]]*$)' tools/ci/test-skips.lock 2>/dev/null \
+  || echo "test skips: tools/ci/test-skips.lock has no ceilings yet: skips are counted per runner, not held (fill it from this run's record)"
 wants() { [[ "$pre_wanted" == *" $1 "* ]]; }
 # "interop" (the JVM interop image) is the Linux OpenSSL of the platforms build-image.sh packs, found as it finds them:
 # KSL_INTEROP_PLATFORMS, else the Docker server's architecture (not uname -m, which a Rosetta shell reports as x86_64 on

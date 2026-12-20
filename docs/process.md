@@ -229,6 +229,9 @@ log, are listed in `build/ci/<n>.skips`. A task that [`tools/ci/test-skips.lock`
 fails its step when it skips more tests than its ceiling there: a test that ran before and now skips (a server that did
 not start, a missing tool, a platform check gone wrong) fails the gate instead of passing quietly. A ceiling comes from
 the record of a passing run and is lowered when skips go away; a task not listed is counted and not held to a number.
+A sample's step (`cd samples/<name> && ../../gradlew jvmTest`) counts as the runner `samples/<name>:jvmTest`. The lock
+has no ceilings yet, and the gate says so before step 1: after the next full gate run that passes, each runner's
+`step.<n>.runner.<task>` line of its record (`build/ci/gate/<commit>.stamp`) gives the ceiling to write.
 
 After a fix, some steps can be run again without the whole gate: `--only 25,48-50,53` runs the listed steps (numbers
 and ranges), `--from 44` runs step 44 and every later one. The numbers are those of a full run with the same

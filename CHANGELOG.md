@@ -137,7 +137,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   gate record, and a task listed in `tools/ci/test-skips.lock` fails its step when it skips more than its ceiling.
   Before, only the step's total was printed, and a test that started to skip passed. The lock starts empty: its
   ceilings come from a passing gate run. A task of the root project of a build run with `-p` (`:jvmTest`) is now
-  checked for fresh results too; before, it was not taken for a test task at all.
+  checked for fresh results too; before, it was not taken for a test task at all. So is a sample's step
+  (`cd samples/<name> && ../../gradlew jvmTest`), as the runner `samples/<name>:jvmTest`; while the lock has no
+  ceilings, the gate says so once before step 1.
 - Pins: the JDK is written once, as `jdk` of `[jvm]` in `gradle/toolchains.toml`. Build-logic's `jvmToolchain`, the
   CI setup action and `perf.yml` read it, and `tools/check/pins.sh` fails on any `jvmToolchain`,
   `JavaLanguageVersion.of`, `java-version` or `eclipse-temurin` tag of another version. The Temurin and Ubuntu 24.04

@@ -6,7 +6,8 @@
 # per task named; a step with no result at all fails unless its log says it had no module to test; a task without
 # --tests below its lock floor fails, a filtered one or one below -p is not held to it; a `bash -c '...'` command line is
 # read; skipped JUnit tests and SKIPPED/KSL-SKIP log lines are listed; skips are counted per runner (a task, below -p
-# too), a runner over its ceiling in the skips lock fails, one at it or not listed passes, a malformed lock line fails.
+# too, and a bare task after `cd <dir> && ../../gradlew`), a runner over its ceiling in the skips lock fails, one at it
+# or not listed passes, a malformed lock line fails.
 # Usage: step-tests-test.sh
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -69,6 +70,15 @@ start; xml samples/s/build/test-results/jvmTest 2 skipped
 t "negative_moreSkipsBelowDashP (the runner is <dir>:<task>)" 1 'samples/s:jvmTest skipped 1 test\(s\)' "${G[@]}" -p samples/s :jvmTest
 start; mkdir -p "$r/kuicksilver-a/build/test-results/macosArm64Test"; xml kuicksilver-a/build/test-results/macosArm64Test 1 skipped
 t "a runner the lock does not list is counted, not held" 0 'runner: :kuicksilver-a:macosArm64Test tests=1 skipped=1 \(no ceiling in the lock\)' "${G[@]}" :kuicksilver-a:macosArm64Test --tests 'x*'
+# the samples' steps: cd samples/<x> && ../../gradlew <bare task names>
+start; xml samples/s/build/test-results/jvmTest 2 skipped
+t "negative_sampleStepBareTaskOverItsCeiling" 1 'samples/s:jvmTest skipped 1 test\(s\)' bash -c 'cd samples/s && rm -rf build/test-results && ../../gradlew -q --no-build-cache jvmTest'
+start; xml samples/s/build/test-results/jvmTest 1; old samples
+t "negative_sampleStepBareTaskWithOldResults" 1 'samples/s:jvmTest wrote no test results' bash -c 'cd samples/s && ../../gradlew -q jvmTest'
+start; mkdir -p "$r/samples/h/build/test-results/test"; xml samples/h/build/test-results/test 1
+t "a JVM sample's bare test task is a runner" 0 '^runner: samples/h:test tests=1 skipped=0' bash -c 'cd samples/h && ../../gradlew -q test'
+start; xml kuicksilver-a/build/test-results/jvmTest 2
+t "a bare word outside a Gradle command is no task" 0 '^tests=2' bash -c "./gradlew -q :kuicksilver-a:jvmTest && echo jvmTest"
 cp "$r/tools/ci/test-skips.lock" "$tmp/skips.bak"; printf ':kuicksilver-a:jvmTest 3
 ' >> "$r/tools/ci/test-skips.lock"
 start; xml kuicksilver-a/build/test-results/jvmTest 2
