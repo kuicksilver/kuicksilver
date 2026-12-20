@@ -80,10 +80,11 @@ jobs:
         run: |
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
           git fetch origin 'refs/tags/v*:refs/tags/v*'
-      - name: 'lint: the base the fuzz-formats reason rule compares with'
+      - name: 'lint: the base the checks compare with (KSL_BASE, tools/check/gitbase.py)'
         # a push to main or release/**: the commit before it (github.event.before; none for a new branch, all zeros);
-        # anything else (a pull request, a dispatched or weekly run of another branch): its merge base with origin/main.
-        # Empty when there is none, and fuzz-formats.py then skips the rule and says so.
+        # anything else (a pull request, a dispatched or weekly run of another branch): gitbase.py's, the merge base with
+        # origin/main (this checkout has no local main). Empty when there is none: fuzz-formats.py then skips its reason
+        # rule and says so, test-sleeps.py compares with HEAD. Every later step reads it (lint-gates.sh, race-repeat.sh).
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
@@ -93,14 +94,14 @@ jobs:
             && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             base=$BEFORE
           else
-            base=$(git merge-base HEAD origin/main 2>/dev/null || true)
+            base=$(env -u KSL_BASE python3 -I tools/check/gitbase.py)
           fi
-          echo "fuzz-formats base: ${base:-none}"
-          echo "KSL_FUZZ_FORMATS_BASE=$base" >> "$GITHUB_ENV"
+          echo "base: ${base:-none}"
+          echo "KSL_BASE=$base" >> "$GITHUB_ENV"
       - name: 'lint: action/image pins'
         run: bash tools/check/pins.sh .
-      # the cheap checks below (no Gradle, no network) are listed once, in tools/ci/lint-gates.sh, which steps 3 and 4 of the
-      # local gate call too; a step runs one group of it (docs/process.md, "Repository checks")
+      # the cheap checks below (no Gradle, no network) are listed once, in tools/ci/lint-gates.sh, whose every group step 3 of
+      # the local gate runs in one call; a step here runs one group of it (docs/process.md, "Repository checks")
       - name: 'lint: documentation references'
         run: bash tools/ci/lint-gates.sh --verbose --group docs   # doc-refs.sh, and code-refs.py: the source lines docs/spec cites, against tools/check/code-refs.lock
       - name: 'lint: tests that can run and fail, sleeps, name-service calls, tests behind RFC rows'
@@ -771,7 +772,7 @@ jobs:
           # built as the development snapshot of this commit (links at the commit, the snapshot banner): a push run on main
           # uploads it below as site-dev, which pages.yml publishes as /dev/
           DOCS_PYTHON="$RUNNER_TEMP/docs-venv/bin/python" GRADLE_ARGS="--stacktrace" \
-            bash tools/docs/site.sh 0.3.0-SNAPSHOT "$RUNNER_TEMP/site" --dev "$GITHUB_SHA" "$(git log -1 --format=%cI HEAD)"
+            bash tools/docs/site.sh "$(bash tools/docs/version-at.sh)" "$RUNNER_TEMP/site" --dev "$GITHUB_SHA" "$(git log -1 --format=%cI HEAD)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with: { name: site-dev, path: '${{ runner.temp }}/site/dev', if-no-files-found: error, retention-days: 7 }
@@ -943,9 +944,7 @@ jobs:
         # with the flags of tools/release/xcframework.sh (-Pkuicksilver.version, no build cache), so the size is that of the
         # asset a release ships: the version is the release this commit prepares, the build's default without -SNAPSHOT
         run: |
-          version=$(sed -n 's/^version = providers.gradleProperty("kuicksilver.version").getOrElse("\([^"]*\)")$/\1/p' build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts)
-          version=${version%-SNAPSHOT}
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "::error::no default version in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"; exit 1; }
+          version=$(python3 -I tools/release/version.py base) || { echo "::error::no default version in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts"; exit 1; }
           $G -p samples/ios --no-build-cache -Pkuicksilver.version="$version" -Pkuicksilver.openssl.prebuilt=true \
             :kuicksilver-swift:zipKuicksilverXCFramework
       - name: 'verify: results for the documentation site (tools/docs/verify.py)'
@@ -1400,8 +1399,9 @@ jobs:
       - name: 'publish: mavenLocal'
         run: $G --max-workers=2 -Pkuicksilver.sign=false -x :kuicksilver-native:buildJniHost publishToMavenLocal
       - name: 'bom: constrains every published artifact, and only those'
-        # the version the build publishes without -Pkuicksilver.version: the BOM's own fallback
-        run: python3 -I tools/check/bom-coverage.py "$HOME/.m2/repository/io/kuicksilver" "$(sed -n 's/^version = .*getOrElse("\(.*\)")$/\1/p' kuicksilver-bom/build.gradle.kts)"
+        # the version the build publishes without -Pkuicksilver.version (tools/docs/version-at.sh; the BOM's own fallback is
+        # the same, local-release.sh refuses a tree where it is not, and a BOM published elsewhere is not found here)
+        run: python3 -I tools/check/bom-coverage.py "$HOME/.m2/repository/io/kuicksilver" "$(bash tools/docs/version-at.sh)"
       - name: 'sample: realtime-telemetry from mavenLocal'
         run: bash tools/check/consumer-smoke.sh
       - name: 'sample: compose-demo Android app from mavenLocal'

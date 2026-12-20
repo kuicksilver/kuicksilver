@@ -33,27 +33,23 @@ A match is:
     a package path and a type name, or a CamelCase label) are not addresses;
   - a compressed debug section (.zdebug_*, __zdebug_*, or an ELF section with SHF_COMPRESSED, in a file or an archive
     member): its strings, comp_dir among them, cannot be searched, and a release ships no debug sections anyway;
-  - at scan time only, never written anywhere: the current user name ($USER, else the login name), the host names
-    (hostname, its short form, and on macOS `scutil --get LocalHostName` and `ComputerName`), and every value of
-    `git config --get-all kuicksilver.privacy.names` (the maintainer's own names, kept out of the repository);
-    KSL_PRIVACY_NAMES (comma-separated) adds more. A name matches as a whole word in any case (a letter or digit right
-    after a control byte, or in a binary file after 0x0A, a length prefix, is no part of the word); names shorter than four
-    characters and generic account names (root, runner, admin, user, build, builder, ubuntu, docker, jenkins,
-    localhost) are ignored.
+  - at scan time only, never written anywhere: the names of tools/check/privacy.py, the one matcher the pre-push hook
+    and tracked-files.py use too: the current user name, the host names, every value of `git config --get-all
+    kuicksilver.privacy.names` (the maintainer's own names, kept out of the repository) and KSL_PRIVACY_NAMES. A name
+    matches as a word in any case, a space in it matching ' ', '.', '_', '-' or nothing (a letter right after a control
+    byte, or in a binary file after 0x0A, a length prefix, is no part of the word); names shorter than four characters
+    and privacy.py's generic account names are ignored.
 Each match is listed with the file it is in and a few bytes around it. Exit 1 on any match, 2 on a usage error.
 Usage: build-paths.py [--docs] <file or directory>...
 """
 import base64
 import bz2
-import getpass
 import gzip
 import io
 import json
 import lzma
 import os
 import re
-import socket
-import subprocess
 import struct
 import sys
 import tarfile
@@ -119,50 +115,31 @@ def kotlin_receiver(domain):
             and all(lab[:1].isupper() for lab in labels[k:]))
 
 
-def run(*cmd):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return ""
+def _privacy():
+    """tools/check/privacy.py: the one matcher of names and home directories (the pre-push hook, tracked-files.py)."""
+    import importlib.util
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("ksl_privacy", os.path.join(os.path.dirname(os.path.abspath(__file__)), "privacy.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-def local_names():
-    """The user and host names of this machine and the configured private names: looked for, never written down."""
-    names = [os.environ.get("USER", ""), os.environ.get("LOGNAME", "")]
-    try:
-        names.append(getpass.getuser())
-    except Exception:
-        pass
-    host = socket.gethostname()
-    names += [host, host.split(".")[0]]
-    if sys.platform == "darwin":
-        names += [run("scutil", "--get", "LocalHostName").strip(), run("scutil", "--get", "ComputerName").strip()]
-    names += run("git", "config", "--get-all", "kuicksilver.privacy.names").splitlines()
-    names += os.environ.get("KSL_PRIVACY_NAMES", "").split(",")
-    names = {n.strip() for n in names if n and len(n.strip()) >= 4 and n.strip().lower() not in GENERIC}
-    return sorted(names, key=len, reverse=True)
-
-
-# account and host names that say nothing about a person (build machines, containers)
-GENERIC = {"localhost", "root", "runner", "admin", "user", "build", "builder", "ubuntu", "docker", "jenkins"}
-# a name as a whole word: "runner" is not found in "TestRunner"
-LOCAL_NAMES = local_names()
+PRIVACY = _privacy()
+GENERIC = PRIVACY.GENERIC
+# the user and host names of this machine and the configured private names: looked for, never written down; a name as
+# a word ("runner" is not found in "TestRunner", and is generic anyway)
+LOCAL_NAMES = PRIVACY.local_names()
 # The boundary before a name: no letter or digit, or one letter or digit right after a control byte, which is a length
 # prefix (a class file's CONSTANT_Utf8 u2 length, a protobuf varint in a .knm) and not part of a word: a name at the start
 # of a string of length 70 sits after the byte 'F'. Tab, line feed and carriage return are text, not length bytes.
 # (checked in name_boundary, after a match: a lookbehind in front of each name makes the search several times slower)
-LITERALS = [b"(?i:" + re.escape(n.encode("utf-8")) + b")" for n in LOCAL_NAMES]
-# the names as whole words, for tools/check/tracked-files.py (text files, no length prefixes)
-NAMES = [b"(?i:(?<![A-Za-z0-9])" + re.escape(n.encode("utf-8")) + b"(?![A-Za-z0-9]))" for n in LOCAL_NAMES]
-# a name with letters outside ASCII: (?i) on bytes folds ASCII only, so it is looked for in UTF-8 and UTF-16 as it is,
-# lower, upper and title case (the UTF-16 runs below are printable ASCII only)
-for n in LOCAL_NAMES:
-    if not n.isascii():
-        for form in {n, n.lower(), n.upper(), n.title()}:
-            LITERALS += [re.escape(form.encode("utf-8")), re.escape(form.encode("utf-16-le")), re.escape(form.encode("utf-16-be"))]
+# privacy.py's patterns: a space in a name matches ' ', '.', '_', '-' or nothing; a name with letters outside ASCII also
+# in UTF-8 and UTF-16 as it is, lower, upper and title case ((?i) on bytes folds ASCII only)
+LITERALS = PRIVACY.literals(LOCAL_NAMES)
 PATTERN = re.compile(b"|".join(PATHS))
-NAME_RX = re.compile(b"(?:" + b"|".join(LITERALS) + b")(?![A-Za-z0-9])") if LITERALS else None
-ALNUM = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+NAME_RX = re.compile(b"(?:" + b"|".join(LITERALS) + b")(?![A-Za-z])") if LITERALS else None
+WORD = PRIVACY.LETTERS   # a name is a word: no ASCII letter next to it (privacy.py)
 LENGTH_BYTE = frozenset(list(range(0x00, 0x09)) + [0x0B, 0x0C] + list(range(0x0E, 0x20)) + [0x7F])
 
 
@@ -172,12 +149,10 @@ BINARY_EXT = (".class", ".knm", ".knd", ".knb", ".knt", ".knf", ".kni", ".bc", "
 
 
 def name_boundary(data, start, binary=False):
-    """A name starts a word: no letter or digit before it, or one right after a control byte (a length prefix)."""
-    return (start == 0 or data[start - 1] not in ALNUM
+    """A name starts a word: no letter before it, or one right after a control byte (a length prefix)."""
+    return (start == 0 or data[start - 1] not in WORD
             or (start >= 2 and data[start - 2] in (BINARY_LENGTH_BYTE if binary else LENGTH_BYTE)))
 ZIPS = (".jar", ".aar", ".klib", ".zip")
-# four or more printable ASCII characters as UTF-16, each followed (LE) or preceded (BE) by a zero byte
-UTF16 = {"UTF-16LE": re.compile(rb"(?:[\t\x20-\x7e]\x00){4,}"), "UTF-16BE": re.compile(rb"(?:\x00[\t\x20-\x7e]){4,}")}
 # in an archive's entry names a home directory comes without its leading '/': tar strips it, and a zip may hold it so
 ENTRY_HOME = re.compile(rb"(?:^|/)(?:Users|home)/")
 SHF_COMPRESSED = 0x800
@@ -221,12 +196,10 @@ def scan_text(name, data, found, what=""):
 def scan_bytes(name, data, found):
     scan_text(name, data, found)
     # wide strings: each run as the ASCII it holds (a Windows resource, a UTF-16 path in a PE)
-    for enc, rx in UTF16.items():
-        for m in rx.finditer(data):
-            if per_file(name, found) >= 3:
-                return
-            run = m.group(0)[0::2] if enc == "UTF-16LE" else m.group(0)[1::2]
-            scan_text(name, run, found, f"[{enc}] ")
+    for enc, _, run in PRIVACY.utf16_runs(data):   # privacy.py's runs, which the pre-push hook reads too
+        if per_file(name, found) >= 3:
+            return
+        scan_text(name, run, found, f"[{enc}] ")
     if data[:4] == b"\x7fELF":
         elf_sections(name, data, found)
 
@@ -495,7 +468,7 @@ def scan_knt(name, data, found):
     for m in NAME_RX.finditer(joined):
         if per_file(name, found) >= 3:
             return
-        if m.start() == 0 or joined[m.start() - 1] not in ALNUM:  # the start of a string, or a word inside one
+        if m.start() == 0 or joined[m.start() - 1] not in WORD:  # the start of a string, or a word inside one
             report(name + " (IR string)", joined, m.start(), m.end(), found)
 
 

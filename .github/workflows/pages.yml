@@ -117,7 +117,7 @@ jobs:
         run: |
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
           release() { # <version>
-            [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[1-9][0-9]*)?$ ]] || { echo "::error::version '$1' is not X.Y.Z[-alpha|beta|rcN]"; exit 1; }
+            python3 -I tools/release/version.py check release "$1" || { echo "::error::version '$1' is not X.Y.Z[-alpha|beta|rcN]"; exit 1; }
             sha=$(git rev-parse --verify "refs/tags/v$1^{commit}") || { echo "::error::no tag v$1"; exit 1; }
             out channel release; out version "$1"; out dir "$1"; out sha "$sha"; out date "$(git log -1 --format=%cI "$sha")"; out run ""
           }
@@ -221,6 +221,7 @@ jobs:
           path: site-tools
           sparse-checkout: |
             tools/docs
+            tools/release/version.py
             docs/guide/nav.toml
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -228,6 +229,7 @@ jobs:
         run: |
           cp site-tools/tools/docs/site.py site-tools/tools/docs/site.sh site-tools/tools/docs/i18n.py site-tools/tools/docs/rfc_blocks.py tools/docs/   # rfc_blocks.py renders the RFC pages (a tag without docs/spec/rfc-compliance.json has none)
           rm -rf tools/docs/messages && cp -R site-tools/tools/docs/messages tools/docs/messages   # the generator's labels (nav.skip, ...)
+          mkdir -p tools/release && cp site-tools/tools/release/version.py tools/release/   # the version grammar site.py and site.sh take
           [ -f docs/guide/nav.toml ] || cp site-tools/docs/guide/nav.toml docs/guide/nav.toml
           rm -rf site-tools
       - name: 'pages: markdown-it-py (tools/docs/requirements.txt, pinned by hash)'

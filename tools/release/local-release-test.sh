@@ -47,7 +47,7 @@ new_repo() { # <dir>: a repository with what the script reads before the gate, a
   cp "$root/tools/check/llvm-tool.sh" tools/check/
   cp "$root/tools/clean-build-env.sh" tools/
   cp "$root/kuicksilver-native/src/c/ksl.h" kuicksilver-native/src/c/; cp "$root/gradle/openssl.toml" gradle/
-  mkdir -p tools/release/swift-package licenses; cp "$root/tools/release/swift-package.sh" tools/release/
+  mkdir -p tools/release/swift-package licenses; cp "$root/tools/release/swift-package.sh" "$root/tools/release/version.py" tools/release/
   cp "$root"/tools/release/swift-package/*.in tools/release/swift-package/; cp "$root/LICENSE" "$root/NOTICE" .
   cp "$root"/licenses/LICENSE.openssl.txt "$root"/licenses/LICENSE.zlib.txt "$root"/licenses/LICENSE.brotli.txt licenses/
   awk -v m="$marker" '$0 ~ m {print "echo \"STOPPED-BEFORE-GATE push_branch=$push_branch problems=$problems\"; exit 0"} {print}' \
@@ -65,7 +65,6 @@ tree_version() { # <X.Y.Z of every -SNAPSHOT fallback> <version the README, docs
     [ "$f" = "${3:-}" ] && continue
     mkdir -p "$(dirname "$f")"; printf 'version = providers.gradleProperty("kuicksilver.version").getOrElse("%s")\n' "$s" > "$f"
   done
-  printf 'version="${1:-%s}"\n' "$s" > tools/check/consumer-smoke.sh
   mkdir -p docs/guide
   printf '> The API can change between any two 0.x releases, and %s is on Maven Central.\n\n    implementation("io.kuicksilver:kuicksilver-ktor-client:%s")\n' "$p" "$p" > README.md
   printf '    implementation(platform("io.kuicksilver:kuicksilver-bom:%s"))\n.package(url: "https://github.com/kuicksilver/kuicksilver-swift", .upToNextMinor(from: "%s")),\n' "$p" "$p" > docs/install.md
@@ -123,6 +122,9 @@ t "release/0.2.x, 0.2.1"                                 ok:push_branch=release/
 t "release/0.2.x, 0.2.2 without the version bump"        "refuse:0.2.1-SNAPSHOT"        release/0.2.x 0.2.2
 t "release/0.2.x, 0.2.2-rc1 without the version bump"    "refuse:0.2.1-SNAPSHOT"        release/0.2.x 0.2.2-rc1 --central-prerelease
 t "release/0.4.x, 0.4.0-rc1 (coordinates not checked)"   ok:push_branch=release/0.4.x   release/0.4.x 0.4.0-rc1 --central-prerelease
+# the one version grammar (tools/release/version.py): no leading zero, the one prerelease form
+t "negative_versionLeadingZero"                          "refuse:is not X.Y.Z"          main 0.03.0
+t "negative_versionPrereleaseForm"                       "refuse:is not X.Y.Z"          main 0.3.0-rc.1 --central-prerelease
 # the environment that would change a native build is unset before anything else (tools/clean-build-env.sh). It reaches
 # local-release.sh only (T_ENV), never t's git: with an SDKROOT that does not exist, macOS's /usr/bin tool shims (git among
 # them) ask xcodebuild for that SDK, fail, and open the "install the command line developer tools" dialog
@@ -284,6 +286,7 @@ fi
 sp "swift package: all-zero checksum" refuse "not the SHA-256" finish 0.3.2 0000000000000000000000000000000000000000000000000000000000000000 && sp_pass "swift package: all-zero checksum"
 sp "swift package: short checksum" refuse "not the SHA-256" finish 0.3.2 c9e7447 && sp_pass "swift package: short checksum"
 sp "swift package: malformed version" refuse "is not X.Y.Z" finish v0.3.2 "$S1" && sp_pass "swift package: malformed version"
+sp "swift package: leading zero" refuse "is not X.Y.Z" finish 0.3.02 "$S1" && sp_pass "swift package: leading zero"
 SP_REPO="$tmp/no-such.git" sp "swift package: repository unreachable" refuse "cannot clone" prepare 0.3.2 && sp_pass "swift package: repository unreachable"
 L="dry run: repository unreachable (a new one)"
 if SP_REPO="$tmp/no-such.git" sp "$L" ok "WARN.*cannot clone" finish 0.3.2 "$S1" --dry-run; then
@@ -573,10 +576,117 @@ mhook() { # <label> <ok|refuse> <pattern|-> <push args...>
 }
 hcommit UTC "base" "hello"; mhook "privacy hook: a clean UTC commit" ok - main
 hcommit Asia/Yekaterinburg "zoned"; mhook "negative_hookCommitZone" refuse "non-UTC dates" main
-hg reset -q --hard HEAD~1; hcommit UTC "by Zorbex.Quill"; mhook "negative_hookNameInMessage" refuse "personal identifiers in commit messages" main
-hg reset -q --hard HEAD~1; hcommit UTC "data" "contact QZX-ALIAS"; mhook "negative_hookNameAdded" refuse "personal identifiers added" main
-hg reset -q --hard HEAD~1; hcommit UTC "path" "see /Users/${USER:-$(id -un)}/x"; mhook "negative_hookHomePathAdded" refuse "personal identifiers added" main
-hg reset -q --hard HEAD~1; hcommit UTC "host" "built on $(hostname | cut -d. -f1)"; mhook "negative_hookHostNameAdded" refuse "personal identifiers added" main
+hg reset -q --hard HEAD~1; hcommit UTC "by Zorbex.Quill"; mhook "negative_hookNameInMessage" refuse ":message:[0-9]+ [|] local name" main
+hg reset -q --hard HEAD~1; hcommit UTC "data" "contact QZX-ALIAS"; mhook "negative_hookNameAdded" refuse ":added line [0-9]+ [|] local name" main
+hg reset -q --hard HEAD~1; hcommit UTC "path" "see /Users/${USER:-$(id -un)}/x"; mhook "negative_hookHomePathAdded" refuse ":added line [0-9]+ [|] home path" main
+hg reset -q --hard HEAD~1; hcommit UTC "host" "built on $(hostname | cut -d. -f1)"; mhook "negative_hookHostNameAdded" refuse ":added line [0-9]+ [|] local name" main
+# tools/check/privacy.py's matcher, shared with tracked-files.py and build-paths.py: a separator or nothing for a space,
+# digits next to a name, another account's home; binary content (a .pyc names its checkout, a fuzz input may hold a name)
+hg reset -q --hard HEAD~1; hcommit UTC "under" "by zorbex_quill"; mhook "negative_hookNameWithUnderscore" refuse ":added line [0-9]+ [|] local name" main
+hg reset -q --hard HEAD~1; hcommit UTC "glued" "id zorbexquill1987"; mhook "negative_hookNameNextToDigits" refuse ":added line [0-9]+ [|] local name" main
+acct=zz-ops   # another account's home, written so that tracked-files.py does not find one here
+hg reset -q --hard HEAD~1; hcommit UTC "other home" "see /home/$acct/x"; mhook "negative_hookOtherAccountHome" refuse ":added line [0-9]+ [|] home path" main
+hg reset -q --hard HEAD~1; mkdir -p "$hk/w/tools/check/__pycache__"
+printf 'a\000\001/Users/%s/src/kuicksilver/tools/check/x.py\000' "$acct" > "$hk/w/tools/check/__pycache__/x.cpython-313.pyc"
+hcommit UTC "pyc"; mhook "negative_hookBinaryPycPath" refuse "x.cpython-313.pyc:[0-9]+ [|] home path [(]binary[)]" main
+hg reset -q --hard HEAD~1; mkdir -p "$hk/w/tools/fuzz/corpus/t"; printf '\377\000Zorbex Quill\001' > "$hk/w/tools/fuzz/corpus/t/input"
+hcommit UTC "corpus"; mhook "negative_hookBinaryCorpusName" refuse "corpus/t/input:[0-9]+ [|] local name [(]binary[)]" main
+hg reset -q --hard HEAD~1; hcommit UTC "inside" "id vzorbexquillx"; mhook "negative_hookConfiguredNameInsideAWord" refuse ":added line [0-9]+ [|] local name" main
+# binary content as privacy.py decodes it: UTF-16 runs, zip entries
+hg reset -q --hard HEAD~1; python3 -I -c 'import sys; open(sys.argv[1], "wb").write(b"MZ\0" + ("C:/Users/" + sys.argv[2] + "/src").encode("utf-16-le"))' "$hk/w/res.bin" "$acct"
+hcommit UTC "utf16 home"; mhook "negative_hookUtf16LeHomePath" refuse "res.bin\[UTF-16LE at byte [0-9]+\]:[0-9]+ [|] home path [(]binary[)]" main
+hg reset -q --hard HEAD~1; python3 -I -c 'import sys; open(sys.argv[1], "wb").write(b"\xff\0" + "by Zorbex Quill".encode("utf-16-be"))' "$hk/w/name16.bin"
+hcommit UTC "utf16 name"; mhook "negative_hookUtf16Name" refuse "name16.bin\[UTF-16BE at byte [0-9]+\]:[0-9]+ [|] local name [(]binary[)]" main
+hg reset -q --hard HEAD~1; python3 -I -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z: z.writestr("META-INF/x.txt", ("built in " + sys.argv[2] + "/w\n") * 20)' "$hk/w/lib.jar" "$HOME"
+hcommit UTC "zip home"; mhook "negative_hookZipHoldsHome" refuse "lib.jar\[zip entry META-INF/x.txt\]:1 [|] home path [(]binary[)]" main
+hg reset -q --hard HEAD~1; python3 -I -c 'import sys, gzip; open(sys.argv[1], "wb").write(gzip.compress(b"x zorbex_quill y" * 9))' "$hk/w/n.gz"
+hcommit UTC "gzip name"; mhook "negative_hookGzipName" refuse "n.gz\[gzip\]:1 [|] local name [(]binary[)]" main
+# what privacy.py cannot read to its end is refused as "not fully scanned", never passed: each way a reviewer found to
+# hide a name in binary content (KSL_PRIVACY_MAX_* lower the bounds so that the bombs are small; the gzip bomb is real)
+hbin() { # <file> <python, writing to sys.argv[1]; zipb(entries, method) and N, a configured name, at hand>
+  mkdir -p "$(dirname "$hk/w/$1")"; python3 -I -c 'import io, os, sys, zipfile, gzip, zlib, struct, tarfile
+N = b"zorbex quill"
+def zipb(entries, method=zipfile.ZIP_DEFLATED):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", method) as z:
+        for n, d in entries: z.writestr(n, d)
+    return b.getvalue()
+def w(b): open(sys.argv[1], "wb").write(b)
+'"$2" "$hk/w/$1"
+}
+hmiss() { # <label> <pattern> <file> <python>: the file is refused with the pattern, bounds lowered
+  hg reset -q --hard HEAD~1; hbin "$3" "$4"; hcommit UTC "${1#negative_}"
+  KSL_PRIVACY_MAX_INFLATED=1048576 KSL_PRIVACY_MAX_ENTRIES=100 mhook "$1" refuse "$2" main
+}
+hmiss negative_hookZipBombBeforeAName "big.bin\] [|] not fully scanned [(]zip entry over the inflate budget of 1 MiB[)]" a.zip \
+  'w(zipb([("big.bin", bytes(2 << 20)), ("s.txt", b"by " + N)]))'
+hmiss negative_hookZipOverTheBudgetInAll "p2.bin\] [|] not fully scanned [(]zip entry over the inflate budget" a.zip \
+  'w(zipb([("p%d.bin" % i, bytes(600 << 10)) for i in range(3)] + [("s.txt", N)]))'
+hmiss negative_hookZipTooManyEntries "a.zip [|] not fully scanned [(]zip has 102 entries, more than 100[)]" a.zip \
+  'w(zipb([("e%d" % i, b"x") for i in range(101)] + [("s.txt", N)]))'
+hmiss negative_hookZipNestedTooDeep "\[zip entry l2.zip\] [|] not fully scanned [(]a zip archive nested more than 2 deep[)]" a.zip \
+  'w(zipb([("l1.zip", zipb([("l2.zip", zipb([("s.txt", N)]))]))]))'
+hmiss negative_hookZipBadCrc "\[zip entry s.txt\] [|] not fully scanned [(]zip entry CRC does not match its data[)]" a.zip \
+  'z = bytearray(zipb([("s.txt", b"k" * 99 + N)])); z[14] ^= 0xFF; c = z.find(b"PK\x01\x02"); z[c + 16] ^= 0xFF; w(bytes(z))'
+hmiss negative_hookZipTruncated "a.zip [|] not fully scanned [(]zip does not open: BadZipFile[)]" a.zip \
+  'z = zipb([("s.txt", b"k" * 99 + N)]); w(z[:z.find(b"PK\x01\x02")])'
+hmiss negative_hookZipEncryptedEntry "\[zip entry s.txt\] [|] not fully scanned [(]zip entry encrypted[)]" a.zip \
+  'z = bytearray(zipb([("s.txt", N)])); z[6] |= 1; c = z.find(b"PK\x01\x02"); z[c + 8] |= 1; w(bytes(z))'
+hmiss negative_hookZipAfterOtherBytes "a.bin\[zip entry s.txt\]:1 [|] local name [(]binary[)]" a.bin \
+  'w(b"\x89PNG\r\n\x1a\n" + bytes(64) + zipb([("s.txt", b"by " + N)]))'
+hmiss negative_hookZipHeaderWithoutDirectory "a.bin [|] not fully scanned [(]a zip local header at byte 68 without a central directory[)]" a.bin \
+  'z = zipb([("s.txt", b"k" * 99 + N)]); w(b"\x7fELF" + bytes(64) + z[:z.find(b"PK\x01\x02")])'
+hmiss negative_hookSecondZipUnlisted "\[gzip\] [|] not fully scanned [(]a zip local header at byte 512 that its central directory does not list[)]" a.tgz \
+  'b = io.BytesIO(); t = tarfile.open(fileobj=b, mode="w:gz")
+for n, j in [("a.jar", zipb([("s.txt", N)])), ("b.jar", zipb([("t.txt", b"clean")]))]:
+    i = tarfile.TarInfo(n); i.size = len(j); t.addfile(i, io.BytesIO(j))
+t.close(); w(b.getvalue())'
+hmiss negative_hookGzipCorruptAfterAName "n.gz\[gzip\]:1 [|] local name [(]binary[)]" n.gz \
+  'g = bytearray(gzip.compress(b"m" + N + os.urandom(1 << 16))); g[len(g) // 2] ^= 0xFF; w(bytes(g))'
+hmiss negative_hookGzipCorruptIsAFinding "n.gz\[gzip\] [|] not fully scanned [(]gzip stream corrupt[)]" n.gz \
+  'g = bytearray(gzip.compress(b"m" + N + os.urandom(1 << 16))); g[len(g) // 2] ^= 0xFF; w(bytes(g))'
+hmiss negative_hookGzipTruncated "n.gz\[gzip\] [|] not fully scanned [(]gzip stream truncated[)]" n.gz \
+  'g = gzip.compress(b"m" * 99 + os.urandom(1 << 16)); w(g[:len(g) // 2])'
+hmiss negative_hookGzipSecondMember "n.gz\[gzip member 2\]:1 [|] local name [(]binary[)]" n.gz \
+  'w(gzip.compress(b"hello " * 50) + gzip.compress(b"by " + N))'
+hmiss negative_hookZipLyingSize "\[zip entry s.txt\] [|] not fully scanned [(]zip entry sizes do not match its data[)]" a.zip \
+  'b = b"a" * 1000 + N; z = bytearray(zipb([("s.txt", b)])); crc = struct.pack("<I", zlib.crc32(b[:1000]))
+c = z.find(b"PK\x01\x02"); z[14:18] = z[c + 16:c + 20] = crc; z[22:26] = z[c + 24:c + 28] = struct.pack("<I", 1000); w(bytes(z))'
+hmiss negative_hookZipLyingCompressedSize "\[zip entry s.txt\] [|] not fully scanned [(]zip entry sizes do not match its data[)]" a.zip \
+  'co = zlib.compressobj(9, zlib.DEFLATED, -15); a = co.compress(b"b" * 5000) + co.flush(zlib.Z_FULL_FLUSH); d = a + co.compress(N) + co.flush()
+crc = zlib.crc32(b"b" * 5000)
+L = struct.pack("<4sHHHHHIIIHH", b"PK\x03\x04", 20, 0, 8, 0, 0, crc, len(a), 5000, 5, 0) + b"s.txt" + d
+C = struct.pack("<4sHHHHHHIIIHHHHHII", b"PK\x01\x02", 20, 20, 0, 8, 0, 0, crc, len(a), 5000, 5, 0, 0, 0, 0, 0, 0) + b"s.txt"
+w(L + C + struct.pack("<4sHHHHIIH", b"PK\x05\x06", 0, 0, 1, 1, len(C), len(L), 0))'
+hmiss negative_hookZipHeaderOtherMethod "a.bin [|] not fully scanned [(]a zip local header at byte 68 without a central directory[)]" a.bin \
+  'z = zipb([("s.txt", b"k" * 99 + N)], zipfile.ZIP_BZIP2); w(b"\x7fELF" + bytes(64) + z[:z.find(b"PK\x01\x02")])'
+hmiss negative_hookManyZipSignatures "a.bin [|] not fully scanned [(]more than 10000 zip signatures[)]" a.bin \
+  'z = zipb([("s.txt", b"k" * 99 + N)]); w(b"\x7fELF\0" + (b"PK\x03\x04" + b"\xff" * 26) * 10001 + z[:z.find(b"PK\x01\x02")])'
+hmiss negative_hookGzipAfterZeroPadding "n.gz\[gzip member 2\]:1 [|] local name [(]binary[)]" n.gz \
+  'w(gzip.compress(b"hello") + bytes(16) + gzip.compress(b"by " + N))'
+hmiss negative_hookBytesAfterGzip "n.gz\[gzip\] [|] not fully scanned [(]9 bytes after the gzip stream[)]" n.gz \
+  'w(gzip.compress(b"hello") + b"\x01" + zlib.compress(N)[:8])'
+hmiss negative_hookGzipBeforeAZip "a.bin\[before the zip\]\[gzip\]:1 [|] local name [(]binary[)]" a.bin \
+  'w(gzip.compress(b"by " + N) + zipb([("c.txt", b"clean")]))'
+hmiss negative_hookGzipAfterAZip "a.bin\[after the zip\]\[gzip\]:1 [|] local name [(]binary[)]" a.bin \
+  'w(zipb([("c.txt", b"clean")]) + gzip.compress(b"by " + N))'
+hmiss negative_hookNameInAPath "changed path 1 [(]git show --name-only [0-9a-f]+[)] [|] local name" "docs/zorbex-quill.txt" 'w(b"x\n")'
+# a merge is read against its first parent: a binary that only the merge adds (an evil merge) is found
+hg reset -q --hard HEAD~1; hg checkout -q -b side; hcommit UTC "side" "side"; hg checkout -q main
+TZ=UTC GIT_AUTHOR_NAME=kinchpik GIT_AUTHOR_EMAIL=339333647+kinchpik@users.noreply.github.com GIT_COMMITTER_NAME=kinchpik \
+  GIT_COMMITTER_EMAIL=339333647+kinchpik@users.noreply.github.com hg merge -q --no-ff --no-edit --no-gpg-sign side
+printf '\377\000by Zorbex Quill\001' > "$hk/w/merge.bin"; hg add merge.bin
+TZ=UTC GIT_AUTHOR_NAME=kinchpik GIT_AUTHOR_EMAIL=339333647+kinchpik@users.noreply.github.com GIT_COMMITTER_NAME=kinchpik \
+  GIT_COMMITTER_EMAIL=339333647+kinchpik@users.noreply.github.com hg commit -q --amend --no-edit --no-gpg-sign
+mhook "negative_hookEvilMergeBinary" refuse "merge.bin:1 [|] local name [(]binary[)]" main
+hg reset -q --hard HEAD^1; hg branch -q -D side; hcommit UTC "spacer2"
+hg reset -q --hard HEAD~1; python3 -I -c 'import sys, zlib
+c = zlib.compressobj(9, zlib.DEFLATED, 31); open(sys.argv[1], "wb").write(b"".join(c.compress(bytes(1 << 20)) for _ in range(300)) + c.compress(b"zorbex quill") + c.flush())' "$hk/w/bomb.gz"
+hcommit UTC "gzip bomb"; mhook "negative_hookGzipBomb" refuse "bomb.gz\[gzip\] [|] not fully scanned [(]gzip stream over the inflate budget of 256 MiB[)]" main
+hg reset -q --hard HEAD~1; hcommit UTC "placeholders" "see /Users/someone/x and /home/runner/work, TestRunner, zorbexian"
+mhook "privacy hook: placeholder homes and a longer word pass" ok - main
+hcommit UTC "spacer"   # the next case drops it (the commit above is on the remote now)
 hg reset -q --hard HEAD~1; hg -c user.name=someone -c user.email=s@example.invalid commit -q --allow-empty --no-gpg-sign -m other
 mhook "negative_hookOtherIdentity" refuse "another author/committer identity" main
 hg reset -q --hard HEAD~1; TZ=Asia/Yekaterinburg hg -c user.name=Kuicksilver -c user.email=hello@kuicksilver.io tag -a v9 -m v9
@@ -606,7 +716,7 @@ mhook "negative_hookTaggerIdentity" refuse "tagger 'Other <o@example.invalid>'" 
 hg tag -d v9 >/dev/null
 # a name in the author or committer itself (here also another identity: both are reported)
 TZ=UTC GIT_AUTHOR_NAME="Zorbex Quill" GIT_AUTHOR_EMAIL=zq@example.invalid hg commit -q --allow-empty --no-gpg-sign -m plain
-mhook "negative_hookNameInAuthor" refuse "personal identifiers in author/committer" main
+mhook "negative_hookNameInAuthor" refuse ":message:1 [|] local name" main
 hg reset -q --hard HEAD~1
 # a force push over a remote commit this checkout does not have: the whole new history is checked, not skipped
 git clone -q "$hk/remote.git" "$hk/other" && hcommit UTC "seed"
@@ -820,7 +930,7 @@ for f in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts build-logic/src/
     kuicksilver-bom/build.gradle.kts samples/realtime-telemetry/build.gradle.kts samples/ios/shared/build.gradle.kts \
     samples/ios/kuicksilver-swift/build.gradle.kts samples/compose-demo/build.gradle.kts samples/kq-cli/build.gradle.kts \
     samples/http3-server/build.gradle.kts samples/webtransport-chat/build.gradle.kts \
-    tools/check/consumer-smoke.sh README.md docs/install.md docs/guide/ios.md docs/guide/quickstart.md; do
+    README.md docs/install.md docs/guide/ios.md docs/guide/quickstart.md; do
   mkdir -p "$(dirname "$f")"; cp "$root/$f" "$f" || { echo "FAIL: $f is gone from the repository"; exit 2; }
 done
 line=$(sed -n 's/.*getOrElse("\([0-9]*\.[0-9]*\.[0-9]*\)-SNAPSHOT").*/\1/p' build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts)

@@ -14,6 +14,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Bug reports: CONTRIBUTING.md has a "Reporting bugs" section (the version, platform, engine and protocol, a minimal
+  reproducer, qlog and key logs of test connections only with private data removed, vulnerabilities through
+  SECURITY.md), `llms.txt` points agents and users to it, since an issue opened through the API or by an agent skips
+  the issue forms, and a workflow (`.github/workflows/triage.yml`) labels every new issue `triage`, creating the
+  label first if the repository lacks it. The bug form asks for the engine and protocol.
 - RFC compliance in three views from one source: each requirement of a note in `docs/spec/rfc/` is a short structured block (clause, level, status, release, code, tests, open item), from which the summary rows of `docs/spec/rfc-compliance.md`, `docs/spec/rfc-compliance.json`, `llms-spec.txt` and the documentation site's new RFC pages (an index with a status bar per RFC, and a page per RFC with one compact line per requirement, status and level filters, and its code by file and tests by class on demand, linked at the release tag) are generated; RFC 9000 and RFC 7838 come first, with a new note on RFC 6761 section 6.3 (localhost names, every item of it at its own BCP 14 level; a statement without a keyword is level "none"), which records that the CONNECT-UDP proxy still looks up localhost target names. RFC 9000 section 14 (DF bit, path MTU) is now partial instead of met: on Apple before Darwin 24 (macOS 12 to 14, iOS 15 to 17) whether DF covers IPv4-mapped traffic is unverified. The rest of the notes follow.
 - Documentation site, "How we verify" › Engine interop: an interop matrix in the shape of the QUIC Interop Runner's site — Kuicksilver as client against each peer's server and as server against each peer's client, a cell per test case (passed, failed, unsupported, not run) linked to its CI run, a filter for rows with a failure, and a per-peer summary of passed cases with the run's date.
 - Documentation site, interop matrix: a cell links to its logs in the CI artifact, a failed cell keeps the end of its output on the page (it outlives the artifact), the cells CI requires (`tools/interop/required.json`) are outlined, a cell run again counts once with its last result, and a release or development page whose commit had no interop run shows the newest weekly run's cells, labelled with that run's commit and date.
@@ -169,6 +174,67 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Windows and a plain `KslException.Internal` elsewhere. A failed open step is classified alike on every platform: a
   refused `IPV6_V6ONLY` (or no Don't Fragment) is `KSL_E_NOT_SUPPORTED` on Linux and Apple too (it was `KSL_E_BAD_ARG`,
   which means a caller error), and a send on a socket shut down sets the sent count to 0 there as on Windows.
+- Local gate: skips are counted per test task. `tools/ci/step-tests.py` writes each task's tests and skips into the
+  gate record, and a task listed in `tools/ci/test-skips.lock` fails its step when it skips more than its ceiling.
+  Before, only the step's total was printed, and a test that started to skip passed. The lock starts empty: its
+  ceilings come from a passing gate run. A task of the root project of a build run with `-p` (`:jvmTest`) is now
+  checked for fresh results too; before, it was not taken for a test task at all. So is a sample's step
+  (`cd samples/<name> && ../../gradlew jvmTest`), as the runner `samples/<name>:jvmTest`; while the lock has no
+  ceilings, the gate says so once before step 1.
+- Pins: the JDK is written once, as `jdk` of `[jvm]` in `gradle/toolchains.toml`. Build-logic's `jvmToolchain`, the
+  CI setup action and `perf.yml` read it, and `tools/check/pins.sh` fails on any `jvmToolchain`,
+  `JavaLanguageVersion.of`, `java-version` or `eclipse-temurin` tag of another version. The Temurin and Ubuntu 24.04
+  image digests live in `tools/ci/matrix.sh`, which the scripts source; `pins.sh` fails on an image tag pinned to two
+  digests, on an image a Dockerfile takes with `COPY --from=` or `RUN --mount=from=` (continued lines joined,
+  `ONBUILD` too) without a digest, and on a
+  `pip install` without `--require-hashes` (a continued command read as one line and cut at `&&`, `||`, `;` and `|`,
+  a `--require-hashes` in a comment not counted, global options with their values before `install`), Dockerfiles,
+  Containerfiles and `.clusterfuzzlite/` included. Every scan fails closed: a scan whose command fails (a parse error,
+  an unreadable file) fails the run, where it used to read as a scan that found nothing and print "pins OK". It has
+  negative controls now (`pins-test.sh`), one per scan.
+  `docs/process.md` gets the missing rows for `test-reads.py` and `rfc-blocks.py`, and `lint-gates-test.sh` checks
+  that the table has a row for every repository check and none for a check that is gone.
+- Local gate: step 3 runs every group of `tools/ci/lint-gates.sh` in one call. It ran three groups and copied the
+  rest by hand as 18 steps, which had drifted from the hosted lint job: the translation checks, the OpenSSL patch and
+  step-tests controls, shell syntax and shellcheck ran only in CI, and `gen-field-vectors.py --check` only locally. The
+  gate has 68 steps now (73 for a release). Negative controls that nothing ran are in the list
+  (`sans-io-test.sh`, `check-perf-test.sh`, `interop-image-gate-test.sh`, `build-paths-test.sh`,
+  `sentinel-slow-test.sh`) or in the gate's reproducibility step (`prebuilt-test.sh`); the local gate runs the site
+  tools' tests as CI does; `lint-gates-test.sh` fails on a tracked `*-test.sh` that nothing runs, and
+  `docs/process.md` says which checks only the local gate runs and why.
+- Privacy checks: one matcher (`tools/check/privacy.py`) for the pre-push hook, `tracked-files.py` and
+  `build-paths.py`. The hook searched only the lines a commit added, as `git show` prints them, so a binary file (a
+  `.pyc` naming the checkout's path, a fuzz input holding a name) was never searched; it now searches the whole
+  content of each binary file a commit adds or changes. The three had their own name patterns (a name next to a digit
+  or `_` passed two of them), their own home-directory rules (the hook matched only the current user's home) and two
+  lists of generic and placeholder accounts. A configured name is found anywhere, also inside a longer word, as the
+  old hook did. The hook also reads UTF-16 text, zip and jar entries (also a zip after other bytes) and every member
+  of a gzip stream or a zlib stream in a binary file; the UTF-16 decoding is the one `build-paths.py` uses. It fails
+  closed: content it cannot read to its end (a zip or gzip bomb past 256 MiB, more than 100000 entries, an archive
+  nested more than two deep, a corrupt, truncated or encrypted entry or stream, a zip local header that no central
+  directory lists, an entry whose sizes in the directory do not match its data, bytes after the last gzip member) is
+  refused as "not fully scanned", and what a corrupt stream gave before the error is still searched; what lies before
+  or after a zip is read too. The paths a commit changes are searched too, and a merge against its first parent (an
+  evil merge's own binary passed). `docs/process.md` states the threat model, accidental leaks, and the hand-crafted
+  cases left open.
+- Repository checks: one base commit for every check that compares a branch with where it started
+  (`tools/check/gitbase.py`: `KSL_BASE`, else the merge base with `origin/main`, else with `main`). The base was
+  computed five ways: `test-sleeps.py` used the merge base with a local `main` only, else `HEAD`, so in the hosted lint
+  job, whose checkout has no local `main`, a test file renamed or split on the branch without `--update` passed
+  locally and failed in CI (or the other way round); `fuzz-formats.py` and `race-repeat.sh` took a local `main` before
+  `origin/main`, and `fuzz-formats.py` ignored an empty base CI set to mean none. `KSL_FUZZ_FORMATS_BASE` and
+  `KSL_LEAK_ALLOW_BASE` are replaced by `KSL_BASE`, which `lint-gates.sh` exports to every check;
+  `tools/check/gitbase-test.sh` refuses a merge base computed anywhere else.
+- Release tooling: one version grammar and one version source. The development site of each main build (build.yml),
+  the local gate's site step and `tools/check/consumer-smoke.sh` named `0.3.0-SNAPSHOT` by hand, so after main moved to
+  the next line they would have built and looked for the old version; they now read the build's default through
+  `tools/release/version.py default` (`tools/docs/version-at.sh`). The version form was checked in about ten places
+  with two grammars: `local-release.sh`, `release.yml`, `pages.yml`, `interop-image-gate.sh`, the Swift package
+  scripts, `xcframework.sh` and `github-repository.py` took a leading zero (`01.4.0`), which the site then refused,
+  and `verify-release.sh` took any suffix. All of them now take the form from `tools/release/version.py` (X.Y.Z,
+  -alphaN/-betaN/-rcN with N from 1, -SNAPSHOT; no leading zero), and the lint gates refuse a copy of it
+  (`version.py scan`, negative controls in `tools/release/version-test.sh`). The `release` workflow's gate also
+  refuses a version that is not of the commit's line (`version.py base`).
 - Ktor client, proxies: a CONNECT-UDP proxy or an `https://` proxy that refuses the client's certificate
   (`certificate_required`, or an alert about the certificate the client sent) after the client's side of the TLS 1.3
   handshake completed now fails the call with `ProxyTlsException` around that alert, as a refusal in the handshake does.

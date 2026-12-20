@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Negative controls of tools/check/llms-full.sh on a fixture tree: written output passes the check; an edited guide, a
 # guide missing from the page order, a guide llms.txt does not link, a missing llms-full.txt and an llms.txt without the
-# llms-full.txt link each fail; headings, code fences and links convert as documented.
+# llms-full.txt link, an llms.txt without its "Reporting a bug" section or link, and a CONTRIBUTING.md without "Reporting
+# bugs" each fail; headings, code fences and links convert as documented.
 # Usage: tools/check/llms-full-test.sh   (exit 1 when a control behaves wrongly)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -28,7 +29,8 @@ val x = "[no](rewrite.md)"
 ```
 M
 printf '# Page B\n\n## Sec\n\nbody\n' > "$tmp/docs/guide/b.md"
-printf '# T\n\n- [A](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/a.md): a\n- [B](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/b.md): b\n- [Full](https://github.com/kuicksilver/kuicksilver/blob/main/llms-full.txt): all\n' > "$tmp/llms.txt"
+printf '# T\n\n- [A](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/a.md): a\n- [B](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/b.md): b\n- [Full](https://github.com/kuicksilver/kuicksilver/blob/main/llms-full.txt): all\n\n## Reporting a bug\n\n- [Bugs](https://github.com/kuicksilver/kuicksilver/blob/main/CONTRIBUTING.md#reporting-bugs): what to include\n' > "$tmp/llms.txt"
+printf '# Contributing\n\n## Reporting bugs\n\nwhat to include\n' > "$tmp/CONTRIBUTING.md"
 export LLMS_FULL_ORDER=a.md,b.md
 run() { bash "$here/llms-full.sh" "$@" "$tmp" 2>&1; }
 expect() {   # expect <pass|fail> <name> <args...>; the grep pattern is in $pat
@@ -56,6 +58,14 @@ printf '# C\n' > "$tmp/docs/guide/c.md"; pat='c.md: not in the page order'; expe
 LLMS_FULL_ORDER=a.md,b.md,c.md run --write >/dev/null || true   # writes, and reports the unlinked page
 pat='llms.txt: no link to docs/guide/c.md'; LLMS_FULL_ORDER=a.md,b.md,c.md expect fail unlinked-page --check
 rm "$tmp/docs/guide/c.md"; run --write >/dev/null
+cp "$tmp/llms.txt" "$tmp/llms.keep"
+grep -v '^## Reporting a bug$' "$tmp/llms.keep" > "$tmp/llms.txt"
+pat="no section '## Reporting a bug'"; expect fail negative_noBugReportSection --check
+grep -v 'CONTRIBUTING.md#reporting-bugs' "$tmp/llms.keep" > "$tmp/llms.txt"
+pat="no section '## Reporting a bug'"; expect fail negative_noBugReportLink --check
+cp "$tmp/llms.keep" "$tmp/llms.txt"; cp "$tmp/CONTRIBUTING.md" "$tmp/contributing.keep"; printf '# Contributing\n\n## Bugs\n' > "$tmp/CONTRIBUTING.md"
+pat="CONTRIBUTING.md: no section '## Reporting bugs'"; expect fail negative_noContributingSection --check
+cp "$tmp/contributing.keep" "$tmp/CONTRIBUTING.md"; expect pass restored --check
 grep -v 'llms-full' "$tmp/llms.txt" > "$tmp/l2" && mv "$tmp/l2" "$tmp/llms.txt"
 pat='no link to llms-full.txt'; expect fail no-full-link --check
 [ "$fails" -eq 0 ] && echo "llms-full-test: all controls behave" || { echo "llms-full-test: $fails control(s) failed"; exit 1; }

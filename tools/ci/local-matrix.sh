@@ -113,7 +113,8 @@ failed_tests() { # <dir>: one line per failed or errored JUnit test case in the 
 #   --tests         a test step: after it passed, tools/ci/step-tests.py checks that every test task it names wrote its
 #                   results in this run, that it ran a test at all and, for a task without --tests, at least the lane's
 #                   floor of tools/check/test-count.lock; a step that ran no test fails. Its counts go into the record
-#                   (step.<n>.tests=...), its skips into build/ci/<n>.skips
+#                   (step.<n>.tests=..., and per test task step.<n>.runner.<task>=tests=<n> skipped=<n>; a task that
+#                   skips more than tools/ci/test-skips.lock allows fails the step), its skips into build/ci/<n>.skips
 #   --pre <group>   the preflight it needs: macos, linux-x64, linux-arm64 or mingw (build/openssl/<target> read by a
 #                   script, or the kuicksilver-openssl-<target> image it runs in, which the same Gradle task rebuilds when
 #                   its Dockerfile changes); interop (the Linux one of the JVM interop image's platforms, resolved after
@@ -151,6 +152,8 @@ step() { # [--needs <name>]... [--after <name>]... [--pre <group>]... [--tests] 
     echo "ok${counted:+ (${counted%%$'\n'*})}"; state[n]=ok; results="${results}step.$n=ok $name"$'\n'
     if [ -n "$counted" ]; then
       results="${results}step.$n.tests=${counted%%$'\n'*}"$'\n'
+      local per; per=$(sed -nE "s/^runner: ([^ ]+) (tests=[0-9]+ skipped=[0-9]+).*/step.$n.runner.\1=\2/p" <<< "$counted")
+      [ -z "$per" ] || results="${results}${per}"$'\n'
       grep '^skip: ' <<< "$counted" | sed 's/^skip: //' > "build/ci/$n.skips"; [ -s "build/ci/$n.skips" ] || rm -f "build/ci/$n.skips"
     fi
   elif [ -n "$why" ]; then   # the command passed, but on no test of this run
@@ -233,50 +236,26 @@ aar=kuicksilver-native/build/outputs/aar/kuicksilver-native.aar
 steps() { # the step list; step() above says what a walk of it does
 step "lint: action/image pins"                 bash tools/check/pins.sh .
 step "lint: C formatting (pinned clang-format)" bash tools/check/clang-format.sh
-# step 3 runs every check and fails if one did, so one run lists all findings: the documentation references and the
-# repository checks of tools/check (the groups docs and gates of tools/ci/lint-gates.sh, the list CI's lint job runs), and
-# the conventional type of every commit of the branch and the commit hashes its messages cite (docs/process.md,
-# "Repository checks")
-step "lint: doc refs, test gates, commit types" bash -c 'rc=0
-  bash tools/ci/lint-gates.sh --group docs --group gates || rc=1
+# step 3 runs every check and fails if one did, so one run lists all findings: every group of tools/ci/lint-gates.sh in
+# one call (the list CI's lint job runs a group per step: the documentation references, the repository checks of
+# tools/check, their negative controls and the fixture and stub tests of the gate's own scripts), with the base CI's lint
+# job exports to all its later steps (KSL_BASE, which lint-gates.sh computes with tools/check/gitbase.py as build.yml
+# does), so a control that reads it unasked fails here as there; then the conventional type of every commit of the
+# branch and the commit hashes its messages cite (docs/process.md, "Repository checks")
+step "lint: repository checks and their negative controls, commit types" bash -c 'rc=0
+  bash tools/ci/lint-gates.sh || rc=1
   bash tools/check/commit-msg.sh --range main..HEAD || rc=1
   exit $rc'
-# the negative controls (lint-gates.sh's group negatives), with the base CI's lint job exports to all its later steps
-# (KSL_FUZZ_FORMATS_BASE, which lint-gates.sh computes as build.yml does), so a control that reads it unasked fails here as
-# there; then the controls of the gate's own scripts
-step "lint: doc refs and test gates, negatives" bash -c 'rc=0
-  bash tools/ci/lint-gates.sh --group negatives || rc=1
-  bash tools/ci/race-repeat-test.sh || rc=1
-  bash tools/ci/gradlew-retry-test.sh || rc=1
-  bash tools/ci/interop-host-test.sh || rc=1
-  bash tools/ci/sentinel-slow-test.sh || rc=1
-  bash tools/ci/android-connected-check-test.sh || rc=1
-  bash tools/check/resolve-all-test.sh || rc=1   # CI: gradle-deps; a 429, 5xx or refused connection fails strict ksResolveAll (127.0.0.1 only)
-  exit $rc'
-step "lint: fuzz (campaign.sh stubs, FuzzCase.kt copies)" bash -c 'bash tools/fuzz/campaign-test.sh && bash tools/check/fuzz-case-sync.sh && bash tools/check/fuzz-case-sync-test.sh'
-step "lint: interop peer images (stubs)"        bash tools/interop/peer-images-test.sh
-step "lint: interop environment rules (fixtures)" bash tools/interop/environment-test.sh
-step "lint: reliability report and verification pages (fixtures)" bash -c 'bash tools/report/reliability-test.sh && bash tools/docs/verify-test.sh && bash tools/docs/history-test.sh'
-step "lint: RFC compliance summary table"      bash -c 'bash tools/check/rfc-table.sh && bash tools/check/rfc-table-test.sh'
-step "lint: HPACK tables and vectors"           python3 tools/http/gen-tables.py --check
-step "lint: shared HTTP field vectors"         python3 tools/http/gen-field-vectors.py --check
-step "lint: links (Markdown, llms.txt)"         bash tools/check/links.sh
-step "lint: published docs name no local path" bash -c 'bash tools/check/site-paths.sh && bash tools/check/site-paths-test.sh'   # pages.yml refuses such a path only after the push
-step "lint: guide samples (guide-sync)"          bash tools/check/guide-sync.sh
-step "lint: guide-sync negative controls"        bash tools/check/guide-sync-test.sh
-step "lint: configuration tables vs the code"    bash tools/check/config-table.sh
-step "lint: config-table negative controls"      bash tools/check/config-table-test.sh
-step "lint: troubleshooting messages, keep rules vs the code" bash -c 'bash tools/check/troubleshooting-msgs.sh && python3 -I tools/check/keep-rules-doc.py'
-step "lint: troubleshooting negative controls" bash -c 'bash tools/check/troubleshooting-msgs-test.sh && bash tools/check/keep-rules-doc-test.sh'
-step "lint: llms-full.txt is current"            bash tools/check/llms-full.sh --check
-step "lint: llms-full negative controls"         bash tools/check/llms-full-test.sh
+# the refusals of strict ksResolveAll on a local fake repository (CI: the gradle-deps job; it runs Gradle, so it is not
+# in lint-gates.sh's list)
+step "check: ksResolveAll negative controls (local fake repository)" bash tools/check/resolve-all-test.sh   # a 429, 5xx or refused connection fails strict ksResolveAll (127.0.0.1 only)
 step "lint: ktlint"                            $G lintKotlin
 step "check: dependency verification (every configuration)"  $G -I tools/check/resolve-all.init.gradle.kts -Pkuicksilver.resolveAll.strict=true --continue :build-logic:ksResolveAll ksResolveAll   # a metadata gap fails here, not in the late step resolving it
 # shellcheck disable=SC2086
 step "check: spdx, layers, abi"                $G $KSL_CHECKS
 # shellcheck disable=SC2086
 step "quic/http3: architecture checks"         $G $KSL_ARCH_CHECKS
-step "docs: API reference and site (Dokka, no warnings)" bash tools/docs/site.sh 0.3.0-SNAPSHOT build/site   # the strict gate: an undocumented public declaration or an unresolved KDoc link fails here, not in pages.yml
+step "docs: API reference and site (Dokka, no warnings)" bash -c 'bash tools/docs/site.sh "$(bash tools/docs/version-at.sh)" build/site && bash tools/docs/site-test.sh'   # then the site tools' tests (CI's lint job runs them; both with the pinned renderer of tools/docs/requirements.txt); the strict gate: an undocumented public declaration or an unresolved KDoc link fails here, not in pages.yml
 step "compile: shared source sets (metadata)"  $G allMetadataJar   # commonMain/nativeMain/... of every module, the interop endpoint too: the per-target builds compile them only per target
 step --pre macos "openssl: no-sslkeylog (macos-arm64)"      bash tools/check/keylog-disabled.sh build/openssl/macos-arm64/include
 step --pre macos "c-tests: macos-arm64 (ASan/UBSan)"        bash tools/c-test.sh macos-arm64
@@ -326,9 +305,8 @@ step "android: loops ART 7 can deoptimize (R8, D8)" bash -c "$G :kuicksilver-kto
 step "android: Kotlin module index in every AAR" bash -c "$G "'$(grep -l "id(\"kuicksilver.publish\")" kuicksilver-*/build.gradle.kts | cut -d/ -f1 | sed "s/.*/:&:bundleAndroidMainAar/") && bash tools/check/aar-kotlin-module.sh'   # 0.3.0-rc1: top-level functions unresolvable from Android
 step "sample: compose-demo Android app from published AARs (consumer smoke)" bash -c 'rm -rf build/ci/consumer-m2 && '"$G"' -Pkuicksilver.sign=false -Dmaven.repo.local="$PWD/build/ci/consumer-m2" :kuicksilver-bom:publishMavenPublicationToMavenLocal $(grep -l "id(\"kuicksilver.publish\")" kuicksilver-*/build.gradle.kts | cut -d/ -f1 | sed "s/.*/:&:publishAndroidPublicationToMavenLocal :&:publishKotlinMultiplatformPublicationToMavenLocal/") && KSL_MAVEN_REPO="$PWD/build/ci/consumer-m2" bash tools/check/consumer-smoke.sh --android'
 step --needs "android: AAR" "android: libksl.so exports, OpenSSL, no sanitizers"  bash tools/check/native-release.sh "$aar" aar   # all three ABIs (review 2026-10-14, finding 4)
-step "check: native-release and build-path negative controls" bash -c 'bash tools/check/native-release-test.sh && bash tools/check/build-paths-test.sh && bash tools/prefix/check-no-unprefixed-test.sh'
+step "check: native-release and prefix negative controls" bash -c 'bash tools/check/native-release-test.sh && bash tools/prefix/check-no-unprefixed-test.sh'   # build-paths.py's: step 3
 step "check: local-release refusals"             bash tools/release/local-release-test.sh
-step "check: local-matrix step selection"        bash -c 'bash tools/ci/local-matrix-test.sh && bash tools/ci/changed-modules-test.sh && bash tools/ci/android-connected-check-test.sh && bash tools/ci/avd-api24-test.sh'   # --dry-run only: the refusals of --only/--from; the module scope of the old-platform steps; the device pinning and the API 24 emulator's checks (fake adb)
 step "check: verify-release negative controls"   bash tools/verify/verify-release-test.sh   # offline fixtures: signatures, provenance, rebuilt libraries
 if [ "$skip_android" = 0 ]; then
 # the current-API emulator only (ANDROID_SERIAL): an API 24 emulator left running would otherwise run these tests too
@@ -351,7 +329,7 @@ step "native: link linux/mingw tests"           $G $(ksl_tasks linkDebugTestLinu
 step --pre mingw "c-tests: mingw-x64 (cross-built, -Werror)" bash tools/c-test.sh mingw-x64
 step --needs "native: link linux/mingw tests" "native: glibc floors"                     bash -c 'bash tools/check/glibc-floor.sh kuicksilver-native/build/bin/linuxX64/debugTest/test.kexe 2.19 && bash tools/check/glibc-floor.sh kuicksilver-native/build/bin/linuxArm64/debugTest/test.kexe 2.25'
 step "native: prefix whitelist (linux/mingw)"   bash -c "$G :kuicksilver-native:buildKslALinuxX64 :kuicksilver-native:buildKslALinuxArm64 :kuicksilver-native:buildKslAMingwX64"' && for t in linux-x64-kn linux-arm64-kn mingw-x64; do bash tools/prefix/check-no-unprefixed.sh build/openssl-prefixed/$t/lib || exit 1; done'
-step --pre macos "repro: double build (macos-arm64)"        bash -c 'bash tools/check/double-build.sh macos-arm64 && bash tools/check/ar-diff-test.sh && bash tools/check/native-flags-test.sh && bash tools/openssl/fetch-test.sh && bash tools/openssl/brotli-pin-check-test.sh'   # then ar-diff.py's fixtures, the builder's flags; then zlib and brotli verification (docs/guide/building.md)
+step --pre macos "repro: double build (macos-arm64)"        env KSL_GRADLE="$G" bash -c 'bash tools/check/double-build.sh macos-arm64 && bash tools/check/ar-diff-test.sh && bash tools/check/native-flags-test.sh && bash tools/openssl/fetch-test.sh && bash tools/openssl/brotli-pin-check-test.sh && bash tools/openssl/prebuilt-test.sh macos-arm64'   # then ar-diff.py's fixtures, the builder's flags; then zlib and brotli verification (docs/guide/building.md); then the refusals of -Pkuicksilver.openssl.prebuilt on the macos-arm64 OpenSSL built before step 1
 if [ "$skip_docker" = 0 ]; then
 [ "$mode" = list ] || [ "$dry" = 1 ] || rm -f build/ci/recverr-ran-*   # the markers of this run only
 step --pre linux-x64 "docker: c-tests linux-x64"                docker_ctests linux/amd64 kuicksilver-openssl-linux-x64 linux-x64
@@ -492,6 +470,9 @@ if [ "$scoped" = 1 ]; then
   echo "  API 24:        ${scope_android:-no module (the step passes without running a test)}"
 fi
 [ "$skip_android" = 1 ] || echo "device of the current-API device steps: $dev (gate record: android.device_serial)"
+# the skip ceilings of the test runners (tools/ci/step-tests.py): until a full gate run has filled them, say so once
+grep -qvE '^(#|[[:space:]]*$)' tools/ci/test-skips.lock 2>/dev/null \
+  || echo "test skips: tools/ci/test-skips.lock has no ceilings yet: skips are counted per runner, not held (fill it from this run's record)"
 wants() { [[ "$pre_wanted" == *" $1 "* ]]; }
 # "interop" (the JVM interop image) is the Linux OpenSSL of the platforms build-image.sh packs, found as it finds them:
 # KSL_INTEROP_PLATFORMS, else the Docker server's architecture (not uname -m, which a Rosetta shell reports as x86_64 on

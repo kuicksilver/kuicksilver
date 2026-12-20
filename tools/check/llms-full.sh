@@ -5,6 +5,7 @@
 #   tools/check/llms-full.sh --write   regenerate llms-full.txt
 #   tools/check/llms-full.sh --check   (default) fail when llms-full.txt differs from what --write would produce, when a
 #                                      guide page is missing from the order below, or when llms.txt does not link a page
+#                                      or lacks its "Reporting a bug" section (CONTRIBUTING.md, "Reporting bugs")
 # The pages come in the order of ORDER below (a new page must be added there, so its place is a decision). Each page's
 # license comment is dropped, its headings move one level down under a `## <title>` line, and its relative links become
 # absolute GitHub links (a concatenation has no neighbours); links to an anchor of the same page stay.
@@ -74,6 +75,12 @@ if os.path.exists(llms):
     for f in pages:
         if f"docs/guide/{f}" not in t: problems.append(f"llms.txt: no link to docs/guide/{f}")
     if "llms-full.txt" not in t: problems.append("llms.txt: no link to llms-full.txt")
+    # an issue opened by an agent skips the issue forms: llms.txt says what a report needs (CONTRIBUTING.md)
+    if "## Reporting a bug" not in t or "CONTRIBUTING.md#reporting-bugs" not in t:
+        problems.append("llms.txt: no section '## Reporting a bug' linking CONTRIBUTING.md#reporting-bugs")
+    contributing = os.path.join(root, "CONTRIBUTING.md")
+    if os.path.exists(contributing) and "\n## Reporting bugs\n" not in open(contributing, encoding="utf-8").read():
+        problems.append("CONTRIBUTING.md: no section '## Reporting bugs' (llms.txt links it)")
 else:
     problems.append("llms.txt: missing")
 

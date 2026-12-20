@@ -155,7 +155,7 @@ echo "== Kuicksilver $version from $short ($([ "$dry" = 1 ] && echo "DRY RUN, no
 
 # ---------------------------------------------------------------------------------------------------------------- 1. gate
 echo "-- preconditions"
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[1-9][0-9]*)?$ ]] || { echo "REFUSED: version '$version' is not X.Y.Z[-alpha|beta|rcN]" >&2; exit 1; }
+python3 -I "$root/tools/release/version.py" check release "$version" || { echo "REFUSED: version '$version' is not X.Y.Z[-alpha|beta|rcN] (tools/release/version.py)" >&2; exit 1; }
 # a final version goes to Maven Central only; a dry run refuses it too, as it would build another kind of release
 [ "$gh" = 0 ] || [[ "$version" == *-* ]] || { echo "REFUSED: --github-prerelease takes a prerelease (X.Y.Z-alphaN|betaN|rcN), not $version: a final version goes to Maven Central" >&2; exit 1; }
 [ "$gh" = 0 ] || [ "$central_pre" = 0 ] || { echo "REFUSED: --github-prerelease and --central-prerelease exclude each other" >&2; exit 1; }
@@ -240,7 +240,7 @@ base="${version%%-*}"
 fallbacks=(build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts build-logic/src/main/kotlin/kuicksilver.release.gradle.kts
     kuicksilver-bom/build.gradle.kts samples/realtime-telemetry/build.gradle.kts samples/ios/shared/build.gradle.kts
     samples/ios/kuicksilver-swift/build.gradle.kts samples/compose-demo/build.gradle.kts samples/kq-cli/build.gradle.kts
-    samples/http3-server/build.gradle.kts samples/webtransport-chat/build.gradle.kts tools/check/consumer-smoke.sh)
+    samples/http3-server/build.gradle.kts samples/webtransport-chat/build.gradle.kts)   # the tools read the default (tools/release/version.py default), no fallback of their own
 while IFS= read -r f; do
   case " ${fallbacks[*]} " in *" $f "*) ;; *) fallbacks+=("$f") ;; esac
 done < <(git grep -lE 'getOrElse\("[0-9]+\.[0-9]+\.[0-9]+-SNAPSHOT"\)' -- '*.gradle.kts' 2>/dev/null || true)

@@ -89,7 +89,7 @@ if [ -n "$sign_in" ]; then
   [ -z "$version" ] || { echo "--sign-zip takes no version" >&2; exit 2; }
   sign_zip "$sign_in" "$sign_out"; exit $?
 fi
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[1-9][0-9]*)?$ ]] || { echo "usage: $0 <X.Y.Z[-rcN]> (not '$version')" >&2; exit 2; }
+python3 -I "$root/tools/release/version.py" check release "$version" 2>/dev/null || { echo "usage: $0 <X.Y.Z[-rcN]> (not '$version')" >&2; exit 2; }
 if [ -n "${KSL_GRADLE:-}" ]; then read -r -a G <<< "$KSL_GRADLE"; else G=(./gradlew --max-workers=2); fi
 if [ "$require_sig" = 1 ] && [ -z "$identity" ] && [ "$dry" = 0 ]; then
   echo "FAIL: --require-signature, and KSL_CODESIGN_IDENTITY is not set" >&2; exit 1

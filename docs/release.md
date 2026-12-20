@@ -109,8 +109,12 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
    ([Prereleases on GitHub only](#prereleases-on-github-only)), and at the end of the file adds the link definition
    `[<X.Y.Z>]` and compares `[Unreleased]` from `v<X.Y.Z>`; `docs/spec/rfc-compliance.md` and `docs/roadmap.md` say what the version does and does not
    do. The version in the tree: every Gradle and sample fallback names `<X.Y.Z>-SNAPSHOT` of the version
-   (`kuicksilver.kmp.gradle.kts`, `kuicksilver.release.gradle.kts`, `kuicksilver-bom`, the four sample builds,
-   `tools/check/consumer-smoke.sh`), normally set when the
+   (`kuicksilver.kmp.gradle.kts`, `kuicksilver.release.gradle.kts`, `kuicksilver-bom`, and the seven sample builds:
+   `samples/realtime-telemetry`, `samples/ios/shared`, `samples/ios/kuicksilver-swift`, `samples/compose-demo`,
+   `samples/kq-cli`, `samples/http3-server`, `samples/webtransport-chat`; `tools/release/local-release.sh` checks those and
+   any other build file with a `getOrElse("X.Y.Z-SNAPSHOT")`). The tools have no fallback of their own: they read the one
+   in `kuicksilver.kmp.gradle.kts` through `tools/release/version.py default` (`tools/docs/version-at.sh`), and
+   `version.py scan` (a repository check) fails on a version written anywhere else. That fallback is normally set when the
    line was started, and for a final version the README ("X.Y.Z is on Maven Central", the BOM version of its "Add it"
    block), `docs/install.md` (the BOM version of its blocks, the Swift package line), `docs/guide/ios.md` (the dependency line, the Swift package line, the xcframework
    URL) and `docs/guide/quickstart.md` (the BOM version of its dependency block) name the version itself (a prerelease such as
@@ -663,7 +667,8 @@ together with the package's `Package.swift` at the tag ([verifying.md](verifying
 
 `.github/workflows/release.yml` does the same on GitHub-hosted runners. It is not used: releases are made locally
 (above); this is the alternative to it. *Actions → release → Run workflow* on `main` with the version:
-the `gate` job refuses a malformed or `-SNAPSHOT` version, another branch, or a commit without a green `build` run (from
+the `gate` job refuses a malformed or `-SNAPSHOT` version, a version not of this commit's line (its X.Y.Z other than
+`tools/release/version.py base`, the line the Gradle fallback names), another branch, or a commit without a green `build` run (from
 a push, the weekly schedule or a manual dispatch; a pull-request run builds the merge commit and does not count);
 `publish`, on one macOS runner, downloads that run's `jni-*` and `openssl-mingw-x64` artifacts into `build/` (they live
 7 days: re-run `build` first past that), checks every library against its job's `manifest.sha256`, builds and checks the

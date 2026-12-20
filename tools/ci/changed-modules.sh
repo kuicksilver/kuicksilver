@@ -2,10 +2,11 @@
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
 # The module scope of the local gate's old-platform steps (JDK 17 and 25, the API 24 emulator): which of the given modules
-# changed since the branch left origin/main, or depend on one that did. Prints them on stdout, one per line, in the order
+# changed since the branch's base (tools/check/gitbase.py), or depend on one that did. Prints them on stdout, one per line, in the order
 # given; says why on stderr. Nothing is built or run.
 #
-# A module changed when a file under its directory differs from the merge base with origin/main: committed, staged or
+# A module changed when a file under its directory differs from the base of every gate (tools/check/gitbase.py: the
+# commit KSL_BASE names, else the merge base with origin/main, else with main): committed, staged or
 # not (git diff -z --no-renames: a moved file counts at its old and its new path, any file name read as it is), and
 # untracked files. Its dependents are found transitively from the project(":kuicksilver-...") dependencies of every
 # module's build.gradle.kts, test scopes included (the layer rule of kuicksilver.layers.gradle.kts leaves those out, and
@@ -20,14 +21,14 @@
 # input of the build is tested in full rather than missed. An untracked file counts under the module directories and the
 # roots that select every module, not elsewhere (scratch files outside the build).
 # KSL_MATRIX_ALL_MODULES=1 selects every module, 0 or unset scopes, any other value is refused (exit 2); a missing
-# origin/main (no merge base) selects every module.
+# base (none of those) selects every module.
 #
 # Usage: tools/ci/changed-modules.sh [--base <rev>] [--files <file>] <module>...
-#   --base <rev>   compare with the merge base of HEAD and <rev> (default origin/main)
+#   --base <rev>   compare with the merge base of HEAD and <rev> instead
 #   --files <file> take the changed tracked paths from <file>, one per line, instead of git (tools/ci/changed-modules-test.sh)
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$root" || exit 2
-base_ref=origin/main; files_from=""
+base_ref=""; files_from=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) [ $# -ge 2 ] || { echo "changed-modules.sh: --base needs a revision" >&2; exit 2; }; base_ref="$2"; shift 2 ;;
@@ -63,7 +64,12 @@ tracked="$(mktemp)"; untracked="$(mktemp)"; trap 'rm -f "$tracked" "$untracked"'
 if [ -n "$files_from" ]; then
   { cat "$files_from" && echo; } | tr '\n' '\0' > "$tracked" || exit 2   # the last line ends too
 else
-  base=$(git merge-base "$base_ref" HEAD 2>/dev/null) || all "no merge base of HEAD and $base_ref (git fetch origin main)" "$@"
+  if [ -n "$base_ref" ]; then
+    base=$(git merge-base "$base_ref" HEAD 2>/dev/null) || all "no merge base of HEAD and $base_ref (git fetch origin main)" "$@"
+  else
+    base=$(python3 -I tools/check/gitbase.py 2>/dev/null)
+    [ -n "$base" ] || all "no base (KSL_BASE, a merge base with origin/main or main; git fetch origin main)" "$@"
+  fi
   git -c core.quotePath=false diff -z --no-renames --name-only "$base" > "$tracked" || exit 2
   git -c core.quotePath=false ls-files -z --others --exclude-standard > "$untracked" || exit 2
 fi

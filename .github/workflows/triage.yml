@@ -1,0 +1,40 @@
+# Copyright 2026 The Kuicksilver Authors
+# SPDX-License-Identifier: Apache-2.0
+# Every new issue gets the `triage` label until a maintainer has read it (CONTRIBUTING.md, "Reporting bugs"). The issue
+# forms set it themselves; an issue opened through the API or by a tool (gh issue create, an AI agent) skips the forms
+# and would otherwise carry no label at all. Only `opened`: an `issues.transferred` event is not documented to reach the
+# repository the issue moves to (most likely it goes to the one it leaves, where labelling is pointless), so an issue
+# transferred here is labelled by a maintainer, and one transferred away by the receiving repository's own workflows.
+# No action, no checkout and no secret: the job's token may write issues only, and the issue number reaches the shell
+# through the environment, never through the script text.
+name: triage
+on:
+  issues:
+    types: [opened]
+permissions: {}
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  label:
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write   # add the label (and create it once if the repository lacks it), nothing else
+    timeout-minutes: 5
+    steps:
+      - name: 'triage: label the issue'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "::error::not an issue number: '$NUMBER'"; exit 1; }
+          # a repository without the label gets it (labels are written with the issues permission; --force: two runs at
+          # once both succeed, the later one only rewrites colour and description); if that fails too, the issue stays
+          # unlabelled and the run says so instead of failing
+          have=$(gh label list --search triage --json name --jq '[.[] | select(.name == "triage")] | length' || echo 0)
+          if [ "$have" = 0 ] && ! gh label create triage --force --color FBCA04 --description "new: not read by a maintainer yet"; then
+            echo "::warning::no triage label in this repository and it could not be created: issue #$NUMBER is not labelled"; exit 0
+          fi
+          gh issue edit "$NUMBER" --add-label triage

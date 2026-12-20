@@ -11,10 +11,13 @@ sources; this looks at every tracked file. Findings:
   home path  a tracked file, text or binary, that names a home directory: `/Users/<name>/`, `/home/<name>/` or
              `<drive>:\\Users\\<name>\\` (also with `/`, in any case), not after a letter, digit, `}`, `)` or `$` (so
              `$tmp/home/x/` is a fixture's directory, not a home), unless <name> is a placeholder the tests use
-             (someone, builder, runner, user, username, name, example, me, you);
-  local name a tracked file that names, as a whole word in any case, a name build-paths.py looks for at scan time (the
-             user and host names of this machine, `git config --get-all kuicksilver.privacy.names`, KSL_PRIVACY_NAMES):
-             never written anywhere, so a finding names only the file and line.
+             (tools/check/privacy.py's GENERIC: someone, builder, runner, user, ...);
+  local name a tracked file that names, in any case, a name tools/check/privacy.py looks for (names_rx: a configured
+             name anywhere, a name of the machine as a word) at scan time (the
+             user and host names of this machine, `git config --get-all kuicksilver.privacy.names`, KSL_PRIVACY_NAMES;
+             a space in one matches ' ', '.', '_', '-' or nothing): never written anywhere, so a finding names only the
+             file and line.
+The matcher is privacy.py's, which the pre-push hook and build-paths.py share.
 Usage: tracked-files.py [root]   (exit 1 on any finding)
 """
 import importlib.util
@@ -26,9 +29,10 @@ import sys
 sys.dont_write_bytecode = True  # no __pycache__ in the tree
 
 
-def _build_paths():
-    spec = importlib.util.spec_from_file_location("build_paths", os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                                            "build-paths.py"))
+def _privacy():
+    """tools/check/privacy.py: the one matcher of names and home directories (the pre-push hook, build-paths.py)."""
+    spec = importlib.util.spec_from_file_location("ksl_privacy", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                            "privacy.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -36,16 +40,14 @@ def _build_paths():
 
 BINARY_OK = ("tools/fuzz/corpus/", "tools/fuzz/ksl/seeds/")
 CACHE = re.compile(r"(?:^|/)(?:__pycache__/|\.DS_Store$)|\.py[co]$")
-HOME = re.compile(rb"(?<![\w})$])(?:/(?:Users|home)/|(?i:[a-z]:(?:\\\\|\\|/)users(?:\\\\|\\|/)))([A-Za-z0-9._-]+)(?:/|\\)")
-PLACEHOLDERS = {"someone", "builder", "runner", "user", "username", "name", "example", "me", "you"}
 
 
 def main(argv):
     root = os.path.abspath(argv[0] if argv else os.path.join(os.path.dirname(__file__), "..", ".."))
     out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout
     files = [f for f in out.decode("utf-8", "surrogateescape").split("\0") if f]
-    names = _build_paths().NAMES
-    local = re.compile(b"|".join(names)) if names else None
+    privacy = _privacy()
+    local = privacy.names_rx()
     findings = []
     for f in files:
         if CACHE.search(f):
@@ -58,13 +60,10 @@ def main(argv):
         if f.startswith("tools/") and not f.startswith(BINARY_OK) and b"\0" in data[:8192]:
             findings.append(f"{f} | binary | a binary file under tools/ (scripts and text data only; fuzz inputs go under "
                             f"{' or '.join(BINARY_OK)})")
-        for m in HOME.finditer(data):
-            if m.group(1).decode("ascii").lower() in PLACEHOLDERS:
-                continue
-            line = data.count(b"\n", 0, m.start()) + 1
+        for at, _ in privacy.homes(data)[:1]:
+            line = data.count(b"\n", 0, at) + 1
             findings.append(f"{f}:{line} | home path | names a home directory of a real account: write a path relative "
                             "to the checkout, or a placeholder name (someone)")
-            break
         m = local.search(data) if local else None
         if m:
             line = data.count(b"\n", 0, m.start()) + 1

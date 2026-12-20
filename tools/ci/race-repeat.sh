@@ -11,7 +11,8 @@
 # as macosArm64Test (one build per run, on a macOS host only); other source sets are listed, not run. The base by default
 # is the newest commit this checkout's gate passed on, having run this script (build/ci/gate/<commit>.stamp with
 # result=pass and race-repeat=ran), that HEAD descends from,
-# so an integration branch repeats what came since its last gate; else the merge base with main. Cost: about 10 runs of
+# so an integration branch repeats what came since its last gate; else the base of every gate (tools/check/gitbase.py:
+# KSL_BASE, which comes before the gate's commit when set, else the merge base with origin/main, else with main). Cost: about 10 runs of
 # the picked tests' classes' set-up plus the tests, typically a few minutes; --list shows the selection first.
 #
 # With --quiet the load is a slow shared runner rather than busy loops, which keeps a laptop cool: 3 runs, no burners, one
@@ -21,7 +22,8 @@
 # Usage: tools/ci/race-repeat.sh [--list] [--quiet] [--base <rev>] [-n runs] [-b burners] [-g gradle] [-o outdir]
 #   --list       print what would run and exit (no Gradle)
 #   --quiet      flake-hunt.sh --quiet: no burners, one CPU per test JVM, background priority; 3 runs unless -n
-#   --base rev   compare with this commit (default: the last passed gate HEAD descends from, else the merge base with main)
+#   --base rev   compare with this commit (default: KSL_BASE, empty for none; else the last passed gate HEAD is on; else the
+#                merge base with origin/main, else with main)
 #   -n runs      runs per class (default 10; --quiet: 3)
 #   -b burners   CPU burners for flake-hunt.sh (default: its own, half the CPUs)
 #   -g gradle    the Gradle command for flake-hunt.sh (default ./gradlew; extra arguments in FLAKE_HUNT_GRADLE_ARGS)
@@ -32,7 +34,7 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"; cd "$root" || exit 2
 list=0; quiet=0; base=""; runs=""; burners=""; gradle=""; outdir=""
-usage() { sed -n '21,30p' "$0" >&2; exit 2; }
+usage() { sed -n '22,32p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --list) list=1; shift ;;
@@ -47,6 +49,11 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$runs" ] || { [ "$quiet" = 1 ] && runs=3 || runs=10; }
 case "$runs" in ''|*[!0-9]*|0) echo "race-repeat: -n needs a positive number" >&2; exit 2 ;; esac
+# a base given in the environment comes next; set but empty it says there is none, as tools/check/gitbase.py reads it
+if [ -z "$base" ] && [ -n "${KSL_BASE+set}" ] && [ -z "$KSL_BASE" ]; then
+  echo "race-repeat: KSL_BASE is empty (no base commit): no race test to repeat"; exit 0
+fi
+[ -n "$base" ] || base="${KSL_BASE:-}"
 if [ -z "$base" ]; then
   # the last commit this checkout's gate passed on, if HEAD descends from it: what came since is the branch's own work
   best=""; bestn=""
@@ -58,9 +65,9 @@ if [ -z "$base" ]; then
     n=$(git rev-list --count "$c..HEAD")
     if [ -z "$bestn" ] || [ "$n" -lt "$bestn" ]; then best=$c; bestn=$n; fi
   done
-  base=${best:-$(git merge-base HEAD main 2>/dev/null || git merge-base HEAD origin/main 2>/dev/null)} \
-    || { echo "race-repeat: no merge base with main or origin/main; give --base" >&2; exit 2; }
-  [ -n "$base" ] || { echo "race-repeat: no merge base with main or origin/main; give --base" >&2; exit 2; }
+  # else the base of every gate: the merge base with origin/main, else with main (tools/check/gitbase.py)
+  base=${best:-$(env -u KSL_BASE python3 -I tools/check/gitbase.py 2>/dev/null)}
+  [ -n "$base" ] || { echo "race-repeat: no merge base with origin/main or main; give --base" >&2; exit 2; }
 fi
 git rev-parse --verify --quiet "$base^{commit}" > /dev/null || { echo "race-repeat: '$base' is not a commit" >&2; exit 2; }
 changed=$(git diff --name-only --diff-filter=AMR "$base"...HEAD -- 'kuicksilver-*/src/*Test/*.kt' 'kuicksilver-*/src/test/*.kt') \

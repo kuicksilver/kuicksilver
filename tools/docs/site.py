@@ -51,12 +51,25 @@ import unicodedata
 from html.parser import HTMLParser
 from urllib.parse import unquote
 
+
+def _release_version():
+    """tools/release/version.py: the one version grammar of the release tools, the workflows and the site."""
+    if "ksl_version" not in sys.modules:
+        import importlib.util
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location(
+            "ksl_version", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "release", "version.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        sys.modules["ksl_version"] = mod
+    return sys.modules["ksl_version"]
+
+
 REPO = "https://github.com/kuicksilver/kuicksilver"
 DEV = "dev"   # the directory of the development snapshot (the current main), beside the release versions
-# X.Y.Z, X.Y.Z-alphaN, -betaN, -rcN (N from 1, no dot, no leading zero: the one prerelease form of the release tools,
-# docs/release.md) or X.Y.Z-SNAPSHOT (a build of a line, never on Maven Central)
-VERSION = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:alpha|beta|rc)[1-9]\d*|SNAPSHOT))?$")
-PRE_RANK = {"SNAPSHOT": 0, "alpha": 1, "beta": 2, "rc": 3}
+# X.Y.Z, X.Y.Z-alphaN, -betaN, -rcN or X.Y.Z-SNAPSHOT: the one version grammar, tools/release/version.py
+VERSION = _release_version().VERSION
+version_key = _release_version().version_key
 NAV = "nav.toml"   # the guide's sidebar groups, in the guide directory
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 # a marker line of tools/check/guide-sync.sh inside a code block: for the check, noise for a reader of the site
@@ -404,21 +417,11 @@ SCRIPT = r"""
 """
 
 
-def version_key(v):
-    m = VERSION.match(v)
-    major, minor, patch, pre = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
-
-    # SNAPSHOT < alphaN < betaN < rcN < the final release (SemVer 11's order of these identifiers), N numerically: rc10
-    # follows rc9
-    kind, n = re.fullmatch(r"(SNAPSHOT|alpha|beta|rc)(\d*)", pre).groups() if pre else ("", "")
-    return (major, minor, patch, pre is None, PRE_RANK.get(kind, 0), int(n or 0))
-
-
 def kind_of(name):
     """final, prerelease, snapshot (a -SNAPSHOT build, never on Maven Central) or dev (the snapshot of main's tip)."""
     if name == DEV:
         return "dev"
-    pre = VERSION.match(name).group(4)
+    pre = _release_version().suffix(name)
     if pre is None:
         return "final"
     return "snapshot" if pre == "SNAPSHOT" else "prerelease"

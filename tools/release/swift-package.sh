@@ -46,7 +46,7 @@ while [ $# -gt 0 ]; do case "$1" in
   *) if [ -z "$version" ]; then version="$1"; elif [ "$cmd" = finish ] && [ -z "$sum" ]; then sum="$1"
      else echo "too many arguments" >&2; exit 2; fi ;;
 esac; shift; done
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[1-9][0-9]*)?$ ]] || { echo "REFUSED: version '$version' is not X.Y.Z[-alpha|beta|rcN]" >&2; exit 1; }
+python3 -I "$root/tools/release/version.py" check release "$version" || { echo "REFUSED: version '$version' is not X.Y.Z[-alpha|beta|rcN] (tools/release/version.py)" >&2; exit 1; }
 if [ "$cmd" = finish ]; then
   if ! [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || [[ "$sum" =~ ^0+$ ]]; then
     echo "REFUSED: '$sum' is not the SHA-256 of an xcframework zip" >&2; exit 1
@@ -81,7 +81,7 @@ chmod +x "$hooks/pre-push"; "${G[@]}" config core.hooksPath "$hooks"
 if "${G[@]}" rev-parse -q --verify "refs/tags/$version" >/dev/null; then
   problem "tag $version is already in $repo ($("${G[@]}" rev-parse --short "$version^{commit}")): a released Swift package version is never moved"
 fi
-semver='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+semver=$(python3 -I "$root/tools/release/version.py" ere release); final=$(python3 -I "$root/tools/release/version.py" ere final)
 line="${version%.*}"; line="${line%%-*}"   # X.Y
 newest=$("${G[@]}" tag -l | grep -E "$semver" | sed -E 's/^([0-9]+\.[0-9]+)\..*/\1/' | sort -uV | tail -1 || true)
 if [ -z "$newest" ] || [ "$(printf '%s\n%s\n' "$newest" "$line" | sort -V | tail -1)" = "$line" ]; then branch=main
@@ -95,7 +95,7 @@ else   # the first package release of an older line since the newer one: from th
   # final version below it (0.2.0 after 0.3.0 with no 0.2 tag: from 0.1.x), never from main (the newer line's history)
   base=$("${G[@]}" tag -l | grep -E "$semver" | grep -E "^$(printf '%s' "$line" | sed 's/\./\\./g')\." | sort -V | tail -1 || true)
   if [ -z "$base" ]; then
-    base=$( { "${G[@]}" tag -l | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$'; echo "$version"; } | sort -V | grep -B1 -xF "$version" | head -1 || true)
+    base=$( { "${G[@]}" tag -l | grep -E "$final"; echo "$version"; } | sort -V | grep -B1 -xF "$version" | head -1 || true)
     [ "$base" != "$version" ] || base=""
   fi
   [ -n "$base" ] || { echo "REFUSED: $version is older than every version of $repo and its line $line has none: no branch to put it on (release a newer version instead)" >&2; exit 1; }

@@ -13,8 +13,8 @@
 
 Findings: a module with tests whose build script applies neither kuicksilver.kmp nor kuicksilver.leak-sentinel (its
 tests would run without the sentinel); a malformed line, an unknown mode or kind, a reason of fewer than eight words, a target class no test source set declares (in its package, a test method not declared in that file),
-a line twice; and the ratchet: against the merge bases with main and with origin/main (each that has the file;
-`KSL_LEAK_ALLOW_BASE` names one revision instead), a line the base did not have, or a line whose kinds grew. The list
+a line twice; and the ratchet: against every base of tools/check/gitbase.py (the commit KSL_BASE names, and the merge
+bases with origin/main and with main; each that has the file), a line the base did not have, or a line whose kinds grew. The list
 only shrinks; a first file, which no base has, is taken as it is.
 
 Not checked: whether an entry is still needed (a leak that depends on an event order is not seen on every run): the
@@ -25,7 +25,9 @@ import re
 import subprocess
 import sys
 
-sys.dont_write_bytecode = True
+sys.dont_write_bytecode = True  # no __pycache__ in the tree
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gitbase  # noqa: E402
 
 ALLOW = "tools/check/sentinel.allow"
 NATIVE_KINDS = {"ksl.ssl", "ksl.key", "ksl.session", "ksl.udp", "ksl.wake"}
@@ -111,15 +113,14 @@ def resolve(target, classes):
 
 
 def base_texts(root):
-    """The allowlist at each base it is ratcheted against: KSL_LEAK_ALLOW_BASE when set, else the merge bases with main and
-    with origin/main, both when both exist (a local main left behind must not let lines in that origin/main forbids).
-    Bases without the file are left out; none left means the first list, taken as it is."""
+    """The allowlist at each base it is ratcheted against: every base of tools/check/gitbase.py (KSL_BASE's commit, the
+    merge bases with origin/main and with main), so a local main left behind must not let lines in that origin/main
+    forbids, nor the other way round. Bases without the file are left out; none left means the first list, taken as
+    it is."""
     def git(*a):
         return subprocess.run(["git", "-C", root, *a], capture_output=True, text=True)
-    named = os.environ.get("KSL_LEAK_ALLOW_BASE")
-    revs = [named] if named else [git("merge-base", "HEAD", ref).stdout.strip() for ref in ("main", "origin/main")]
     out = []
-    for rev in dict.fromkeys(r for r in revs if r):
+    for rev in gitbase.bases(root):
         r = git("show", f"{rev}:{ALLOW}")
         if r.returncode == 0:
             out.append((rev, r.stdout))

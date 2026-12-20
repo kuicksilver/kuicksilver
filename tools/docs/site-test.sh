@@ -321,9 +321,12 @@ mkdir -p "$tmp/pre/0.4.0-rc.11/guide"; "${site[@]}" index "$tmp/pre" 2>/dev/null
 [ $bad = 0 ] && ! grep -q '0.4.0-rc.11' "$tmp/pre/index.html" \
   && pass "negative_versionForm: rc.1, rc01, rc0, RC1, preview1 and a leading zero are refused; such a directory is not listed" \
   || fail "negative_versionForm"
-forms="$(grep -rhoE '\(alpha\|beta\|rc\)[^ )$"|'"'"']*' tools .github --include='*.sh' --include='*.py' --include='*.yml' | sort -u)"
-[ "$forms" = '(alpha|beta|rc)[1-9][0-9]*' ] && grep -q '(?:alpha|beta|rc)\[1-9\]\\d\*|SNAPSHOT' tools/docs/site.py \
-  && pass "every release tool and workflow takes the same prerelease form (alpha|beta|rc)[1-9][0-9]*" || fail "prerelease forms differ" "$forms"
+# every release tool and workflow takes the same form: site.py's is tools/release/version.py's, which refuses a copy
+# anywhere else (tools/release/version-test.sh, version.py scan in the lint gates)
+"$py" -I -c 'import importlib.util, sys; sys.dont_write_bytecode = True
+s = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+assert m.VERSION is sys.modules["ksl_version"].VERSION' 2>/dev/null && python3 -I tools/release/version.py scan > /dev/null 2>&1 \
+  && pass "every release tool and workflow takes the same version form (tools/release/version.py)" || fail "version forms differ" "$(python3 -I tools/release/version.py scan 2>&1 | head -5)"
 # the landing search box only when latest/ has a search index (a directory of an older generator has none)
 mkdir -p "$tmp/oldonly/0.2.1/guide" "$tmp/oldonly/0.2.1/api"
 printf '<html><body>0.2.1</body></html>\n' | tee "$tmp/oldonly/0.2.1/guide/index.html" > "$tmp/oldonly/0.2.1/api/index.html"

@@ -9,6 +9,7 @@ body:
       value: |
         **Security issues must not be reported here.** Use a private report instead (see SECURITY.md).
         For interoperability failures with another QUIC or HTTP/3 implementation, use the interop template.
+        What a report needs, also one opened without this form: CONTRIBUTING.md, "Reporting bugs".
   - type: input
     id: version
     attributes:
@@ -49,12 +50,30 @@ body:
         - Kotlin/Native mingwX64
     validations:
       required: true
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: Engine and protocol
+      description: Where it happens, and the protocol the call used (Observability and diagnostics says how to tell).
+      multiple: true
+      options:
+        - Ktor client engine, HTTP/3
+        - Ktor client engine, HTTP/2
+        - Ktor client engine, HTTP/1.1
+        - Ktor server engine, HTTP/3
+        - Ktor server engine, HTTP/2
+        - Ktor server engine, HTTP/1.1
+        - QUIC or HTTP/3 API without Ktor
+        - TLS over TCP
+        - not sure
+    validations:
+      required: true
   - type: input
     id: environment
     attributes:
       label: Environment
-      description: JDK or Android API level, OS and version, CPU architecture, Kotlin and Ktor versions.
-      placeholder: Temurin 21, Ubuntu 24.04, x86_64, Kotlin 2.4.20, Ktor 3.6.1
+      description: JDK or Android API level, OS and version, CPU architecture, Kotlin, Ktor, Gradle and AGP versions.
+      placeholder: Temurin 21, Ubuntu 24.04, x86_64, Kotlin 2.4.20, Ktor 3.6.1, Gradle 9.x
   - type: textarea
     id: what-happened
     attributes:
@@ -73,7 +92,10 @@ body:
     id: logs
     attributes:
       label: Stack trace, logs, qlog or packet capture
-      description: Never attach key logs (SSLKEYLOGFILE output) of production traffic.
+      description: >-
+        Never attach a key log (SSLKEYLOGFILE output) of production or personal traffic: it decrypts the whole
+        connection. qlog, logs and captures name hosts, addresses, paths and headers and may hold cookies or tokens:
+        remove what is private.
       render: text
   - type: checkboxes
     id: checks

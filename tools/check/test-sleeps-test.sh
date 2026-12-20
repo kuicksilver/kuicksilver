@@ -126,5 +126,25 @@ expect 1 "negative: a file gone is stale" "test_x.c | stale |"
 update
 kt "kuicksilver-x/src/jvmTest/kotlin/x/NewTest.kt" 'fun n() {}'
 expect 1 "negative: an allowlist entry for a file without sleeps" "NewTest.kt has no sleeps (or is gone): remove the entry"
+# a CI checkout (build.yml's lint job): no local main, only origin/main, and the rename committed on the branch; the base
+# is tools/check/gitbase.py's (KSL_BASE, else the merge base with origin/main, else main), so the move is still seen
+ci="$tmp/ci"; mkdir -p "$ci/tools/check" "$ci/$d"
+git -C "$ci" init -q -b topic; g() { git -C "$ci" -c user.name=t -c user.email=t@example.invalid "$@"; }
+printf 'class OldTest {\n    fun a() { delay(10); delay(20) }\n}\n' > "$ci/$d/OldTest.kt"
+g add -A; python3 -I "$here/test-sleeps.py" --update "$ci" > /dev/null 2>&1; g add -A; g commit -qm base
+g update-ref refs/remotes/origin/main HEAD
+g mv "$d/OldTest.kt" "$d/NewNameTest.kt"; g commit -qm rename
+ci_expect() { # <0|1> <what> <pattern> [env...]
+  local want="$1" what="$2" pat="$3"; shift 3
+  env -u KSL_BASE "$@" python3 -I "$here/test-sleeps.py" "$ci" > "$tmp/out.txt" 2>&1; local got=$?
+  if [ "$got" = "$want" ] && grep -qF -- "$pat" "$tmp/out.txt"; then echo "ok: $what"
+  else echo "FAIL: $what (exit $got, want $want and '$pat')"; sed 's/^/  | /' "$tmp/out.txt"; rc=1; fi
+}
+ci_expect 1 "negative_renameSeenWithoutLocalMain: a rename committed on the branch, with origin/main only, is a move" \
+  "NewNameTest.kt | moved | 2 sleeps, the lock says 0"
+ci_expect 1 "the base KSL_BASE names is taken first (the commit before a push)" \
+  "NewNameTest.kt | moved | 2 sleeps, the lock says 0" KSL_BASE="$(git -C "$ci" rev-parse HEAD~1)"
+ci_expect 1 "negative: KSL_BASE empty (CI: no base) compares with HEAD: the committed rename is unseen, an addition" \
+  "NewNameTest.kt | added | 2 sleeps, the lock allows 0" KSL_BASE=
 [ "$rc" = 0 ] && echo "all passed" || echo "FAILED"
 exit "$rc"

@@ -316,8 +316,8 @@ def main(argv):
                             "generated from the blocks (delete this one)")
     # fail closed: a since bound or an llms.txt line the gate cannot find is a finding, not a check skipped
     if os.path.isdir(os.path.join(root, "build-logic")) and rb.project_version(root) is None:
-        findings.append(f"{rb.PROJECT_VERSION} | value | cannot read the project version (getOrElse(\"X.Y.Z...\")): "
-                        "since is not checked against it (update rfc_blocks.PROJECT_VERSION or its pattern)")
+        findings.append(f"{rb.PROJECT_VERSION} | value | cannot read the project version (tools/release/version.py default): "
+                        "since is not checked against it")
     llms = os.path.join(root, rb.LLMS_INDEX)
     if os.path.exists(llms) and not rb.LLMS_NOTES.search(open(llms, encoding="utf-8").read()):
         findings.append(f"{rb.LLMS_INDEX} | stale | has no line \"every requirement of the notes migrated so far (...)\": "

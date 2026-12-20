@@ -1,7 +1,13 @@
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
-# Toolchain pins outside the Gradle version catalog (review I8). Read by tools/build-android-so.sh,
-# tools/check/llvm-tool.sh, tools/ci/jni-windows.sh and .github/workflows/build.yml; update together with the CI runner images.
+# Toolchain pins outside the Gradle version catalog (review I8). Read by build-logic (Toolchains.kt),
+# tools/build-android-so.sh, tools/check/llvm-tool.sh, tools/ci/jni-windows.sh, the CI setup action and
+# .github/workflows/build.yml; update together with the CI runner images.
+[jvm]
+# the JDK every build compiles and tests with: build-logic's jvmToolchain (Toolchains.kt), the setup action and perf.yml;
+# tools/check/pins.sh fails on a jvmToolchain, JavaLanguageVersion, java-version or eclipse-temurin image of another one
+jdk = "21"
+
 [android]
 # NDK r28c (16 KiB pages by default; build-android-so.sh still passes the max-page-size flags so r27 hosts stay correct)
 ndk = "28.2.13676358"

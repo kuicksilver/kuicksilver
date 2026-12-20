@@ -7,7 +7,7 @@ rewritten (a line that does not parse or validate is left in place and skipped w
 
   {"schema": 1, "kind": "ci" | "perf" | "loops", "source": "run" | "published", "sha": <commit>, "run_id": <int>,
    "run_attempt": <int>, "date": <the commit's date, ISO 8601>, "run_date": <the run's start>, "version": <the build's
-   default version at the commit, e.g. 0.3.0-SNAPSHOT>, "metrics": {key: number}, "hosts": {key: host label},
+   default version at the commit, X.Y.Z-SNAPSHOT>, "metrics": {key: number}, "hosts": {key: host label},
    "units": {key: unit} (perf and loops), "spread": {key: number} (perf and loops: what the run itself reported),
    "runner": <runner type> (perf and loops), "release": "in" | "after" | "open" (optional: whether the commit is an
    ancestor of the tag v<version without -SNAPSHOT> when the entry was made; "open": there was no such tag)}
@@ -37,6 +37,20 @@ import statistics
 import sys
 import xml.etree.ElementTree as ET
 
+
+def _release_version():
+    """tools/release/version.py: the one version grammar of the release tools, the workflows and the site."""
+    if "ksl_version" not in sys.modules:
+        import importlib.util
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location(
+            "ksl_version", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "release", "version.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        sys.modules["ksl_version"] = mod
+    return sys.modules["ksl_version"]
+
+
 ENTRY_SCHEMA = 1
 KINDS = ("ci", "perf", "loops")
 NOISY = ("perf", "loops")
@@ -44,7 +58,7 @@ MIN_NOISY_RUNS = 3   # a noisy metric enters a version's figures from this many 
 HISTORY_FILE = os.path.join("data", "bench-history.jsonl")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
-VERSION = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:alpha|beta|rc)[1-9]\d*|SNAPSHOT))?$")
+VERSION = _release_version().VERSION   # the one version grammar, tools/release/version.py
 KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._=,-]{0,159}$")
 LABEL = re.compile(r"^[^<>&\"\x00-\x1f]{1,120}$")
 RELEASE = ("in", "after", "open")   # the commit is part of its release, came after its tag, or there was no tag yet
@@ -129,7 +143,7 @@ def bench_figures(paths):
     return out
 
 
-VERSIONED = re.compile(r"-\d+\.\d+\.\d+(?:-[A-Za-z]+\d*)?(?=\.[A-Za-z0-9]+$)")
+VERSIONED = _release_version().IN_FILE_NAME
 
 
 def _part(s):
@@ -401,12 +415,7 @@ def base_version(v):
     return v[: -len("-SNAPSHOT")] if v.endswith("-SNAPSHOT") else v
 
 
-def version_key(v):
-    m = VERSION.match(v)
-    pre = m.group(4)
-    # the same order as site.py's version_key: SNAPSHOT < alphaN < betaN < rcN < the final release, N numerically
-    kind, n = re.fullmatch(r"(SNAPSHOT|alpha|beta|rc)(\d*)", pre).groups() if pre else ("", "")
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), pre is None, {"alpha": 1, "beta": 2, "rc": 3}.get(kind, 0), int(n or 0))
+version_key = _release_version().version_key   # SNAPSHOT < alphaN < betaN < rcN < the final release, N numerically
 
 
 def _one_per(entries, key):

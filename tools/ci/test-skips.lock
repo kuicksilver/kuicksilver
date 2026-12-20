@@ -1,0 +1,5 @@
+# The most tests each test runner of the local gate may skip (tools/ci/step-tests.py): `<runner> <TAB> <most skips>`,
+# a runner as the step's command names it (`:kuicksilver-quic:jvmTest`, below `-p <dir>` as `<dir>:<project>:<task>`).
+# A runner that skips more fails its step; one not listed is counted (the gate record's step.<n>.runner.<runner> lines)
+# and not held to a number. Take a ceiling from a gate record of a passing run, and lower it when skips go away; raise
+# one only in the commit that adds the skip, with the reason in its message.

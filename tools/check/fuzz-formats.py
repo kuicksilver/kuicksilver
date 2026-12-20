@@ -30,9 +30,9 @@ is the part that needs no build, with the repository checks:
              those that no row lists, and a constant its KDoc does not name (`[CONSTANT]`). Against the merge base, a row
              removed or changed (a renamed or moved flag) needs a line naming every target of its program in
              changes.txt, as a changed decoding does. FuzzTraceTest checks the same table against the compiled program.
-The base is the merge base with main (else origin/main), or the commit KSL_FUZZ_FORMATS_BASE names (CI: the commit before a
-push, or the merge base of a pull request with its target). Without one (a shallow clone, main itself, a base that is no
-commit here) the reason rule is skipped, and said so.
+The base is tools/check/gitbase.py's: the commit KSL_BASE names (CI: the commit before a push, or the merge base of a pull
+request with its target; empty: none), else the merge base with origin/main, else with main. Without one (a shallow
+clone, main itself, a base that is no commit here) the reason rule is skipped, and said so.
 Usage: fuzz-formats.py [root]   (exit 1 on any finding)
 """
 import hashlib
@@ -40,6 +40,10 @@ import os
 import re
 import subprocess
 import sys
+
+sys.dont_write_bytecode = True  # no __pycache__ in the tree
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gitbase  # noqa: E402
 
 FORMATS = "tools/fuzz/formats"
 UNTRACED = f"{FORMATS}/untraced.txt"
@@ -311,18 +315,13 @@ def main(argv):
             if f not in set(paths) and os.path.isfile(os.path.join(root, f)):
                 findings.append(f"{lock} | unrecorded | {f} is a committed input of {tid} the lock does not list")
         current[tid] = (pairs, {e[0]: e[2] for e in entries if not isinstance(e, str)})
-    # the reason rule, against the merge base with main
-    given = os.environ.get("KSL_FUZZ_FORMATS_BASE", "").strip()
-    if given:
-        # CI names the base itself: a push compares with the commit before it, other runs with their merge base
-        base = git(root, "rev-parse", "-q", "--verify", f"{given}^{{commit}}").stdout.strip()
-    else:
-        base = git(root, "merge-base", "HEAD", "main").stdout.strip() or \
-            git(root, "merge-base", "HEAD", "origin/main").stdout.strip()
+    # the reason rule, against the base of tools/check/gitbase.py (CI names it in KSL_BASE: a push compares with the
+    # commit before it, other runs with their merge base)
+    base, why = gitbase.base_commit(root)
     head = git(root, "rev-parse", "-q", "--verify", "HEAD").stdout.strip()
     if not base or base == head and not git(root, "status", "--porcelain", "--", FORMATS).stdout.strip():
-        print(f"fuzz-formats: no base to compare with ({'KSL_FUZZ_FORMATS_BASE=' + given + ' is no commit here' if given else 'no merge base with main'}, "
-              "or none changed): the reason rule is skipped", file=sys.stderr)
+        print(f"fuzz-formats: no base to compare with ({why or 'the base is HEAD'}, or none changed): the reason rule is "
+              "skipped", file=sys.stderr)
     else:
         def at_base(path):
             r = git(root, "show", f"{base}:{path}")

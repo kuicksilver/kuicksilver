@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
-# The cheap checks of the hosted CI's lint job, in one list: the job's steps call this script by group, and so do steps 3
-# and 4 of the local gate (tools/ci/local-matrix.sh), so the list a branch passes locally is the one CI runs. A check here
-# needs no Gradle and no network (the job's pins, documentation-site, clang-format and ktlint steps stay in build.yml).
+# The cheap checks of the hosted CI's lint job, in one list: the job's steps call this script by group, and step 3 of the
+# local gate (tools/ci/local-matrix.sh) runs every group in one call, so the list a branch passes locally is the one CI
+# runs. A check here needs no Gradle and no network (the job's pins, documentation-site, clang-format and ktlint steps stay
+# in build.yml; the group deps needs the BouncyCastle jars of the Gradle distribution, and skips outside CI without them).
 # Every check of the chosen groups runs, in the job's order, also after one failed; each gets a one-line result, the
 # output of a failed one is printed, and a list of the failed ones ends the run.
 #
@@ -12,9 +13,10 @@
 #   --group name  only this group (repeatable; in the order given); without --fast or --group, every group
 #   --verbose     print the output of every check, not only of a failed one (CI)
 #   --list        print "<group> <check> <command>" for every check of the chosen groups and exit
-# KSL_FUZZ_FORMATS_BASE: the base fuzz-formats.py and race-repeat.sh --list compare with. CI's lint job sets it (empty when
-# there is none); when it is unset here, it is the merge base of HEAD with origin/main (else main), as the job computes it
-# for a run that is not a push.
+# KSL_BASE: the base every check that compares with one takes (fuzz-formats.py, test-sleeps.py, sentinel.py,
+# race-repeat.sh --list; tools/check/gitbase.py). CI's lint job sets it (empty when there is none); when it is unset here,
+# it is gitbase.py's: the merge base of HEAD with origin/main, else with main, as the job computes it for a run that is
+# not a push. It is exported, so every check sees the same one.
 # Exit status: 0 when every check passed (a check whose tool is missing outside CI is skipped and says so); 1 when one
 # failed; 2 on a usage error.
 set -uo pipefail
@@ -27,17 +29,20 @@ checks=(
   "docs|code-refs|python3 -I tools/check/code-refs.py"
 )
 for c in test-discovery test-count test-sleeps env-apis rfc-tests reproducers fuzz-formats deadline-sites transport-closes \
-  test-hooks select-races race-tests wall-bounds tracked-hashes wildcard-binds sentinel kdoc-links verification-pins test-reads tracked-files rfc-blocks plan-rows; do
+  test-hooks select-races race-tests wall-bounds tracked-hashes wildcard-binds sentinel kdoc-links verification-pins test-reads tracked-files rfc-blocks plan-rows \
+  negative-controls testcerts-sync samples-versions; do
   checks+=("gates|$c|python3 -I tools/check/$c.py")
 done
 for t in ar-diff llvm-tool android-keep-rules aar-kotlin-module doc-refs code-refs test-discovery test-bytecode test-count test-sleeps env-apis \
   rfc-tests reproducers fuzz-formats commit-msg deadline-sites transport-closes test-hooks select-races race-tests wall-bounds \
   tracked-hashes wildcard-binds sentinel kdoc-links art7-loops verification-pins test-reads tracked-files rfc-blocks plan-rows \
-  bom-coverage; do
+  bom-coverage gitbase sans-io build-paths pins negative-controls testcerts-sync samples-versions; do
   checks+=("negatives|$t-test|bash tools/check/$t-test.sh")
 done
 # the planted-bug controls' anchors still match the code (the full runs are fuzz.yml's weekly reproducers job)
 checks+=(
+  "gates|version|python3 -I tools/release/version.py scan"
+  "negatives|version-test|bash tools/release/version-test.sh"
   "gates|planted-anchors|bash tools/fuzz/planted-check.sh --anchors"
   "gates|h3-planted-anchors|bash tools/fuzz/h3-planted-check.sh --anchors"
   "negatives|planted-check-test|bash tools/fuzz/planted-check-test.sh"
@@ -49,21 +54,25 @@ checks+=(
   "negatives|lint-gates-test|bash tools/ci/lint-gates-test.sh"
   "openssl-patch|apply-patch-test|bash tools/openssl/apply-patch-test.sh"
   "race-repeat|race-repeat-test|bash tools/ci/race-repeat-test.sh"
-  'race-repeat|race-repeat-list|if [ -n "$KSL_FUZZ_FORMATS_BASE" ]; then bash tools/ci/race-repeat.sh --list --base "$KSL_FUZZ_FORMATS_BASE"; else echo "race-repeat: no base commit, nothing listed"; fi'
+  'race-repeat|race-repeat-list|if [ -n "$KSL_BASE" ]; then bash tools/ci/race-repeat.sh --list --base "$KSL_BASE"; else echo "race-repeat: no base commit, nothing listed"; fi'
   "fuzz-campaign|campaign-test|bash tools/fuzz/campaign-test.sh"
   "interop|peer-images-test|bash tools/interop/peer-images-test.sh"
   "interop|environment-test|bash tools/interop/environment-test.sh"
   "interop|interop-host-test|bash tools/ci/interop-host-test.sh"
+  "interop|check-perf-test|bash tools/interop/check-perf-test.sh"
+  "interop|interop-image-gate-test|bash tools/ci/interop-image-gate-test.sh"
   "reliability|reliability-test|bash tools/report/reliability-test.sh"
   "local-matrix|local-matrix-test|bash tools/ci/local-matrix-test.sh"
   "local-matrix|step-tests-test|bash tools/ci/step-tests-test.sh"
   "local-matrix|changed-modules-test|bash tools/ci/changed-modules-test.sh"
   "local-matrix|avd-api24-test|bash tools/ci/avd-api24-test.sh"
+  "local-matrix|sentinel-slow-test|bash tools/ci/sentinel-slow-test.sh"
   "connected-retry|android-connected-check-test|bash tools/ci/android-connected-check-test.sh"
   "gradlew-retry|gradlew-retry-test|bash tools/ci/gradlew-retry-test.sh"
   "rfc-table|rfc-table|bash tools/check/rfc-table.sh"
   "rfc-table|rfc-table-test|bash tools/check/rfc-table-test.sh"
   "hpack|gen-tables|python3 tools/http/gen-tables.py --check"
+  "hpack|field-vectors|python3 tools/http/gen-field-vectors.py --check"
   "links|links|bash tools/check/links.sh"
   "site-paths|site-paths|bash tools/check/site-paths.sh"
   "site-paths|site-paths-test|bash tools/check/site-paths-test.sh"
@@ -92,7 +101,7 @@ if [ -n "${KSL_LINT_GATES_LIST:-}" ]; then
   checks=(); while IFS= read -r l; do [ -z "$l" ] || checks+=("$l"); done < "$KSL_LINT_GATES_LIST"
 fi
 
-usage() { sed -n '10,14p' "$0" >&2; exit 2; }
+usage() { sed -n '11,15p' "$0" >&2; exit 2; }
 groups=(); verbose=0; list=0; fast=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -118,11 +127,11 @@ if [ "$list" = 1 ]; then
   exit 0
 fi
 
-if [ -z "${KSL_FUZZ_FORMATS_BASE+set}" ]; then
-  KSL_FUZZ_FORMATS_BASE=$(git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main 2>/dev/null || true)
+if [ -z "${KSL_BASE+set}" ]; then
+  KSL_BASE=$(python3 -I tools/check/gitbase.py 2>/dev/null || true)
 fi
-export KSL_FUZZ_FORMATS_BASE
-echo "lint-gates: ${#sel[@]} checks, fuzz-formats base: ${KSL_FUZZ_FORMATS_BASE:-none}"
+export KSL_BASE
+echo "lint-gates: ${#sel[@]} checks, base: ${KSL_BASE:-none}"
 out=$(mktemp); trap 'rm -f "$out"' EXIT
 failed=(); skipped=()
 for c in "${sel[@]}"; do
