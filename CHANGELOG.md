@@ -133,6 +133,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Privacy checks: one matcher (`tools/check/privacy.py`) for the pre-push hook, `tracked-files.py` and
+  `build-paths.py`. The hook searched only the lines a commit added, as `git show` prints them, so a binary file (a
+  `.pyc` naming the checkout's path, a fuzz input holding a name) was never searched; it now searches the whole
+  content of each binary file a commit adds or changes. The three had their own name patterns (a name next to a digit
+  or `_` passed two of them), their own home-directory rules (the hook matched only the current user's home) and two
+  lists of generic and placeholder accounts.
 - Repository checks: one base commit for every check that compares a branch with where it started
   (`tools/check/gitbase.py`: `KSL_BASE`, else the merge base with `origin/main`, else with `main`). The base was
   computed five ways: `test-sleeps.py` used the merge base with a local `main` only, else `HEAD`, so in the hosted lint

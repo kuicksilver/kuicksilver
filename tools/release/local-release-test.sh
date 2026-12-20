@@ -576,10 +576,24 @@ mhook() { # <label> <ok|refuse> <pattern|-> <push args...>
 }
 hcommit UTC "base" "hello"; mhook "privacy hook: a clean UTC commit" ok - main
 hcommit Asia/Yekaterinburg "zoned"; mhook "negative_hookCommitZone" refuse "non-UTC dates" main
-hg reset -q --hard HEAD~1; hcommit UTC "by Zorbex.Quill"; mhook "negative_hookNameInMessage" refuse "personal identifiers in commit messages" main
-hg reset -q --hard HEAD~1; hcommit UTC "data" "contact QZX-ALIAS"; mhook "negative_hookNameAdded" refuse "personal identifiers added" main
-hg reset -q --hard HEAD~1; hcommit UTC "path" "see /Users/${USER:-$(id -un)}/x"; mhook "negative_hookHomePathAdded" refuse "personal identifiers added" main
-hg reset -q --hard HEAD~1; hcommit UTC "host" "built on $(hostname | cut -d. -f1)"; mhook "negative_hookHostNameAdded" refuse "personal identifiers added" main
+hg reset -q --hard HEAD~1; hcommit UTC "by Zorbex.Quill"; mhook "negative_hookNameInMessage" refuse ":message:[0-9]+ [|] local name" main
+hg reset -q --hard HEAD~1; hcommit UTC "data" "contact QZX-ALIAS"; mhook "negative_hookNameAdded" refuse ":added line [0-9]+ [|] local name" main
+hg reset -q --hard HEAD~1; hcommit UTC "path" "see /Users/${USER:-$(id -un)}/x"; mhook "negative_hookHomePathAdded" refuse ":added line [0-9]+ [|] home path" main
+hg reset -q --hard HEAD~1; hcommit UTC "host" "built on $(hostname | cut -d. -f1)"; mhook "negative_hookHostNameAdded" refuse ":added line [0-9]+ [|] local name" main
+# tools/check/privacy.py's matcher, shared with tracked-files.py and build-paths.py: a separator or nothing for a space,
+# digits next to a name, another account's home; binary content (a .pyc names its checkout, a fuzz input may hold a name)
+hg reset -q --hard HEAD~1; hcommit UTC "under" "by zorbex_quill"; mhook "negative_hookNameWithUnderscore" refuse ":added line [0-9]+ [|] local name" main
+hg reset -q --hard HEAD~1; hcommit UTC "glued" "id zorbexquill1987"; mhook "negative_hookNameNextToDigits" refuse ":added line [0-9]+ [|] local name" main
+acct=zz-ops   # another account's home, written so that tracked-files.py does not find one here
+hg reset -q --hard HEAD~1; hcommit UTC "other home" "see /home/$acct/x"; mhook "negative_hookOtherAccountHome" refuse ":added line [0-9]+ [|] home path" main
+hg reset -q --hard HEAD~1; mkdir -p "$hk/w/tools/check/__pycache__"
+printf 'a\000\001/Users/%s/src/kuicksilver/tools/check/x.py\000' "$acct" > "$hk/w/tools/check/__pycache__/x.cpython-313.pyc"
+hcommit UTC "pyc"; mhook "negative_hookBinaryPycPath" refuse "x.cpython-313.pyc:[0-9]+ [|] home path [(]binary[)]" main
+hg reset -q --hard HEAD~1; mkdir -p "$hk/w/tools/fuzz/corpus/t"; printf '\377\000Zorbex Quill\001' > "$hk/w/tools/fuzz/corpus/t/input"
+hcommit UTC "corpus"; mhook "negative_hookBinaryCorpusName" refuse "corpus/t/input:[0-9]+ [|] local name [(]binary[)]" main
+hg reset -q --hard HEAD~1; hcommit UTC "placeholders" "see /Users/someone/x and /home/runner/work, TestRunner, zorbexian"
+mhook "privacy hook: placeholder homes and a longer word pass" ok - main
+hcommit UTC "spacer"   # the next case drops it (the commit above is on the remote now)
 hg reset -q --hard HEAD~1; hg -c user.name=someone -c user.email=s@example.invalid commit -q --allow-empty --no-gpg-sign -m other
 mhook "negative_hookOtherIdentity" refuse "another author/committer identity" main
 hg reset -q --hard HEAD~1; TZ=Asia/Yekaterinburg hg -c user.name=Kuicksilver -c user.email=hello@kuicksilver.io tag -a v9 -m v9
@@ -609,7 +623,7 @@ mhook "negative_hookTaggerIdentity" refuse "tagger 'Other <o@example.invalid>'" 
 hg tag -d v9 >/dev/null
 # a name in the author or committer itself (here also another identity: both are reported)
 TZ=UTC GIT_AUTHOR_NAME="Zorbex Quill" GIT_AUTHOR_EMAIL=zq@example.invalid hg commit -q --allow-empty --no-gpg-sign -m plain
-mhook "negative_hookNameInAuthor" refuse "personal identifiers in author/committer" main
+mhook "negative_hookNameInAuthor" refuse ":message:1 [|] local name" main
 hg reset -q --hard HEAD~1
 # a force push over a remote commit this checkout does not have: the whole new history is checked, not skipped
 git clone -q "$hk/remote.git" "$hk/other" && hcommit UTC "seed"
