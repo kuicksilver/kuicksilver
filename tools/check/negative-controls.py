@@ -196,7 +196,7 @@ def appendix(names, placed, heads):
             continue
         level, title = heads[sec]
         classes = by_sec[sec]
-        count = sum(len(v) for v in classes.values())
+        count = len({n for v in classes.values() for n in v})   # names, as the count line: one in two classes is one
         out += [f"{'#' * (level - 1)} <a id=\"{anchor(sec)}\"></a>{sec} {title}", "",
                 f"<details><summary>{count} control{'s' if count != 1 else ''} in {len(classes)} test "
                 f"class{'es' if len(classes) != 1 else ''}</summary>", ""]
