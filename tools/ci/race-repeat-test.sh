@@ -18,6 +18,9 @@
 # without --quiet none of that.
 # Usage: race-repeat-test.sh
 set -uo pipefail
+# the cases run in a scratch repository: the caller's base (lint-gates.sh and CI's lint job export KSL_BASE) names no
+# commit there; the case that tests it sets its own
+unset KSL_BASE
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 r="$tmp/repo"; rc=0
