@@ -1290,7 +1290,7 @@ few seconds from any thread (fields are read without a lock and may lag the loop
 | Stateless work | `initialsDropped` (new Initials discarded: a full Initial queue, `maxConnections`, `maxConnectionsPerIp`, reflective source ports, admission `Drop`), `retriesSent`, `invalidTokens`, `versionNegotiations`, `statelessResets`, `statelessRateLimited` |
 | Address tokens | `newTokensIssued`, `newTokensAccepted`, `newTokensRejected` (NEW_TOKEN; see [Admission and endpoint limits](#admission-and-endpoint-limits)) |
 | Paths | `pathValidations`, `pathValidationFailures` |
-| Internal failures | `uncaughtFailures`, `sendFailures`, `listenerFailures`, `admissionContractViolations` |
+| Internal failures | `uncaughtFailures`, `sendFailures`, `listenerFailures`, `admissionContractViolations`, `connectionsRefusedUnreported` (refusals over the listener's budget, see below) |
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
@@ -1320,6 +1320,15 @@ every level; connection IDs and addresses are logged.
 loop that owns the connection, in order, exactly once each for opened and closed, so they must not block; an exception
 out of one, a `CancellationException` included, is logged and counted in `listenerFailures`, and the connection goes on. `ConnectionInfo.id` is the original destination connection ID in
 hex, the same name the connection's qlog trace has.
+
+**Refusals** (0.3.0). A server endpoint also reports the clients it turns away before they become connections:
+`onRefused(remote, reason)` with a `RefusalReason`, one per decision of the admission path, `VersionNegotiation`,
+`InvalidToken`, `ShuttingDown`, `ConnectionLimit`, `PerIpLimit`, `AcceptQueueFull`, `AdmissionPolicy` (the policy's
+`Drop` or `Close`) and `AddressValidation` (the client was sent a Retry; it may come back with the token). Peers trigger
+these, so each loop reports at most `ConnectionListener.MAX_REFUSALS_REPORTED_PER_SECOND` (64) a second and counts the
+rest in `EndpointStats.connectionsRefusedUnreported`; recording one allocates nothing, and nothing is recorded without
+a listener. The calls come after the receive batch that caused them. What the client is sent is the same with or
+without a listener. The Ktor server turns them into `connectionRefused` events with `HTTP_3_0`.
 
 **Paths and connection IDs** (0.3.0). `ConnectionInfo.paths` lists the connection's paths, the active one first, each a
 `PathInfo`: its `id`, `localAddress` and `remoteAddress`, validation `state`, whether it is `active`, and the connection

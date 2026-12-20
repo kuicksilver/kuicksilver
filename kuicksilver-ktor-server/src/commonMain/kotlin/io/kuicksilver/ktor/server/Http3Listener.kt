@@ -25,10 +25,17 @@ import io.kuicksilver.ktor.server.h3.H3Call
 import io.kuicksilver.ktor.server.h3.WebSocketOverH3
 import io.kuicksilver.quic.AdmissionDecision
 import io.kuicksilver.quic.ConnectionAdmission
+import io.kuicksilver.quic.ConnectionInfo
+import io.kuicksilver.quic.ConnectionListener
+import io.kuicksilver.quic.PathEvent
+import io.kuicksilver.quic.PathInfo
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicEndpointConfig
+import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.quic.RefusalReason
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.ZeroRttOutcome
 import io.kuicksilver.quic.activePath
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.sniSelectedFor
@@ -127,11 +134,86 @@ private fun KuicksilverApplicationEngine.http3EndpointConfig(tls: KuicksilverTls
                 }
             observability {
                 logger = quicLogger
-                connectionListener = configuration.observability.connectionListener
+                connectionListener = refusalsToEvents(configuration.observability.connectionListener)
                 qlog = configuration.observability.qlog
             }
         }.build()
 }
+
+/**
+ * The QUIC endpoint's listener: [user]'s, and the endpoint's refusals as [KuicksilverServerEventListener.connectionRefused]
+ * with `HTTP_3_0`, as a TCP connector reports its own. [user] alone without an event listener (null with neither), so a
+ * server with no listener keeps the endpoint from recording refusals at all.
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal fun KuicksilverApplicationEngine.refusalsToEvents(user: ConnectionListener?): ConnectionListener? {
+    if (events.listener == null) return user
+    val events = events
+    return object : ConnectionListener {
+        override fun onOpened(connection: ConnectionInfo) {
+            user?.onOpened(connection)
+        }
+
+        override fun onHandshakeCompleted(connection: ConnectionInfo) {
+            user?.onHandshakeCompleted(connection)
+        }
+
+        override fun onZeroRtt(
+            connection: ConnectionInfo,
+            outcome: ZeroRttOutcome,
+        ) {
+            user?.onZeroRtt(connection, outcome)
+        }
+
+        override fun onPathChanged(
+            connection: ConnectionInfo,
+            change: PathEvent.Changed,
+        ) {
+            user?.onPathChanged(connection, change)
+        }
+
+        override fun onPathsUpdated(
+            connection: ConnectionInfo,
+            paths: List<PathInfo>,
+        ) {
+            user?.onPathsUpdated(connection, paths)
+        }
+
+        override fun onClosed(
+            connection: ConnectionInfo,
+            reason: QuicException.ConnectionLost,
+        ) {
+            user?.onClosed(connection, reason)
+        }
+
+        override fun onRefused(
+            remote: InetSocketAddress,
+            reason: RefusalReason,
+        ) {
+            try {
+                user?.onRefused(remote, reason)
+            } finally {
+                // the engine's event even when the user's listener throws (the endpoint counts that failure)
+                events.emit("connectionRefused") { connectionRefused(HttpProtocolVersion.HTTP_3_0, remote, reason.eventReason) }
+            }
+        }
+    }
+}
+
+/** [RefusalReason] as a [KuicksilverServerEventListener.connectionRefused] reason, worded as the TCP connector's. */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal val RefusalReason.eventReason: String
+    get() =
+        when (this) {
+            RefusalReason.VersionNegotiation -> "QUIC version negotiation"
+            RefusalReason.InvalidToken -> "QUIC invalid token"
+            RefusalReason.ShuttingDown -> "shutting down"
+            RefusalReason.ConnectionLimit -> "connection limit"
+            RefusalReason.PerIpLimit -> REFUSED_PER_IP
+            RefusalReason.AcceptQueueFull -> "accept queue full"
+            RefusalReason.AdmissionPolicy -> "admission policy"
+            RefusalReason.AddressValidation -> "QUIC address validation"
+        }
 
 /** The admission answer to every new client while [Http3Advertising.Drain] is set. */
 private val REFUSED = AdmissionDecision.Close(TransportError.CONNECTION_REFUSED)

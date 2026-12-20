@@ -56,6 +56,68 @@ public interface ConnectionListener {
         connection: ConnectionInfo,
         reason: QuicException.ConnectionLost,
     ) {}
+
+    /**
+     * A server endpoint turned the client at [remote] away before it became a connection, for [reason] (no [onOpened] or
+     * [onClosed] comes for it). Reporting only: what the endpoint sent the client, if anything, is the same with or without
+     * a listener (RFC 9000 sections 5.2.2, 6, 8.1 and 17.2.5).
+     *
+     * Peers trigger these, so they are bounded: each endpoint loop reports at most [MAX_REFUSALS_REPORTED_PER_SECOND]
+     * a second, and counts the rest in `EndpointStats.connectionsRefusedUnreported`. The counters of `EndpointStats` see
+     * every refusal. Called on the endpoint loop after the receive batch that caused it, so it must return quickly.
+     */
+    @ExperimentalKuicksilverApi
+    public fun onRefused(
+        remote: InetSocketAddress,
+        reason: RefusalReason,
+    ) {}
+
+    /** The bound of [onRefused]. */
+    public companion object {
+        /** The most [onRefused] calls one endpoint loop makes per second; refusals beyond it are counted, not reported. */
+        public const val MAX_REFUSALS_REPORTED_PER_SECOND: Int = 64
+    }
+}
+
+/**
+ * Why a server endpoint turned a client away before it became a connection ([ConnectionListener.onRefused]). Each
+ * reason names one decision of the admission path, in the order the endpoint takes them.
+ */
+@ExperimentalKuicksilverApi
+public enum class RefusalReason {
+    /**
+     * The client's Initial asked for a version this server does not speak; it was answered with a Version Negotiation
+     * packet (RFC 9000 section 6), and the client may come back with another version.
+     */
+    VersionNegotiation,
+
+    /**
+     * The Initial carried a Retry token that was forged, expired, damaged or used under another connection ID; it was
+     * refused with INVALID_TOKEN (RFC 9000 sections 8.1.2 and 17.2.5.3). A NEW_TOKEN token that does not validate is
+     * treated as no token and is not a refusal.
+     */
+    InvalidToken,
+
+    /** The endpoint is shutting down (`QuicEndpoint.shutdown`): refused with CONNECTION_REFUSED (RFC 9000 section 5.2.2). */
+    ShuttingDown,
+
+    /** The endpoint holds `maxConnections` connections: the Initial was dropped. */
+    ConnectionLimit,
+
+    /** The client's address holds `maxConnectionsPerIp` connections (ports ignored): the Initial was dropped. */
+    PerIpLimit,
+
+    /** `acceptQueue` connections wait for `accept()`: refused with CONNECTION_REFUSED (RFC 9000 section 5.2.2). */
+    AcceptQueueFull,
+
+    /** The [ConnectionAdmission] policy dropped or refused the attempt ([AdmissionDecision.Drop], [AdmissionDecision.Close]). */
+    AdmissionPolicy,
+
+    /**
+     * Address validation: the policy asked for it ([AdmissionDecision.Retry]) and the client was sent a Retry (RFC 9000
+     * section 8.1.2). Not final: a client that comes back with the token is admitted or refused on its own.
+     */
+    AddressValidation,
 }
 
 /** The 0-RTT outcome a [ConnectionListener] hears (RFC 9001 section 4.6.2). */

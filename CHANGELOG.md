@@ -67,6 +67,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: `ConnectionStats.newPathsRefused` (packets from new client addresses a server refused a path) and
   `ConnectionStats.packetsAbandoned` (packets of a retired congestion controller taken out of flight), both
   experimental.
+- QUIC server: `ConnectionListener.onRefused(remote, reason)` reports the clients the admission path turns away
+  before they become connections, with a `RefusalReason` (version negotiation, invalid Retry token, shutdown, the
+  connection, per-IP and accept-queue limits, the admission policy, a Retry for address validation); at most
+  `ConnectionListener.MAX_REFUSALS_REPORTED_PER_SECOND` a second per loop, the rest counted in
+  `EndpointStats.connectionsRefusedUnreported`. Reporting only: what the client is sent does not change. The Ktor
+  server reports them as `connectionRefused` with `HTTP_3_0`, as a TCP connector reports its refusals. All
+  experimental.
 
 ### Changed
 

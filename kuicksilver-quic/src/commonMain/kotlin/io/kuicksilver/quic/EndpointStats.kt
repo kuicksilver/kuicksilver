@@ -172,6 +172,12 @@ public class EndpointStats internal constructor(
      */
     @property:ExperimentalKuicksilverApi
     public val datagramsSkippedNoDf: Long = 0,
+    /**
+     * Refusals not reported to `ConnectionListener.onRefused` because the loop had reported
+     * `ConnectionListener.MAX_REFUSALS_REPORTED_PER_SECOND` that second already (none without a listener).
+     */
+    @property:ExperimentalKuicksilverApi
+    public val connectionsRefusedUnreported: Long = 0,
 ) {
     /** Field by field sum: a loop group's endpoint statistics. */
     internal operator fun plus(o: EndpointStats): EndpointStats =
@@ -219,6 +225,7 @@ public class EndpointStats internal constructor(
             loadBalancerNoncesWasted + o.loadBalancerNoncesWasted,
             datagramsDispatchDropped + o.datagramsDispatchDropped,
             datagramsSkippedNoDf + o.datagramsSkippedNoDf,
+            connectionsRefusedUnreported + o.connectionsRefusedUnreported,
         )
 
     /** For logs. */
@@ -241,5 +248,5 @@ public class EndpointStats internal constructor(
             "ptbIgnored=$ptbIgnored, preferredAddressFailures=$preferredAddressFailures, " +
             "loadBalancerNoncesExhausted=$loadBalancerNoncesExhausted, loadBalancerReservationFailures=$loadBalancerReservationFailures, " +
             "loadBalancerNoncesWasted=$loadBalancerNoncesWasted, datagramsDispatchDropped=$datagramsDispatchDropped, " +
-            "datagramsSkippedNoDf=$datagramsSkippedNoDf)"
+            "datagramsSkippedNoDf=$datagramsSkippedNoDf, connectionsRefusedUnreported=$connectionsRefusedUnreported)"
 }
