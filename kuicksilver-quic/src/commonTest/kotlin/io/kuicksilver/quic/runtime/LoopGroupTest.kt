@@ -9,6 +9,8 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.native.PacketBuffer
+import io.kuicksilver.native.of
 import io.kuicksilver.quic.CapturingLogger
 import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.CoreFixtures
@@ -127,6 +129,57 @@ class LoopGroupTest {
                     val tokens = built.map { it.core.addressTokens }
                     assertNotNull(tokens[0])
                     assertTrue(tokens.all { it === tokens[0] })
+                } finally {
+                    group.close()
+                }
+            }
+        }
+
+    /**
+     * The other half of [negative_theLoopsOfAGroupShareOneClockOrigin]: a Retry token minted on one loop at that loop's
+     * clock opens on the other at its clock, and ages to the same edge there (RFC 9000 section 8.1.3; 10 s, the
+     * default): valid at the lifetime, expired one nanosecond after it. The marks are taken from the loops' own clocks,
+     * then moved by fixed amounts, so no test timing decides the edge.
+     */
+    @Test fun negative_aTokenOfOneLoopExpiresAtTheSameEdgeOnAnother() =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val net = MemoryNetwork()
+                val built = ArrayList<EndpointLoop>()
+                val group = LoopGroup.create(config, listOf(net.open(serverAddr), net.open(otherAddr)), eachBuilt = { built += it })
+                try {
+                    val tokens = assertNotNull(built[0].core.addressTokens)
+                    val client = InetSocketAddress("10.0.0.7", 4000)
+                    val odcid =
+                        io.kuicksilver.quic.wire
+                            .ConnectionId(ByteArray(8) { 1 })
+                    val scid =
+                        io.kuicksilver.quic.wire
+                            .ConnectionId(ByteArray(8) { 2 })
+                    val minted = built[0].now()
+                    val token = assertNotNull(tokens.mint(odcid, scid, client, 1, minted))
+                    val other = assertNotNull(built[1].core.addressTokens)
+
+                    fun checkAt(at: io.kuicksilver.quic.TimeMark): io.kuicksilver.quic.endpoint.TokenCheck {
+                        val b =
+                            io.kuicksilver.native.PacketBuffer
+                                .of(token)
+                        try {
+                            return other.check(b, 0, token.size, client, 1, at)
+                        } finally {
+                            b.close()
+                        }
+                    }
+                    val later = built[1].now()
+                    assertTrue(later.nanos >= minted.nanos, "the other loop's clock is behind the first's: $later < $minted")
+                    assertIs<io.kuicksilver.quic.endpoint.TokenCheck.Valid>(checkAt(later), "on the other loop, at its clock")
+                    val edge = io.kuicksilver.quic.TimeMark(minted.nanos + 10.seconds.inWholeNanoseconds)
+                    assertIs<io.kuicksilver.quic.endpoint.TokenCheck.Valid>(checkAt(edge), "at the lifetime")
+                    assertEquals(
+                        io.kuicksilver.quic.endpoint.TokenCheck.Expired,
+                        checkAt(io.kuicksilver.quic.TimeMark(edge.nanos + 1)),
+                        "one nanosecond after it",
+                    )
                 } finally {
                     group.close()
                 }
