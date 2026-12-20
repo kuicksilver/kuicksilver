@@ -30,8 +30,10 @@ class KslConstHeaderTest {
             .associate { it.name to it.getInt(null) }
 
     @Test fun everyConstantEqualsTheHeader() {
-        val header = headerDefines(File(root, HEADER).readText())
+        val text = File(root, HEADER).readText()
+        val header = headerDefines(text)
         val consts = constants()
+        assertEquals(emptyList(), headerUnreadable(text).filter { it in consts }, "a mirrored macro whose value this test cannot read")
         assertTrue(consts.size > 100, "KslConst read by reflection: ${consts.size} constants")
         assertEquals(emptyList(), mismatches(consts - kotlinOnly, header))
         assertEquals(emptyList(), kotlinOnly.filter { it in header }, "a Kotlin-only constant now has a ksl.h macro: pin it")
@@ -39,9 +41,9 @@ class KslConstHeaderTest {
     }
 
     @Test fun theNativeTestPinsEveryConstant() {
-        val native = File(root, NATIVE_TEST).readText()
+        val native = withoutComments(File(root, NATIVE_TEST).readText())
         val pinned =
-            Regex("""pin\("(\w+)", KslConst\.(\w+), KSL_(\w+)\)""").findAll(native).map { it.groupValues }.toList()
+            PIN.findAll(native).map { it.groupValues }.toList()
         assertTrue(
             pinned.all {
                 it[1] == it[2] && it[2] == it[3]
@@ -76,6 +78,38 @@ class KslConstHeaderTest {
         assertEquals(listOf("EOF: KslConst 4, ksl.h none", "WANT_READ: KslConst 1, ksl.h 2"), mismatches(consts, header))
     }
 
+    /**
+     * The parser on the other forms a macro may take: shifts and ors are evaluated, a valueless macro (also one whose name ends in
+     * a digit, which must not read as a shorter name with that digit as its value) defines nothing, and a value the parser cannot
+     * evaluate is reported as unreadable instead of being read wrong.
+     */
+    @Test fun negative_headerFormsAreReadOrRefused() {
+        val planted =
+            """
+            #define KSL_H2
+            #define KSL_UDP_X (1u << 4)
+            #define KSL_UDP_Y 1u << 4 | 2
+            #define KSL_FD_Z \
+                (-(1 << 2))
+            #define KSL_V3 /* valueless, with a comment */
+            #define KSL_SIZE sizeof(int)
+            #define KSL_MAYBE KSL_UDP_X
+            """.trimIndent()
+        assertEquals(mapOf("UDP_X" to 16, "UDP_Y" to 18, "FD_Z" to -4), headerDefines(planted))
+        assertEquals(listOf("SIZE", "MAYBE"), headerUnreadable(planted))
+    }
+
+    /** A pin that is commented out pins nothing. */
+    @Test fun negative_aCommentedOutPinIsNotCounted() {
+        val src =
+            """
+            pin("OK", KslConst.OK, KSL_OK)
+            // pin("EOF", KslConst.EOF, KSL_EOF)
+            /* pin("ERROR", KslConst.ERROR, KSL_ERROR) */
+            """.trimIndent()
+        assertEquals(listOf("OK"), PIN.findAll(withoutComments(src)).map { it.groupValues[1] }.toList())
+    }
+
     private fun mismatches(
         consts: Map<String, Int>,
         header: Map<String, Int>,
@@ -89,16 +123,71 @@ class KslConstHeaderTest {
         const val HEADER = "kuicksilver-native/src/c/ksl.h"
         const val NATIVE_TEST = "kuicksilver-native/src/nativeTest/kotlin/io/kuicksilver/native/KslConstNativeTest.kt"
 
-        /** `#define KSL_<name> <value>` of the header, a value written as `N`, `-N`, `(N)`, `0xN`, with a `u` suffix, or on the next line after `\`. */
+        val PIN = Regex("""pin\("(\w+)", KslConst\.(\w+), KSL_(\w+)\)""")
+
+        /** [text] with its `/* */` and `//` comments removed. */
+        fun withoutComments(text: String): String =
+            text.replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), " ").replace(Regex("//[^\n]*"), "")
+
+        /** Each `#define KSL_<name>` of the header with what follows it, continuation lines joined and comments removed. */
+        private fun macros(text: String): List<Pair<String, String>> =
+            Regex("""(?m)^[ \t]*#[ \t]*define[ \t]+KSL_([A-Z0-9_]+)(?![A-Za-z0-9_(])((?:[^\n]*\\\r?\n)*[^\n]*)""")
+                .findAll(withoutComments(text))
+                .map { it.groupValues[1] to it.groupValues[2].replace(Regex("""\\\r?\n"""), " ").trim() }
+                .toList()
+
+        /** The macros with an integer value: `N`, `0xN`, a `u`/`l` suffix, unary minus, parentheses, `<<`, `>>` and `|`. */
         fun headerDefines(text: String): Map<String, Int> =
-            Regex("""#define\s+KSL_([A-Z0-9_]+)[ \t]*(?:\\\r?\n\s*)?\(?(-?(?:0x[0-9a-fA-F]+|\d+))u?\)?""")
-                .findAll(text)
-                .associate { m ->
-                    val v = m.groupValues[2]
-                    val neg = v.startsWith("-")
-                    val digits = v.removePrefix("-")
-                    val n = if (digits.startsWith("0x")) digits.substring(2).toLong(16) else digits.toLong()
-                    m.groupValues[1] to (if (neg) -n else n).toInt()
+            macros(text).mapNotNull { (n, v) -> if (v.isEmpty()) null else evaluate(v)?.let { n to it.toInt() } }.toMap()
+
+        /** The macros with a value [headerDefines] cannot evaluate (a cast, `sizeof`, another macro): refused, not guessed. */
+        fun headerUnreadable(text: String): List<String> =
+            macros(text).filter { (_, v) -> v.isNotEmpty() && evaluate(v) == null }.map { it.first }
+
+        private fun evaluate(v: String): Long? {
+            val tokens = Regex("""0[xX][0-9a-fA-F]+|\d+|<<|>>|[-|()]|\S""").findAll(v).map { it.value }.toList()
+            var at = 0
+
+            fun number(t: String): Long? =
+                if (t.startsWith("0x") ||
+                    t.startsWith("0X")
+                ) {
+                    t.substring(2).toLongOrNull(16)
+                } else {
+                    t.toLongOrNull()
                 }
+
+            fun suffix() {
+                while (at < tokens.size && tokens[at].lowercase() in setOf("u", "l")) at++
+            }
+
+            fun or(): Long? {
+                fun unary(): Long? {
+                    val t = tokens.getOrNull(at++) ?: return null
+                    return when {
+                        t == "-" -> unary()?.let { -it }
+                        t == "(" -> or()?.takeIf { tokens.getOrNull(at++) == ")" }
+                        else -> number(t)?.also { suffix() }
+                    }
+                }
+
+                fun shift(): Long? {
+                    var l = unary() ?: return null
+                    while (tokens.getOrNull(at) == "<<" || tokens.getOrNull(at) == ">>") {
+                        val op = tokens[at++]
+                        val r = unary() ?: return null
+                        l = if (op == "<<") l shl r.toInt() else l shr r.toInt()
+                    }
+                    return l
+                }
+                var l = shift() ?: return null
+                while (tokens.getOrNull(at) == "|") {
+                    at++
+                    l = l or (shift() ?: return null)
+                }
+                return l
+            }
+            return or()?.takeIf { at == tokens.size }
+        }
     }
 }
