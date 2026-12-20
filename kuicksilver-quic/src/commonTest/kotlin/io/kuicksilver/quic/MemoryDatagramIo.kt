@@ -13,18 +13,31 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.yield
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.concurrent.atomics.update
 
-/** An in-memory UDP "network" (all platforms, no sockets): datagrams are routed to the [MemoryDatagramIo] bound to their destination address, or dropped. */
-@OptIn(ExperimentalKuicksilverApi::class)
+/**
+ * An in-memory UDP "network" (all platforms, no sockets): datagrams are routed to the [MemoryDatagramIo] bound to their
+ * destination address, or dropped.
+ *
+ * Safe for several threads at once: endpoints with several loops (`loops = 2`, dispatched groups, supplied dispatchers)
+ * open, close and send on their own threads while the test thread cuts addresses and reads the counters. The socket table
+ * and the cut set are copied on write, the counters are atomic (MemoryNetworkConcurrencyTest).
+ */
+@OptIn(ExperimentalKuicksilverApi::class, ExperimentalAtomicApi::class)
 internal class MemoryNetwork {
-    private val sockets = HashMap<InetSocketAddress, MemoryDatagramIo>()
-    private val cut = HashSet<InetSocketAddress>()
+    private val sockets = AtomicReference<Map<InetSocketAddress, MemoryDatagramIo>>(emptyMap())
+    private val cut = AtomicReference<Set<InetSocketAddress>>(emptySet())
+    private val droppedCount = AtomicLong(0)
 
     /** Datagrams whose destination had no socket (or was cut). */
-    var dropped: Long = 0
-        private set
+    val dropped: Long get() = droppedCount.load()
 
     /** Largest datagram the network carries; bigger ones vanish (DF, no ICMP). */
+    @kotlin.concurrent.Volatile
     var mtu: Int = 65_535
 
     /** A datagram for which this answers true is lost (set by the test thread, read by the loops). */
@@ -38,18 +51,17 @@ internal class MemoryNetwork {
         df: Boolean = false,
     ): MemoryDatagramIo {
         val io = MemoryDatagramIo(this, local, deaf, df)
-        sockets[local] =
-            io
+        sockets.update { it + (local to io) }
         return io
     }
 
     /** From now on nothing reaches [addr] and nothing it sends arrives (the address went dark). */
     fun cut(addr: InetSocketAddress) {
-        cut += addr
+        cut.update { it + addr }
     }
 
     fun uncut(addr: InetSocketAddress) {
-        cut -= addr
+        cut.update { it - addr }
     }
 
     /**
@@ -74,8 +86,7 @@ internal class MemoryNetwork {
     }
 
     // copied on write: the loops read it while the test thread changes it; an address stays once held, so its order stays
-    @kotlin.concurrent.Volatile
-    private var holds: Map<InetSocketAddress, Hold> = emptyMap()
+    private val holds = AtomicReference<Map<InetSocketAddress, Hold>>(emptyMap())
 
     /**
      * Runs in [release] once the hold of its address is lifted and before what it kept is handed on: a send of a loop that
@@ -85,14 +96,18 @@ internal class MemoryNetwork {
      * floor (RFC 9000 section 12.3) or could not decode their truncated packet numbers (section 17.1), and their DATAGRAMs
      * were lost for good (RFC 9221 section 5.2).
      */
+    @kotlin.concurrent.Volatile
     internal var releaseHookForTest: ((InetSocketAddress) -> Unit)? = null
 
     /** From now on datagrams to [addr] wait (none lost) until [release]: a stalled return path that orders a test's steps. */
     fun hold(addr: InetSocketAddress) {
-        val h = holds[addr]
-        if (h == null) {
-            holds = holds + (addr to Hold())
-        } else {
+        var fresh = false
+        holds.update { m ->
+            fresh = addr !in m
+            if (fresh) m + (addr to Hold()) else m
+        }
+        if (!fresh) {
+            val h = holds.load().getValue(addr)
             h.kept.value = 0
             h.open = false // what is still queued from before stays behind the new hold, in order
         }
@@ -103,7 +118,7 @@ internal class MemoryNetwork {
         addr: InetSocketAddress,
         n: Int,
     ) {
-        checkNotNull(holds[addr]?.takeIf { !it.open }) { "$addr is not held" }.kept.first { it >= n }
+        checkNotNull(holds.load()[addr]?.takeIf { !it.open }) { "$addr is not held" }.kept.first { it >= n }
     }
 
     /**
@@ -112,7 +127,7 @@ internal class MemoryNetwork {
      * can still be on their way to the inbox when this returns.
      */
     fun release(addr: InetSocketAddress): Int {
-        val h = holds[addr]?.takeIf { !it.open } ?: return 0
+        val h = holds.load()[addr]?.takeIf { !it.open } ?: return 0
         h.open = true
         val n = h.kept.value
         releaseHookForTest?.invoke(addr)
@@ -145,11 +160,12 @@ internal class MemoryNetwork {
         to: InetSocketAddress,
         bytes: ByteArray,
     ) {
-        if (from in cut || to in cut || bytes.size > mtu || lose?.invoke(from, to, bytes) == true) {
-            dropped++
+        val dark = cut.load()
+        if (from in dark || to in dark || bytes.size > mtu || lose?.invoke(from, to, bytes) == true) {
+            droppedCount.incrementAndFetch()
             return
         }
-        val h = holds[to]
+        val h = holds.load()[to]
         if (h == null) {
             receive(from, to, bytes)
             return
@@ -164,21 +180,25 @@ internal class MemoryNetwork {
         to: InetSocketAddress,
         bytes: ByteArray,
     ) {
-        val target = sockets[to]
+        val target = sockets.load()[to]
         if (target == null || target.closed || target.deaf) {
-            dropped++
+            droppedCount.incrementAndFetch()
             return
         }
-        if (target.inbox.trySend(bytes to from).isSuccess) target.received++ else dropped++ // a full receive buffer
+        if (target.inbox.trySend(bytes to from).isSuccess) {
+            target.receivedCount.incrementAndFetch()
+        } else {
+            droppedCount.incrementAndFetch() // a full receive buffer
+        }
     }
 
     internal fun unbind(io: MemoryDatagramIo) {
-        if (sockets[io.localAddress] === io) sockets.remove(io.localAddress)
+        sockets.update { if (it[io.localAddress] === io) it - io.localAddress else it }
     }
 }
 
 /** One socket of a [MemoryNetwork]. */
-@OptIn(ExperimentalKuicksilverApi::class)
+@OptIn(ExperimentalKuicksilverApi::class, ExperimentalAtomicApi::class)
 internal class MemoryDatagramIo internal constructor(
     private val net: MemoryNetwork,
     override val localAddress: InetSocketAddress,
@@ -190,10 +210,10 @@ internal class MemoryDatagramIo internal constructor(
     /** Fault injection: the next send skips its first slot for want of DF (reported by [takeDfRefusals]) and then throws. */
     @kotlin.concurrent.Volatile
     var refuseThenThrow: Boolean = false
-    private val dfRefused = ArrayList<InetSocketAddress>()
+    private val dfRefused = AtomicReference(emptyList<InetSocketAddress>())
     override val noDfFamily: IpFamily? get() = null
 
-    override fun takeDfRefusals(): List<InetSocketAddress> = dfRefused.toList().also { dfRefused.clear() }
+    override fun takeDfRefusals(): List<InetSocketAddress> = dfRefused.exchange(emptyList())
 
     /** Like a socket's receive buffer: 256 unread datagrams, then drops (as the public MemoryNetwork). */
     internal val inbox = Channel<Pair<ByteArray, InetSocketAddress>>(256)
@@ -213,14 +233,18 @@ internal class MemoryDatagramIo internal constructor(
             },
         )
 
-    /** Datagrams sent and delivered through this socket (test counters). */
-    var sent: Long = 0
-        private set
-    var received: Long = 0
-        internal set
+    private val sentCount = AtomicLong(0)
+    internal val receivedCount = AtomicLong(0)
+
+    /** Datagrams sent and delivered through this socket (test counters; any thread). */
+    val sent: Long get() = sentCount.load()
+    val received: Long get() = receivedCount.load()
+
+    @kotlin.concurrent.Volatile
     var closed: Boolean = false
         private set
 
+    @kotlin.concurrent.Volatile
     private var failure: SocketDefunctException? = null
 
     /** Fault injection: from now on receive and send throw [e], as a socket iOS reclaimed in the background (a waiting receive wakes with it). */
@@ -254,13 +278,10 @@ internal class MemoryDatagramIo internal constructor(
     var queuedSource: (() -> Pair<InetSocketAddress, ByteArray>?)? = null
 
     /** Calls of [interruptReceive] and datagrams [receiveQueued] took (test counters). */
-    @kotlin.concurrent.Volatile
-    var interruptsSeen: Long = 0
-        private set
-
-    @kotlin.concurrent.Volatile
-    var queuedTaken: Long = 0
-        private set
+    private val interruptsCount = AtomicLong(0)
+    private val queuedCount = AtomicLong(0)
+    val interruptsSeen: Long get() = interruptsCount.load()
+    val queuedTaken: Long get() = queuedCount.load()
 
     private fun put(
         into: PacketBatch,
@@ -310,16 +331,17 @@ internal class MemoryDatagramIo internal constructor(
             put(into, bytes, from)
             n++
         }
-        queuedTaken += n
+        queuedCount.addAndFetch(n.toLong())
         return n
     }
 
     override fun interruptReceive() {
-        interruptsSeen++
+        interruptsCount.incrementAndFetch()
         interrupts.trySend(Unit)
     }
 
     /** Runs before each suspending send: a test stalls the loop's flush in it, as a socket without room would. */
+    @kotlin.concurrent.Volatile
     var beforeSend: (suspend () -> Unit)? = null
 
     override suspend fun send(batch: PacketBatch): Int {
@@ -338,7 +360,7 @@ internal class MemoryDatagramIo internal constructor(
         failure?.let { throw it }
         if (refuseThenThrow && batch.count > 0) {
             refuseThenThrow = false
-            batch.address(0)?.let { dfRefused += it }
+            batch.address(0)?.let { a -> dfRefused.update { it + a } }
             throw kotlinx.io.IOException("test: the send failed after a skipped slot")
         }
         sendFailure?.let {
@@ -347,7 +369,7 @@ internal class MemoryDatagramIo internal constructor(
         }
         for (i in 0 until batch.count) {
             net.deliver(localAddress, batch.address(i) ?: continue, batch.buffer(i).toByteArray(batch.length(i)))
-            sent++
+            sentCount.incrementAndFetch()
         }
         return batch.count
     }

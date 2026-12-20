@@ -1,0 +1,115 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+package io.kuicksilver.quic
+
+import io.ktor.network.sockets.InetSocketAddress
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * The in-memory network is shared by endpoints whose loops run on several threads at once (`loops = 2`, dispatched groups,
+ * supplied dispatchers): sockets are opened and closed, addresses cut and restored, and datagrams delivered from all of them
+ * together. Each test starts its threads behind one gate so they meet in the network, then checks that nothing was lost:
+ * every socket opened is reachable, every cut holds, and every datagram is counted once, delivered or dropped. A plain
+ * HashMap, HashSet and `++` counters lost entries and counts here.
+ */
+class MemoryNetworkConcurrencyTest {
+    private val threads = 8
+
+    /** Runs [body] for each of [threads] workers on [Dispatchers.Default], all released together. */
+    private fun together(body: (worker: Int) -> Unit) =
+        runBlocking {
+            withContext(Dispatchers.Default) {
+                val go = CompletableDeferred<Unit>()
+                coroutineScope {
+                    repeat(threads) { w ->
+                        launch {
+                            go.await()
+                            body(w)
+                        }
+                    }
+                    go.complete(Unit)
+                }
+            }
+        }
+
+    private fun addr(
+        worker: Int,
+        i: Int,
+    ) = InetSocketAddress("10.1.$worker.${i % 250 + 1}", 1000 + i)
+
+    @Test fun socketsOpenedOnSeveralThreadsAtOnceAreAllBound() {
+        val perWorker = 200
+        repeat(ROUNDS) {
+            val net = MemoryNetwork()
+            together { w -> repeat(perWorker) { i -> net.open(addr(w, i)) } }
+            val from = InetSocketAddress("10.0.0.1", 1)
+            for (w in 0 until threads) {
+                for (i in 0 until perWorker) net.deliver(from, addr(w, i), byteArrayOf(1))
+            }
+            assertEquals(0L, net.dropped, "every socket opened is bound: none of the opens was lost")
+        }
+    }
+
+    @Test fun socketsClosedWhileOthersOpenLeaveOnlyTheOpenOnesBound() {
+        val perWorker = 200
+        repeat(ROUNDS) {
+            val net = MemoryNetwork()
+            val early = (0 until perWorker).map { i -> net.open(addr(0, i)) }
+            together { w ->
+                if (w == 0) early.forEach { it.close() } else repeat(perWorker) { i -> net.open(addr(w, i)) }
+            }
+            val from = InetSocketAddress("10.0.0.1", 1)
+            for (i in 0 until perWorker) net.deliver(from, addr(0, i), byteArrayOf(1))
+            assertEquals(perWorker.toLong(), net.dropped, "the closed ones are gone")
+            for (w in 1 until threads) {
+                for (i in 0 until perWorker) net.deliver(from, addr(w, i), byteArrayOf(1))
+            }
+            assertEquals(perWorker.toLong(), net.dropped, "the ones opened meanwhile all stayed bound")
+        }
+    }
+
+    @Test fun addressesCutOnSeveralThreadsAtOnceAreAllCut() {
+        val perWorker = 200
+        repeat(ROUNDS) {
+            val net = MemoryNetwork()
+            for (w in 0 until threads) repeat(perWorker) { i -> net.open(addr(w, i)) }
+            together { w -> repeat(perWorker) { i -> net.cut(addr(w, i)) } }
+            val from = InetSocketAddress("10.0.0.1", 1)
+            for (w in 0 until threads) {
+                for (i in 0 until perWorker) net.deliver(from, addr(w, i), byteArrayOf(1))
+            }
+            assertEquals((threads * perWorker).toLong(), net.dropped, "every cut holds")
+            together { w -> repeat(perWorker) { i -> net.uncut(addr(w, i)) } }
+            for (w in 0 until threads) {
+                for (i in 0 until perWorker) net.deliver(from, addr(w, i), byteArrayOf(1))
+            }
+            assertEquals((threads * perWorker).toLong(), net.dropped, "every uncut holds")
+        }
+    }
+
+    @Test fun datagramsDeliveredOnSeveralThreadsAtOnceAreEachCountedOnce() {
+        val perWorker = 20_000
+        val net = MemoryNetwork()
+        val target = net.open(InetSocketAddress("10.0.0.2", 2222)) // its receive buffer (256) overflows: most are dropped
+        val nowhere = InetSocketAddress("10.0.0.9", 9)
+        together { w ->
+            val from = InetSocketAddress("10.0.0.1", 3000 + w)
+            repeat(perWorker) { i -> net.deliver(from, if (i % 2 == 0) target.localAddress else nowhere, byteArrayOf(0)) }
+        }
+        val total = (threads * perWorker).toLong()
+        assertEquals(total, net.dropped + target.received, "each datagram is either received or dropped, once")
+        assertEquals(256L, target.received, "the receive buffer took exactly its size")
+    }
+
+    private companion object {
+        /** Each round is a fresh network; a race that slips through one round is caught in a later one. */
+        const val ROUNDS = 20
+    }
+}
