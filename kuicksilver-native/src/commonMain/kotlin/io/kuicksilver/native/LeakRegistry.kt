@@ -4,7 +4,6 @@ package io.kuicksilver.native
 
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import kotlin.concurrent.Volatile
-import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -67,7 +66,7 @@ public object LeakRegistry {
     @Volatile private var listener: (() -> Unit)? = null
 
     private val ids = AtomicLong(1)
-    private val lock = AtomicInt(0)
+    private val lock = SpinLock() // held for one map or list operation
     private val live = HashMap<Long, Entry>()
 
     /** Whether owners are tracked now. */
@@ -102,7 +101,7 @@ public object LeakRegistry {
     private fun register(kind: String): Long {
         val id = ids.fetchAndAdd(1L)
         val site = if (withSites) site() else null
-        locked { live[id] = Entry(id, kind, site) }
+        lock.withLock { live[id] = Entry(id, kind, site) }
         return id
     }
 
@@ -134,7 +133,7 @@ public object LeakRegistry {
         val log = logging
         val at = if (log) clockForTest.markNow() else null
         val e =
-            locked {
+            lock.withLock {
                 live.remove(id)?.also {
                     if (at != null) {
                         closedLog.addLast(Closed(it.id, it.kind, it.closingUntil, it.closingNoted, it.closingPto, at, periodLateBy))
@@ -151,7 +150,7 @@ public object LeakRegistry {
      * its looks ([takeClosed]). Starting while logging already throws IllegalStateException: one sentinel at a time.
      */
     public fun logCloses(on: Boolean) {
-        locked {
+        lock.withLock {
             // one sentinel at a time: a second one would take or end the other's log
             check(!(on && logging)) { "closes are logged already: another sentinel is waiting" }
             closedLog.clear()
@@ -160,7 +159,7 @@ public object LeakRegistry {
     }
 
     /** The objects closed since logging started or since the last call, oldest first, and forgets them. */
-    public fun takeClosed(): List<Closed> = locked { closedLog.toList().also { closedLog.clear() } }
+    public fun takeClosed(): List<Closed> = lock.withLock { closedLog.toList().also { closedLog.clear() } }
 
     /**
      * The owner [open] answered [id] entered a closing period the protocol requires (RFC 9000 section 10.2: a QUIC connection
@@ -179,7 +178,7 @@ public object LeakRegistry {
     ) {
         if (id == 0L) return
         val now = clockForTest.markNow()
-        val e = locked { live[id] } ?: return
+        val e = lock.withLock { live[id] } ?: return
         e.closingPto = pto
         e.closingNoted = now
         e.closingUntil = now + left
@@ -213,7 +212,7 @@ public object LeakRegistry {
     public fun mark(): Long = ids.load()
 
     /** The objects opened at or after [mark] that are still open, oldest first. */
-    public fun openSince(mark: Long): List<Entry> = locked { live.values.filter { it.id >= mark } }.sortedBy { it.id }
+    public fun openSince(mark: Long): List<Entry> = lock.withLock { live.values.filter { it.id >= mark } }.sortedBy { it.id }
 
     /** Called (on any thread) after every [close] and native free while set: the sentinel's wake-up. */
     public fun onChange(l: (() -> Unit)?) {
@@ -225,17 +224,6 @@ public object LeakRegistry {
      * never loads it (a test of the loader decides when that happens).
      */
     public fun nativeObjects(): LongArray? = if (kslLoaded()) Ksl.liveObjects() else null
-
-    private inline fun <T> locked(block: () -> T): T {
-        while (!lock.compareAndSet(0, 1)) {
-            // held for one map operation: spin
-        }
-        try {
-            return block()
-        } finally {
-            lock.store(0)
-        }
-    }
 
     /** The most closed objects [takeClosed] hands over at once: far more than a test closes after it returned. */
     private const val CLOSED_LOG = 100_000
