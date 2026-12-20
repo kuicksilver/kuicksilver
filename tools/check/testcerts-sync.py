@@ -8,8 +8,9 @@ C tests) and the Kotlin file it writes from them, kuicksilver-tls/src/commonTest
 The modules share no test source set, so each one that needs the PKI keeps a copy; a copy is the source with two lines
 changed and nothing else:
   - its package line is the package of its directory (the path after /kotlin/);
-  - in a main source set (src/*Main/: a bench or soak tool that ships the test PKI to run without a CA) the object and
-    its members are internal, so the test PKI is never public API; in a test source set they stay public.
+  - in a main source set (src/*Main/ or a JVM module's src/main/: a bench or soak tool that ships the test PKI to run
+    without a CA) the object and its members are internal, so the test PKI is never public API; in a test source set
+    they stay public.
 Checked: the source's constants are the DER files, each once (a regeneration that left the Kotlin file behind, or the
 reverse, is found); every tracked TestCerts.kt but samples/ (the samples are separate builds with their own PKI and
 generator, samples/http3-server/certs/gen.sh) equals the copy derived for its path.
@@ -85,7 +86,7 @@ def derive(path):
     """The copy of the source that belongs at [path] (relative to the root)."""
     pkg = os.path.dirname(path.split("/kotlin/", 1)[1]).replace("/", ".")
     text = re.sub(r"^package io\.kuicksilver\.tls$", f"package {pkg}", source, count=1, flags=re.M)
-    if re.search(r"/src/[A-Za-z0-9]*Main/", path):
+    if re.search(r"(^|/)src/([A-Za-z0-9]*Main|main)/", path):   # a KMP main source set, or a JVM module's src/main
         text = re.sub(r"^public object TestCerts", "internal object TestCerts", text, count=1, flags=re.M)
         text = re.sub(r"^    public ", "    internal ", text, flags=re.M)
     return text

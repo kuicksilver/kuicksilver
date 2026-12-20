@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Negative controls of tools/check/testcerts-sync.py on a fixture tree (the source, its DER files, a test copy and a
 # main-source-set copy): the tree as derived passes; a changed constant in a copy, a wrong package, a public copy in a
-# main source set, a DER file regenerated without the Kotlin source, a constant without its DER file and a DER file
+# main source set (also a JVM module's src/main), a DER file regenerated without the Kotlin source, a constant without its DER file and a DER file
 # without its constant each fail; --write repairs a drifted copy and refuses while the source is not the DER files; a
 # copy under samples/ or another worktree's checkout is not looked at.
 # Usage: tools/check/testcerts-sync-test.sh   (exit 1 when a control behaves wrongly)
@@ -53,6 +53,10 @@ t="$(fixture orphan-der)"; printf 'x' > "$t/$der/proxy.der"
 expect 1 "a DER file without its constant" "$t"
 t="$(fixture spki)"; echo 'b3RoZXI=' > "$t/$der/server.spki.sha256.b64"
 expect 1 "a pin hash that is not the source's" "$t"
+t="$(fixture jvm-main)"; mkdir -p "$t/mod-j/src/main/kotlin/io/j"; kt io.j public Y2E= a2V5 > "$t/mod-j/src/main/kotlin/io/j/TestCerts.kt"
+expect 1 "a public copy in a JVM module's src/main" "$t"
+kt io.j internal Y2E= a2V5 > "$t/mod-j/src/main/kotlin/io/j/TestCerts.kt"
+expect 0 "an internal one there passes" "$t"
 t="$(fixture stray)"; mkdir -p "$t/samples/s/src/test/kotlin/s" "$t/.worktrees/x/mod-z/src/commonTest/kotlin/z"
 echo 'object TestCerts' > "$t/samples/s/src/test/kotlin/s/TestCerts.kt"; echo 'object TestCerts' > "$t/.worktrees/x/mod-z/src/commonTest/kotlin/z/TestCerts.kt"
 expect 0 "a sample's own PKI and another worktree's checkout are not copies" "$t"
