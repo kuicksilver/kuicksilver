@@ -1197,7 +1197,9 @@ internal class H3Session(
      * [countClientReset] from a request's body pump, with [responseComplete] read once a final flush of [req]'s response
      * under way has settled, as the stop watch waits before it counts a stop: an H3_NO_ERROR reset that meets the flush
      * after its FIN was handed over follows a complete response and is free. Only that reset waits (no other is free either
-     * way). A pump cancelled meanwhile reads the flag as it is, as before.
+     * way). The wait lasts until that flush settles, which can include the trailers' bytes and so their flow-control
+     * credit; a flush that fails leaves the response incomplete and the reset counts. A pump cancelled meanwhile reads the
+     * flag as it is, as before.
      */
     suspend fun countClientResetAfterFinalFlush(
         e: Throwable?,
