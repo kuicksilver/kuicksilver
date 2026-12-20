@@ -359,6 +359,9 @@ private suspend fun H3Session.handleArmedRequestStream(
                             null
                         }
                     if (code != null) {
+                        // a stop that met the final flush counts only if that flush did not complete the response (the
+                        // complete response cancels this watch meanwhile)
+                        req.awaitFinalFlushSettled()
                         try {
                             countClientStop(req)
                         } catch (e: H3ProtocolError) {
@@ -607,8 +610,38 @@ internal class ServerRequestImpl(
      */
     suspend fun awaitAbandoned() {
         abandonedBeforeTheFullResponse()
+        // abandoned while the response's final flush was under way: that flush decides. Its FIN may be the transport's
+        // already, and the client, which then has the whole response, may close the connection before the flush returns
+        // here; the response is complete then (RFC 9114 section 4.1), and its handler is not cancelled for the close
+        awaitFinalFlushSettled()
         // a response already sent in full: the handler has nothing left the client could abandon
         if (respondedInFull) kotlinx.coroutines.awaitCancellation()
+    }
+
+    /**
+     * Completed once the response's final flush, the one that hands its FIN to the transport, has settled: the response
+     * was marked complete after it ([responseComplete]), or it failed or was cancelled (the response is not complete).
+     * Null until that flush begins. [respondedInFull] is set only once the flush has returned, on the writer's side of a
+     * dispatch, so it can lag the FIN by the time the client needs to read the response and close the connection: a
+     * reader that learns of an abandonment while the flush is under way waits for this before it reads the flag.
+     */
+    @Volatile private var finalFlush: CompletableDeferred<Unit>? = null
+
+    /** The response's final flush begins (the writer's side, once): see [finalFlush]. */
+    fun finalFlushStarting() {
+        if (finalFlush == null) finalFlush = CompletableDeferred()
+    }
+
+    /** The response's final flush settled, complete or not: see [finalFlush]. No effect when it never began. */
+    fun finalFlushSettled() {
+        finalFlush?.complete(Unit)
+    }
+
+    /** Returns at once unless the response's final flush is under way, else once it settled ([finalFlush]). */
+    suspend fun awaitFinalFlushSettled() {
+        val flush = finalFlush ?: return
+        session.abandonmentMeetsFinalFlushForTest?.invoke()
+        flush.await()
     }
 
     private suspend fun abandonedBeforeTheFullResponse() {
@@ -1187,8 +1220,14 @@ internal class ResponseWriterImpl(
                 channel.closedCause?.let { throw it }
                 if (declaredLength != null && sent != declaredLength) throw ContentLengthMismatch(declaredLength, sent, more = false)
                 if (!finishing) {
-                    st.output.flushAndClose()
-                    request?.responseComplete()
+                    request?.finalFlushStarting()
+                    try {
+                        st.output.flushAndClose()
+                        session.afterResponseFinForTest?.invoke(st)
+                        request?.responseComplete()
+                    } finally {
+                        request?.finalFlushSettled()
+                    }
                     request?.applicationDone()
                 }
             } catch (e: Throwable) {
@@ -1294,24 +1333,30 @@ internal class ResponseWriterImpl(
             // a caller cancelled before the FIN went out is abandoned ([abandonCancelledFinish]): its response is never marked
             // complete first, so neither respondedInFull nor a STOP_SENDING with H3_NO_ERROR comes ahead of the reset
             try {
-                if (trailers != null) {
-                    session.writeHeadersFrame(st, trailers.fields, trailers.neverIndexNames())
+                try {
+                    if (trailers != null) {
+                        session.writeHeadersFrame(st, trailers.fields, trailers.neverIndexNames())
+                    }
+                    session.beforeResponseFinForTest?.invoke(st)
+                    request?.finalFlushStarting()
+                    st.output.flushAndClose()
+                    onFinSent()
+                } catch (
+                    e: CancellationException,
+                ) {
+                    throw e
+                } catch (e: Throwable) {
+                    // the FIN did not go out (the client stopped or reset the stream, the connection is gone, the trailers
+                    // could not be written): the response is over and not complete. Marked complete, a client's stop or reset
+                    // of it would count as free and never be told to the handler
+                    request?.responseFailed()
+                    throw session.map(e)
                 }
-                session.beforeResponseFinForTest?.invoke(st)
-                st.output.flushAndClose()
-                onFinSent()
-            } catch (
-                e: CancellationException,
-            ) {
-                throw e
-            } catch (e: Throwable) {
-                // the FIN did not go out (the client stopped or reset the stream, the connection is gone, the trailers
-                // could not be written): the response is over and not complete. Marked complete, a client's stop or reset
-                // of it would count as free and never be told to the handler
-                request?.responseFailed()
-                throw session.map(e)
+                session.afterResponseFinForTest?.invoke(st)
+                request?.responseComplete()
+            } finally {
+                request?.finalFlushSettled()
             }
-            request?.responseComplete()
         }
     }
 }

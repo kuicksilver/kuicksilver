@@ -526,6 +526,54 @@ class H2RuntimeTest {
             s.release()
         }
 
+    /**
+     * A response whose END_STREAM the core has queued is complete (our side ended, RFC 9113 section 8.1), also when the
+     * connection ends right after, before the sender returns: the stream, ended both ways, is not failed, so the engine
+     * does not cancel a handler that answered in full. Before, our side was marked ended only after the core's section had
+     * released the lock and woken the writer, and a loss in that gap failed the stream. The hook ends the connection in
+     * that gap, on the last DATA frame (a body whose end is known with its last bytes) and on the empty END_STREAM frame
+     * (a body whose end comes after them).
+     */
+    @Test fun aResponseWhoseEndStreamIsQueuedIsNotFailedByTheConnectionsEnd() =
+        runTest {
+            for (endWithTheLastBytes in listOf(true, false)) {
+                val (client, server, _) = pair()
+                var hooked = 0
+                server.rt.afterEndStreamQueuedForTest = {
+                    hooked++
+                    server.rt.lost(IOException("the transport ended"))
+                }
+                val failure = CompletableDeferred<Throwable>()
+                val sent = CompletableDeferred<Result<Unit>>()
+                val body = ByteChannel()
+                backgroundScope.launch {
+                    val r = server.requests.receive()
+                    r.invokeOnFailure { failure.complete(it) }
+                    r.respond(200)
+                    val source = if (endWithTheLastBytes) ByteReadChannel("ok".encodeToByteArray()) else body
+                    sent.complete(runCatching { r.sendBody(source, stallMillis = null) { error("stall") } })
+                    r.release()
+                }
+                client.get()
+                runCurrent()
+                if (!endWithTheLastBytes) {
+                    body.writeFully("ok".encodeToByteArray())
+                    body.flush()
+                    runCurrent()
+                    body.close()
+                }
+                runCurrent()
+                assertTrue(sent.await().isSuccess, "endWithTheLastBytes=$endWithTheLastBytes: ${sent.await()}")
+                assertEquals(1, hooked, "endWithTheLastBytes=$endWithTheLastBytes: the hook did not run once")
+                runCurrent()
+                assertFalse(
+                    failure.isCompleted,
+                    "endWithTheLastBytes=$endWithTheLastBytes: a stream complete both ways failed: " +
+                        "${if (failure.isCompleted) failure.await() else null}",
+                )
+            }
+        }
+
     /** RFC 9113 section 8.1: the handler is done after a complete response; the client still sending is told to stop. */
     @Test fun releasedAfterCompleteResponseTheClientIsStoppedWithNoError() =
         runTest {

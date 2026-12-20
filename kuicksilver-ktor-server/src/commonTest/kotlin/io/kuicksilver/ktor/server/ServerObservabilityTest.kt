@@ -10,6 +10,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.http3.Http3Endpoint
+import io.kuicksilver.http3.abandonmentMeetsFinalFlushForTest
+import io.kuicksilver.http3.afterResponseFinForTest
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.ConnectionInfo
@@ -203,6 +205,9 @@ class ServerObservabilityTest {
     private class Recorder : KuicksilverServerEventListener() {
         val lines = Lines()
 
+        /** Completed at the first `connectionClosed`. */
+        val closed = CompletableDeferred<Unit>()
+
         override fun connectionOpened(
             protocol: HttpProtocolVersion,
             remote: InetSocketAddress?,
@@ -215,6 +220,7 @@ class ServerObservabilityTest {
             remote: InetSocketAddress?,
         ) {
             lines += "closed $protocol"
+            closed.complete(Unit)
         }
 
         override fun requestStarted(
@@ -352,6 +358,73 @@ class ServerObservabilityTest {
                     ep.close()
                 }
                 eventually { events.lines.all.size >= 4 }
+                assertEquals(
+                    listOf("opened HTTP/3.0 true", "started HTTP/3.0 /?h3", "ended HTTP/3.0 200 true", "closed HTTP/3.0"),
+                    events.lines.all,
+                )
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * A response whose FIN the transport has is complete (RFC 9114 section 4.1), also when the client, which then has all of
+     * it, closes the connection before the server's writer marked it complete: the handler is not cancelled for that close,
+     * and its call ends without a cause. Before, the connection's end in that gap cancelled a handler that had answered in
+     * full as abandoned, and `requestEnded` reported the 200 with a cause. The hook holds the gap until the connection is
+     * gone and the engine's abandonment watch has met the flush: before the fix, the watch cancelled the handler there,
+     * the hook's wait with it.
+     */
+    @Test fun aResponseWhoseFinWasHandedOverIsCompleteThoughTheClientClosedAtOnce() =
+        h3ServerTest {
+            val events = Recorder()
+            val handler = CompletableDeferred<String>()
+            val (server, port) =
+                tlsServer({ observability { eventListener = events } }) {
+                    routing {
+                        get("/") {
+                            try {
+                                call.respondText("ok")
+                                handler.complete("answered")
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                handler.complete("cancelled: ${e.message}")
+                                throw e
+                            }
+                        }
+                    }
+                }
+            val closedInTheGap = CompletableDeferred<Boolean>()
+            val watchMetTheFlush = CompletableDeferred<Unit>()
+            server.engine.h3ConnectionForTest = { conn ->
+                @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                conn.abandonmentMeetsFinalFlushForTest { watchMetTheFlush.complete(Unit) }
+                @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                conn.afterResponseFinForTest {
+                    // the FIN is the transport's: the client reads the whole body and closes the connection meanwhile
+                    closedInTheGap.complete(kotlinx.coroutines.withTimeoutOrNull(10.seconds) { conn.quic.closed.await() } != null)
+                    kotlinx.coroutines.withTimeoutOrNull(10.seconds) { watchMetTheFlush.await() }
+                }
+            }
+            try {
+                val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+                try {
+                    val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                    assertEquals(
+                        "ok",
+                        c
+                            .request(get("/?h3"))
+                            .body
+                            .readFullBody()
+                            .decodeToString(),
+                    )
+                    c.close()
+                } finally {
+                    ep.close()
+                }
+                assertTrue(withTimeout(15.seconds) { closedInTheGap.await() }, "the connection did not close while the writer waited")
+                assertEquals("answered", withTimeout(15.seconds) { handler.await() })
+                assertTrue(watchMetTheFlush.isCompleted, "the abandonment watch did not meet the final flush")
+                withTimeout(15.seconds) { events.closed.await() } // the last of the four: after the call's end
                 assertEquals(
                     listOf("opened HTTP/3.0 true", "started HTTP/3.0 /?h3", "ended HTTP/3.0 200 true", "closed HTTP/3.0"),
                     events.lines.all,

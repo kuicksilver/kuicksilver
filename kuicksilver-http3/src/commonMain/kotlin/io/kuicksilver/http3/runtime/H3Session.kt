@@ -355,6 +355,27 @@ internal class H3Session(
             testHooksFor(v)?.beforeResponseFinForTest = v
         }
 
+    /**
+     * Test hook: runs in a server's response writer once the stream's FIN was handed over (its final flush returned), before
+     * the response is marked complete ([ServerRequestImpl.responseComplete]), on both ends of a response: the pump's, after
+     * the application closed the content, and [io.kuicksilver.http3.Http3ResponseWriter.finish]'s.
+     */
+    internal var afterResponseFinForTest: (suspend (QuicStream) -> Unit)?
+        get() = testHooks?.afterResponseFinForTest
+        set(v) {
+            testHooksFor(v)?.afterResponseFinForTest = v
+        }
+
+    /**
+     * Test hook: an abandonment of a server's request (the connection's end, a STOP_SENDING) met the response's final flush
+     * under way and is about to wait for it ([ServerRequestImpl.awaitFinalFlushSettled]).
+     */
+    internal var abandonmentMeetsFinalFlushForTest: (() -> Unit)?
+        get() = testHooks?.abandonmentMeetsFinalFlushForTest
+        set(v) {
+            testHooksFor(v)?.abandonmentMeetsFinalFlushForTest = v
+        }
+
     /** Test hook: a request's STOP_SENDING watch was started, before it is stored in [ServerRequestImpl.stopWatch]. */
     internal var stopWatchStartedForTest: ((ServerRequestImpl, kotlinx.coroutines.Job) -> Unit)?
         get() = testHooks?.stopWatchStartedForTest
@@ -1173,6 +1194,32 @@ internal class H3Session(
     }
 
     /**
+     * [countClientReset] from a request's body pump, with [responseComplete] read once a final flush of [req]'s response
+     * under way has settled, as the stop watch waits before it counts a stop: an H3_NO_ERROR reset that meets the flush
+     * after its FIN was handed over follows a complete response and is free. Only that reset waits (no other is free either
+     * way). The wait lasts until that flush settles, which can include the trailers' bytes and so their flow-control
+     * credit; a flush that fails leaves the response incomplete and the reset counts. A pump cancelled meanwhile reads the
+     * flag as it is, as before.
+     */
+    suspend fun countClientResetAfterFinalFlush(
+        e: Throwable?,
+        responseComplete: () -> Boolean,
+        req: ServerRequestImpl?,
+    ) {
+        if (isServer && req != null && !responseComplete()) {
+            val reset = transportCause(e ?: return) as? QuicException.StreamError.Reset
+            if (reset != null && reset.initiator == Initiator.Peer && reset.code == Http3ErrorCode.NO_ERROR) {
+                try {
+                    req.awaitFinalFlushSettled()
+                } catch (_: CancellationException) {
+                    // the pump is cancelled (the connection is gone): no wait, the count below decides with the flag as it is
+                }
+            }
+        }
+        countClientReset(e, responseComplete(), req)
+    }
+
+    /**
      * Server: the client stopped our response to [req] (STOP_SENDING, any code) before it was complete. That abandons the
      * request as a reset does (the engine cancels its handler, the stream's credit comes back), so it spends a token of
      * [resetBudget] too, once per request whichever of its stop and reset came first: without it, complete requests stopped
@@ -1379,6 +1426,8 @@ internal class H3TestHooks {
     var afterResponseHeadersForTest: (suspend (QuicStream) -> Unit)? = null
     var atResponseContentEndForTest: (suspend (QuicStream) -> Unit)? = null
     var beforeResponseFinForTest: (suspend (QuicStream) -> Unit)? = null
+    var afterResponseFinForTest: (suspend (QuicStream) -> Unit)? = null
+    var abandonmentMeetsFinalFlushForTest: (() -> Unit)? = null
     var stopWatchStartedForTest: ((ServerRequestImpl, kotlinx.coroutines.Job) -> Unit)? = null
     var beforeFailTransportCloseForTest: (suspend () -> Unit)? = null
     var beforeCloseTransportCloseForTest: (suspend () -> Unit)? = null

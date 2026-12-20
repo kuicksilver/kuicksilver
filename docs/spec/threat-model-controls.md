@@ -445,7 +445,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>164 controls in 49 test classes</summary>
+<details><summary>165 controls in 49 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
@@ -481,7 +481,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ReadSideFailureTest`: `negative_aResetTheReadGetsKeepsTheBytesReceivedBefore`, `negative_anAbortSendsNoFinAheadOfItsReset`
 - `RequestFieldsTest`: `negative_aLowerCaseContentLengthIsSentOnce`, `negative_aLowerCaseContentLengthNeverComesWithTransferEncoding`, `negative_anApplicationsHostFieldIsNotSent`, `negative_hostFieldDiffersComparesTheAuthorityThatIsSent`, `negative_teGoesOutOnlyAsTrailers`, `negative_teOverHttp1ComesWithItsConnectionOption`
 - `SendFailuresTest`: `negative_anEndReadDuringAFailingSendGetsItsFailure`
-- `ServerH1BodyTest`: `negative_aCutUploadFailsTheHandlersReadAvailable`
+- `ServerH1BodyTest`: `negative_aCutBufferedWithTheHeadCancelsTheHandlerBeforeItRuns`, `negative_aCutUploadFailsTheHandlersReadAvailable`
 - `ServerH1ClientGoneTest`: `negative_aTlsTruncationCancelsAnUnansweredHandler`
 - `ServerH1ContentLengthTest`: `negative_bytesThatDoNotMatchADeclaredLengthAreNotSent`, `negative_noUnsafeRequestIsProcessedAfterACutResponse`, `negative_writerWithFewerBytesThanDeclaredCutsTheConnection`, `negative_writerWithMoreBytesThanDeclaredCutsTheConnection`
 - `ServerH1ContinueMalformedBodyTest`: `negative_aMalformedBodyAfterTheEnginesContinueGets400RightAfterIt`, `negative_aMalformedBodyDecidedBeforeTheEnginesContinueGets400RightAfterIt`
