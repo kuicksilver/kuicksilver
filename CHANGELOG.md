@@ -140,7 +140,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   with bytes after it fail the same way. Before, such a certificate passed both and failed only when a context took it,
   as a native error.
 - TLS, input validation: a chain given to `QuicTlsSession.verifyPeer` (and so any verifier's own input) with a
-  certificate that is not exactly one DER object (bytes after it, or a longer outer length than DER's) is refused as
+  certificate whose outer encoding is not exactly one DER object (bytes after it, or a longer outer length than DER's) is refused as
   `VerifyReason.BadEncoding` under every trust, before a platform or application verifier is asked; the JDK and
   Android verifiers read only the certificate at the start and verified that prefix. In a handshake OpenSSL already
   refuses a certificate with bytes after it with `decode_error` (50).

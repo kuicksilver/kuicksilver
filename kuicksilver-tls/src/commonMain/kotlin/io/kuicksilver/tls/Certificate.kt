@@ -193,6 +193,7 @@ internal object Der {
             } catch (_: RuntimeException) {
                 return false
             }
+        // tlv read the header, so b[1] exists, and b[2] too when the long form (bit 0x80) is set
         val first = b[1].toInt() and 0xff
         val lengthOctets = first and 0x7f
         val longerThanMinimal =
