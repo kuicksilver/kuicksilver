@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <openssl/crypto.h>
 #include "ksl.h"
 
 #define H(x) ((jlong)(intptr_t)(x))
@@ -28,11 +29,11 @@ static bytes get_bytes(JNIEnv *e, jbyteArray a) {
         (*e)->GetByteArrayRegion(e, a, 0, (jsize)b.n, (jbyte *)b.p);
     return b;
 }
-/* zeroes scratch that held secrets (session state, keylog, exporter output, plaintext); volatile so the store before free/return stays */
+/* zeroes scratch that held secrets (session state, keylog, exporter output, plaintext): OPENSSL_cleanse, as the C core does, which
+   the compiler cannot drop as a dead store before free/return */
 static void wipe(void *p, size_t n) {
-    volatile uint8_t *v = p;
-    while (n--)
-        *v++ = 0;
+    if (p && n)
+        OPENSSL_cleanse(p, n);
 }
 static void drop(bytes *b) {
     if (b->p) {
