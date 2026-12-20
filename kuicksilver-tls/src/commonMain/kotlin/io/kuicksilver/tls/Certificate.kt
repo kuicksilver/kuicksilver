@@ -176,22 +176,30 @@ internal object Der {
     /** The content octets of the OID 1.3.6.1.5.5.7.1.24 (id-pe-tlsfeature). */
     private val TLS_FEATURE_OID = byteArrayOf(0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x01, 0x18)
 
-    /**
-     * The bytes after the outer SEQUENCE of [b], 0 when it fills [b]; null when even that SEQUENCE cannot be read (the platform
-     * verifiers decide about such input, as before).
-     */
-
     /** "1 byte", "2 bytes". */
     fun bytes(n: Int): String = if (n == 1) "1 byte" else "$n bytes"
 
-    fun bytesAfter(b: ByteArray): Int? =
-        try {
-            tlv(b, 0, b.size).takeIf { it.tag == 0x30 }?.let { b.size - it.end }
-        } catch (_: TlsException.Config) {
-            null
-        } catch (_: RuntimeException) {
-            null
-        }
+    /**
+     * Whether [b] is a SEQUENCE that is not exactly one DER object: bytes after it (RFC 5280 section 4.1), or an outer length
+     * longer than its shortest form (DER, X.690 section 10.1: `30 81 05`, `30 83 00 01 4a`). False when even that SEQUENCE
+     * cannot be read: the platform verifiers decide about such input, as before.
+     */
+    fun notOneDerSequence(b: ByteArray): Boolean {
+        val outer =
+            try {
+                tlv(b, 0, b.size).takeIf { it.tag == 0x30 } ?: return false
+            } catch (_: TlsException.Config) {
+                return false
+            } catch (_: RuntimeException) {
+                return false
+            }
+        val first = b[1].toInt() and 0xff
+        val lengthOctets = first and 0x7f
+        val longerThanMinimal =
+            first and 0x80 != 0 &&
+                ((b[2].toInt() and 0xff) == 0 || (lengthOctets == 1 && outer.end - outer.start < 0x80))
+        return outer.end != b.size || longerThanMinimal
+    }
 
     fun parseCertificate(b: ByteArray): CertificateFields {
         val cert = tlv(b, 0, b.size)
