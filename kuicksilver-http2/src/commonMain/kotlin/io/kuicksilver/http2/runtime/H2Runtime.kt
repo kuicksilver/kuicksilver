@@ -1308,14 +1308,17 @@ internal class H2Runtime(
                 var off = 0
                 while (off < n) {
                     if (!sendable(s)) return
-                    val k = sendStep(s) { sendData(s.id, buf, off, n - off, endStream = last) } ?: continue
+                    // our side ends in the core's section that queues END_STREAM (it does so only on the frame that takes
+                    // the rest): once the writer may send it, the client may close the connection, and a stream ended both
+                    // ways is not failed for that (a complete response, RFC 9113 section 8.1)
+                    val k =
+                        sendStep(s) {
+                            sendData(s.id, buf, off, n - off, endStream = last).also { if (last && it == n - off) s.localEnded = true }
+                        } ?: continue
                     off += k
                     if (k == 0) awaitWindow(s, stallMillis, stallError)
                 }
-                if (last && n > 0) {
-                    lock.withLock { s.localEnded = true }
-                    return
-                }
+                if (last && n > 0) return // ended with the last frame, above
             }
             if (!end) return
             while (true) {
@@ -1323,11 +1326,9 @@ internal class H2Runtime(
                 // read before trying: the writer may write the frame in the way between the try and the wait
                 val seen = written.value
                 beforeEndStreamForTest?.invoke()
-                val ended = sendStep(s) { endStream(s.id) } ?: continue
-                if (ended) {
-                    lock.withLock { s.localEnded = true }
-                    return
-                }
+                // our side ends in the section that queues END_STREAM, as for the last DATA frame above
+                val ended = sendStep(s) { endStream(s.id).also { if (it) s.localEnded = true } } ?: continue
+                if (ended) return
                 waitWithin(s, stallMillis, stallError) { written.first { it != seen } }
             }
         } catch (e: CancellationException) {
@@ -1572,8 +1573,10 @@ internal class H2Runtime(
                 else -> null
             }
         checkOwnSection(s, fault, fields)
-        guarded(s) { sendHeaders(s.id, listOf(":status" to status.toString()) + fields, endStream, neverIndexed) }
-        lock.withLock {
+        // in the core's section that queues the head: a head with END_STREAM ends our side before the writer may send it
+        // (see sendBody)
+        guarded(s) {
+            sendHeaders(s.id, listOf(":status" to status.toString()) + fields, endStream, neverIndexed)
             if (endStream) s.localEnded = true
             if (s.connect && status in 200..299) s.tunnel = true // RFC 9110 section 9.3.6
         }
@@ -1598,8 +1601,10 @@ internal class H2Runtime(
         check(!lock.withLock { s.tunnel }) { "no trailers on the tunnel of stream ${s.id} (RFC 9113 section 8.5)" }
         // RFC 9110 section 6.5.1: no field whose definition does not permit trailers (host, content-length)
         checkOwnSection(s, H2Messages.ownTrailerFault(fields), fields)
-        guarded(s) { sendHeaders(s.id, fields, endStream = true, neverIndexed = neverIndexed) }
-        lock.withLock { s.localEnded = true }
+        guarded(s) {
+            sendHeaders(s.id, fields, endStream = true, neverIndexed = neverIndexed)
+            s.localEnded = true // in the section that queues END_STREAM (see sendBody)
+        }
     }
 
     /**

@@ -355,6 +355,27 @@ internal class H3Session(
             testHooksFor(v)?.beforeResponseFinForTest = v
         }
 
+    /**
+     * Test hook: runs in a server's response writer once the stream's FIN was handed over (its final flush returned), before
+     * the response is marked complete ([ServerRequestImpl.responseComplete]), on both ends of a response: the pump's, after
+     * the application closed the content, and [io.kuicksilver.http3.Http3ResponseWriter.finish]'s.
+     */
+    internal var afterResponseFinForTest: (suspend (QuicStream) -> Unit)?
+        get() = testHooks?.afterResponseFinForTest
+        set(v) {
+            testHooksFor(v)?.afterResponseFinForTest = v
+        }
+
+    /**
+     * Test hook: an abandonment of a server's request (the connection's end, a STOP_SENDING) met the response's final flush
+     * under way and is about to wait for it ([ServerRequestImpl.awaitFinalFlushSettled]).
+     */
+    internal var abandonmentMeetsFinalFlushForTest: (() -> Unit)?
+        get() = testHooks?.abandonmentMeetsFinalFlushForTest
+        set(v) {
+            testHooksFor(v)?.abandonmentMeetsFinalFlushForTest = v
+        }
+
     /** Test hook: a request's STOP_SENDING watch was started, before it is stored in [ServerRequestImpl.stopWatch]. */
     internal var stopWatchStartedForTest: ((ServerRequestImpl, kotlinx.coroutines.Job) -> Unit)?
         get() = testHooks?.stopWatchStartedForTest
@@ -1379,6 +1400,8 @@ internal class H3TestHooks {
     var afterResponseHeadersForTest: (suspend (QuicStream) -> Unit)? = null
     var atResponseContentEndForTest: (suspend (QuicStream) -> Unit)? = null
     var beforeResponseFinForTest: (suspend (QuicStream) -> Unit)? = null
+    var afterResponseFinForTest: (suspend (QuicStream) -> Unit)? = null
+    var abandonmentMeetsFinalFlushForTest: (() -> Unit)? = null
     var stopWatchStartedForTest: ((ServerRequestImpl, kotlinx.coroutines.Job) -> Unit)? = null
     var beforeFailTransportCloseForTest: (suspend () -> Unit)? = null
     var beforeCloseTransportCloseForTest: (suspend () -> Unit)? = null

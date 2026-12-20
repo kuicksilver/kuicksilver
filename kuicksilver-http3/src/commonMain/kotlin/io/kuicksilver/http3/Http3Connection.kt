@@ -365,6 +365,28 @@ public fun Http3Connection.afterRequestHeadersForTest(hook: (suspend (io.kuicksi
 }
 
 /**
+ * Test hook: [hook] runs in each response this server connection sends, with the response's stream, once its FIN was
+ * handed to the transport and before the response is marked complete (see `H3Session.afterResponseFinForTest`); null
+ * removes it. A test holds that moment, for instance until the client, which has the whole response, closed the connection
+ * ([abandonmentMeetsFinalFlushForTest] says when the engine's abandonment watch has seen it).
+ */
+@InternalKuicksilverApi
+public fun Http3Connection.afterResponseFinForTest(hook: (suspend (io.kuicksilver.quic.QuicStream) -> Unit)?) {
+    session.afterResponseFinForTest = hook
+}
+
+/**
+ * Test hook: [hook] runs when an abandonment of one of this server connection's requests (the connection's end, a
+ * STOP_SENDING) meets the response's final flush under way, before it waits for that flush to settle (see
+ * `H3Session.abandonmentMeetsFinalFlushForTest`); null removes it. With [afterResponseFinForTest], a test holds the
+ * flush until the abandonment has seen it, without a fixed wait.
+ */
+@InternalKuicksilverApi
+public fun Http3Connection.abandonmentMeetsFinalFlushForTest(hook: (() -> Unit)?) {
+    session.abandonmentMeetsFinalFlushForTest = hook
+}
+
+/**
  * Test hook: runs once this connection's QUIC transport ended, before its HTTP/3 session takes note and completes
  * [Http3Connection.closed]; a test holds that moment with it (see `H3Session.beforeTransportClosedForTest`).
  */
