@@ -40,8 +40,10 @@ jobs:
       build-run: ${{ steps.build.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:   # the version grammar only (tools/release/version.py)
-          sparse-checkout: tools/release/version.py
+        with:   # the version grammar (tools/release/version.py) and the version default it reads
+          sparse-checkout: |
+            tools/release/version.py
+            build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: 'release: version and branch'
@@ -50,6 +52,9 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           python3 -I tools/release/version.py check release "$VERSION" || { echo "::error::version '$VERSION' is not X.Y.Z[-alpha|beta|rcN]"; exit 1; }
+          # the commit is the line of that version: its default (X.Y.Z-SNAPSHOT) has the same X.Y.Z (docs/release.md, step 2)
+          line=$(python3 -I tools/release/version.py base) || { echo "::error::no version default in this commit (tools/release/version.py default)"; exit 1; }
+          [ "${VERSION%%-*}" = "$line" ] || { echo "::error::version '$VERSION' is not of this commit's line $line (its default is $line-SNAPSHOT)"; exit 1; }
           [ "$REF" = refs/heads/main ] || { echo "::error::releases are cut from main, not $REF"; exit 1; }
       - name: 'release: green build.yml for this commit'
         id: build
