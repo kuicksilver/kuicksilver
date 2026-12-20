@@ -144,7 +144,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   CI setup action and `perf.yml` read it, and `tools/check/pins.sh` fails on any `jvmToolchain`,
   `JavaLanguageVersion.of`, `java-version` or `eclipse-temurin` tag of another version. The Temurin and Ubuntu 24.04
   image digests live in `tools/ci/matrix.sh`, which the scripts source; `pins.sh` fails on an image tag pinned to two
-  digests, on an image a Dockerfile takes with `COPY --from=` or `RUN --mount=from=` without a digest, and on a
+  digests, on an image a Dockerfile takes with `COPY --from=` or `RUN --mount=from=` (continued lines joined,
+  `ONBUILD` too) without a digest, and on a
   `pip install` without `--require-hashes` (a continued command read as one line and cut at `&&`, `||`, `;` and `|`,
   a `--require-hashes` in a comment not counted, global options with their values before `install`), Dockerfiles,
   Containerfiles and `.clusterfuzzlite/` included. It has negative controls now (`pins-test.sh`).

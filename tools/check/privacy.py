@@ -16,20 +16,27 @@ right before or after it (a digit, '_' or '.' is a boundary), so a host or accou
 inside identifiers is not found in them. build-paths.py holds every name to the word rule over built artifacts, where
 a name inside a longer identifier is the common false positive. A name with letters outside ASCII is also looked for
 as it is, lower, upper and title case, in UTF-8 and UTF-16 (`literals`; Python's case folding on bytes is ASCII only).
+Threat model: these checks keep the maintainer's own data from leaking by accident (a build path in a .pyc, a name
+in a fuzz input, a jar or a log someone commits); they are no defence against someone who crafts an archive to slip a
+name past them. docs/process.md, "Privacy pre-push hook", lists the hand-crafted cases left open.
 Binary content (`pieces`): the bytes as they are, each run of four or more printable ASCII characters written as
 UTF-16 (LE or BE; build-paths.py takes the same runs from `utf16_runs`), the entries of a zip (a jar, an AAR; also one
-after other bytes) and their names, every member of a gzip stream and a zlib stream, nested archives two levels deep.
-It fails closed: what is not read to its end is a finding of its own, `not fully scanned (<why>)`, so the push is
-refused: a zip that does not open, a zip local header without a central directory, an entry that is encrypted,
-corrupt (a bad CRC) or truncated, more than MAX_ENTRIES entries, more than MAX_INFLATED bytes inflated from one blob
-(a bomb), a corrupt or truncated gzip or zlib stream (what it gave before the error is still read), an archive
-nested deeper than MAX_DEPTH, a blob over MAX_BLOB. KSL_PRIVACY_MAX_ENTRIES and KSL_PRIVACY_MAX_INFLATED may lower the
-bounds, never raise them (the tests). A zip local header that the central directory does not list (a
-second zip in the blob, a zip cut before its directory) is not fully scanned too. Not opened: a tar's members are read
-as the tar's own bytes (a tar stores them as they are, so their text is seen; a jar inside it is the zip after other
-bytes, or an unlisted local header when another zip follows it); other compressions (xz, bzip2, zstd, brotli) are read
-as their bytes only. The paths a commit changes are published too and scanned as text;
-one that holds a name is shown by its number (`changed path N`), never as it is, and so is a zip entry's name.
+after other bytes) and their names, what lies before a zip's first entry and after its end, every member of a gzip
+stream (zero padding between them skipped) and a zlib stream, nested archives two levels deep. A stored or deflated
+entry is read from its own bytes, since zipfile stops at the size the central directory states: the stream must end at
+the stated compressed size and give the stated size and CRC. It fails closed: what is not read to its end is a finding
+of its own, `not fully scanned (<why>)`, so the push is refused: a zip that does not open, an entry that is
+encrypted, corrupt (a bad CRC), truncated or whose sizes do not match its data, a method zipfile cannot read, more
+than MAX_ENTRIES entries, more than MAX_INFLATED bytes inflated from one blob (a bomb), a corrupt or truncated gzip or
+zlib stream (what it gave before the error is still read), bytes after the last gzip member, an archive nested deeper
+than MAX_DEPTH, a blob over MAX_BLOB, a zip local header that no central directory lists (a second zip in the blob, a
+zip cut before its directory; any method zip writers use, ZIP_METHODS), more than MAX_SIGNATURES zip signatures to
+look at. KSL_PRIVACY_MAX_ENTRIES and KSL_PRIVACY_MAX_INFLATED may lower the bounds, never raise them (the tests). Not
+opened: a tar's members are read as the tar's own bytes (a tar stores them as they are, so their text is seen; a jar
+inside it is the zip after other bytes, or an unlisted local header when another zip follows it), a gzip or zlib
+stream that does not start the blob (a PNG's IDAT, a gzip inside a tar), other compressions (xz, bzip2, zstd, brotli)
+outside a zip. A merge is read against its first parent. The paths a commit changes are published too and scanned as
+text; one that holds a name is shown by its number (`changed path N`), never as it is, and so is a zip entry's name.
 Home directories: `/Users/<name>/`, `/home/<name>/` or `<drive>:\\Users\\<name>\\` (also with `/`, any case), not after
 a letter, digit, `}`, `)` or `$` (so `$tmp/home/x/` is a fixture's directory), unless <name> is in GENERIC (the tests'
 placeholder accounts: someone, builder, runner, user, ...).
@@ -90,6 +97,8 @@ MAX_BLOB = 256 << 20       # a larger blob is not read (GitHub refuses a file ov
 STEP = 1 << 20             # bytes read or inflated at a time
 ZIP_LOCAL, ZIP_END = b"PK\x03\x04", b"PK\x05\x06"
 ZIP_TAIL = 22 + 0xFFFF     # the end of central directory record lies in the last 64 KiB (its comment) and 22 bytes
+ZIP_METHODS = {0, 8, 9, 12, 14, 93, 95, 98}   # stored, deflate, deflate64, bzip2, LZMA, zstd, xz, PPMd
+MAX_SIGNATURES = 10000     # zip local header signatures looked at per blob for a header no directory lists
 ZLIB_LEVELS = {0x01, 0x5E, 0x9C, 0xDA}   # the second byte of a zlib stream without a preset dictionary, levels 0-9
 
 
@@ -168,28 +177,36 @@ def utf16_runs(data):
             yield enc, m.start(), (m.group(0)[0::2] if enc == "UTF-16LE" else m.group(0)[1::2])
 
 
-def _local_headers(data, start=0):
-    """The offsets of the zip local headers in data that look real (stored or deflated, a printable name, and for a
-    deflated one a stream that starts to inflate), at most 10000 signatures looked at. Native code holds the signature
-    as a constant; a real header is what a zip cut before its central directory, a zip glued after other bytes, or a
-    second zip in the same blob (a tar of two jars) leaves."""
-    at = data.find(ZIP_LOCAL, start)
-    for _ in range(10000):
+def _local_headers(data, gaps, where, start=0, known=None):
+    """The offsets of the zip local headers in data that look real: a method zip writers use (ZIP_METHODS), a name, and
+    a header, name, extra field and (unless a data descriptor follows) data that fit in the blob; a deflated one must
+    also start to inflate. Native code holds the signature as a constant; a real header is what a zip cut before its
+    central directory, a zip glued after other bytes, or a second zip in the same blob (a tar of two jars) leaves.
+    known(at) is true for a signature inside what a central directory accounts for: skipped, and not counted. Past
+    MAX_SIGNATURES other signatures looked at, the rest is a gap, not a pass."""
+    at, n = data.find(ZIP_LOCAL, start), 0
+    while n < MAX_SIGNATURES:
         if at < 0 or at + 30 > len(data):
             return
-        method, _t, _d, _c, _cs, _us, nlen, xlen = struct.unpack_from("<HHHIIIHH", data, at + 8)
-        name = data[at + 30:at + 30 + nlen]
-        if method in (0, 8) and 0 < nlen <= 1024 and xlen <= 4096 and len(name) == nlen \
-                and all(0x20 <= b < 0x7F for b in name):
-            if method == 0:
+        if known is not None and known(at):
+            at = data.find(ZIP_LOCAL, at + 1)
+            continue
+        n += 1
+        flags, method, _t, _d, _c, csize, _us, nlen, xlen = struct.unpack_from("<HHHHIIIHH", data, at + 6)
+        body = at + 30 + nlen + xlen
+        if method in ZIP_METHODS and nlen > 0 and body <= len(data) \
+                and (flags & 0x8 or csize == 0xFFFFFFFF or body + csize <= len(data)):
+            if method != 8:
                 yield at
             else:
                 try:
-                    zlib.decompressobj(-zlib.MAX_WBITS).decompress(data[at + 30 + nlen + xlen:at + 30 + nlen + xlen + 256], 64)
+                    zlib.decompressobj(-zlib.MAX_WBITS).decompress(data[body:body + 256], 64)
                     yield at
                 except zlib.error:
                     pass
         at = data.find(ZIP_LOCAL, at + 1)
+    if at >= 0:
+        gaps.append((where, f"more than {MAX_SIGNATURES} zip signatures"))
 
 
 def _kind(data):
@@ -203,18 +220,19 @@ def _kind(data):
     return None
 
 
-def _inflate(data, wbits, budget):
-    """(what one deflate stream at the start of data inflates to, the bytes after it, why it is not all of it or None).
-    What was inflated before an error is kept; past budget[0] bytes nothing is kept (the stream is a finding anyway,
-    and scanning a bomb's 256 MiB would only make the refusal slow)."""
+def _inflate(data, wbits, budget, start=0):
+    """(what one deflate stream at data[start:] inflates to, the offset right after it, why it is not all of it or
+    None). What was inflated before an error is kept; past budget[0] bytes nothing is kept (the stream is a finding
+    anyway, and scanning a bomb's 256 MiB would only make the refusal slow)."""
+    view = memoryview(data)
     d = zlib.decompressobj(wbits)
-    out, pos, why = bytearray(), 0, None
+    out, pos, why = bytearray(), start, None
     try:
         while not d.eof:
             if d.unconsumed_tail:
                 inp = d.unconsumed_tail
             elif pos < len(data):
-                inp, pos = data[pos:pos + STEP], pos + STEP
+                inp, pos = view[pos:pos + STEP], min(pos + STEP, len(data))
             else:
                 why = "truncated"
                 break
@@ -235,11 +253,11 @@ def _inflate(data, wbits, budget):
                 break
             if len(out) > budget[0]:
                 budget[0] = 0
-                return b"", b"", f"over the inflate budget of {_size(MAX_INFLATED)}"
+                return b"", len(data), f"over the inflate budget of {_size(MAX_INFLATED)}"
     except zlib.error:
         why = "corrupt"
     budget[0] -= len(out)
-    return out, (d.unused_data + data[pos:] if why is None else b""), why
+    return out, (pos - len(d.unused_data) if why is None else len(data)), why
 
 
 def _label(name, k, rx):
@@ -250,17 +268,19 @@ def _label(name, k, rx):
 
 def pieces(data, gaps, rx=None, where="", depth=0, budget=None):
     """(where, bytes), one at a time, for data itself and what it holds: its UTF-16 runs, a zip's entries and their names
-    (also a zip after other bytes), every member of a gzip stream, a zlib stream. What cannot be read to the end is
-    appended to gaps as (where, why): an archive that does not open, a corrupt, truncated or encrypted entry or stream,
-    more than MAX_ENTRIES entries, more than MAX_INFLATED bytes inflated in all, an archive nested deeper than MAX_DEPTH.
-    What was read before such a stop is still yielded. rx keeps an entry name that holds a name out of `where`."""
+    (also a zip after other bytes, and what lies before and after the zip), every member of a gzip stream, a zlib
+    stream. What cannot be read to the end is appended to gaps as (where, why): an archive that does not open, a
+    corrupt, truncated or encrypted entry or stream, an entry whose sizes in the directory are not its stream's, more
+    than MAX_ENTRIES entries, more than MAX_INFLATED bytes inflated in all, an archive nested deeper than MAX_DEPTH,
+    bytes after the last gzip member. What was read before such a stop is still yielded. rx keeps an entry name that
+    holds a name out of `where`."""
     budget = budget if budget is not None else [MAX_INFLATED]
     yield where, data
     for enc, at, run in utf16_runs(data):
         yield f"{where}[{enc} at byte {at}]", run
     kind = _kind(data)
     if kind is None:
-        stray = next(_local_headers(data, 1), None)
+        stray = next(_local_headers(data, gaps, where, 1), None)
         if stray is not None:
             gaps.append((where, f"a zip local header at byte {stray} without a central directory"))
         return
@@ -270,16 +290,65 @@ def pieces(data, gaps, rx=None, where="", depth=0, budget=None):
     if kind == "zip":
         yield from _zip_pieces(data, gaps, rx, where, depth, budget)
         return
-    rest, n = data, 0
-    while rest[:3] == b"\x1f\x8b\x08" or (kind == "zlib" and n == 0):
-        body, rest, why = _inflate(rest, (16 if kind == "gzip" else 0) + zlib.MAX_WBITS, budget)
+    pos, n = 0, 0
+    while True:
+        body, pos, why = _inflate(data, (16 if kind == "gzip" else 0) + zlib.MAX_WBITS, budget, pos)
         at = f"{where}[{kind}{'' if n == 0 else f' member {n + 1}'}]"
         if why is not None:
             gaps.append((at, f"{kind} stream {why}"))
         yield from pieces(body, gaps, rx, at, depth + 1, budget)
         n += 1
-        if why is not None or kind == "zlib":
+        if why is not None:
             break
+        while pos < len(data) and data[pos] == 0:   # zero padding between or after members
+            pos += 1
+        if pos >= len(data):
+            break
+        if kind == "zlib" or data[pos:pos + 3] != b"\x1f\x8b\x08":
+            rest = data[pos:]
+            if _kind(rest) is None:
+                gaps.append((at, f"{len(rest)} bytes after the {kind} stream"))
+            else:   # another archive glued after it
+                yield from pieces(rest, gaps, rx, f"{where}[after the {kind} stream]", depth, budget)
+            break
+
+
+def _entry(z, data, info, budget):
+    """(an entry's content, why it is not all of it or None). A stored or deflated entry is read from its own bytes
+    (zipfile stops at the size the directory states and checks the CRC of only that much: a directory that lies about
+    the size hides the rest); the stream must end exactly at the stated compressed size and give exactly the stated
+    size with the stated CRC. Other methods (bzip2, LZMA) are read through zipfile."""
+    at = info.header_offset
+    if info.compress_type in (0, 8) and 0 <= at and at + 30 <= len(data) and data[at:at + 4] == ZIP_LOCAL:
+        nlen, xlen = struct.unpack_from("<HH", data, at + 26)
+        start = at + 30 + nlen + xlen
+        if info.compress_type == 0:
+            body = bytearray(data[start:start + info.compress_size])
+            why = None if len(body) == info.compress_size == info.file_size else "zip entry sizes do not match its data"
+        else:
+            body, end, why = _inflate(data, -zlib.MAX_WBITS, budget, start)
+            if why is not None:
+                return body, f"zip entry {why}"
+            if end != start + info.compress_size or len(body) != info.file_size:
+                why = "zip entry sizes do not match its data"
+            budget[0] += len(body)   # charged below, once
+        if why is None and zlib.crc32(body) & 0xFFFFFFFF != info.CRC:
+            why = "zip entry CRC does not match its data"
+        return body, why
+    body, why = bytearray(), None
+    try:
+        with z.open(info) as e:
+            while True:
+                chunk = e.read(STEP)
+                if not chunk:
+                    break
+                body += chunk
+                if len(body) > budget[0]:   # its size in the directory was a lie: as for a gzip bomb
+                    budget[0], body = 0, bytearray()
+                    return body, f"zip entry over the inflate budget of {_size(MAX_INFLATED)}"
+    except Exception as e:  # a bad CRC, a truncated or unsupported entry: what was read is still scanned
+        why = f"zip entry unreadable: {type(e).__name__}"
+    return body, why
 
 
 def _zip_pieces(data, gaps, rx, where, depth, budget):
@@ -299,11 +368,21 @@ def _zip_pieces(data, gaps, rx, where, depth, budget):
             spans.append((at, at + 30 + nlen + xlen + info.compress_size))
     spans.sort()
     starts = [a for a, _ in spans]
-    for at in _local_headers(data):
+    def listed(at):
         k = bisect.bisect_right(starts, at) - 1
-        if k < 0 or at >= spans[k][1]:
-            gaps.append((where, f"a zip local header at byte {at} that its central directory does not list"))
-            break
+        return k >= 0 and at < spans[k][1]
+    for at in _local_headers(data, gaps, where, 0, listed):
+        gaps.append((where, f"a zip local header at byte {at} that its central directory does not list"))
+        break
+    # what lies before the first entry and after the end of the central directory: another archive, or text
+    end = data.rfind(ZIP_END, max(0, len(data) - ZIP_TAIL))
+    first = starts[0] if starts else max(end, 0)
+    if first > 0:
+        yield from pieces(data[:first], gaps, rx, f"{where}[before the zip]", depth, budget)
+    if end >= 0 and end + 22 <= len(data):
+        tail = data[end + 22 + struct.unpack_from("<H", data, end + 20)[0]:]
+        if tail.strip(b"\0"):
+            yield from pieces(tail, gaps, rx, f"{where}[after the zip]", depth, budget)
     if len(infos) > MAX_ENTRIES:
         gaps.append((where, f"zip has {len(infos)} entries, more than {MAX_ENTRIES}"))
         infos = infos[:MAX_ENTRIES]
@@ -318,20 +397,7 @@ def _zip_pieces(data, gaps, rx, where, depth, budget):
             if info.file_size > budget[0]:
                 gaps.append((at, f"zip entry over the inflate budget of {_size(MAX_INFLATED)}"))
                 continue
-            body, why = bytearray(), None
-            try:
-                with z.open(info) as e:
-                    while True:
-                        chunk = e.read(STEP)
-                        if not chunk:
-                            break
-                        body += chunk
-                        if len(body) > budget[0]:   # its size in the directory was a lie: as for a gzip bomb
-                            budget[0], body = 0, bytearray()
-                            why = f"zip entry over the inflate budget of {_size(MAX_INFLATED)}"
-                            break
-            except Exception as e:  # a bad CRC, a truncated or unsupported entry: what was read is still scanned
-                why = f"zip entry unreadable: {type(e).__name__}"
+            body, why = _entry(z, data, info, budget)
             budget[0] -= len(body)
             if why is not None:
                 gaps.append((at, why))
@@ -366,19 +432,32 @@ def commit_findings(sha, names_rx):
     if meta.returncode != 0:
         return [f"{short} | unreadable | git log failed"]
     out += [f"{short}:message:{line} | {kind}" for line, kind in findings(meta.stdout, names_rx)]
-    diff = _git("show", "--format=", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", sha)
+    # a merge is read against its first parent: all it brings to the branch it lands on, also what only the merge
+    # adds (an evil merge); `git show` of a merge prints only the hunks that differ from every parent
+    parents = _git("log", "-1", "--format=%P", sha).stdout.split()
+    against = [parents[0].decode(), sha] if len(parents) > 1 else [sha]
+    names = f"git diff --name-only {short}^1 {short}" if len(parents) > 1 else f"git show --name-only {short}"
+    if len(parents) > 1:
+        diff = _git("diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", *against)
+    else:
+        diff = _git("show", "--format=", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", sha)
     if diff.returncode != 0:
         return out + [f"{short} | unreadable | git show failed"]
-    added = b"\n".join(l[1:] for l in diff.stdout.split(b"\n") if l.startswith(b"+") and not l.startswith(b"+++"))
+    added, prev = [], b""
+    for l in diff.stdout.split(b"\n"):
+        if l.startswith(b"+") and not (l.startswith(b"+++ ") and prev.startswith(b"--- ")):
+            added.append(l[1:])
+        prev = l
+    added = b"\n".join(added)
     out += [f"{short}:added line {line} | {kind}" for line, kind in findings(added, names_rx)]
-    stat = _git("diff-tree", "-r", "--root", "--no-commit-id", "--numstat", "-z", "--diff-filter=d", "--no-renames", sha)
+    stat = _git("diff-tree", "-r", "--root", "--no-commit-id", "--numstat", "-z", "--diff-filter=d", "--no-renames", *against)
     if stat.returncode != 0:
         return out + [f"{short} | unreadable | git diff-tree failed"]
     for k, rec in enumerate(r for r in stat.stdout.split(b"\0") if r):
         raw = rec.split(b"\t", 2)[-1]
         # the path itself is published too; one that holds a name or home is shown by its number, not as it is
         named = findings(raw, names_rx)
-        out += [f"{short}:changed path {k + 1} (git show --name-only {short}) | {kind}" for _, kind in named]
+        out += [f"{short}:changed path {k + 1} ({names}) | {kind}" for _, kind in named]
         if not rec.startswith(b"-\t-\t"):
             continue   # a text file: its added lines are above
         path = f"changed path {k + 1}" if named else raw.decode("utf-8", "surrogateescape")

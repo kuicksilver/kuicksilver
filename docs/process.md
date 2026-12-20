@@ -707,6 +707,22 @@ also looked for in every release output by `tools/check/build-paths.py`, at scan
 allowlist and checkout fragments without their home (a worktree's directory). On a hosted runner no private name is configured, so there the
 scan finds only the runner's names; the release scan runs on the maintainer's Mac, where the names are.
 
+The hook guards against accidental leaks of the maintainer's own data (a build path in a `.pyc`, a name in a fuzz
+input, a jar or a log committed by mistake); it is no defence against someone who crafts an archive to slip a name
+past it. A merge is read against its first parent, so what only the merge adds is searched too. What a hand-crafted
+file can still get through, accepted:
+
+- the members of a tar are read as the tar's bytes only: a compressed member (a `.gz` or `.z` inside a tar) is not
+  opened, and a jar inside it only as the zip after other bytes;
+- a zlib or gzip stream that does not start the blob (a PNG's IDAT chunk, a PDF stream) is not inflated, nor are xz,
+  bzip2, zstd or brotli outside a zip;
+- a name split across two zip entries, or across two members of a stream, is not found;
+- a file Git takes for text (no NUL byte in its first 8000 bytes) is searched as the lines it adds only, not decoded;
+- a home path right after a letter or digit (a length byte in a class file's constant pool) is not taken for one: the
+  lookbehind that keeps `$tmp/home/x/` out of the findings;
+- the other way, a binary that merely starts like a zlib stream (`x^` and a byte) and is not one is refused as
+  "not fully scanned": that case fails closed.
+
 - **Signatures.** Every artifact on Maven Central and the `v<version>` tag are signed with the release key
   (`22C1F2E4FCE94B28EB2C7DB0492ABD95C8D0EC68`).
 - **SBOM.** A CycloneDX 1.6 SBOM of every publication, with the statically linked OpenSSL as a component, validated

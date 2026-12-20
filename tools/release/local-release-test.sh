@@ -627,7 +627,7 @@ hmiss negative_hookZipTooManyEntries "a.zip [|] not fully scanned [(]zip has 102
   'w(zipb([("e%d" % i, b"x") for i in range(101)] + [("s.txt", N)]))'
 hmiss negative_hookZipNestedTooDeep "\[zip entry l2.zip\] [|] not fully scanned [(]a zip archive nested more than 2 deep[)]" a.zip \
   'w(zipb([("l1.zip", zipb([("l2.zip", zipb([("s.txt", N)]))]))]))'
-hmiss negative_hookZipBadCrc "\[zip entry s.txt\] [|] not fully scanned [(]zip entry unreadable: BadZipFile[)]" a.zip \
+hmiss negative_hookZipBadCrc "\[zip entry s.txt\] [|] not fully scanned [(]zip entry CRC does not match its data[)]" a.zip \
   'z = bytearray(zipb([("s.txt", b"k" * 99 + N)])); z[14] ^= 0xFF; c = z.find(b"PK\x01\x02"); z[c + 16] ^= 0xFF; w(bytes(z))'
 hmiss negative_hookZipTruncated "a.zip [|] not fully scanned [(]zip does not open: BadZipFile[)]" a.zip \
   'z = zipb([("s.txt", b"k" * 99 + N)]); w(z[:z.find(b"PK\x01\x02")])'
@@ -650,7 +650,37 @@ hmiss negative_hookGzipTruncated "n.gz\[gzip\] [|] not fully scanned [(]gzip str
   'g = gzip.compress(b"m" * 99 + os.urandom(1 << 16)); w(g[:len(g) // 2])'
 hmiss negative_hookGzipSecondMember "n.gz\[gzip member 2\]:1 [|] local name [(]binary[)]" n.gz \
   'w(gzip.compress(b"hello " * 50) + gzip.compress(b"by " + N))'
+hmiss negative_hookZipLyingSize "\[zip entry s.txt\] [|] not fully scanned [(]zip entry sizes do not match its data[)]" a.zip \
+  'b = b"a" * 1000 + N; z = bytearray(zipb([("s.txt", b)])); crc = struct.pack("<I", zlib.crc32(b[:1000]))
+c = z.find(b"PK\x01\x02"); z[14:18] = z[c + 16:c + 20] = crc; z[22:26] = z[c + 24:c + 28] = struct.pack("<I", 1000); w(bytes(z))'
+hmiss negative_hookZipLyingCompressedSize "\[zip entry s.txt\] [|] not fully scanned [(]zip entry sizes do not match its data[)]" a.zip \
+  'co = zlib.compressobj(9, zlib.DEFLATED, -15); a = co.compress(b"b" * 5000) + co.flush(zlib.Z_FULL_FLUSH); d = a + co.compress(N) + co.flush()
+crc = zlib.crc32(b"b" * 5000)
+L = struct.pack("<4sHHHHHIIIHH", b"PK\x03\x04", 20, 0, 8, 0, 0, crc, len(a), 5000, 5, 0) + b"s.txt" + d
+C = struct.pack("<4sHHHHHHIIIHHHHHII", b"PK\x01\x02", 20, 20, 0, 8, 0, 0, crc, len(a), 5000, 5, 0, 0, 0, 0, 0, 0) + b"s.txt"
+w(L + C + struct.pack("<4sHHHHIIH", b"PK\x05\x06", 0, 0, 1, 1, len(C), len(L), 0))'
+hmiss negative_hookZipHeaderOtherMethod "a.bin [|] not fully scanned [(]a zip local header at byte 68 without a central directory[)]" a.bin \
+  'z = zipb([("s.txt", b"k" * 99 + N)], zipfile.ZIP_BZIP2); w(b"\x7fELF" + bytes(64) + z[:z.find(b"PK\x01\x02")])'
+hmiss negative_hookManyZipSignatures "a.bin [|] not fully scanned [(]more than 10000 zip signatures[)]" a.bin \
+  'z = zipb([("s.txt", b"k" * 99 + N)]); w(b"\x7fELF\0" + (b"PK\x03\x04" + b"\xff" * 26) * 10001 + z[:z.find(b"PK\x01\x02")])'
+hmiss negative_hookGzipAfterZeroPadding "n.gz\[gzip member 2\]:1 [|] local name [(]binary[)]" n.gz \
+  'w(gzip.compress(b"hello") + bytes(16) + gzip.compress(b"by " + N))'
+hmiss negative_hookBytesAfterGzip "n.gz\[gzip\] [|] not fully scanned [(]9 bytes after the gzip stream[)]" n.gz \
+  'w(gzip.compress(b"hello") + b"\x01" + zlib.compress(N)[:8])'
+hmiss negative_hookGzipBeforeAZip "a.bin\[before the zip\]\[gzip\]:1 [|] local name [(]binary[)]" a.bin \
+  'w(gzip.compress(b"by " + N) + zipb([("c.txt", b"clean")]))'
+hmiss negative_hookGzipAfterAZip "a.bin\[after the zip\]\[gzip\]:1 [|] local name [(]binary[)]" a.bin \
+  'w(zipb([("c.txt", b"clean")]) + gzip.compress(b"by " + N))'
 hmiss negative_hookNameInAPath "changed path 1 [(]git show --name-only [0-9a-f]+[)] [|] local name" "docs/zorbex-quill.txt" 'w(b"x\n")'
+# a merge is read against its first parent: a binary that only the merge adds (an evil merge) is found
+hg reset -q --hard HEAD~1; hg checkout -q -b side; hcommit UTC "side" "side"; hg checkout -q main
+TZ=UTC GIT_AUTHOR_NAME=kinchpik GIT_AUTHOR_EMAIL=339333647+kinchpik@users.noreply.github.com GIT_COMMITTER_NAME=kinchpik \
+  GIT_COMMITTER_EMAIL=339333647+kinchpik@users.noreply.github.com hg merge -q --no-ff --no-edit --no-gpg-sign side
+printf '\377\000by Zorbex Quill\001' > "$hk/w/merge.bin"; hg add merge.bin
+TZ=UTC GIT_AUTHOR_NAME=kinchpik GIT_AUTHOR_EMAIL=339333647+kinchpik@users.noreply.github.com GIT_COMMITTER_NAME=kinchpik \
+  GIT_COMMITTER_EMAIL=339333647+kinchpik@users.noreply.github.com hg commit -q --amend --no-edit --no-gpg-sign
+mhook "negative_hookEvilMergeBinary" refuse "merge.bin:1 [|] local name [(]binary[)]" main
+hg reset -q --hard HEAD^1; hg branch -q -D side; hcommit UTC "spacer2"
 hg reset -q --hard HEAD~1; python3 -I -c 'import sys, zlib
 c = zlib.compressobj(9, zlib.DEFLATED, 31); open(sys.argv[1], "wb").write(b"".join(c.compress(bytes(1 << 20)) for _ in range(300)) + c.compress(b"zorbex quill") + c.flush())' "$hk/w/bomb.gz"
 hcommit UTC "gzip bomb"; mhook "negative_hookGzipBomb" refuse "bomb.gz\[gzip\] [|] not fully scanned [(]gzip stream over the inflate budget of 256 MiB[)]" main
