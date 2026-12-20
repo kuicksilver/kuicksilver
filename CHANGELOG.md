@@ -130,8 +130,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `tools/check/negative-controls.lock`, and `tools/check/negative-controls.py` fails on a `negative_*` test in neither
   (the rule said every such test was in the threat model, which named about a quarter of them). It reads the C tests'
   `CHECK`, `EXPECT_FAIL` and table-row labels as well as `SECTION`s, and fails on a name the threat model lists that
-  is no test. The threat model now names, by section, the 1,288 controls of its security checks that it did not name
-  (120 C labels in neither list, 1,168 from the lock); the lock keeps the 1,491 others.
+  is no test, or that it qualifies with a class that does not declare it. The threat model now places, by section, the
+  1,382 controls of its security checks that its text does not name (120 C labels in neither list, 1,262 from the
+  lock): one line each in `tools/check/negative-controls.sections`, written out as
+  `docs/spec/threat-model-controls.md` with a count line in each section; the lock keeps the 1,397 others.
 - Tests: the test PKI (`TestCerts.kt`) has one source, the DER files and the Kotlin file `tools/certs/gen-testcerts.sh`
   writes; `tools/check/testcerts-sync.py` checks the ten copies in the other modules against it (four were hand copies
   nothing checked) and `--write` derives them.

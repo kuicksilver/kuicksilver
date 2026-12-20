@@ -34,27 +34,7 @@ Format: threat → mitigation → verification (positive test / **negative contr
 - **Mitigation:** an amplification limit of 3× the received bytes before address validation (RFC 9000 §8.1): **all** datagram bytes of this connection are counted, including dropped packets, each datagram exactly once (OpenSSL CVE-2026-35191); the limit is lifted only after real address validation; a client Initial ≥ 1200 bytes is mandatory, otherwise ignored; Version Negotiation is no longer than the incoming datagram; Retry when the threshold of incomplete handshakes is exceeded. An Initial with source port 0 is dropped without a reply (no socket listens on port 0, the kernel rejects the send — EINVAL — and such a forged datagram would cost the server a lost send; native-tls review, `EndpointCoreTest.initialFromSourcePortZeroDropped`); link-local IPv6 peers are not served by the accelerated transport (`ksl_udp` drops fe80::/10: the 20-byte address format does not carry a scope id).
 - **Verification:** the simulator counts bytes before validation; **negative control**: a packet beyond 3× is not sent; an Initial < 1200 bytes is ignored.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `DrainingSendsNothingTest`:
-  `negative_aCloseReplayedWithTheOneRttKeysInsidePollSendsNothingTls`,
-  `negative_bothClosingAtOnceThenDrainingSendsNothing`; `EndpointCoreTest`:
-  `negative_versionNegotiationForNoConnectionIsDropped`; `HandshakeEarlyRetransmitTest`:
-  `negative_noRetransmissionWithoutARepeatedClientHello`,
-  `negative_theEarlyRetransmissionStaysWithinTheAmplificationLimit`, `negative_theFlightIsBroughtForwardOnlyOnce`;
-  `HandshakeLimitsTest`: `negative_noUndersizedAckElicitingServerInitial`,
-  `negative_plainBigChainIsHeldByTheAmplificationLimit`; `HandshakeRebindGapsTest`:
-  `negative_aHeldPacketAfterAnAddressCountIsNotCreditedTwice`,
-  `negative_aHeldPacketCountedByAMoveWithLaterDatagramsIsNotCreditedTwice`,
-  `negative_aHeldPacketReplayedOnANewPathIsNotCreditedTwice`, `negative_theFallbackCreditsEachDatagramOnce`;
-  `HandshakeTest`: `negative_clientInitialDatagramPaddedWhenTheNextPacketDoesNotFit`,
-  `negative_serverInitialDatagramPaddedWhenTheNextPacketDoesNotFit`; `PathGapsTest`:
-  `negative_anUndersizedChallengesAnswerStartsASecondValidation`,
-  `negative_keepingAnAddressValidatedElsewhereLiftsTheAmplificationLimit`; `PathTest`:
-  `negative_alternatingCopiesDoNotResendTheFlightEachTime`,
-  `negative_aResponseBeyondTheAmplificationBudgetWaitsForMoreBytes`,
-  `negative_aStrayResponseBeyondTheAmplificationBudgetWaitsForMoreBytes`,
-  `negative_mirroredFlightCarriesNoAcknowledgement`; `ReceivePathTest`:
-  `negative_coalescedInitialInSmallDatagramIsDiscarded`.
+- **Negative controls by name:** 21 further controls: see [controls §3.1](threat-model-controls.md#s3-1).
 
 ### 3.2 Resource exhaustion
 
@@ -78,58 +58,7 @@ Security review 2026-10-14 (a suspected cost): every QUIC session and every TCP 
 
 0.3.0 status (per-path state of a peer that uses many addresses): every path, its congestion controller and the packets it counted are bounded. A server keeps at most four paths and makes paths for new client addresses from a budget (`core/PathBudget.kt`: four at once, one per second of the connection's clock after, the last one a reserve taken only once the active path was quiet for a PTO; the first path on the preferred socket has its own); a 1-RTT or 0-RTT packet from a new address that the budget or the four slots refuse is dropped before its frames, unacknowledged, with no glitch token and no close (`ConnectionStats.newPathsRefused`, qlog `packet_dropped` "rejected", reason `migration_rate` or `path_limit`). A controller outlives its path only while its packets may be acknowledged, at most four of them, so at most eight are referenced at all; past that the oldest one's packets are abandoned without a congestion signal and their frames resent on the active path (`ConnectionStats.packetsAbandoned`, qlog `packet_lost` reason `path_abandoned`). So neither memory nor the work of a loss detection grows with the addresses a peer used, and the work of abandonment is bounded per second by the budget. Negative controls: `core.PathBoundTest.aPeerChurningAddressesKeepsAtMostEightControllers`, `core.MigrationBudgetTest.negative_newAddressesBeyondTheBudgetAreDroppedUnacknowledged`, `.negative_aMigrationStormNeverClosesTheConnection`; fuzz invariants F1-F10 (`fuzz/ConnectionInvariants.kt`, `boundRules`; F9: one path per socket and peer address; F10, `responseRules`: an owed PATH_RESPONSE stays queued past a poll only while it cannot be sent, on the active path only past a whole send quantum, and then only what the datagrams it built there had no room for, the server's one socket having two addresses under E_MIGRATE's `serverAddress`, with the paths' counts of owed responses recounted from the queue); plants `tools/fuzz/plants/retired-ring-unbounded.patch`, `new-path-budget-bypassed.patch`, `refused-packet-acknowledged.patch`, `abandon-signals-active.patch`, `held-packet-credited-twice.patch`, `stray-hold-blocks-own-responses.patch`, `active-response-behind-the-window.patch`, `active-response-waits-for-the-window.patch`, `active-responses-behind-stream-data.patch`, `held-refusal-judged-with-its-replay.patch` (F6 in the harness). F6 judges a refused packet from its start to its end and, for one refused in the receive loop, the rest of its datagram; a blind spot it leaves is the receiver's own code between two held packets fed again (`replayBuffered`, after one packet's done and before the next one's start), where a token spent or a close made because of a refused held packet is attributed to no packet.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`;
-  `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`; `CidGapsTest`:
-  `negative_allowMultipleIssuesUpToThePeerLimit`, `negative_preferredAddressCidIsAdoptedOnceWithinTheLimit`,
-  `negative_retiredLocalIdsLeaveTheRegistryAtTheCap`, `negative_retirementBacklogBoundary`; `ClientH3WebSocketTest`:
-  `negative_anUnwrittenCloseIsBoundedByTheCloseWaitH3`; `ClientWebTransportTest`: `negative_sessionCapExceeded`;
-  `ConnectionCoreHandshakeGapsTest`: `negative_aLongHeaderOtherThanInitialStartsNoServerConnection`;
-  `ConnectionIdRegistryTest`: `negative_removingAConnectionLeavesOthersAndTheTableShrinksAfterAPeak`;
-  `ConnectionIdTest`: `negative_retiredIdsThatKeepRoutingNeverExceedTheCap`,
-  `negative_rotationWithAFullRetirementBacklogWaits`; `ConnectionSlotsTest`: `negative_sharedLimitsHoldUnderContention`;
-  `CryptoLevelTest`: `negative_initialBytesTlsLeftUnreadCloseTheConnectionOnceItReadsHandshake`;
-  `DatagramDrainerLatencyJvmTest`: `negative_fourGroupedFloodersDoNotHoldTheLoop`,
-  `negative_fourUngroupedFloodersDoNotHoldTheLoop`, `negative_twoGroupedFloodersDoNotHoldTheLoop`;
-  `DatagramFairnessJvmTest`: `negative_aBlackoutEndingJustAfterAProbeLeavesTheOtherGroupItsShare`,
-  `negative_aFloodDuringABlackoutLeavesTheOtherGroupItsShare`; `DatagramSendQueueTest`:
-  `negative_aDrainPassIsBoundedByWhatWasAdmitted`; `DispatchedGroupTest`: `negative_maxConnectionsHoldsAcrossLoops`,
-  `negative_perIpLimitHoldsAcrossLoops`, `negative_perIpSlotHeldUntilClose`; `EndpointCoreTest`:
-  `negative_noSlotKeptWithoutAConnection`, `negative_rttMemoryBoundedAndClientOnly`,
-  `negative_sharedSlotsBoundTheGroup`; `FlowBlockedTest`: `negative_dataBlockedFloodIsRateLimited`;
-  `FrameDispatcherGapsTest`: `negative_datagramWithLengthFieldCountsTheFieldAgainstTheLimit`,
-  `negative_repeatedStreamsBlockedAtTheSameLimitSpendsATokenEach`; `GlitchBucketTest`:
-  `negative_forgedShortHeadersFromStrangerSpendNothing`; `GroupTableTest`: `negative_probesStayLinearInThePairs`;
-  `HandshakeRebindGapsTest`: `negative_repeatedHandshakeTimeIpChangesKeepTheControllersBounded`; `LeftAddressIdsTest`:
-  `negative_aFullMemoryDropsAnExpiredIdBeforeALiveOne`, `negative_oneConnectionCannotPushOutTheOthers`;
-  `LossDetectionTest`: `negative_ecnPathsOfOneFrameAreFoundInLinearWork`,
-  `negative_groupingLostPacketsOfDistinctControllersIsLinear`; `MigrationBudgetTest`:
-  `negative_aDownloadUnderAMigrationStormIsNotStarved`, `negative_aValidationWaitingForAPeerIdCostsFiveGlitchTokens`;
-  `NativeLeakTest`: `negative_aTicketOfAnotherVersionIsClosed`, `negative_clientConstructionFailsAfterTheSession`,
-  `negative_clientConstructionFailsInTheResetToken`, `negative_compatibleUpgradeLostDuringTheHandshake`,
-  `negative_compatibleVersionUpgrade`, `negative_endedRightAfterAKeyUpdate`, `negative_handshakeFailure`,
-  `negative_keyUpdates`, `negative_missingTransportParameters`, `negative_nextKeysFailToDerive`,
-  `negative_peerLostAfterTheHandshake`, `negative_peerLostDuringTheHandshake`, `negative_resetTokensFromKeys`,
-  `negative_retry`, `negative_serverConstructionFailsAfterTheSession`, `negative_statelessReset`,
-  `negative_unexpectedKeysFromTheTlsStack`, `negative_unexpectedTicketsAreClosed`, `negative_versionNegotiationRestart`,
-  `negative_versionNegotiationWithoutACommonVersion`, `negative_zeroRttKeysDroppedOnTheirTimer`,
-  `negative_zeroRttRejected`; `PacketNumberSpaceTest`: `negative_adjacentInsertsInAnyOrderDoNotExhaustTheRanges`;
-  `PathGapsTest`: `negative_validRetirementCostsNoGlitchToken`; `PathTest`:
-  `negative_heldResponsesCostNoQueueScansPerDatagram`, `negative_responsesHeldForBudgetCostNoQueueScansPerDatagram`,
-  `negative_spoofedInitialFromNewAddressDoesNotSpinTimers`,
-  `negative_strayPathResponseTakesNoIdWithAFullRetirementBacklog`; `QuicSniTest`:
-  `negative_aHotSetOfAnswersSurvivesManyOthers`, `negative_answersNeverEvictTheBaseConfigurationsContexts`,
-  `negative_selectionsThatAreNeverAppliedLeakNoContext`, `negative_theAnswerCacheIsBounded`; `ReassemblerTest`:
-  `negative_bufferSizesStayWithinOneBufferAtTheBoundOfTheWindow`; `ResumptionBackoffTest`:
-  `negative_theHostListIsBounded`; `RetiredFinalSizesTest`: `negative_keepsNoMoreThanItsBoundAndForgetsTheOldestFirst`,
-  `negative_removedStreamsAreForgottenAndTheRestKeepTheirAge`,
-  `negative_removingEverythingLeavesAnEmptyRecordThatStillWorks`; `SendReleasedTest`:
-  `negative_anUnreadStreamHoldsNothingPastItsCredit`; `SentPacketsTest`: `negative_appendingIsAmortizedConstantWork`;
-  `ServerH3CallLifecycleTest`: `negative_clientThatOnlyPingsGetsGoAwayWhenIdle`; `ServerQuicLimitsTest`:
-  `negative_perIpLimitOfTwoRefusesTheThirdConnection`; `ServerWebSocketCloseOrderTest`:
-  `negative_h3ClientWithoutFinIsStoppedWithNoErrorAfterTheCloseWait`; `StreamManagerGapsTest`:
-  `negative_closingOurStreamGrantsThePeerNoStreams`; `StreamStateTest`:
-  `negative_theRecordOfRetiredFinalSizesIsBounded`; `WtTurnsTest`: `negative_costOverTheQuantumIsRefused`.
+- **Negative controls by name:** 90 further controls: see [controls §3.2](threat-model-controls.md#s3-2).
 
 ### 3.3 Forged Retry and tokens
 
@@ -137,10 +66,7 @@ Security review 2026-10-14 (a suspected cost): every QUIC session and every TCP 
 - **Mitigation:** the Retry Integrity Tag (RFC 9001 §5.8) is checked by the client; the client drops a second Retry, a Retry with an empty token, a Retry with SCID = the original DCID and any Retry after an accepted Initial (§17.2.5). The server token is AEAD under the endpoint key (the key lives in `ksl`) and contains the token type (Retry ≠ NEW_TOKEN, §8.1.1), the ODCID, **the Retry SCID** (0.2.0: an Initial that presents the token under another DCID is refused with `INVALID_TOKEN`, statelessly, RFC 9000 §8.1.3-§8.1.4), the client's address **and port**, and the time; lifetime 10 s; `original_destination_connection_id` and `retry_source_connection_id` are checked in the transport parameters. An Initial with an **invalid** Retry token → close with `INVALID_TOKEN`, no second Retry is sent (§8.1.2). From 0.3.0 the server issues NEW_TOKEN tokens (§8.1.3): type `0x02` (a Retry token retagged as one, or the reverse, fails the AEAD: the type byte is in the associated data and the plaintexts differ), `0x02 ‖ nonce(8) ‖ AEAD(issuedAt)` with the client's **IP only** as associated data (a NAT may pick a new port per flow; a client that moved inside the same /64 is not validated), no connection ID or other connection data (a token links nothing beyond what the client chooses to show), lifetime 24 h (`newTokenLifetime`, at most 7 days). **Forgery:** AES-256-GCM under keys generated in `ksl` (`RAND_bytes`) and never exported. Each kind (Retry, NEW_TOKEN) has its own key per generation; the 64-bit nonce is the key generation (top byte) and that key's counter (56 bits from a random start below 2^55; at 2^56 the key mints nothing more), so no nonce repeats under a key: a repeat would give away the GHASH key, that is forged tokens for any address under that key for the rest of its life (24 h for NEW_TOKEN). Random nonces would cross NIST's 2^-32 collision bound at about 6000 tokens per key-hour with 56 bits (92,000 with 64), well within reach at the stateless rate limits. A forged token costs one AEAD open: the generation byte picks the key. **What the nonce shows:** the generation byte tells a client roughly in which hour since the server started its token was issued, and two tokens of one kind how many of that kind the server minted in between — Retries sent, or for NEW_TOKEN about the handshakes confirmed — never the other kind's volume, and no client address or connection data. **Replay:** a register of SipHash fingerprints of the nonces accepted (the 0-RTT register's layout with halves of one lifetime, so an entry lives one to two lifetimes and no token is forgotten while it is valid) lets a token validate one connection (§8.1.4). It holds at least `newTokenReplayCapacity` tokens per lifetime (1,048,576 by default in at most 32 MiB, 64 stripes sized for their even share plus 10 %, made on the first token shown at 128 KiB and doubled as each stripe fills; growing keeps every fingerprint of both halves). **Fill-to-deny:** a full stripe fails closed — the token is treated as absent, never accepted twice — so filling the register only takes away the round trip tokens save, until entries age out (24–48 h after the attack stops). Filling it needs one issued token per entry: a completed handshake each (at most four tokens per connection, each for another IP the attacker owns), each shown once from its IP; at the default about 1.05–1.5 million within a day (12–18 handshakes a second for 24 h). Stripes are picked by a keyed SipHash, so an attacker cannot aim at one. Operators with more returning clients raise the capacity (32 bytes per token) or shorten the lifetime; `newTokensRejected` rising under normal traffic is the signal. The 24 h default lifetime is kept (owner decision): the capacity, not a shorter lifetime, is the knob, since a shorter lifetime also shortens the benefit for every returning client. An attacker who copies a client's token can use it from the client's IP only (its packets would come back to the client), and spends it before the client: the client then falls back to a Retry. The nonce is released only when the Initial that carried it created no connection. **Key rotation:** hourly, the keys of the last 25 generations kept so a token opens for its whole lifetime; keys live in the process only, shared by the loops of one endpoint and lost on restart (every token issued before is then rejected and treated as absent; no shared keys between processes in 0.3.0). A token that does not validate (forged, expired, another IP, replayed) is treated as **absent**, never refused with INVALID_TOKEN (§8.1.3: the client may hold a stale one); `EndpointStats.newTokensRejected` counts them. At most four tokens per connection (one at confirmation, one per new IP after a validated migration). **Client side, privacy and linkability:** a token is an identifier the server chose for this client, so presenting it links the new connection to the one it came from, across networks and NAT changes (RFC 9000 §8.1.3, §9.5 rationale); the client therefore keeps tokens only with an explicit `QuicClientConfig.tokenStore` (null by default, as quic-go), uses each once, sends one only to the server name and port it came from (`"<SNI>:<port>"`), and the KDoc and guide state the trade-off. A server cannot grow the client's memory with tokens: at most eight per connection of at most 1024 bytes are kept, every further NEW_TOKEN frame spends a glitch token, and `MemoryTokenStore` is bounded (`maxServers` × `tokensPerServer`). `ConnectionAdmission.admit` does not return `Retry` for an attempt whose address is already validated (quinn CVE-2024-45311); the default token handler never treats "no check" as success (Netty CVE-2026-44894).
 - **Verification:** the vector of RFC 9001 appendix A.4; **negative controls**: a wrong tag → Retry dropped; an expired / other-address / other-version Retry token of ours → `INVALID_TOKEN`; a Retry-type token that does not open under our keys → `INVALID_TOKEN` under a DCID in our format (an answer to our Retry), treated as absent under any other (another server's; 0.3.0; `endpoint.RetryTest.negative_retryTokenThatDoesNotOpenUnderOurDcidGetsInvalidToken`, `.tokenBoundToAddressAndPort`); a forged / expired / other-IP / replayed NEW_TOKEN token → treated as absent, no `INVALID_TOKEN` (`endpoint.NewTokenTest.negative_invalidNewTokenIsTreatedAsAbsent`, `.negative_replayedNewTokenValidatesOnce`, `.negative_retryTokenNotAcceptedAsNewTokenAndViceVersa`); a token reused under another DCID → `INVALID_TOKEN` (`endpoint.RetryTest.negative_retryTokenReusedWithOtherDcid`); empty token, SCID = ODCID, Retry after Initial → dropped; CID mismatch in the TP → `TRANSPORT_PARAMETER_ERROR`.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `NewTokenTest`: `negative_counterNeverWraps`,
-  `negative_eachTokenKindHasItsOwnKeyAndCounter`, `negative_newTokenFromOtherVersionIsNotAccepted`; `TokenStoreTest`:
-  `negative_tokenOfOtherVersionIsNotSent`.
+- **Negative controls by name:** 4 further controls: see [controls §3.3](threat-model-controls.md#s3-3).
 
 ### 3.4 Forged stateless reset and a reset oracle
 
@@ -153,17 +79,7 @@ In-process routing (0.3.0: `loops > 1` on macOS, iOS, Windows and a caller-suppl
 
 Pre-release status: with `loops > 1` each loop answers with a stateless reset only for CIDs with its own routing byte (`EndpointCore.ownerLoop`), a packet with another loop's routing byte is copied to the owner (`LoopGroup.forward`), the reset key is per loop. Verification: `StatelessResetTest.negative_resetNotFromOtherLoop` (core), `MultiLoopTest.forwardedDatagramReachesOwner` (runtime, Linux: traffic of a live connection directed to another loop → delivered to the owner, `statelessResets == 0` on all loops). Runtime review: the loops of a group start only after all of them are created (a datagram for another loop before start no longer brings the group down), the failure of one loop closes the whole group, the shared `accept` queue is closed only by the group — `runtime.LoopGroupTest.*` (in-memory sockets, all platforms). With a QUIC-LB configuration (`quicEndpointConfig { loadBalancer }`, 0.3.0, experimental) the IDs name no loop in clear: a loop answers an unknown short-header ID only when the stateless rate limit would let the answer out, its codepoint is the current or previous configuration's, it decrypts to this server's ID (up to four AES blocks, checked last, within a budget of decryptions per address and in total a second of its own, so a flood of such IDs costs at most that many) and it hashes to this loop under the group's SipHash key; an unroutable ID (codepoint 0b111) is never answered, and a datagram whose ID hashes to another loop is forwarded there (`StatelessResetTest.quicLbResetForOwnUnknownCid`, `.negative_quicLbNoResetForOtherServerId`, `.negative_quicLbNoResetForUnknownConfigId`, `.negative_quicLbNoResetForUnroutableCid`, `.negative_quicLbNoResetFromNonOwnerLoop`, `LoopGroupTest.quicLbForwardedToOwner`). Reset tokens stay per loop and per process, so the reset oracle of draft-ietf-quic-load-balancers-21 section 9.5 (two servers sharing a token key) does not arise; nonces never repeat while the process runs, so two clients never hold the same ID and token.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `CidGapsTest`: `negative_aPeerIdIsMatchedByValueForItsResetToken`,
-  `negative_peerTokensFromNewConnectionIdAreReported`; `PathTest`: `negative_owedPathResponsesGoWithAStatelessReset`,
-  `negative_rttOfAPacketToTheOldIpDoesNotFeedTheResetEstimator`; `PreferredAddressTest`:
-  `negative_noStatelessResetFromTheLeftAddressAfterARetry`,
-  `negative_noStatelessResetFromTheLeftAddressForTheIdsOfARemovedMovedConnection`,
-  `negative_noStatelessResetFromTheLeftAddressForTheMovedConnectionsIds`; `ResetTokenIndexTest`:
-  `negative_shortZeroOrUnknownNamesNoLoop`; `StatelessResetTest`: `negative_aResetToThePreferredAddressIsRecognised`,
-  `negative_quicLbDecryptionsAreRateLimited`, `negative_quicLbResetsOverTheLimitAreCountedRateLimited`,
-  `negative_resetForTheHandshakeIdEndsAClientThatGotNoOtherId`,
-  `negative_resetFromAnAddressTheIdWasNeverUsedTowardsIsIgnored`.
+- **Negative controls by name:** 14 further controls: see [controls §3.4](threat-model-controls.md#s3-4).
 
 ### 3.5 Tracking by CID and migration
 
@@ -181,96 +97,7 @@ Pre-release status: with `loops > 1` each loop answers with a stateless reset on
   - **The cost of the check:** before the ServerHello, a discarded Initial from another SCID is decrypted for it, one AEAD open per packet, a failed one counted toward the RFC 9001 §6.6 integrity limit as any other; afterwards (and for every packet once handshake data came) nothing is decrypted. A decryptable ACK-only one ends nothing and records nothing (`negative_anAckOnlyInitialFromAnotherScidBeforeTheServerHelloEndsNothing`).
   - Tests: `core.ReceivePathTest.negative_msquicProvisionalScidFailsTheHandshakeAtOnceAndSilently` (an undecryptable copy ends nothing; nothing is sent), `.negative_ackOnlyInitialFromTheClientsOwnDcidFixesTheScid`, `.negative_initialSourceConnectionIdMustBeTheScidOfTheFirstServerInitial`, `.clientDiscardsLongHeaderWithDifferentScid` (a stranger after the real ServerHello is only dropped), `core.ClientVersionLatchTest.negative_aSwitchedServerHelloInTheUpgradedVersionEndsTheHandshakeAtOnce`, `core.CidGapsTest.negative_initialPeerCidIsNeverReplaced`, `MsquicProvisionalScidTest.*`, `h3.ResumptionBackoffTest.*`.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ClientMigrationTest`: `negative_serverDisablesActiveMigration`;
-  `EndpointCoreTest`: `negative_newServerIdNeverOneAnotherConnectionRoutes`; `HandshakeRebindGapsTest`:
-  `negative_aCandidateWithoutADeadlineValidatesAgain`, `negative_aChallengeInFlightToTheAddressLeftStillValidatesIt`,
-  `negative_aHandshakeMoveLeavesTheLastChallengesTimeWithItsAddress`,
-  `negative_aMoveBackKeepsTheValidationUnderWayThere`,
-  `negative_anAddressValidatedForAmplificationIsChallengedWhenLeft`,
-  `negative_anIdAHandshakeMoveTookToTwoAddressesFollowsOnlyTheFirstClientId`,
-  `negative_anIdTheMirrorTookToTwoAddressesFollowsOnlyTheFirstClientId`,
-  `negative_aReachedAddressIsConfirmedThenSettled`, `negative_aRestoreAfterTheCandidatesDeadlineStartsAFreshValidation`,
-  `negative_aRestoreToAnAddressNothingReachedLeavesItUnvalidated`,
-  `negative_aRestoreToAnAddressTheClientWasReachedAtConfirmsIt`,
-  `negative_aRevertAfterAMigrationAwayAndBackGoesToThePathAtTheFallbackAddress`,
-  `negative_aRevertDuringTheHandshakeDoesNotTakeTheFlightAsProof`,
-  `negative_aThirdAddressSharingAPortIsNotARebindAddress`, `negative_aValidatedActiveAddressIsNotTakenByTheCandidate`,
-  `negative_aValidatedMoveIsNotReverted`, `negative_droppingTheCandidateAfterConfirmationValidatesTheActiveAddress`,
-  `negative_droppingTheCandidateLeavesAnUnprovenMoveToItsFallback`, `negative_noHandshakeMoveAfterTheHandshake`,
-  `negative_theActiveAddressAnsweringFirstFreezesTheMoves`, `negative_theCandidateAnsweringFirstTakesThePathBack`,
-  `negative_theCompletingDatagramsMoveAndTheFlightRule`, `negative_theMirrorEndsWithTheClientsHandshakeKeys`,
-  `negative_theRevertAtTheDeadlineRestoresTheValidatedAddress`; `NetworkMigratorTest`:
-  `negative_disableActiveMigrationIsRespected`, `negative_serverConnectionIsRejected`; `NwPathIdentityTest`:
-  `negative_identityToStringRevealsNoAddress`; `PathGapsTest`: `negative_aChallengePendingOnAWaitingActivePathStaysIn`,
-  `negative_aClientChangingItsIdOnTheActivePathIsWhatOtherPathsCompareWith`,
-  `negative_aFailedPathHasNoChallengePending`, `negative_aFallbackNeverTakesTheCurrentIdWithoutSeeingTheClientUseIt`,
-  `negative_aFallbackOnAnotherLocalAddressNeverTakesTheCurrentId`,
-  `negative_aFallbackTakesAValidatedPathThatCanSendThere`,
-  `negative_aLatePacketWithAnotherIdLeavesTheClientsIdAsItsNewestShowed`,
-  `negative_aLinkedIdFollowsRebindingsBackAndForthWithTheSameClientId`,
-  `negative_aMigrationAfterAFallbackComparesTheClientsIdWithThePathNowActive`,
-  `negative_aMigrationTakesTheClientIdOfTheNewestPacketFromThere`,
-  `negative_anIdThatWentToTwoAddressesFollowsOnlyTheClientIdTheyShare`, `negative_aPathChallengeFromANewAddress`,
-  `negative_aProbeDoesNotEvictAValidationStillHeardFrom`,
-  `negative_aProbeOfAPathActiveAgainBeforeItsDeferredRevalidationGoesOutWithTheSwitch`,
-  `negative_aProbeOfAPathLeftWhileItWaitedFollowsItsDeferredRevalidation`,
-  `negative_aProbeOfAPathLeftWhileItWaitedGoesOutWithTheMove`,
-  `negative_aProbeOfARevertThatGetsNoIdGivesUpAfterTheValidationTimeout`,
-  `negative_aProbeOfARevertWaitingForAnIdWaitsForTheId`,
-  `negative_aProbeWithAHighPacketNumberDoesNotAbandonLiveValidations`,
-  `negative_aProbingPacketDoesNotRaiseTheMigrationThreshold`,
-  `negative_aRebindBeforeAnyOneRttPacketOnTheActivePathStillSwitches`,
-  `negative_aResponseOnAPathWithItsOwnIdLeavesWhileTheRevertWaits`,
-  `negative_aRestartedValidationIgnoresTheEarlierChallengesAnswer`, `negative_aRetiredLinkedIdLeavesNoLinkOnTheNextId`,
-  `negative_aRevalidationOnARevertWaitingForAnIdStartsWithTheId`, `negative_aRevalidationUnderWayGoesOnAfterARevert`,
-  `negative_aRevertThatKeptTheCurrentIdFollowsOnlyTheIdBothAddressesShowed`,
-  `negative_aRevertThatKeptTheIdComparesWithTheRevertedPath`,
-  `negative_aRevertWaitingAfterALinkEndsOnlyWithTheLinkedClientId`,
-  `negative_aRevertWaitingOnAnotherLocalAddressLinksTheIdToNone`,
-  `negative_aRevertWithEverySlotTakenEvictsTheRightPath`,
-  `negative_aServerValidationWaitingForAnIdStartsAfreshWhenItsPathBecomesActive`,
-  `negative_aServerValidationWithNoIdToSendWithFailsForLackOfAnId`,
-  `negative_aStaleAddressIsValidatedAfreshOncePerStaleness`,
-  `negative_aSwitchAwayFromARevertWaitingForAnIdTakesThatIdNowhere`,
-  `negative_aSwitchForgetsComparisonsWithThePathItLeft`, `negative_aValidationOfUnknownTimeIsNotTheMostRecent`,
-  `negative_clientWithoutSpareIdWaitsInsteadOfProbing`, `negative_evictionSparesTheActiveAndTheLastValidatedPath`,
-  `negative_fallbackIsOnlyAnotherValidatedPath`, `negative_newConnectionIdDoesNotRestartARunningValidation`,
-  `negative_onlyAFailedPathIsValidatedAgainAfterItsStandby`, `negative_pathResponsesStayWithTheirPath`,
-  `negative_previousPathRevalidation`, `negative_theClientsIdIsWhatItsHighestNumberedPacketCarried`,
-  `negative_theCurrentIdGoesToANewAddressOnlyWhenTheClientUsedItThere`, `negative_theIdTheClientUsedOnANewPathIsNoted`,
-  `negative_theOldPathKeepsItsIdForADeferredRevalidation`; `PathInfoTest`: `negative_pathInfoToStringHasNoConnectionId`;
-  `PathSeenRecentlyTest`: `negative_anAddressValidatedJustNowWithNoPacketSinceCountsAsSeenRecently`,
-  `negative_aRevertToAnAddressHeardJustNowSkipsItsValidation`; `PathTest`:
-  `negative_aClientThatChangedItsIdDoesNotEndTheWait`,
-  `negative_aFailedValidationRevertsToTheLastValidatedPeerAddressFromItsOwnLocalAddress`,
-  `negative_anAddressValidatedLongAgoOnThePreferredSocketIsValidatedAgain`,
-  `negative_anAddressValidatedThroughThePreferredSocketKeepsTheConnectionOnTheOriginalAddress`,
-  `negative_aNewPathFailingWhileThePreviousIsValidatedAgainRevertsToIt`,
-  `negative_aPostponedValidationRunsWhenThePathIsActiveAgain`, `negative_aRetirePriorToThatRetiresTheKeptIdEndsTheWait`,
-  `negative_aRevertedPathWaitingForAnIdSendsNothingUntilOneArrives`,
-  `negative_aRevertOnTheSameLocalAddressKeepsOnePathPerPeerAddress`,
-  `negative_aRevertToAPathOnAnotherLocalAddressNeverTakesTheCurrentId`,
-  `negative_aRevertWithEveryPathSlotTakenDoesNotClose`,
-  `negative_aStaleRevertWaitingForAnIdIsNotFailedByAValidationItCannotRun`,
-  `negative_aStrayDatagramThatBuildsNothingRetiresNoPeerId`,
-  `negative_aStrayResponseWaitingForASpareIdLeavesThePathsOwnResponses`,
-  `negative_aStrayResponseWaitingForRetirementRoomLeavesThePathsOwnResponses`,
-  `negative_aSuccessfulRevalidationOfAStaleAddressAllowsTheNextOne`,
-  `negative_aSwitchToAnotherSocketNeverTakesTheIdOfTheOldOne`,
-  `negative_initialThatCompletesNothingDoesNotMoveThePathInsideThePto`,
-  `negative_racedHandshakePacketDoesNotValidateTheSpoofedAddress`,
-  `negative_spoofedAddressKeptFreshFallsBackToTheClientWithinTheValidationTimeout`,
-  `negative_spoofedCopyOfTheCompletingDatagramOnlyDelaysTheHandshake`,
-  `negative_theClientsPacketsWithTheSameIdEndTheWait`, `negative_theFallbackChoiceReservesNoIdForThePathsItPasses`,
-  `negative_theFallbackNeverMovesToThePreferredAddressBeforeTheClientDid`; `PreferredAddressTest`:
-  `negative_theCarriedPreferredProbeNeverMovesTheActivePathWithTheIdUsedTowardTheOriginalAddress`,
-  `negative_theMoveToThePreferredAddressNeverTakesTheIdUsedTowardTheOriginalOne`; `QuicLbTest`:
-  `negative_configIdSevenRejected`, `negative_encryptedWithoutReservationRejected`, `negative_nonceUnder4Rejected`,
-  `negative_plaintextWithoutReservationRejected`, `negative_reservationFailureGoesUnroutable`,
-  `negative_reservationMustMatchTheNonceSpace`, `negative_sidPlusNonceOver19Rejected`; `ZeroRttTest`:
-  `negative_zeroRttFromAnotherAddressWithMigrationOffMakesNoPath`,
-  `negative_zeroRttFromARebindingAddressLeavesOnePathThere`.
+- **Negative controls by name:** 116 further controls: see [controls §3.5](threat-model-controls.md#s3-5).
 
 ### 3.6 Certificate substitution / MITM
 
@@ -280,70 +107,7 @@ Pre-release status: with `loops > 1` each loop answers with a stateless reset on
 
 0.3.0 status (curl #23475 class, host verification where peer verification is off): no client configuration verifies the chain without the name: `ksl` refuses a client without a verify name unless the session verifies nothing (`KSL_VERIFY_NONE`, which only C tests use: `KslContext.verifyModeFor` never picks it for a client), and under `Custom` and `Tofu`, which validate no chain in `ksl`, the shared matcher checks the leaf after the application's or the store's yes (`negative_customVerifierMustCheckName`). `Tofu` stored the key for the host before that check, though: a server presenting another name's certificate on first contact (a default virtual host, or someone on the path) was refused, but its key stayed pinned for the host and the host's own key failed with `PinMismatch` from then on. The name is now checked before the store is read or written (`VerificationNegativeTest.negative_tofuStillChecksTheNameOnFirstUse`). The store was also written when the chain was verified, before the server's CertificateVerify and Finished proved it holds the key, so a first contact that failed after its certificate still pinned the presented key; the key is now held until the handshake completed and stored only then, over TCP (after the checks that follow the handshake) and QUIC (`QuicTlsSession.commitTrust`, which the connection runtime awaits before `connect` returns, within what is left of `handshakeTimeout`: a store that does not answer is cancelled and the connection fails with a handshake timeout, `api.TofuRuntimeTest`) (`TofuCommitTest.negative_tcpFirstContactThatFailsAfterTheCertificatePinsNothing`, `.negative_quicFirstContactThatFailsAfterTheCertificatePinsNothing`). A QUIC resumption whose name has no stored key (a store that lost it) remembers nothing; the next full handshake does.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `AppleBuiltPathTest`: `negative_secTrustRefusalOfAWeakChainIsBadCertificate`;
-  `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`; `ChainSecurityLevelTest`:
-  `negative_chainTooLongIsUnknownIssuerWithItsAlert`, `negative_platformPathWithGenericAlertsSendsHandshakeFailure`;
-  `ClientAlertJdkServerTest`: `negative_aJdkServerReadsTheAlertOfAClientThatRefusesItsCertificate`;
-  `ClientCaFileWatcherTest`: `negative_bundleWithoutAValidCertificateKeepsOldAndWarnsOnce`; `ClientHostPinsTest`:
-  `negative_aMismatchFailsOnEveryProtocolNamingTheHostAndTheChain`, `negative_anAltSvcAlternativeMeetsTheOriginsPins`,
-  `negative_anHttpsRecordTargetMeetsTheOriginsPins`, `negative_aRedirectMeetsTheNewHostsPins`,
-  `negative_aResumedConnectionIsHeldToThePins`, `negative_aTunnelCarriesTheOriginsPinsAndTheProxyHopItsOwn`,
-  `negative_coalescingNeedsEqualPins`, `negative_h2CoalescesOnlyHostsWithEqualPins`,
-  `negative_h3CoalescesOnlyHostsWithEqualPins`, `negative_noSpellingOfAPinnedHostEscapesThePins`,
-  `negative_pinsNeverReplaceTheTrust`, `negative_pinsOnTofuOrCustomAreRefused`,
-  `negative_pinsWithAPinnedTrustAreRefused`, `negative_proxyPinsWithAPinnedProxyTrustAreRefused`,
-  `negative_theScopeIsLeafByDefault`, `negative_zeroRttIsHeldToThePins`; `H1CloseNotifyRuleTest`:
-  `negative_aResponseRecordTheClientCannotDecryptEndsWithItsAlertAndAFin`; `HandshakeTest`:
-  `negative_serverDefersOneRttUntilFinished`; `HostMatchTest`: `negative_commonNameIsNeverUsed`,
-  `negative_dnsNameSpellingAnAddressIsNoIpId`, `negative_ipv4WithLeadingZerosIsNoAddress`,
-  `negative_namesAndAddressesTheLeafDoesNotCarry`, `negative_partialWildcardMatchesNothing`; `HostNameTest`:
-  `negative_nonAsciiHostRejected`, `negative_sloppyIdentifiersRejected`; `HostPinsTest`:
-  `negative_badPatternsAreRefused`, `negative_badPinsAreRefusedWithTheReason`,
-  `negative_hostSpellingsDoNotEscapeThePins`; `HttpPairSuite`: `negative_untrustedServerIsRefused`;
-  `IdentityFileWatcherTest`: `negative_expiredChainKeepsOldAndWarnsOnce`; `KqTest`: `negative_untrustedServerFails`;
-  `PlatformBuiltPathJvmTest`: `negative_jdkRefusalOfAWeakChainIsBadCertificate`,
-  `negative_platformRefusesAWeakIntermediateOnItsPath`; `PlatformTrustJvmTest`:
-  `negative_aCertificateTheJdkDoesNotParseIsBadEncoding`; `QuicHandshakeTest`:
-  `negative_oddTimeCertificateNameMismatchFailsCleanly`; `QuicSniApiTest`:
-  `negative_noSniWithoutDefaultIdentityClosesWithMissingExtension`, `negative_selectorFailureClosesWithInternalError`,
-  `negative_unknownNameClosesWithUnrecognizedName`; `QuicSniTest`: `negative_overrideClientAuthAndPinsAreInEffect`,
-  `negative_randomSelectorAnswersNeverCrossIdentities`, `negative_ticketIsNotOfferedUnderAnotherName`,
-  `negative_ticketOfOneIdentityIsNotResumedUnderAnother`, `negative_unknownNameEndsWithUnrecognizedName`;
-  `ReloadableCaResumptionTest`: `negative_quicTicketFromBeforeCaReloadIsNotResumed`,
-  `negative_tls12TicketFromBeforeCaReloadIsNotResumed`; `ReloadableCaTest`:
-  `negative_caReissuedOnTheSameKeyVoidsTickets`, `negative_connectionAcceptedBeforeReloadUsesTheBundleOfItsClientHello`,
-  `negative_quicCertificateArrivingAfterReloadIsCheckedAgainstTheNewBundle`, `negative_recheckChecksCaPinsOnTheNewPath`,
-  `negative_recheckRefusesAnAnchorBelowTheSecurityLevel`; `ReloadableIdentityTest`:
-  `negative_clientTicketOfAnotherClientIdentityNotResumed`, `negative_reloadRejectsExpiredLeaf`,
-  `negative_reloadRejectsLeafExpiredOnTheClock`, `negative_reloadRejectsLeafNotYetValid`,
-  `negative_ticketIssuedBeforeReloadIsNotResumed`; `ServerConfigMappingTest`:
-  `negative_clientAuthWithoutTrustIsRefused`; `ServerSniHttp3Test`:
-  `negative_aNameRestrictedToTcpIsNeitherServedNorAdvertisedOverHttp3`, `negative_unknownNameRefusedOverHttp3`;
-  `SessionCacheTest`: `negative_dropQuicDropsEveryTicketOfTheNameWithoutVerifying`; `TlsCloseNotifyRuleTest`:
-  `negative_aReadAfterTheCorruptedRecordFailedTheChannelStillFails`,
-  `negative_aRecordTheClientCannotDecryptEndsWithItsAlertAndAFin`; `TlsConfigTest`:
-  `negative_overrideClientAuthNeedsAnchoredCa`; `TofuCommitTest`: `negative_tcpStoreThatFailsFailsTheConnection`;
-  `TofuRuntimeTest`: `negative_aConnectionClosedAtOncePinsItsKeyAndAnotherKeyIsRefused`,
-  `negative_aStoreThatFailsFailsTheConnection`, `negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout`;
-  `VerificationBoundaryTest`: `negative_aChainIsNotReusedWhenTheVerifierThrows`,
-  `negative_anErrorFromAVerifierIsARefusal`, `negative_aPlatformVerifierThatThrowsIsARefusal`,
-  `negative_aQuicTicketIsDroppedWhenTheVerifierThrows`, `negative_aSelectorsOwnCancellationEndsWithInternalError`,
-  `negative_aSelectorThatThrowsEndsWithInternalError`, `negative_aStoresOwnCancellationFailsTheConnectionAsATlsFailure`,
-  `negative_aStoreThatHangsEndsAtTheHandshakeDeadline`, `negative_aStoreWhoseLookupThrowsIsARefusalWithItsAlert`,
-  `negative_aVerifiersInnerTimeoutIsARefusalNotACancellation`,
-  `negative_aVerifiersOwnCancellationIsARefusalNotACancellation`,
-  `negative_aVerifierThatHangsOnAResumptionEndsAtTheHandshakeDeadline`,
-  `negative_aVerifierThatThrowsIsARefusalWithItsAlert`, `negative_aVerifierThatThrowsOnAResumptionIsARefusal`;
-  `VerificationNegativeTest`: `negative_ipLiteralAgainstDnsSan`, `negative_quicServerPinnedClientCertRejected`;
-  `WindowsPlatformTrustNetworkTest`: `negative_expiredCertificate`, `negative_selfSigned`, `negative_untrustedRoot`,
-  `negative_wrongHost`; `WindowsTrustTest`: `negative_clientAuthOnlyLeafIsNoServer`, `negative_expired`,
-  `negative_garbageIsBadEncoding`, `negative_nameMismatch`, `negative_notYetValid`, `negative_otherIssuer`,
-  `negative_platformRejectsTheTestCaAsUnknownIssuer`; `negative_customRefusesTheWeakCrossCertificate`,
-  `negative_pinsHoldOverTls12`, `negative_quic_sni_refusal_sends_the_alert`,
-  `negative_quic_sni_ticket_not_resumed_under_another_identity`,
-  `negative_session_not_resumed_under_an_sni_its_certificate_does_not_name`,
-  `negative_session_of_another_server_name_is_not_offered`.
+- **Negative controls by name:** 136 further controls: see [controls §3.6](threat-model-controls.md#s3-6).
 
 ### 3.6a Revoked certificates (RFC 9325 §7.5)
 
@@ -387,42 +151,7 @@ Pre-release status: with `loops > 1` each loop answers with a stateless reset on
   `negative_crlRevokedLeafFails`, `negative_expiredCrlFails`,
   `negative_reloadedCrlRefusesRevokedClient`).
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `OfflineTrustJvmTest`: `negative_offlineStillAsksTheManagerForItsOwnChecks`;
-  `RealTrustManagerStapleJvmTest`: `negative_mustStapleLeafWithoutStapleFailsUnderTheJdkTrustManager`,
-  `negative_revokedStapleFailsUnderTheJdkTrustManager`; `RevocationTest`: `negative_crlIssuerOutsideThePathFails`,
-  `negative_crlNotCoveringTheLeafFails`, `negative_crlThatDoesNotVerifyFails`,
-  `negative_declinedResumptionTicketCarriesTheNewStaple`, `negative_mustStapleEnforcedOnEveryTrustPath`,
-  `negative_quicSniOverrideStaplesItsOwnResponseOnly`, `negative_quicUnknownRequired`,
-  `negative_requireStapledNeedsKslVerifier`, `negative_responseLimitIsTheCertificateStatusMessage`,
-  `negative_revokedStapleFailsOnThePausePath`, `negative_sniOverrideStaplesItsOwnResponseOnly`,
-  `negative_staplingArgumentsRefused`, `negative_tcpRequiredStapleMissing`,
-  `negative_unsupportedCrlsRefusedWhenTheTrustIsMade`, `negative_verifiersIssuerIsWhatTheStapleIsCheckedAgainst`;
-  `kuicksilver-native/src/c/test/test_revocation.c`: `negative_attr_crl`, `negative_bad_idp_crl`,
-  `negative_bad_signature`, `negative_ber_indefinite_length`, `negative_cache_after_until`,
-  `negative_cache_other_response`, `negative_cache_responder_expired`, `negative_candidate_not_the_issuer`,
-  `negative_candidate_with_the_leafs_key`, `negative_client_mismatch`, `negative_client_stale`,
-  `negative_client_unauthorized_responder`, `negative_critical_responder`, `negative_crl_anchor_revoked`,
-  `negative_crl_client_revoked`, `negative_crl_intermediate_revoked`, `negative_crl_issuer_outside_path`,
-  `negative_crl_not_covering`, `negative_crl_other_key`, `negative_crl_reverify`, `negative_crl_revoked`,
-  `negative_crl_stale`, `negative_crl_tampered_signature`, `negative_crldp_full_revoked`,
-  `negative_crldp_relative_revoked`, `negative_delta_crl`, `negative_error_status_with_response_bytes`,
-  `negative_future`, `negative_impostor`, `negative_impostor_candidate`, `negative_impostor_first`,
-  `negative_indirect_crl`, `negative_mismatch`, `negative_must_staple`, `negative_must_staple_non_successful`,
-  `negative_must_staple_without_issuer`, `negative_no_next_update_old`, `negative_no_ocsp_signing`,
-  `negative_non_minimal_enumerated`, `negative_non_minimal_length`, `negative_not_an_ocsp_response`,
-  `negative_paused_candidate_revoked`, `negative_paused_impostor_before_the_issuer`,
-  `negative_paused_impostor_candidate`, `negative_paused_impostor_issuer`, `negative_paused_issuer_not_presented`,
-  `negative_paused_must_staple`, `negative_paused_must_staple_without_issuer`,
-  `negative_paused_response_under_another_issuer_key`, `negative_paused_revoked`, `negative_paused_stale`,
-  `negative_reasons_crl`, `negative_required_missing`, `negative_required_non_successful`, `negative_required_unknown`,
-  `negative_required_without_issuer`, `negative_responder_bounds_until`, `negative_responder_expired`,
-  `negative_responder_not_named`, `negative_revoked`, `negative_revoked_responder`, `negative_self_signed`,
-  `negative_self_signed_twice`, `negative_server_foreign`, `negative_server_stale`, `negative_stale`,
-  `negative_successful_revoked_still_fails`, `negative_successful_without_bytes`, `negative_trailing`,
-  `negative_trailing_byte`, `negative_truncated`, `negative_try_later`, `negative_unauthorized`,
-  `negative_undecodable_staple`, `negative_undefined_status_99`, `negative_unused_status_4`, `negative_userca_crl`,
-  `negative_weak_responder`, `negative_wrong_issuer`.
+- **Negative controls by name:** 97 further controls: see [controls §3.6a](threat-model-controls.md#s3-6a).
 
 ### 3.7 Key leakage
 
@@ -432,18 +161,7 @@ Pre-release status: with `loops > 1` each loop answers with a stateless reset on
 - **Compromised identity key (0.3.0):** `TlsIdentity.Reloadable.reload` stops new handshakes from using the old key at once (each handshake takes one snapshot of chain and key; connections already established keep theirs until they close). Tickets are encrypted with keys of their own (`ksl_tickets.c`) but every server binds them to the leaf certificate they were issued under (`ksl_ctx.c` `ticket_gen_cb`/`ticket_dec_cb`), so after a reload to a new certificate no session established under the old key is resumed. Independently, a chain of renewed tickets ends 7 days after its full handshake and at the leaf's notAfter (RFC 9846 section 4.7.1); before 0.3.0 every resumption renewed the ticket with a fresh lifetime, so a client reconnecting within the ticket lifetime resumed without bound, under a replaced or expired certificate too. The replaced key is freed once no context holds it. Verification: `ReloadableIdentityTest.*`, `ReloadIdentityQuicTest.*`, C `tcp_resumption_bounded_by_authentication_time_notafter_and_leaf`. The Ktor engine's `EngineMain` (and its PEM watcher) reads `kuicksilver.tls.privateKey` without a `String` and without kotlinx-io's pooled segments, which are never wiped: a direct buffer of its own on the JVM and Android, an unbuffered `fread` into a pinned array on Native, each wiped after use (`KeyFileSecretsJvmTest.negative_heapDumpNoKeyFromPemKeyFile`: neither the scalar nor a line-spanning stretch of the PEM text is in a dump with unreachable objects; red with the kotlinx-io read).
 - **Compromised or retired client CA (0.3.0):** `TrustConfig.ReloadableCa.reload` (or `EngineMain`'s watched `kuicksilver.tls.clientCa`) guarantees that once it returns no handshake accepts a client certificate that only a removed CA vouches for: a handshake takes the bundle when its ClientHello arrives (over TCP its first bytes, not the accept) and, when a reload replaced it before the handshake completes, the client's chain is verified again against the current bundle at completion (`ReloadableCaTest.negative_certificateArrivingAfterReloadIsCheckedAgainstTheNewBundle`, TCP and QUIC). Established connections keep running until they close (close them in the application when the CA was compromised). Sessions authenticated under the old bundle are not resumed: the server's session ID context covers the bundle, so a ticket never lets a client of a dropped CA back in (`ReloadableCaTest.negative_ticketIssuedBeforeCaReloadIsNotResumed`, `.negative_oldCaRejectedAfterReload`).
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ChatTest`: `negative_sampleIdentityOnlyOnLoopback`;
-  `ClientCaFileWatcherTest`: `negative_fileWithPrivateKeyOrDamagedRefused`, `negative_privateKeyMessageNamesTheCaFile`;
-  `IdentityFileWatcherTest`: `negative_chainFileWithPrivateKeyRefused`, `negative_watcherNeverLogsKeyMaterial`;
-  `KeylogFileNoNioTest`: `negative_keylogFileWithoutNioIsRefused`; `KslCryptoTest`: `negative_lbKeyClosedOrMisused`,
-  `negative_lbKeySourceArrayWiped`, `negative_malformedEcdsaSignatureVerifiesFalse`; `PrivateFilesJvmTest`:
-  `negative_nameWithSeparatorRefused`; `QuicLbTest`: `negative_configNeverPrintsTheKey`; `SecretFileNativeTest`:
-  `negative_fileAboveTheCapRefused`; `TicketKeysTest`: `negative_malformedKeysAreZeroedToo`,
-  `negative_otherExplicitKeysDoNotResume`; `TrustFromPemTest`: `negative_aKeyInsteadOfACertificateIsRefused`,
-  `negative_anEncryptedBlockIsRefusedAsSuch`, `negative_fromPemFileRefusesAFileWithoutAPemBlock`,
-  `negative_fromPemFileRefusesAKeyFile`; `negative_keylogGrowthLeavesNoCopy`, `negative_lb_key_wrong_kind`,
-  `negative_plantedSymlinkFifoOrFileIsNotUsed`.
+- **Negative controls by name:** 21 further controls: see [controls §3.7](threat-model-controls.md#s3-7).
 
 ### 3.8 0-RTT and replay
 
@@ -454,24 +172,7 @@ Pre-release status: with `loops > 1` each loop answers with a stateless reset on
 
 0.3.0 status (openssl/openssl#33836: an OpenSSL TLS 1.3 server that accepted early data reads the whole early-data stage with plaintext alerts allowed, so someone on the path can end the connection with an unauthenticated alert): not reachable. 0-RTT exists on QUIC only, which carries no TLS records; a TLS-over-TCP session takes the context's `max_early_data`, which `ksl` never sets (0), also with `KSL_OPT_EARLY_DATA` on and under an SNI override, and nothing calls `SSL_read_early_data`, so OpenSSL's `final_early_data` rejects every early_data offer and its tickets offer none (`test_tcp.c` `tcp_never_accepts_or_offers_early_data`). The plaintext-alert window every TLS 1.3 server has between its ServerHello and the client's first protected record (RFC 9846 appendix A.2) remains; on TCP someone on the path can end the connection anyway. Enabling early data over TCP would need this OpenSSL fix first.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `EarlyDataTest`:
-  `negative_qpackCapacityChangedAfter0RttIsDecoderStreamError`,
-  `negative_settingsIncompatibleWithTheStoredOnesAreSettingsError`,
-  `negative_webTransportFlowControlLoweredAfter0RttIsSettingsError`; `QuicEarlyDataTest`:
-  `negative_renewedTicketWithoutEarlyDataCarriesNo0Rtt`; `QuicSniApiTest`:
-  `negative_zeroRttRejectedUnderAnotherIdentity`; `QuicSniTest`:
-  `negative_overrideWithClientCertificatesGetsNoTicketsAndNo0Rtt`; `ReloadIdentityQuicTest`:
-  `negative_earlyDataOfTicketFromBeforeReloadRefused`; `ServerQuicConfigTest`:
-  `negative_quicEarlyDataWithClientCertificatesFailsTheStart`; `StoredSettingsGapTest`:
-  `negative_loweredWebTransportSettingIsIncompatible`; `StoredSettingsTest`:
-  `negative_aDefaultTheServerNowRestrictsIsIncompatible`, `negative_lowerChangedOrOmittedIsIncompatible`,
-  `negative_qpackCapacityChangeIsDecoderStreamErrorOthersSettingsError`; `WebTransportFlowControlTest`:
-  `negative_serverTicketsBindTheFlowControlValues`; `ZeroRttReplayRegisterTest`: `negative_noReplayGetsThroughAGrowth`,
-  `negative_replayAcrossRotationAfterIdleStripeRefused`; `ZeroRttTest`:
-  `negative_resetStreamAtIsPartOfTheEarlyDataContext`; `negative_quic_early_data_rejected_after_hello_retry_request`,
-  `negative_quic_renewed_ticket_without_early_data_refuses_0rtt`,
-  `negative_quic_sni_override_without_early_data_refuses_0rtt`, `negative_session_set_again_drops_the_early_copy`.
+- **Negative controls by name:** 21 further controls: see [controls §3.8](threat-model-controls.md#s3-8).
 
 ### 3.9 Version and protocol downgrade
 
@@ -481,28 +182,7 @@ Pre-release status: with `loops > 1` each loop answers with a stateless reset on
 
 0.3.0 status (picoquic #2331 class, a loop on peer input in the version upgrade): the server's compatible negotiation (RFC 9368 §2.3, `ksl_quic.c` `negotiate_version`) walks our Available Versions and the client's, each loop advancing by 4 bytes within the transport parameter blob, which `find_version_information` walks by its own lengths; the version changes at most once (`switchServerVersion` from the transport parameters, which arrive once), a client acts on at most one Version Negotiation packet and switches only before Handshake keys; nothing recurses. The client side of the compatible switch follows RFC 9369 §4.1 ("The client learns the negotiated version by observing the first long header Version field that differs from the original version"; a CRYPTO frame from the server in the original version means no switch): a server Initial of another version is decrypted under that version's keys and switches nothing unless it authenticates (RFC 9000 §12.2), the first that does fixes the version, as does any CRYPTO frame from the server, and server Initials of another version are dropped from then on, so an injected Initial of the original version cannot switch the client back (`core.ClientVersionLatchTest`; before 0.3.0 a packet that failed to decrypt left the switch in place and a later original-version Initial undid it). A server Handshake packet of another version that arrives before any server Initial (reordered) switches nothing and waits with the undecryptable packets for the Handshake keys; replayed then, it is taken in the negotiated version or dropped (`.aHandshakePacketBeforeTheFirstServerInitialIsHeld`); HelloRetryRequest, a lost first upgraded Initial and a Version Negotiation restart (whose new first flight is what a switch is measured against) are covered by the same class. Residue, by design: Initial keys protect against no one who saw the client's first Initial (RFC 9001 §5.2), so one forged ACK-only Initial of another configured version, sent before the server's answer, now fixes a version the server did not choose, and the attempt fails (the server's CRYPTO in its own version is dropped). This conforms to RFC 9369 §4.1, which takes the first differing Version field as the negotiated version, and is the class RFC 9000 §21.2 describes for Initial packets: the same attacker can end the attempt with a forged Initial CONNECTION_CLOSE or a forged ServerHello. Switch attempts are not capped: each forged Initial of another version costs one Initial key derivation and one failed decryption, the cost of any forged Initial. The fuzz target `ksl.parsers` mode 0 feeds arbitrary client transport parameters to exactly this path (a hang is a libFuzzer timeout), and `quic.connectionTls` the Kotlin checks.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `CioToServerTlsTest`: `negative_tls12OnlyClientGetsProtocolVersionAlert`;
-  `ClientTls12DowngradeTest`: `negative_tls13OnlyClientNeverSpeaksTls12`; `ClientTls12KslServerTest`:
-  `negative_tls12ServerWithoutEmsIsRefused`; `ClientVersionLatchTest`:
-  `negative_anInitialThatFailsToDecryptChangesNoVersion`,
-  `negative_aSpoofedInitialOfTheOriginalVersionDoesNotSwitchBack`; `ClientVersionNegotiationTest`:
-  `negative_secondVnIgnored`, `negative_theRestartedAttemptPresentsNoTokenOfTheFirstVersion`,
-  `negative_versionNegotiationAfterRetryIgnored`; `ConnectionCoreHandshakeGapsTest`:
-  `negative_versionNegotiationAfterAServerPacketIsIgnored`; `EndpointCoreTest`:
-  `negative_aServerConnectionIgnoresVersionNegotiation`; `KeyExchangeGroupsCoreTest`:
-  `negative_noCommonGroupCloses0x0128`; `KeyExchangeGroupsTest`: `negative_anOverrideWithKeySharesEndsTheHandshake`,
-  `negative_quicListsWithoutACommonGroupFailWithHandshakeFailure`,
-  `negative_tcpListsWithoutACommonGroupFailWithHandshakeFailure`; `ServerTls12JdkClientTest`:
-  `negative_cbcSha1AndStaticRsaOnlyClientsRefused`, `negative_defaultConnectorRefusesJdkTls12`,
-  `negative_tls12ClientCertificateCurveMustBeInTheServersGroups`; `ServerTls12Test`:
-  `negative_defaultConnectorRefusesTls12WithProtocolVersion`,
-  `negative_resumedTls12SessionGetsH2OnlyWhereAFullHandshakeWould`; `Tls12ResumptionWindowTest`:
-  `negative_tls12SessionNotResumedPastTheFirstTicketsLifetime`; `TlsServerTest`:
-  `negative_keyUpdateOnTls12IsATlsFailure`; `VersionInformationTest`: `negative_clientChosenVersionMismatchesInitial`,
-  `negative_compatibleUpgradeWithoutVersionInformation`, `negative_missingVersionInformationAfterVnToV2IsError`,
-  `negative_serverChosenVersionMismatchesPacketVersion`; `WebTransportSettingsTest`:
-  `negative_clientNeverPicksADraftItDidNotOffer`; `negative_groups_without_overlap_handshake_failure`.
+- **Negative controls by name:** 27 further controls: see [controls §3.9](threat-model-controls.md#s3-9).
 
 ### 3.10 Parsing errors and memory
 
@@ -648,55 +328,7 @@ the ksl live-object counters stay flat over 600 corpus inputs.
 | `http3.qpackDecode` | 2 | 0.69 | 37,679,540 | 504 / 1910 | 282 | none |
 | `ksl.parsers` | 3 | 1.03 | 2,936,164 | 346 / 346 | 34 | none |
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `AckTrackerTest`: `negative_packetAtTheAcknowledgedAckFloorIsADuplicate`;
-  `AlpnExtensionAlertTest`: `negative_aMalformedAlpnExtensionIsDecodeErrorWithOrWithoutTheFallback`;
-  `CertificatePemTest`: `negative_derLengthPastIntMaxIsMalformed`; `CidGapsTest`: `negative_retireConnectionIdChecks`,
-  `negative_sequenceNumberReusedForAnotherIdIsProtocolViolation`; `ConnectionIdTest`:
-  `negative_newCidFromZeroLengthCidPeer`, `negative_newCidRepeatingAnIdItRetiresIsProtocolViolation`,
-  `negative_newCidRepeatingTheHandshakeIdIsProtocolViolation`, `negative_newCidSameIdOtherSequenceIsProtocolViolation`,
-  `negative_newCidSameSequenceOtherTokenIsProtocolViolation`, `negative_retireOfIssuedButUnsentId`,
-  `negative_retireOfThePacketsOwnDcidIsProtocolViolation`; `DrainingSendsNothingTest`:
-  `negative_heldPacketsBehindAReplayedCloseAreNotProcessed`; `EndpointCoreTest`:
-  `negative_lengthMismatchWithEndpointRejected`; `FlowControlTest`:
-  `negative_aCreditNearTheEndOfTheVarintRangeIsClamped`, `negative_floorAndConnectionWindowRaisesAreClampedToo`;
-  `FrameCodecTest`: `negative_ackRangeLengthBelowZeroIsFrameEncodingError`,
-  `negative_cryptoAndStreamEndAtMostTwoPow62Minus1`, `negative_emptyNewTokenIsFrameEncodingError`,
-  `negative_nonMinimalFrameTypeIsProtocolViolation`, `negative_retireConnectionIdInZeroRttIsProtocolViolation`,
-  `negative_streamsBlockedAbove2Pow60`, `negative_truncatedNewConnectionIdIsFrameEncodingError`; `KeyPhaseOrderingTest`:
-  `negative_ackOfNewPhaseCarriedWithOldKeys`, `negative_afterOwnUpdateNewPhaseBelowOldPacket`,
-  `negative_afterOwnUpdateOldPacketAboveNewPhaseIsNotOpenedWithOldKeys`, `negative_currentPhaseLoweredBelowAnOldPacket`,
-  `negative_newPhaseBelowReorderedPreviousPhasePacket`, `negative_previousKeyBelowAnOlderGeneration`,
-  `negative_samePacketNumberUnderNewerKeys`; `KslSmokeTest`: `negative_packetProtectionBoundsDoNotOverflow`,
-  `negative_tcpArrayBoundsChecked`; `LeftAddressIdsTest`: `negative_lookupLongerThanAnIdIsRejected`; `LifecycleTest`:
-  `negative_closingConnectionProcessesOnlyConnectionClose`, `negative_framesBehindTheClosingFrameAreNotApplied`,
-  `negative_packetsBehindTheClosingPacketAreNotProcessed`; `MigrationBudgetTest`:
-  `negative_aRefusedPacketDoesNotCommitAKeyUpdate`; `PacketBufferTest`: `negative_arrayBoundsChecked`;
-  `PacketProtectorTest`: `negative_lengthsBeyondBuffersAreRejected`; `PreferredAddressTest`:
-  `negative_aPacketDroppedOnTheOriginalAddressDoesNotCommitAKeyUpdate`,
-  `negative_reservedBitsOnAPacketToTheLeftAddressAreAProtocolViolation`; `QlogFramesTest`:
-  `negative_aPayloadThatDoesNotDecodeLeavesNoFrames`, `negative_eachFrameTypeRefusesWhatTheDraftDoesNot`;
-  `ReceivePathTest`: `negative_ackAndPingInitialFromTheClientsOwnDcidIsAcknowledgedAndFixesTheScid`,
-  `negative_ackOnlyInitialFromAnotherScidFixesIt`, `negative_handshakeDoneBeforeTheHandshakeCompleted`,
-  `negative_longHeaderWithoutFixedBit`, `negative_reservedBitsOnADuplicateAreAProtocolViolation`,
-  `negative_reservedBitsSet`, `negative_serverDiscardsInitialWithDifferentScid`, `negative_serverInitialWithToken`;
-  `RecvStreamGapsTest`: `negative_codeAfterResetStreamAtCannotChange`, `negative_dataAfterResetIsDiscarded`,
-  `negative_finalSizeZeroCannotChange`, `negative_reliableSizeNeverIncreases`,
-  `negative_resetFinalSizeBeyondTheConnectionLimitIsFlowControlError`,
-  `negative_resetStreamAtAfterTheEndChangesNothing`; `RedTeamKeyPhaseTest`:
-  `negative_oldKeysAboveANewPhasePacketAfterOurUpdateIsKeyUpdateError`,
-  `negative_oldKeysAboveANewPhasePacketIsKeyUpdateError`; `ResetStreamAtTest`:
-  `negative_resetCodeChangeIsStreamStateError`; `ReviewKeyPhaseAttackTest`: `negative_keyUpdateOutOfOrderOffsets`,
-  `negative_keyUpdateSplitEverywhere`; `StreamLimitsTest`: `negative_maxStreamsNeverExceeds2Pow60`; `StreamStateTest`:
-  `negative_changedCodeAfterResetStreamAtIsStreamStateError`,
-  `negative_dataBeyondTheFinalSizeOfARetiredStreamIsFinalSizeError`,
-  `negative_theFinalSizeOfARetiredStreamHoldsHoweverItEnded`; `TlsKeyUpdateMessageTest`:
-  `negative_tlsKeyUpdateAfterOtherMessagesIsCryptoError0x10a`, `negative_tlsKeyUpdateFromClientIsCryptoError0x10a`,
-  `negative_tlsKeyUpdateFromServerIsCryptoError0x10a`, `negative_tlsKeyUpdateSplitAcrossFramesIsCryptoError0x10a`;
-  `TransportParametersTest`: `negative_preferredAddressFromZeroLengthCidServer`,
-  `negative_preferredAddressLengthMismatch`, `negative_preferredAddressWithZeroLengthCid`; `VerifyReasonMessageTest`:
-  `negative_peerTextIsSanitized`; `negative_frameLengthDoesNotWrap`, `negative_group_append_bounds`,
-  `negative_malformed_alpn_extension_is_decode_error`, `negative_new_session_ticket_scan_bounds`.
+- **Negative controls by name:** 78 further controls: see [controls §3.10](threat-model-controls.md#s3-10).
 
 ### 3.11 Supply chain
 
@@ -720,12 +352,7 @@ Security review 2026-10-14, for this section:
 - **OpenSSL in the release.** The release reused `build/openssl/<target>` for seven of the twelve targets (iOS, Android, the Kotlin/Native Linux ones), accepted on the version string and `configure-flags.txt` alone, so a debug or sanitizer build left there, or an archive tampered with in that directory (a copied directory or a CI cache), could ship in the AAR and the klibs. `local-release.sh` now rebuilds all twelve from the tarball `fetch.sh` just verified (`KSL_OPENSSL_FRESH=1` bypasses the build cache). Outside a release, `-Pkuicksilver.openssl.prebuilt=true` (CI, worktrees) reuses a build only when its `configure-target.txt` equals, paths aside, what `build.sh --print-target` configures for the target, and its `provenance.txt` names the pinned tarball, the same target and the current SHA-256 of both archives (`tools/openssl/prebuilt-test.sh`: reuse of a current build; refusal of a sanitizer configuration, of an archive changed after its build, of a build without provenance). The trust that remains is in the machine that ran `build.sh` (a prebuilt archive's provenance file is written by the same build).
 - **Shipped native code.** The pinned version string, instrumentation and export checks ran on the five JVM libraries only; the Android `.so` and the Kotlin/Native archives were never checked for the OpenSSL inside, and the export whitelist the Pre-release status and §5 item 10 claim was never run on Android. `tools/check/native-release.sh` now checks every shipped native binary: the pinned OpenSSL text inside, no sanitizer or coverage runtime symbol, no debug sections, and the export whitelist (shared libraries) or the `ksl_` prefix (Kotlin/Native archives); the release runs it on the five JVM libraries, the published AAR's three ABIs and the six `cinterop-ksl` klibs, the local gate on the AAR. Negative controls: `tools/check/native-release-test.sh` (a sanitizer build, another OpenSSL version and, on ELF hosts, debug sections fail).
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `KslAvailabilityTest`:
-  `negative_tamperedResourceIsIntegrityMismatchAndNeverLoaded`; `KslLoaderTest`: `negative_workdirFileRefused`;
-  `kuicksilver-native/src/c/test/test_security.c`: `negative_system3_0Refused`, `negative_system3_4Refused`,
-  `negative_system4_0RefusedByDefault`, `negative_system4_1RefusedByDefault`, `negative_system5_0RefusedWithCeiling4`,
-  `negative_systemOpenSslDefaultCeilingIsMajor3`.
+- **Negative controls by name:** 8 further controls: see [controls §3.11](threat-model-controls.md#s3-11).
 
 ### 3.12 Linux specifics of accelerated UDP
 
@@ -737,10 +364,7 @@ Pre-release status: `ksl_udp_recv` spreads GRO segments over slots, each slot ge
 
 Local addresses (0.3.0, ADR-0006): a socket bound to a wildcard address reads each datagram's destination and the server answers from it (RFC 9000 §9). Threats: an attacker makes the server send from an address of its choice (spoofing a third party's address) or from a broadcast or multicast address, or moves an established connection's server end to an address the client drops. Mitigations: the only sources the core names are destinations the kernel delivered a datagram to; `ksl_udp_recv_dst` reports multicast, limited and subnet-directed broadcast (Linux: `ipi_spec_dst` ≠ `ipi_addr`; Darwin: not one of the interface addresses, read at most once a second; Windows: `MSG_BCAST`) and IPv6 link-local destinations as unknown, so the route picks the source. Linux refuses an IPv4 source the host does not own (that slot is lost, the socket stays usable); for IPv6 it accepts any source when `net.ipv6.ip_nonlocal_bind` is 1 (common with keepalived), and Darwin checks an IPv4 source only while the socket has no cached route: both matter only for an address removed while a path still used it. A path's local end is fixed when the path is made: datagrams of the same client to another server address (or an off-path copy sent there) are processed on the existing path and move nothing, whatever `migration { allow }` says; a path to a new client address that reached another local address never gets the old address's connection ID (§9.5). Verification: `test_udp.c` `negative_udp_pktinfo_foreign_source`, `negative_udp_pktinfo_broadcast_destination_unknown`, `udp_pktinfo_*`; `core.PathTest.negative_datagramsToAnotherLocalAddressDoNotMoveTheServer`, `aNewClientAddressTakesTheLocalAddressItsDatagramReached`.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `KslUdpSenderTest`: `negative_senderCannotReceive`;
-  `kuicksilver-native/src/c/test/test_udp.c`: `negative_udp_sender_cannot_receive`;
-  `kuicksilver-native/src/c/test/test_udp_win.c`: `negative_udp_win_pktinfo_refused_source`.
+- **Negative controls by name:** 3 further controls: see [controls §3.12](threat-model-controls.md#s3-12).
 
 ### 3.13 Optimistic ACK
 
@@ -750,11 +374,7 @@ Local addresses (0.3.0, ADR-0006): a socket bound to a wildcard address reads ea
 
 Status (core review): skipped packet numbers, all CIDs (the client's ODCID/SCID, those issued in NEW_CONNECTION_ID, the server format) and PATH_CHALLENGE data are taken directly from the endpoint CSPRNG (`RAND_bytes` through `ksl`, one stream per loop — `KslRandom.newSource()`; the shared `KslRandom` is thread-safe), not from the connection's `Random(seed)`: an observer could recover the 64-bit XorWow seed from two plaintext CIDs and predict the next CIDs (path linking, §9.5) and the skipped numbers (§21.4). Verification: `endpoint.EndpointCoreTest.connectionRandomnessComesFromTheEndpointSource`, `runtime.KslRandomConcurrencyTest.*` (4 threads × 10 000 draws of 32 bytes — no exceptions and no repeats), `endpoint.StatelessCloseConcurrencyTest.concurrentWritersProduceTheSameBytes`.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `PacketNumberSpaceTest`:
-  `negative_overflowNeverClaimsAnUnacknowledgedNumber`; `ZeroRttTest`:
-  `negative_ackOfARejectedZeroRttPacketIsProtocolViolation`,
-  `negative_aHalfRttAckOfARejectedZeroRttPacketIsProtocolViolation`.
+- **Negative controls by name:** 2 further controls: see [controls §3.13](threat-model-controls.md#s3-13).
 
 ### 3.14 Request forgery through the client (RFC 9000 §21.5)
 
@@ -780,22 +400,7 @@ Status (core review): skipped packet numbers, all CIDs (the client's ODCID/SCID,
 - **Residue:** only IP literals are classified: an alternative named by a DNS name that resolves to a local address is not caught (the resolver runs in the QUIC connect, and a check before it could be raced by DNS rebinding). That exposure equals a redirect to such a name, which the HTTP client follows anyway.
 - **Verification:** `negative_altSvcFromUnverifiedTls`, `AltSvcDestinationTest.negative_altSvcToLocalNetworkFromPublicOrigin`, `.negative_altSvcToUnspecifiedOrMulticastAlwaysRefused`, `.negative_shorthandIpv4AltSvcToLocalNetworkRefused`, `.negative_ambiguousOrInvalidNumericAltSvcHostRefused`, `.localOriginMayPointToLocalAlternatives`, `negative_preferredAddressIgnored` (the zero-address hook), `PreferredAddressTest.negative_preferredAddressToLoopbackFromPublicServerIgnored`, `.negative_preferredAddressUnspecifiedOrMulticastIgnored`, `.negative_preferredAddressOnReflectionPortIgnored` (a server cannot aim the client's probes at a DNS, NTP, SSDP, mDNS or memcached port either).
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `AltSvcFrameTest`: `negative_clientIgnoresInvalidAltSvcFrames`,
-  `negative_serverIgnoresAltSvcFrames`; `AltSvcTest`: `negative_altSvcFrameOriginMustBeTheConnectionsOrigin`,
-  `negative_altSvcHostLongerThanADnsNameIsSkipped`, `negative_altSvcPortWithSignIsSkipped`,
-  `negative_clearAmongAlternativesInvalidatesThemAll`, `negative_invalidOrListAgeHandledAsRfc9111Says`,
-  `negative_unicodeSpaceIsNoOws`; `ClientAltSvcTest`: `negative_altSvcFramesLearnedInOrderAndBounded`,
-  `negative_connectionMigrationNetworkChangeForgetsNonPersistent`, `negative_followedNetworkIsNotTrustedAcrossRestarts`,
-  `negative_networkChangeAcrossRestartForgetsNonPersistent`; `H1RequestHeadCheckTest`:
-  `negative_redirectNeverLeavesTheServer`; `LoopbackLocalTest`: `negative_lookalikesAreNoLoopback`; `MigrationApiTest`:
-  `negative_preferredAddressThatIsTheEndpointsOwnIsRefused`; `PreferredAddressTest`:
-  `negative_delayedPacketOnTheOriginalAddressAfterTheMoveSendsNothingThere`, `negative_nameIsRefusedByItsName`,
-  `negative_newerPacketOnTheOriginalAddressAfterTheMoveIsDropped`, `negative_staleMoveToThePreferredAddressIsNotMade`,
-  `negative_v4MappedIsNoIpv6PreferredAddress`, `negative_wrongFamilyNamesTheLiteral`; `ReceivePathTest`:
-  `negative_clientDropsPacketFromUnknownServerAddress`; `ServerHttp3OptionsTest`:
-  `negative_aConfiguredAltSvcPortDoesNotAdvertiseWhatIsNotServed`; `ServerSniTcpAlpnTest`:
-  `negative_anH2NameWithoutH3GetsNoAltSvcFrame`; `TransportParametersTest`: `negative_v4MappedInTheIpv6FieldIsAbsent`.
+- **Negative controls by name:** 25 further controls: see [controls §3.14](threat-model-controls.md#s3-14).
 
 ### 3.15 Header protection removal and AEAD limits (RFC 9001 §9.5, §6.6)
 
@@ -803,10 +408,7 @@ Status (core review): skipped packet numbers, all CIDs (the client's ODCID/SCID,
 - **Mitigations:** `PacketProtector`/`ksl` perform HP, packet number recovery and AEAD without secret-dependent timing; a duplicate packet number is **not** dropped before AEAD; the next-phase keys are derived in advance; exceeding the integrity limit → `AEAD_LIMIT_REACHED`, the confidentiality limit → key update, or `AEAD_LIMIT_REACHED` before the limit when no update is possible, with nothing sealed under the key past its limit (0.3.0: not even the CONNECTION_CLOSE); QUIC accepts only the AES-GCM and ChaCha20-Poly1305 suites (RFC 9001 §5.3); a DATAGRAM frame in Initial/Handshake → `PROTOCOL_VIOLATION`.
 - **Verification:** review of the order of operations; `negative_integrityLimit`, `negative_datagramInHandshakeLevel` (`core.DatagramCoreTest`), `negative_duplicatePacketNumberAfterAead`.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `AeadLimitsTest`: `negative_confidentialityLimitWithoutPossibleUpdateCloses`;
-  `TlsConfigTest`: `negative_ccmRejectedInQuic`; `ZeroRttTest`: `negative_zeroRttStopsAtTheAeadLimit`;
-  `negative_aSessionAtItsRecordLimitEndsWithInternalError`.
+- **Negative controls by name:** 5 further controls: see [controls §3.15](threat-model-controls.md#s3-15).
 
 ### 3.16 PMTUD and ICMP (RFC 8899 §8)
 
@@ -824,45 +426,7 @@ Pre-release status: a `ksl_udp` socket with the `KSL_UDP_DF` flag sets `IP_PMTUD
 
 0.2.0 status (Apple, Windows; ADR-0006): Darwin has no `_PROBE` mode, so DF is `IP_DONTFRAG`/`IPV6_DONTFRAG` and Darwin may cache a path MTU from a forged ICMPv6 PTB (clamped to at least 1280): a datagram above it fails with `EMSGSIZE`, which loses only that slot, and the black-hole rule falls back to 1200, so sending never stops (not tested: no ICMP injection on the macOS host). Windows sets `IP_DONTFRAGMENT`/`IPV6_DONTFRAG` and `IP_MTU_DISCOVER`/`IPV6_MTU_DISCOVER = PROBE` where the system has it (Windows 10 1703+); its wake socket is bound with `SO_EXCLUSIVEADDRUSE` and connected to itself, so no other local process can fake a shutdown. The Windows tests (`test_udp_win.c`) run in CI's Windows job (`ksl_test.exe`); at 0.2.0 they were still pending.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `PathGapsTest`: `negative_packetTooBigQuoteValidation`; `PathMtuRefusedTest`:
-  `negative_aRefusalAtOrBelow1200EndsTheClientConnection`,
-  `negative_aRefusalForTheMappedSpellingOfThePeerEndsTheConnection`, `negative_aRefusalOnAProbedPathClosesThatPathOnly`,
-  `negative_aRefusalOnTheServersSocketEndsThatConnectionOnly`,
-  `negative_aRefusedStatelessSendDoesNotEndTheNextConnection`, `negative_aSkippedSlotIsTakenEvenWhenTheSendThrows`;
-  `PmtuBatchInvariantTest`: `negative_aPacketTooBigInsideABatchUnderTls`,
-  `negative_aPacketTooBigInsideAClientBatchIsNoOversizedDatagram`,
-  `negative_aPacketTooBigInsideAServerBatchIsNoOversizedDatagram`, `negative_aSilentNarrowingIsABlackHole`,
-  `negative_migrationMidProbeThenANarrowingInsideABatch`, `negative_probesLostThenANarrowingInsideABatch`;
-  `PmtudSearchTest`: `negative_blackHoleCounting`, `negative_blackHoleVerdictAndItsUndo`,
-  `negative_emsgsizeSettlesOnlyTheProbeInFlight`, `negative_packetTooBigAtTheBaseEndsTheSearch`,
-  `negative_packetTooBigBelowTheSizeInUseDropsToTheBaseProvisionally`, `negative_packetTooBigSettlesOnlyALargerProbe`,
-  `negative_peerMaxUdpPayloadSizeOnlyLowersTheRange`,
-  `negative_theFirstLostPacketAcknowledgedAfterAllDisprovesTheBlackHole`; `PmtudStartResumptionTest`:
-  `negative_aClientZeroRttStartAboveTheLinkFallsBackAlthoughEveryPacketIsSmall`,
-  `negative_aServerStartAboveTheLinkFallsBackOnAResumedHandshake`,
-  `negative_randomStartsWithResumptionAndZeroRttNeverBreakTheHandshake`,
-  `negative_zeroRttStaysWithinTheRememberedMaxUdpPayloadSize`; `PmtudStartTest`:
-  `negative_aClientStartThePathCannotCarryFallsBackTo1200DuringTheHandshake`,
-  `negative_aMoveToANarrowerRouteFallsBackAndANewAddressStartsAt1200`,
-  `negative_anAckInOneSpaceDoesNotResetAnotherSpacesBlackHoleVerdict`,
-  `negative_aServerStartAboveTheClientsLimitIsClampedFromItsFirstDatagram`,
-  `negative_aServerStartTheClientsPathCannotCarryFallsBackTo1200`, `negative_aSlowFirstAnswerIsNoBlackHole`,
-  `negative_aStartAboveThePeersLimitComesDownWhenItsParametersArrive`,
-  `negative_aStartThatStopsPassingLaterFallsBackTo1200`,
-  `negative_bothEndsStartingAboveTheLinkStillHandshakeWithinTheTimeout`,
-  `negative_randomStartsAndLinksNeverBreakTheConnection`, `negative_withoutDfTheStartStaysAt1200`,
-  `negative_withPmtudOffAFallBackProbesOnlyUpToTheStartAgain`; `PmtudTest`:
-  `negative_aLateAckOfAProbeSentBeforeABlackHoleVerdictRaisesNothing`, `negative_losingDfDropsTheMtuTo1200`;
-  `kuicksilver-native/src/c/test/test_icmp.c`: `negative_icmpBufferTooSmall`, `negative_icmpFamiliesDiffer`,
-  `negative_icmpIpv4MtuBelow68`, `negative_icmpIpv6MtuBelow1280`, `negative_icmpMtuNotBelowTheDatagram`,
-  `negative_icmpNoBuffer`, `negative_icmpNoPayload`, `negative_icmpPayloadAboveUdpLimit`, `negative_icmpUnknownFamily`;
-  `kuicksilver-native/src/c/test/test_udp.c`: `negative_udp_df_fallback_halves_carried`,
-  `negative_udp_df_fallback_split_asked`, `negative_udp_df_fallback_split_explicit_port_held`,
-  `negative_udp_df_fallback_split_joins_no_reuse_group`, `negative_udp_df_fallback_transient`,
-  `negative_udp_df_fallback_v4_only`, `negative_udp_df_fallback_v6_only`, `negative_udp_fd_df_probe_mapped`;
-  `kuicksilver-native/src/c/test/test_udp_win.c`: `negative_udp_win_df_fallback_socket_resources`,
-  `negative_udp_win_df_fallback_transient`.
+- **Negative controls by name:** 58 further controls: see [controls §3.16](threat-model-controls.md#s3-16).
 
 ### 3.17 HTTP/3 and QPACK (RFC 9114 §10, RFC 9204 §7)
 
@@ -908,92 +472,7 @@ Pre-release status (fuzzing): Jazzer targets `h3Frames` (control and request str
 
 0.3.0 status (stateful fuzzing): the Jazzer target `h3Connection` (`H3ConnectionFuzzTest`, `tools/fuzz/campaign.sh` id `http3.h3Connection`) drives a client and a server `Http3Connection` over an in-memory QUIC pair whose stream pieces the program delivers in any order across streams, on one virtual-time dispatcher: requests with bodies and trailers, QPACK dynamic tables with blocked streams (encoder and decoder streams late or reordered), SETTINGS variants, GOAWAY from either side, client cancellations, server resets, PRIORITY_UPDATE, connection closes. Invariants: no unexpected exception, no connection error between the two, every request ends exactly once, `RequestNotProcessed` only for a request the server application never saw (RFC 9114 section 5.2), equal QPACK tables at both ends of each encoder stream (RFC 9204 section 3.2), nothing left at quiesce (requests, request streams, held stream credit), and never more requests held by the server application than the client may open streams (section 10.5). `H3ConnectionSeededTest` runs 120 fixed programs in `jvmTest` and checks the features they reach; four planted bugs (a GOAWAY id one stream too low, a decoder table capacity that differs from the encoder's, the Rapid Reset credit hold removed, a reset request left registered) are each found by the seeded programs (`tools/fuzz/h3-planted-check.sh`) and were found by Jazzer within seconds. A request the server application saw never fails with the server's graceful (H3_NO_ERROR) close: the close waits until each request stream is finished, and since 0.3.0 a stream that ended with our RESET_STREAM or RESET_STREAM_AT is finished only once that frame is acknowledged (RFC 9000 section 3.1, "Reset Recvd"; `stream.ResetAckTest`): the runtime drops the stream's channels and ticker at retirement and keeps only its completion (`api.StreamRetirementTest.streamResetByUsGoesAtRetirementAndFinishesAtTheAcknowledgment`), and a peer stream's credit returns at the acknowledgment, so a peer that withholds those acknowledgments stays within its stream limit (`stream.ResetAckTest.negative_peerWithholdingResetAcksStaysWithinTheStreamLimit`), so a reset the network holds back is no longer overtaken by the close (regression input `crash-reset-overtaken-by-graceful-close`). Requests queued behind the stream limit when a GOAWAY arrives fail with `RequestNotProcessed` without opening a stream, so a client with many of them never spends the server's reset budget on them (`GoAwayWaitingRequestTest.negative_queuedRequestsOpenNoStreamAfterGoAway`). 2026-11-15: it found a client that sent a request after the server's GOAWAY (RFC 9114 section 5.2: "Endpoints MUST NOT initiate new requests ... after receipt of a GOAWAY frame"): a request waiting for stream credit when the GOAWAY arrived went out on the stream it got next, or failed with the client's own idle close instead of the retry-safe `RequestNotProcessed`; and a request stream the client reset before its HEADERS stayed open in our direction (`GoAwayWaitingRequestTest`, fixed). The planted bugs are checked by `tools/fuzz/h3-planted-check.sh`. Not covered: WebTransport and Extended CONNECT, datagrams, 0-RTT, packet loss and flow-control limits (the in-memory transport has none), and raw protocol violations (both sides are Kuicksilver; `h3Frames` and the raw-peer tests cover malformed input).
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `CapsuleGapTest`: `negative_capsuleExactlyAtTheCeiling`; `CapsuleParserTest`:
-  `negative_dataAfterTerminalCapsule`; `CapsuleStreamTest`:
-  `negative_capsuleRequestBreakingSection32IsRefusedBeforeAny200`,
-  `negative_capsuleResponseBreakingSection32FailsTheConnect`, `negative_malformedCapsuleStopsThePeersSending`,
-  `negative_noCapsuleProtocolOnAClassicConnect`, `negative_noCapsuleProtocolOnAWebSocketStream`; `ConnectionTest`:
-  `negative_maxPushIdFloodIsExcessiveLoad`; `ContentLengthTest`: `negative_onlyDigitsAreALength`; `DatagramGapTest`:
-  `negative_quarterStreamIdOf2To60IsDatagramError`, `negative_quarterStreamIdOf2To60Minus1IsIdErrorNotDatagramError`;
-  `EarlyDataTest`: `negative_encoderInstructionsForADroppedGenerationFailTheConnection`; `ExtendedConnectTest`:
-  `negative_connectProtocolMustBeAToken`, `negative_connectRequestWithTrailersIsRefused`,
-  `negative_serverTrailersOnAnEstablishedTunnelAreRefused`; `FrameGapTest`:
-  `negative_priorityUpdateOfEitherTypeOnARequestStream`, `negative_pushPromiseOnTheControlStream`; `FrameRulesTest`:
-  `negative_misplacedWtStreamTakesTheCodeOfTheDraft`; `GoAwayTest`:
-  `negative_anUnstartedStreamBelowTheGoAwayIdIsRejectedAtTheHeaderDeadline`; `H3DatagramTest`:
-  `negative_datagramBeyondTheStreamLimitIsIdErrorOnTheClient`,
-  `negative_datagramBeyondTheStreamLimitIsIdErrorOnTheServer`, `negative_datagramForAGetAbortsItsStreamOnTheClient`,
-  `negative_datagramForAGetAbortsItsStreamOnTheServer`, `negative_datagramForAWebSocketStreamAbortsItOnTheClient`,
-  `negative_datagramForAWebSocketStreamAbortsItOnTheServer`; `HeaderLimitsTest`:
-  `negative_aStalledTypeIsNeverStoppedWhileItMayBeACriticalStream`,
-  `negative_aStalledTypeThatCannotBeCriticalIsStopped`, `negative_emptyDataFloodInAResponseIsExcessiveLoad`,
-  `negative_onlyAsManyStalledStreamsAsCriticalTypesAreMissingAreSpared`,
-  `negative_requestHeadsThatNeverCompleteAreRejected`, `negative_responseHeadThatNeverCompletesCancelsTheRequest`,
-  `negative_trailersThatNeverCompleteCancelTheRequest`, `negative_trailersWaitingForTheBudgetStayInTheWindow`,
-  `negative_unfinishedRequestHeadsHoldNoMoreThanTheBudget`, `negative_unfinishedResponseHeadsHoldNoMoreThanTheBudget`,
-  `negative_unidirectionalStreamWithoutItsTypeIsStopped`, `negative_webTransportHeadsThatNeverCompleteAreRejected`,
-  `negative_webTransportUnidirectionalStreamWithoutItsSessionIdIsStopped`; `LimitsTest`:
-  `negative_requestResetBeforeItsHeadersAreReadIsRetired`; `PriorityTest`:
-  `negative_longPriorityUpdateBeyondStreamLimitIsIdError`; `PseudoHeadersTest`: `negative_protocolIsAToken`;
-  `QpackDynamicTest`: `negative_aStoppedCriticalStreamEndsTheConnectionWithoutAWrite`,
-  `negative_aStoppedCriticalStreamIsClosedCriticalStream`, `negative_decoderStreamBytesThePeerDoesNotTakeAreBounded`;
-  `QpackEncoderTest`: `negative_markedFieldsAreNeitherInsertedNorReferenced`; `QpackGapTest`:
-  `negative_acknowledgedInsertsFreeTheBlockedStreamBudget`, `negative_blockedStreamLimitCountsStreamsNotSections`,
-  `negative_encoderNeverEvictsAnUnacknowledgedInsert`, `negative_everyRepresentationAndItsNeverIndexBit`,
-  `negative_requiredInsertCountEqualToMaxValueIsNotWrapped`; `QpackPrimitivesGapTest`:
-  `negative_elevenContinuationBytes`, `negative_integerAtTheCeiling`, `negative_integerRemainderOf128`,
-  `negative_latin1UpperBoundary`, `negative_stringExactlyAtTheCeiling`; `RapidResetTest`:
-  `negative_aStopThatEmptiesTheBudgetAsTheResponseCompletesStillClosesTheConnection`; `RequestFramesTest`:
-  `negative_headersLengthAboveIntRangeIsTooLarge`; `RequestTest`: `negative_clientNeverSendsRequestRejected`,
-  `negative_contentLengthWhereNoneIsAllowedIsRefused`, `negative_endlessInformationalIsExcessiveLoad`,
-  `negative_requestContentMustMatchItsContentLength`, `negative_responseContentMustMatchItsContentLength`;
-  `ServerH3Test`: `negative_unfinishedRequestHeadIsRejectedAtTheRequestHeadDeadline`; `ServerWebSocketH3Test`:
-  `negative_capsuleRequestBreakingSection32Gets400`; `ServerWebTransportTest`:
-  `negative_capsuleRuleBreakingSessionRequestReports400`, `negative_foreignOriginIs403`, `negative_opaqueOriginIs403`,
-  `negative_plainRouteCannotFakeASession`; `SessionStartTest`:
-  `negative_zeroDeadlineStillEndsAPeerWithoutUniStreamCredit`; `TokenGapTest`: `negative_methodTokenRangeEdges`,
-  `negative_priorityTokenRangeEdges`; `WebTransportCloseTest`: `negative_closeReasonInvalidUtf8IsMessageError`,
-  `negative_drainWithValueIsMessageError`; `WebTransportFlowControlTest`:
-  `negative_aFlowControlCloseLeavesNoReaderOfTheSessionInTheDrainers`,
-  `negative_aStreamStoppedBeforeItsReaderRanGivesItsCreditBack`,
-  `negative_awaitContentOfIdleOpenStreamsGivesCreditBack`, `negative_bidiStreamBeyondTheLimitClosesTheSession`,
-  `negative_cleanlyEndedStreamsGiveCreditBackUnread`, `negative_dataBeyondTheLimitClosesTheSession`,
-  `negative_dataOneByteBeyondTheLimitClosesTheSession`, `negative_dataSpreadOverStreamsBeyondTheLimitClosesTheSession`,
-  `negative_draft17FirstLimitCapsuleMustExceedTheInitialSetting`, `negative_exactReadsOfAnOpenStreamGiveCreditBack`,
-  `negative_exactReadsOfEndedStreamsGiveCreditBack`, `negative_exactReadsOfIdleOpenStreamsGiveCreditBack`,
-  `negative_malformedFlowControlCapsule`, `negative_resetStreamBeyondTheLimitClosesTheSession`,
-  `negative_resumedSettingsThatLowerFlowControlAreIncompatible`, `negative_serverAtItsLimitRefusesUnprocessed`,
-  `negative_streamBeyondTheLimitClosesTheSession`, `negative_streamsRejectedBeforeTheSessionBeyondItsLimitCloseIt`,
-  `negative_unreadBytesWithoutFinBeyondTheLimitCloseTheSession`,
-  `negative_wtMaxDataThatDoesNotIncreaseClosesTheSession`, `negative_wtMaxDataThatLowersClosesTheSession`,
-  `negative_wtMaxStreamDataIsASessionError`, `negative_wtMaxStreamsBeyond2To60ClosesTheSession`,
-  `negative_wtMaxStreamsThatDoesNotIncreaseClosesTheSession`, `negative_wtStreamDataBlockedIsASessionError`,
-  `negative_wtStreamsBlockedBeyond2To60ClosesTheSession`; `WebTransportServerSessionsTest`:
-  `negative_secondSessionWithoutTheClientsFlowControlIsRefused`,
-  `negative_secondSessionWithoutTheServersFlowControlIsRefused`; `WebTransportSessionTest`:
-  `negative_acceptWithoutClientDatagramsIs400`, `negative_acceptWithoutClientResetStreamAtIsMalformed`,
-  `negative_capsuleIncompatibleRequestIs400`, `negative_clientRefusesSecondSessionWithoutFlowControl`,
-  `negative_draft02FormConnectOnANewerDraftIsMalformed`,
-  `negative_draft16And02ClientWithoutResetStreamAtIsMalformedInDraft02FormToo`,
-  `negative_draft16ConnectWithoutResetStreamAtIsMalformedEvenWithDraft02Offered`, `negative_secondSessionRejected`,
-  `negative_unansweredConnectTimesOut`, `negative_wtProtocolOutsideOfferIsAlpnError`; `WebTransportSettingsTest`:
-  `negative_draft02SettingAboveOneIsSettingsError`, `negative_wtEnabledAboveOneIsSettingsError`;
-  `WebTransportStreamsTest`: `negative_codesAbove32BitsRefused`; `WtDraftVersionsTest`:
-  `negative_clientWithoutWtSettingAndTheOlderTokenIsMalformed`,
-  `negative_draft17SettingAboveOneFromTheServerIsSettingsError`,
-  `negative_misplacedWtStreamSignalIsTheCodeOfTheConnectionsDraft`, `negative_tokenOfAnotherDraftIsMalformed`;
-  `WtErrorCodesTest`: `negative_closeCapsuleMalformed`; `WtFailedEndTest`:
-  `negative_aClientSessionBrokenByTheServerGivesItsSlotBack`,
-  `negative_aPeerThatIgnoresOurStopSendingStillGivesTheSlotBack`,
-  `negative_aServerSessionBrokenByTheClientGivesItsSlotBack`; `WtHeaderlessResetTest`:
-  `negative_aBidiStreamBelowTheConnectStreamIsNoneOfTheSessions`, `negative_aDraft02ResetAbove255IsRefused`,
-  `negative_aDraft02StreamCodeAbove255IsNoApplicationCode`; `WtProtocolsGapTest`:
-  `negative_malformedAvailableProtocolsAreIgnoredAsAWhole`, `negative_malformedParametersInvalidateTheField`,
-  `negative_protocolListEdges`; `WtRejectGapTest`: `negative_rejectedStreamsGetStopSending`; `WtReliableResetTest`:
-  `negative_aNegativeOffsetIsRefused`; `WtSessionFlowPropertyTest`: `negative_creditStopsAtTheLargestVarInt`,
-  `negative_randomizedDishonestSenderIsCaught`; `WtStreamRoutingTest`:
-  `negative_serverBidiWithoutSignalIsStreamCreationError`.
+- **Negative controls by name:** 133 further controls: see [controls §3.17](threat-model-controls.md#s3-17).
 
 ### 3.18 Fallback to TCP and protocol confusion (RFC 9308 §2, §17; RFC 9114 §10.2)
 
@@ -1013,18 +492,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 
 0.3.0 status (per-call diagnostics): every answered call of the client engine says why it did not go over HTTP/3 (`ProtocolDiagnostics`, docs/guide/ktor.md), and the engine logs one line per such call. The line names the method, scheme, host, port and path only: no query and no user info, which often carry tokens, and the HTTP/3 failure by its type, never a peer's reason phrase (attacker-chosen text, up to 1 KiB, that could forge log lines). The alternative's host in the line comes from a server's `Alt-Svc` header: the parser takes only an RFC 3986 host there (RFC 7838 §3), so no space, control character or line break reaches the log, and of those only a usable connection target (letters, digits, `-`, `.`, or a bracketed IPv6 address), so the legal sub-delims of a reg-name (`x),fallback=...`) cannot forge a field either; the line also replaces any other character of a host with `?` (`ProtocolDiagnosticsTest.negative_logLineEscapesHostCharacters`). Verification: `ProtocolDiagnosticsTest.negative_diagnosticsLogHasNoQuery`, `ClientDiagnosticsTest.negative_diagnosticsLogHasNoQueryThroughTheEngine`, `AltSvcTest.negative_altSvcHostThatIsNoUriHostIsSkipped`. The diagnostics live as long as their response; a broken-alternative mark keeps only a `FallbackReason`, so the bounded mark table (`negative_brokenMarksBounded`) holds no exception or connection state.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `CleartextPolicyHostTest`: `negative_aHostBeginningWithADotIsRefused`,
-  `negative_aLiteralThatDoesNotParseFails`, `negative_aNonAsciiNameIsRefused`, `negative_otherIpv4EmbeddingsStayIpv6`;
-  `ClientH1Test`: `negative_anAmbiguousNumericHostIsRefusedBeforeThePolicyIsAsked`,
-  `negative_aNonAsciiHostIsRefusedBeforeThePolicyIsAsked`, `negative_aRuleForAnIpv4AddressHoldsForItsMappedLiteral`,
-  `negative_aRuleForAnIpv6AddressHoldsForEverySpellingOfIt`, `negative_h3OnlyRefusesHttpUrls`; `ClientWebTransportTest`:
-  `negative_plainHttpRefused`; `Http3EndpointAlpnTest`: `negative_clientRefusesServerThatChoseAnotherProtocol`;
-  `ServerSniTcpAlpnTest`: `negative_aClientWithoutAlpnIsRefusedForANameWithoutHttp11`,
-  `negative_anH3OnlyNameIsRefusedOverTcpWithNoApplicationProtocol`, `negative_h3IsNeverSelectedOverTcp`;
-  `ServerTls12JdkClientTest`: `negative_aTls12ClientWithoutAlpnIsRefusedForANameWithoutHttp11`; `TlsServerTest`:
-  `negative_anH3OnlyOverrideEndsATcpHandshakeWithNoApplicationProtocol`, `negative_anOverrideNeverNegotiatesH3OverTcp`,
-  `negative_aServersOwnH3IsNeverSelectedOverTcp`.
+- **Negative controls by name:** 20 further controls: see [controls §3.18](threat-model-controls.md#s3-18).
 
 ### 3.19 Kotlin/Native TCP bind and connect addresses
 
@@ -1032,11 +500,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 - **Mitigations:** the engines' TCP sockets come from `kuicksilver-ktor-network` (`bindTcp`, `connectTcp`): on Kotlin/Native they pass the `sockaddr` from `getaddrinfo` to `bind`/`connect` unchanged, instead of `ktor-network`'s own bind and connect (a Ktor issue reported as [KTOR-10017](https://youtrack.jetbrains.com/issue/KTOR-10017), security, under coordinated disclosure); on the JVM and Android `ktor-network` binds and connects, its writer replaced (3.21). The portable Native UDP socket, still on `ktor-network`, fails closed: it refuses a specific IPv6 bind address and IPv6 destinations.
 - **Verification:** `ServerH1Test.negative_ipv6ConnectorListensOnItsAddressOnly`, `ClientH1Test.negative_h1ToIpv6LiteralReachesThatAddressOnly`, `TcpSocketsTest.negative_ipv6ListenerDoesNotAcceptIpv4`, `TcpSocketsTest.negative_connectToAnotherIpv6AddressDoesNotReachTheListener`, `KtorDatagramIoTest.negative_portableRefusesASpecificIpv6Address`, `.negative_portableRefusesIpv6Destinations`; positive: `ClientH1Test.plainHttpToIpv6Literal`, `ClientH3Test.h1ToIpv6Loopback` (also on Windows Native), `TcpSocketsNativeTest`.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ClientAltSvcTest`: `negative_altUsedOfAZonedOriginCarriesNoZone`;
-  `ClientLocalTest`: `negative_lookalikesAreNotLoopback`; `LoopbackSquatterTest`:
-  `negative_wildcardServerIsShadowedOnLoopback`; `SocketHostTest`: `negative_altUsedCarriesNoZone`,
-  `negative_aZoneIsDecodedForTheSocketAndNeverSent`, `negative_tlsTakesTheAddressWithoutItsZone`.
+- **Negative controls by name:** 6 further controls: see [controls §3.19](threat-model-controls.md#s3-19).
 
 ### 3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
@@ -1044,85 +508,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 - **Mitigations:** SOCKS5 credentials travel in clear to the proxy (RFC 1929 §5) and are sent only when the proxy picks username/password, never to one that chose "no authentication"; `Proxy-Authorization` from `proxies { credentials }` goes on the CONNECT or the absolute-form request to an HTTP proxy only; credentials never appear in messages, events or the pool's key, which holds an opaque per-instance id of the credentials, nothing derived from the password (`ProxyCredentials.hashCode` uses the user name only); `proxies { credentials }` go only to the explicit `proxy`, never to a proxy a resolver chose. A proxy the engine cannot use (SOCKS4, an unknown type), from `proxy`, the environment or the system settings, fails the request (fail closed); an `https://` proxy is spoken to in TLS (3.28), and with any proxy HTTP/3 is not used (`H3Only` fails, WebTransport is refused); the built-in resolvers (the default follows the system settings) honour `no_proxy` and the OS bypass lists on label boundaries and always send `localhost` and loopback addresses directly (an address judged as the connect path reads the host: one IP literal parser in the client, plus the numeric forms every platform reads alike, 0.3.0 final); a PAC or WPAD configuration they do not run is reported once in the log rather than silently ignored. The client sends `Proxy-Authorization` only on the CONNECT to the proxy, never inside the tunnel to the origin (a request's own `Proxy-Connection` is dropped there, and the CONNECT carries none), and takes the bytes after a `2xx` CONNECT head as the tunnel's whatever its `Content-Length` says. A response whose Content-Length values conflict or are not `1*DIGIT` fails and its connection is closed (RFC 9112 §6.3 item 5); a response with Content-Length and Transfer-Encoding is framed by the coding and its connection is not reused (item 3); a chunked trailer section is capped at 16 KiB, a response head at 64 KiB (the proxy's CONNECT response too) and the interim (1xx) heads before the final one at 64 KiB in total (0.2.1: before, a server could make the client buffer a header section of any size, or hold a request with endless 103s); a body cut before its framing ends fails instead of arriving short. The server refuses a request with both Content-Length and Transfer-Encoding with 400 and closes the connection (RFC 9112 §6.1), so bytes a Content-Length-framing front proxy forwarded as body are never parsed as a second request; invalid or conflicting Content-Length, unknown transfer codings and Transfer-Encoding in HTTP/1.0 get the same treatment, and a request without framing has no body. An HTTP/1.1 request without Host, or any request with more than one Host line, gets 400 and the connection closed (RFC 9112 §3.2), so a front proxy that keys on another Host line cannot route or cache by a host the application did not see. The server's own 400 responses carry a fixed body: Ktor CIO sends the parser's message, which embeds the header section read so far, and would reflect cookies and the fields a front proxy added (the class of Apache CVE-2012-0053). Both engines read a chunk-size line strictly by RFC 9112 §7.1 (`1*HEXDIG`, extensions by their grammar, whitespace only before a `;` and around the `=` of an extension, none before the line end, CRLF only, at most 128 bytes, a size that fits a signed 64-bit length): a bare CR, a bare LF or a quote outside an extension fails the message, where a lenient recipient behind a strict one (or the reverse) frames the body differently (before 0.2.1 a CR was skipped anywhere in the line, so `1\r0` read as 0x10); on the server the handler's receive of such a body fails with `BadRequestException` (Ktor's 400 unless the application handles it) and the connection closes. Line ends in the HTTP/1.1 heads (RFC 9112 §2.2, a MAY): the server takes CRLF alone by default and answers a bare LF in a request head or a trailer section with 400 and close (0.3.0, as llhttp; before, it ended the line there as Go's net/http and nginx do), since a front proxy that forwarded a bare LF inside a field line instead of ending the line there would disagree with it about the field section (§11.2); `http1 { allowBareLf }` turns the MAY back on for hand-written clients, and then a proxy in front of the server has to end lines at a bare LF too or refuse them. The client, the final recipient with no second parser behind it, ends a response head line and a trailer line at a bare LF as at CRLF (Go's net/http and curl do the same). The chunk-size line takes CRLF alone on both sides (`ServerH1FramingTest.negative_bareLfIsRejectedByDefault`, `.bareLfEndsTheLinesOfTheHeadWithH1AllowBareLf`, `h1.ChunkedBodyTest.negative_bareLfInChunkSizeLineIsRejected`).
 - **Verification:** `h1.Socks5Test.negative_socksCredentialsNotSentWhenServerChoosesNoAuth`, `.negative_socksAuthRejected`, `.negative_socksOverlongCredentialsRejected`, `.negative_socksReplyUnknownAtypFails`, `ClientSocksProxyTest.negative_socksH3OnlyFails`, `ProxyConfigNativeTest.negative_httpsProxyUrlNeverSpeaksPlainToTheProxy`, `ProxyResolverTest.negative_unsupportedProxySchemeFailsClosed`, `.negative_webTransportRefusedThroughResolvedProxy`, `.noProxyMatchesOnDomainBoundary`, `.uppercaseHttpProxyIgnored`, `.loopbackAlwaysDirect`, `.routingCachesAndWarnsOnce`, `ClientProxyTest.negative_h3OnlyWithAProxyFails`, `ClientProxyTest.negative_proxyCredentialsStayOnTheConnect`, `ClientProxyTest.negative_connectCarriesNoProxyConnection`, `ClientProxyTest.contentLengthOnConnectResponseIsIgnored`, `ClientH1FramingTest.negative_conflictingContentLengthFailsAndClosesConnection`, `.negative_signedContentLengthRejected`, `.negative_contentLengthWithTransferEncodingIsNotReused`, `.negative_hugeTrailerSectionFails`, `.negative_chunkedBodyCutBeforeLastChunkFails`, `h1.H1ResponseHeadTest.negative_hugeResponseHeadFails`, `.negative_endlessInterimResponsesFail`, `ClientProxyTest.negative_hugeConnectResponseHeadFails`, `ServerH1FramingTest.negative_contentLengthWithTransferEncodingIsRejectedAndClosed`, `.negative_invalidContentLengthIsRejected`, `.negative_unknownTransferCodingIsRejected`, `.negative_bareCrInChunkSizeIsRejected`, `.negative_missingOrRepeatedHostIsRejected`, `.negative_badRequestDoesNotEchoTheHeaderSection`, `h1.ChunkedBodyTest.negative_*` (server and client copies: bare CR, bare LF, malformed sizes and extensions, a quote outside an extension, overlong sizes); fuzzing: `client.h1Response` (`H1ResponseFuzzTest`: what a server sends on one connection, whole or in small pieces (each handed over when the engine waits for more, so the bytes it took are known exactly: `PiecedInput`), read by the engine's own response reader (`readResponse`) for a GET, a HEAD or a POST waiting for 100 Continue, response after response while the connection stays reusable; each body must be exactly what its framing says, compared with the bytes it took: Content-Length, chunked (as the engine reads the final coding) against a reference decoder, until the close, none for HEAD, 204 and 304; each head takes at most its limit, and what reaches Ktor's parser has CRLF line ends only, no obs-fold and a valid status line) and `server.h1Request` (`H1RequestFuzzTest`: the server pipeline in virtual time with handlers that read the body, ignore it, fail, answer chunked or answer first, standing in for the call layer at the response head (an upgrade settled as refused, `Connection: close` when the connection ends, 501 to CONNECT); it must have ended, its output closed, before virtual time moves at all, so a connection that only a deadline would end is a finding; what it sends must be a sequence of responses, no more final ones than requests and as many as requests when nothing ended the connection early, no content to HEAD, nothing after `Connection: close`, a reset only for a failing handler or a malformed or cut request body; then every head and body of the input through the same steps on their own, the framing of each request compared with a reading of Transfer-Encoding from the ABNF alone (`TransferCodingVerdict.kt`, which the response target uses too: where the engine and a peer would split a stream differently), where only a refusal, a malformed chunked body, the end of the input or an error of Ktor's parser may come out, since the pipeline answers anything else with a 400), seeds from `tools/fuzz/gen-h1-seeds.py`; `tools/fuzz/planted-check.sh` plants known bugs in a copy of the tree and checks that each target fails on its input (negative controls). Not covered by these targets: the call layer above the server pipeline (`100 Continue`, the response and its chunked encoder, HEAD answers of real Ktor responses); deadlines, which never fire at virtual time 0 (408, the body timeout, the send stall) or are not set (the client's socket timeout); the bytes after a 101 or a 2xx to CONNECT, and on the client after a response that does not leave the connection reusable; failures inside `ConnectionOptions.parse`, which the pipeline answers with a 400; and the planted controls rely on the inputs written for them (random fuzzing has not been shown to reach each plant on its own).
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`,
-  `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`,
-  `negative_trailerSectionOverTheLimitIsRejected`, `negative_whitespaceBeforeTheLineEndIsRejected`;
-  `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`; `ClientH1FramingTest`:
-  `negative_contentLengthBodyCutShortFails`, `negative_malformedTrailerLineFailsTheBody`,
-  `negative_nonOwsWhitespaceInFramingFieldsFails`, `negative_whitespaceBeforeTheChunkLineEndFails`; `ClientH1Test`:
-  `negative_aDifferingHostFieldIsNotSentAndWarnedOnce`; `ClientProxyTest`:
-  `negative_aHostPlatformsReadDifferentlyIsNotSentThroughAConnectProxy`, `negative_noTunnelByteBeforeTheConnectAnswer`;
-  `ClientSocksProxyTest`: `negative_absoluteFormHasNoUserinfoOrFragment`,
-  `negative_absoluteFormWithDefaultPortAndEmptyPathHasNoUserinfo`,
-  `negative_aHostPlatformsReadDifferentlyIsNotSentThroughSocks5h`, `negative_aNumericHostGoesToSocks5hAsItsAddress`,
-  `negative_socksReplyFailsTheRequest`, `negative_theSocksTargetTakesTheConnectPathsLiterals`; `ClientWebTransportTest`:
-  `negative_proxyRefused`; `FieldListsTest`: `negative_elementsSurviveEmptyElementsOwsAndLineSplits`;
-  `H1AfterResponseTest`: `negative_connectionListsFollowTheListRules`; `H1CancelledBodyCopyTest`:
-  `negative_aChunkedRequestBodyCutInsideAChunkFailsForTheHandler`; `H1CancelledBodyTest`:
-  `negative_aChunkedBodyCutAtItsLastChunkFails`, `negative_aChunkedBodyCutBetweenChunksFails`,
-  `negative_aChunkedBodyCutInsideAChunkFails`; `H1FailedBodyTest`:
-  `negative_aByteArrayBodyOfAnotherLengthThanItsContentLengthFailsTheCall`,
-  `negative_aFailedWriteChannelBodyIsNotSentAsComplete`, `negative_aStreamedBodyLongerThanItsContentLengthFailsTheCall`,
-  `negative_aStreamedBodyShorterThanItsContentLengthFailsTheCall`; `H1IdleConnectionTest`:
-  `negative_strayBytesCloseAnIdleConnectionWhileIdle`, `negative_theIdleWatchIsTheOnlyReaderOfAnIdleConnectionsInput`;
-  `H1PipelineConnectTest`: `negative_refusedConnectEndsTheConnection`; `H1PipelineFailedResponseTest`:
-  `negative_noRequestRunsAfterAFailedHandler`; `H1PipelineMalformedBodyTest`:
-  `negative_aMalformedBodyAfterA100ContinueStillGets400`, `negative_aMalformedBodyBeforeAnyResponseGets400`,
-  `negative_aMalformedBodyInTheWritersFirstByteWindowGetsNo400`,
-  `negative_aMalformedBodyUnderAQueuedResponseGetsNo400AfterItsBytes`,
-  `negative_aMalformedBodyUnderAStartedResponseCutsItWithoutA400`; `H1PipelineOrderTest`:
-  `negative_unsafeRequestRunsAloneAfterIt`, `negative_unsafeRequestWaitsForTheSafeOnesBeforeIt`;
-  `H1PipelineQueuedRefusalTest`: `negative_aMalformedRequestBehindAFullQueueGets400`; `H1PipelineRefusalLingerTest`:
-  `negative_aRefusedRequestIsReadBeforeTheClose`; `H1PipelineSelectRaceTest`:
-  `negative_aHeadBufferedWhenAHandlerFailedIsNotProcessed`, `negative_aPartialHeadWhenAHandlerFailedIsReadNoFurther`;
-  `H1PipelineUpgradeOfferTest`: `negative_everyOrderOfReadingTheBodyOfAnUpgradeOfferEnds`,
-  `negative_theBodyOfAnUpgradeOfferEndsAtOnce`, `negative_upgradeOffersFollowTheListRules`,
-  `negative_upgradeResponsesFollowSection7_8`; `H1RequestFuzzTest`: `negative_thePassReadsOnPastAnUpgradeField`,
-  `negative_thePassReadsTheBodyOfAConnect`, `negative_transferEncodingFaultsAreTheOnesChecked`;
-  `H1RequestHeadCheckTest`: `negative_bareLfInTheHeadGets400ByDefault`,
-  `negative_controlCharactersAndUnicodeSpacesInTheRequestLineAreRejected`,
-  `negative_controlCharactersInAFieldValueAreRejected`, `negative_invalidRequestTargetGets400`,
-  `negative_malformedVersionIsRejected`, `negative_methodMustBeAToken`, `negative_redirectOnlyForAnOtherwiseValidHead`,
-  `negative_requestLineSeparatorsMustBeOneSp`, `negative_unicodeSpaceBeforeAFramingValueIsRejected`,
-  `negative_unsupportedMajorVersionGets505`; `H1ResponseHeadTest`: `negative_connectHeadCutBeforeTheEmptyLineFails`,
-  `negative_endlessInterimResponsesToTheConnectFail`, `negative_foldRightAfterTheStatusLineFails`,
-  `negative_headCutBeforeTheEmptyLineFails`, `negative_nulInFieldValueFails`, `negative_statusCodeNotThreeDigitsFails`,
-  `negative_unicodeSpaceBeforeAFramingValueIsInvalid`; `H3AuthorityTest`: `negative_hostFieldDropsUserinfo`;
-  `ProxyBasicCredentialsTest`: `negative_colonInUserIdOrControlCharactersAreRefusedForBasic`; `ProxyResolverTest`:
-  `negative_aDotlessNumericHostIsNotLocalToWinInet`, `negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules`,
-  `negative_aMappedHostMeetsItsIpv4Entries`, `negative_brokenPercentEncodingInUserInfoKeepsTheSecretOutOfTheMessage`,
-  `negative_isIpLiteralTakesTheOneParser`, `negative_textBeforeColonSlashSlashThatIsNoSchemeIsNotRepeated`,
-  `negative_theLoopbackRuleTakesTheResolutionsLocalhostNames`, `negative_theProxyRulesTakeTheConnectPathsLiterals`;
-  `RequestFieldsTest`: `negative_aLowerCaseContentLengthIsSentOnce`,
-  `negative_aLowerCaseContentLengthNeverComesWithTransferEncoding`, `negative_anApplicationsHostFieldIsNotSent`,
-  `negative_hostFieldDiffersComparesTheAuthorityThatIsSent`, `negative_teGoesOutOnlyAsTrailers`,
-  `negative_teOverHttp1ComesWithItsConnectionOption`; `ServerH1ClientGoneTest`:
-  `negative_aTlsTruncationCancelsAnUnansweredHandler`; `ServerH1ContentLengthTest`:
-  `negative_bytesThatDoNotMatchADeclaredLengthAreNotSent`, `negative_noUnsafeRequestIsProcessedAfterACutResponse`,
-  `negative_writerWithFewerBytesThanDeclaredCutsTheConnection`,
-  `negative_writerWithMoreBytesThanDeclaredCutsTheConnection`; `ServerH1ContinueMalformedBodyTest`:
-  `negative_aMalformedBodyAfterTheEnginesContinueGets400RightAfterIt`,
-  `negative_aMalformedBodyDecidedBeforeTheEnginesContinueGets400RightAfterIt`; `ServerH1FramingTest`:
-  `negative_absoluteFormWithEmptyHostOrUserinfoIsRejected`, `negative_chunkedTwiceOrNotFinalIsRejected`,
-  `negative_connectionCloseInAListIsAnnouncedAndEndsTheConnection`, `negative_contentLengthTooLargeGets413`,
-  `negative_http10StreamingResponseIsCloseDelimitedWithoutTransferEncoding`, `negative_invalidHostIsRejected`,
-  `negative_malformedTrailerLineGets400`, `negative_nonOwsWhitespaceInFramingFieldsIsRejected`,
-  `negative_responseConnectionCloseEndsThePipeline`, `negative_unimplementedTransferCodingGets501`,
-  `negative_whitespaceBeforeTheChunkLineEndIsRejected`; `ServerH1MalformedBodyChunkedStopTest`:
-  `negative_aChunkedWriterLoopEndsWhenTheMalformedBodyStopsItsHandler`; `ServerH1ResponseFramingTest`:
-  `negative_2xxToConnectIsAnswered501`, `negative_2xxToConnectReports501`,
-  `negative_closeIsAddedToTheApplicationsConnectionOptions`, `negative_invalidReasonPhraseIsReplaced`,
-  `negative_noContentForHeadAnd204And304`, `negative_noContentLengthWithTransferEncoding`,
-  `negative_noFramingFieldsOn204And304`, `negative_unicodeSpaceInTheApplicationsConnectionIsNoOws`;
-  `ServerH1UpgradeResponseTest`: `negative_anUpgradeTheRequestDidNotOfferIsA500`; `Socks5Test`:
-  `negative_authReplyVersionMustBe1`, `negative_socksEmptyPasswordRejected`, `negative_socksNoAcceptableMethodFails`,
-  `negative_socksReplyNonZeroReservedFails`, `negative_socksUnofferedMethodFails`, `negative_truncatedReplyFails`;
-  `TlsCloseNotifyRuleTest`: `negative_aClientStillOpenGetsNoEndFromTheServersByte`; `TlsConnectionTest`:
-  `negative_bytesBeforeATruncationAreReadableThenItFails`, `negative_truncatedTlsStreamIsError`;
-  `TransferCodingVerdictTest`: `negative_aLongQuotedStringAndManyParametersDoNotOverflow`;
-  `negative_anEmptyConnectionFieldIsAccepted`, `negative_anEmptyConnectionFieldIsAcceptedWithBareLf`,
-  `negative_fieldNameMustBeAToken`.
+- **Negative controls by name:** 150 further controls: see [controls §3.20](threat-model-controls.md#s3-20).
 
 #### 3.20.1 WebSocket handshake and framing (RFC 6455 §4.1, §4.2, §5, §7.4, §8.1, §10.4; RFC 7692 §6.1)
 
@@ -1130,36 +516,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 - **Mitigations:** the client checks the server's answer before a session exists (`checkWebSocketUpgrade`, `webSocketAfterHandshake`): over HTTP/1.1 `Upgrade: websocket`, a `Connection` with `Upgrade`, exactly one `Sec-WebSocket-Accept` that answers the key, and on every protocol at most one `Sec-WebSocket-Extensions` with offered extensions only and at most one offered `Sec-WebSocket-Protocol`; anything else fails the call with `WebSocketException`. The key is the engine's own, 16 bytes from OpenSSL's CSPRNG, new for every connection. The server refuses a handshake without exactly one key of 16 bytes (HTTP/1.1) or exactly one version 13 with 400 (426 over HTTP/1.1 for another version) before the application's `webSocket {}` session runs (the route and its interceptors do run). Both engines put a frame guard (`guardWebSocketInput`, `kuicksilver-ktor-network`) on the input of every WebSocket, over HTTP/1.1, HTTP/2 (RFC 8441) and HTTP/3: it checks each frame's first byte against the RSV bits the handshake negotiated (an extension counts when it was both offered and accepted; permessage-deflate gives RSV1, on the first frame of a message only; another extension the bits its Ktor factory declares, one the engine does not know every bit), rejects reserved opcodes, frames masked in the wrong direction (§5.1), a 64-bit payload length with its most significant bit set or a length not in its minimal encoding (§5.2), control frames fragmented or over 125 bytes, continuations out of order, and Close frames with a 1-byte body or a code an endpoint may not send (1002); text that is not UTF-8 and Close reasons that are not (1007); and an uncompressed frame whose header claims more than `webSockets { maxMessageSize }` (16 MiB by default), or that takes its message past it, from its header, before any of its payload is read or reaches Ktor's reader (1009). The guard decompresses every permessage-deflate message itself, whichever extension negotiated it (Ktor's `WebSocketDeflateExtension` included, by the parameters of the answer), so the inflated limit (the smaller of the two), the compressed bound from each frame's header (8 times the limit plus 64 KiB) and the UTF-8 check hold whatever the extension; another extension the application brings defines its own payload, which is not checked. A violation replaces the bad frame with a Close frame with that code and ends the input, so Ktor's session answers it through its own writer (one writer per connection) and nothing from the bad frame on is delivered. Text messages the guard checks are handed on in frames of at most 64 KiB. On the way out an output guard (`guardWebSocketOutput`) masks every client frame with a new key from OpenSSL's CSPRNG, never masks a server frame, sends later fragments as continuations, sends no forbidden Close code and no text that is not UTF-8 (text Ktor's deflate extension compressed is inflated on the side for that).
 - **Verification:** `ClientWebSocketHandshakeTest.negative_*` (Accept, Upgrade, Connection, subprotocol, duplicate fields, a new key per connection, the 1009 limit), `ClientWebSocketExtensionsTest.negative_unofferedExtensionInResponseFailsHandshake`, `.negative_unofferedExtensionInResponseFailsHandshakeH3`, `.negative_unofferedSubprotocolFailsHandshakeH3`, `.negative_rsv1WithoutNegotiationClosesWith1002`, `.negative_rsv1WithoutNegotiationClosesWith1002H3`, `.negative_rsv1OnContinuationOrControlFrameCloses1002`, `.negative_maskedFrameFromServerClosesWith1002`, `ServerWebSocketGuardTest.negative_rsv1WithoutNegotiationClosesWith1002`, `.negative_rsv1WithoutNegotiationClosesWith1002H3`, `.negative_unmaskedFrameFromClientClosesWith1002`, `.negative_unmaskedFrameFromClientClosesWith1002H3`, `ServerWebSocketHandshakeTest.negative_*` (key, version, 426, HTTP/3, masking, 1009, 1007), `WebSocketFrameGuardTest.negative_lengthWithTopBitClosesWith1002`, `WebSocketInputRulesTest.negative_*` (limits, UTF-8, Close frames, control frames, fragment order, RSV1 beside another extension), `WebSocketOutputGuardTest.negative_*` (masking keys, server masking, continuations, Close codes and reasons, text), `PerMessageDeflateTest.negative_compressedTextThatIsNotUtf8IsRefused`, `ClientDeflateKtorTest.negative_compressedInvalidUtf8ThroughKtorsExtensionClosesWith1007`, `.negative_invalidUtf8CompressedByKtorsExtensionIsNotSent`, `ClientWebSocketHandshakeTest.negative_clientEngineMasksEveryFrameWithANewKey`, `ClientH3WebSocketTest.negative_clientEngineMasksEveryFrameWithANewKeyH3`, `ServerWebSocketHandshakeTest.negative_serverNeverMasksH3`; positive: `ClientWebSocketExtensionsTest.rsv1OnFirstFrameWithDeflateNegotiatedPasses`, `ClientWebSocketHandshakeTest.validAnswerOpensTheSession`, `ClientDeflateKtorTest.*`.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ClientWebSocketCloseOrderTest`:
-  `negative_bytesAfterThePlainServersCloseAreDropped`, `negative_bytesAfterTheTlsServersCloseAreDropped`,
-  `negative_h2BytesAfterTheServersCloseAreDropped`, `negative_h3BytesAfterTheServersCloseAreDropped`;
-  `ClientWebSocketHandshakeTest`: `negative_connectionWithoutUpgradeTokenFailsTheHandshake`,
-  `negative_missingAcceptFailsTheHandshake`, `negative_missingConnectionFailsTheHandshake`,
-  `negative_missingUpgradeFailsTheHandshake`, `negative_otherUpgradeFailsTheHandshake`,
-  `negative_subprotocolWhenNoneOfferedFailsTheHandshake`, `negative_twoAcceptsFailTheHandshake`,
-  `negative_twoExtensionsFieldsFailTheHandshake`, `negative_twoSubprotocolsFailTheHandshake`,
-  `negative_unicodeSpaceAroundTheAcceptFailsTheHandshake`, `negative_unicodeSpaceAroundTheSubprotocolFailsTheHandshake`,
-  `negative_unicodeSpaceAroundUpgradeFailsTheHandshake`; `ServerH1UpgradeResponseTest`:
-  `negative_aWebSocketOfferOnASecondUpgradeLineIsChecked`; `ServerWebSocketCloseOrderTest`:
-  `negative_h3BytesAfterTheClientsCloseAreDroppedNotBuffered`; `ServerWebSocketGuardTest`:
-  `negative_http10UpgradeIsIgnored`, `negative_oneServerPongPerPing`; `ServerWebSocketH2Test`:
-  `negative_newMessagesAfterTheClientsCloseAreDiscarded`; `ServerWebSocketH3Test`:
-  `negative_plainRouteAnswering2xxIsNoWebSocket`; `ServerWebSocketHandshakeTest`: `negative_invalidUtf8ClosesWith1007`,
-  `negative_keyNotSixteenBytesGets400`, `negative_messageOverTheConfiguredLimitClosesWith1009`,
-  `negative_missingVersionGets400`, `negative_missingVersionGets400H3`, `negative_otherVersionGets400H3`,
-  `negative_twoKeysGet400`, `negative_twoVersionFieldsGet400`, `negative_unicodeSpaceAroundTheKeyGets400`,
-  `negative_unicodeSpaceAroundTheVersionGets426`; `WebSocketInputRulesTest`:
-  `negative_closeReasonNotUtf8ClosesWith1007`, `negative_closeWithAOneByteBodyClosesWith1002`,
-  `negative_continuationOutsideAMessageClosesWith1002`, `negative_controlFrameOver125BytesClosesWith1002`,
-  `negative_fragmentedControlFrameClosesWith1002`, `negative_fragmentedMessageOverTheLimitClosesWith1009`,
-  `negative_invalidUtf8FailsBeforeTheFrameIsComplete`, `negative_invalidUtf8TextClosesWith1007`,
-  `negative_nonMinimalLengthClosesWith1002`, `negative_overlongSurrogateAndOutOfRangeSequencesClose1007`,
-  `negative_textEndingInsideACharacterClosesWith1007`; `WebSocketOutputGuardTest`:
-  `negative_dataFramesAfterTheOwnCloseAreDiscarded`, `negative_serverFramesAreNeverMasked`; `WebSocketPongsTest`:
-  `negative_noPongAfterThePeersClose`, `negative_onlyTheNewestOfTooManyPingsIsAnsweredAndTheOthersAreLeftToTheSession`,
-  `negative_theHeldEndIsOverWithinTwoCloseWaitsWhenTheLockStaysTaken`, `negative_theHeldTransportEndsAtTheCloseWait`;
-  `negative_frameOverTheLimitClosesWith1009`.
+- **Negative controls by name:** 56 further controls: see [controls §3.20.1](threat-model-controls.md#s3-20-1).
 
 #### 3.20.2 WebSocket decompression (RFC 7692; RFC 6455 §7.4.1, §10.4)
 
@@ -1167,15 +524,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 - **Mitigations:** side channel: the application decides what is compressed. `compressIf` keeps chosen messages uncompressed and the `*_no_context_takeover` settings stop messages from sharing a window (the guide says not to mix secrets with attacker-influenced data in compressed messages); within one message a secret and attacker data always share the window, which only leaving the message uncompressed avoids. Bombs: `PerMessageDeflate` bounds every incoming message at `maxInflatedMessageSize` (16 MiB by default): output is produced and counted in pieces of 64 KiB, never sized by what the data claims, so at most one piece past the limit is produced. Kuicksilver's engines decompress in the frame guard as the frames arrive (no compressed message is buffered whole) and close with 1009 once a message passes the limit, over HTTP/1.1 and HTTP/3; malformed data, an RSV1 message without payload, data after a final block, a back reference beyond the window and, on Kotlin/Native, a message cut short inside a DEFLATE block close with 1002 (the JDK's Inflater does not report the block boundary, so on the JVM a cut message is not detected, as in OkHttp). A message's compressed bytes are capped at 8 times the limit plus 64 KiB, so empty blocks cannot stream on without bound. On other engines the extension fails the message with `FrameTooBigException` (Ktor's `maxFrameSize` bounds the compressed size there). DEFLATE expands at most about 1032 times, so CPU per message is bounded by its compressed size. The negotiation declines or fails every offer or answer RFC 7692 section 7 names (the engines also refuse, as server, and fail, as client, a negotiation that puts permessage-deflate next to another extension on RSV1, where the two ends would read RSV1 differently), accepts a `server_max_window_bits` only when its deflater can keep to it, and inflates with a 32 KiB window, which reads any smaller one. Memory per connection is about 256 KiB (deflater) + 40 KiB (inflater) + 32 KiB of output history (JVM and Android) + 80 KiB of buffers, made on first use, plus the message being reassembled (at most the limit); the engines free the zlib state when the session ends, a cleaner otherwise.
 - **Verification:** `PerMessageDeflateTest.negative_inflateBombStopsAtLimit`, `.negative_corruptDeflateStreamFails`, `.negative_dataAfterFinalBlockFails`, `.negative_emptyCompressedPayloadFails`, `.negative_truncatedMessageFailsWhereZlibTellsTheBoundary`, `.negative_endlessEmptyBlocksStopAtTheCompressedLimit`, `.negative_unrequestedClientMaxWindowBitsRejected`, `.negative_invalidResponseParametersFail`, `.negative_requestedServerNoContextTakeoverMissingFails`, `.negative_serverDeclinesInvalidOffers`, `GuardInflateTest.negative_inflateBombClosesWith1009`, `.negative_endlessEmptyBlocksCloseWith1009`, `.negative_emptyCompressedMessageClosesWith1002`, `.negative_corruptDeflateStreamClosesWith1002`, `.negative_continuationWithoutMessageClosesWith1002`, `.negative_newMessageInsideAFragmentedOneClosesWith1002`, `ClientDeflateTest.negative_bombFromServerClosesWith1009`, `.negative_bombFromServerClosesWith1009H3`, `.negative_invalidDeflateResponseFailsHandshake`, `.negative_deflateAcceptedWithAnotherRsv1ExtensionFailsHandshake`, `ServerDeflateTest.negative_twoRsv1ExtensionsAreNotBothAccepted`, `.negative_twoRsv1ExtensionsAreNotBothAcceptedH3`, `ServerDeflateTest.negative_bombFromClientClosesWith1009`, `.negative_bombFromClientClosesWith1009H3`; fuzzing: `ktor-network.inflate`, `ktor-network.wsGuard` (`tools/fuzz/campaign.sh`).
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `FieldListsTest`: `negative_webSocketExtensionNamesTrimOwsOnly`;
-  `GuardInflateTest`: `negative_aFailureInsideACompressedPayloadFailsTheOutput`; `PerMessageDeflateTest`:
-  `negative_unicodeSpaceAroundNamesAndParametersIsNoOws`; `WebSocketInputRulesTest`:
-  `negative_compressedFrameOverTheCompressedBoundClosesWith1009FromItsHeader`,
-  `negative_compressedMessageOverTheLimitClosesWith1009`, `negative_invalidUtf8InACompressedTextClosesWith1007`,
-  `negative_invalidUtf8InACompressedTextFailsBeforeTheFrameIsComplete`,
-  `negative_rsv1PlacementIsCheckedBesideAnotherExtension`; `WebSocketOutputGuardTest`:
-  `negative_rsv1OnAContinuationIsRefused`.
+- **Negative controls by name:** 9 further controls: see [controls §3.20.2](threat-model-controls.md#s3-20-2).
 
 #### 3.20.3 Proxy auto-configuration scripts on Apple platforms (PAC, WPAD; RFC 6455 §4.1)
 
@@ -1256,8 +605,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 
 0.3.0 status (curl #23551, #23474, #23473 classes, HTTP client): (1) Close of a silent peer: every orderly close arms its own bound when it starts, in the coroutine that closes (`H1Pool` `closeOrderly`, 1 s; `SocketTls.close`, 3 s, after which the socket is aborted), not on a later event, so a peer that never sends close_notify does not hold a connection (`ClientOrderlyCloseTest.negative_aServerThatNeverAnswersCloseNotifyHoldsTheConnectionForTheBoundOnly`: a server that reads on but never answers sees the client's FIN within the bound). (2) Sizes the server declares: a Content-Length of 19 digits or more is `CONTENT_LENGTH_TOO_LARGE` and fails the response (no wrap to a sentinel; `-1`, "no length", is only ever the absence of the field), HTTP/2 and HTTP/3 refuse a `content-length` that is no non-negative 63-bit number as malformed before the length is used, and an HTTP/3 control frame's length is checked against its limit before it is read (`negative_h3ReservedFrameHugeLength`). (3) State on a reused connection: framing is per exchange, the connection's only parser state (`HeadLimitedInput`'s head budget) is set again at every head, and a connection is reused only with nothing unread and a body that ended by its framing.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ProxyResolverTest`: `negative_windowsPacCallThatHangsIsBounded`.
+- **Negative controls by name:** 1 further control: see [controls §3.20.3](threat-model-controls.md#s3-20-3).
 
 ### 3.21 TCP peers that read slowly or not at all (JVM and Android)
 
@@ -1265,22 +613,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 - **Mitigations:** the engines' JVM and Android TCP sockets (`connectTcp`, `bindTcp`) write through `KslNioSocket`: a write that answers 0 suspends in the socket's selector until it is writable, and cancelling the socket's job ends that wait and closes the descriptor, as does a write that fails (a reset); a client connection's `close()` lets the writer drain for at most 3 s, then drops the rest and closes the socket; a server's accepted socket has no close bound of its own (a fixed one cut a slow reader's last response short with a clean EOF), whoever accepted the socket sets its bound (`setCloseTimeout`); a client's `TlsSocket.close()` is bounded (3 s; a server's is set by whoever accepted it), as is `TlsConnection.shutdown()`. Reading stays ktor's, which selects correctly. A socket an application opens with `aSocket` itself and passes to `Socket.tls` still writes through ktor-network: `Socket.tls` gets no `SelectorManager` to wait on (adding a parameter was ruled out in the 0.2.1 patch release and has not been revisited since, reading ktor's internal one by reflection is not acceptable, and a selector of our own would share the socket's interest set and suspensions with ktor's).
 - **Verification:** `TcpWriterTest.negative_writerWaitsWithoutSpinningWhileThePeerDoesNotRead` (no thread inside `SocketChannel.write` while the peer does not read, a bounded number of waits), `.negative_tlsCloseReleasesTheSocketWhileThePeerDoesNotRead`, `.negative_plainCloseIsBoundedWhileThePeerDoesNotRead`, `.negative_closeAfterAPeerResetReleasesTheSocket`, `.closeAfterTheWriterFinishedReleasesTheSocket`, `.negative_slowReaderGetsTheWholeResponseThroughClose`, `.negative_slowReaderGetsTheWholeTlsResponseThroughClose`, `SocketTlsTest.negative_closeIsBoundedWhenThePeerStopsReading`, `TlsConnectionTest.negative_shutdownIsBoundedWhenThePeerStopsReading`.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ClientH2WebSocketTest`: `negative_clientWriterIsHeldAtTheWindowAndTheLead`,
-  `negative_closeWaitIsBoundedWhenTheServerNeverOpensTheWindow`,
-  `negative_closeWaitIsBoundedWithALastFrameBeyondTheLead`, `negative_ownCloseIsBoundedBehindALastFrameBeyondTheLead`,
-  `negative_ownCloseIsBoundedWhenTheServerNeverAnswers`; `ClientOrderlyCloseTest`:
-  `negative_anAbandonedLargeResponseIsCutPastTheDropBound`, `negative_aRefusedLargeResponseIsCutPastTheDropBound`;
-  `ClientWebSocketCloseTest`: `negative_anUnwrittenCloseIsBoundedByTheCloseWait`; `ClientWebSocketHeldEndTest`:
-  `negative_aHeldEndBehindAZeroWindowEndsWithinT1`; `H1SocketTimeoutTest`: `negative_serverThatStopsReadingTimesOut`;
-  `H2RuntimeTest`: `negative_finalDrainToAServerThatStoppedReadingIsBounded`; `H2StreamOutputTest`:
-  `negative_writerIsHeldAtTheLimit`; `InactivityTest`: `negative_stalledSenderTimesOut`; `ServerWebSocketH2Test`:
-  `negative_clientThatStopsReadingStallsTheServerUntilTheDeadline`; `TcpSocketContractTest`:
-  `negative_aCloseIsBoundedWhileThePeerDoesNotRead`, `negative_aConnectedSocketsCloseIsBoundedByDefault`;
-  `TlsCancelInputTest`: `negative_aClientStopsDroppingPastTheBound`; `TlsSocketCloseTest`:
-  `negative_aClientCloseCutsAResponseFarBeyondItsDropBound`,
-  `negative_aCloseDoesNotWaitBehindAResponseTheApplicationNeverReads`.
-
+- **Negative controls by name:** 19 further controls: see [controls §3.21](threat-model-controls.md#s3-21).
 
 #### 3.21.1 A stalled name resolver (all platforms)
 
@@ -1293,12 +626,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 - **Mitigations:** a request-head deadline, `requestHeaderTimeout` (default 30 s, positive), counted from the accepted TCP connection for the first request (the TLS handshake runs under it too) and from the end of the previous response on a keep-alive connection, never restarted by arriving bytes; a partial head gets `408 Request Timeout` with `Connection: close` (RFC 9110 §15.5.9), an idle connection is closed without a response (RFC 9112 §9.5; as Go's `net/http` and nginx). The idle timeout (`tcp { idleTimeout }`) ends the whole connection. A response write that makes no progress for the longer of the idle timeout and 5 minutes (each hand-over to the channel in front of the socket must return within it; nginx `send_timeout`, also between successive writes rather than for the whole response) ends the connection and its handler, upgraded (WebSocket) connections included, and the engine bounds every connection's close the same way: graceful while the drain makes progress (`Socket.bytesSent`, the bytes the kernel took, looked at every second), so a slow reader's last `Connection: close` response is never cut short, and aborted once nothing has moved for the same deadline, or at once when the connection was just cut for not reading (`Socket.abort`: the TLS session released, the socket closed and its write loop ended under it, with `SO_LINGER` 0 and no FIN ahead of it, so the peer sees a reset; a write loop that fails, or a response stream that fails mid-way, resets the connection the same way, rather than ending it as if complete (on TLS connectors never with `close_notify`: a TLS 1.3 server sends the fatal alert internal_error after what it had sent and then a FIN, RFC 9846 §6.1, and resets the connection when that has not left within 3 s), which would pass a cut close-delimited body for a whole one), so a non-reading client cannot keep the descriptor; the accepted sockets have no close bound of their own (`setCloseTimeout(null)`, §3.21). Cancelling the socket's job without closing it first, as this engine first did, left the descriptor open (on TLS connectors the raw socket's loops ended before its `close()`, which nobody called). On the JVM the ktor-network 3.6.0 writer under all this was itself a CPU DoS, one thread spinning in `SocketChannel.write` per non-reading peer (KTOR-9959, fixed in Ktor 3.6.1, which Kuicksilver builds against since 0.2.1); the engines' sockets write through their own `KslNioSocket` writer, which waits in the selector instead (§3.21). Progress of a response write is seen about 1 MiB at a time (Ktor's `ByteChannel` in front of the socket), hence the 5-minute floor: clients down to about 3.4 KiB/s keep their responses; finer progress would need a socket that reports what the kernel took. A client that stops reading holds its connection, its handler and the bytes buffered for it (about 4 MiB on a plain connector and 6 MiB on a TLS one on the JVM, the channels' and the kernel's buffers together) for 5 minutes after the buffers filled; its socket is then aborted at once, and the engine waits up to 3 s for the descriptor to be released before it cancels the socket's job as a last resort. A graceful stop gives responses in flight the grace period: a connection ends only once its socket has closed, so the listener and its selector outlive the drain (before, they closed under sockets still sending). A request head is limited to 64 KiB (the HTTP/3 server's default `maxFieldSectionSize`), counted from its first byte by a channel between the socket and the parser, so the parser never sees more; above it `431 Request Header Fields Too Large` (RFC 6585 §5) and close, after reading and dropping the rest for at most 2 s so the client sees the answer rather than a reset (nginx `lingering_close`). The number of field lines of a head is limited too, to 100 (`http1 { maxFieldLines }`; Apache httpd `LimitRequestFields`, Tomcat `maxHeaderCount`): a head with more gets the same 431 as soon as the line over the limit is read, before the parser runs (0.3.0 final; `http1 { maxRequestHeadSize, maxRequestLineSize }` set the byte limits). Failed accepts back off 5 ms, doubling to 1 s, reset by the next successful accept (Go `net/http` `Server.Serve`), and are logged at most once per 10 s with a count, so a full descriptor table does not flood the log; a failure on a closed listening socket and cancellation end the loop at once. A listener that can no longer accept is never left to fail the process: on the JVM and Android a closed or dead TCP selector fails every wait on it with an `IOException` (`SelectorClosedException`; ktor-network ended them with `ClosedSelectorException`, `ClosedSendChannelException`, a foreign `CancellationException` or its selection loop's own failure, and the accept loop rethrew the `ClosedSelectorException` to the thread's uncaught exception handler, which killed an Android process in CI), the listener closes its socket, and the death of the selection loop is logged as an ERROR with its cause; any other failure of the accept loop (a foreign cancellation included, a virtual machine error excepted) is logged as an ERROR and ends that connector's accepting, on every platform. The connector is not reopened, while the other connectors and the server keep running: a deployment monitors each TCP port. What remains: the deadline bounds each connection, not their number; since 0.3.0 `tcp { maxConnections }` bounds their number per connector (and the opt-in `tcp { maxConnectionsPerIp }` per address) (§3.2, "0.3.0 status (TCP connection limits)"), and an attacker with many addresses can still fill `tcp { maxConnections }` for `30 s` at a time. A request body has an inactivity deadline, the idle timeout: no byte of it for that long fails the handler's read and the client gets `408 Request Timeout` (or the connection closes when a response has started), and the connection ends after the request (slow POST, R.U.D.Y.); each wait for the next bytes has its own deadline, so a slow but moving upload is read in full (nginx `client_body_timeout`, likewise between two reads); after `Expect: 100-continue` it starts once `100 Continue` is sent, or when the handler is done without asking for the body; an upgraded connection's bytes have none. The 408 is per call and has a fixed body: the engine's own phase for HTTP/1.1 calls answers it only when the application (StatusPages included) has not, and no exception message reaches the client. A body the handler leaves unread is read and dropped up to 256 KiB (Go's `maxPostHandlerReadBytes`), never more, so a client cannot make the server swallow an unbounded upload after the response; a larger rest, or a chunked one still incomplete when the response head goes out (its size is unknown; Go drains up to the cap at that point, which would consume a body a streaming handler still reads), ends the connection after a response that says `Connection: close`, with up to 2 s of reading and dropping before the close so that the reset of a close over unread input does not destroy the response (`UnreadBodyLingerJvmTest`, red without it on Linux: "Broken pipe"); a request answered without the `100 Continue` it asked for ends it too (RFC 9110 §10.1.1). Empty lines before a request line (RFC 9112 §2.2) are skipped and do not make an idle connection a started request (no 408 for them).
 - **Verification:** `h1.H1PipelineTimeoutTest.negative_silentClientIsClosedAtTheHeaderDeadline`, `.negative_tricklingHeadGets408AtTheHeaderDeadline` (one byte every 10 s, inside the 45 s idle timeout), `.negative_idleKeepAliveConnectionClosesSilentlyAfterTheHeaderDeadline`, `.negative_partialPipelinedHeadGets408AfterThePreviousResponse`, `.negative_idleTimeoutClosesTheWholeConnection` (virtual time); `ServerH1TimeoutTest.negative_silentClientOnTlsConnectorIsClosed`, `.negative_unfinishedHeadGets408`, `.negative_unfinishedTlsHandshakeReleasesItsSocket` (real sockets); `h1.H1PipelineBodyTimeoutTest.negative_contentLengthBodyThatStopsFailsAtTheIdleTimeout`, `.negative_chunkedBodyThatStopsFailsAtTheIdleTimeout`, `.slowButMovingBodyIsReadInFull`, `.expectContinueDeadlineStartsWhenContinueIsSent`, `.upgradedConnectionHasNoBodyDeadline` (virtual time), `ServerH1TimeoutTest.negative_stalledRequestBodyGets408`, `.negative_bodyThatNeverFollowsContinueGets408`, `ServerH1BodyTest.negative_bodyTimeout408HasAFixedBody`, `.negative_earlierPipelinedRequestsOwn500IsNotRelabelled`, `.applicationsOwn500AfterABodyTimeoutStays`, `.statusPagesAnswerToABodyTimeoutStays`, `.negative_largeUnreadBodyClosesTheConnection`, `.smallUnreadBodyKeepsTheConnection`, `.negative_unreadChunkedBodyClosesTheConnectionAsItsHeadSays`, `.negative_aHeadDeterminedFinalStatusSendsNo100`; `h1.H1PipelineHeadLimitTest.negative_headOverTheLimitGets431` (one byte over), `.negative_hugeHeaderSectionGets431`, `ServerH1HeadLimitTest.negative_headerSectionSizeIsBounded` (4 MiB of fields, from the 0.2.1 review), `h1.H1PipelineHeadLimitTest.negative_headWithTooManyFieldLinesGets431`, `.negative_tooManyFieldLinesAreRefusedBeforeTheHeadEnds`, `.fieldLinesAtTheLimitAreServed`, `ServerH1HeadLimitTest.negative_fieldLineCountIsBounded`; `h1.H1PipelineWriteStallTest.negative_clientThatStopsReadingIsClosed`, `.negative_upgradedClientThatStopsReadingIsClosed`, `.slowReaderAt8KiBPerSecondKeepsItsResponse` (6 MiB at 8 KiB/s over 13 minutes), `CloseWithinTest.negative_closeThatDoesNotFinishIsAbortedAfterTheTimeout`, `ServerH1TimeoutTest.negative_clientThatNeverReadsIsDisconnected` (256 MiB never read, plain and TLS), `.negative_abortedConnectionsReleaseTheirSockets` (16 non-reading clients per connector type, every socket released when `connectionClosed` comes), `.negative_slowReaderGetsTheWholeClosingResponse` (4 MiB plain, 8 MiB TLS, a 1 s idle timeout), `CloseWithinTest.negative_aDrainThatMovesIsNotCutOnlyOneThatStops`, `ServerH1Test.negative_gracefulStopWaitsForALargeResponseInFlight`, `SocketAbortTest.negative_abortReleasesAPlainSocketWhosePeerDoesNotRead`, `.negative_abortReleasesATlsSocketWhosePeerDoesNotRead` (JVM and macOS); `AcceptLoopTest.negative_acceptFailuresBackOff`, `.closedSocketEndsTheLoopAtOnce`, `.cancellationDuringTheBackoffEndsTheLoop`, `AcceptFailureReporterTest`, `AcceptSelectorClosedJvmTest.negative_anAcceptAfterTheSelectorClosedEndsTheListenerWithoutACrash`, `.negative_aSelectorClosedRightAfterTheStartEndsTheListenerAndSaysSo`, `SelectorClosedTest.negative_aSelectionLoopThatDiedFailsTheWaitWithItsCauseAndClosesTheListener`, `.negative_aForeignCancellationFromADeadSelectorIsAFailureNotASilentEnd`, `.negative_theWaitersOwnCancellationWinsOverEveryWayTheSelectorEndsAWait`. All went red before the fix, `TcpWriterTest.negative_aFailedStreamResetsTheConnection`, `TcpSocketsNativeTest.negative_aFailedStreamResetsTheConnection`, `.negative_abortResetsTheConnection`, `TlsFailedStreamTest.negative_aFailedTlsStreamEndsWithInternalError`, `.negative_aResetBeforeTheReaderOpensIsNotACleanEnd`, `.aCompleteTlsStreamEndsCleanly`; a failure is not an end: `TlsConnectionTest.negative_aFailedOutputSendsNoCloseNotify`, `h1.H1FailedBodyTest.negative_aCloseDelimitedBodyCutByAResetIsAnError`, `.negative_aFailedReadChannelBodyIsNotSentAsComplete`, `.negative_aFailedReadChannelBodyWithALengthFailsTheCall`, `.negative_aFailedRequestBodyIsNotAnUncaughtException` (client), `h1.H1PipelineFailedResponseTest.negative_aFailedPipelinedResponseIsNotSkipped` (server).
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `H1PipelineHeadLimitTest`: `negative_longFieldLineGets400`,
-  `negative_longMethodGets501`, `negative_longRequestTargetGets414`; `H1PipelineQueuedRefusalTest`:
-  `negative_anOversizedHeadBehindAFullQueueGets431`; `HeadMethodScanTest`: `negative_eachByteIsInspectedOnce`;
-  `Http3HeaderDeadlineTest`: `negative_aLongerFieldSectionDeadlineIsCutToTheRequestHeadDeadline`; `SafeRedirectTest`:
-  `negative_dotSegmentRemovalIsLinear`.
+- **Negative controls by name:** 21 further controls: see [controls §3.22](threat-model-controls.md#s3-22).
 
 ### 3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
@@ -1551,66 +879,7 @@ with the engine-level flood defences and h2spec 2.6.0 passing all 146 cases).
   `connectionServer` within 7 s, three of them with no seeds at all; the targets as they were before missed all four in
   60 s each (2.2 million executions per run).
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ClientH2Test`:
-  `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`,
-  `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`; `ClientH2WebSocketTest`:
-  `negative_webSocketCookieIsNeverIndexedOnASharedConnection`; `FloodClassesTest`:
-  `negative_dataDribbleHoldsOneFramePerStream`, `negative_emptyFrameFloodsWithoutReading`,
-  `negative_onlyThePrefaceSettingsIsFree`, `negative_pingFloodFillsTheQueueBeforeTheGlitchBudget`,
-  `negative_pingFloodWithoutReading`, `negative_priorityShufflingWithoutReading`,
-  `negative_refusalWhileOnlyOurHandlerHoldsTheStreamIsNoGlitch`, `negative_refusedStreamsBetweenFinishedRoundsEndCalm`,
-  `negative_resetsWeAreMadeToSendWithoutReading`, `negative_settingsFloodWithoutReading`,
-  `negative_tinyWindowUpdateFloodEndsCalm`, `negative_zeroLengthFieldBlockFloodWithoutReading`; `FloodTest`:
-  `negative_ourGoAwayKeepsTheControlBound`, `negative_settingsFloodWithQueuedDataBounded`; `FlowControlTest`:
-  `negative_clientDroppedRequestDataReturnsConnectionWindow`, `negative_droppedDataReturnsConnectionWindow`,
-  `negative_initialWindowChangeOverflowingAHalfClosedLocalStreamIsFlowControlError`,
-  `negative_windowOverflowIsFlowControlError`, `negative_windowOverflowOnAHalfClosedLocalStreamIsFlowControlError`,
-  `negative_windowUpdateOfZero`; `FrameCodecTest`: `negative_dataOnStreamZero`,
-  `negative_largeDeclaredFrameIsBufferedAsItArrives`, `negative_pingLengthNotEightIsFrameSizeError`,
-  `negative_settingsLengthNotMultipleOfSixIsFrameSizeError`, `negative_streamIdOnConnectionFrameIsProtocolError`,
-  `negative_windowUpdateLengthNotFour`; `GoAwayTest`: `negative_goAwayLastStreamIdOfTheWrongParityIsProtocolError`,
-  `negative_goAwayRaisingTheLastStreamIdIsProtocolError`, `negative_newStreamAfterGoAwayRefused`;
-  `H2ExtendedConnectTest`: `negative_protocolOnlyWithConnect`; `H2InteropTest`:
-  `negative_tls12RenegotiationIsAProtocolError`; `H2ReceiveCreditTest`: `negative_contentOfACancelledResponseIsNotHeld`,
-  `negative_contentOfAResetRequestIsNotHeld`, `negative_contentOfAResetResponseIsNotHeld`; `H2RuntimeTest`:
-  `negative_aMalformedResponseIsResetBeforeItsFailureWakesAnyone`,
-  `negative_aResponseHeadAboveTheListSizeIsResetBeforeItsFailureWakesAnyone`,
-  `negative_trailersOnAReleasedStreamStartNoRequest`; `HpackLimitsTest`:
-  `negative_fieldsMarkedNeverIndexedAreNeitherIndexedNorReferenced`; `PriorityTest`:
-  `negative_silentUrgentWriterDoesNotStallTheConnection`; `PriorityUpdateTest`: `negative_forAPushStream`,
-  `negative_forStreamZero`, `negative_onARequestStream`; `RenegotiationJvmTest`:
-  `negative_renegotiationOnH2FailsTheInputAfterTheDataBeforeIt`; `ServerH2FloodTest`:
-  `negative_madeYouResetSlowerThanTheSettingsTimeoutEndsCalm`, `negative_madeYouResetSpendsTheDefaultGlitchBudget`,
-  `negative_madeYouResetSpendsTheGlitchBudget`; `ServerH2ResponseTest`:
-  `negative_bytesNotMatchingTheirLengthSendNoData`; `ServerTls12JdkClientTest`:
-  `negative_renegotiationOnH2EndsWithGoaway`; `SettingsAckTest`:
-  `negative_initialWindowChangeAboveMaximumWithQueuedData`, `negative_shrinkGrowShrinkNeverOverrunsTheWindow`,
-  `negative_windowUpdateAboveMaximumCountsQueuedData`; `SettingsTest`: `negative_booleanSettingsOtherThanZeroOrOne`,
-  `negative_enablePushFromServerIsProtocolError`, `negative_headerListSizeThatWouldOverflowIsRejected`,
-  `negative_initialWindowSizeAboveMaximumIsFlowControlError`, `negative_maxFrameSizeOutOfRange`,
-  `negative_unexpectedSettingsAckIsProtocolError`; `StreamStateTest`:
-  `negative_anInvalidPriorityFrameOnAQueuedRequestSendsNoRstStream`, `negative_clientRejectsPriorityUpdate`,
-  `negative_clientRejectsPriorityUpdateOfAnyLength`,
-  `negative_dataOnARequestDroppedUnsentThenClosedByALaterOneIsStreamClosedReleasedOrNot`,
-  `negative_dataOnClosedStreamIsStreamClosed`, `negative_decoderTableStartsAt4096UntilOurSettingsAreAcknowledged`,
-  `negative_evenStreamFromClientIsProtocolError`, `negative_frameInsideFieldBlockIsProtocolError`,
-  `negative_framesOnADroppedRequestThatNeverWentOutAreOnAnIdleStream`,
-  `negative_framesOnARequestNotYetWrittenAreOnAnIdleStream`, `negative_framesOnIdleStreamsAreProtocolErrors`,
-  `negative_invalidPrefaceOrFirstFrame`, `negative_noResetOnIdleStream`,
-  `negative_pushPromiseOnARequestDroppedBeforeItsHeadersIsAConnectionError`, `negative_pushPromiseRefused`,
-  `negative_secondFieldSectionWithoutEndStreamIsMalformed`, `negative_selfDependencyIsStreamError`,
-  `negative_selfDependentTrailersAreStreamError`, `negative_status101IsMalformed`,
-  `negative_streamErrorInsideAFieldBlockIsAConnectionError`, `negative_streamIdDecreasingIsProtocolError`;
-  `TlsRenegotiationCloseTest`: `negative_aPeerThatStaysOrFloodsAfterARenegotiationOnH2DoesNotHoldTheClose`;
-  `WireMirrorTest`: `negative_dataAboveThePromisedStreamIsStillOnAnIdleStream`,
-  `negative_dataOnAStreamThePushClosedIsResetAndThatResetIsNoResetOfAnIdleStream`,
-  `negative_framesOnAStreamThePushClosedGetNoWindowUpdateAndAtMostOneReset`,
-  `negative_mirrorAcceptsOurResetOnAStreamThePeerNeverUsedOnlyAfterAFrameOfThePeersThere`,
-  `negative_mirrorRejectsOurWindowUpdateOnAStreamThePeerNeverUsed`,
-  `negative_mirrorStillRejectsOurResetOrWindowUpdateOnAnIdleStreamOfThePeer`,
-  `negative_selfDependencyOnAStreamThePushClosedIsResetAndOnAnIdleOneEndsTheConnection`,
-  `negative_serverMirrorTreatsTheClientsSkippedStreamsAsClosed`.
+- **Negative controls by name:** 96 further controls: see [controls §3.23](threat-model-controls.md#s3-23).
 
 #### <a id="3-23-1-h2c"></a>3.23.1 h2c: HTTP/2 over cleartext TCP (RFC 9113 §3.3, §10; CWE-319)
 
@@ -1726,21 +995,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
 `.negative_aChainTheTrustDoesNotAnchorIsRefused`, `.pinsHoldOnTheValidatedChain`, `.negative_tofuNeverAcceptsAnotherOriginsConnection`,
 `.negative_aMissingOrStaleStapleIsRefused`, `.negative_aMustStapleLeafWithoutItsStapleIsRefused`, `.aHiddenNameIsVerifiedOffline`.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ClientH3ConnectionReuseTest`:
-  `negative_alternativeOfAnotherAddressIsNotReused`,
-  `negative_originsAtOneAddressGetAConnectionAndTlsConfigurationEach`; `ServerIdentityReloadTest`:
-  `negative_misdirectedCheckUsesEachConnectionsOwnLeaf`; `ServerMisdirectedRequestTest`:
-  `negative_h1CertificateChosenBySniIsTheOneChecked`, `negative_h1HostsTheCertificateDoesNotName`,
-  `negative_h1HostTheCertificateDoesNotNameGets421`, `negative_h1HttpTargetForStricterSniPolicyGets421`,
-  `negative_h1HttpTargetOnTlsConnectionIsChecked`, `negative_h1MisdirectedNeverRunsTheApplicationPipelines`,
-  `negative_h1MisdirectedWithContentThenPipelinedRequest`,
-  `negative_h1MisdirectedWithExpectContinueSendsNo100AndCloses`,
-  `negative_h1RequestForAnotherSniPolicyOnStrictConnectionGets421`,
-  `negative_h1RequestForStricterSniPolicyOnLaxConnectionGets421`,
-  `negative_h2CoalescedRequestGets421AndConnectionStaysUsable`, `negative_h2HttpSchemeOnTlsConnectionIsChecked`,
-  `negative_h2RequestForAnotherSniPolicyGets421`, `negative_h3CoalescedRequestGets421AndConnectionStaysUsable`,
-  `negative_h3RequestForAnotherSniPolicyGets421`, `negative_plainConnectorRejectsAbsoluteFormHttps`.
+- **Negative controls by name:** 20 further controls: see [controls §3.23.2](threat-model-controls.md#s3-23-2).
 
 ### 3.24 NAT64 prefix discovery (RFC 8305 §7, RFC 7050 §3.1)
 
@@ -1748,10 +1003,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
 - **Mitigations:** where the platform synthesizes itself (Apple: `getaddrinfo` with `AI_DEFAULT`) or tells its prefix (Android API 30 with a `ConnectivityManager` given to the engine: `LinkProperties.getNat64Prefix`) that is used and no query is made. Elsewhere the discovery asks the system resolver, through whatever protection the platform gives it (Android's Private DNS, an encrypted-DNS profile, systemd-resolved over TLS); "DNSSEC validation cannot be utilized in the case of a WKP". Only plausible prefixes count (`2000::/3`, `64:ff9b::/96`, `64:ff9b:1::/48`: never link-local, loopback or mapped space), and only the lengths of RFC 6052 with the well-known address found exactly once. Synthesis runs only on a network detected as IPv6-only and only for an IPv4 destination the host has no route to: loopback, LAN and VPN addresses are never redirected, and the Well-Known Prefix never carries a non-global address (RFC 6052 section 3.1). TLS authenticates the server behind a synthesized address against the URL's host (an IP address SAN for an IPv4 literal), so a forged prefix can deny service or redirect cleartext `http` only. A prefix belongs to the IPv6 /64 it was learnt on. The discovery is one query at a time of at most 2 s, at most every 30 s after a failure, and its answer is read by the same bounded DNS reader as the HTTPS records.
 - **Verification:** `Nat64Test.negative_aWkaTwiceRepeatsTheSearchWithTheOther`, `.negative_noWellKnownAddressNoPrefix`, `.negative_extractionNeedsAZeroUOctet`, `.negative_implausiblePrefixesAreIgnored`, `.negative_loopbackAndNonGlobalAreNotSynthesizedWithTheWellKnownPrefix`, `.negative_noDiscoveryOffAnIpv6OnlyNetwork`, `.negative_aNegativeAnswerIsNotAskedAgainWithinItsTtl`, `.negative_aFailedDiscoveryBacksOff`, `.negative_aNewIpv6NetworkDropsThePrefix`, `RequestDnsTest.negative_loopbackLiteralOnAnIpv6OnlyNetworkStaysIpv4`, `.negative_aRoutedPrivateIpv4AnswerStaysIpv4`, `.negative_noSynthesisOnADualStackNetwork`.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `Nat64Test`: `negative_aShortTtlIsFloored`,
-  `negative_thePlatformsWellKnownPrefixNeverCarriesANonGlobalAddress`, `negative_withoutAPlatformPrefixDiscoveryRuns`;
-  `RequestDnsTest`: `negative_aNameWithAaaaNeverWaitsForTheNat64Prefix`.
+- **Negative controls by name:** 4 further controls: see [controls §3.24](threat-model-controls.md#s3-24).
 
 ### 3.25 An application name resolver (`dns`)
 
@@ -1801,42 +1053,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   `.negative_aNumericHostIsNeverAskedFor`, `.negative_aCancellationTheDnsThrowsOnItsOwnIsAFailure`,
   `.negative_aBlockingDnsThatNeverReturnsDoesNotHoldTheCaller`.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ClientDnsTest`: `negative_aRequestsResolutionAnswersLocalhostNamesItself`,
-  `negative_localhostNamesAreLoopbackWhateverTheResolver`, `negative_noHttpsRecordLookupForALocalhostName`;
-  `ClientHttpsFailureTest`: `negative_timeoutOverSecureDnsAbandonsTheRequest`; `ClientHttpsUpgradeTest`:
-  `negative_failedSecureLookupAbandonsTheHttpRequest`,
-  `negative_proxiedRequestsOverASecureResolverThatIsNotPrivateAreNotUpgraded`; `ClientSocksProxyTest`:
-  `negative_aProtectedSystemResolverIsNotPrivateThroughSocks5h`,
-  `negative_socks5hGetsTheEndpointsNameAndPortAndSocks5AsksForNoRecords`; `DnsMessageTest`:
-  `negative_cnameLoopEndsWithoutRecords`, `negative_cnameTargetLeavingTheZoneIsNotInBailiwick`,
-  `negative_compressionPointerLoopFails`, `negative_endpointsAreCapped`, `negative_forwardCompressionPointerFails`,
-  `negative_malformedRecordRejectsTheRrset`, `negative_messageOverTheDnsMaximumIsRejected`,
-  `negative_noRecordsThroughACnameLastNoLongerThanTheCname`, `negative_queryInsteadOfResponseIsAnError`,
-  `negative_queryRejectsBadNames`, `negative_questionForAnotherNameIsAnError`,
-  `negative_recordsOfUnrelatedNamesAreNotKept`, `negative_relatedRrsetsFollowedAreCapped`,
-  `negative_serverFailureIsAnError`, `negative_targetThatIsNoHostNameIsSkipped`, `negative_truncatedMessagesFail`,
-  `negative_truncatedResponseIsAnError`; `DnsTest`: `negative_aHostWithAnEmptyLabelIsRefused`,
-  `negative_aHostWithMoreThanOneReadingIsRefused`, `negative_aRequestToAHostWithAnEmptyLabelAsksNoResolver`,
-  `negative_ipAddressRefusesWhatIsNoLiteral`; `HttpsRecordCacheTest`:
-  `negative_aLocalhostNameIsAnsweredWithNoRecordsAndNeverAsked`,
-  `negative_exchangeThatFailsOrAnswersAnotherQuestionIsAFailedLookup`,
-  `negative_hangingLookupIsBoundedByTheQueryTimeout`; `HttpsRecordsOfTest`:
-  `negative_malformedRecordInTheListRejectsTheRrset`, `negative_recordListTtlWithTheTopBitIsZero`; `KslDnsTest`:
-  `negative_aQueryWaitingForASlotEndsAtItsTimeout`, `negative_concurrencyCapped`,
-  `negative_hangingLookupIsLeftBehindAtTheTimeout`; `KslNetTest`: `negative_malformedAnswersAreRefused`;
-  `ResolveTcpTest`: `negative_namesThatOnlyLookLikeLocalhostAreLookedUp`; `SvcbRecordTest`:
-  `negative_aliasModeParamsOutOfOrderAreMalformed`, `negative_alpnIdOverrunsValueIsMalformed`,
-  `negative_compressedTargetNameIsMalformed`, `negative_duplicateKeyIsMalformed`, `negative_emptyAlpnIdIsMalformed`,
-  `negative_emptyAlpnIsMalformed`, `negative_emptyIpv4HintIsMalformed`, `negative_ipv4HintNotMultipleOf4IsMalformed`,
-  `negative_ipv6HintNotMultipleOf16IsMalformed`, `negative_keysOutOfOrderIsMalformed`,
-  `negative_labelOver63IsMalformed`, `negative_mandatoryCheckReadsEachKeyAtMostOnce`,
-  `negative_mandatoryEchWithoutUsableConfigIsSkipped`, `negative_mandatoryEmptyOrOddIsMalformed`,
-  `negative_mandatoryKeyMissingIsMalformed`, `negative_mandatoryKeysOutOfOrderIsMalformed`,
-  `negative_mandatoryListsItselfIsMalformed`, `negative_manyKeysWithAMalformedValueIsMalformed`,
-  `negative_nameOver255IsMalformed`, `negative_noDefaultAlpnWithValueIsMalformed`, `negative_portLength3IsMalformed`,
-  `negative_truncatedRdataIsMalformed`; `SvcbResolutionTest`: `negative_aliasLoopOrChainLimitFallsBackToTheAuthority`,
-  `negative_outOfZoneRecordsAreNotCachedBeyondTheResolution`.
+- **Negative controls by name:** 63 further controls: see [controls §3.25](threat-model-controls.md#s3-25).
 
 ### 3.26 Secrets and load in qlog traces (CWE-532, CWE-400)
 
@@ -1871,9 +1088,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   opt-in, a trace holds every value as sent and received; the field names themselves (a custom header naming an
   account) are always written.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `QlogDirectoryHostTest`: `negative_directoryWritableByOthersRefused`,
-  `negative_nameMustBeOnePathComponent`, `negative_symbolicLinkRefused`.
+- **Negative controls by name:** 3 further controls: see [controls §3.26](threat-model-controls.md#s3-26).
 
 ### 3.27 PROXY protocol: client addresses from a proxy (HAProxy "The PROXY protocol" v1/v2; CWE-290, CWE-348)
 
@@ -1935,8 +1150,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   PROXY connector (the PROXY tests bind loopback addresses only; the mapping itself is unit-tested), and a proxy that
   is trusted but lies.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `Http3ServerTest`: `negative_proxyProtocolRefusesAClientWithoutHeader`.
+- **Negative controls by name:** 1 further control: see [controls §3.27](threat-model-controls.md#s3-27).
 
 ### 3.28 HTTPS proxies: TLS to the proxy (CWE-295, CWE-319, CWE-522)
 
@@ -1996,9 +1210,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   (`TestTlsProxy.kt`). Not covered: a proxy that renegotiates or sends a post-handshake CertificateRequest (TLS 1.2 to
   the proxy only with `versions` in `proxies { tls { } }`), real proxies (Squid, Envoy) and the platform resolvers' real settings.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ClientHttpsProxyTest`:
-  `negative_proxyRequiringAClientCertificateGetsNoneOfTheOrigins`.
+- **Negative controls by name:** 1 further control: see [controls §3.28](threat-model-controls.md#s3-28).
 
 ### <a id="3-29-connect-udp-proxy-rfc-9298-7"></a>3.29 CONNECT-UDP proxy (RFC 9298 §7)
 
@@ -2100,21 +1312,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   proxy and an origin with their own certificates, both asking for a client certificate, and raw QUIC proxies that fail
   the handshake).
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ClientConnectUdpProxyTest`:
-  `negative_tunnelsDoNotShareTicketsWithDirectConnections`; `ConnectGapTest`: `negative_connectAnswered300IsRejected`;
-  `ConnectUdpTest`: `negative_aClientsTunnelsShareOneRate`, `negative_aMappedLiteralTargetIsIpv4`,
-  `negative_aPacketTooBigTheSenderRefusesIsCounted`, `negative_aSocketFactoryThatBlocksIsGivenUpOn`,
-  `negative_aSocketFactoryThatNeverReturnsIsCancelled`, `negative_aSocketFactoryWithoutDontFragmentRefusesTheTunnel`,
-  `negative_aTargetFamilyWithoutDontFragmentIsRefused`, `negative_localhostNamesAreLoopbackAndNeverLookedUp`,
-  `negative_localhostNamesAreTheResolutionsOnes`, `negative_oneClientCannotTakeEveryLookup`,
-  `negative_packetTooBigLimitsArePerTargetAndProxyWide`, `negative_refusedPayloadsDoNotCountTowardTheUnansweredLimit`,
-  `negative_reopeningATunnelDoesNotResetTheUnansweredLimit`, `negative_theProxysOwnAddressIsRefused`,
-  `negative_theSystemResolverAnswersLocalhostNamesItself`, `negative_theSystemResolverBoundsItsBlockedLookups`,
-  `negative_wildcardBindWithoutDestinationsSendsNoPacketTooBig`,
-  `negative_withoutThePrivilegeAnOversizedTargetPayloadIsOnlyDropped`; `PortableTruncationTest`:
-  `negative_aTargetDatagramAboveTheLinkMtuIsDroppedNotCut`; `UdpUriTemplateTest`:
-  `negative_literalReadAsAQueryPairIsRejected`, `negative_oddNamesAndOperatorsAreRejected`.
+- **Negative controls by name:** 23 further controls: see [controls §3.29](threat-model-controls.md#s3-29).
 
 ### 3.30 TLS certificate compression (RFC 8879)
 
@@ -2123,11 +1321,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
 - **Mitigations:** OpenSSL's certificate list bound, `max_cert_list` (100 KiB, which ksl keeps), bounds a plain Certificate, a CompressedCertificate and its announced `uncompressed_length` alike, so a larger announcement is `bad_certificate` before anything is decompressed; the decoder writes into exactly the announced length and any other output is `bad_certificate` (RFC 8879 sections 4 and 5). brotli 1.2.1 sizes its ring buffer by the meta-block length the stream declares, so 68 bytes made it allocate 16.8 MiB whatever the announced length: the one-shot decoder OpenSSL calls is `ksl`'s (`tools/openssl/brotli/ksl_decompress.c`, upstream's renamed), whose allocations are capped at 3 times the announced length plus 256 KiB (at most about 556 KiB under the bound); zlib's inflate allocates its fixed state and 32 KiB window; an algorithm that was not offered is `illegal_parameter`; the decompressed message goes through the same parser and verifier as a plain one. A server session that staples an OCSP response sends its Certificate uncompressed (`ksl_ocsp.c`), since the chain compressed when the context was built holds no response. Certificate chains carry no secret and record compression stays off (`SSL_OP_NO_COMPRESSION`, OpenSSL's security level; RFC 9325 section 3.3), so there is no CRIME-style oracle. The codecs are pinned and verified releases (3.11), watched like OpenSSL (SECURITY.md); zstd, a third codec, is not built. Compression cost: a server compresses its chain once per context, and builds one per identity and per `sniSelector` answer, so a peer cycling server names could make it compress per handshake; OpenSSL compresses with brotli at quality 11 (8.6 ms for the 13.7 KB test chain, 2.7 ms for an RSA-2048 leaf and intermediate on an M-series Mac), so `ksl`'s one-shot encoder caps it at 9 (`ksl_compress.c`: 0.30 ms and 0.08 ms, 6 % and 1.7 % more bytes), below the cost of the handshake's own signature.
 - **Verification:** C `negative_certcomp_brotli_memory_bounded` (the 68-byte brotli stream that declares a 16 MiB meta-block: a peak of about 19 KB against the budget, not 16.8 MiB), `negative_certcomp_malformed_compressed_certificate` (the same stream in a handshake, zlib and brotli bombs of 1 MiB of zeros, `uncompressed_length` off by one, 0, above the bound and 2^24-1, garbage data, an algorithm not offered, a compressed certificate to a side that did not offer the extension), `negative_certcomp_malformed_client_certificate`, `negative_certcomp_client_hello_extension`, `negative_certcomp_tls12_no_certificate_or_record_compression`; `CertificateCompressionTest.negative_decompressionBombIsBadCertificate`, `.negative_wrongUncompressedLengthIsBadCertificate`, `.negative_algorithmNotOfferedIsIllegalParameter`, `.negative_aStaplingSessionSendsItsCertificateUncompressed`.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `CertificateCompressionTest`:
-  `negative_quicPeerWithoutCompressionGetsPlainCertificates`, `negative_tcpPeerWithoutCompressionGetsPlainCertificates`,
-  `negative_uncompressedLengthAboveTheCertificateListBoundIsBadCertificate`;
-  `negative_certcomp_peer_without_it_gets_plain_certificates`.
+- **Negative controls by name:** 4 further controls: see [controls §3.30](threat-model-controls.md#s3-30).
 
 ### 3.31 Encrypted Client Hello (RFC 9849, RFC 9848; CWE-200, CWE-295, CWE-20, CWE-757, CWE-834)
 
@@ -2216,24 +1410,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   the presented certificates and validates it without revocation or AIA fetches), and a custom verifier is told the name is
   hidden.
 
-- **Negative controls by name** (`tools/check/negative-controls.py`; the controls of this section that the text above
-  does not name, by test class or C file): `ClientCoalescingTest`: `negative_aTls12ConnectionNeverCarriesAnEchHost`;
-  `ClientEchTest`: `negative_anEarlyRequestOnARejectedRetryIsNotSentAThirdTime`,
-  `negative_anEarlyRetrySecurelyDisabledGoesOnceMoreWithEchOff`,
-  `negative_aRetrySecurelyDisabledGoesOnceMoreWithEchOff`,
-  `negative_aSecondEarlyRequestOnARejectedRetryTakesNoRetryConfiguration`,
-  `negative_aTcpOnlyAutoPathResolvesTheRecordsAndKeepsEch`,
-  `negative_aWebTransportSessionResolvesTheRecordsBeforeAClientHello`,
-  `negative_everyDiscoveryModeResolvesTheRecordsBeforeAClientHello`,
-  `negative_hostConfigurationWithoutUsableConfigIsRefused`, `negative_theEchRetryIsHeldToTheOriginsPins`; `EchTest`:
-  `negative_echTicketsAreNotOfferedWithoutEch`, `negative_explicitListWithoutUsableConfigIsRefused`;
-  `kuicksilver-native/src/c/test/test_ech.c`: `negative_ech_accepted_with_retry_configs_on_the_wire`,
-  `negative_ech_alpn_pad_out_of_range_or_on_a_server`, `negative_ech_grease_answered_with_unframed_retry_configs`,
-  `negative_ech_grease_on_server`, `negative_ech_ip_verify_name`, `negative_ech_ip_verify_name_after_config`,
-  `negative_ech_list_check_out_of_memory_is_no_empty_result`, `negative_ech_list_null`, `negative_ech_list_one_byte`,
-  `negative_ech_public_name_label_over_63_octets`, `negative_ech_public_name_not_ldh`,
-  `negative_ech_public_name_over_253_octets`, `negative_ech_rejected_with_psk_on_the_wire`,
-  `negative_ech_second_entry_shares_a_config_id`.
+- **Negative controls by name:** 26 further controls: see [controls §3.31](threat-model-controls.md#s3-31).
 
 ## 4. What we do not protect against
 
@@ -2305,7 +1482,7 @@ Pre-release status (2026-10-08): items 4–8 are fully covered in `kuicksilver-q
 - Item 4 (address, amplification limit, Initial queue): `negative_amplificationLimit`, `negative_amplificationCountsDiscarded`, `negative_duplicateDatagramCountedOnce` — `HandshakeLimitsTest`; `negative_noTokenHandlerDoesNotValidate`, `negative_initialQueueCap` — `AdmissionTest`.
 - Item 5 (Retry, address validation): `negative_forgedRetryTag`, `negative_forgedRetryTagDropped`, `negative_retryTokenThatDoesNotOpenUnderOurDcidGetsInvalidToken`, `negative_expiredRetryToken`, `negative_retryEmptyToken`, `negative_retryScidEqualsOdcid`, `negative_retryAfterInitial` — `endpoint.RetryTest`; `negative_admitRetryForValidatedAttemptRejected` — `AdmissionTest`. Fuzzing: `RetryPacketFuzzTest.retryPacket` (an arbitrary Retry to the client, then its Initial with that token to the server).
 - Item 6 (stateless reset): `negative_wrongStatelessResetToken`, `negative_resetTokenOfRetiredCid`, `negative_zeroResetToken`, `negative_resetNotFromOtherLoop`, `negative_resetConstantTime` — `endpoint.StatelessResetTest`; the runtime with several loops — `MultiLoopTest.forwardedDatagramReachesOwner`. Fuzzing: `EndpointRouteFuzzTest.endpointRoute` (short headers to known and foreign CIDs, Initials with tokens, VN — from the connection's address and from another); the endpoint isolates a connection failure in `ConnectionLost.Internal`, so the `CoreDriver` harness counts such a close as a finding (core review, `fuzz.FuzzHarnessTest.internalFailureOfAServerConnectionFailsTheTarget`).
-- Item 7 (transport — ceilings): `negative_cryptoBufferLimit`, `negative_cryptoHighOffset`, `negative_cryptoPostHandshakeCap`, `negative_cryptoPastEndOfPreviousLevel`, `negative_cryptoGapAtKeyChange`, `negative_cryptoInitialLevelCap` — `HandshakeLimitsTest` (0.2.0: the ksl backstop is the C test `quic_crypto_at_previous_level_refused`); `negative_streamLimit` — `StreamLimitsTest`; `negative_cidLimit` — `ConnectionIdTest`; `negative_fragmentedStreamRangesCap` — `ReassemblerTest`; `negative_refusedFrameStillChargesTheConnectionWindow`, `negative_aRefusedFrameChangesNothing` — `ReassemblyFullFlowControlTest`; `negative_aReplayedRefusedPacketIsNotProcessedTwice` — `RefusedPacketReplayTest`; `negative_resetBidiStreamsDoNotBypassTheLimitOfUnacceptedStreams`, `negative_resetUniStreamsDoNotBypassTheLimitOfUnacceptedStreams` — `UnacceptedStreamLimitTest`; `negative_maxStreamDataFloodStaysCheapWithAlternatingAcks` — `SendStreamComplexityTest`; `negative_connectionFlowControlSum` — `FlowControlTest`; `negative_datagramQueueCap` — `DatagramCoreTest`/`DatagramApiTest`; `negative_inflightHandshakeRetry` — `AdmissionTest`; `negative_pathChallengeQueueCap` — `PathTest`; `negative_glitchBucketCloses` — `GlitchBucketTest` (no-op MAX_* and duplicate STREAM/CRYPTO are deliberately not counted — honest retransmissions).
+- Item 7 (transport — ceilings): `negative_cryptoBufferLimit`, `negative_cryptoHighOffset`, `negative_cryptoPostHandshakeCap`, `negative_cryptoPastEndOfPreviousLevel`, `negative_cryptoGapAtKeyChange`, `negative_cryptoInitialLevelCap` — `HandshakeLimitsTest` (0.2.0: the ksl backstop is the C test `quic_crypto_at_previous_level_refused`); `negative_streamLimit` — `StreamLimitsTest`; `negative_cidLimit` — `ConnectionIdTest`; `negative_fragmentedStreamRangesCap` — `ReassemblerTest`; `negative_refusedFrameStillChargesTheConnectionWindow`, `negative_aRefusedFrameChangesNothing` — `ReassemblyFullFlowControlTest`; `negative_aReplayedRefusedPacketIsNotProcessedTwice` — `RefusedPacketReplayTest`; `negative_resetBidiStreamsDoNotBypassTheLimitOfUnacceptedStreams`, `negative_resetUniStreamsDoNotBypassTheLimitOfUnacceptedStreams` — `UnacceptedStreamLimitTest`; `negative_maxStreamDataFloodStaysCheapWithAlternatingAcks` — `SendStreamComplexityTest`; `negative_connectionFlowControlSum` — `FlowControlTest`; `negative_datagramQueueCap` — `DatagramSendQueueTest`/`DatagramApiTest`; `negative_inflightHandshakeRetry` — `AdmissionTest`; `negative_pathChallengeQueueCap` — `PathTest`; `negative_glitchBucketCloses` — `GlitchBucketTest` (no-op MAX_* and duplicate STREAM/CRYPTO are deliberately not counted — honest retransmissions).
 - Item 8 (transport — protocol): `negative_ackForUnsentPacket`, `negative_ackForSkippedPacketNumber` — `LossDetectionTest`; `negative_versionNegotiationAfterInitial`, `negative_vnListsOwnVersion` — `ClientVersionNegotiationTest`; `negative_serverDropsVersionNegotiation` — `EndpointCoreTest`; `negative_handshakeDoneFromClient` — `ReceivePathTest`; `negative_datagramInHandshakeLevel` — `DatagramCoreTest`; `negative_integrityLimit` — `AeadLimitsTest`; `negative_migrationToLoopback`, `negative_offPathForwardRevalidatesOldPath` — `PathTest`; `negative_icmpPtbIgnored` — `PmtudTest` (in 0.2.x the path size was learned only from acknowledged probes; the PTB hints of 0.3.0 are item 8, §3.16). 0.2.0 (conformance review): `negative_missingTransportParametersIsMissingExtension`, `negative_clientHelloWithLegacySessionIdIsProtocolViolation` — `HandshakeTest`; `negative_noPacketProcessedAfterIntegrityLimit` — `AeadLimitsTest`; `negative_ticketOfAnotherVersionIsNotUsed`, `negative_invalidMaxEarlyDataIsProtocolViolation`, `negative_0rttMaxDatagramFrameSizeReduced` — `ZeroRttTest`; `negative_retryInOtherVersionIgnored` — `RetryTest`; `negative_availableVersionZeroRejected`, `negative_clientChosenVersionNotInAvailableRejected`, `negative_emptyAvailableVersionsAfterVnRejected` — `VersionInformationTest`.
 - Item 10 (supply chain): `negative_tamperedNativeArtifact`, `negative_nativeAbiVersionMismatch` — `KslLoaderTest`; `negative_exportedOpenSslSymbols` (no test of this name: a script check) — `tools/check/exports.sh` and `tools/prefix/check-no-unprefixed.sh` in the local gate and in every release build (`tools/check/native-release.sh`); `ksl_udp` exports only `ksl_*`.
 
