@@ -188,14 +188,14 @@ cherry-picked from `main` to `release/<X.Y>.x` ([release.md](release.md#releasin
 
 The gate is [`tools/ci/local-matrix.sh`](../tools/ci/local-matrix.sh), run on the maintainer's Mac with Docker (Linux
 and mingw), a running Android emulator, an API 24 emulator of its own and a Windows 11 VM. `tools/ci/local-matrix.sh --dry-run` lists its steps. By
-default it has **86 steps**; a release needs `--with-interop --with-windows`, which makes **91** (and `--with-browser`
-adds a Chrome WebTransport run, 92). Before step 1 it builds any missing OpenSSL, resolves every dependency and runs the
+default it has **68 steps**; a release needs `--with-interop --with-windows`, which makes **73** (and `--with-browser`
+adds a Chrome WebTransport run, 74). Before step 1 it builds any missing OpenSSL, resolves every dependency and runs the
 race tests the branch added or changed 10 times under load ([Race tests repeated under load](#repository-checks)), and it
 refuses to start if any of them fails. What the steps cover:
 
 | Area | Steps (names as the script prints them) |
 |---|---|
-| Lint and documentation | action and image pins, documentation references, the [repository checks](#repository-checks) (tests that cannot run, the test-count floor, sleeps in tests, name-service calls in library code, the tests behind ✅ rows, the selects that race started work, race tests that force their order, the numbers behind wall-clock bounds, the commit types of the branch) and their negative controls (with the selection of `tools/ci/race-repeat.sh` on stubs), the configuration migration script on its fixtures (`tools/migrate/config-0.3-test.sh`), the fuzz campaign script on stubs, the reliability report on fixtures, RFC table, links, no local path in what the documentation site is built from (`tools/check/site-paths.sh`: the guide, the main source sets whose KDoc is the API reference, the files the verification pages read, `llms.txt` and `llms-full.txt`; `pages.yml` scans the built pages only after a push; with its negative controls), guide samples and the modules' `Module.md` code against the `@sample` functions of their `commonTest` (with their negative controls), configuration tables, troubleshooting messages, the keep rules the troubleshooting page lists against the modules' `consumer-rules.pro` (`tools/check/keep-rules-doc.py`) and `llms-full.txt` against the code, the translated landing pages against the English quickstart (`tools/check/translations.py`) (with their negative controls), HPACK tables and vectors, ktlint |
+| Lint and documentation | action and image pins; in one step, every check of `tools/ci/lint-gates.sh` (the list the hosted lint job runs a group per step): documentation references, the [repository checks](#repository-checks) (tests that cannot run, the test-count floor, sleeps in tests, name-service calls in library code, the tests behind ✅ rows, the selects that race started work, race tests that force their order, the numbers behind wall-clock bounds, the commit types of the branch) and their negative controls (with the selection of `tools/ci/race-repeat.sh` on stubs), the configuration migration script on its fixtures (`tools/migrate/config-0.3-test.sh`), the fuzz campaign script on stubs, the reliability report on fixtures, RFC table, links, no local path in what the documentation site is built from (`tools/check/site-paths.sh`: the guide, the main source sets whose KDoc is the API reference, the files the verification pages read, `llms.txt` and `llms-full.txt`; `pages.yml` scans the built pages only after a push; with its negative controls), guide samples and the modules' `Module.md` code against the `@sample` functions of their `commonTest` (with their negative controls), configuration tables, troubleshooting messages, the keep rules the troubleshooting page lists against the modules' `consumer-rules.pro` (`tools/check/keep-rules-doc.py`) and `llms-full.txt` against the code, the translated landing pages against the English quickstart (`tools/check/translations.py`) (with their negative controls), HPACK tables and vectors, ktlint |
 | Build integrity | dependency verification of every configuration, SPDX headers, module layers, ABI dumps, sans-IO architecture checks, shared source sets, the API reference and documentation site built with Dokka warnings as errors |
 | JVM on macOS | every module's JVM tests, the same suites on JDK 17 and on JDK 25 with restricted native access denied (the hosted CI's `jdk-compat` job; see [old platforms](#old-platforms-jdk-17-and-25-android-api-24) for the modules they cover), the coverage report (no threshold), the engine interop bench (the Ktor client and server engines against Ktor's Netty and CIO engines, OkHttp, the JDK's HttpClient and Netty's HTTP/2 and HTTP/3 codecs; [interop.md](spec/interop.md#engine-interop-the-ktor-engines-against-other-http-stacks-jvm-2026-11-13)), the samples (`realtime-telemetry`, `webtransport-chat` and `http3-server`, their tests, the chat's common code compiled for macOS and the iOS simulator; `kq-cli`, its tests on the JVM and macOS and its `kq` executable for macOS, linked for Linux x64 and arm64 and Windows; the Compose demo's build, its iOS framework and Xcode app and its tests; the iOS sample's tests on the simulator, its app and its XCTest bundle built), the JNI library and its export whitelist, the Intel-Mac library |
 | JVM on Linux | every module's JVM suite against the manylinux `libksl.so`, x64 and arm64, in Docker; the system-OpenSSL build mode |
@@ -288,7 +288,7 @@ tests on API 24 (emulator)`, so that a failure on an old runtime shows up before
 ### Repository checks
 
 Bug classes that came back after review are checked by scripts under `tools/check/`, each with negative controls on a
-scratch repository (`<name>-test.sh`), in step 3 of the local gate (step 4 runs the negative controls) and in the hosted
+scratch repository (`<name>-test.sh`), in step 3 of the local gate (with the negative controls) and in the hosted
 CI's lint job; `test-bytecode.py` reads compiled classes, so it runs in the gate's JVM test step (which also compiles the
 Android host and device tests) and after the sample builds, after the JVM tests and each sample of the
 CI `apple` job and on the Android host and device tests in the CI `android` job. Each takes a few seconds at most. Where a check keeps a lock file, the lock changes in the same
@@ -297,10 +297,11 @@ commit as the code it records, so the change is in the diff a reviewer reads.
 The list of these checks, and of the other cheap checks of the lint job (the negative controls, fixture and stub tests,
 the generated tables and pages, links, SPDX headers, shell syntax and shellcheck), is kept once, in
 [`tools/ci/lint-gates.sh`](../tools/ci/lint-gates.sh): each step of the CI lint job runs one group of it
-(`--group <name>`), and so do steps 3 and 4 of the local gate, so they cannot drift apart (the group `deps`, the negative
-controls of `pin-metadata.py`, needs the BouncyCastle jars of the Gradle distribution and runs in the `gradle-deps` job
-instead). It needs no Gradle and no network, runs every check of the chosen groups even after one failed, prints one line per check (the output of a failed
-one too) and ends with the list of the failed ones. `tools/ci/lint-gates.sh --fast` runs the documentation references
+(`--group <name>`), and step 3 of the local gate runs every group in one call, so they cannot drift apart (the group
+`deps`, the negative controls of `pin-metadata.py`, needs the BouncyCastle jars of the Gradle distribution: CI runs it in
+the `gradle-deps` job, the local gate takes them from the Gradle distribution its wrapper installed). It needs no Gradle
+and no network, runs every check of the chosen groups even after one failed, prints one line per check (the output of a
+failed one too) and ends with the list of the failed ones. `tools/ci/lint-gates.sh --fast` runs the documentation references
 and the checks of the table below (about half a minute), which is worth running before every commit; without options it
 runs every group (a few minutes), which is worth running before a push. `--list` prints the checks without running them;
 when `KSL_BASE` is unset it is set to [the base every gate takes](#the-base-commit), as the lint job does for a run that
@@ -308,6 +309,21 @@ is not a push, and exported to every check; shellcheck is skipped when it is not
 [`tools/ci/lint-gates-test.sh`](../tools/ci/lint-gates-test.sh), check that a failing check fails the run and also that
 the lint job calls every group and no check of the list directly, and that the local gate holds no copy of it. The
 pins, documentation-site, clang-format and ktlint steps download tools or need Gradle and stay outside it.
+
+Outside the list, both run the documentation site tools' tests (`tools/docs/site-test.sh`, with the pinned renderer
+of `tools/docs/requirements.txt`: the lint job installs it, the local gate's site step uses it) and the refusals of
+strict dependency resolution (`tools/check/resolve-all-test.sh`, which runs Gradle: the `gradle-deps` job and step 4).
+Only the local gate runs these, and why:
+
+- the negative controls of `tools/release/local-release.sh`, `tools/verify/verify-release.sh` and
+  `tools/check/native-release.sh`: the scripts they test run only on the maintainer's Mac (the release is made there;
+  the fixtures use throwaway gpg keyrings, `codesign` and the Mac's libraries);
+- `tools/openssl/prebuilt-test.sh`, the refusals of `-Pkuicksilver.openssl.prebuilt`, in the reproducibility step: it
+  needs an OpenSSL the gate built for `macos-arm64`, and the hosted jobs restore OpenSSL from their caches without the
+  prebuilt mode;
+- the shared source sets compiled as metadata, the C tests under TSan and against brotli's decoder only, and the
+  coverage report: Gradle and C builds on macOS that the hosted jobs do per target already (the `apple` job runs the C
+  tests under ASan and UBSan), left out of the hosted macOS minutes.
 
 | Check | Fails on | Lock or allowlist |
 |---|---|---|

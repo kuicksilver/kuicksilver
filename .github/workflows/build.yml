@@ -100,8 +100,8 @@ jobs:
           echo "KSL_BASE=$base" >> "$GITHUB_ENV"
       - name: 'lint: action/image pins'
         run: bash tools/check/pins.sh .
-      # the cheap checks below (no Gradle, no network) are listed once, in tools/ci/lint-gates.sh, which steps 3 and 4 of the
-      # local gate call too; a step runs one group of it (docs/process.md, "Repository checks")
+      # the cheap checks below (no Gradle, no network) are listed once, in tools/ci/lint-gates.sh, whose every group step 3 of
+      # the local gate runs in one call; a step here runs one group of it (docs/process.md, "Repository checks")
       - name: 'lint: documentation references'
         run: bash tools/ci/lint-gates.sh --verbose --group docs   # doc-refs.sh, and code-refs.py: the source lines docs/spec cites, against tools/check/code-refs.lock
       - name: 'lint: tests that can run and fail, sleeps, name-service calls, tests behind RFC rows'

@@ -133,6 +133,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Local gate: step 3 runs every group of `tools/ci/lint-gates.sh` in one call. It ran three groups and copied the
+  rest by hand as 18 steps, which had drifted from the hosted lint job: the translation checks, the OpenSSL patch and
+  step-tests controls, shell syntax and shellcheck ran only in CI, and `gen-field-vectors.py --check` only locally. The
+  gate has 68 steps now (73 for a release). Negative controls that nothing ran are in the list
+  (`sans-io-test.sh`, `check-perf-test.sh`, `interop-image-gate-test.sh`, `build-paths-test.sh`,
+  `sentinel-slow-test.sh`) or in the gate's reproducibility step (`prebuilt-test.sh`); the local gate runs the site
+  tools' tests as CI does; `lint-gates-test.sh` fails on a tracked `*-test.sh` that nothing runs, and
+  `docs/process.md` says which checks only the local gate runs and why.
 - Privacy checks: one matcher (`tools/check/privacy.py`) for the pre-push hook, `tracked-files.py` and
   `build-paths.py`. The hook searched only the lines a commit added, as `git show` prints them, so a binary file (a
   `.pyc` naming the checkout's path, a fuzz input holding a name) was never searched; it now searches the whole

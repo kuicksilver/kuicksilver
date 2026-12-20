@@ -7,8 +7,10 @@
 # group or option is refused with exit 2; KSL_BASE is the merge base with origin/main when unset, and kept
 # when set, also empty. Against this repository: every group of the list is called by the lint job of
 # .github/workflows/build.yml and the job calls no other, no script of the list is called by that job other than
-# through lint-gates.sh (no inline copy of the list left to drift), local-matrix.sh calls the groups docs, gates and
-# negatives and holds no copy of the first two nor the loop of the third, and every script the list names exists.
+# through lint-gates.sh (no inline copy of the list left to drift), local-matrix.sh calls lint-gates.sh once with every
+# group (no --group, no --fast) and holds no copy of a check of the list (a negative control of the group negatives may
+# run beside a build too), every script the list names exists, and every tracked *-test.sh is run by something: the
+# list, local-matrix.sh, a workflow or another script (a negative control nothing runs tests nothing).
 # Usage: tools/ci/lint-gates-test.sh
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -90,19 +92,32 @@ done <<< "$scripts"
 [ -z "$missing" ] && ok "every script the list names exists" || { echo "FAIL: missing:$missing"; rc=1; }
 copied=""
 while read -r g _ cmd; do
-  # a negative control may run elsewhere in the gate on its own (ar-diff-test.sh after the double build)
-  case "$g" in docs|gates) ;; *) continue ;; esac
+  # a negative control may run elsewhere in the gate on its own (ar-diff-test.sh after the double build); race-repeat.sh
+  # runs the race tests under load before step 1 (the list only lists them)
+  [ "$g" != negatives ] || continue
   s=$(grep -oE 'tools/[A-Za-z0-9_./-]+\.(sh|py)' <<< "$cmd" | head -1)
+  [ -n "$s" ] && [ "$s" != tools/ci/race-repeat.sh ] || continue   # a check of no script (shell syntax) has nothing to copy
   ! grep -qF -- "$s" <<< "$lm_code" || copied="$copied $s"
 done <<< "$list"
 grep -qF -- 'tools/check/$t-test.sh' <<< "$lm_code" && copied="$copied tools/check/\$t-test.sh"
 grep -qF -- 'tools/migrate/config-0.3-test.sh' <<< "$lm_code" && copied="$copied tools/migrate/config-0.3-test.sh"
-[ -z "$copied" ] && ok "local-matrix.sh holds no copy of the docs and gates checks nor the negatives loop" \
+[ -z "$copied" ] && ok "local-matrix.sh holds no copy of a check of the list nor the negatives loop" \
   || { echo "FAIL: local-matrix.sh still runs directly:$copied"; rc=1; }
 lm_calls=$(grep -F 'tools/ci/lint-gates.sh' <<< "$lm_code")
-for g in docs gates negatives; do
-  grep -qE -- "--group $g( |\$|')" <<< "$lm_calls" && ok "local-matrix.sh calls the group $g" \
-    || { echo "FAIL: local-matrix.sh does not call lint-gates.sh --group $g"; rc=1; }
-done
+if [ "$(wc -l <<< "$lm_calls" | tr -d ' ')" = 1 ] && [ -n "$lm_calls" ] && ! grep -qE -- '--(group|fast)' <<< "$lm_calls"; then
+  ok "local-matrix.sh calls lint-gates.sh once, with every group"
+else echo "FAIL: local-matrix.sh must call lint-gates.sh once, without --group or --fast:"; sed 's/^/  | /' <<< "$lm_calls"; rc=1; fi
+# every negative control is run by something: named by its path in the list, in the code (not a comment) of local-matrix.sh,
+# of a workflow or of another tracked script
+runners=$(cd "$root" && { printf '%s\n' "$list"; code tools/ci/local-matrix.sh; for w in .github/workflows/*.yml; do code "$w"; done
+  git ls-files '*.sh' '*.py' '*.kts' | while IFS= read -r s; do code "$s" | sed "s|^|$s: |"; done; })
+orphans=""
+while IFS= read -r t; do
+  [ -n "$t" ] || continue
+  hits=$(grep -F -- "$t" <<< "$runners" | grep -vF -- "$t: ")   # its own lines do not count
+  [ -n "$hits" ] || orphans="$orphans $t"
+done < <(cd "$root" && git ls-files '*-test.sh')
+[ -z "$orphans" ] && ok "every tracked *-test.sh is run by the list, the local gate, a workflow or a script" \
+  || { echo "FAIL: run by nothing:$orphans"; rc=1; }
 [ "$rc" = 0 ] && echo "lint-gates-test: all passed" || echo "lint-gates-test: FAILED" >&2
 exit $rc

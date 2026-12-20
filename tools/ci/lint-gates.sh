@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
-# The cheap checks of the hosted CI's lint job, in one list: the job's steps call this script by group, and so do steps 3
-# and 4 of the local gate (tools/ci/local-matrix.sh), so the list a branch passes locally is the one CI runs. A check here
-# needs no Gradle and no network (the job's pins, documentation-site, clang-format and ktlint steps stay in build.yml).
+# The cheap checks of the hosted CI's lint job, in one list: the job's steps call this script by group, and step 3 of the
+# local gate (tools/ci/local-matrix.sh) runs every group in one call, so the list a branch passes locally is the one CI
+# runs. A check here needs no Gradle and no network (the job's pins, documentation-site, clang-format and ktlint steps stay
+# in build.yml; the group deps needs the BouncyCastle jars of the Gradle distribution, and skips outside CI without them).
 # Every check of the chosen groups runs, in the job's order, also after one failed; each gets a one-line result, the
 # output of a failed one is printed, and a list of the failed ones ends the run.
 #
@@ -34,7 +35,7 @@ done
 for t in ar-diff llvm-tool android-keep-rules aar-kotlin-module doc-refs code-refs test-discovery test-bytecode test-count test-sleeps env-apis \
   rfc-tests reproducers fuzz-formats commit-msg deadline-sites transport-closes test-hooks select-races race-tests wall-bounds \
   tracked-hashes wildcard-binds sentinel kdoc-links art7-loops verification-pins test-reads tracked-files rfc-blocks plan-rows \
-  bom-coverage gitbase; do
+  bom-coverage gitbase sans-io build-paths; do
   checks+=("negatives|$t-test|bash tools/check/$t-test.sh")
 done
 # the planted-bug controls' anchors still match the code (the full runs are fuzz.yml's weekly reproducers job)
@@ -57,16 +58,20 @@ checks+=(
   "interop|peer-images-test|bash tools/interop/peer-images-test.sh"
   "interop|environment-test|bash tools/interop/environment-test.sh"
   "interop|interop-host-test|bash tools/ci/interop-host-test.sh"
+  "interop|check-perf-test|bash tools/interop/check-perf-test.sh"
+  "interop|interop-image-gate-test|bash tools/ci/interop-image-gate-test.sh"
   "reliability|reliability-test|bash tools/report/reliability-test.sh"
   "local-matrix|local-matrix-test|bash tools/ci/local-matrix-test.sh"
   "local-matrix|step-tests-test|bash tools/ci/step-tests-test.sh"
   "local-matrix|changed-modules-test|bash tools/ci/changed-modules-test.sh"
   "local-matrix|avd-api24-test|bash tools/ci/avd-api24-test.sh"
+  "local-matrix|sentinel-slow-test|bash tools/ci/sentinel-slow-test.sh"
   "connected-retry|android-connected-check-test|bash tools/ci/android-connected-check-test.sh"
   "gradlew-retry|gradlew-retry-test|bash tools/ci/gradlew-retry-test.sh"
   "rfc-table|rfc-table|bash tools/check/rfc-table.sh"
   "rfc-table|rfc-table-test|bash tools/check/rfc-table-test.sh"
   "hpack|gen-tables|python3 tools/http/gen-tables.py --check"
+  "hpack|field-vectors|python3 tools/http/gen-field-vectors.py --check"
   "links|links|bash tools/check/links.sh"
   "site-paths|site-paths|bash tools/check/site-paths.sh"
   "site-paths|site-paths-test|bash tools/check/site-paths-test.sh"
@@ -95,7 +100,7 @@ if [ -n "${KSL_LINT_GATES_LIST:-}" ]; then
   checks=(); while IFS= read -r l; do [ -z "$l" ] || checks+=("$l"); done < "$KSL_LINT_GATES_LIST"
 fi
 
-usage() { sed -n '10,14p' "$0" >&2; exit 2; }
+usage() { sed -n '11,15p' "$0" >&2; exit 2; }
 groups=(); verbose=0; list=0; fast=0
 while [ $# -gt 0 ]; do
   case "$1" in
