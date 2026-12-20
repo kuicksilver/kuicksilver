@@ -140,7 +140,10 @@ public object KslCrypto {
         return Ksl.hkdfExpandLabel(hash.ksl, secret, label, context, length)
     }
 
-    /** Signs [data] (unhashed) with a PKCS#8 DER key of the algorithm's type; ECDSA uses SHA-256 and DER-encoded signatures. */
+    /**
+     * Signs [data] (unhashed) with a PKCS#8 DER key of the algorithm's type; ECDSA uses SHA-256 and DER-encoded signatures.
+     * [privateKeyDer] must be exactly one DER object with nothing after it; trailing bytes or an empty key throw.
+     */
     public fun sign(
         alg: SignatureAlgorithm,
         privateKeyDer: ByteArray,
@@ -152,7 +155,8 @@ public object KslCrypto {
 
     /**
      * Verifies with a DER SubjectPublicKeyInfo; a key of the wrong type throws, a bad signature returns false (also one that is
-     * not a DER-encoded ECDSA signature, or empty).
+     * not a DER-encoded ECDSA signature, or empty). [publicKeyDer] must be exactly one DER object with nothing after it; trailing
+     * bytes or an empty key throw.
      */
     public fun verify(
         alg: SignatureAlgorithm,
@@ -164,7 +168,10 @@ public object KslCrypto {
         return Ksl.verify(alg.ksl, publicKeyDer, data, signature)
     }
 
-    /** SHA-256 over the SubjectPublicKeyInfo of a DER certificate. */
+    /**
+     * SHA-256 over the SubjectPublicKeyInfo of a DER certificate. [certificateDer] must be exactly one DER object with nothing
+     * after it; trailing bytes or an empty input throw.
+     */
     public fun spkiSha256(certificateDer: ByteArray): SpkiSha256 {
         ready()
         return SpkiSha256(Ksl.spkiSha256(certificateDer))
