@@ -16,6 +16,7 @@ import io.kuicksilver.ktor.client.InMemoryAltSvcStore
 import io.kuicksilver.ktor.client.Kuicksilver
 import io.kuicksilver.ktor.client.closeHttp3Connections
 import io.kuicksilver.ktor.client.kuicksilverDiagnostics
+import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.qlog.AsyncQlogSink
 import io.kuicksilver.quic.qlog.DirectoryQlogSink
@@ -133,10 +134,8 @@ private suspend fun run(
                 engine {
                     trust?.let { tls { this.trust = it } }
                     o.connectTimeout?.let { connectTimeout = it }
-                    // the QUIC versions in preference order: v1 alone is the engine's default; --quic-v2 offers v2 first
-                    offered = if (o.quicV2) listOf(VersionProfile.V2, VersionProfile.V1) else listOf(VersionProfile.V1)
                     http3 {
-                        if (o.quicV2) quic { versions = offered }
+                        quic { offered = configureVersions(o.quicV2) }
                         when (o.mode) {
                             Mode.Auto -> discovery = Http3Discovery.Auto
                             Mode.Http3 -> discovery = Http3Discovery.Preferred
@@ -266,6 +265,16 @@ private suspend fun copyBody(
         }
     }
     return total
+}
+
+/**
+ * Configures the QUIC versions the engine offers (`http3 { quic { versions } }`) and returns them in preference order:
+ * with `--quic-v2` ([quicV2]) it sets v2 first, otherwise it leaves the engine's own default. The result is what `-v`
+ * names when a connection's snapshot has no version yet.
+ */
+fun QuicConfig.Builder.configureVersions(quicV2: Boolean): List<VersionProfile> {
+    if (quicV2) versions = listOf(VersionProfile.V2, VersionProfile.V1)
+    return versions
 }
 
 /** `HTTP/3 200` and the header fields, as curl -i prints them. */

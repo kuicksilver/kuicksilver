@@ -1,0 +1,26 @@
+# Copyright 2026 The Kuicksilver Authors
+# SPDX-License-Identifier: Apache-2.0
+# The sample's own catalog, which Gradle imports as `libs`, so the sample configures on its own when copied out. The
+# versions it shares with the repository's build (gradle/libs.versions.toml, and the floors that build pins) are kept
+# equal to them by tools/check/samples-versions.py (`--write` copies them over).
+[versions]
+kotlin = "2.4.20"
+agp = "9.3.3"
+ktor = "3.6.1"
+coroutines = "1.11.0"
+# the demo's own: Compose Multiplatform (the library does not use it), whose Gradle plugin pairs it with Material 3 1.9.0
+# (ComposeBuildConfig)
+compose-multiplatform = "1.12.2"
+compose-material3 = "1.9.0"
+
+[libraries]
+ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+
+[plugins]
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+jetbrains-compose = { id = "org.jetbrains.compose", version.ref = "compose-multiplatform" }
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-kotlin-multiplatform-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }

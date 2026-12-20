@@ -4,10 +4,10 @@
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 
 plugins {
-    kotlin("multiplatform") version "2.4.20"
+    alias(libs.plugins.kotlin.multiplatform)
 }
 
-val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")   // the version under test; the composite build substitutes it unless -Pkuicksilver.fromMavenLocal=true
+val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")   // the version under test (of the BOM); the composite build substitutes it unless -Pkuicksilver.fromMavenLocal=true
 
 kotlin {
     jvmToolchain(21)
@@ -27,20 +27,21 @@ kotlin {
     sourceSets {
         all { languageSettings.optIn("io.kuicksilver.annotations.ExperimentalKuicksilverApi") }
         commonMain.dependencies {
-            implementation("io.kuicksilver:kuicksilver-ktor-client:$kuicksilver")
+            implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:$kuicksilver"))   // one version for every Kuicksilver module
+            implementation("io.kuicksilver:kuicksilver-ktor-client")
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
-            implementation("io.kuicksilver:kuicksilver-ktor-server:$kuicksilver")   // the in-process server the tests talk to
+            implementation("io.kuicksilver:kuicksilver-ktor-server")   // the in-process server the tests talk to
         }
     }
 }
 
 // Swift export, which this sample does not use, asks for opentelemetry-api 1.41.0 (GHSA-ccrj-gw8r-854m,
-// GHSA-rcgg-9c38-7xpx). The repository's dependency verification covers this build, so it takes the first fixed release.
-// The Kotlin plugin creates the configuration late, hence matching().
+// GHSA-rcgg-9c38-7xpx). The repository's dependency verification covers this build, so it takes the first fixed release
+// (the catalog's opentelemetry-api). The Kotlin plugin creates the configuration late, hence matching().
 configurations.matching { it.name == "swiftExportClasspath" }.configureEach {
-    dependencyConstraints.add(project.dependencies.constraints.create("io.opentelemetry:opentelemetry-api:1.67.0"))
+    dependencyConstraints.add(project.dependencies.constraints.create(libs.opentelemetry.api.get()))
 }
 
 // A test JVM out of heap exits at once and leaves a heap dump in build/test-heap-dumps, as the repository's modules do (the

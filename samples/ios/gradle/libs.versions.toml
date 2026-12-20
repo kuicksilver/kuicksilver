@@ -1,0 +1,10 @@
+# Copyright 2026 The Kuicksilver Authors
+# SPDX-License-Identifier: Apache-2.0
+# The sample's own catalog, which Gradle imports as `libs`, so the sample configures on its own when copied out. The
+# versions it shares with the repository's build (gradle/libs.versions.toml, and the floors that build pins) are kept
+# equal to them by tools/check/samples-versions.py (`--write` copies them over).
+[versions]
+kotlin = "2.4.20"
+
+[plugins]
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

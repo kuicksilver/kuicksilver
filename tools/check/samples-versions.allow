@@ -1,0 +1,14 @@
+# Copyright 2026 The Kuicksilver Authors
+# SPDX-License-Identifier: Apache-2.0
+# Versions a sample writes in a build or settings script instead of its catalog (tools/check/samples-versions.py):
+# `<file> | <group:name> | <reason>`, `<file> | "<literal>" | <reason>` for a version-looking string with no
+# coordinate, or `<file> | <property> | <reason>` for a gradle.properties value; `mirror of <file>` is a floor that repository file pins, and the check holds the sample to its version.
+samples/compose-demo/androidApp/build.gradle.kts | androidx.activity:activity-compose | the demo's own Android app dependency, no version of the library's
+samples/compose-demo/androidApp/build.gradle.kts | androidx.test:runner | the demo's own instrumented-test runner
+samples/compose-demo/androidApp/build.gradle.kts | androidx.test.ext:junit | the demo's own instrumented-test runner
+samples/compose-demo/build.gradle.kts | org.bitbucket.b_c:jose4j | mirror of build-logic/build.gradle.kts (a buildscript class path floor, before the catalog)
+samples/compose-demo/build.gradle.kts | org.jdom:jdom2 | mirror of build-logic/build.gradle.kts (a buildscript class path floor, before the catalog)
+samples/compose-demo/settings.gradle.kts | org.apache.httpcomponents:httpclient | mirror of settings.gradle.kts (settings have no catalog)
+samples/compose-demo/settings.gradle.kts | io.opentelemetry:opentelemetry-api | mirror of settings.gradle.kts (settings have no catalog)
+samples/compose-demo/androidApp/build.gradle.kts | "0.1.0" | the demo app's own versionName, no dependency's
+samples/compose-demo/androidApp/build.gradle.kts | "127.0.0.1" | the address the demo's test server listens on, no version

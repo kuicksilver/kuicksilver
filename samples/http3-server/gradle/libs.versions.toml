@@ -1,0 +1,15 @@
+# Copyright 2026 The Kuicksilver Authors
+# SPDX-License-Identifier: Apache-2.0
+# The sample's own catalog, which Gradle imports as `libs`, so the sample configures on its own when copied out. The
+# versions it shares with the repository's build (gradle/libs.versions.toml, and the floors that build pins) are kept
+# equal to them by tools/check/samples-versions.py (`--write` copies them over).
+[versions]
+kotlin = "2.4.20"
+# Ktor's log on the console; the release the repository's dependency verification pins
+slf4j-simple = "2.0.17"
+
+[libraries]
+slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j-simple" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

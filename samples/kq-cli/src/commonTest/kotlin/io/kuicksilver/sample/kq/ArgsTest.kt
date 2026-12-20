@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.sample.kq
 
+import io.kuicksilver.quic.QuicConfig
+import io.kuicksilver.quic.VersionProfile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -28,6 +30,17 @@ class ArgsTest {
         assertEquals(listOf("out.bin", "q", "ca.pem", "alt.txt"), listOf(o.output, o.qlogDir, o.caCert, o.altSvcFile))
         assertEquals(3, o.repeat)
         assertEquals(1500.milliseconds, o.connectTimeout)
+    }
+
+    @Test fun offeredVersionsAreTheEnginesOwn() {
+        // without --quic-v2 kq names what the engine's configuration offers, not a list of its own
+        assertEquals(QuicConfig.Builder().versions, QuicConfig.Builder().configureVersions(quicV2 = false))
+        val changedDefault = QuicConfig.Builder().apply { versions = listOf(VersionProfile.V2) }
+        assertEquals(listOf(VersionProfile.V2), changedDefault.configureVersions(quicV2 = false))
+        // --quic-v2 offers v2 first and the engine is configured with exactly what kq then reports
+        val b = QuicConfig.Builder()
+        assertEquals(listOf(VersionProfile.V2, VersionProfile.V1), b.configureVersions(quicV2 = true))
+        assertEquals(listOf(VersionProfile.V2, VersionProfile.V1), b.versions)
     }
 
     @Test fun modes() {

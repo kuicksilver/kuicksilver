@@ -125,6 +125,25 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   under the same key. Until now an encrypted configuration could run without one, and the rule then held only if every
   process start was given a key no earlier one had used. **Breaking** for a configuration that relied on that: give it
   a `QuicLbNonceReservation` (a durable high-water mark, one store per key).
+- Contributing, negative controls: a test named `negative_<what>` is a negative control, a test that fails when the
+  check it covers is removed; the security checks' controls are listed in the threat model, the others in
+  `tools/check/negative-controls.lock`, and `tools/check/negative-controls.py` fails on a `negative_*` test in neither
+  (the rule said every such test was in the threat model, which named about a quarter of them). It reads the C tests'
+  `CHECK`, `EXPECT_FAIL` and table-row labels as well as `SECTION`s, and fails on a name the threat model lists that
+  is no test, or that it qualifies with a class that does not declare it. The threat model now places, by section, the
+  1,416 controls of its security checks that its text does not name (120 C labels in neither list, 1,296 from the
+  lock): one line each in `tools/check/negative-controls.sections`, written out as
+  `docs/spec/threat-model-controls.md` with a count line in each section; the lock keeps the 1,363 others.
+- Tests: the test PKI (`TestCerts.kt`) has one source, the DER files and the Kotlin file `tools/certs/gen-testcerts.sh`
+  writes; `tools/check/testcerts-sync.py` checks the ten copies in the other modules against it (four were hand copies
+  nothing checked) and `--write` derives them.
+- Samples: every sample build takes its versions from a catalog of its own (`gradle/libs.versions.toml`, imported as
+  `libs`), so a sample copied out of the repository configures from Maven Local or Central, instead of literals copied
+  by hand; `tools/check/samples-versions.py` keeps the versions it shares with the repository's build (Kotlin, AGP,
+  Ktor, kotlinx-coroutines, the opentelemetry-api, jose4j, jdom2 and httpclient floors) equal to it and fails on a
+  version a sample script writes itself ([samples/README.md](samples/README.md)). The samples depend on the Kuicksilver
+  modules through `platform("io.kuicksilver:kuicksilver-bom")`, as the install guide recommends. `kq -v` names the QUIC versions the
+  engine's configuration offers when a connection reports none (it named a list of its own).
 
 ### Fixed
 
