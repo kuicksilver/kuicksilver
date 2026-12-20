@@ -4,9 +4,8 @@ package io.kuicksilver.ktor.client
 
 /**
  * The final statuses after which the engine sends a request once more on its own, one table for HTTP/1.1, HTTP/2 and
- * HTTP/3. Each protocol still decides whether the body can go again (over HTTP/1.1 it was never sent after a 417; over
- * HTTP/2 and HTTP/3 the stream may have taken some of it), and the repeat's cause in the `retry` event is the
- * [StatusRepeat] this returns, whatever the protocol.
+ * HTTP/3, with one body rule ([bodyGoesAgain]) for every row and protocol; the repeat's cause in the `retry` event is the
+ * [StatusRepeat] of the row, whatever the protocol.
  *
  * - 417 (Expectation Failed) to a request sent with `Expect: 100-continue`: RFC 9110 section 10.1.1, "A client that
  *   receives a 417 (Expectation Failed) status code in response to a request containing a 100-continue expectation SHOULD
@@ -26,6 +25,19 @@ internal fun statusRepeatOf(
         status == 417 && expectsContinue -> StatusRepeat.Kind.ExpectationFailed
         else -> null
     }
+
+/**
+ * The body rule of [statusRepeatOf]'s table, every row and protocol: the request goes again only when its body can be
+ * sent whole once more, because it is [replayable] (absent, bytes, or a writer that runs afresh) or [untouched] (none
+ * of a streamed body was taken yet: over HTTP/1.1 it was never sent, the 417 came before the 100 Continue or the wait
+ * for it ended; over HTTP/2 the stream had not started it; over HTTP/3 the one atomic keep against the sender's first
+ * take won). [untouched] is asked only for a body that is not [replayable], since over HTTP/3 asking keeps the body.
+ * When the body cannot go again, a 417 is the call's answer and a 421 the call's failure ([MisdirectedRepeat.consumed]).
+ */
+internal inline fun bodyGoesAgain(
+    replayable: Boolean,
+    untouched: () -> Boolean,
+): Boolean = replayable || untouched()
 
 /**
  * A final status of [statusRepeatOf]'s table answered the request, and the engine sends it again: the attempt's response

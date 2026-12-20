@@ -48,6 +48,7 @@ import io.kuicksilver.ktor.client.WebSocketLifetime
 import io.kuicksilver.ktor.client.bodyLengthMismatch
 import io.kuicksilver.ktor.client.checkWebSocketUpgrade
 import io.kuicksilver.ktor.client.explicitSocketTimeoutMillis
+import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
 import io.kuicksilver.ktor.client.h3.KeptRequestBody
 import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
 import io.kuicksilver.ktor.client.mergeRequestFields
@@ -631,7 +632,10 @@ internal suspend fun readResponse(
                 version.handlesHttp11() && "close" !in responseOptions &&
                     "close" !in connectionOptions(request.headers.getAll(HttpHeaders.Connection).orEmpty()) &&
                     !framing.lengthAndEncoding &&
-                    unsentBody == null
+                    unsentBody == null &&
+                    // a 417 the pool repeats (its body made again, H1Pool): the answer is dropped unread, so its connection
+                    // ends with it and the repeat takes a fresh one (one never sent closes by the unsent body above)
+                    !(status.value == 417 && expectsContinue(request) && request.body.isReplayable())
 
             if (status == HttpStatusCode.SwitchingProtocols) {
                 // RFC 9110 section 15.2.2: a server switches only to a protocol the request's Upgrade asked for

@@ -62,6 +62,7 @@ import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
 import io.kuicksilver.ktor.client.WebSocketLifetime
 import io.kuicksilver.ktor.client.WebSocketLifetimeKey
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
+import io.kuicksilver.ktor.client.bodyGoesAgain
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
 import io.kuicksilver.ktor.client.budgetCapped
 import io.kuicksilver.ktor.client.checkCoalescing
@@ -3551,7 +3552,9 @@ internal class H3Pool(
             // sender takes nothing more (it stops at its next read); then it is stopped and waited for, so it reads nothing
             // while the repeat does. The kept channel belongs to the call from the keep on: a call cancelled while the sender
             // is waited for ends it
-            val kept = touch?.keep() == true
+            var kept = false
+            // touch is there for a body that is not replayable alone: asking keeps it (one decision against the sender)
+            val goesAgain = bodyGoesAgain(body.isReplayable()) { touch == null || touch.keep().also { kept = it } }
             val k = if (kept) keepForRepeat(sent, data, callContext) else null
             sent?.touched?.settle() // kept: the repeat owns the channel; touched: nothing was put off. The call's watch goes
             response.body.cancel(MisdirectedRepeat(false))
@@ -3562,7 +3565,7 @@ internal class H3Pool(
                 dropKept(k, data, MisdirectedRepeat(true))
                 throw MisdirectedRepeat(true)
             }
-            throw MisdirectedRepeat(touch != null && !kept)
+            throw MisdirectedRepeat(!goesAgain)
         }
         // a 417 to the expectation of a request whose body can be sent whole again: it goes once more without the
         // expectation (RFC 9110 section 10.1.1, SHOULD; execute). Over HTTP/3 the body does not wait for the server's answer
@@ -3571,7 +3574,9 @@ internal class H3Pool(
         if (repeatKind == StatusRepeat.Kind.ExpectationFailed) {
             expectationFailedForTest?.invoke(touch)
             val repeat = ExpectationFailedRepeat()
-            if (touch?.keep() == true) {
+            var kept = false
+            val goesAgain = bodyGoesAgain(body.isReplayable()) { touch == null || touch.keep().also { kept = it } }
+            if (kept) {
                 // kept now (one atomic decision against the sender's first take, as for a 421), and the call's from here on:
                 // the repeat sends it from its first byte, a call that ends first ends it
                 val k = keepForRepeat(sent, data, callContext)
@@ -3589,7 +3594,7 @@ internal class H3Pool(
                 }
                 throw repeat
             }
-            if (body.isReplayable()) {
+            if (goesAgain) {
                 // a body made again: the answer is dropped, the attempt's sender stopped and waited for (bounded) and its own
                 // channel ended, so no writer of this attempt is left behind
                 response.body.cancel(repeat)

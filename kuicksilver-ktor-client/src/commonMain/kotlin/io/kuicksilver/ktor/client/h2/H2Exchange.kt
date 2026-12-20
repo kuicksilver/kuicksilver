@@ -40,6 +40,7 @@ import io.kuicksilver.ktor.client.PriorityUpdater
 import io.kuicksilver.ktor.client.PriorityUpdaterKey
 import io.kuicksilver.ktor.client.StatusRepeat
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
+import io.kuicksilver.ktor.client.bodyGoesAgain
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
 import io.kuicksilver.ktor.client.claimSentRepeat
 import io.kuicksilver.ktor.client.connectTimeoutException
@@ -378,11 +379,11 @@ internal suspend fun h2Exchange(
         // the stream back first
         when (statusRepeatOf(head.status, expectsContinue(data), coalesced = misdirectedFails)) {
             StatusRepeat.Kind.Misdirected -> {
-                throw MisdirectedRepeat(bodyStarted && !body.isReplayable())
+                throw MisdirectedRepeat(!bodyGoesAgain(body.isReplayable()) { !bodyStarted })
             }
 
             StatusRepeat.Kind.ExpectationFailed -> {
-                if (!bodyStarted || body.isReplayable()) throw ExpectationFailedRepeat()
+                if (bodyGoesAgain(body.isReplayable()) { !bodyStarted }) throw ExpectationFailedRepeat()
             }
 
             null -> {}

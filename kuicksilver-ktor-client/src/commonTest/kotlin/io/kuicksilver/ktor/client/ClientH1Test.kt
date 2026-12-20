@@ -735,6 +735,59 @@ class ClientH1Test {
      * makes of it is a new one, to another resource or server, and expects again: the engine's mark of the 417 lives in
      * the attributes of the request it was given, a copy Ktor makes per send, and so does not reach the redirected one.
      */
+
+    /**
+     * RFC 9110 section 10.1.1, SHOULD: a 417 that comes after the body went out (here after the server's own 100 Continue;
+     * the same after the client's 1 s wait) still has the request repeated without the expectation when the body can be
+     * made again, as over HTTP/2 and HTTP/3; on a fresh connection, because the 417's is closed. A streamed body that
+     * went out exists once: its 417 is the answer.
+     */
+    @Test fun negative_a417AfterTheBodyWentOutRepeatsAReplayableBody() =
+        clientTest {
+            val seen = kotlinx.coroutines.channels.Channel<Triple<Int, Boolean, String>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            rawServerPerConnection({ index, input, output ->
+                while (true) {
+                    val head = ArrayList<String>()
+                    while (true) {
+                        val l = input.readLine(LineEnding.Lenient) ?: break
+                        if (l.isEmpty()) break
+                        head += l
+                    }
+                    if (head.isEmpty()) break
+                    val expects = head.any { it.startsWith("Expect:", ignoreCase = true) }
+                    if (expects) output.writeStringUtf8("HTTP/1.1 100 Continue\r\n\r\n")
+                    val body = input.readByteArray(3).decodeToString()
+                    seen.send(Triple(index, expects, body))
+                    if (expects) {
+                        output.writeStringUtf8("HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n")
+                    } else {
+                        output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    }
+                }
+            }) { port ->
+                testClient().use { c ->
+                    val r =
+                        c.post("http://127.0.0.1:$port/") {
+                            header(HttpHeaders.Expect, "100-continue")
+                            setBody("abc")
+                        }
+                    assertEquals(200, r.status.value, "a replayable body is repeated after a 417 that came after it")
+                    assertEquals("ok", r.bodyAsText())
+                    assertEquals(Triple(0, true, "abc"), seen.receive())
+                    assertEquals(Triple(1, false, "abc"), seen.receive(), "repeated without Expect on a fresh connection")
+
+                    val streamed =
+                        c.post("http://127.0.0.1:$port/") {
+                            header(HttpHeaders.Expect, "100-continue")
+                            setBody(ByteReadChannel("abc".encodeToByteArray()))
+                        }
+                    assertEquals(417, streamed.status.value, "a streamed body that went out cannot go again")
+                    assertTrue(seen.receive().second)
+                    assertTrue(seen.tryReceive().isFailure, "no repeat of the streamed body")
+                }
+            }
+        }
+
     @Test fun aRedirectAfterA417ExpectsAgain() =
         clientTest {
             val heads = kotlinx.coroutines.channels.Channel<List<String>>(kotlinx.coroutines.channels.Channel.UNLIMITED)

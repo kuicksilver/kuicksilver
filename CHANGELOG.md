@@ -145,6 +145,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, HTTP/1.1: a 417 to `Expect: 100-continue` that comes after the body went out (after the server's
+  100 Continue, or after the 1 s wait for it) has the request repeated without the expectation when the body can be
+  made again (bytes or a writer), as over HTTP/2 and HTTP/3, on a fresh connection (RFC 9110 section 10.1.1, SHOULD).
+  Before, HTTP/1.1 repeated only a request whose body it had not sent. One body rule now decides for the three
+  protocols.
 - Ktor client and server, HTTP/1.1: one chunked-body decoder and one set of framing-field parsers for both engines
   (`kuicksilver-ktor-network`), where each engine had its own copy and the copies had drifted. A message cut short by the
   peer (RFC 9112 section 8: a chunked body without its last chunk, or cut in the CRLF after a chunk or in the trailer

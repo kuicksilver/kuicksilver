@@ -39,6 +39,7 @@ import io.kuicksilver.ktor.client.ResolvedProxy
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
 import io.kuicksilver.ktor.client.asciiLowercase
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
+import io.kuicksilver.ktor.client.bodyGoesAgain
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
 import io.kuicksilver.ktor.client.canonicalOrigin
 import io.kuicksilver.ktor.client.checkCoalescing
@@ -58,6 +59,7 @@ import io.kuicksilver.ktor.client.h2.H2Pool
 import io.kuicksilver.ktor.client.h2.H2RefusedRoutes
 import io.kuicksilver.ktor.client.h2.h2Exchange
 import io.kuicksilver.ktor.client.h2.h2WebSocket
+import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
 import io.kuicksilver.ktor.client.isSetupTimeout
 import io.kuicksilver.ktor.client.mayCoalesce
 import io.kuicksilver.ktor.client.newRequestDns
@@ -2147,12 +2149,14 @@ internal class H1Pool(
                 // RFC 9112 section 6.1: "remembering the version of a prior received response"
                 if (response.version.handlesHttp11()) http11Routes.mark(key)
                 // a 417 to a request that waited for 100 Continue only says that something on the way does not support
-                // expectations: the request is repeated once without one (RFC 9110 section 10.1.1, as CIO); its body was
-                // never sent, so it can be. The 417's connection was closed: it promised a body it never got
-                // (HTTP/1.1 coalesces nothing: a 421 is the answer)
+                // expectations: the request is repeated once without one (RFC 9110 section 10.1.1, SHOULD, as CIO) when
+                // its body can go whole again (bodyGoesAgain, as over HTTP/2 and HTTP/3): never sent (the 417 came before
+                // the 100 or the end of the wait for it), or sent but made again (bytes, a writer). The 417's connection
+                // is closed either way (readResponse), so the repeat goes on a fresh one (HTTP/1.1 coalesces nothing: a
+                // 421 is the answer)
                 if (statusRepeatOf(response.statusCode.value, expectsContinue(data), coalesced = false) ==
                     io.kuicksilver.ktor.client.StatusRepeat.Kind.ExpectationFailed &&
-                    !bodySent
+                    bodyGoesAgain(data.body.isReplayable()) { !bodySent }
                 ) {
                     data.attributes.put(ExpectationFailedKey, Unit)
                     attempt++
