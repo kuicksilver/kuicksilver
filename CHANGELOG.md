@@ -135,9 +135,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   one DER key, SubjectPublicKeyInfo or certificate, and refuse an empty input or a length above `LONG_MAX` before parsing
   (on Windows, where `long` is 32 bits, a longer length reached the parser cut to another value).
 - TLS: `Certificate.parsePem` refuses a `CERTIFICATE` block with bytes after its certificate with `TlsException.Config`
-  ("malformed certificate DER: N bytes after the certificate", naming the block), and every message of a block it cannot
-  read now names the block (1-based); the fields of a `Certificate(der)` with bytes after it fail the same way. Before,
-  such a certificate passed both and failed only when a context took it, as a native error.
+  ("malformed certificate DER: 1 byte after the certificate", naming the block), and every message about a block (bad
+  base64, an unterminated block, DER it cannot read) now names the block (1-based); the fields of a `Certificate(der)`
+  with bytes after it fail the same way. Before, such a certificate passed both and failed only when a context took it,
+  as a native error.
+- TLS, input validation: a presented certificate with bytes after it is refused as `VerifyReason.BadEncoding` under
+  every trust (also `QuicTlsSession.verifyPeer`), before a platform or application verifier is asked; the JDK and
+  Android verifiers read only the certificate at the start and verified that prefix.
 - Native layer, `ksl_udp`: a send on a sender clone after its socket's shutdown now fails with `EPIPE` on Linux, Android
   and Apple (what those systems give a send on a socket shut down), as it fails with `WSAESHUTDOWN` on Windows; it was
   `ESHUTDOWN`, which the POSIX socket-lost classifiers do not count, so the same condition was `PathEvent.SocketLost` on

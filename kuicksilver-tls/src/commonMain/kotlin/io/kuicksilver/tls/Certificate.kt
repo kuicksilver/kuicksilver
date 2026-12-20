@@ -9,7 +9,8 @@ import io.kuicksilver.native.Ksl
 
 /**
  * An X.509 certificate in DER form with the few fields the TLS layer needs; parsing is lazy and failures surface as [TlsException.Config],
- * also for bytes after the certificate (one DER SEQUENCE, RFC 5280 section 4.1), which the native layer refuses as well.
+ * also for bytes after the certificate (one DER SEQUENCE, RFC 5280 section 4.1), which the native layer and the verification of a
+ * presented chain refuse as well ([VerifyReason.BadEncoding], on every platform).
  * A validity time the minimal walker cannot read (OpenSSL also accepts a fractional GeneralizedTime or a UTCTime offset) fails only
  * the validity bounds, never the names.
  */
@@ -73,8 +74,8 @@ public class Certificate(
         /**
          * Every `CERTIFICATE` block of [pem] in order (a CA bundle, a chain file); blocks of other types and text between
          * blocks are skipped. Each block is parsed now, so a damaged file fails here with [TlsException.Config] naming the block
-         * (1-based), as does a block with bytes after its certificate (RFC 5280 section 4.1: one DER SEQUENCE) and a text without any
-         * certificate.
+         * (1-based) for bad base64, an unterminated block, DER the walker cannot read and bytes after the certificate (RFC 5280
+         * section 4.1: one DER SEQUENCE); a text without any certificate fails too.
          */
         public fun parsePem(pem: String): List<Certificate> {
             val blocks =
@@ -175,11 +176,28 @@ internal object Der {
     /** The content octets of the OID 1.3.6.1.5.5.7.1.24 (id-pe-tlsfeature). */
     private val TLS_FEATURE_OID = byteArrayOf(0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x01, 0x18)
 
+    /**
+     * The bytes after the outer SEQUENCE of [b], 0 when it fills [b]; null when even that SEQUENCE cannot be read (the platform
+     * verifiers decide about such input, as before).
+     */
+
+    /** "1 byte", "2 bytes". */
+    fun bytes(n: Int): String = if (n == 1) "1 byte" else "$n bytes"
+
+    fun bytesAfter(b: ByteArray): Int? =
+        try {
+            tlv(b, 0, b.size).takeIf { it.tag == 0x30 }?.let { b.size - it.end }
+        } catch (_: TlsException.Config) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+
     fun parseCertificate(b: ByteArray): CertificateFields {
         val cert = tlv(b, 0, b.size)
         if (cert.tag != 0x30) fail()
         // one Certificate SEQUENCE and nothing after it (RFC 5280 section 4.1), as the native layer takes it
-        if (cert.end != b.size) throw TlsException.Config("malformed certificate DER: ${b.size - cert.end} bytes after the certificate")
+        if (cert.end != b.size) throw TlsException.Config("malformed certificate DER: ${bytes(b.size - cert.end)} after the certificate")
         val tbs = tlv(b, cert.start, cert.end)
         if (tbs.tag != 0x30) fail()
         val fields = children(b, tbs)

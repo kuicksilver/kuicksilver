@@ -354,8 +354,14 @@ internal object Pem {
             val b = pem.indexOf(begin, from)
             if (b < 0) break
             val e = pem.indexOf(end, b)
-            if (e < 0) throw TlsException.Config("unterminated PEM block $type")
-            out += Base64.Mime.decode(pem.substring(b + begin.length, e))
+            // the block is named (1-based) in the error, as Certificate.parsePem names a block whose DER it cannot read
+            if (e < 0) throw TlsException.Config("unterminated PEM block $type ($type block ${out.size + 1})")
+            out +=
+                try {
+                    Base64.Mime.decode(pem.substring(b + begin.length, e))
+                } catch (x: IllegalArgumentException) {
+                    throw IllegalArgumentException("${x.message} ($type block ${out.size + 1})", x)
+                }
             from = e + end.length
         }
         return out

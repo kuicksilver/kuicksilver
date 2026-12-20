@@ -40,7 +40,7 @@ internal actual object PlatformVerifier {
         // a certificate OpenSSL parsed and the platform does not is the peer's bad certificate, not a failure of ours
         val x509 =
             try {
-                chain.map { cf.generateCertificate(it.encoded.inputStream()) as X509Certificate }.toTypedArray()
+                chain.map { cf.x509Exactly(it) }.toTypedArray()
             } catch (_: CertificateException) {
                 return rejected(VerifyReason.BadEncoding)
             }

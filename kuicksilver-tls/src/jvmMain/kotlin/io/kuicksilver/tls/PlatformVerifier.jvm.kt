@@ -8,6 +8,7 @@ import java.security.cert.CertPathBuilder
 import java.security.cert.CertPathValidator
 import java.security.cert.CertPathValidatorException
 import java.security.cert.CertStore
+import java.security.cert.CertificateEncodingException
 import java.security.cert.CertificateException
 import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateFactory
@@ -99,7 +100,9 @@ internal object JvmTrust {
         val cf = CertificateFactory.getInstance("X.509")
         val x509 =
             try {
-                chain.map { cf.generateCertificate(it.encoded.inputStream()) as X509Certificate }
+                chain.map { cf.x509Exactly(it) }
+            } catch (_: CertificateEncodingException) {
+                return rejected(VerifyReason.BadEncoding) // bytes after a certificate: the peer's bad certificate, as evaluateWith says
             } catch (_: CertificateException) {
                 return rejected(VerifyReason.UnknownIssuer)
             }
@@ -188,7 +191,7 @@ internal object JvmTrust {
         // a certificate OpenSSL parsed and the JDK does not is the peer's bad certificate, not a failure of ours
         val x509 =
             try {
-                chain.map { cf.generateCertificate(it.encoded.inputStream()) as X509Certificate }.toTypedArray()
+                chain.map { cf.x509Exactly(it) }.toTypedArray()
             } catch (_: CertificateException) {
                 return PlatformVerdict(VerifyResult.Rejected(VerifyReason.BadEncoding), null)
             }

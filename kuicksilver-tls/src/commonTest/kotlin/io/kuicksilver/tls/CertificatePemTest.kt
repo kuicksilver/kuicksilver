@@ -48,7 +48,8 @@ class CertificatePemTest {
         val good = pem("CERTIFICATE", TestCerts.testCa)
         for (extra in listOf(byteArrayOf(0), byteArrayOf(0, 0), TestCerts.server)) {
             val e = assertFailsWith<TlsException.Config> { Certificate.parsePem(good + pem("CERTIFICATE", TestCerts.server + extra)) }
-            assertTrue(e.message!!.startsWith("malformed certificate DER: ${extra.size} bytes after the certificate"), e.message)
+            val n = if (extra.size == 1) "1 byte" else "${extra.size} bytes"
+            assertTrue(e.message!!.startsWith("malformed certificate DER: $n after the certificate"), e.message)
             assertTrue(e.message!!.contains("CERTIFICATE block 2"), e.message)
         }
     }
@@ -60,11 +61,23 @@ class CertificatePemTest {
     @Test fun negative_certificateWithBytesAfterItFailsOnItsFields() {
         val c = Certificate(TestCerts.server + 0.toByte())
         assertEquals(
-            "malformed certificate DER: 1 bytes after the certificate",
+            "malformed certificate DER: 1 byte after the certificate",
             assertFailsWith<TlsException.Config> { c.dnsNames }.message,
         )
         assertFailsWith<TlsException.Config> { c.notAfterEpochSeconds }
         assertTrue(Certificate(TestCerts.server).dnsNames.isNotEmpty(), "the same certificate without the byte reads")
+    }
+
+    /** Every error of [Certificate.parsePem] about one block names it: bad base64 and an unterminated block too. */
+    @Test fun negative_parsePemNamesTheBlockOfBadBase64() {
+        val good = pem("CERTIFICATE", TestCerts.testCa)
+        val e =
+            assertFailsWith<TlsException.Config> {
+                Certificate.parsePem(good + "-----BEGIN CERTIFICATE-----\nQQ=A\n-----END CERTIFICATE-----\n")
+            }
+        assertTrue(e.message!!.startsWith("malformed PEM: ") && e.message!!.endsWith("(CERTIFICATE block 2)"), e.message)
+        val u = assertFailsWith<TlsException.Config> { Certificate.parsePem(good + "-----BEGIN CERTIFICATE-----\nMIIB\n") }
+        assertTrue(u.message!!.startsWith("unterminated PEM block CERTIFICATE") && u.message!!.endsWith("(CERTIFICATE block 2)"), u.message)
     }
 
     @Test fun parsePemRejectsMalformedDer() {
