@@ -5058,6 +5058,7 @@ kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.ctxFreezeRe
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.eventLargerThanBufferNotLost
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.forgottenVerifyNameFails
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.liveObjectsCountContextsAndKeys
+kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.negative_derInputWithTrailingBytesIsRefused
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.negative_packetProtectionBoundsDoNotOverflow
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.negative_tcpArrayBoundsChecked
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.pkeyHandleSetsIdentity
@@ -5114,6 +5115,9 @@ kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.negativ
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.noResourceForTheHostIsNoLibraryForPlatform
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.noexecHintOnlyForAMappingRefusal
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.unavailableIsCachedAndEnsureLoadedThrowsTheSameException
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslConstHeaderTest.everyConstantEqualsTheHeader
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslConstHeaderTest.negative_aPlantedDriftIsReported
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslConstHeaderTest.theNativeTestPinsEveryConstant
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslLoaderTest.childLoadsUnderWritableNonStickyTmp
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslLoaderTest.duplicateResourceWithDifferentHashIsRefused
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslLoaderTest.elevatedProcessGetsItsOwnDefaultDirectory
@@ -5144,10 +5148,14 @@ kuicksilver-native/src/jvmTest	io.kuicksilver.native.LoaderInstallTest.negative_
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.LoaderInstallTest.negative_existingLibraryWritableByOthersIsReinstalled
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.LoaderInstallTest.negative_hashedCopyRaceUsesTheWinnersCopy
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.LoaderInstallTest.negative_unreplaceableLibraryGoesUnderItsHashedName
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.NativeWipeRuleTest.nativeSourcesWipeWithOpensslCleanse
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.NativeWipeRuleTest.negative_aPlantedWipeLoopIsFound
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.SystemOpenSslMappingTest.initCodesMapToExceptions
 kuicksilver-native/src/mingwTest	io.kuicksilver.native.WinsockReadyTest.winsockIsStartedByTheRuntimeBeforeAnyKotlinCode
 kuicksilver-native/src/nativeTest	io.kuicksilver.native.KslAvailabilityNativeTest.abiMismatchIsReportedWithoutThrowing
 kuicksilver-native/src/nativeTest	io.kuicksilver.native.KslAvailabilityNativeTest.staticLibraryIsAvailable
+kuicksilver-native/src/nativeTest	io.kuicksilver.native.KslConstNativeTest.everyMirroredConstantEqualsTheHeader
+kuicksilver-native/src/nativeTest	io.kuicksilver.native.KslConstNativeTest.negative_aPlantedDifferenceIsReported
 kuicksilver-quic/src/androidDeviceTest	io.kuicksilver.quic.AndroidServerTest.serverOnDeviceServesLoopbackClient
 kuicksilver-quic/src/androidDeviceTest	io.kuicksilver.quic.DfProbeAndroidTest.portableSocketIsInProbeModeOnBothHalves
 kuicksilver-quic/src/androidDeviceTest	io.kuicksilver.quic.DfProbeAndroidTest.theProbeLeavesTheChannelOpen
