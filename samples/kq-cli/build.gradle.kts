@@ -4,10 +4,10 @@
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 
 plugins {
-    kotlin("multiplatform") version "2.4.20"
+    alias(libs.plugins.kotlin.multiplatform)
 }
 
-val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")   // the version under test; the composite build substitutes it unless -Pkuicksilver.fromMavenLocal=true
+val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")   // the version under test (of the BOM); the composite build substitutes it unless -Pkuicksilver.fromMavenLocal=true
 
 kotlin {
     jvmToolchain(21)
@@ -27,11 +27,12 @@ kotlin {
     sourceSets {
         all { languageSettings.optIn("io.kuicksilver.annotations.ExperimentalKuicksilverApi") }
         commonMain.dependencies {
-            implementation("io.kuicksilver:kuicksilver-ktor-client:$kuicksilver")
+            implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:$kuicksilver"))   // one version for every Kuicksilver module
+            implementation("io.kuicksilver:kuicksilver-ktor-client")
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
-            implementation("io.kuicksilver:kuicksilver-ktor-server:$kuicksilver")   // the in-process server the tests talk to
+            implementation("io.kuicksilver:kuicksilver-ktor-server")   // the in-process server the tests talk to
         }
     }
 }

@@ -9,9 +9,9 @@ plugins {
 }
 
 val kuicksilver = rootProject.extra["kuicksilver"] as String
-val ktorVersion = "3.6.1"   // as gradle/libs.versions.toml of the repository
-val composeVersion = "1.12.2"     // Compose Multiplatform (root build.gradle.kts)
-val material3Version = "1.9.0"    // what Compose Multiplatform 1.12.2 pairs with (its ComposeBuildConfig)
+val ktorVersion = libs.versions.ktor.get()   // the catalog of settings.gradle.kts: the repository's Ktor
+val composeVersion = libs.versions.compose.multiplatform.get()   // Compose Multiplatform, the demo's own
+val material3Version = libs.versions.compose.material3.get()   // what that Compose Multiplatform pairs with
 
 kotlin {
     jvmToolchain(21)
@@ -38,7 +38,8 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            api("io.kuicksilver:kuicksilver-ktor-client:$kuicksilver")   // in the API: Lane, kuicksilverClient
+            api(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:$kuicksilver"))   // one version for every Kuicksilver module
+            api("io.kuicksilver:kuicksilver-ktor-client")   // in the API: Lane, kuicksilverClient
             api("io.ktor:ktor-client-core:$ktorVersion")
             implementation("org.jetbrains.compose.runtime:runtime:$composeVersion")
             implementation("org.jetbrains.compose.foundation:foundation:$composeVersion")
@@ -57,7 +58,7 @@ kotlin {
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation("io.ktor:ktor-client-mock:$ktorVersion")
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+            implementation(libs.kotlinx.coroutines.test)
         }
     }
 }

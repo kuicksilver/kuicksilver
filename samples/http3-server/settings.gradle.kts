@@ -14,6 +14,14 @@ dependencyResolutionManagement {
         mavenCentral()
         google()
     }
+    // Kotlin, AGP, Ktor and coroutines at the versions of the repository's own build (gradle/libs.versions.toml), so a
+    // bump there moves every sample with it; a real application keeps a catalog of its own
+    versionCatalogs {
+        create("libs") {
+            from(files("../../gradle/libs.versions.toml"))
+            plugin("kotlin-jvm", "org.jetbrains.kotlin.jvm").versionRef("kotlin")
+        }
+    }
 }
 rootProject.name = "http3-server"
 if (!fromMavenLocal) includeBuild("../..")

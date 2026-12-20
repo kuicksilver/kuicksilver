@@ -17,8 +17,9 @@ kotlin {
 }
 
 dependencies {
-    implementation("io.kuicksilver:kuicksilver-ktor-server:$kuicksilver")
-    implementation("io.ktor:ktor-server-core:3.6.1")   // as gradle/libs.versions.toml of the repository
+    implementation(platform("io.kuicksilver:kuicksilver-bom:$kuicksilver"))   // one version for every Kuicksilver module
+    implementation("io.kuicksilver:kuicksilver-ktor-server")
+    implementation(libs.ktor.server.core)   // the repository's Ktor (the catalog of settings.gradle.kts)
     testImplementation(kotlin("test"))
 }
 

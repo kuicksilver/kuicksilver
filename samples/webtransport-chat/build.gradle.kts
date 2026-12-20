@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("multiplatform") version "2.4.20"
+    alias(libs.plugins.kotlin.multiplatform)
 }
 
-val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")   // the version under test; the composite build substitutes it unless -Pkuicksilver.fromMavenLocal=true
+val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")   // the version under test (of the BOM); the composite build substitutes it unless -Pkuicksilver.fromMavenLocal=true
 
 kotlin {
     jvmToolchain(21)
@@ -24,8 +24,9 @@ kotlin {
     }
     sourceSets {
         commonMain.dependencies {
-            implementation("io.kuicksilver:kuicksilver-ktor-server:$kuicksilver")
-            implementation("io.kuicksilver:kuicksilver-ktor-client:$kuicksilver")
+            implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:$kuicksilver"))   // one version for every Kuicksilver module
+            implementation("io.kuicksilver:kuicksilver-ktor-server")
+            implementation("io.kuicksilver:kuicksilver-ktor-client")
         }
         jvmMain.dependencies {
             runtimeOnly("org.slf4j:slf4j-simple:2.0.17") // Ktor's log on the console of the command line server

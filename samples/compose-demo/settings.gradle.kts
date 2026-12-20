@@ -69,6 +69,23 @@ dependencyResolutionManagement {
         mavenCentral()
         google()
     }
+    // Kotlin, AGP, Ktor and coroutines at the versions of the repository's own build (gradle/libs.versions.toml), so a
+    // bump there moves every sample with it; a real application keeps a catalog of its own
+    versionCatalogs {
+        create("libs") {
+            from(files("../../gradle/libs.versions.toml"))
+            // the demo's own: Compose Multiplatform (the library does not use it), 1.12.2, whose Gradle plugin pairs it with
+            // Material 3 1.9.0 (ComposeBuildConfig)
+            version("compose-multiplatform", "1.12.2")
+            version("compose-material3", "1.9.0")
+            plugin("jetbrains-compose", "org.jetbrains.compose").versionRef("compose-multiplatform")
+            plugin("kotlin-multiplatform", "org.jetbrains.kotlin.multiplatform").versionRef("kotlin")
+            plugin("kotlin-jvm", "org.jetbrains.kotlin.jvm").versionRef("kotlin")
+            plugin("kotlin-compose", "org.jetbrains.kotlin.plugin.compose").versionRef("kotlin")
+            plugin("android-application", "com.android.application").versionRef("agp")
+            plugin("android-kotlin-multiplatform-library", "com.android.kotlin.multiplatform.library").versionRef("agp")
+        }
+    }
 }
 rootProject.name = "kuicksilver-compose-demo"
 

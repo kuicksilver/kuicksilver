@@ -19,8 +19,9 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation("io.kuicksilver:kuicksilver-http3:$kuicksilver")
-            implementation("io.kuicksilver:kuicksilver-ktor-client:$kuicksilver") // HttpClient(Kuicksilver); brings ktor-client-core
+            implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:$kuicksilver"))   // one version for every Kuicksilver module
+            implementation("io.kuicksilver:kuicksilver-http3")
+            implementation("io.kuicksilver:kuicksilver-ktor-client") // HttpClient(Kuicksilver); brings ktor-client-core
         }
         iosTest.dependencies {
             implementation(kotlin("test"))
