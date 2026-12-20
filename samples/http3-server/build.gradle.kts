@@ -16,7 +16,7 @@ kotlin {
 dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:$kuicksilver"))   // one version for every Kuicksilver module
     implementation("io.kuicksilver:kuicksilver-ktor-server")   // brings Ktor's server core
-    runtimeOnly("org.slf4j:slf4j-simple:2.0.17")                           // Ktor's log ("Responding at ...") on the console
+    runtimeOnly(libs.slf4j.simple)                           // Ktor's log ("Responding at ...") on the console
     testImplementation("io.kuicksilver:kuicksilver-ktor-client")
     testImplementation(kotlin("test"))
 }

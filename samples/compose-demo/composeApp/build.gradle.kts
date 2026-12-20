@@ -9,7 +9,7 @@ plugins {
 }
 
 val kuicksilver = rootProject.extra["kuicksilver"] as String
-val ktorVersion = libs.versions.ktor.get()   // the catalog of settings.gradle.kts: the repository's Ktor
+val ktorVersion = libs.versions.ktor.get()   // the demo's catalog: the repository's Ktor
 val composeVersion = libs.versions.compose.multiplatform.get()   // Compose Multiplatform, the demo's own
 val material3Version = libs.versions.compose.material3.get()   // what that Compose Multiplatform pairs with
 

@@ -1,8 +1,8 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Kotlin and AGP from this repository's gradle/libs.versions.toml, Compose Multiplatform the demo's own: the catalog
-// `libs` of settings.gradle.kts holds both.
+// Kotlin and AGP at the versions of this repository's build, Compose Multiplatform the demo's own: the demo's catalog
+// gradle/libs.versions.toml holds both.
 
 // The floors of ../../build-logic/build.gradle.kts on this build's plugin class path: AGP 9.3 asks for releases with known
 // vulnerabilities (OSV), each floor is the first fixed release. Tool code only, never in the app.

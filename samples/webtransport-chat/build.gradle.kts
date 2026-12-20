@@ -29,7 +29,7 @@ kotlin {
             implementation("io.kuicksilver:kuicksilver-ktor-client")
         }
         jvmMain.dependencies {
-            runtimeOnly("org.slf4j:slf4j-simple:2.0.17") // Ktor's log on the console of the command line server
+            runtimeOnly(libs.slf4j.simple) // Ktor's log on the console of the command line server
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
@@ -38,10 +38,10 @@ kotlin {
 }
 
 // Swift export, which this sample does not use, asks for opentelemetry-api 1.41.0 (GHSA-ccrj-gw8r-854m,
-// GHSA-rcgg-9c38-7xpx). The repository's dependency verification covers this build, so it takes the first fixed release.
-// The Kotlin plugin creates the configuration late, hence matching().
+// GHSA-rcgg-9c38-7xpx). The repository's dependency verification covers this build, so it takes the first fixed release
+// (the catalog's opentelemetry-api). The Kotlin plugin creates the configuration late, hence matching().
 configurations.matching { it.name == "swiftExportClasspath" }.configureEach {
-    dependencyConstraints.add(project.dependencies.constraints.create("io.opentelemetry:opentelemetry-api:1.67.0"))
+    dependencyConstraints.add(project.dependencies.constraints.create(libs.opentelemetry.api.get()))
 }
 
 // A test JVM out of heap exits at once and leaves a heap dump in build/test-heap-dumps, as the repository's modules do (the

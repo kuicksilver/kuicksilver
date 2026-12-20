@@ -35,7 +35,8 @@ drop-in Ktor client and server engines.
 ## See it work
 
 Each sample is a Gradle build of its own that takes the library by coordinates, the way your project would; the commands
-run from the repository root. CI builds every one of them.
+run from the repository root. CI builds every one of them. How a sample takes the library, keeps its versions and builds
+when copied out: [samples/README.md](samples/README.md).
 
 **[compose-demo](samples/compose-demo/README.md)**, Android and iOS: a download over Kuicksilver's HTTP/3 keeps going when
 the phone moves from Wi-Fi to the mobile network, while the same download over TCP next to it (OkHttp on Android) breaks.
