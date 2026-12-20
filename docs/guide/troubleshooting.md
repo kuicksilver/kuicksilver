@@ -833,7 +833,9 @@ pins fail closed, never open.
 | `TlsException.Config` "… holds an encrypted PEM block (a password-protected key); …" | an `ENCRYPTED PRIVATE KEY` or a legacy key with `Proc-Type: 4,ENCRYPTED`: the same mistake, password-protected |
 | `IOException` "<path> contains <kind> private key; it must hold <what> only" (kind "a" or "an encrypted"; what "CA certificates") | the same from a file, refused before the library makes a `String` of it |
 | `IOException` "<path> is larger than 1048576 bytes" | a CA file is a few KiB; a larger one is not a CA bundle |
-| `TlsException.Config` "malformed PEM: …", "malformed certificate DER", "unterminated PEM block CERTIFICATE" | a damaged or cut file |
+| `TlsException.Config` "malformed PEM: …", "malformed certificate DER", "unterminated PEM block CERTIFICATE", each ending in "(CERTIFICATE block N)" | a damaged or cut file; N (from 1) is the block to look at |
+| `TlsException.Config` "malformed certificate DER: 1 byte (or N bytes) after the certificate (CERTIFICATE block N)" | a block holds more than one DER certificate (bytes appended after it, two certificates base64-encoded as one): give each certificate its own block |
+| `TlsException.Config` "invalid TLS configuration: ksl: bad certificate chain: empty, an entry not exactly one DER certificate, or bad framing" or "invalid TLS configuration: ksl: bad roots: an entry not exactly one DER certificate, or bad framing" | the same for certificates handed over as `Certificate(der)`, found when a context takes them: each `der` must be exactly one certificate |
 
 A client with your CA fails on every public host with `UnknownIssuer`: the CA replaces the platform's roots
 ([Your own CA](engine-tls.md#your-own-ca)).
