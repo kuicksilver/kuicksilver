@@ -70,6 +70,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Ktor client: the repeats after a 417 to `Expect: 100-continue` (RFC 9110 section 10.1.1) and after a 421 to a
+  coalesced request (section 15.5.20) follow one table for HTTP/1.1, HTTP/2 and HTTP/3, and the `retry` event's cause
+  for them is the same type on every protocol. Over HTTP/1.1 the cause of the repeat after a 417 was an
+  `IllegalStateException` of its own, and HTTP/2 and HTTP/3 each had their own 421 type.
 - Every published module depends on `kuicksilver-bom` as a platform, so Gradle aligns all Kuicksilver modules of an
   application to one version (the highest present). The modules call each other through internal declarations that
   may change in any release; a mix of versions failed at the first call (`NoSuchMethodError` on the JVM, an IR linkage

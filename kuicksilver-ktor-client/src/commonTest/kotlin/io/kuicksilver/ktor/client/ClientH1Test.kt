@@ -70,6 +70,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -681,6 +682,52 @@ class ClientH1Test {
                     assertEquals(2, connections, "the connection that promised a body is not reused")
                 }
             }
+        }
+
+    /**
+     * The repeat after a 417 has the cause it has over HTTP/2 and HTTP/3 in the `retry` event ([ExpectationFailedRepeat],
+     * one row of statusRepeatOf's table): before, HTTP/1.1 reported an IllegalStateException of its own, so a listener
+     * could not tell this repeat by type. The server answers the head at once (the body still waits for it).
+     */
+    @Test fun negative_aRepeatAfterA417HasOneCauseOnEveryProtocol() =
+        clientTest {
+            val causes = mutableListOf<Throwable>()
+            rawServerPerConnection({ index, input, output ->
+                readHead(input)
+                if (index == 0) {
+                    output.writeStringUtf8("HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n")
+                } else {
+                    input.readByteArray(3)
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                }
+                input.readLine(LineEnding.Lenient) // until the client closes
+            }) { port ->
+                testClient(engine = {
+                    observability {
+                        eventListener =
+                            object : KuicksilverEventListener() {
+                                override fun retry(
+                                    request: io.ktor.client.request.HttpRequestData,
+                                    attempt: Int,
+                                    cause: Throwable,
+                                ) {
+                                    causes += cause
+                                }
+                            }
+                    }
+                }).use { c ->
+                    val r =
+                        c.post("http://127.0.0.1:$port/") {
+                            header(HttpHeaders.Expect, "100-continue")
+                            setBody("abc")
+                        }
+                    assertEquals(200, r.status.value)
+                    assertEquals("ok", r.bodyAsText())
+                }
+            }
+            assertEquals(1, causes.size, "$causes")
+            val cause = assertIs<ExpectationFailedRepeat>(causes.single())
+            assertEquals(StatusRepeat.Kind.ExpectationFailed, cause.kind)
         }
 
     /**

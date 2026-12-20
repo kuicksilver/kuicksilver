@@ -53,7 +53,6 @@ import io.kuicksilver.ktor.client.countRepeat
 import io.kuicksilver.ktor.client.evictEldest
 import io.kuicksilver.ktor.client.h2.H2Conn
 import io.kuicksilver.ktor.client.h2.H2Http11Required
-import io.kuicksilver.ktor.client.h2.H2Misdirected
 import io.kuicksilver.ktor.client.h2.H2NotProcessed
 import io.kuicksilver.ktor.client.h2.H2Pool
 import io.kuicksilver.ktor.client.h2.H2RefusedRoutes
@@ -68,6 +67,7 @@ import io.kuicksilver.ktor.client.proxyTlsConfigFor
 import io.kuicksilver.ktor.client.requestTimeoutMillis
 import io.kuicksilver.ktor.client.socketHost
 import io.kuicksilver.ktor.client.socketTimeoutMillis
+import io.kuicksilver.ktor.client.statusRepeatOf
 import io.kuicksilver.ktor.client.tlsConfigFor
 import io.kuicksilver.ktor.client.toInet
 import io.kuicksilver.ktor.client.withEchRetry
@@ -1830,20 +1830,14 @@ internal class H1Pool(
                     val number = data.countRepeat(attempt)
                     events.emit("retry") { retry(data, number, e) }
                     continue
-                } catch (e: H2Misdirected) {
+                } catch (e: io.kuicksilver.ktor.client.MisdirectedRepeat) {
                     // RFC 9110 section 15.5.20: "A client that receives a 421 (Misdirected Request) response MAY retry the
                     // request, whether or not the request method is idempotent, over a different connection, such as a
                     // fresh connection specific to the target resource's origin". A coalesced request goes once more, on a
                     // connection of its own route; the connection carries no request of this host any more
                     h2c.hosts.record(url.host, accepted = false)
                     data.attributes.put(NoCoalescingKey, Unit)
-                    if (e.bodyConsumed) {
-                        throw io.kuicksilver.ktor.client.RequestBodyConsumedException(
-                            "421 Misdirected Request on a connection of another origin (connection coalescing), and the " +
-                                "request's streamed body was already consumed",
-                            e,
-                        )
-                    }
+                    if (e.bodyConsumed) throw e.consumed()
                     attempt++
                     val number = data.countRepeat(attempt)
                     events.emit("retry") { retry(data, number, e) }
@@ -2155,11 +2149,23 @@ internal class H1Pool(
                 // a 417 to a request that waited for 100 Continue only says that something on the way does not support
                 // expectations: the request is repeated once without one (RFC 9110 section 10.1.1, as CIO); its body was
                 // never sent, so it can be. The 417's connection was closed: it promised a body it never got
-                if (response.statusCode == HttpStatusCode.ExpectationFailed && !bodySent && expectsContinue(data)) {
+                // (HTTP/1.1 coalesces nothing: a 421 is the answer)
+                if (statusRepeatOf(response.statusCode.value, expectsContinue(data), coalesced = false) ==
+                    io.kuicksilver.ktor.client.StatusRepeat.Kind.ExpectationFailed &&
+                    !bodySent
+                ) {
                     data.attributes.put(ExpectationFailedKey, Unit)
                     attempt++
                     val number = data.countRepeat(attempt)
-                    events.emit("retry") { retry(data, number, IllegalStateException("417 Expectation Failed to Expect: 100-continue")) }
+                    // the same cause as over HTTP/2 and HTTP/3 (one event for one rule)
+                    events.emit("retry") {
+                        retry(
+                            data,
+                            number,
+                            io.kuicksilver.ktor.client
+                                .ExpectationFailedRepeat(),
+                        )
+                    }
                     continue
                 }
                 return response

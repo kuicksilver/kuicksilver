@@ -33,10 +33,12 @@ import io.kuicksilver.ktor.client.DeclaredLengthBody
 import io.kuicksilver.ktor.client.EngineEvents
 import io.kuicksilver.ktor.client.ExpectationFailedRepeat
 import io.kuicksilver.ktor.client.KuicksilverEngineConfig
+import io.kuicksilver.ktor.client.MisdirectedRepeat
 import io.kuicksilver.ktor.client.NeverIndexKey
 import io.kuicksilver.ktor.client.NeverIndexedReceivedKey
 import io.kuicksilver.ktor.client.PriorityUpdater
 import io.kuicksilver.ktor.client.PriorityUpdaterKey
+import io.kuicksilver.ktor.client.StatusRepeat
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
 import io.kuicksilver.ktor.client.claimSentRepeat
@@ -54,6 +56,7 @@ import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
 import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.socketTimeoutException
 import io.kuicksilver.ktor.client.socketTimeoutMillis
+import io.kuicksilver.ktor.client.statusRepeatOf
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.client.withSocketTimeout
 import io.kuicksilver.quic.StreamPriority
@@ -71,16 +74,6 @@ internal class H2NotProcessed(
     /** A body that cannot be produced again was (partly) taken: the request cannot go again. */
     val bodyConsumed: Boolean,
 ) : Exception(cause.message, cause)
-
-/**
- * The server answered 421 (Misdirected Request) to a request sent on a connection of another origin (coalescing,
- * ADR-0018): the response was dropped and its stream reset, and the caller sends the request once more on a connection of
- * its own origin (RFC 9110 section 15.5.20).
- */
-internal class H2Misdirected(
-    /** A body that cannot be produced again was (partly) taken: the request cannot go again. */
-    val bodyConsumed: Boolean,
-) : Exception("421 Misdirected Request on a connection of another origin")
 
 /** `cookie` alone, never indexed on a connection other origins may share (one set for every request). */
 private val COOKIE_ONLY: Set<String> = setOf("cookie")
@@ -215,7 +208,7 @@ internal suspend fun h2Exchange(
     events: EngineEvents,
     // the engine's configuration: its socketTimeout when HttpTimeout sets none
     config: KuicksilverEngineConfig,
-    // the stream is on another origin's connection (coalescing): a 421 is not the call's answer but [H2Misdirected]
+    // the stream is on another origin's connection (coalescing): a 421 is not the call's answer but [MisdirectedRepeat]
     misdirectedFails: Boolean = false,
     // test hook (H2Pool.continueWaitForTest): the wait of an `Expect: 100-continue` body for the answer, in place of
     // CONTINUE_TIMEOUT's
@@ -380,11 +373,20 @@ internal suspend fun h2Exchange(
         val status = HttpStatusCode.fromValue(head.status)
         // the server is not authoritative for the request here (RFC 9110 section 7.4): its answer is dropped, and the catch
         // below gives the stream back (reset with CANCEL when unfinished) before the repeat, which then does not wait for it
-        if (misdirectedFails && head.status == 421) throw H2Misdirected(bodyStarted && !body.isReplayable())
         // a 417 to the expectation, while the request can still be sent whole (its content not started, or made anew): it
         // goes again without the expectation (RFC 9110 section 10.1.1, SHOULD), as over HTTP/1.1; the catch below gives
         // the stream back first
-        if (head.status == 417 && expectsContinue(data) && (!bodyStarted || body.isReplayable())) throw ExpectationFailedRepeat()
+        when (statusRepeatOf(head.status, expectsContinue(data), coalesced = misdirectedFails)) {
+            StatusRepeat.Kind.Misdirected -> {
+                throw MisdirectedRepeat(bodyStarted && !body.isReplayable())
+            }
+
+            StatusRepeat.Kind.ExpectationFailed -> {
+                if (!bodyStarted || body.isReplayable()) throw ExpectationFailedRepeat()
+            }
+
+            null -> {}
+        }
         val headers = HeadersBuilder().apply { for ((n, v) in head.fields) append(n, v) }.build()
         if (head.neverIndexed.isNotEmpty()) data.attributes.put(NeverIndexedReceivedKey, head.neverIndexed)
         val noBody = data.method == HttpMethod.Head || status == HttpStatusCode.NoContent || status == HttpStatusCode.NotModified
