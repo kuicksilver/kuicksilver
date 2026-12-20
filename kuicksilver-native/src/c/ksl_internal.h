@@ -4,6 +4,7 @@
 #ifndef KSL_INTERNAL_H
 #define KSL_INTERNAL_H
 #include "ksl.h"
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <openssl/ssl.h>
@@ -330,5 +331,12 @@ static inline int ksl_span_fits(size_t off, size_t n, size_t len) {
 const EVP_CIPHER *ksl_cipher(int which, const EVP_CIPHER *legacy);
 int ksl_hkdf_extract(int hash, const uint8_t *salt, size_t sl, const uint8_t *ikm, size_t il, uint8_t *out,
                      size_t olen);
+/* (uint32 BE length || DER certificate)* into a new stack, leaf first: 0 when the framing does not cover len exactly or an entry is
+   not exactly one DER certificate (RFC 5280 section 4.1: a Certificate is one SEQUENCE; bytes after it are no part of it) */
 int ksl_parse_chain(const uint8_t *framed, size_t len, STACK_OF(X509) * *out);
+/* a DER input the d2i functions can take whole: present, not empty, and its length a long (32 bits on Windows and armeabi-v7a, where
+   a larger size_t would be cut to another length); the caller then checks the parse ended at der + len (nothing after the object) */
+static inline int ksl_der_len_ok(const uint8_t *der, size_t len) {
+    return der != NULL && len > 0 && len <= LONG_MAX;
+}
 #endif

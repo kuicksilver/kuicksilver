@@ -908,7 +908,8 @@ int ksl_parse_chain(const uint8_t *framed, size_t len, STACK_OF(X509) * *out) {
             break; /* off != len below then refuses the framing */
         const unsigned char *p = framed + off;
         X509 *x = d2i_X509(NULL, &p, (long)l);
-        if (!x || !sk_X509_push(sk, x)) {
+        /* an entry is one certificate and nothing after it */
+        if (!x || p != framed + off + l || !sk_X509_push(sk, x)) {
             X509_free(x);
             sk_X509_pop_free(sk, X509_free);
             return 0;

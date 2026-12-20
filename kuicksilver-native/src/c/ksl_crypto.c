@@ -126,9 +126,12 @@ static int alg_ok(int alg, EVP_PKEY *k) {
 }
 int ksl_sign(int alg, const uint8_t *key_der, size_t klen, const uint8_t *msg, size_t mlen, uint8_t *sig,
              size_t *slen) {
+    if (!ksl_der_len_ok(key_der, klen))
+        return KSL_ERROR;
     const unsigned char *p = key_der;
     EVP_PKEY *k = d2i_AutoPrivateKey(NULL, &p, (long)klen);
-    if (!k || !alg_ok(alg, k)) {
+    if (!k || p != key_der + klen || !alg_ok(alg, k)) { /* one key and nothing after it, as ksl_pkey_new */
+        ERR_clear_error();
         EVP_PKEY_free(k);
         return KSL_ERROR;
     }
@@ -142,9 +145,12 @@ int ksl_sign(int alg, const uint8_t *key_der, size_t klen, const uint8_t *msg, s
 }
 int ksl_verify(int alg, const uint8_t *pub_der, size_t plen, const uint8_t *msg, size_t mlen, const uint8_t *sig,
                size_t slen) {
+    if (!ksl_der_len_ok(pub_der, plen))
+        return KSL_ERROR;
     const unsigned char *p = pub_der;
     EVP_PKEY *k = d2i_PUBKEY(NULL, &p, (long)plen);
-    if (!k || !alg_ok(alg, k)) {
+    if (!k || p != pub_der + plen || !alg_ok(alg, k)) { /* one SubjectPublicKeyInfo and nothing after it */
+        ERR_clear_error();
         EVP_PKEY_free(k);
         return KSL_ERROR;
     }
@@ -160,10 +166,15 @@ int ksl_verify(int alg, const uint8_t *pub_der, size_t plen, const uint8_t *msg,
     return r;
 }
 int ksl_spki_sha256(const uint8_t *cert_der, size_t len, uint8_t out[32]) {
+    if (!ksl_der_len_ok(cert_der, len))
+        return KSL_ERROR;
     const unsigned char *p = cert_der;
     X509 *x = d2i_X509(NULL, &p, (long)len);
-    if (!x)
+    if (!x || p != cert_der + len) { /* one certificate and nothing after it (RFC 5280 section 4.1) */
+        X509_free(x);
+        ERR_clear_error();
         return KSL_ERROR;
+    }
     unsigned char *spki = NULL;
     int l = i2d_X509_PUBKEY(X509_get_X509_PUBKEY(x), &spki);
     X509_free(x);

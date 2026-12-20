@@ -128,6 +128,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Native layer, input validation: each entry of a framed certificate list (identity chains, roots,
+  `ksl_ctx_verify_chain*`, the OCSP check's chain) must be exactly one DER certificate (RFC 5280 section 4.1); bytes after
+  the certificate inside an entry now refuse the list, as the CRL list, `ksl_pkey_new` and an issuer candidate already
+  did. `ksl_sign`, `ksl_verify` and `ksl_spki_sha256` (`KslCrypto.sign`, `verify`, `spkiSha256`) likewise take exactly
+  one DER key, SubjectPublicKeyInfo or certificate, and refuse an empty input or a length above `LONG_MAX` before parsing
+  (on Windows, where `long` is 32 bits, a longer length reached the parser cut to another value).
 - Native layer, `ksl_udp`: a send on a sender clone after its socket's shutdown now fails with `EPIPE` on Linux, Android
   and Apple (what those systems give a send on a socket shut down), as it fails with `WSAESHUTDOWN` on Windows; it was
   `ESHUTDOWN`, which the POSIX socket-lost classifiers do not count, so the same condition was `PathEvent.SocketLost` on

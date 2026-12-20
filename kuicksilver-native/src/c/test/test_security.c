@@ -575,9 +575,74 @@ static void test_system_openssl_range(void) {
     END();
 }
 
+/* one framed entry (uint32 BE length || bytes): der, then extra (may be NULL) inside the same entry; length field is dl + el + delta */
+static size_t frame_entry(uint8_t *out, const uint8_t *der, size_t dl, const uint8_t *extra, size_t el, int delta) {
+    size_t l = (size_t)((long)(dl + el) + delta);
+    out[0] = (uint8_t)(l >> 24);
+    out[1] = (uint8_t)(l >> 16);
+    out[2] = (uint8_t)(l >> 8);
+    out[3] = (uint8_t)l;
+    memcpy(out + 4, der, dl);
+    if (el)
+        memcpy(out + 4 + dl, extra, el);
+    return 4 + l;
+}
+static int parses(const uint8_t *framed, size_t len, int *count) {
+    STACK_OF(X509) *sk = NULL;
+    int ok = ksl_parse_chain(framed, len, &sk);
+    *count = ok ? sk_X509_num(sk) : -1;
+    sk_X509_pop_free(sk, X509_free);
+    return ok;
+}
+/* a framed certificate list (identity chains, roots, verify_chain, the OCSP chain): each entry is exactly one DER certificate
+   (RFC 5280 section 4.1: a Certificate is one SEQUENCE). Bytes after the certificate inside an entry refuse the list, as the CRL
+   list (ksl_ocsp.c), ksl_pkey_new and an issuer candidate (ksl_ssl.c) already refuse them; they were skipped before 0.3.0 */
+static void test_chain_entry_is_one_certificate(void) {
+    SECTION("negative_chainEntryTrailingBytes");
+    size_t sl, cl, kl;
+    uint8_t *srv = read_file(TESTDATA "server.der", &sl), *ca = read_file(TESTDATA "test-ca.der", &cl);
+    uint8_t *key = key_of("server", &kl);
+    uint8_t *f = malloc(2 * (4 + sl + cl + 8));
+    const uint8_t zero[1] = {0}, eoc[2] = {0, 0};
+    int n = 0;
+    size_t len = frame_entry(f, srv, sl, NULL, 0, 0);
+    CHECK(parses(f, len, &n) && n == 1, "chain_entry_exact: one certificate, one entry");
+    len += frame_entry(f + len, ca, cl, NULL, 0, 0);
+    CHECK(parses(f, len, &n) && n == 2, "chain_entry_exact: two entries, two certificates");
+    len = frame_entry(f, srv, sl, zero, 1, 0);
+    CHECK(!parses(f, len, &n), "negative_chainEntryTrailingBytes: a zero byte after the certificate");
+    len = frame_entry(f, srv, sl, eoc, 2, 0);
+    CHECK(!parses(f, len, &n), "negative_chainEntryTrailingBytes: an end-of-contents pair after the certificate");
+    len = frame_entry(f, srv, sl, ca, cl, 0);
+    CHECK(!parses(f, len, &n), "negative_chainEntryTrailingBytes: a second whole certificate inside one entry");
+    len = frame_entry(f, srv, sl, NULL, 0, 0);
+    len += frame_entry(f + len, ca, cl, zero, 1, 0);
+    CHECK(!parses(f, len, &n), "negative_chainEntryTrailingBytes: a good entry, then one with a trailing byte");
+    len = frame_entry(f, srv, sl - 1, NULL, 0, 0);
+    CHECK(!parses(f, len, &n), "negative: a truncated certificate");
+    /* the public entry points that take the framing */
+    size_t bad = frame_entry(f, srv, sl, zero, 1, 0);
+    ksl_ctx *c = ksl_ctx_new(KSL_CLIENT);
+    CHECK(ksl_ctx_set_roots(c, f, bad) == KSL_ERROR, "negative_chainEntryTrailingBytes: ksl_ctx_set_roots refuses it");
+    ksl_ctx_free(c);
+    ksl_ctx *s = ksl_ctx_new(KSL_SERVER);
+    CHECK(ksl_ctx_set_identity(s, f, bad, key, kl) == KSL_ERROR,
+          "negative_chainEntryTrailingBytes: ksl_ctx_set_identity refuses it");
+    size_t good = frame_entry(f, srv, sl, NULL, 0, 0);
+    CHECK(ksl_ctx_set_identity(s, f, good, key, kl) == KSL_OK,
+          "chain_entry_exact: the same chain without the byte is taken");
+    ksl_ctx_free(s);
+    free(f);
+    free(srv);
+    free(ca);
+    free(key);
+    END();
+}
+
 void run_security(void) {
     test_system_openssl_range();
     test_span_fits_never_wraps();
+    test_chain_entry_is_one_certificate();
     test_secret_buffer_growth_wipes_old_block();
     test_default_ticket_keys_rotate_in_ksl();
     test_default_ticket_keys_rotate_under_a_long_lived_context();

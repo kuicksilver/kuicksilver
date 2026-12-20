@@ -2,6 +2,8 @@
  * SPDX-License-Identifier: Apache-2.0 */
 /* KslCrypto helpers: rand, SHA-2, HKDF-Expand-Label (RFC 9846), ECDSA P-256, Ed25519, SPKI SHA-256. */
 #include "test_common.h"
+#include <limits.h>
+#include <stdint.h>
 size_t ksl_spki_der_for_test(const uint8_t *cert_der, size_t len, uint8_t *out, size_t cap);
 int ksl_base64_equals_for_test(const uint8_t *bytes, size_t n, const char *b64, size_t b64len);
 
@@ -80,6 +82,47 @@ void run_crypto(void) {
     CHECK(ksl_spki_sha256(cert, cl, spki_hash) == KSL_OK &&
               ksl_base64_equals_for_test(spki_hash, 32, (const char *)b64, bl),
           "spki sha256 matches openssl CLI");
+    /* negative_der_input_trailing_bytes: a key, an SPKI or a certificate is exactly one DER object, as ksl_pkey_new takes a key;
+       a byte after it is KSL_ERROR (RFC 5280 section 4.1; X.690 DER), and so is a length the d2i functions' long cannot hold
+       (LONG_MAX + 1: cut to another length where long is 32 bits and size_t 64, Windows) */
+    {
+        uint8_t *k1 = malloc(kl + 1), *s1 = malloc(spl + 1), *c1 = malloc(cl + 1);
+        memcpy(k1, key, kl);
+        k1[kl] = 0;
+        memcpy(s1, spki, spl);
+        s1[spl] = 0;
+        memcpy(c1, cert, cl);
+        c1[cl] = 0;
+        uint8_t sig2[128], h2[32];
+        size_t sl2 = sizeof sig2;
+        CHECK(ksl_sign(KSL_SIG_ECDSA_P256, key, kl, msg, sizeof msg, sig2, &sl2) == KSL_OK, "der_exact: the key signs");
+        sl2 = sizeof sig2;
+        CHECK(ksl_sign(KSL_SIG_ECDSA_P256, k1, kl + 1, msg, sizeof msg, sig2, &sl2) == KSL_ERROR,
+              "negative_der_input_trailing_bytes: ksl_sign refuses a key with a byte after it");
+        sl2 = sizeof sig2;
+        CHECK(ksl_sign(KSL_SIG_ECDSA_P256, key, kl, msg, sizeof msg, sig2, &sl2) == KSL_OK &&
+                  ksl_verify(KSL_SIG_ECDSA_P256, s1, spl + 1, msg, sizeof msg, sig2, sl2) == KSL_ERROR,
+              "negative_der_input_trailing_bytes: ksl_verify refuses an SPKI with a byte after it");
+        CHECK(ksl_spki_sha256(c1, cl + 1, h2) == KSL_ERROR,
+              "negative_der_input_trailing_bytes: ksl_spki_sha256 refuses a certificate with a byte after it");
+        size_t huge = (size_t)LONG_MAX + 1;
+        sl2 = sizeof sig2;
+        CHECK(ksl_sign(KSL_SIG_ECDSA_P256, key, huge, msg, sizeof msg, sig2, &sl2) == KSL_ERROR,
+              "negative_der_input_long_max: ksl_sign");
+        CHECK(ksl_verify(KSL_SIG_ECDSA_P256, spki, huge, msg, sizeof msg, sig2, sl2) == KSL_ERROR,
+              "negative_der_input_long_max: ksl_verify");
+        CHECK(ksl_spki_sha256(cert, huge, h2) == KSL_ERROR, "negative_der_input_long_max: ksl_spki_sha256");
+#if SIZE_MAX > ULONG_MAX
+        /* LLP64 (Windows): 2^32 + n would reach the parser as n, a length the caller never gave */
+        size_t wraps = ((size_t)ULONG_MAX + 1) + cl;
+        CHECK(ksl_spki_sha256(cert, wraps, h2) == KSL_ERROR, "negative_der_input_long_max: no length cut to 32 bits");
+#endif
+        CHECK(ksl_spki_sha256(NULL, 0, h2) == KSL_ERROR && ksl_spki_sha256(cert, 0, h2) == KSL_ERROR,
+              "negative: no certificate in nothing");
+        free(k1);
+        free(s1);
+        free(c1);
+    }
     free(key);
     free(cert);
     free(b64);
