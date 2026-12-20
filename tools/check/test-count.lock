@@ -2081,6 +2081,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.i
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.keepAliveReusesConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_a417AfterTheBodyWentOutRepeatsAReplayableBody
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aDifferingHostFieldIsNotSentAndWarnedOnce
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aDropped417WithALargeBodyEndsItsConnectionAndWriter
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aFreshConnectionsLossSpendsNoRepeat
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aNonAsciiHostIsRefusedBeforeThePolicyIsAsked
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH1Test.negative_aRepeatAfterA417HasOneCauseOnEveryProtocol
@@ -5374,6 +5375,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aListe
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aStalledRoundTripStretchesTheClosingPeriodPastFiveSeconds
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aThrowingListenerIsCountedAndTheConnectionLives
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aThrowingLoggerIsCountedAndNeverStopsTheEndpoint
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aThrowingOnRefusedIsCountedAndTheEndpointServesOn
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aTlsFailureCountsAsATlsHandshakeFailure
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.anAdmissionPolicyThrowingCancellationIsAContractViolation
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.debugLoggingOfAHandshakeLogsNoSecret
@@ -6558,10 +6560,11 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.reservat
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.reservationStoreBacksOff
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.reservationStoredBeforeTheFirstDraw
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.reservationStormTriesAtMostOnceABatch
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_aClientServedAfterARetryIsNotReported
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_aDamagedRetryTokenIsReportedAsInvalidToken
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_aFloodOfRefusalsIsBoundedPerSecond
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_anAdmittedClientIsNotReported
-kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_anUnknownVersionIsReportedAsVersionNegotiation
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_anUnknownVersionIsNotReported
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_noListenerKeepsNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_shutdownAndPolicyRefusalsAreReported
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RefusalReportTest.negative_theHardLimitsAreReportedWithTheirOwnReason
