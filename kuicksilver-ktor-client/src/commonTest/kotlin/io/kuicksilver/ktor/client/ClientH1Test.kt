@@ -891,7 +891,6 @@ class ClientH1Test {
      * makes of it is a new one, to another resource or server, and expects again: the engine's mark of the 417 lives in
      * the attributes of the request it was given, a copy Ktor makes per send, and so does not reach the redirected one.
      */
-
     @Test fun aRedirectAfterA417ExpectsAgain() =
         clientTest {
             val heads = kotlinx.coroutines.channels.Channel<List<String>>(kotlinx.coroutines.channels.Channel.UNLIMITED)

@@ -2168,6 +2168,7 @@ internal class H1Pool(
                     // channel's cap would hold the call until its timeout) and closes the connection (AfterResponse.Close),
                     // and the first attempt's body writer stops instead of sending on into it
                     (response.body as? ByteReadChannel)?.cancel(repeat)
+                    // AfterResponse.Close already cancels the writer; this keeps it stopped should that path change
                     bodyJob?.job?.cancel()
                     // the same cause as over HTTP/2 and HTTP/3 (one event for one rule)
                     events.emit("retry") { retry(data, number, repeat) }

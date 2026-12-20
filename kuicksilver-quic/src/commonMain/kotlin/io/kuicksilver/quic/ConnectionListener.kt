@@ -114,7 +114,8 @@ public enum class RefusalReason {
 
     /**
      * The [ConnectionAdmission] policy dropped or refused the attempt ([AdmissionDecision.Drop], [AdmissionDecision.Close],
-     * a policy that threw), or asked for a second Retry of a client that already brought our token back (dropped).
+     * a policy that threw), or asked for a second Retry of a client that already brought our token back (dropped). A
+     * [AdmissionDecision.Close] sends its CONNECTION_CLOSE unless rate-limited.
      */
     AdmissionPolicy,
 }
