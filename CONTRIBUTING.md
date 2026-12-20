@@ -290,8 +290,11 @@ request without such tests is not merged. The tests run in the automated suites 
 
 - **Test first.** A bug fix starts with a test that fails for the reason in the issue (RED), then the fix makes it pass
   (GREEN). Say in the pull request which test went red.
-- **Negative controls.** Every security check has a test that must fail when the check is removed. Such tests are named
-  `negative_<what>` and are listed in the threat model; keep the names stable.
+- **Negative controls.** A test named `negative_<what>` is a negative control: it fails when the check it covers (a
+  refusal, a limit, a validation) is removed. Every security check has one, listed in the threat model; keep those names
+  stable. A negative control of a check that guards no security property (a regression's, a protocol rule's) is listed
+  in `tools/check/negative-controls.lock` instead, and `tools/check/negative-controls.py` fails on a `negative_*` test in
+  neither list, so the choice is made, and reviewed, in the commit that adds the test.
 - **Determinism, no sleeps.** Do not wait with `sleep` or `delay` for something to happen. Use virtual time
   (`kotlinx-coroutines-test`, the sans-IO core takes time as a parameter), the network simulator in
   `kuicksilver-testing` (seeded and reproducible), `MemoryNetwork` for in-memory UDP, or wait for an explicit event with
