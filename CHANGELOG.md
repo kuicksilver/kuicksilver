@@ -135,10 +135,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Tests: the test PKI (`TestCerts.kt`) has one source, the DER files and the Kotlin file `tools/certs/gen-testcerts.sh`
   writes; `tools/check/testcerts-sync.py` checks the ten copies in the other modules against it (four were hand copies
   nothing checked) and `--write` derives them.
-- Samples: every sample build takes Kotlin, AGP, Ktor and kotlinx-coroutines from the repository's
-  `gradle/libs.versions.toml` (imported as its catalog `libs`; the Compose demo adds its own Compose Multiplatform
-  versions there, once) instead of literals copied by hand, and depends on the Kuicksilver modules through
-  `platform("io.kuicksilver:kuicksilver-bom")`, as the install guide recommends. `kq -v` names the QUIC versions the
+- Samples: every sample build takes its versions from a catalog of its own (`gradle/libs.versions.toml`, imported as
+  `libs`), so a sample copied out of the repository configures from Maven Local or Central, instead of literals copied
+  by hand; `tools/check/samples-versions.py` keeps the versions it shares with the repository's build (Kotlin, AGP,
+  Ktor, kotlinx-coroutines, the opentelemetry-api, jose4j, jdom2 and httpclient floors) equal to it and fails on a
+  version a sample script writes itself ([samples/README.md](samples/README.md)). The samples depend on the Kuicksilver
+  modules through `platform("io.kuicksilver:kuicksilver-bom")`, as the install guide recommends. `kq -v` names the QUIC versions the
   engine's configuration offers when a connection reports none (it named a list of its own).
 
 ### Fixed
