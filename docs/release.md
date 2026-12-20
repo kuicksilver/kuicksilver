@@ -667,7 +667,8 @@ together with the package's `Package.swift` at the tag ([verifying.md](verifying
 
 `.github/workflows/release.yml` does the same on GitHub-hosted runners. It is not used: releases are made locally
 (above); this is the alternative to it. *Actions → release → Run workflow* on `main` with the version:
-the `gate` job refuses a malformed or `-SNAPSHOT` version, another branch, or a commit without a green `build` run (from
+the `gate` job refuses a malformed or `-SNAPSHOT` version, a version not of this commit's line (its X.Y.Z other than
+`tools/release/version.py base`, the line the Gradle fallback names), another branch, or a commit without a green `build` run (from
 a push, the weekly schedule or a manual dispatch; a pull-request run builds the merge commit and does not count);
 `publish`, on one macOS runner, downloads that run's `jni-*` and `openssl-mingw-x64` artifacts into `build/` (they live
 7 days: re-run `build` first past that), checks every library against its job's `manifest.sha256`, builds and checks the
