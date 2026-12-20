@@ -156,6 +156,8 @@ git -C "$r" add -A; git -C "$r" commit -qm after-gate
 run --list; out=$?
 check $out 0 "with a passed gate of an ancestor, what came after it is picked" "*.LateRaceTest.late"
 check $out 0 "negative: and what the gate already passed is not" "since $(cut -c1-7 "$tmp/gated")" "StopTest"
+(cd "$r" && KSL_BASE= bash tools/ci/race-repeat.sh --list) > "$tmp/out.txt" 2>&1
+check $? 0 "an empty KSL_BASE is no base (tools/check/gitbase.py): nothing to repeat, not the gate's commit" "KSL_BASE is empty" "since "
 (cd "$r" && KSL_BASE=main bash tools/ci/race-repeat.sh --list) > "$tmp/out.txt" 2>&1
 check $? 0 "KSL_BASE comes before the gate's commit (tools/check/gitbase.py)" "since $(git -C "$r" rev-parse --short main)" "since $(cut -c1-7 "$tmp/gated")"
 mv "$r/build/ci/gate" "$tmp/gate.keep"; git -C "$r" update-ref refs/remotes/origin/main main; git -C "$r" branch -qm main base-only

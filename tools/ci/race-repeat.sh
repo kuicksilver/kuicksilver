@@ -22,7 +22,7 @@
 # Usage: tools/ci/race-repeat.sh [--list] [--quiet] [--base <rev>] [-n runs] [-b burners] [-g gradle] [-o outdir]
 #   --list       print what would run and exit (no Gradle)
 #   --quiet      flake-hunt.sh --quiet: no burners, one CPU per test JVM, background priority; 3 runs unless -n
-#   --base rev   compare with this commit (default: KSL_BASE, else the last passed gate HEAD descends from, else the
+#   --base rev   compare with this commit (default: KSL_BASE, empty for none; else the last passed gate HEAD is on; else the
 #                merge base with origin/main, else with main)
 #   -n runs      runs per class (default 10; --quiet: 3)
 #   -b burners   CPU burners for flake-hunt.sh (default: its own, half the CPUs)
@@ -49,7 +49,11 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$runs" ] || { [ "$quiet" = 1 ] && runs=3 || runs=10; }
 case "$runs" in ''|*[!0-9]*|0) echo "race-repeat: -n needs a positive number" >&2; exit 2 ;; esac
-[ -n "$base" ] || base="${KSL_BASE:-}"   # a base given in the environment (tools/check/gitbase.py) comes next
+# a base given in the environment comes next; set but empty it says there is none, as tools/check/gitbase.py reads it
+if [ -z "$base" ] && [ -n "${KSL_BASE+set}" ] && [ -z "$KSL_BASE" ]; then
+  echo "race-repeat: KSL_BASE is empty (no base commit): no race test to repeat"; exit 0
+fi
+[ -n "$base" ] || base="${KSL_BASE:-}"
 if [ -z "$base" ]; then
   # the last commit this checkout's gate passed on, if HEAD descends from it: what came since is the branch's own work
   best=""; bestn=""
