@@ -62,6 +62,11 @@ import io.kuicksilver.ktor.network.connectionOptions
 import io.kuicksilver.ktor.network.copyToKeepingCause
 import io.kuicksilver.ktor.network.guardWebSocketInput
 import io.kuicksilver.ktor.network.guardWebSocketOutput
+import io.kuicksilver.ktor.network.http1.CONTENT_LENGTH_TOO_LARGE
+import io.kuicksilver.ktor.network.http1.PeerTruncation
+import io.kuicksilver.ktor.network.http1.contentLengthOf
+import io.kuicksilver.ktor.network.http1.decodeChunkedBody
+import io.kuicksilver.ktor.network.http1.transferCodingsOf
 import io.kuicksilver.tls.completedWithin
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope

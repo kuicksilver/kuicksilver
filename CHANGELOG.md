@@ -128,6 +128,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client and server, HTTP/1.1: one chunked-body decoder and one set of framing-field parsers for both engines
+  (`kuicksilver-ktor-network`), where each engine had its own copy and the copies had drifted. A message cut short by the
+  peer (RFC 9112 section 8: a chunked body without its last chunk, or cut in the CRLF after a chunk or in the trailer
+  section; a body shorter than its Content-Length, section 6.3) now fails the same way on both: an `EOFException` whose
+  cause is `ConnectionEndedException.PeerClosed`. The server threw a bare `EOFException`, and on both engines a cut after
+  a chunk's data or inside the trailers came out as Ktor's "Not enough data available" without a cause.
 - QUIC server with several loops (`http3 { endpoint { loops } }`): every loop of a group counts time from one origin, so
   the Retry and NEW_TOKEN tokens the loops share age by one clock wherever a client brings one back (RFC 9000 section
   8.1.3). Each loop counted from its own construction, so a loop built more than a second after another refused that

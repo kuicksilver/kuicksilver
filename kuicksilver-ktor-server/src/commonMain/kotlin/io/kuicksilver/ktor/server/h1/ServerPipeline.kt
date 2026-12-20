@@ -37,6 +37,12 @@ import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.connectionOptions
 import io.kuicksilver.ktor.network.copyToKeepingCause
 import io.kuicksilver.ktor.network.fieldListElements
+import io.kuicksilver.ktor.network.http1.CONTENT_LENGTH_TOO_LARGE
+import io.kuicksilver.ktor.network.http1.MalformedChunkedBodyException
+import io.kuicksilver.ktor.network.http1.PeerTruncation
+import io.kuicksilver.ktor.network.http1.contentLengthOf
+import io.kuicksilver.ktor.network.http1.decodeChunkedBody
+import io.kuicksilver.ktor.network.http1.transferCodingsOf
 import io.kuicksilver.ktor.network.stopWriterBeforeClose
 import io.kuicksilver.tls.completedWithin
 import kotlinx.coroutines.CancellationException
@@ -68,7 +74,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.io.EOFException
 import kotlinx.io.IOException
 import kotlinx.io.InternalIoApi
 import kotlinx.io.Source
@@ -424,7 +429,7 @@ internal class RequestFraming private constructor(
         // kept (copyToKeepingCause): a pipeline cancelled inside ktor's copyTo ended the handler's body as if it were complete,
         // and readRequestBody's failure of it was then a no-op
         val copied = input.copyToKeepingCause(out, contentLength)
-        if (copied < contentLength) throw EOFException("The connection closed after $copied of $contentLength body bytes")
+        if (copied < contentLength) throw PeerTruncation("The connection closed after $copied of $contentLength body bytes")
         onComplete()
     }
 
