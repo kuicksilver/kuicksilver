@@ -23,15 +23,15 @@ practice that no tool enforces, or is partial, this page says so.
 A bug fix starts with a test that fails for the reason of the bug (RED), then the fix makes it pass (GREEN); the pull
 request or the commit message names the test and how it failed ([CONTRIBUTING.md, Tests](../CONTRIBUTING.md#tests)).
 Every security check has a `negative_*` test that fails when the check is removed; the threat model lists them, in its
-text or, section by section, in `tools/check/negative-controls.sections` (written out as [the threat model's controls
-appendix](spec/threat-model-controls.md)). Other negative controls carry the prefix too and are listed in
-`tools/check/negative-controls.lock` ([repository checks](#repository-checks)). The rule for new tests is no waiting
-with `sleep` or `delay`: virtual time, the seeded network simulator in `kuicksilver-testing` or `MemoryNetwork`, so a
-failure reproduces from its seed; some older tests still poll with a deadline. A new test never uses `delay()` as
-synchronization: it waits for the event itself (a `CompletableDeferred`, a channel, a job), and `tools/ci/flake-hunt.sh`
-reruns a suite 20 times under CPU load to find the tests that still wait with a delay. The sleeps that remain may only
-become fewer, and a test that no runner would run, or a drop in the number of tests, fails the gate ([repository
-checks](#repository-checks)).
+text or, section by section, in `tools/check/negative-controls.sections` (written out as
+[the threat model's controls appendix](spec/threat-model-controls.md)). Other negative controls carry the prefix too and
+are listed in `tools/check/negative-controls.lock` ([repository checks](#repository-checks)). The rule for new tests is
+no waiting with `sleep` or `delay`: virtual time, the seeded network simulator in `kuicksilver-testing` or
+`MemoryNetwork`, so a failure reproduces from its seed; some older tests still poll with a deadline. A new test never
+uses `delay()` as synchronization: it waits for the event itself (a `CompletableDeferred`, a channel, a job), and
+`tools/ci/flake-hunt.sh` reruns a suite 20 times under CPU load to find the tests that still wait with a delay. The
+sleeps that remain may only become fewer, and a test that no runner would run, or a drop in the number of tests, fails
+the gate ([repository checks](#repository-checks)).
 
 No tool checks that a test failed before the fix; reviewers ask for it, and the pull request template has a box for it
 ([`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md)). A failing existing test is first treated
