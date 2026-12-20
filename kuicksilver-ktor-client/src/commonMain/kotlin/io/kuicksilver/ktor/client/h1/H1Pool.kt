@@ -2152,8 +2152,8 @@ internal class H1Pool(
                 // expectations: the request is repeated once without one (RFC 9110 section 10.1.1, SHOULD, as CIO) when
                 // its body can go whole again (bodyGoesAgain, as over HTTP/2 and HTTP/3): never sent (the 417 came before
                 // the 100 or the end of the wait for it), or sent but made again (bytes, a writer). The 417's connection
-                // is closed either way (readResponse), so the repeat goes on a fresh one (HTTP/1.1 coalesces nothing: a
-                // 421 is the answer)
+                // is closed either way (readResponse), so the repeat takes another connection from the pool, an idle
+                // one or a new one, never that one (HTTP/1.1 coalesces nothing: a 421 is the answer)
                 if (statusRepeatOf(response.statusCode.value, expectsContinue(data), coalesced = false) ==
                     io.kuicksilver.ktor.client.StatusRepeat.Kind.ExpectationFailed &&
                     bodyGoesAgain(data.body.isReplayable()) { !bodySent }
@@ -2161,15 +2161,16 @@ internal class H1Pool(
                     data.attributes.put(ExpectationFailedKey, Unit)
                     attempt++
                     val number = data.countRepeat(attempt)
+                    val repeat =
+                        io.kuicksilver.ktor.client
+                            .ExpectationFailedRepeat()
+                    // the dropped answer is ended, as over HTTP/2 and HTTP/3: its body reader stops (one held at the
+                    // channel's cap would hold the call until its timeout) and closes the connection (AfterResponse.Close),
+                    // and the first attempt's body writer stops instead of sending on into it
+                    (response.body as? ByteReadChannel)?.cancel(repeat)
+                    bodyJob?.job?.cancel()
                     // the same cause as over HTTP/2 and HTTP/3 (one event for one rule)
-                    events.emit("retry") {
-                        retry(
-                            data,
-                            number,
-                            io.kuicksilver.ktor.client
-                                .ExpectationFailedRepeat(),
-                        )
-                    }
+                    events.emit("retry") { retry(data, number, repeat) }
                     continue
                 }
                 return response

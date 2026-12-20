@@ -149,7 +149,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   100 Continue, or after the 1 s wait for it) has the request repeated without the expectation when the body can be
   made again (bytes or a writer), as over HTTP/2 and HTTP/3, on a fresh connection (RFC 9110 section 10.1.1, SHOULD).
   Before, HTTP/1.1 repeated only a request whose body it had not sent. One body rule now decides for the three
-  protocols.
+  protocols. The 417 that is dropped for the repeat is ended whole, as over HTTP/2 and HTTP/3: its body is cancelled
+  (a body over the response channel's 1 MB held the repeat until its timeout) and the first attempt's body writer
+  stops instead of sending on into the 417's connection.
 - Ktor server, HTTP/1.1: a malformed chunked request body gets 400 and the connection's close also when the handler
   does not read the body (RFC 9112 sections 2.2 and 7.1, SHOULD); before, only a handler that read it answered 400,
   and the connection of one that did not stayed open until the handler ended. A request body the client cut short by
