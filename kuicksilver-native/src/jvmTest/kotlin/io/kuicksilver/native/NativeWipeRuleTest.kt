@@ -21,6 +21,8 @@ import kotlin.test.assertTrue
  *   statement frees `p` or the object `p` is a field of (`free`, `OPENSSL_free`, `OPENSSL_secure_free`, `OPENSSL_clear_free`,
  *   `OPENSSL_secure_clear_free`, `CRYPTO_free`, `CRYPTO_clear_free`; also guarded by an `if` and through a cast): a dead store
  *   the compiler may drop.
+ * Known blind spot: the pointer is compared as text, so `memset(&u->tx[0], 0, n)` before `free(u->tx)` (an address of an
+ * element, or another alias of the freed pointer) is not found; review such wipes by hand.
  * Comments are not read. A reviewed exception is an [ALLOWED] entry for one function of one file with the exact number of its
  * sites, so a new site of the same text elsewhere, or another one there, still fails; a stale entry fails too.
  */
