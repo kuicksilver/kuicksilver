@@ -150,6 +150,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   made again (bytes or a writer), as over HTTP/2 and HTTP/3, on a fresh connection (RFC 9110 section 10.1.1, SHOULD).
   Before, HTTP/1.1 repeated only a request whose body it had not sent. One body rule now decides for the three
   protocols.
+- Ktor server, HTTP/1.1: a malformed chunked request body gets 400 and the connection's close also when the handler
+  does not read the body (RFC 9112 sections 2.2 and 7.1, SHOULD); before, only a handler that read it answered 400,
+  and the connection of one that did not stayed open until the handler ended. A request body the client cut short by
+  ending its side (an incomplete message, section 8) cancels the request's handlers and closes the connection without
+  a response; before, a handler that did not read the body held the connection open the same way.
 - Ktor client and server, HTTP/1.1: one chunked-body decoder and one set of framing-field parsers for both engines
   (`kuicksilver-ktor-network`), where each engine had its own copy and the copies had drifted. A message cut short by the
   peer (RFC 9112 section 8: a chunked body without its last chunk, or cut in the CRLF after a chunk or in the trailer
