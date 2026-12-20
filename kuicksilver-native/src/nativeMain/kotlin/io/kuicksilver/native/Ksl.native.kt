@@ -783,7 +783,7 @@ public actual object Ksl {
             val sl = alloc<ULongVar>()
             sl.value = 512u
             val rc = keyDer.pin { kp, kn -> message.pin { mp, mn -> ksl_sign(alg, kp, kn, mp, mn, sig, sl.ptr) } }
-            if (rc != KSL_OK) badArg("sign failed: key does not match the algorithm")
+            if (rc != KSL_OK) badArg("sign failed: not exactly one DER key of the algorithm's type")
             sig.readBytes(sl.value.toInt())
         }
 
@@ -797,7 +797,7 @@ public actual object Ksl {
         return when (r) {
             1 -> true
             0 -> false
-            else -> badArg("verify failed: key does not match the algorithm")
+            else -> badArg("verify failed: not exactly one DER SubjectPublicKeyInfo of the algorithm's type")
         }
     }
 
@@ -808,7 +808,7 @@ public actual object Ksl {
                 if (ksl_spki_sha256(p, n, out) !=
                     KSL_OK
                 ) {
-                    badArg("not a certificate")
+                    badArg("not exactly one DER certificate")
                 }
             }
             out.readBytes(32)

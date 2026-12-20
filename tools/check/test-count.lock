@@ -5116,7 +5116,9 @@ kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.noResou
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.noexecHintOnlyForAMappingRefusal
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.unavailableIsCachedAndEnsureLoadedThrowsTheSameException
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslConstHeaderTest.everyConstantEqualsTheHeader
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslConstHeaderTest.negative_aCommentedOutPinIsNotCounted
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslConstHeaderTest.negative_aPlantedDriftIsReported
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslConstHeaderTest.negative_headerFormsAreReadOrRefused
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslConstHeaderTest.theNativeTestPinsEveryConstant
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslLoaderTest.childLoadsUnderWritableNonStickyTmp
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslLoaderTest.duplicateResourceWithDifferentHashIsRefused
@@ -5148,6 +5150,7 @@ kuicksilver-native/src/jvmTest	io.kuicksilver.native.LoaderInstallTest.negative_
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.LoaderInstallTest.negative_existingLibraryWritableByOthersIsReinstalled
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.LoaderInstallTest.negative_hashedCopyRaceUsesTheWinnersCopy
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.LoaderInstallTest.negative_unreplaceableLibraryGoesUnderItsHashedName
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.NativeWipeRuleTest.everyAllowedSiteExists
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.NativeWipeRuleTest.nativeSourcesWipeWithOpensslCleanse
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.NativeWipeRuleTest.negative_aPlantedWipeLoopIsFound
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.SystemOpenSslMappingTest.initCodesMapToExceptions
@@ -7709,7 +7712,9 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificateCompressionTest.onB
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificateCompressionTest.quicServerChainAndClientCertificateComeCompressedWithBrotli
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificateCompressionTest.tcpServerChainAndClientCertificateComeCompressedWithBrotli
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificateCompressionTest.tls12And13PeersCompressUnderTls13
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificatePemTest.negative_certificateWithBytesAfterItFailsOnItsFields
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificatePemTest.negative_derLengthPastIntMaxIsMalformed
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificatePemTest.negative_parsePemRejectsBytesAfterTheCertificate
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificatePemTest.parsePemRejectsMalformedDer
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificatePemTest.parsePemReturnsBlocksInOrder
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificatePemTest.parsePemSkipsOtherBlocksAndCrlf
