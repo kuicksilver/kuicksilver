@@ -80,8 +80,9 @@ class KslConstHeaderTest {
 
     /**
      * The parser on the other forms a macro may take: shifts and ors are evaluated, a valueless macro (also one whose name ends in
-     * a digit, which must not read as a shorter name with that digit as its value) defines nothing, and a value the parser cannot
-     * evaluate is reported as unreadable instead of being read wrong.
+     * a digit, which must not read as a shorter name with that digit as its value) defines nothing, a leading 0 is octal as in C
+     * (010 is 8), and a value the parser cannot evaluate, or one wider than an Int, is reported as unreadable instead of being
+     * read wrong.
      */
     @Test fun negative_headerFormsAreReadOrRefused() {
         val planted =
@@ -94,9 +95,14 @@ class KslConstHeaderTest {
             #define KSL_V3 /* valueless, with a comment */
             #define KSL_SIZE sizeof(int)
             #define KSL_MAYBE KSL_UDP_X
+            #define KSL_OCTAL 010
+            #define KSL_OCTAL_BAD 09
+            #define KSL_WIDE 0x100000000u
+            #define KSL_WIDE_SHIFT (1u << 32)
+            #define KSL_TOP 0x7fffffff
             """.trimIndent()
-        assertEquals(mapOf("UDP_X" to 16, "UDP_Y" to 18, "FD_Z" to -4), headerDefines(planted))
-        assertEquals(listOf("SIZE", "MAYBE"), headerUnreadable(planted))
+        assertEquals(mapOf("UDP_X" to 16, "UDP_Y" to 18, "FD_Z" to -4, "OCTAL" to 8, "TOP" to Int.MAX_VALUE), headerDefines(planted))
+        assertEquals(listOf("SIZE", "MAYBE", "OCTAL_BAD", "WIDE", "WIDE_SHIFT"), headerUnreadable(planted))
     }
 
     /** A pin that is commented out pins nothing. */
@@ -138,23 +144,25 @@ class KslConstHeaderTest {
 
         /** The macros with an integer value: `N`, `0xN`, a `u`/`l` suffix, unary minus, parentheses, `<<`, `>>` and `|`. */
         fun headerDefines(text: String): Map<String, Int> =
-            macros(text).mapNotNull { (n, v) -> if (v.isEmpty()) null else evaluate(v)?.let { n to it.toInt() } }.toMap()
+            macros(text).mapNotNull { (n, v) -> if (v.isEmpty()) null else int(v)?.let { n to it } }.toMap()
+
+        /** [v] evaluated, when it fits an Int (KslConst's type): a larger value is refused, never cut to 32 bits. */
+        private fun int(v: String): Int? = evaluate(v)?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
 
         /** The macros with a value [headerDefines] cannot evaluate (a cast, `sizeof`, another macro): refused, not guessed. */
         fun headerUnreadable(text: String): List<String> =
-            macros(text).filter { (_, v) -> v.isNotEmpty() && evaluate(v) == null }.map { it.first }
+            macros(text).filter { (_, v) -> v.isNotEmpty() && int(v) == null }.map { it.first }
 
         private fun evaluate(v: String): Long? {
             val tokens = Regex("""0[xX][0-9a-fA-F]+|\d+|<<|>>|[-|()]|\S""").findAll(v).map { it.value }.toList()
             var at = 0
 
+            // C literals: 0x hexadecimal, a leading 0 octal (010 is 8), else decimal
             fun number(t: String): Long? =
-                if (t.startsWith("0x") ||
-                    t.startsWith("0X")
-                ) {
-                    t.substring(2).toLongOrNull(16)
-                } else {
-                    t.toLongOrNull()
+                when {
+                    t.startsWith("0x") || t.startsWith("0X") -> t.substring(2).toLongOrNull(16)
+                    t.length > 1 && t.startsWith("0") -> t.substring(1).toLongOrNull(8)
+                    else -> t.toLongOrNull()
                 }
 
             fun suffix() {
