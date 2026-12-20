@@ -12,7 +12,8 @@ sources; this looks at every tracked file. Findings:
              `<drive>:\\Users\\<name>\\` (also with `/`, in any case), not after a letter, digit, `}`, `)` or `$` (so
              `$tmp/home/x/` is a fixture's directory, not a home), unless <name> is a placeholder the tests use
              (tools/check/privacy.py's GENERIC: someone, builder, runner, user, ...);
-  local name a tracked file that names, as a word in any case, a name tools/check/privacy.py looks for at scan time (the
+  local name a tracked file that names, in any case, a name tools/check/privacy.py looks for (names_rx: a configured
+             name anywhere, a name of the machine as a word) at scan time (the
              user and host names of this machine, `git config --get-all kuicksilver.privacy.names`, KSL_PRIVACY_NAMES;
              a space in one matches ' ', '.', '_', '-' or nothing): never written anywhere, so a finding names only the
              file and line.
@@ -46,7 +47,7 @@ def main(argv):
     out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout
     files = [f for f in out.decode("utf-8", "surrogateescape").split("\0") if f]
     privacy = _privacy()
-    local = privacy.word_rx(privacy.local_names())
+    local = privacy.names_rx()
     findings = []
     for f in files:
         if CACHE.search(f):

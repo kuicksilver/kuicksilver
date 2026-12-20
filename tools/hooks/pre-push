@@ -11,10 +11,11 @@
 #    than kuicksilver.privacy.tagger (the release key's identity, so that GitHub shows the signed tag as Verified; both
 #    required), or one whose name or e-mail matches the names below;
 #  - a pushed commit's message, author or committer, a line it adds to a text file, the content of a binary file it adds
-#    or changes (a .pyc names the checkout's path, a fuzz input may hold one), or a pushed annotated tag, names the
+#    or changes (a .pyc names the checkout's path, a fuzz input may hold one; UTF-16 runs, zip entries and gzip or zlib
+#    streams decoded), or a pushed annotated tag, names the
 #    maintainer: tools/check/privacy.py decides, the matcher tracked-files.py and build-paths.py use too (a name of
-#    `git config --get-all kuicksilver.privacy.names` or KSL_PRIVACY_NAMES, any case, as a word, a space in one matching
-#    ' ', '.', '_', '-' or nothing; the user and host names of this machine; the home directory of a real account,
+#    `git config --get-all kuicksilver.privacy.names` or KSL_PRIVACY_NAMES, any case, anywhere, a space in one matching
+#    ' ', '.', '_', '-' or nothing; the user and host names of this machine, as words; the home directory of a real account,
 #    /Users/<name>/, /home/<name>/, C:\Users\<name>\, the tests' placeholder accounts excepted).
 # The names and the identity live in the checkout's git config only, never in the repository; a push is refused while
 # either is unset. Checked are the commits the remote does not have: for a named remote those not on its tracking refs,

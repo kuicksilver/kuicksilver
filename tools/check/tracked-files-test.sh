@@ -40,6 +40,6 @@ case_ 1 "a home path inside a binary fuzz input" "tools/fuzz/corpus/t/def:1 | ho
 case_ 1 "a /home/<name>/ path" "docs/b.md:1 | home path |" "docs/b.md" "cd /home/${who}/w\\n"
 case_ 1 "a C:\\Users\\<name>\\ path" "docs/c.md:1 | home path |" "docs/c.md" "from C:\\\\Users\\\\${who}\\\\src\\n"
 case_ 1 "a configured private name" "docs/d.md:2 | local name |" "docs/d.md" 'a\nby zorblaxian\n'
-case_ 0 "a private name inside a longer word is not that name" "0 finding(s)" "docs/e.md" 'Zorblaxians2\n'
+case_ 1 "negative: a configured name inside a longer word (configured names match anywhere)" "docs/e.md:1 | local name |" "docs/e.md" 'Zorblaxians2\n'
 [ "$rc" = 0 ] && echo "tracked-files-test: all passed" || echo "tracked-files-test: FAILED" >&2
 exit $rc

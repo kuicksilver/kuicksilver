@@ -674,7 +674,7 @@ final release.
 Nothing published may say who or where the maintainer is: no time zone in a commit or tag, no identity but the
 configured one, no name, home directory or host name in an author, committer, commit message, added line or binary
 file (a `.pyc` names its checkout, a fuzz input may hold a name: the whole content of each binary file a commit adds
-or changes is searched); and a
+or changes is searched, with its UTF-16 text, the entries of a zip or jar and a gzip or zlib stream decoded); and a
 tag (only release tags are pushed here, whatever their name) is pushed only as an annotated tag signed by the release
 key (checked against `tools/release/kuicksilver-release-key.asc` and its pinned fingerprint).
 [`tools/hooks/pre-push`](../tools/hooks/pre-push) refuses such a push;
@@ -685,7 +685,8 @@ command (`git -c user.name=… -c user.email=… tag -s`, as the script prints i
 hook checks the commits the remote does not have (by a named remote's tracking refs, else by listing it; a remote that
 cannot be listed refuses the push), also after a force push. The
 names live in the checkout's git config, never in the repository (a space in a name matches ' ', '.', '_', '-' or
-nothing; any case; a name is a word, so a digit or `_` next to it does not hide it). One matcher decides, for the hook,
+nothing; any case; a configured name is found anywhere, also inside a longer word, while the user and host names of
+the machine are found as words only, and over built artifacts `build-paths.py` holds every name to the word rule). One matcher decides, for the hook,
 `tracked-files.py` and `build-paths.py`: [`tools/check/privacy.py`](../tools/check/privacy.py), with one list of
 generic and placeholder accounts that are not looked for:
 

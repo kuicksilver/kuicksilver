@@ -591,6 +591,17 @@ printf 'a\000\001/Users/%s/src/kuicksilver/tools/check/x.py\000' "$acct" > "$hk/
 hcommit UTC "pyc"; mhook "negative_hookBinaryPycPath" refuse "x.cpython-313.pyc:[0-9]+ [|] home path [(]binary[)]" main
 hg reset -q --hard HEAD~1; mkdir -p "$hk/w/tools/fuzz/corpus/t"; printf '\377\000Zorbex Quill\001' > "$hk/w/tools/fuzz/corpus/t/input"
 hcommit UTC "corpus"; mhook "negative_hookBinaryCorpusName" refuse "corpus/t/input:[0-9]+ [|] local name [(]binary[)]" main
+hg reset -q --hard HEAD~1; hcommit UTC "inside" "id vzorbexquillx"; mhook "negative_hookConfiguredNameInsideAWord" refuse ":added line [0-9]+ [|] local name" main
+# binary content as privacy.py decodes it: UTF-16 runs, zip entries
+hg reset -q --hard HEAD~1; python3 -I -c 'import sys; open(sys.argv[1], "wb").write(b"MZ\0" + ("C:/Users/" + sys.argv[2] + "/src").encode("utf-16-le"))' "$hk/w/res.bin" "$acct"
+hcommit UTC "utf16 home"; mhook "negative_hookUtf16LeHomePath" refuse "res.bin\[UTF-16LE at byte [0-9]+\]:[0-9]+ [|] home path [(]binary[)]" main
+hg reset -q --hard HEAD~1; python3 -I -c 'import sys; open(sys.argv[1], "wb").write(b"\xff\0" + "by Zorbex Quill".encode("utf-16-be"))' "$hk/w/name16.bin"
+hcommit UTC "utf16 name"; mhook "negative_hookUtf16Name" refuse "name16.bin\[UTF-16BE at byte [0-9]+\]:[0-9]+ [|] local name [(]binary[)]" main
+hg reset -q --hard HEAD~1; python3 -I -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z: z.writestr("META-INF/x.txt", ("built in " + sys.argv[2] + "/w\n") * 20)' "$hk/w/lib.jar" "$HOME"
+hcommit UTC "zip home"; mhook "negative_hookZipHoldsHome" refuse "lib.jar\[zip entry META-INF/x.txt\]:1 [|] home path [(]binary[)]" main
+hg reset -q --hard HEAD~1; python3 -I -c 'import sys, gzip; open(sys.argv[1], "wb").write(gzip.compress(b"x zorbex_quill y" * 9))' "$hk/w/n.gz"
+hcommit UTC "gzip name"; mhook "negative_hookGzipName" refuse "n.gz\[gzip\]:1 [|] local name [(]binary[)]" main
 hg reset -q --hard HEAD~1; hcommit UTC "placeholders" "see /Users/someone/x and /home/runner/work, TestRunner, zorbexian"
 mhook "privacy hook: placeholder homes and a longer word pass" ok - main
 hcommit UTC "spacer"   # the next case drops it (the commit above is on the remote now)

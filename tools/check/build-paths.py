@@ -153,8 +153,6 @@ def name_boundary(data, start, binary=False):
     return (start == 0 or data[start - 1] not in WORD
             or (start >= 2 and data[start - 2] in (BINARY_LENGTH_BYTE if binary else LENGTH_BYTE)))
 ZIPS = (".jar", ".aar", ".klib", ".zip")
-# four or more printable ASCII characters as UTF-16, each followed (LE) or preceded (BE) by a zero byte
-UTF16 = {"UTF-16LE": re.compile(rb"(?:[\t\x20-\x7e]\x00){4,}"), "UTF-16BE": re.compile(rb"(?:\x00[\t\x20-\x7e]){4,}")}
 # in an archive's entry names a home directory comes without its leading '/': tar strips it, and a zip may hold it so
 ENTRY_HOME = re.compile(rb"(?:^|/)(?:Users|home)/")
 SHF_COMPRESSED = 0x800
@@ -198,12 +196,10 @@ def scan_text(name, data, found, what=""):
 def scan_bytes(name, data, found):
     scan_text(name, data, found)
     # wide strings: each run as the ASCII it holds (a Windows resource, a UTF-16 path in a PE)
-    for enc, rx in UTF16.items():
-        for m in rx.finditer(data):
-            if per_file(name, found) >= 3:
-                return
-            run = m.group(0)[0::2] if enc == "UTF-16LE" else m.group(0)[1::2]
-            scan_text(name, run, found, f"[{enc}] ")
+    for enc, _, run in PRIVACY.utf16_runs(data):   # privacy.py's runs, which the pre-push hook reads too
+        if per_file(name, found) >= 3:
+            return
+        scan_text(name, run, found, f"[{enc}] ")
     if data[:4] == b"\x7fELF":
         elf_sections(name, data, found)
 
