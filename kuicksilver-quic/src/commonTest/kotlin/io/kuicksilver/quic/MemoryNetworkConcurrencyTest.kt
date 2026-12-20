@@ -9,6 +9,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -16,9 +19,11 @@ import kotlin.test.assertEquals
  * The in-memory network is shared by endpoints whose loops run on several threads at once (`loops = 2`, dispatched groups,
  * supplied dispatchers): sockets are opened and closed, addresses cut and restored, and datagrams delivered from all of them
  * together. Each test starts its threads behind one gate so they meet in the network, then checks that nothing was lost:
- * every socket opened is reachable, every cut holds, and every datagram is counted once, delivered or dropped. A plain
- * HashMap, HashSet and `++` counters lost entries and counts here.
+ * every socket opened is reachable, every cut holds, and every datagram is counted once, delivered or dropped, and a
+ * fault injected for a number of sends fails exactly that many. A plain HashMap, HashSet and `++` counters lost entries
+ * and counts here.
  */
+@OptIn(ExperimentalAtomicApi::class)
 class MemoryNetworkConcurrencyTest {
     private val threads = 8
 
@@ -106,6 +111,58 @@ class MemoryNetworkConcurrencyTest {
         val total = (threads * perWorker).toLong()
         assertEquals(total, net.dropped + target.received, "each datagram is either received or dropped, once")
         assertEquals(256L, target.received, "the receive buffer took exactly its size")
+    }
+
+    /** Each worker's own one-datagram batch to [to]. */
+    private fun batchTo(to: InetSocketAddress) =
+        PacketBatch(1).apply {
+            setAddress(0, to)
+            setLength(0, 1)
+        }
+
+    @Test fun aCountedSendFailureFailsExactlyThatManyConcurrentSends() {
+        repeat(ROUNDS) {
+            val net = MemoryNetwork()
+            val target = net.open(InetSocketAddress("10.0.0.2", 2222))
+            val io = net.open(InetSocketAddress("10.0.0.1", 1111))
+            io.sendFailuresLeft = 5
+            io.sendFailure = kotlinx.io.IOException("test")
+            val thrown = AtomicInt(0)
+            together {
+                val b = batchTo(target.localAddress)
+                repeat(50) {
+                    try {
+                        io.trySend(b)
+                    } catch (_: kotlinx.io.IOException) {
+                        thrown.incrementAndFetch()
+                    }
+                }
+            }
+            assertEquals(5, thrown.load(), "five failures, however many threads send")
+            assertEquals(null, io.sendFailure, "and then it clears")
+        }
+    }
+
+    @Test fun aRefusalThenThrowIsTakenByExactlyOneConcurrentSend() {
+        repeat(ROUNDS) {
+            val net = MemoryNetwork()
+            val target = net.open(InetSocketAddress("10.0.0.2", 2222))
+            val io = net.open(InetSocketAddress("10.0.0.1", 1111))
+            io.refuseThenThrow = true
+            val thrown = AtomicInt(0)
+            together {
+                val b = batchTo(target.localAddress)
+                repeat(50) {
+                    try {
+                        io.trySend(b)
+                    } catch (_: kotlinx.io.IOException) {
+                        thrown.incrementAndFetch()
+                    }
+                }
+            }
+            assertEquals(1, thrown.load(), "one send throws")
+            assertEquals(listOf(target.localAddress), io.takeDfRefusals(), "and one slot is reported refused")
+        }
     }
 
     private companion object {

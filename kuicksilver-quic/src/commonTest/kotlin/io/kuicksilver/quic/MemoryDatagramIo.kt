@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.yield
+import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -207,9 +208,14 @@ internal class MemoryDatagramIo internal constructor(
 ) : DatagramIo,
     QueuedReceive,
     DfFamilyRestricted {
-    /** Fault injection: the next send skips its first slot for want of DF (reported by [takeDfRefusals]) and then throws. */
-    @kotlin.concurrent.Volatile
-    var refuseThenThrow: Boolean = false
+    /**
+     * Fault injection: the next send skips its first slot for want of DF (reported by [takeDfRefusals]) and then throws.
+     * Taken by exactly one send, also when several threads send at once.
+     */
+    var refuseThenThrow: Boolean
+        get() = refuseNext.load() != 0
+        set(value) = refuseNext.store(if (value) 1 else 0)
+    private val refuseNext = AtomicInt(0)
     private val dfRefused = AtomicReference(emptyList<InetSocketAddress>())
     override val noDfFamily: IpFamily? get() = null
 
@@ -349,23 +355,37 @@ internal class MemoryDatagramIo internal constructor(
         return trySend(batch)
     }
 
-    /** Fault injection on sends only (receive goes on): the next [sendFailuresLeft] sends throw it, then it clears. */
-    @kotlin.concurrent.Volatile
-    var sendFailure: Throwable? = null
+    /**
+     * Fault injection on sends only (receive goes on): the next [sendFailuresLeft] sends throw it, then it clears. The
+     * failure and its count are one atomic state, so concurrent senders throw it exactly that many times; setting it takes
+     * the [sendFailuresLeft] of that moment.
+     */
+    var sendFailure: Throwable?
+        get() = sendFailureState.load()?.error
+        set(value) = sendFailureState.store(value?.let { SendFailure(it, failuresToSet.load()) })
 
-    @kotlin.concurrent.Volatile
-    var sendFailuresLeft: Int = Int.MAX_VALUE
+    /** How many sends the next [sendFailure] fails (all, by default); set it before the failure. */
+    var sendFailuresLeft: Int
+        get() = sendFailureState.load()?.left ?: failuresToSet.load()
+        set(value) = failuresToSet.store(value)
+
+    private class SendFailure(
+        val error: Throwable,
+        val left: Int,
+    )
+
+    private val sendFailureState = AtomicReference<SendFailure?>(null)
+    private val failuresToSet = AtomicInt(Int.MAX_VALUE)
 
     override fun trySend(batch: PacketBatch): Int {
         failure?.let { throw it }
-        if (refuseThenThrow && batch.count > 0) {
-            refuseThenThrow = false
+        if (batch.count > 0 && refuseNext.compareAndSet(1, 0)) {
             batch.address(0)?.let { a -> dfRefused.update { it + a } }
             throw kotlinx.io.IOException("test: the send failed after a skipped slot")
         }
-        sendFailure?.let {
-            if (--sendFailuresLeft <= 0) sendFailure = null
-            throw it
+        while (true) {
+            val f = sendFailureState.load() ?: break
+            if (sendFailureState.compareAndSet(f, if (f.left <= 1) null else SendFailure(f.error, f.left - 1))) throw f.error
         }
         for (i in 0 until batch.count) {
             net.deliver(localAddress, batch.address(i) ?: continue, batch.buffer(i).toByteArray(batch.length(i)))
