@@ -52,6 +52,15 @@ public abstract class KuicksilverServerEventListener {
      * source` (a PROXY protocol connector's peer outside its `trustedSources`) and `PROXY protocol header` (no valid PROXY
      * protocol header within its limits; reported after the header was read, so [remote] is the TCP peer). A connector at `tcp { maxConnections }` refuses no one: it stops accepting and the OS
      * backlog holds new clients, so they are not reported here.
+     *
+     * For HTTP/3 [protocol] is `HTTP_3_0` and the QUIC endpoint reports its refusals before a connection exists
+     * (`ConnectionListener.onRefused`, at most `ConnectionListener.MAX_REFUSALS_REPORTED_PER_SECOND` a second per endpoint
+     * loop), on the loop's thread: `per-IP limit` (`http3 { endpoint { maxConnectionsPerIp } }`), `connection limit`
+     * (`maxConnections`), `accept queue full` (`acceptQueue`), `shutting down`, `admission policy` (the
+     * `http3 { endpoint { admission } }` policy dropped or refused the client, and every new client under
+     * `Http3Advertising.Drain`) and `QUIC invalid token` (its Retry token did not validate). A Retry or a Version
+     * Negotiation packet asks the client to come back and is no refusal. For HTTP/3 [remote] is the address the datagram
+     * claims, not a validated one: it must not drive a block of that address on its own.
      */
     public open fun connectionRefused(
         protocol: HttpProtocolVersion,

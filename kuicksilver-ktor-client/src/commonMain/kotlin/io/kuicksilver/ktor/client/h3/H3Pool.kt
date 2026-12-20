@@ -52,14 +52,17 @@ import io.kuicksilver.ktor.client.ExpectationFailedRepeat
 import io.kuicksilver.ktor.client.HeldTransportEnd
 import io.kuicksilver.ktor.client.Http3Discovery
 import io.kuicksilver.ktor.client.KuicksilverEngineConfig
+import io.kuicksilver.ktor.client.MisdirectedRepeat
 import io.kuicksilver.ktor.client.PriorityUpdaterKey
 import io.kuicksilver.ktor.client.QuicStalledException
 import io.kuicksilver.ktor.client.RequestBodyConsumedException
 import io.kuicksilver.ktor.client.RequestDns
+import io.kuicksilver.ktor.client.StatusRepeat
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
 import io.kuicksilver.ktor.client.WebSocketLifetime
 import io.kuicksilver.ktor.client.WebSocketLifetimeKey
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
+import io.kuicksilver.ktor.client.bodyGoesAgain
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
 import io.kuicksilver.ktor.client.budgetCapped
 import io.kuicksilver.ktor.client.checkCoalescing
@@ -87,12 +90,14 @@ import io.kuicksilver.ktor.client.priorityUpdater
 import io.kuicksilver.ktor.client.proxyTlsConfigFor
 import io.kuicksilver.ktor.client.resumedServerCidChange
 import io.kuicksilver.ktor.client.socketTimeoutMillis
+import io.kuicksilver.ktor.client.statusRepeatOf
 import io.kuicksilver.ktor.client.tlsConfigFor
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.wireAuthority
 import io.kuicksilver.ktor.client.withEchRetry
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.client.withSocketTimeout
+import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.network.WebSocketPongs
 import io.kuicksilver.ktor.network.guardWebSocketInput
@@ -173,14 +178,6 @@ internal class H3Target(
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     val key: String get() = "$originHost|$host:$port" + (udpProxy?.let { "|" + it.routeKey } ?: "")
 }
-
-/**
- * The server answered 421 (Misdirected Request) to a request sent on a connection of another origin (coalescing, ADR-0018):
- * [H3Pool.execute] sends it once more on a connection of its own origin unless [bodyConsumed].
- */
-internal class H3Misdirected(
-    val bodyConsumed: Boolean,
-) : Exception("421 Misdirected Request on a connection of another origin")
 
 /**
  * A request body the stream reads through, over the application's channel [delegate], which cannot give its bytes again:
@@ -3453,7 +3450,7 @@ internal class H3Pool(
                 // reached a stream does, when its body can be sent again. Not again over HTTP/3: a new handshake meets the
                 // same refusal
                 if (facts.refusedUnconfirmed && data.body.isReplayable()) throw H3NotSent(e, tried = true)
-                if (e is H3Misdirected) {
+                if (e is MisdirectedRepeat) {
                     // RFC 9110 section 15.5.20: "A client that receives a 421 (Misdirected Request) response MAY retry the
                     // request, whether or not the request method is idempotent, over a different connection, such as a
                     // fresh connection specific to the target resource's origin". The connection carries no request of
@@ -3461,13 +3458,7 @@ internal class H3Pool(
                     entry.hosts.record(t.originHost, accepted = false)
                     lock.withLock { connections.entries.removeAll { (k, v) -> v === entry && originOfKey(k) == t.originHost } }
                     h3RequestMark(data, H3Mark.NoCoalescing)
-                    if (e.bodyConsumed) {
-                        throw RequestBodyConsumedException(
-                            "421 Misdirected Request on a connection of another origin (connection coalescing), and the " +
-                                "request's streamed body was already consumed",
-                            e,
-                        )
-                    }
+                    if (e.bodyConsumed) throw e.consumed()
                     repeats++
                     val number = data.countRepeat(repeats + 1)
                     events.emit("retry") { retry(data, number, e) }
@@ -3552,7 +3543,8 @@ internal class H3Pool(
                     send(conn, data, callContext, extraHeaders, body, activity, touch) { sent = it }
                 }
             }
-        if (misdirectedFails && response.status == 421) {
+        val repeatKind = statusRepeatOf(response.status, expectsContinue(data), coalesced = misdirectedFails)
+        if (repeatKind == StatusRepeat.Kind.Misdirected) {
             // the server is not authoritative for the request on this connection (RFC 9110 section 7.4): the answer is
             // dropped (its stream abandoned) and the request goes once more on a connection of its own origin (execute)
             misdirectedForTest?.invoke(touch)
@@ -3560,27 +3552,31 @@ internal class H3Pool(
             // sender takes nothing more (it stops at its next read); then it is stopped and waited for, so it reads nothing
             // while the repeat does. The kept channel belongs to the call from the keep on: a call cancelled while the sender
             // is waited for ends it
-            val kept = touch?.keep() == true
+            var kept = false
+            // touch is there for a body that is not replayable alone: asking keeps it (one decision against the sender)
+            val goesAgain = bodyGoesAgain(body.isReplayable()) { touch == null || touch.keep().also { kept = it } }
             val k = if (kept) keepForRepeat(sent, data, callContext) else null
             sent?.touched?.settle() // kept: the repeat owns the channel; touched: nothing was put off. The call's watch goes
-            response.body.cancel(H3Misdirected(false))
+            response.body.cancel(MisdirectedRepeat(false))
             // bounded: a sender that does not end (a trailers callback that ignores its cancellation) leaves the body for lost
             val settled = joinSender(response, data)
             misdirectedSettledForTest?.invoke(touch?.readersForTest?.load() ?: 0)
             if (kept && !settled) {
-                dropKept(k, data, H3Misdirected(true))
-                throw H3Misdirected(true)
+                dropKept(k, data, MisdirectedRepeat(true))
+                throw MisdirectedRepeat(true)
             }
-            throw H3Misdirected(touch != null && !kept)
+            throw MisdirectedRepeat(!goesAgain)
         }
         // a 417 to the expectation of a request whose body can be sent whole again: it goes once more without the
         // expectation (RFC 9110 section 10.1.1, SHOULD; execute). Over HTTP/3 the body does not wait for the server's answer
         // (the section lets a client send it at once), so a streamed body, which exists once, goes again only when the
         // stream took none of it yet; taken from, some of it went out and the 417 is the call's answer
-        if (response.status == 417 && expectsContinue(data)) {
+        if (repeatKind == StatusRepeat.Kind.ExpectationFailed) {
             expectationFailedForTest?.invoke(touch)
             val repeat = ExpectationFailedRepeat()
-            if (touch?.keep() == true) {
+            var kept = false
+            val goesAgain = bodyGoesAgain(body.isReplayable()) { touch == null || touch.keep().also { kept = it } }
+            if (kept) {
                 // kept now (one atomic decision against the sender's first take, as for a 421), and the call's from here on:
                 // the repeat sends it from its first byte, a call that ends first ends it
                 val k = keepForRepeat(sent, data, callContext)
@@ -3598,7 +3594,7 @@ internal class H3Pool(
                 }
                 throw repeat
             }
-            if (body.isReplayable()) {
+            if (goesAgain) {
                 // a body made again: the answer is dropped, the attempt's sender stopped and waited for (bounded) and its own
                 // channel ended, so no writer of this attempt is left behind
                 response.body.cancel(repeat)
@@ -4009,9 +4005,6 @@ internal class H3Pool(
 
         /** Looks [acquire] makes for a connection that ends before the request is counted on it (rv-plat13 n-4). */
         const val MAX_ACQUIRE_LOOKS = 4
-
-        /** How far down a failure's causes [endpointIsLost] looks. */
-        const val MAX_CAUSE_DEPTH = 16
 
         /**
          * The longest wait in [closeOrderly] before a closing connection repeats its CONNECTION_CLOSE (one probe timeout,

@@ -4,6 +4,7 @@
 
 package io.kuicksilver.ktor.server
 
+import io.ktor.http.HttpProtocolVersion
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -11,8 +12,17 @@ import io.ktor.server.routing.routing
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.ConnectionListener
 import io.kuicksilver.quic.QuicEndpointConfig
+import io.kuicksilver.quic.RefusalReason
 import io.kuicksilver.quic.quicConfig
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -116,6 +126,64 @@ class ServerQuicLimitsTest {
                 assertEquals(2L, stats.connectionsAccepted, "$stats")
                 first.close()
                 second.close()
+            } finally {
+                client.close()
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * api-B7: a QUIC refusal reaches the engine's event listener as a TCP one does, `connectionRefused` with the client's
+     * address and a reason, here `HTTP_3_0` and the per-IP limit; the user's own QUIC listener hears `onRefused` too.
+     */
+    @Test fun negative_aQuicRefusalIsAConnectionRefusedEvent() =
+        h3ServerTest {
+            val refused = MutableStateFlow<List<Pair<HttpProtocolVersion, String>>>(emptyList())
+            val quicRefused = MutableStateFlow<List<RefusalReason>>(emptyList())
+            val events =
+                object : KuicksilverServerEventListener() {
+                    override fun connectionRefused(
+                        protocol: HttpProtocolVersion,
+                        remote: InetSocketAddress?,
+                        reason: String,
+                    ) = refused.update { it + (protocol to reason) }
+                }
+            val quicListener =
+                object : ConnectionListener {
+                    override fun onRefused(
+                        remote: InetSocketAddress,
+                        reason: RefusalReason,
+                    ) = quicRefused.update { it + reason }
+                }
+            val (server, port) =
+                tlsServer({
+                    http3 { endpoint { maxConnectionsPerIp = 1 } }
+                    observability {
+                        eventListener = events
+                        connectionListener = quicListener
+                    }
+                }) {
+                    routing { get("/") { call.respondText("ok") } }
+                }
+            val client = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+            try {
+                val remote = InetSocketAddress("127.0.0.1", port)
+                val tls = ServerFixtures.clientTls(alpn = listOf("h3"))
+                val first = client.connect(remote, tls)
+                assertEquals(200, first.request(http3Request("GET", "server.test", "/")).status)
+                assertTrue(refused.value.isEmpty(), "a served client is no refusal: ${refused.value}")
+                coroutineScope {
+                    // the second client of the address: its Initial is dropped, so it only waits; cancelled once it was reported
+                    val second: Job = launch { runCatching { client.connect(remote, tls, quicConfig { handshakeTimeout = 30.seconds }) } }
+                    try {
+                        val seen = withTimeout(30.seconds) { refused.first { it.isNotEmpty() } }
+                        assertEquals(HttpProtocolVersion.HTTP_3_0 to "per-IP limit", seen.first())
+                        assertEquals(RefusalReason.PerIpLimit, withTimeout(30.seconds) { quicRefused.first { it.isNotEmpty() } }.first())
+                    } finally {
+                        second.cancel()
+                    }
+                }
+                first.close()
             } finally {
                 client.close()
                 server.stop(100, 500)

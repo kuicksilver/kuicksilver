@@ -223,7 +223,10 @@ internal class EndpointLoop private constructor(
      * confinement is already what every core access relies on.
      */
     internal val scratch = ByteArray(SCRATCH)
-    private val start = TimeSource.Monotonic.markNow()
+
+    /** The origin of [now]: the group's own when this loop is one of a [LoopGroup], so marks of its loops compare ([LoopGroup.clockOrigin]). */
+    internal val clockOrigin: TimeSource.Monotonic.ValueTimeMark = group?.clockOrigin ?: TimeSource.Monotonic.markNow()
+    private val start = clockOrigin
     private val closingFlag = AtomicInt(0) // set once, by compare-and-set: two concurrent close() calls must not both tear down
     internal val closing: Boolean get() = closingFlag.load() != 0
     override val localAddress: InetSocketAddress get() = io.localAddress

@@ -500,7 +500,12 @@ internal class AddressTokens(
         /** `0x02 | nonce(8) | issuedAt(8) | tag(16)`. */
         const val NEW_TOKEN_SIZE = 1 + 8 + 8 + 16
 
-        /** How far another loop's clock may run ahead of this one's (each loop counts from its own start). */
+        /**
+         * How far a token's issue time may lie ahead of the check's mark. The loops of a group count from one origin
+         * ([io.kuicksilver.quic.runtime.LoopGroup.clockOrigin]), so a token minted on one loop and checked on another ages by
+         * the same clock (RFC 9000 section 8.1.3: its lifetime holds wherever it comes back); this only absorbs marks taken
+         * a little apart on two threads.
+         */
         private const val CLOCK_SLACK_NANOS = 1_000_000_000L
 
         val DEFAULT_NEW_TOKEN_LIFETIME: Duration = 24.hours

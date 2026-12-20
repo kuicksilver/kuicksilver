@@ -72,9 +72,26 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: `ConnectionStats.newPathsRefused` (packets from new client addresses a server refused a path) and
   `ConnectionStats.packetsAbandoned` (packets of a retired congestion controller taken out of flight), both
   experimental.
+- QUIC server: `ConnectionListener.onRefused(remote, reason)` reports the clients the admission path turns away
+  before they become connections, with a `RefusalReason` (invalid Retry token, shutdown, the connection, per-IP and
+  accept-queue limits, the admission policy; a Retry or a Version Negotiation packet is no refusal); at most
+  `ConnectionListener.MAX_REFUSALS_REPORTED_PER_SECOND` a second per loop, the rest counted in
+  `EndpointStats.connectionsRefusedUnreported`. Reporting only: what the client is sent does not change. The Ktor
+  server reports them as `connectionRefused` with `HTTP_3_0`, as a TCP connector reports its refusals. All
+  experimental.
 
 ### Changed
 
+- Internal: the engines' rate-limited warnings (the client's failing network check and `http3 { allowed }`
+  switch, the server's accept failures and refusals at accept) share one rate limit, `RateLimitedLog` in
+  `kuicksilver-ktor-network`; the HTTP/3 hand-off queue takes the library's `SpinLock` instead of a lock of its own; and
+  constants kept twice (the cause-chain depth of both engines, the WebSocket `:protocol` of both server upgrades, the
+  WebSocket frame header and control limits and the permessage-deflate tail of both frame guards, the client's route
+  memory bound) are kept once. No behaviour change.
+- Ktor client: the repeats after a 417 to `Expect: 100-continue` (RFC 9110 section 10.1.1) and after a 421 to a
+  coalesced request (section 15.5.20) follow one table for HTTP/1.1, HTTP/2 and HTTP/3, and the `retry` event's cause
+  for them is the same type on every protocol. Over HTTP/1.1 the cause of the repeat after a 417 was an
+  `IllegalStateException` of its own, and HTTP/2 and HTTP/3 each had their own 421 type.
 - Every published module depends on `kuicksilver-bom` as a platform, so Gradle aligns all Kuicksilver modules of an
   application to one version (the highest present). The modules call each other through internal declarations that
   may change in any release; a mix of versions failed at the first call (`NoSuchMethodError` on the JVM, an IR linkage
@@ -235,6 +252,43 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   -alphaN/-betaN/-rcN with N from 1, -SNAPSHOT; no leading zero), and the lint gates refuse a copy of it
   (`version.py scan`, negative controls in `tools/release/version-test.sh`). The `release` workflow's gate also
   refuses a version that is not of the commit's line (`version.py base`).
+- Ktor client, HTTP/1.1: a 417 to `Expect: 100-continue` that comes after the body went out (after the server's
+  100 Continue, or after the 1 s wait for it) has the request repeated without the expectation when the body can be
+  made again (bytes or a writer), as over HTTP/2 and HTTP/3, on a fresh connection (RFC 9110 section 10.1.1, SHOULD).
+  Before, HTTP/1.1 repeated only a request whose body it had not sent. One body rule now decides for the three
+  protocols. The 417 that is dropped for the repeat is ended whole, as over HTTP/2 and HTTP/3: its body is cancelled
+  (a body over the response channel's 1 MB held the repeat until its timeout) and the first attempt's body writer
+  stops instead of sending on into the 417's connection.
+- Ktor server, HTTP/1.1: a malformed chunked request body gets 400 and the connection's close also when the handler
+  does not read the body (RFC 9112 sections 2.2 and 7.1, SHOULD); before, only a handler that read it answered 400,
+  and the connection of one that did not stayed open until the handler ended. A request body the client cut short by
+  ending its side (an incomplete message, section 8) cancels the request's handlers and closes the connection without
+  a response; before, a handler that did not read the body held the connection open the same way.
+- Ktor client and server, HTTP/1.1: one chunked-body decoder and one set of framing-field parsers for both engines
+  (`kuicksilver-ktor-network`), where each engine had its own copy and the copies had drifted. A message cut short by the
+  peer (RFC 9112 section 8: a chunked body without its last chunk, or cut in the CRLF after a chunk or in the trailer
+  section; a body shorter than its Content-Length, section 6.3) now fails the same way on both: an `EOFException` whose
+  cause is `ConnectionEndedException.PeerClosed`. The server threw a bare `EOFException`, and on both engines a cut after
+  a chunk's data or inside the trailers came out as Ktor's "Not enough data available" without a cause.
+- QUIC server with several loops (`http3 { endpoint { loops } }`): every loop of a group counts time from one origin, so
+  the Retry and NEW_TOKEN tokens the loops share age by one clock wherever a client brings one back (RFC 9000 section
+  8.1.3). Each loop counted from its own construction, so a loop built more than a second after another refused that
+  loop's tokens as issued in the future, and a token of a later loop looked younger than it was.
+- Ktor server: HTTP/2 and HTTP/3 requests have the field-line limit HTTP/1.1 had alone, `http2 { maxFieldLines }` and
+  `http3 { maxFieldLines }` (100 by default, 1..1,000; `kuicksilver.http2.maxFieldLines`, `kuicksilver.http3.maxFieldLines`):
+  a header section with more regular fields gets 431 on its stream before the application sees it (RFC 9113 section
+  10.5.1, RFC 9114 section 4.2.2, RFC 9110 section 5.4), and the connection serves the client's other requests. Split
+  `cookie` fields count as the one field they are joined into. Before, only the section's size bounded it.
+- Ktor server, WebSockets over HTTP/2 and HTTP/3: the synthetic upgrade request a `webSocket {}` route sees is made by
+  the same function as every other HTTP/2 and HTTP/3 call's headers, so its `Host` drops the userinfo of `:authority`
+  as an ordinary call's does (RFC 9110 section 7.2: `uri-host [ ":" port ]`; it was copied raw) and its split `cookie`
+  fields are joined by the one shared rule. Over HTTP/3 its `Sec-WebSocket-Key` is now the engine's own, as over
+  HTTP/2: a key the client sent is replaced, so an application that reads it sees the engine's (Extended CONNECT uses
+  no key, RFC 8441 section 5 and RFC 9220); before, the client's was passed through.
+- Ktor client: the TLS server name is the origin's host in lower case on every transport, as HTTP/3 already kept it, so
+  an HTTP/1.1 or HTTP/2 connection to `Example.COM` names the server as an HTTP/3 one does, and TCP connections to
+  `Example.COM` and `example.com` share their session tickets (TCP and HTTP/3 keep separate ticket caches); the TCP route of a request (one HTTP/2 connection per origin, RFC 9113 section 9.1) is keyed by the origin as
+  the client's other per-origin state keys it, so `https://[::1]/` and `https://[0:0::1]/` share one route.
 - Ktor client, proxies: a CONNECT-UDP proxy or an `https://` proxy that refuses the client's certificate
   (`certificate_required`, or an alert about the certificate the client sent) after the client's side of the TLS 1.3
   handshake completed now fails the call with `ProxyTlsException` around that alert, as a refusal in the handshake does.

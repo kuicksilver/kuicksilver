@@ -25,10 +25,17 @@ import io.kuicksilver.ktor.server.h3.H3Call
 import io.kuicksilver.ktor.server.h3.WebSocketOverH3
 import io.kuicksilver.quic.AdmissionDecision
 import io.kuicksilver.quic.ConnectionAdmission
+import io.kuicksilver.quic.ConnectionInfo
+import io.kuicksilver.quic.ConnectionListener
+import io.kuicksilver.quic.PathEvent
+import io.kuicksilver.quic.PathInfo
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicEndpointConfig
+import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.quic.RefusalReason
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.ZeroRttOutcome
 import io.kuicksilver.quic.activePath
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.sniSelectedFor
@@ -127,11 +134,84 @@ private fun KuicksilverApplicationEngine.http3EndpointConfig(tls: KuicksilverTls
                 }
             observability {
                 logger = quicLogger
-                connectionListener = configuration.observability.connectionListener
+                connectionListener = refusalsToEvents(configuration.observability.connectionListener)
                 qlog = configuration.observability.qlog
             }
         }.build()
 }
+
+/**
+ * The QUIC endpoint's listener: [user]'s, and the endpoint's refusals as [KuicksilverServerEventListener.connectionRefused]
+ * with `HTTP_3_0`, as a TCP connector reports its own. [user] alone without an event listener (null with neither), so a
+ * server with no listener keeps the endpoint from recording refusals at all.
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal fun KuicksilverApplicationEngine.refusalsToEvents(user: ConnectionListener?): ConnectionListener? {
+    if (events.listener == null) return user
+    val events = events
+    return object : ConnectionListener {
+        override fun onOpened(connection: ConnectionInfo) {
+            user?.onOpened(connection)
+        }
+
+        override fun onHandshakeCompleted(connection: ConnectionInfo) {
+            user?.onHandshakeCompleted(connection)
+        }
+
+        override fun onZeroRtt(
+            connection: ConnectionInfo,
+            outcome: ZeroRttOutcome,
+        ) {
+            user?.onZeroRtt(connection, outcome)
+        }
+
+        override fun onPathChanged(
+            connection: ConnectionInfo,
+            change: PathEvent.Changed,
+        ) {
+            user?.onPathChanged(connection, change)
+        }
+
+        override fun onPathsUpdated(
+            connection: ConnectionInfo,
+            paths: List<PathInfo>,
+        ) {
+            user?.onPathsUpdated(connection, paths)
+        }
+
+        override fun onClosed(
+            connection: ConnectionInfo,
+            reason: QuicException.ConnectionLost,
+        ) {
+            user?.onClosed(connection, reason)
+        }
+
+        override fun onRefused(
+            remote: InetSocketAddress,
+            reason: RefusalReason,
+        ) {
+            try {
+                user?.onRefused(remote, reason)
+            } finally {
+                // the engine's event even when the user's listener throws (the endpoint counts that failure)
+                events.emit("connectionRefused") { connectionRefused(HttpProtocolVersion.HTTP_3_0, remote, reason.eventReason) }
+            }
+        }
+    }
+}
+
+/** [RefusalReason] as a [KuicksilverServerEventListener.connectionRefused] reason, worded as the TCP connector's. */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal val RefusalReason.eventReason: String
+    get() =
+        when (this) {
+            RefusalReason.InvalidToken -> "QUIC invalid token"
+            RefusalReason.ShuttingDown -> "shutting down"
+            RefusalReason.ConnectionLimit -> "connection limit"
+            RefusalReason.PerIpLimit -> REFUSED_PER_IP
+            RefusalReason.AcceptQueueFull -> "accept queue full"
+            RefusalReason.AdmissionPolicy -> "admission policy"
+        }
 
 /** The admission answer to every new client while [Http3Advertising.Drain] is set. */
 private val REFUSED = AdmissionDecision.Close(TransportError.CONNECTION_REFUSED)
@@ -365,12 +445,27 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
     peer: List<Certificate>,
     authorityCheck: AuthorityCheck,
 ) {
+    // RFC 9114 section 4.2.2, RFC 9110 section 5.4: a header section with more fields than the server processes gets 431
+    // before anything looks at it, as an HTTP/1.1 head over `http1 { maxFieldLines }` does; the stream ends, the connection
+    // serves the client's other requests
+    val fieldLines = fieldLineCount(req.headers.fields)
+    if (fieldLines > configuration.http3.maxFieldLines) {
+        log.debug("HTTP/3 stream ${req.streamId}: $fieldLines fields, above http3 { maxFieldLines }: 431")
+        runCatching {
+            req
+                .respond(
+                    REQUEST_HEADER_FIELDS_TOO_LARGE,
+                    io.kuicksilver.http3.Http3Headers(listOf("date" to httpDateNow())),
+                ).finish()
+        }
+        return
+    }
     // Extended CONNECT (RFC 9220): WebSockets (when webSockets { overHttp3 } is on, also with Extended CONNECT advertised for
     // WebTransport), WebTransport and, with connectUdp, CONNECT-UDP (RFC 9298) go through Ktor's pipeline; other protocols
     // are not served here and get 501 (section 3).
     // Upgrade tokens match in any case (RFC 9110 section 7.8)
     val webSocket =
-        configuration.webSockets.overHttp3 && req.method == "CONNECT" && req.protocol.equals(WebSocketOverH3.PROTOCOL, ignoreCase = true)
+        configuration.webSockets.overHttp3 && req.method == "CONNECT" && req.protocol.equals(WEBSOCKET_PROTOCOL, ignoreCase = true)
 
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     val webTransport = configuration.http3.webTransport.enabled && req.isWebTransport

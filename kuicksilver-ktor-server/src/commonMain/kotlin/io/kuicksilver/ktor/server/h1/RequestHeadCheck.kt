@@ -1,9 +1,12 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.server.h1
 
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.utils.io.InternalAPI
+import io.kuicksilver.ktor.network.http1.isTcharByte
 import kotlinx.io.InternalIoApi
 import kotlinx.io.indexOf
 import kotlinx.io.readByteArray
@@ -572,15 +575,6 @@ internal class HeadMethodScan {
             next++
         }
     }
-}
-
-/** tchar (RFC 9110 section 5.6.2) as a byte. */
-internal fun isTcharByte(b: Byte): Boolean {
-    val c = b.toInt() and 0xFF
-    return c in 'a'.code..'z'.code ||
-        c in 'A'.code..'Z'.code ||
-        c in '0'.code..'9'.code ||
-        c.toChar() in "!#$%&'*+-.^_`|~"
 }
 
 private const val SP_BYTE: Byte = 0x20

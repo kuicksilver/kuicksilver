@@ -64,6 +64,8 @@ class ServerConfigMappingTest {
         assertEquals(65_536, c.http1.maxRequestHeadSize)
         assertEquals(8_192, c.http1.maxRequestLineSize)
         assertEquals(100, c.http1.maxFieldLines)
+        assertEquals(100, c.http2.maxFieldLines)
+        assertEquals(100, c.http3.maxFieldLines)
         assertEquals(true, c.http2.enabled, "on by default since 0.3.0")
         assertNull(c.http2.repeatOffenderPenalty)
         assertEquals(true, c.http3.enabled)
@@ -583,6 +585,20 @@ class ServerConfigMappingTest {
         }
         for (bad in listOf(0, -1, 1_001, Int.MAX_VALUE)) {
             assertFailsWith<IllegalArgumentException>("maxFieldLines = $bad") { config { http1 { maxFieldLines = bad } } }
+        }
+        // one range for the field-line limit of every protocol
+        for (bad in listOf(0, -1, 1_001, Int.MAX_VALUE)) {
+            assertFailsWith<IllegalArgumentException>("http2 maxFieldLines = $bad") { config { http2 { maxFieldLines = bad } } }
+            assertFailsWith<IllegalArgumentException>("http3 maxFieldLines = $bad") { config { http3 { maxFieldLines = bad } } }
+        }
+        for (edge in listOf(1, 1_000)) {
+            val c =
+                config {
+                    http2 { maxFieldLines = edge }
+                    http3 { maxFieldLines = edge }
+                }
+            assertEquals(edge, c.http2.maxFieldLines)
+            assertEquals(edge, c.http3.maxFieldLines)
         }
         val edges =
             config {

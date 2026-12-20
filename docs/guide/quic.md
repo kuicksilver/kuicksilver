@@ -1283,7 +1283,7 @@ few seconds from any thread (fields are read without a lock and may lag the loop
 | Group | Fields |
 |---|---|
 | Connections | `connectionsActive`, `connectionsCreated`, `connectionsAccepted` (handed to `accept()`) |
-| Refusals | `connectionsRefusedAcceptQueue`, `connectionsRefusedAdmission` (policy `Drop`/`Close`), `connectionsRefusedLimits` (`maxConnections`, `maxConnectionsPerIp`), `connectionsRefusedShutdown` |
+| Refusals | `connectionsRefusedAcceptQueue`, `connectionsRefusedAdmission` (policy `Drop`/`Close`), `connectionsRefusedLimits` (`maxConnections`, `maxConnectionsPerIp`), `connectionsRefusedShutdown`, `connectionsRefusedUnreported` (refusals over the listener's budget, see below) |
 | Handshakes | `handshakesCompleted`, `handshakesFailedTimeout`, `handshakesFailedTls` (a TLS alert either way), `handshakesFailedOther` |
 | 0-RTT | `zeroRttOffered`, `zeroRttAccepted`, `zeroRttRejected` |
 | Datagrams | `datagramsReceived`, `datagramsSent`, `datagramsDroppedSocket`, `datagramsDroppedQueue`, `datagramsDroppedUndecryptable`, `datagramsDroppedStateless` |
@@ -1320,6 +1320,16 @@ every level; connection IDs and addresses are logged.
 loop that owns the connection, in order, exactly once each for opened and closed, so they must not block; an exception
 out of one, a `CancellationException` included, is logged and counted in `listenerFailures`, and the connection goes on. `ConnectionInfo.id` is the original destination connection ID in
 hex, the same name the connection's qlog trace has.
+
+**Refusals** (0.3.0). A server endpoint also reports the clients it turns away before they become connections:
+`onRefused(remote, reason)` with a `RefusalReason`, one per final decision of the admission path, `InvalidToken`,
+`ShuttingDown`, `ConnectionLimit`, `PerIpLimit`, `AcceptQueueFull` and `AdmissionPolicy` (the policy's `Drop` or
+`Close`). A Retry or a Version Negotiation packet asks the client to come back and is only counted (`retriesSent`,
+`versionNegotiations`). `remote` is the address the datagram claims, not a validated one, so do not block an address on
+it alone. Peers trigger these, so each loop reports at most `ConnectionListener.MAX_REFUSALS_REPORTED_PER_SECOND` (64) a
+second and counts the rest in `EndpointStats.connectionsRefusedUnreported`; recording one allocates nothing, and nothing
+is recorded without a listener. The calls come after the receive batch that caused them; reports still waiting when the
+loop ends are dropped. What the client is sent is the same with or without a listener. The Ktor server turns them into `connectionRefused` events with `HTTP_3_0`.
 
 **Paths and connection IDs** (0.3.0). `ConnectionInfo.paths` lists the connection's paths, the active one first, each a
 `PathInfo`: its `id`, `localAddress` and `remoteAddress`, validation `state`, whether it is `active`, and the connection

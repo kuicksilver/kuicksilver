@@ -160,6 +160,21 @@ final enum class io.kuicksilver.quic/PathState : kotlin/Enum<io.kuicksilver.quic
     final fun values(): kotlin/Array<io.kuicksilver.quic/PathState> // io.kuicksilver.quic/PathState.values|values#static(){}[0]
 }
 
+final enum class io.kuicksilver.quic/RefusalReason : kotlin/Enum<io.kuicksilver.quic/RefusalReason> { // io.kuicksilver.quic/RefusalReason|null[0]
+    enum entry AcceptQueueFull // io.kuicksilver.quic/RefusalReason.AcceptQueueFull|null[0]
+    enum entry AdmissionPolicy // io.kuicksilver.quic/RefusalReason.AdmissionPolicy|null[0]
+    enum entry ConnectionLimit // io.kuicksilver.quic/RefusalReason.ConnectionLimit|null[0]
+    enum entry InvalidToken // io.kuicksilver.quic/RefusalReason.InvalidToken|null[0]
+    enum entry PerIpLimit // io.kuicksilver.quic/RefusalReason.PerIpLimit|null[0]
+    enum entry ShuttingDown // io.kuicksilver.quic/RefusalReason.ShuttingDown|null[0]
+
+    final val entries // io.kuicksilver.quic/RefusalReason.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<io.kuicksilver.quic/RefusalReason> // io.kuicksilver.quic/RefusalReason.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): io.kuicksilver.quic/RefusalReason // io.kuicksilver.quic/RefusalReason.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<io.kuicksilver.quic/RefusalReason> // io.kuicksilver.quic/RefusalReason.values|values#static(){}[0]
+}
+
 final enum class io.kuicksilver.quic/TimeoutKind : kotlin/Enum<io.kuicksilver.quic/TimeoutKind> { // io.kuicksilver.quic/TimeoutKind|null[0]
     enum entry Handshake // io.kuicksilver.quic/TimeoutKind.Handshake|null[0]
     enum entry Idle // io.kuicksilver.quic/TimeoutKind.Idle|null[0]
@@ -217,7 +232,13 @@ abstract interface io.kuicksilver.quic/ConnectionListener { // io.kuicksilver.qu
     open fun onOpened(io.kuicksilver.quic/ConnectionInfo) // io.kuicksilver.quic/ConnectionListener.onOpened|onOpened(io.kuicksilver.quic.ConnectionInfo){}[0]
     open fun onPathChanged(io.kuicksilver.quic/ConnectionInfo, io.kuicksilver.quic/PathEvent.Changed) // io.kuicksilver.quic/ConnectionListener.onPathChanged|onPathChanged(io.kuicksilver.quic.ConnectionInfo;io.kuicksilver.quic.PathEvent.Changed){}[0]
     open fun onPathsUpdated(io.kuicksilver.quic/ConnectionInfo, kotlin.collections/List<io.kuicksilver.quic/PathInfo>) // io.kuicksilver.quic/ConnectionListener.onPathsUpdated|onPathsUpdated(io.kuicksilver.quic.ConnectionInfo;kotlin.collections.List<io.kuicksilver.quic.PathInfo>){}[0]
+    open fun onRefused(io.ktor.network.sockets/InetSocketAddress, io.kuicksilver.quic/RefusalReason) // io.kuicksilver.quic/ConnectionListener.onRefused|onRefused(io.ktor.network.sockets.InetSocketAddress;io.kuicksilver.quic.RefusalReason){}[0]
     open fun onZeroRtt(io.kuicksilver.quic/ConnectionInfo, io.kuicksilver.quic/ZeroRttOutcome) // io.kuicksilver.quic/ConnectionListener.onZeroRtt|onZeroRtt(io.kuicksilver.quic.ConnectionInfo;io.kuicksilver.quic.ZeroRttOutcome){}[0]
+
+    final object Companion { // io.kuicksilver.quic/ConnectionListener.Companion|null[0]
+        final const val MAX_REFUSALS_REPORTED_PER_SECOND // io.kuicksilver.quic/ConnectionListener.Companion.MAX_REFUSALS_REPORTED_PER_SECOND|{}MAX_REFUSALS_REPORTED_PER_SECOND[0]
+            final fun <get-MAX_REFUSALS_REPORTED_PER_SECOND>(): kotlin/Int // io.kuicksilver.quic/ConnectionListener.Companion.MAX_REFUSALS_REPORTED_PER_SECOND.<get-MAX_REFUSALS_REPORTED_PER_SECOND>|<get-MAX_REFUSALS_REPORTED_PER_SECOND>(){}[0]
+    }
 }
 
 abstract interface io.kuicksilver.quic/DatagramIo : kotlin/AutoCloseable { // io.kuicksilver.quic/DatagramIo|null[0]
@@ -999,6 +1020,8 @@ final class io.kuicksilver.quic/EndpointStats { // io.kuicksilver.quic/EndpointS
         final fun <get-connectionsRefusedLimits>(): kotlin/Long // io.kuicksilver.quic/EndpointStats.connectionsRefusedLimits.<get-connectionsRefusedLimits>|<get-connectionsRefusedLimits>(){}[0]
     final val connectionsRefusedShutdown // io.kuicksilver.quic/EndpointStats.connectionsRefusedShutdown|{}connectionsRefusedShutdown[0]
         final fun <get-connectionsRefusedShutdown>(): kotlin/Long // io.kuicksilver.quic/EndpointStats.connectionsRefusedShutdown.<get-connectionsRefusedShutdown>|<get-connectionsRefusedShutdown>(){}[0]
+    final val connectionsRefusedUnreported // io.kuicksilver.quic/EndpointStats.connectionsRefusedUnreported|{}connectionsRefusedUnreported[0]
+        final fun <get-connectionsRefusedUnreported>(): kotlin/Long // io.kuicksilver.quic/EndpointStats.connectionsRefusedUnreported.<get-connectionsRefusedUnreported>|<get-connectionsRefusedUnreported>(){}[0]
     final val datagramsDispatchDropped // io.kuicksilver.quic/EndpointStats.datagramsDispatchDropped|{}datagramsDispatchDropped[0]
         final fun <get-datagramsDispatchDropped>(): kotlin/Long // io.kuicksilver.quic/EndpointStats.datagramsDispatchDropped.<get-datagramsDispatchDropped>|<get-datagramsDispatchDropped>(){}[0]
     final val datagramsDroppedQueue // io.kuicksilver.quic/EndpointStats.datagramsDroppedQueue|{}datagramsDroppedQueue[0]

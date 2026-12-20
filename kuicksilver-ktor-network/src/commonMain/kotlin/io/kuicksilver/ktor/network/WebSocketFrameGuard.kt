@@ -19,6 +19,7 @@ import io.kuicksilver.ktor.network.websocket.DeflateDataException
 import io.kuicksilver.ktor.network.websocket.INFLATE_CHUNK
 import io.kuicksilver.ktor.network.websocket.MessageInflater
 import io.kuicksilver.ktor.network.websocket.MessageTooBigException
+import io.kuicksilver.ktor.network.websocket.PERMESSAGE_DEFLATE
 import io.kuicksilver.ktor.network.websocket.PerMessageDeflate
 import io.kuicksilver.ktor.network.websocket.WebSocketInflate
 import kotlinx.coroutines.CoroutineName
@@ -153,9 +154,6 @@ public fun webSocketTextCheckable(
 
 private fun WebSocketExtensionFactory<*, *>.rsvBits(): Int =
     (if (rsv1) WS_RSV1 else 0) or (if (rsv2) WS_RSV2 else 0) or (if (rsv3) WS_RSV3 else 0)
-
-/** The name of the WebSocket per-message compression extension (RFC 7692 section 7). */
-private const val PERMESSAGE_DEFLATE = "permessage-deflate"
 
 /**
  * The default of the engines' `webSockets { maxMessageSize }`: 16 MiB, as `PerMessageDeflate`'s `maxInflatedMessageSize`. The
@@ -660,11 +658,11 @@ internal fun unmask(
 @InternalKuicksilverApi
 public fun isValidCloseCode(code: Int): Boolean = code in 1000..1003 || code in 1007..1014 || code in 3000..4999
 
-/** The longest frame header: 2 bytes, an 8-byte length and a 4-byte masking key. */
-private const val MAX_HEADER = 14
+/** The longest frame header: 2 bytes, an 8-byte length and a 4-byte masking key (RFC 6455 section 5.2); both guards use it. */
+internal const val MAX_HEADER: Int = 14
 
 /** RFC 6455 section 5.5: all control frames MUST have a payload length of 125 bytes or less. */
-private const val MAX_CONTROL_PAYLOAD = 125L
+internal const val MAX_CONTROL_PAYLOAD: Long = 125L
 
 /** The payload of a compressed or checked frame is read in pieces of this size. */
 private const val INPUT_CHUNK = 16 * 1024
@@ -728,4 +726,4 @@ internal const val OPCODE_CONTINUATION = 0x0
 internal const val OPCODE_TEXT = 0x1
 internal const val OPCODE_CLOSE = 0x8
 private const val OPCODE_PING = 0x9
-private const val OPCODE_PONG = 0xA
+internal const val OPCODE_PONG: Int = 0xA

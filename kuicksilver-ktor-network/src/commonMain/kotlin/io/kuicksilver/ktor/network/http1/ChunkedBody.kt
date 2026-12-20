@@ -4,16 +4,17 @@
 // Vendored from Ktor 3.6.0 ktor-http-cio ChunkedTransferEncoding.kt (decodeChunked, parseChunkSize), adapted: the trailer
 // section is read by the field-line grammar and discarded instead of failing with "Expected CR", a body that ends before its last chunk fails, and
 // the chunk-size line is parsed by the grammar of RFC 9112 section 7.1 (Ktor skipped a bare CR anywhere in it).
-// Kept identical with kuicksilver-ktor-server's h1/ChunkedBody.kt (the two engines share no module above ktor-network).
+// The one copy: the client engine reads response bodies and the server engine request bodies with it.
 @file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 
-package io.kuicksilver.ktor.client.h1
+package io.kuicksilver.ktor.network.http1
 
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.close
 import io.ktor.utils.io.readByte
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.io.ConnectionEndedException
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.copyToKeepingCause
@@ -23,26 +24,30 @@ import kotlinx.io.IOException
 private const val MAX_CHUNK_SIZE_LENGTH = 128
 
 /** Bytes of the trailer section after the last chunk, field lines and line endings together. */
-internal const val MAX_TRAILER_SECTION = 16 * 1024
+@InternalKuicksilverApi
+public const val MAX_TRAILER_SECTION: Int = 16 * 1024
 
-/**
- * The server's end of the input where more of the response was due (RFC 9112 section 8: an incomplete message): an
- * [EOFException] as before, so what catches one still does, whose cause is a [ConnectionEndedException.PeerClosed] with
- * the same message, so a caller tells the peer's end from this client's own close by type. Only a clean end of the input
- * is one: a reset fails the read with the platform's exception (a `SocketException` on the JVM and Android, the receive
- * error on Kotlin/Native), and this client's own close with a [ConnectionEndedException.LocalClose].
- */
-internal class PeerTruncation(
-    message: String,
-) : EOFException(message) {
-    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-    override val cause: Throwable = ConnectionEndedException.PeerClosed(message)
-}
-
-/** A chunked body that breaks the grammar of RFC 9112 section 7.1: a peer error, unlike an [EOFException] (a lost connection). */
-internal class MalformedChunkedBodyException(
+/** A chunked body that breaks the grammar of RFC 9112 section 7.1: a peer error, unlike a [PeerTruncation] (a lost connection). */
+@InternalKuicksilverApi
+public class MalformedChunkedBodyException(
     message: String,
 ) : IOException(message)
+
+/**
+ * The peer's end of the input where more of an HTTP/1.1 message was due (RFC 9112 section 8: an incomplete message; a
+ * chunked body without its last chunk, section 7.1; fewer bytes than the Content-Length, section 6.3), on either engine: a
+ * response the server cut, a request the client cut. An [EOFException], so what catches one still does, whose cause is a
+ * [ConnectionEndedException.PeerClosed] with the same message, so a caller tells the peer's end from its own close by
+ * type. Only a clean end of the input is one: a reset fails the read with the platform's exception (a `SocketException`
+ * on the JVM and Android, the receive error on Kotlin/Native), and this side's own close with a
+ * [ConnectionEndedException.LocalClose].
+ */
+@InternalKuicksilverApi
+public class PeerTruncation(
+    message: String,
+) : EOFException(message) {
+    override val cause: Throwable = ConnectionEndedException.PeerClosed(message)
+}
 
 /**
  * Decodes the chunked transfer coding (RFC 9112 section 7.1) from [input] into [out], which is closed at the end. The
@@ -50,21 +55,25 @@ internal class MalformedChunkedBodyException(
  * discard the trailer fields); it is limited to [MAX_TRAILER_SECTION] bytes, and each of its lines must be a field line
  * (see [skipTrailerSection]): a bare LF ends one only with [allowBareLf], an obs-fold continues one only with
  * [acceptObsFold]. A message that ends before its last chunk
- * is incomplete (section 8) and fails with [EOFException]; a body that breaks the grammar fails with
+ * is incomplete (section 8) and fails with [PeerTruncation]; a body that breaks the grammar fails with
  * [MalformedChunkedBodyException]. [out] is closed with [readerFailure] of the failure, which its reader sees.
+ * [onComplete] runs once the whole body has been read, before [out] is closed (its reader may act on the end at once).
  */
-internal suspend fun decodeChunkedBody(
+@InternalKuicksilverApi
+public suspend fun decodeChunkedBody(
     input: ByteReadChannel,
     out: ByteWriteChannel,
     readerFailure: (Throwable) -> Throwable = { it },
     allowBareLf: Boolean = false,
     acceptObsFold: Boolean = false,
+    onComplete: () -> Unit = {},
 ) {
     try {
         while (true) {
             val chunkSize = parseChunkSize(input)
             if (chunkSize == 0L) {
                 skipTrailerSection(input, allowBareLf, acceptObsFold)
+                onComplete()
                 break
             }
             // kept (copyToKeepingCause): ktor's copyTo failed [out] with a cancellation that ktor-io drops outside the
@@ -85,8 +94,8 @@ internal suspend fun decodeChunkedBody(
 }
 
 private suspend fun skipCrLf(input: ByteReadChannel) {
-    if (input.readByte() != CR) throw MalformedChunkedBodyException("Expected CR")
-    if (input.readByte() != LF) throw MalformedChunkedBodyException("Expected LF")
+    if (input.nextByte() != CR) throw MalformedChunkedBodyException("Expected CR")
+    if (input.nextByte() != LF) throw MalformedChunkedBodyException("Expected LF")
 }
 
 /**
@@ -111,7 +120,7 @@ private suspend fun skipTrailerSection(
     var afterCr = false
     var fieldBefore = false
     while (true) {
-        val b = input.readByte()
+        val b = input.nextByte()
         if (++total > MAX_TRAILER_SECTION) throw MalformedChunkedBodyException("Trailer section larger than $MAX_TRAILER_SECTION bytes")
         if (afterCr && b != LF) throw MalformedChunkedBodyException("Bare CR in the trailer section")
         when (b) {
@@ -201,6 +210,22 @@ private enum class LineState {
 }
 
 /**
+ * The next byte of the body, or [PeerTruncation] when the input ends before it: the CRLF after a chunk's data and the
+ * trailer section are part of the message (RFC 9112 section 7.1), so a cut there is the peer's end of an incomplete one
+ * (section 8), as a cut inside a chunk or before the last chunk is. Ktor's `readByte` threw its own EOFException there,
+ * with no cause, which neither engine took for the peer's end.
+ */
+@OptIn(InternalAPI::class)
+private suspend fun ByteReadChannel.nextByte(): Byte {
+    if (readBuffer.exhausted() &&
+        !awaitContent()
+    ) {
+        throw PeerTruncation("The chunked body ended after a chunk's data or in its trailer section")
+    }
+    return readBuffer.readByte()
+}
+
+/**
  * Reads one chunk-size line strictly by the grammar of RFC 9112 section 7.1:
  * `chunk-size [ chunk-ext ] CRLF`, `chunk-size = 1*HEXDIG`,
  * `chunk-ext = *( BWS ";" BWS chunk-ext-name [ BWS "=" BWS chunk-ext-val ] )`, `chunk-ext-val = token / quoted-string`;
@@ -219,7 +244,7 @@ private suspend fun parseChunkSize(input: ByteReadChannel): Long {
     var state = LineState.SIZE
     var i = 0
     while (i++ < MAX_CHUNK_SIZE_LENGTH) {
-        if (buffer.exhausted() && !input.awaitContent()) throw PeerTruncation("The chunked body ended before its last chunk")
+        if (buffer.exhausted() && !input.awaitContent()) throw PeerTruncation("The chunked body ended in or before a chunk-size line")
         val b = buffer.readByte().toInt() and 0xff
         state =
             when (state) {

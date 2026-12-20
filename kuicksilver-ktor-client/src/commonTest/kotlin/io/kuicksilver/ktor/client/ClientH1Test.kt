@@ -41,8 +41,10 @@ import io.ktor.sse.ServerSentEvent
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.LineEnding
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.readLine
+import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
@@ -58,6 +60,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -70,6 +73,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -679,6 +683,205 @@ class ClientH1Test {
                     assertEquals(false, retryHeaders!!.any { it.startsWith("Expect:", ignoreCase = true) }, "$retryHeaders")
                     assertEquals("abc", retryBody)
                     assertEquals(2, connections, "the connection that promised a body is not reused")
+                }
+            }
+        }
+
+    /**
+     * The repeat after a 417 has the cause it has over HTTP/2 and HTTP/3 in the `retry` event ([ExpectationFailedRepeat],
+     * one row of statusRepeatOf's table): before, HTTP/1.1 reported an IllegalStateException of its own, so a listener
+     * could not tell this repeat by type. The server answers the head at once (the body still waits for it).
+     */
+    @Test fun negative_aRepeatAfterA417HasOneCauseOnEveryProtocol() =
+        clientTest {
+            val causes = mutableListOf<Throwable>()
+            rawServerPerConnection({ index, input, output ->
+                readHead(input)
+                if (index == 0) {
+                    output.writeStringUtf8("HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n")
+                } else {
+                    input.readByteArray(3)
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                }
+                input.readLine(LineEnding.Lenient) // until the client closes
+            }) { port ->
+                testClient(engine = {
+                    observability {
+                        eventListener =
+                            object : KuicksilverEventListener() {
+                                override fun retry(
+                                    request: io.ktor.client.request.HttpRequestData,
+                                    attempt: Int,
+                                    cause: Throwable,
+                                ) {
+                                    causes += cause
+                                }
+                            }
+                    }
+                }).use { c ->
+                    val r =
+                        c.post("http://127.0.0.1:$port/") {
+                            header(HttpHeaders.Expect, "100-continue")
+                            setBody("abc")
+                        }
+                    assertEquals(200, r.status.value)
+                    assertEquals("ok", r.bodyAsText())
+                }
+            }
+            assertEquals(1, causes.size, "$causes")
+            val cause = assertIs<ExpectationFailedRepeat>(causes.single())
+            assertEquals(StatusRepeat.Kind.ExpectationFailed, cause.kind)
+        }
+
+    /**
+     * RFC 9110 section 10.1.1, SHOULD: a 417 that comes after the body went out (here after the server's own 100 Continue;
+     * the same after the client's 1 s wait) still has the request repeated without the expectation when the body can be
+     * made again, as over HTTP/2 and HTTP/3; on a fresh connection, because the 417's is closed. A streamed body that
+     * went out exists once: its 417 is the answer.
+     */
+    @Test fun negative_a417AfterTheBodyWentOutRepeatsAReplayableBody() =
+        clientTest {
+            val seen = kotlinx.coroutines.channels.Channel<Triple<Int, Boolean, String>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            rawServerPerConnection({ index, input, output ->
+                while (true) {
+                    val head = ArrayList<String>()
+                    while (true) {
+                        val l = input.readLine(LineEnding.Lenient) ?: break
+                        if (l.isEmpty()) break
+                        head += l
+                    }
+                    if (head.isEmpty()) break
+                    val expects = head.any { it.startsWith("Expect:", ignoreCase = true) }
+                    if (expects) output.writeStringUtf8("HTTP/1.1 100 Continue\r\n\r\n")
+                    val body = input.readByteArray(3).decodeToString()
+                    seen.send(Triple(index, expects, body))
+                    if (expects) {
+                        output.writeStringUtf8("HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n")
+                    } else {
+                        output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    }
+                }
+            }) { port ->
+                testClient().use { c ->
+                    val r =
+                        c.post("http://127.0.0.1:$port/") {
+                            header(HttpHeaders.Expect, "100-continue")
+                            setBody("abc")
+                        }
+                    assertEquals(200, r.status.value, "a replayable body is repeated after a 417 that came after it")
+                    assertEquals("ok", r.bodyAsText())
+                    assertEquals(Triple(0, true, "abc"), seen.receive())
+                    assertEquals(Triple(1, false, "abc"), seen.receive(), "repeated without Expect on a fresh connection")
+
+                    val streamed =
+                        c.post("http://127.0.0.1:$port/") {
+                            header(HttpHeaders.Expect, "100-continue")
+                            setBody(ByteReadChannel("abc".encodeToByteArray()))
+                        }
+                    assertEquals(417, streamed.status.value, "a streamed body that went out cannot go again")
+                    assertTrue(seen.receive().second)
+                    assertTrue(seen.tryReceive().isFailure, "no repeat of the streamed body")
+                }
+            }
+        }
+
+    /**
+     * The 417 the client repeats after is dropped whole (as over HTTP/2 and HTTP/3): its body, here 2 MB, more than the
+     * response channel holds, is not left for a reader that never comes, which held the repeat until its timeout, and the
+     * first attempt's writer stops rather than sending on into the 417's connection, which ends.
+     */
+    @Test fun negative_aDropped417WithALargeBodyEndsItsConnectionAndWriter() =
+        clientTest {
+            for (writer in listOf(false, true)) {
+                val heads = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+                val oldConnectionEnded = CompletableDeferred<Unit>()
+                val firstWriterEnded = CompletableDeferred<Unit>()
+                var writes = 0
+                val body =
+                    object : io.ktor.http.content.OutgoingContent.WriteChannelContent() {
+                        override suspend fun writeTo(channel: ByteWriteChannel) {
+                            if (writes++ == 0) {
+                                try {
+                                    channel.writeStringUtf8("abc")
+                                    channel.flush()
+                                    awaitCancellation() // a writer that would go on sending
+                                } finally {
+                                    firstWriterEnded.complete(Unit)
+                                }
+                            }
+                            channel.writeStringUtf8("abc")
+                        }
+                    }
+                rawServerPerConnection({ _, input, output ->
+                    while (true) {
+                        val head = ArrayList<String>()
+                        while (true) {
+                            val l = input.readLine(LineEnding.Lenient) ?: break
+                            if (l.isEmpty()) break
+                            head += l
+                        }
+                        if (head.isEmpty()) break
+                        heads.send(head[0] + if (head.any { it.startsWith("Expect:", ignoreCase = true) }) " +expect" else "")
+                        if (head[0].startsWith("OPTIONS")) {
+                            // the engine's first-contact probe of the server's version
+                            output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                            continue
+                        }
+                        if (head.any { it.startsWith("Expect:", ignoreCase = true) }) {
+                            output.writeStringUtf8("HTTP/1.1 100 Continue\r\n\r\n")
+                            // the 417 once the body is going out: its first bytes are here (the writer runs)
+                            if (writer) {
+                                input.readLine(LineEnding.Lenient) // the chunk size
+                                input.readLine(LineEnding.Lenient) // abc
+                            } else {
+                                input.readByteArray(3)
+                            }
+                            output.writeStringUtf8("HTTP/1.1 417 Expectation Failed\r\nContent-Length: 2000000\r\n\r\n")
+                            coroutineScope {
+                                launch { runCatching { repeat(2000) { output.writeFully(ByteArray(1000)) } } }
+                                val b = ByteArray(4096)
+                                while (runCatching { input.readAvailable(b) }.getOrDefault(-1) >= 0) continue
+                                oldConnectionEnded.complete(Unit)
+                                coroutineContext.cancelChildren()
+                            }
+                            break
+                        }
+                        // the repeat's whole body first (chunked from the writer, its Content-Length otherwise), then the answer
+                        if (head.any { it.equals("Transfer-Encoding: chunked", ignoreCase = true) }) {
+                            while (input.readLine(LineEnding.Lenient).let { it != null && it != "0" }) continue
+                            input.readLine(LineEnding.Lenient)
+                        } else {
+                            val n =
+                                head
+                                    .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+                                    ?.substringAfter(':')
+                                    ?.trim()
+                                    ?.toInt() ?: 0
+                            input.readByteArray(n)
+                        }
+                        output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                        val b = ByteArray(4096)
+                        while (runCatching { input.readAvailable(b) }.getOrDefault(-1) >= 0) continue
+                        break
+                    }
+                }) { port ->
+                    testClient().use { c ->
+                        val r =
+                            c.post("http://127.0.0.1:$port/") {
+                                header(HttpHeaders.Expect, "100-continue")
+                                if (writer) setBody(body) else setBody("abc")
+                            }
+                        assertEquals(200, r.status.value, "writer=$writer")
+                        val seen = generateSequence { heads.tryReceive().getOrNull() }.toList()
+                        assertEquals(1, seen.count { it.endsWith("+expect") }, "one request expected: $seen")
+                        assertEquals(1, seen.count { it.startsWith("POST") && !it.endsWith("+expect") }, "one repeat: $seen")
+                        assertEquals("ok", r.bodyAsText())
+                        withTimeout(10.seconds) { oldConnectionEnded.await() }
+                        if (writer) {
+                            withTimeout(10.seconds) { firstWriterEnded.await() }
+                            assertEquals(2, writes)
+                        }
+                    }
                 }
             }
         }

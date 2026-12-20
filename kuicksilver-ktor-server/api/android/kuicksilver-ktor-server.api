@@ -35,8 +35,10 @@ public final class io/kuicksilver/ktor/server/Http1ServerConfig {
 
 public final class io/kuicksilver/ktor/server/Http2ServerConfig {
 	public final fun getEnabled ()Z
+	public final fun getMaxFieldLines ()I
 	public final fun getRepeatOffenderPenalty-FghU774 ()Lkotlin/time/Duration;
 	public final fun setEnabled (Z)V
+	public final fun setMaxFieldLines (I)V
 	public final fun setRepeatOffenderPenalty-BwNAW2A (Lkotlin/time/Duration;)V
 	public final fun settings (Lkotlin/jvm/functions/Function1;)V
 }
@@ -61,6 +63,7 @@ public final class io/kuicksilver/ktor/server/Http3ServerConfig {
 	public final fun getEnabled ()Z
 	public final fun getEndpoint ()Lio/kuicksilver/ktor/server/ServerEndpointConfig;
 	public final fun getIdleTimeout-FghU774 ()Lkotlin/time/Duration;
+	public final fun getMaxFieldLines ()I
 	public final fun getRequired ()Z
 	public final fun getWebTransport ()Lio/kuicksilver/ktor/server/ServerWebTransportConfig;
 	public final fun quic (Lkotlin/jvm/functions/Function1;)V
@@ -70,6 +73,7 @@ public final class io/kuicksilver/ktor/server/Http3ServerConfig {
 	public final fun setConnectUdp (Z)V
 	public final fun setEnabled (Z)V
 	public final fun setIdleTimeout-BwNAW2A (Lkotlin/time/Duration;)V
+	public final fun setMaxFieldLines (I)V
 	public final fun setRequired (Z)V
 	public final fun settings (Lkotlin/jvm/functions/Function1;)V
 	public final fun webTransport (Lkotlin/jvm/functions/Function1;)V

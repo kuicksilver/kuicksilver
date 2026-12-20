@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.server.fuzz
 
 import com.code_intelligence.jazzer.junit.FuzzTest
@@ -13,9 +15,10 @@ import io.ktor.utils.io.charsets.TooLongLineException
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
+import io.kuicksilver.ktor.network.http1.MalformedChunkedBodyException
+import io.kuicksilver.ktor.network.http1.PeerTruncation
 import io.kuicksilver.ktor.server.h1.H1Connection
 import io.kuicksilver.ktor.server.h1.HeadLimitedInput
-import io.kuicksilver.ktor.server.h1.MalformedChunkedBodyException
 import io.kuicksilver.ktor.server.h1.MalformedRequestBody
 import io.kuicksilver.ktor.server.h1.RequestFraming
 import io.kuicksilver.ktor.server.h1.RequestHeadRefused
@@ -166,7 +169,8 @@ class H1RequestFuzzTest {
                             pass.ending == Ending.MALFORMED_BODY &&
                                 causes.any { it is MalformedRequestBody || it is MalformedChunkedBodyException }
                         ) ||
-                        (pass.ending == Ending.CUT_BODY && causes.last() is EOFException)
+                        // the peer's end of a cut body is a PeerTruncation, on the server as on the client
+                        (pass.ending == Ending.CUT_BODY && causes.any { it is PeerTruncation })
                 if (!expected) throw AssertionError("the connection was reset by an unexpected failure: ${causes.last()}", cause)
             }
             val answered = checkResponses(received.readByteArray(), pass, complete = reset == null)

@@ -1,11 +1,16 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-package io.kuicksilver.ktor.client.h1
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
+package io.kuicksilver.ktor.network.http1
+
+import io.kuicksilver.annotations.InternalKuicksilverApi
 
 /** One transfer coding of a Transfer-Encoding value (RFC 9112 section 6.1): its name, lower-cased, and whether it has parameters. */
-internal class TransferCoding(
-    val name: String,
-    val hasParameters: Boolean,
+@InternalKuicksilverApi
+public class TransferCoding(
+    public val name: String,
+    public val hasParameters: Boolean,
 )
 
 /**
@@ -15,7 +20,8 @@ internal class TransferCoding(
  * and empty elements ignored (RFC 9110 section 5.6.1). OWS and BWS are only SP and HTAB (RFC 9110 section 5.6.3): VT,
  * FF or U+00A0 next to `chunked` make the value invalid, not `chunked`. Names are case-insensitive (RFC 9112 section 7).
  */
-internal fun transferCodingsOf(values: List<CharSequence>): List<TransferCoding>? {
+@InternalKuicksilverApi
+public fun transferCodingsOf(values: List<CharSequence>): List<TransferCoding>? {
     val result = ArrayList<TransferCoding>()
     for (s in values) {
         var i = 0
@@ -80,10 +86,11 @@ internal fun transferCodingsOf(values: List<CharSequence>): List<TransferCoding>
  * (RFC 9110 section 8.6: a list of identical values may be taken as that one value). Only SP and HTAB are OWS around a
  * value or a list element (RFC 9110 section 5.6.3). Any number of digits is valid ("Any Content-Length field value
  * greater than or equal to zero is valid", section 8.6, and a recipient MUST prevent parsing errors due to integer
- * conversion overflows): leading zeros count for nothing, and a length of 10^18 or more is [CONTENT_LENGTH_TOO_LARGE].
- * The same as the server engine's.
+ * conversion overflows): leading zeros count for nothing, and a length of 10^18 or more, which neither engine takes
+ * (more than a client reads, more than a server can), is [CONTENT_LENGTH_TOO_LARGE]. One copy for both engines.
  */
-internal fun contentLengthOf(values: List<CharSequence>): Long? {
+@InternalKuicksilverApi
+public fun contentLengthOf(values: List<CharSequence>): Long? {
     var result: String? = null
     for (v in values) {
         for (part in v.split(',')) {
@@ -97,8 +104,9 @@ internal fun contentLengthOf(values: List<CharSequence>): Long? {
     return result?.let { if (it.length > 18) CONTENT_LENGTH_TOO_LARGE else it.toLong() }
 }
 
-/** What [contentLengthOf] returns for a valid length of 10^18 or more, more than the client reads. */
-internal const val CONTENT_LENGTH_TOO_LARGE: Long = Long.MAX_VALUE
+/** What [contentLengthOf] returns for a valid length of 10^18 or more. */
+@InternalKuicksilverApi
+public const val CONTENT_LENGTH_TOO_LARGE: Long = Long.MAX_VALUE
 
 /** OWS (RFC 9110 section 5.6.3). */
 private fun isOws(c: Char) = c == ' ' || c == '\t'
@@ -114,3 +122,10 @@ private fun isQdtext(c: Char) = c == '\t' || c == ' ' || c.code == 0x21 || c.cod
 
 /** What may follow a backslash in a quoted-pair (RFC 9110 section 5.6.4). */
 private fun isQuotedPairChar(c: Char) = c == '\t' || c == ' ' || c.code in 0x21..0x7E || isObsText(c)
+
+/** tchar (RFC 9110 section 5.6.2) as a byte: the request and response heads and the chunked coding's lines share it. */
+@InternalKuicksilverApi
+public fun isTcharByte(b: Byte): Boolean {
+    val c = b.toInt() and 0xFF
+    return c in 'a'.code..'z'.code || c in 'A'.code..'Z'.code || c in '0'.code..'9'.code || c.toChar() in "!#$%&'*+-.^_`|~"
+}

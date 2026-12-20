@@ -252,12 +252,19 @@ public final class io/kuicksilver/quic/ConnectionInfo {
 }
 
 public abstract interface class io/kuicksilver/quic/ConnectionListener {
+	public static final field Companion Lio/kuicksilver/quic/ConnectionListener$Companion;
+	public static final field MAX_REFUSALS_REPORTED_PER_SECOND I
 	public fun onClosed (Lio/kuicksilver/quic/ConnectionInfo;Lio/kuicksilver/quic/QuicException$ConnectionLost;)V
 	public fun onHandshakeCompleted (Lio/kuicksilver/quic/ConnectionInfo;)V
 	public fun onOpened (Lio/kuicksilver/quic/ConnectionInfo;)V
 	public fun onPathChanged (Lio/kuicksilver/quic/ConnectionInfo;Lio/kuicksilver/quic/PathEvent$Changed;)V
 	public fun onPathsUpdated (Lio/kuicksilver/quic/ConnectionInfo;Ljava/util/List;)V
+	public fun onRefused (Lio/ktor/network/sockets/InetSocketAddress;Lio/kuicksilver/quic/RefusalReason;)V
 	public fun onZeroRtt (Lio/kuicksilver/quic/ConnectionInfo;Lio/kuicksilver/quic/ZeroRttOutcome;)V
+}
+
+public final class io/kuicksilver/quic/ConnectionListener$Companion {
+	public static final field MAX_REFUSALS_REPORTED_PER_SECOND I
 }
 
 public final class io/kuicksilver/quic/ConnectionListener$DefaultImpls {
@@ -266,6 +273,7 @@ public final class io/kuicksilver/quic/ConnectionListener$DefaultImpls {
 	public static fun onOpened (Lio/kuicksilver/quic/ConnectionListener;Lio/kuicksilver/quic/ConnectionInfo;)V
 	public static fun onPathChanged (Lio/kuicksilver/quic/ConnectionListener;Lio/kuicksilver/quic/ConnectionInfo;Lio/kuicksilver/quic/PathEvent$Changed;)V
 	public static fun onPathsUpdated (Lio/kuicksilver/quic/ConnectionListener;Lio/kuicksilver/quic/ConnectionInfo;Ljava/util/List;)V
+	public static fun onRefused (Lio/kuicksilver/quic/ConnectionListener;Lio/ktor/network/sockets/InetSocketAddress;Lio/kuicksilver/quic/RefusalReason;)V
 	public static fun onZeroRtt (Lio/kuicksilver/quic/ConnectionListener;Lio/kuicksilver/quic/ConnectionInfo;Lio/kuicksilver/quic/ZeroRttOutcome;)V
 }
 
@@ -502,7 +510,7 @@ public final class io/kuicksilver/quic/EndpointCore {
 }
 
 public final class io/kuicksilver/quic/EndpointStats {
-	public synthetic fun <init> (JJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAdmissionContractViolations ()J
 	public final fun getConnectionsAccepted ()J
 	public final fun getConnectionsActive ()J
@@ -511,6 +519,7 @@ public final class io/kuicksilver/quic/EndpointStats {
 	public final fun getConnectionsRefusedAdmission ()J
 	public final fun getConnectionsRefusedLimits ()J
 	public final fun getConnectionsRefusedShutdown ()J
+	public final fun getConnectionsRefusedUnreported ()J
 	public final fun getDatagramsDispatchDropped ()J
 	public final fun getDatagramsDroppedQueue ()J
 	public final fun getDatagramsDroppedSocket ()J
@@ -1357,6 +1366,18 @@ public abstract interface class io/kuicksilver/quic/QuicTokenStore {
 public final class io/kuicksilver/quic/RebindKt {
 	public static final fun rebind (Lio/kuicksilver/quic/QuicConnection;Lio/ktor/network/sockets/InetSocketAddress;Lio/kuicksilver/quic/IoPreference;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun rebind$default (Lio/kuicksilver/quic/QuicConnection;Lio/ktor/network/sockets/InetSocketAddress;Lio/kuicksilver/quic/IoPreference;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class io/kuicksilver/quic/RefusalReason : java/lang/Enum {
+	public static final field AcceptQueueFull Lio/kuicksilver/quic/RefusalReason;
+	public static final field AdmissionPolicy Lio/kuicksilver/quic/RefusalReason;
+	public static final field ConnectionLimit Lio/kuicksilver/quic/RefusalReason;
+	public static final field InvalidToken Lio/kuicksilver/quic/RefusalReason;
+	public static final field PerIpLimit Lio/kuicksilver/quic/RefusalReason;
+	public static final field ShuttingDown Lio/kuicksilver/quic/RefusalReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/kuicksilver/quic/RefusalReason;
+	public static fun values ()[Lio/kuicksilver/quic/RefusalReason;
 }
 
 public final class io/kuicksilver/quic/SocketDefunctException : java/io/IOException {

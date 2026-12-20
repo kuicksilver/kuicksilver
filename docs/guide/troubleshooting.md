@@ -1217,8 +1217,10 @@ Since 0.3.0 an HTTP/1.1 request head with more field lines than `http1 { maxFiel
 sees the request (RFC 9110 section 5.4, RFC 6585 section 5). A head larger than `http1 { maxRequestHeadSize }` (64 KiB)
 gets the same status. Browsers send a few dozen lines, so the usual cause is a client or proxy in front that adds many
 fields of its own. Raise the limit only as far as those clients need: `http1 { maxFieldLines = 200 }` (1..1,000), or
-`kuicksilver.http1.maxFieldLines` in application.conf ([Configuration](configuration.md)). HTTP/2 and HTTP/3 bound
-their field sections by size instead (`maxFieldSectionSize` of `http2 { settings { } }` and `http3 { settings { } }`).
+`kuicksilver.http1.maxFieldLines` in application.conf ([Configuration](configuration.md)). HTTP/2 and HTTP/3 requests
+have the same limit, `http2 { maxFieldLines }` and `http3 { maxFieldLines }` (100 by default; the `cookie` fields a
+client splits count as one): a request with more gets 431 on its stream and the connection serves the others. Their
+field sections are bounded by size as well (`maxFieldSectionSize` of `http2 { settings { } }` and `http3 { settings { } }`).
 
 ### A TCP connector stops accepting
 

@@ -300,7 +300,7 @@ internal fun offenderToStrike(
  * `http2 { repeatOffenderPenalty }`, one strike for its address ([offenderToStrike]: behind a PROXY protocol header the client it
  * names, or nobody). The
  * strike that starts a penalty is logged at debug level (many addresses may start one at once); the refusals that follow
- * are the warning, rate-limited per connector ([RefusalReporter]).
+ * are the warning, rate-limited per connector ([refusalLine], [io.kuicksilver.ktor.network.RateLimitedLog]).
  */
 private suspend fun KuicksilverApplicationEngine.strikeOffender(
     remote: InetSocketAddress?,
@@ -374,9 +374,18 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
     var answered = false
     var cancelled: CancellationException? = null
     try {
+        // RFC 9113 section 10.5.1, RFC 9110 section 5.4: a header section with more fields than the server processes gets
+        // 431 before anything looks at it, as an HTTP/1.1 head over `http1 { maxFieldLines }` does; the stream ends, the
+        // connection serves the client's other requests
+        if (fieldLineCount(r.fields) > configuration.http2.maxFieldLines) {
+            log.debug("HTTP/2 stream ${r.id}: ${fieldLineCount(r.fields)} fields, above http2 { maxFieldLines }: 431")
+            answered =
+                runCatching { r.respond(REQUEST_HEADER_FIELDS_TOO_LARGE, listOf("date" to httpDateNow()), endStream = true) }.isSuccess
+            return
+        }
         // RFC 8441 section 5: `:protocol = websocket` (an upgrade token, matched in any case, RFC 9110 section 7.8); the
         // connection only takes `:protocol` when it advertised SETTINGS_ENABLE_CONNECT_PROTOCOL (webSockets { overHttp2 })
-        val webSocket = r.method == "CONNECT" && r.protocol.equals(WebSocketOverH2.PROTOCOL, ignoreCase = true)
+        val webSocket = r.method == "CONNECT" && r.protocol.equals(WEBSOCKET_PROTOCOL, ignoreCase = true)
         if (r.method == "CONNECT" && !webSocket) {
             // a classic CONNECT (no tunnels here), or another protocol: RFC 9220 section 3's answer to an Extended CONNECT
             // for a protocol the server does not support

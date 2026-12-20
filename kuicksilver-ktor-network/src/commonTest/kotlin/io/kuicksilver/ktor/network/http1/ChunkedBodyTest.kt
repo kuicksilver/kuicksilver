@@ -1,19 +1,26 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-// Kept identical with kuicksilver-ktor-client's h1/ChunkedBodyTest.kt, as ChunkedBody.kt is.
-package io.kuicksilver.ktor.server.h1
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
+package io.kuicksilver.ktor.network.http1
 
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readBuffer
+import io.kuicksilver.io.ConnectionEndedException
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlinx.io.readByteArray
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
-/** The chunk-size line grammar of RFC 9112 section 7.1, strictly: `1*HEXDIG [ chunk-ext ] CRLF`. */
+/**
+ * The chunk-size line grammar of RFC 9112 section 7.1, strictly: `1*HEXDIG [ chunk-ext ] CRLF`. One decoder for both
+ * engines: the client reads response bodies with it, the server request bodies.
+ */
 class ChunkedBodyTest {
     private suspend fun decode(
         wire: String,
@@ -211,7 +218,7 @@ class ChunkedBodyTest {
 
     /**
      * A bare LF ends a trailer line only where [allowBareLf] (RFC 9112 section 2.2 MAY): the client always, the server
-     * with `http1 { allowBareLf }`. A bare CR is invalid either way.
+     * with `allowBareLf` (the client engine's `h1AllowBareLf`, the server engine's `http1 { allowBareLf }`). A bare CR is invalid either way.
      */
     @Test fun negative_bareLfInTrailersOnlyWhereAllowed() {
         for (wire in listOf("5\r\nhello\r\n0\r\nX-A: 1\n\r\n", "5\r\nhello\r\n0\r\nX-A: 1\r\n\n", "5\r\nhello\r\n0\r\n\n")) {
@@ -227,4 +234,58 @@ class ChunkedBodyTest {
         rejected("5\r\nhello\r\n0\r\n" + line.repeat(MAX_TRAILER_SECTION / line.length + 1) + "\r\n")
         accepted("5\r\nhello\r\n0\r\n" + line.repeat(MAX_TRAILER_SECTION / line.length - 1) + "\r\n", "hello")
     }
+
+    /**
+     * RFC 9112 section 8: a chunked message whose last chunk never came is incomplete. On either engine the peer's clean end
+     * is a [PeerTruncation] (an EOFException, so what catches one still does) whose cause is a
+     * [ConnectionEndedException.PeerClosed], and the body's reader sees the same failure, never a complete body. Before, the
+     * server's copy threw a bare EOFException, so a server could not tell the client's end from its own close.
+     */
+    @Test fun negative_truncatedBodyIsThePeersEnd() =
+        runTest {
+            // the cuts after a chunk's data and inside the trailer section too: the CRLF after the data and the trailer lines
+            // are read by nextByte, whose end is the peer's (Ktor's readByte had thrown an EOFException without a cause)
+            val cuts =
+                listOf(
+                    "5\r\nhel",
+                    "5\r\nhello",
+                    "5\r\nhello\r",
+                    "5\r\nhello\r\n",
+                    "5\r\nhello\r\n0\r\n",
+                    "5\r\nhello\r\n0\r\nA: 1\r\n",
+                    "",
+                )
+            for (wire in cuts) {
+                val out = ByteChannel()
+                val e =
+                    assertFailsWith<PeerTruncation>(wire.visible()) { decodeChunkedBody(ByteReadChannel(wire.encodeToByteArray()), out) }
+                assertIs<ConnectionEndedException.PeerClosed>(e.cause, wire.visible())
+                assertTrue(out.isClosedForWrite, wire.visible())
+                val seen = generateSequence(out.closedCause) { it.cause }.toList()
+                assertTrue(seen.any { it is PeerTruncation }, "the reader sees the truncation: ${wire.visible()}: $seen")
+            }
+        }
+
+    /** A grammar error stays the peer's malformed message, never a truncation (a server answers 400, not "client gone"). */
+    @Test fun negative_malformedBodyIsNoTruncation() =
+        runTest {
+            val e = assertFailsWith<IOException> { decode("5\r\nhelloXX0\r\n\r\n") }
+            assertIs<MalformedChunkedBodyException>(e)
+        }
+
+    /** [decodeChunkedBody]'s onComplete runs once, after the last chunk and the trailers, and not for a truncated body. */
+    @Test fun onCompleteRunsOnceForACompleteBodyOnly() =
+        runTest {
+            var complete = 0
+            decodeChunkedBody(
+                ByteReadChannel("5\r\nhello\r\n0\r\na: b\r\n\r\n".encodeToByteArray()),
+                ByteChannel(),
+                onComplete = { complete++ },
+            )
+            assertEquals(1, complete)
+            assertFailsWith<PeerTruncation> {
+                decodeChunkedBody(ByteReadChannel("5\r\nhello\r\n".encodeToByteArray()), ByteChannel(), onComplete = { complete++ })
+            }
+            assertEquals(1, complete)
+        }
 }

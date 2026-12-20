@@ -298,6 +298,25 @@ public class EndpointCore internal constructor(
     internal var droppedUndecryptable = 0L
     internal var droppedStateless = 0L
 
+    /** The refusals waiting for `ConnectionListener.onRefused`; null without a listener, so nothing is recorded then. */
+    internal val refusals: io.kuicksilver.quic.endpoint.RefusalReports? =
+        if (config.listener != null && config.server != null) {
+            io.kuicksilver.quic.endpoint
+                .RefusalReports()
+        } else {
+            null
+        }
+
+    /** [refusals] at [now]: reporting only, what the client is sent does not depend on it. */
+    @OptIn(ExperimentalKuicksilverApi::class)
+    internal fun refused(
+        remote: InetSocketAddress,
+        reason: RefusalReason,
+        now: TimeMark,
+    ) {
+        refusals?.record(remote, reason, now.nanos)
+    }
+
     /**
      * The address family the endpoint's socket cannot set DF for ([DfFamilyRestricted]): a client Initial from it is dropped
      * before any state (no Retry, no Version Negotiation), as nothing could answer it without DF (RFC 9000 section 14).
@@ -368,6 +387,7 @@ public class EndpointCore internal constructor(
             loadBalancerNoncesExhausted = lbNoncesExhausted,
             loadBalancerReservationFailures = lbReservationFailures,
             loadBalancerNoncesWasted = (route as? QuicLbRoute)?.wasted ?: 0L,
+            connectionsRefusedUnreported = refusals?.unreported ?: 0L,
         )
 
     /**

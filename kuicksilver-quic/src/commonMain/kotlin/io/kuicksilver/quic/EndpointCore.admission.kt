@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(InternalKuicksilverApi::class)
+@file:OptIn(InternalKuicksilverApi::class, io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 
 package io.kuicksilver.quic
 
@@ -61,6 +61,7 @@ internal fun EndpointCore.admitOne(
     }
     if (check == TokenCheck.Invalid || check == TokenCheck.Expired) { // RFC 9000 section 8.1.2: refuse with INVALID_TOKEN, statelessly
         invalidTokens++
+        refused(from, RefusalReason.InvalidToken, now)
         statelessInitialClose(data, profile, from, TransportError.INVALID_TOKEN, now)
         return false
     }
@@ -68,12 +69,14 @@ internal fun EndpointCore.admitOne(
         // RFC 9000 sections 8.1.2-8.1.4 and 17.2.5.3: the token belongs to the Initial whose DCID is the Retry SCID; under another
         // DCID it is a replay (or a copy), refused the same way
         invalidTokens++
+        refused(from, RefusalReason.InvalidToken, now)
         statelessInitialClose(data, profile, from, TransportError.INVALID_TOKEN, now)
         return false
     }
     if (shuttingDown) {
         // QuicEndpoint.shutdown: the refusal of a full accept queue (RFC 9000 section 5.2.2), for every new client
         refusedShutdown++
+        refused(from, RefusalReason.ShuttingDown, now)
         statelessInitialClose(data, profile, from, TransportError.CONNECTION_REFUSED, now)
         return false
     }
@@ -81,12 +84,14 @@ internal fun EndpointCore.admitOne(
     if (slots.total >= config.maxConnections) {
         initialsDropped++
         refusedLimits++
+        refused(from, RefusalReason.ConnectionLimit, now)
         return false
     }
     if (acceptBacklog() >= config.acceptQueue) {
         // RFC 9000 section 5.2.2: refuse before any handshake state, statelessly and under the rate limit (quic-go
         // sendConnectionRefused); only connections waiting for accept() count, never handshakes in flight (threat-model 3.2)
         acceptQueueRefusals++
+        refused(from, RefusalReason.AcceptQueueFull, now)
         statelessInitialClose(data, profile, from, TransportError.CONNECTION_REFUSED, now)
         return false
     }
@@ -96,6 +101,8 @@ internal fun EndpointCore.admitOne(
     if (fromIp < 0) {
         initialsDropped++
         refusedLimits++
+        val perIp = fromIp == io.kuicksilver.quic.endpoint.ConnectionSlots.PER_IP_FULL
+        refused(from, if (perIp) RefusalReason.PerIpLimit else RefusalReason.ConnectionLimit, now)
         // behind NAT or a proxy many clients share an address: say why they are refused, at most once per 5 minutes
         if (fromIp == io.kuicksilver.quic.endpoint.ConnectionSlots.PER_IP_FULL && slots.perIpWarningDue(now.nanos)) {
             config.logger.emit(LogLevel.Warn) {
@@ -162,11 +169,13 @@ private fun EndpointCore.admitValidated(
         AdmissionDecision.Drop -> {
             initialsDropped++
             refusedAdmission++
+            refused(from, RefusalReason.AdmissionPolicy, now)
             return false
         }
 
         is AdmissionDecision.Close -> {
             refusedAdmission++
+            refused(from, RefusalReason.AdmissionPolicy, now)
             statelessInitialClose(data, profile, from, decision.code, now)
             return false
         }
@@ -177,6 +186,7 @@ private fun EndpointCore.admitValidated(
             if (check is TokenCheck.Valid) {
                 admissionContractViolations++
                 initialsDropped++
+                refused(from, RefusalReason.AdmissionPolicy, now) // the policy's fault: dropped, never a second Retry
                 return false
             }
             if (!limiter.allow(from, now)) {

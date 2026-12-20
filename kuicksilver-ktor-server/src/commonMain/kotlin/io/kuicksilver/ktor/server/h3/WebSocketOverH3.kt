@@ -5,7 +5,6 @@
 package io.kuicksilver.ktor.server.h3
 
 import io.ktor.http.Headers
-import io.ktor.http.HeadersBuilder
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.PipelineCall
@@ -27,6 +26,7 @@ import io.kuicksilver.ktor.server.h2.WebSocketOverH2
 import io.kuicksilver.ktor.server.releaseHeldEndOnStop
 import io.kuicksilver.ktor.server.startServerWebSocket
 import io.kuicksilver.ktor.server.webSocketHandshakeRefusal
+import io.kuicksilver.ktor.server.webSocketUpgradeHeaders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -35,8 +35,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
-import kotlin.io.encoding.Base64
-import kotlin.random.Random
 
 /**
  * WebSockets over HTTP/3 (RFC 9220) for Ktor's `webSocket {}` routes: an Extended CONNECT with
@@ -44,20 +42,8 @@ import kotlin.random.Random
  * `Connection: Upgrade`, `Upgrade: websocket` and a `Sec-WebSocket-Key` — and the upgrade is answered with `:status 200`.
  */
 internal object WebSocketOverH3 {
-    const val PROTOCOL: String = "websocket"
-
-    /** The synthetic HTTP/1.1 upgrade headers for an Extended CONNECT request. */
-    fun upgradeHeaders(r: Http3ServerRequest): Headers {
-        val b = HeadersBuilder()
-        H3Call.appendFields(b, r)
-        if (b["host"] == null) r.authority?.let { b.append("host", it) }
-        b["connection"] = "Upgrade"
-        b["upgrade"] = PROTOCOL
-        // the client's sec-websocket-version is used as defined in RFC 6455 (RFC 8441 section 5): none, or one other than
-        // 13, is refused (webSocketHandshakeRefusal), never made up here. RFC 9220 has no key: Ktor's handshake needs one
-        if (b["sec-websocket-key"] == null) b.append("sec-websocket-key", Base64.encode(Random.nextBytes(16)))
-        return b.build()
-    }
+    /** The synthetic HTTP/1.1 upgrade headers for an Extended CONNECT request ([webSocketUpgradeHeaders], as over HTTP/2). */
+    fun upgradeHeaders(r: Http3ServerRequest): Headers = webSocketUpgradeHeaders(r.headers.fields, r.authority)
 
     /**
      * Headers of the 101 that Ktor produced, minus what RFC 9220 section 3 leaves out of the `:status 200` answer, and

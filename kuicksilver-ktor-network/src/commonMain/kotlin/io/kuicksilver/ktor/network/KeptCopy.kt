@@ -47,3 +47,11 @@ public suspend fun ByteReadChannel.copyToKeepingCause(
     }
     return limit - remaining
 }
+
+/**
+ * How many links of a failure's cause chain the engines look through for a cause they act on (a stop, a lost endpoint, a
+ * setup that ran under its cap): enough for coroutines' recovered copies and the wrappers on the way, and a bound on a
+ * chain that loops. The one value of both engines.
+ */
+@InternalKuicksilverApi
+public const val MAX_CAUSE_DEPTH: Int = 16

@@ -14,6 +14,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.availableForRead
 import io.kuicksilver.io.keptCause
+import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.TrustConfig
@@ -232,7 +233,11 @@ internal class SetupTimedOut(
 ) : Exception("no QUIC connection within the connect timeout")
 
 /** Whether this failure is a setup timeout that ran under a capped budget, its own call's or another's it joined. */
-internal fun Throwable.ranUnderCap(): Boolean = generateSequence(this) { it.cause }.take(16).any { it is SetupTimedOut && it.capped }
+internal fun Throwable.ranUnderCap(): Boolean =
+    generateSequence(this) { it.cause }.take(MAX_CAUSE_DEPTH).any {
+        it is SetupTimedOut &&
+            it.capped
+    }
 
 /**
  * Whether [failure] is only a timeout ([isSetupTimeout]) under a capped budget, [capped] (the call's own) or the one of a
@@ -366,7 +371,10 @@ internal fun isEventStream(value: String): Boolean =
 /**
  * The TLS configuration of a connection to [host] with [alpn]: the same trust, pins and identity for HTTP/3 and its
  * HTTP/1.1 fallback (threat-model 3.18); SNI and verification use the origin's host, an IPv6 literal without its zone
- * ([wireHost]: the certificate names the address, and a zone is this host's own).
+ * ([wireHost]: the certificate names the address, and a zone is this host's own), in lower case (ASCII letters, RFC 9110
+ * section 4.2.3: the host is case-insensitive) on every transport, as an HTTP/3 target keeps it, so one origin names one
+ * server however its URL spells the host, and within TCP its connections share one key of the TCP ticket cache (HTTP/3
+ * keeps a cache of its own).
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal fun KuicksilverEngineConfig.tlsConfigFor(
@@ -377,7 +385,7 @@ internal fun KuicksilverEngineConfig.tlsConfigFor(
     // what the connection offers for ECH (RFC 9849), from its EchRoute; null: none, GREASE as configured
     ech: EchRoute.Offer? = null,
 ): TlsConfig {
-    val name = wireHost(host)
+    val name = asciiLowercase(wireHost(host))
     return tlsConfig(TlsRole.Client) {
         // the connection decides these: one configuration per endpoint, the retry's after a rejection. Every connection of an
         // ECH route is TLS 1.3 only, the retry after a rejection included, also when it offers nothing (RFC 9849 section 6.1:

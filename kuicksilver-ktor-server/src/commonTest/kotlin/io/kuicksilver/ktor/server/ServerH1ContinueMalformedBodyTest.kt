@@ -36,8 +36,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Through the real server: a request with `Expect: 100-continue` gets the engine's `100 Continue` (TcpListener writes it
  * through the handler's counted output as an interim response), the client then sends a chunked body whose read fails as
- * malformed (the pipeline's malformed outcome, forced with [bodyReadStartForTest]: a broken chunk alone is a client error
- * that ends the connection), and the handler wrote nothing. The 400 must follow the 100 directly (RFC 9110 section 15.2:
+ * malformed (the pipeline's malformed outcome, forced with [bodyReadStartForTest] so that it comes at a chosen point;
+ * a broken chunk gets it too, ServerH1MalformedChunkTest), and the handler wrote nothing. The 400 must follow the 100 directly (RFC 9110 section 15.2:
  * a final response after an interim one), and the connection must close after it. Were the 100 counted as the handler's
  * (its output not the counted one, or the interim counted), the response would be cut with a reset instead. Two orders:
  * the read fails once the client had the 100 and sent its chunk (the pipeline decides after the 100), or while the

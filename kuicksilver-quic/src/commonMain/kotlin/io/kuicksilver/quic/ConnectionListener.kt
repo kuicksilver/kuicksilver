@@ -56,6 +56,68 @@ public interface ConnectionListener {
         connection: ConnectionInfo,
         reason: QuicException.ConnectionLost,
     ) {}
+
+    /**
+     * A server endpoint refused the client at [remote] before it became a connection, for [reason] (no [onOpened] or
+     * [onClosed] comes for it). Only final refusals are reported: a Version Negotiation packet or a Retry asks the client
+     * to come back and is counted (`EndpointStats.versionNegotiations`, `retriesSent`), not reported. Reporting only: the
+     * refusal and what the endpoint sends the client (a CONNECTION_CLOSE unless the stateless rate limit drops it, or
+     * nothing) are the same with or without a listener (RFC 9000 sections 5.2.2 and 8.1).
+     *
+     * [remote] is the source address the datagram claims, not a validated one (for [RefusalReason.InvalidToken] the token
+     * was ours, issued to that address, but it still proves nothing now): anyone can send an Initial in another's name,
+     * so it must not drive a block of that address on its own.
+     *
+     * Peers trigger these, so they are bounded: each endpoint loop reports at most [MAX_REFUSALS_REPORTED_PER_SECOND]
+     * a second, and counts the rest in `EndpointStats.connectionsRefusedUnreported`. The counters of `EndpointStats` see
+     * every refusal. Called on the endpoint loop after the receive batch that caused it, so it must return quickly; an
+     * exception out of it is logged and counted in `listenerFailures`. Refusals still waiting when the loop ends are
+     * dropped.
+     */
+    @ExperimentalKuicksilverApi
+    public fun onRefused(
+        remote: InetSocketAddress,
+        reason: RefusalReason,
+    ) {}
+
+    /** The bound of [onRefused]. */
+    public companion object {
+        /** The most [onRefused] calls one endpoint loop makes per second; refusals beyond it are counted, not reported. */
+        public const val MAX_REFUSALS_REPORTED_PER_SECOND: Int = 64
+    }
+}
+
+/**
+ * Why a server endpoint turned a client away before it became a connection ([ConnectionListener.onRefused]). Each
+ * reason names one decision of the admission path, in the order the endpoint takes them.
+ */
+@ExperimentalKuicksilverApi
+public enum class RefusalReason {
+    /**
+     * The Initial carried a Retry token of ours that expired, was damaged or answers another connection ID: refused with
+     * INVALID_TOKEN, sent unless rate-limited (RFC 9000 sections 8.1.2 and 17.2.5.3). A NEW_TOKEN token that does not
+     * validate is treated as no token and is not a refusal.
+     */
+    InvalidToken,
+
+    /** The endpoint is shutting down (`QuicEndpoint.shutdown`): refused with CONNECTION_REFUSED unless rate-limited (RFC 9000 section 5.2.2). */
+    ShuttingDown,
+
+    /** The endpoint holds `maxConnections` connections: the Initial was dropped. */
+    ConnectionLimit,
+
+    /** The client's address holds `maxConnectionsPerIp` connections (ports ignored): the Initial was dropped. */
+    PerIpLimit,
+
+    /** `acceptQueue` connections wait for `accept()`: refused with CONNECTION_REFUSED unless rate-limited (RFC 9000 section 5.2.2). */
+    AcceptQueueFull,
+
+    /**
+     * The [ConnectionAdmission] policy dropped or refused the attempt ([AdmissionDecision.Drop], [AdmissionDecision.Close],
+     * a policy that threw), or asked for a second Retry of a client that already brought our token back (dropped). A
+     * [AdmissionDecision.Close] sends its CONNECTION_CLOSE unless rate-limited.
+     */
+    AdmissionPolicy,
 }
 
 /** The 0-RTT outcome a [ConnectionListener] hears (RFC 9001 section 4.6.2). */

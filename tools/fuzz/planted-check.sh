@@ -5,21 +5,24 @@
 # build/planted-check/tree, plants known bugs in that copy, and runs the targets' regression inputs there
 # (`client.h1Response`, `server.h1Request`). Each plant must make its target fail on the committed input written for it
 # (tools/fuzz/gen-h1-seeds.py) with the expected message; a plant the target lets pass means the target no longer reaches
-# that code or no longer reports what goes wrong there. The plants:
-#   client-chunk   a client chunk of 0x1f3 bytes throws IllegalStateException     seed-chunk-1f3 of h1Response
+# that code or no longer reports what goes wrong there. A plant in the code both engines share (kuicksilver-ktor-network's
+# http1/ChunkedBody.kt and http1/FramingFields.kt) must make both targets fail, each on its own input: one break, caught
+# from both sides. The plants (input: the one each target must fail on):
+#   chunk          a chunk of 0x1f3 bytes throws IllegalStateException (shared)    seed-chunk-1f3 of h1Response
+#                  (the server's pipeline answers it with a 400; the sequential   seed-chunk-1f3 of h1Request
+#                  pass must report it)
 #   client-lf      the line end after a field X-B is a bare LF                      seed-obsfold of h1Response
 #   client-limit   a response head may take 64 bytes more than its limit           seed-head-over-limit of h1Response
 #   client-length  a Content-Length 5 body gets one byte more                        seed-length of h1Response
 #   client-head    the answer to HEAD is read as having a body                       seed-head-request of h1Response
-#   server-chunk   a request chunk of 0x1f3 bytes throws IllegalStateException    seed-chunk-1f3 of h1Request
-#                  (the pipeline answers it with a 400; the sequential pass must report it)
-#   server-hang    a request chunk of 0x2a7 bytes waits 40 s before it is read    seed-chunk-2a7 of h1Request
-#                  (the connection ends only after that wait: it is still open at virtual time 0)
+#   server-hang    a chunk of 0x2a7 bytes waits 40 s before it is read (shared;   seed-chunk-2a7 of h1Request
+#                  only the request corpus has such a chunk: the connection ends only after that wait, so it is still
+#                  open at virtual time 0)
 #   server-content the 400 to a HEAD request carries content                         seed-refused-head of h1Request
 #   server-reset   every response is followed by a reset (IllegalStateException)    seed-get of h1Request
 #   server-drop    the pipeline stops reading after a safe request                  seed-pipelined of h1Request
-#   client-te      `chunked, gzip` is read as chunked-final (the client's FramingFields)  seed-te-chunked-not-final of h1Response
-#   server-te      the same in the server's FramingFields                            seed-te-chunked-not-final of h1Request
+#   te             `chunked, gzip` is read as chunked-final (shared FramingFields)  seed-te-chunked-not-final of h1Response
+#                                                                                   seed-te-chunked-not-final of h1Request
 #   server-head    a request head with the method BREW throws IllegalStateException  seed-second-head of h1Request
 #                  (the second head of a connection: the pipeline answers it with a 400)
 # To check that fuzzing finds a plant, not only the input written for it: delete that seed in the copy and run
@@ -48,19 +51,16 @@ for group in 1 2 3; do
 python3 -I - "$copy" "$root" "$group" <<'PY'
 import sys, os
 root, original, group = sys.argv[1], sys.argv[2], int(sys.argv[3])
-client = "kuicksilver-ktor-client/src/commonMain/kotlin/io/kuicksilver/ktor/client/h1/ChunkedBody.kt"
-server = "kuicksilver-ktor-server/src/commonMain/kotlin/io/kuicksilver/ktor/server/h1/ChunkedBody.kt"
+chunked = "kuicksilver-ktor-network/src/commonMain/kotlin/io/kuicksilver/ktor/network/http1/ChunkedBody.kt"
 head = "kuicksilver-ktor-server/src/commonMain/kotlin/io/kuicksilver/ktor/server/h1/RequestHeadCheck.kt"
 size = "            val chunkSize = parseChunkSize(input)\n"
 rhead = "kuicksilver-ktor-client/src/commonMain/kotlin/io/kuicksilver/ktor/client/h1/ResponseHead.kt"
 exchange = "kuicksilver-ktor-client/src/commonMain/kotlin/io/kuicksilver/ktor/client/h1/H1Exchange.kt"
 pipeline = "kuicksilver-ktor-server/src/commonMain/kotlin/io/kuicksilver/ktor/server/h1/ServerPipeline.kt"
-fields_c = "kuicksilver-ktor-client/src/commonMain/kotlin/io/kuicksilver/ktor/client/h1/FramingFields.kt"
-fields_s = "kuicksilver-ktor-server/src/commonMain/kotlin/io/kuicksilver/ktor/server/h1/FramingFields.kt"
+fields = "kuicksilver-ktor-network/src/commonMain/kotlin/io/kuicksilver/ktor/network/http1/FramingFields.kt"
 first_only = "    if (result.size > 1 && result[0].name == \"chunked\") return listOf(result[0])\n    return result\n"
 plants = [
-    (fields_c, "    return result\n}\n", first_only + "}\n"),
-    (fields_s, "    return result\n}\n", first_only + "}\n"),
+    (fields, "    return result\n}\n", first_only + "}\n"),
     (pipeline, "            if (!head) bytes(BAD_REQUEST_BODY)\n", "            bytes(BAD_REQUEST_BODY)\n"),
     (pipeline, "        closedCause?.let { throw it }\n    } catch (thrown: Throwable) {\n",
      "        closedCause?.let { throw it }\n        if (sent) throw IllegalStateException(\"PLANTED-reset\")\n    } catch (thrown: Throwable) {\n"),
@@ -78,9 +78,8 @@ plants = [
      "            if (taken == maxBytes + 64) throw responseHeadTooLarge(maxBytes)\n"),
     (rhead, "            val window = minOf(from.size, (maxBytes - taken).toLong())\n",
      "            val window = minOf(from.size, (maxBytes + 64 - taken).toLong())\n"),
-    (client, size, size + '            if (chunkSize == 0x1f3L) throw IllegalStateException("PLANTED-client-chunk")\n'),
-    (server, size, size + '            if (chunkSize == 0x1f3L) throw IllegalStateException("PLANTED-server-chunk")\n'
-                          '            if (chunkSize == 0x2a7L) kotlinx.coroutines.delay(40_000)\n'),
+    (chunked, size, size + '            if (chunkSize == 0x1f3L) throw IllegalStateException("PLANTED-chunk")\n'
+                           '            if (chunkSize == 0x2a7L) kotlinx.coroutines.delay(40_000)\n'),
     (head, "internal suspend fun HeadLimitedInput.checkRequestHead() {\n    val buffer = readBuffer.buffer\n",
      "internal suspend fun HeadLimitedInput.checkRequestHead() {\n    val buffer = readBuffer.buffer\n"
      "    if (awaitContent(5) && buffer.size >= 5 && buffer[0] == 'B'.code.toByte() && buffer[1] == 'R'.code.toByte() &&\n"
@@ -115,16 +114,16 @@ python3 -I - "$copy" "$group" <<'PY' || bad=1
 import sys, os, re, html
 root, group = sys.argv[1], int(sys.argv[2])
 results = "build/test-results/jvmTest/TEST-io.kuicksilver.ktor.{0}.fuzz.{1}.xml"
-expect = [  # plant, module, class, input, text the failure must contain
-    ("client-chunk", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-chunk-1f3", "PLANTED-client-chunk"),
+expect = [  # plant, module, class, input, text the failure must contain; a shared plant has a row for each target
+    ("chunk", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-chunk-1f3", "PLANTED-chunk"),
+    ("chunk", "kuicksilver-ktor-server", ("server", "H1RequestFuzzTest"), "seed-chunk-1f3", "PLANTED-chunk"),
     ("client-lf", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-obsfold", "an LF without CR"),
     ("client-limit", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-head-over-limit", "a head that took"),
     ("client-length", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-length", "for Content-Length 5"),
     ("client-head", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-head-request", "a body for HEAD"),
-    ("server-chunk", "kuicksilver-ktor-server", ("server", "H1RequestFuzzTest"), "seed-chunk-1f3", "PLANTED-server-chunk"),
     ("server-content", "kuicksilver-ktor-server", ("server", "H1RequestFuzzTest"), "seed-refused-head", "Connection: close"),
-    ("client-te", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-te-chunked-not-final", "Transfer-Encoding [chunked, gzip]"),
-    ("server-te", "kuicksilver-ktor-server", ("server", "H1RequestFuzzTest"), "seed-te-chunked-not-final", "Transfer-Encoding [chunked, gzip]"),
+    ("te", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-te-chunked-not-final", "Transfer-Encoding [chunked, gzip]"),
+    ("te", "kuicksilver-ktor-server", ("server", "H1RequestFuzzTest"), "seed-te-chunked-not-final", "Transfer-Encoding [chunked, gzip]"),
     ("server-reset", "kuicksilver-ktor-server", ("server", "H1RequestFuzzTest"), "seed-get", "reset by an unexpected failure"),
     ("server-drop", "kuicksilver-ktor-server", ("server", "H1RequestFuzzTest"), "seed-pipelined", "final response(s) to"),
     ("server-hang", "kuicksilver-ktor-server", ("server", "H1RequestFuzzTest"), "seed-chunk-2a7", "still open"),
@@ -137,17 +136,17 @@ for plant, module, cls, case, text in expect:
         continue
     p = os.path.join(root, module, results.format(*cls))
     if not os.path.exists(p):
-        print(f"FAIL {plant}: no test results ({p}); see build/planted-check/gradle.log"); bad += 1; continue
+        print(f"FAIL {plant} ({cls[1]}): no test results ({p}); see build/planted-check/gradle.log"); bad += 1; continue
     found = None
     for m in re.finditer(r'<testcase name="([^"]*)"[^>]*?(/>|>(.*?)</testcase>)', open(p).read(), re.S):
         if case in m.group(1):
             found = html.unescape(m.group(3) or "")
     if found is None:
-        print(f"FAIL {plant}: input {case} did not run"); bad += 1
+        print(f"FAIL {plant} ({cls[1]}): input {case} did not run"); bad += 1
     elif text not in found:
-        print(f"FAIL {plant}: input {case} passed or failed otherwise (want '{text}')"); bad += 1
+        print(f"FAIL {plant} ({cls[1]}): input {case} passed or failed otherwise (want '{text}')"); bad += 1
     else:
-        print(f"ok   {plant}: {case} fails with '{text}'")
+        print(f"ok   {plant} ({cls[1]}): {case} fails with '{text}'")
 sys.exit(1 if bad else 0)
 PY
 cd "$root"

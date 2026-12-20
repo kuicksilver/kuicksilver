@@ -1,11 +1,15 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.client.h1
 
 import io.ktor.http.cio.ParserException
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ClosedReadChannelException
 import io.ktor.utils.io.InternalAPI
+import io.kuicksilver.ktor.network.http1.PeerTruncation
+import io.kuicksilver.ktor.network.http1.isTcharByte
 import kotlinx.io.Buffer
 import kotlinx.io.InternalIoApi
 import kotlinx.io.indexOf
@@ -288,12 +292,6 @@ private fun checkFieldName(line: ByteArray) {
     if (i == 0 || i == line.size || line[i] != ':'.code.toByte()) {
         throw ParserException("A field line whose name is not a token followed by a colon (RFC 9110 section 5.1)")
     }
-}
-
-/** tchar (RFC 9110 section 5.6.2) as a byte; the response head and the chunked coding's lines share it. */
-internal fun isTcharByte(b: Byte): Boolean {
-    val c = b.toInt() and 0xFF
-    return c in 'a'.code..'z'.code || c in 'A'.code..'Z'.code || c in '0'.code..'9'.code || c.toChar() in "!#$%&'*+-.^_`|~"
 }
 
 /** A CTL other than HTAB (RFC 5234 appendix B.1): 0x00-0x08, 0x0A-0x1F, 0x7F. */

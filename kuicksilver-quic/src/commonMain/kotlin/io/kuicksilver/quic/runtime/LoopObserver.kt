@@ -118,6 +118,22 @@ internal class LoopObserver(
         notify(rt, "onPathsUpdated") { onPathsUpdated(it, paths) }
     }
 
+    /** A client turned away before it became a connection ([ConnectionListener.onRefused]); the endpoint core bounds how many come. */
+    fun refused(
+        remote: io.ktor.network.sockets.InetSocketAddress,
+        reason: io.kuicksilver.quic.RefusalReason,
+    ) {
+        if (debug) logger.emit(LogLevel.Debug) { "refused a client from $remote: $reason" }
+        val l = listener ?: return
+        try {
+            l.onRefused(remote, reason)
+        } catch (e: Throwable) {
+            // a CancellationException too, as in notify: the callback is not suspending
+            listenerFailures++
+            logger.emit(LogLevel.Warn, e) { "connection listener failed in onRefused" }
+        }
+    }
+
     /** [rt]'s qlog sink failed: tracing stopped for that connection, the connection goes on. */
     fun qlogFailed(
         rt: ConnectionRuntime,

@@ -461,6 +461,7 @@ start with a PROXY protocol header (v1 or v2) from one of the trusted sources, b
 |---|---|---|---|---|---|---|
 | `enabled` | `Boolean` | `true` | 0.3.0 | stable | | serve HTTP/2 on the TLS connectors: ALPN offers `h2`, then `http/1.1`, so a client that offers both gets HTTP/2 (TLS 1.3, and TLS 1.2 with `tls { versions = Tls12And13 }`); `false` keeps HTTP/1.1 alone, as in 0.2. Plain connectors serve h2c only with their own `h2c` |
 | `repeatOffenderPenalty` | `Duration?` | `null` (off) | 0.3.0 | experimental | 🔒 | an address whose HTTP/2 connections end in a flood limit three times within a minute has its TCP connections closed at accept for this long (IPv6 by its /56); only for a server that sees real client addresses, never behind a NAT or a source-rewriting load balancer |
+| `maxFieldLines` | `Int` | `100` | 0.3.0 | stable | 🔒 | the most fields of an HTTP/2 request's header section (pseudo-header fields not counted, split `cookie` fields as one); a request with more gets 431 on its stream, the connection stays; 1..1,000 |
 
 ### `configure { http3 { } }`
 
@@ -484,6 +485,7 @@ UDP port open.
 | `altSvcPort` | `Int?` | `null` | 0.3.0 | experimental | | the UDP port the engine's `Alt-Svc` names, when clients reach HTTP/3 on another port than the bound one (a container or NAT port mapping: 8443 inside, 443 outside); `null` for the connector's own port. Only what is advertised changes; the engine's rules for when to advertise stay |
 | `altSvcMaxAge` | `Duration` | 86400 s | 0.3.0 | stable | | the `ma` of the engine's `Alt-Svc`: how long a client may remember HTTP/3 after the last response that announced it; whole seconds, at least 1 |
 | `required` | `Boolean` | `false` | 0.3.0 | stable | | fail the start when a TLS connector cannot serve HTTP/3 (no QUIC server on the platform, no Don't Fragment, no free TCP and UDP pair), instead of starting on HTTP/2 and HTTP/1.1 with a warning; also refuses `enabled = false` and a server without a TLS connector |
+| `maxFieldLines` | `Int` | `100` | 0.3.0 | stable | 🔒 | the most fields of an HTTP/3 request's header section (pseudo-header fields not counted, split `cookie` fields as one); a request with more gets 431 on its stream, the connection stays; 1..1,000 |
 | `idleTimeout` | `Duration?` | 45 s | 0.3.0 | experimental | | how long an HTTP/3 connection stays open without a request before it gets GOAWAY and is closed (a request in flight, a WebSocket, a WebTransport session or a tunnel is never idle), and how long a request body may send no byte before the handler's read fails and the client gets 408; `null` turns both off. Not the QUIC idle timeout (`quic { maxIdleTimeout }`), which a client's PINGs keep from firing |
 | `connectUdp` | `Boolean` | `false` | 0.3.0 | experimental | 🔒 | take CONNECT-UDP requests (RFC 9298, ADR-0024) into the pipeline for `connectUdp(proxy)` routes; without it they are answered 501 ([CONNECT-UDP over HTTP/3](server.md#connect-udp-over-http3-experimental)) |
 
@@ -624,12 +626,14 @@ and a key of 0.2.x or of an earlier 0.3.0 snapshot names the key that replaced i
 | `kuicksilver.http1.maxFieldLines` | 1..1000 | 100 | 0.3.0 | `http1 { maxFieldLines }` |
 | `kuicksilver.http2.enabled` | `true`/`false` | `true` | 0.3.0 | `http2 { enabled }` |
 | `kuicksilver.http2.repeatOffenderPenalty` | a duration, or `off` | `off` | 0.3.0 | `http2 { repeatOffenderPenalty }` |
+| `kuicksilver.http2.maxFieldLines` | 1..1000 | 100 | 0.3.0 | `http2 { maxFieldLines }` |
 | `kuicksilver.http3.enabled` | `true`/`false` | `true` | 0.3.0 | `http3 { enabled }` |
 | `kuicksilver.http3.altSvc` | `true`/`false` | `true` | 0.3.0 | `http3 { altSvc }` |
 | `kuicksilver.http3.idleTimeout` | a duration, or `off` | 45 s | 0.3.0 | `http3 { idleTimeout }` |
 | `kuicksilver.http3.altSvcPort` | 1..65535 | the connector's port | 0.3.0 | `http3 { altSvcPort }` |
 | `kuicksilver.http3.altSvcMaxAge` | a duration in whole seconds | 24 h | 0.3.0 | `http3 { altSvcMaxAge }` |
 | `kuicksilver.http3.required` | `true`/`false` | `false` | 0.3.0 | `http3 { required }` |
+| `kuicksilver.http3.maxFieldLines` | 1..1000 | 100 | 0.3.0 | `http3 { maxFieldLines }` |
 | `kuicksilver.http3.earlyData.enabled` | `true`/`false` | `false` | 0.3.0 | `http3 { earlyData { enabled } }` (the policy is code only) |
 | `kuicksilver.http3.endpoint.loops` | 1..255 | 1 | 0.3.0 | `http3 { endpoint { loops } }` |
 | `kuicksilver.http3.endpoint.maxConnections` | at least 1 | 10 000 | 0.3.0 | `http3 { endpoint { maxConnections } }` |

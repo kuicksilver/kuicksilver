@@ -4,9 +4,6 @@ package io.kuicksilver.ktor.client
 
 import io.ktor.client.HttpClient
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
-import kotlin.concurrent.atomics.AtomicLong
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlin.time.Duration
 
 /**
  * Takes every HTTP/3 connection of this client out of use (docs/guide/client-http3.md, "Turning HTTP/3 off remotely"): each
@@ -21,28 +18,4 @@ import kotlin.time.Duration
 @ExperimentalKuicksilverApi
 public suspend fun HttpClient.closeHttp3Connections() {
     (engine as? KuicksilverEngine)?.closeHttp3Connections()
-}
-
-/** At most one `true` from [tryAcquire] per [interval] of [clock] (milliseconds): a warning that must not flood the log. */
-@OptIn(ExperimentalAtomicApi::class)
-internal class RateLimitedWarning(
-    interval: Duration,
-    @kotlin.concurrent.Volatile var clock: () -> Long, // a var for tests
-) {
-    private val intervalMillis = interval.inWholeMilliseconds
-    private val last = AtomicLong(NEVER)
-
-    /** Whether to warn now; true at most once per interval, also under concurrent callers. */
-    fun tryAcquire(): Boolean {
-        val now = clock()
-        while (true) {
-            val prev = last.load()
-            if (prev != NEVER && now - prev < intervalMillis) return false
-            if (last.compareAndSet(prev, now)) return true
-        }
-    }
-
-    private companion object {
-        const val NEVER = Long.MIN_VALUE
-    }
 }

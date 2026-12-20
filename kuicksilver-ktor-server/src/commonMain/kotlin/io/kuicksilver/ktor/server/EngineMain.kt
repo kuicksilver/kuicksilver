@@ -97,12 +97,14 @@ public object EngineMain {
             "kuicksilver.http1.maxFieldLines",
             "kuicksilver.http2.enabled",
             "kuicksilver.http2.repeatOffenderPenalty",
+            "kuicksilver.http2.maxFieldLines",
             "kuicksilver.http3.enabled",
             "kuicksilver.http3.altSvc",
             "kuicksilver.http3.idleTimeout",
             "kuicksilver.http3.altSvcPort",
             "kuicksilver.http3.altSvcMaxAge",
             "kuicksilver.http3.required",
+            "kuicksilver.http3.maxFieldLines",
             "kuicksilver.http3.earlyData.enabled",
             "kuicksilver.http3.endpoint.loops",
             "kuicksilver.http3.endpoint.maxConnections",
@@ -266,12 +268,14 @@ public object EngineMain {
         k.int("kuicksilver.http1.maxFieldLines") { http1.maxFieldLines = it }
         k.boolean("kuicksilver.http2.enabled") { http2.enabled = it }
         k.durationOrOff("kuicksilver.http2.repeatOffenderPenalty") { http2.repeatOffenderPenalty = it }
+        k.int("kuicksilver.http2.maxFieldLines") { http2.maxFieldLines = it }
         k.boolean("kuicksilver.http3.enabled") { http3.enabled = it }
         k.boolean("kuicksilver.http3.altSvc") { http3.altSvc = it }
         k.durationOrOff("kuicksilver.http3.idleTimeout") { http3.idleTimeout = it }
         k.int("kuicksilver.http3.altSvcPort") { http3.altSvcPort = it }
         k.duration("kuicksilver.http3.altSvcMaxAge") { http3.altSvcMaxAge = it }
         k.boolean("kuicksilver.http3.required") { http3.required = it }
+        k.int("kuicksilver.http3.maxFieldLines") { http3.maxFieldLines = it }
         k.boolean("kuicksilver.http3.earlyData.enabled") { http3.earlyData.enabled = it }
         k.int("kuicksilver.http3.endpoint.loops") { http3.endpoint.loops = it }
         k.int("kuicksilver.http3.endpoint.maxConnections") { http3.endpoint.maxConnections = it }

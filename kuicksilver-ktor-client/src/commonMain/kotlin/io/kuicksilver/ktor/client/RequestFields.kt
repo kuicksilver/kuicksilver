@@ -59,13 +59,3 @@ internal fun hostFieldDiffers(request: HttpRequestData): String? {
     // the authority that is sent (no zone, brackets for IPv6): a field naming exactly it is no other authority
     return if (given.removeSuffix(default).equals(request.url.wireAuthority(), ignoreCase = true)) null else given
 }
-
-/**
- * A 417 (Expectation Failed) answered a request that went out with `Expect: 100-continue` over HTTP/2 or HTTP/3, and the
- * request can be sent again: the attempt's response was dropped and its stream given back, and the pool sends the request
- * once more without the expectation (RFC 9110 section 10.1.1: "A client that receives a 417 (Expectation Failed) status
- * code in response to a request containing a 100-continue expectation SHOULD repeat that request without a 100-continue
- * expectation, since the 417 response merely indicates that the response chain does not support expectations"). Never
- * thrown at the application.
- */
-internal class ExpectationFailedRepeat : Exception("417 Expectation Failed to Expect: 100-continue")

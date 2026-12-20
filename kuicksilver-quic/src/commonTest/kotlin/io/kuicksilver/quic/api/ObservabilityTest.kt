@@ -47,7 +47,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** `QuicEndpoint.stats`, the connection listener and the logger (docs/guide/quic.md, "Observability"). */
-@OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
+@OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
 class ObservabilityTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -491,6 +491,44 @@ class ObservabilityTest {
                     second.await()
                     eventually { e.server.stats.listenerFailures >= 3 } // two handshakes, one close
                     assertTrue(e.clients[0].stats.listenerFailures >= 2, "${e.clients[0].stats}")
+                }
+            }
+        }
+
+    /**
+     * A listener whose `onRefused` throws (a CancellationException, the worst case) is counted in `listenerFailures` and
+     * never stops the loop: the endpoint drops the client's first Initial by its policy, reports it, and admits the
+     * client's next one, which completes the connection.
+     */
+    @Test fun aThrowingOnRefusedIsCountedAndTheEndpointServesOn(): Unit =
+        runBlocking {
+            val refusals = kotlin.concurrent.atomics.AtomicInt(0)
+            val throwing =
+                object : ConnectionListener {
+                    override fun onRefused(
+                        remote: InetSocketAddress,
+                        reason: io.kuicksilver.quic.RefusalReason,
+                    ) {
+                        refusals.addAndFetch(1)
+                        throw kotlinx.coroutines.CancellationException("listener bug")
+                    }
+                }
+            val firstDropped = kotlin.concurrent.atomics.AtomicInt(0)
+            endpoints(server = {
+                observability { connectionListener = throwing }
+                observability { logger = KuicksilverLogger.None }
+                admission =
+                    ConnectionAdmission { if (firstDropped.compareAndSet(0, 1)) AdmissionDecision.Drop else AdmissionDecision.Allow }
+            }).use { e ->
+                withTimeout(20.seconds) {
+                    val accepted = async { e.server.accept().also { serveEcho(it) } }
+                    // the dropped Initial is sent again on its PTO and admitted then
+                    val c = e.clients[0].connect(e.server.localAddress, clientConfig())
+                    assertEquals("still works", echo(c, "still works"))
+                    accepted.await()
+                    assertEquals(1, refusals.load())
+                    assertEquals(1L, e.server.stats.listenerFailures)
+                    assertEquals(1L, e.server.stats.connectionsRefusedAdmission)
                 }
             }
         }

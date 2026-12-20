@@ -34,9 +34,16 @@ import io.ktor.utils.io.discard
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writePacket
 import io.kuicksilver.io.keptCause
+import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
 import io.kuicksilver.ktor.network.connectionOptions
 import io.kuicksilver.ktor.network.copyToKeepingCause
 import io.kuicksilver.ktor.network.fieldListElements
+import io.kuicksilver.ktor.network.http1.CONTENT_LENGTH_TOO_LARGE
+import io.kuicksilver.ktor.network.http1.MalformedChunkedBodyException
+import io.kuicksilver.ktor.network.http1.PeerTruncation
+import io.kuicksilver.ktor.network.http1.contentLengthOf
+import io.kuicksilver.ktor.network.http1.decodeChunkedBody
+import io.kuicksilver.ktor.network.http1.transferCodingsOf
 import io.kuicksilver.ktor.network.stopWriterBeforeClose
 import io.kuicksilver.tls.completedWithin
 import kotlinx.coroutines.CancellationException
@@ -68,7 +75,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.io.EOFException
 import kotlinx.io.IOException
 import kotlinx.io.InternalIoApi
 import kotlinx.io.Source
@@ -219,11 +225,6 @@ internal class CountedOutput(
             depth++
         }
         return false
-    }
-
-    private companion object {
-        /** How far [isStop] follows a chain of causes. */
-        const val MAX_CAUSE_DEPTH = 16
     }
 }
 
@@ -424,7 +425,7 @@ internal class RequestFraming private constructor(
         // kept (copyToKeepingCause): a pipeline cancelled inside ktor's copyTo ended the handler's body as if it were complete,
         // and readRequestBody's failure of it was then a no-op
         val copied = input.copyToKeepingCause(out, contentLength)
-        if (copied < contentLength) throw EOFException("The connection closed after $copied of $contentLength body bytes")
+        if (copied < contentLength) throw PeerTruncation("The connection closed after $copied of $contentLength body bytes")
         onComplete()
     }
 
@@ -1046,10 +1047,11 @@ internal fun CoroutineScope.startH1Pipeline(
             // pipeline's end would wait for them all the same, its children)
             if (!inputEnded && !inputTaken) watchingInput { handlers.forEach { it.join() } }
         } catch (gone: IOException) {
-            // the client went away: its input failed under a read or a watch, and nothing reaches it any more. Only then
-            // are the handlers cancelled: a body whose decoding failed with an IOException (a chunk line that is not one)
-            // is the client's mistake on a live connection, which the handler answers 400 through its read
-            if (gone is ClientConnectionLost || input.closedCause != null) cancelHandlers(gone)
+            // the client went away: its input failed under a read or a watch, and nothing reaches it any more; or it ended its
+            // side inside a request body (PeerTruncation, an incomplete message: RFC 9112 section 8), which no handler can
+            // answer whole. Only then are the handlers cancelled; a malformed body is no IOException outcome
+            // (readRequestBody: BodyOutcome.Malformed, answered 400)
+            if (gone is ClientConnectionLost || gone is PeerTruncation || input.closedCause != null) cancelHandlers(gone)
         } finally {
             actorChannel.close()
             drainingHandle?.dispose()
@@ -1623,7 +1625,7 @@ private sealed interface BodyOutcome {
     /** No byte for the deadline ([RequestBodyTimeout]); the handler answers 408. */
     data object TimedOut : BodyOutcome
 
-    /** The framing was broken (a bad chunk); a 400 was written. */
+    /** The framing was broken (a bad chunk, [MalformedChunkedBodyException]); a 400 was written. */
     data object Malformed : BodyOutcome
 
     /** The handler ended with the body unread and the connection ends instead of reading it ([settleUnreadBody]). */
@@ -1702,6 +1704,11 @@ private suspend fun readRequestBody(
         // and its response says so (the input completed `bodyTimedOut` before failing)
         requestBody.close(ChannelReadException("Failed to read request body", cause))
         BodyOutcome.TimedOut
+    } catch (cause: MalformedChunkedBodyException) {
+        // an IOException, but the client's mistake on a live connection, not its loss: the pipeline answers 400 and closes
+        // whether or not the handler reads (RFC 9112 sections 2.2 and 7.1); the handler's read fails with MalformedRequestBody
+        requestBody.close(ChannelReadException("Failed to read request body", cause))
+        BodyOutcome.Malformed
     } catch (cause: IOException) {
         requestBody.close(ChannelReadException("Failed to read request body", cause))
         BodyOutcome.ClientGone(cause)

@@ -37,8 +37,11 @@ import io.kuicksilver.ktor.client.PriorityUpdaterKey
 import io.kuicksilver.ktor.client.RequestDns
 import io.kuicksilver.ktor.client.ResolvedProxy
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
+import io.kuicksilver.ktor.client.asciiLowercase
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
+import io.kuicksilver.ktor.client.bodyGoesAgain
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
+import io.kuicksilver.ktor.client.canonicalOrigin
 import io.kuicksilver.ktor.client.checkCoalescing
 import io.kuicksilver.ktor.client.claimSentRepeat
 import io.kuicksilver.ktor.client.cleartextNotPermitted
@@ -51,12 +54,12 @@ import io.kuicksilver.ktor.client.countRepeat
 import io.kuicksilver.ktor.client.evictEldest
 import io.kuicksilver.ktor.client.h2.H2Conn
 import io.kuicksilver.ktor.client.h2.H2Http11Required
-import io.kuicksilver.ktor.client.h2.H2Misdirected
 import io.kuicksilver.ktor.client.h2.H2NotProcessed
 import io.kuicksilver.ktor.client.h2.H2Pool
 import io.kuicksilver.ktor.client.h2.H2RefusedRoutes
 import io.kuicksilver.ktor.client.h2.h2Exchange
 import io.kuicksilver.ktor.client.h2.h2WebSocket
+import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
 import io.kuicksilver.ktor.client.isSetupTimeout
 import io.kuicksilver.ktor.client.mayCoalesce
 import io.kuicksilver.ktor.client.newRequestDns
@@ -66,6 +69,7 @@ import io.kuicksilver.ktor.client.proxyTlsConfigFor
 import io.kuicksilver.ktor.client.requestTimeoutMillis
 import io.kuicksilver.ktor.client.socketHost
 import io.kuicksilver.ktor.client.socketTimeoutMillis
+import io.kuicksilver.ktor.client.statusRepeatOf
 import io.kuicksilver.ktor.client.tlsConfigFor
 import io.kuicksilver.ktor.client.toInet
 import io.kuicksilver.ktor.client.withEchRetry
@@ -892,13 +896,7 @@ internal class H1Pool(
     private fun keyOf(
         data: HttpRequestData,
         proxy: ResolvedProxy?,
-    ): String =
-        // the host in lower case (RFC 9110 section 4.2.3: it is case-insensitive): however a URL spells it, the origin has
-        // one route, so one HTTP/2 connection (RFC 9113 section 9.1) and one set of idle HTTP/1.1 connections. The
-        // connection itself is made for the host as the URL gives it (the name resolved, the SNI)
-        data.url.let {
-            "${it.protocol.name}://${io.kuicksilver.ktor.client.asciiLowercase(it.host)}:${it.port}|${proxy?.routeKey}"
-        }
+    ): String = routeKeyOf(data.url, proxy?.routeKey)
 
     /**
      * The HTTP/2 route of a [key]: a WebSocket's is its HTTP origin's (`wss` is `https`, RFC 8441 section 5: "The scheme of
@@ -1834,20 +1832,14 @@ internal class H1Pool(
                     val number = data.countRepeat(attempt)
                     events.emit("retry") { retry(data, number, e) }
                     continue
-                } catch (e: H2Misdirected) {
+                } catch (e: io.kuicksilver.ktor.client.MisdirectedRepeat) {
                     // RFC 9110 section 15.5.20: "A client that receives a 421 (Misdirected Request) response MAY retry the
                     // request, whether or not the request method is idempotent, over a different connection, such as a
                     // fresh connection specific to the target resource's origin". A coalesced request goes once more, on a
                     // connection of its own route; the connection carries no request of this host any more
                     h2c.hosts.record(url.host, accepted = false)
                     data.attributes.put(NoCoalescingKey, Unit)
-                    if (e.bodyConsumed) {
-                        throw io.kuicksilver.ktor.client.RequestBodyConsumedException(
-                            "421 Misdirected Request on a connection of another origin (connection coalescing), and the " +
-                                "request's streamed body was already consumed",
-                            e,
-                        )
-                    }
+                    if (e.bodyConsumed) throw e.consumed()
                     attempt++
                     val number = data.countRepeat(attempt)
                     events.emit("retry") { retry(data, number, e) }
@@ -2157,13 +2149,29 @@ internal class H1Pool(
                 // RFC 9112 section 6.1: "remembering the version of a prior received response"
                 if (response.version.handlesHttp11()) http11Routes.mark(key)
                 // a 417 to a request that waited for 100 Continue only says that something on the way does not support
-                // expectations: the request is repeated once without one (RFC 9110 section 10.1.1, as CIO); its body was
-                // never sent, so it can be. The 417's connection was closed: it promised a body it never got
-                if (response.statusCode == HttpStatusCode.ExpectationFailed && !bodySent && expectsContinue(data)) {
+                // expectations: the request is repeated once without one (RFC 9110 section 10.1.1, SHOULD, as CIO) when
+                // its body can go whole again (bodyGoesAgain, as over HTTP/2 and HTTP/3): never sent (the 417 came before
+                // the 100 or the end of the wait for it), or sent but made again (bytes, a writer). The 417's connection
+                // is closed either way (readResponse), so the repeat takes another connection from the pool, an idle
+                // one or a new one, never that one (HTTP/1.1 coalesces nothing: a 421 is the answer)
+                if (statusRepeatOf(response.statusCode.value, expectsContinue(data), coalesced = false) ==
+                    io.kuicksilver.ktor.client.StatusRepeat.Kind.ExpectationFailed &&
+                    bodyGoesAgain(data.body.isReplayable()) { !bodySent }
+                ) {
                     data.attributes.put(ExpectationFailedKey, Unit)
                     attempt++
                     val number = data.countRepeat(attempt)
-                    events.emit("retry") { retry(data, number, IllegalStateException("417 Expectation Failed to Expect: 100-continue")) }
+                    val repeat =
+                        io.kuicksilver.ktor.client
+                            .ExpectationFailedRepeat()
+                    // the dropped answer is ended, as over HTTP/2 and HTTP/3: its body reader stops (one held at the
+                    // channel's cap would hold the call until its timeout) and closes the connection (AfterResponse.Close),
+                    // and the first attempt's body writer stops instead of sending on into it
+                    (response.body as? ByteReadChannel)?.cancel(repeat)
+                    // AfterResponse.Close already cancels the writer; this keeps it stopped should that path change
+                    bodyJob?.job?.cancel()
+                    // the same cause as over HTTP/2 and HTTP/3 (one event for one rule)
+                    events.emit("retry") { retry(data, number, repeat) }
                     continue
                 }
                 return response
@@ -2922,7 +2930,7 @@ private val MAX_ATTEMPT_DELAY = 2.seconds
  * The routes known to handle HTTP/1.1 requests (RFC 9112 section 6.1: "such knowledge might be in the form of specific
  * user configuration or by remembering the version of a prior received response"): an HTTP/1.1 response on the route, or
  * ALPN `http/1.1` on one of its TLS connections; and the routes whose probe was answered with another version (HTTP/1.0),
- * which are not probed again. Kept for the engine's lifetime, the most recent [MAX_ROUTES].
+ * which are not probed again. Kept for the engine's lifetime, the most recent [io.kuicksilver.ktor.client.MAX_REMEMBERED_ROUTES].
  */
 internal class Http11Routes {
     private val lock = SpinLock()
@@ -2945,16 +2953,12 @@ internal class Http11Routes {
     ) {
         routes.remove(route)
         routes[route] = http11
-        routes.evictEldest(MAX_ROUTES)
+        routes.evictEldest(io.kuicksilver.ktor.client.MAX_REMEMBERED_ROUTES)
     }
 
     fun isKnown(route: String): Boolean = lock.withLock { routes[route] == true }
 
     fun wasProbed(route: String): Boolean = lock.withLock { route in routes }
-
-    private companion object {
-        const val MAX_ROUTES = 1000
-    }
 }
 
 /** The server closed the connection after answering the first-contact probe ([H1Pool.probeVersion]). */
@@ -3126,3 +3130,16 @@ private fun Throwable.failedVerification(): Boolean =
     generateSequence(this) { it.cause }.any {
         it is io.kuicksilver.tls.TlsException.Verify && it.reason != io.kuicksilver.tls.VerifyReason.UnknownRevocationStatus
     }
+
+/**
+ * The route key of a TCP request to [url] through the proxy whose route key is [proxyRouteKey] (null: direct): the
+ * origin as [io.kuicksilver.ktor.client.canonicalOrigin] writes it for every per-origin state of the client (the host
+ * in lower case, RFC 9110 section 4.2.3; an IPv6 literal in RFC 5952 text), the URL's scheme kept (a WebSocket's route
+ * is its own until [H1Pool]'s HTTP/2 route maps `wss` to `https`). However a URL spells the host, the origin has one
+ * route, so one HTTP/2 connection (RFC 9113 section 9.1) and one set of idle HTTP/1.1 connections. The connection
+ * itself is made for the host as the URL gives it (the name resolved).
+ */
+internal fun routeKeyOf(
+    url: io.ktor.http.Url,
+    proxyRouteKey: String?,
+): String = canonicalOrigin(asciiLowercase(url.protocol.name), url.host, url.port) + "|$proxyRouteKey"

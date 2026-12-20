@@ -576,7 +576,8 @@ private fun unquote(value: String): String? {
     return b.toString()
 }
 
-private const val PERMESSAGE_DEFLATE = "permessage-deflate"
+/** The name of the WebSocket per-message compression extension (RFC 7692 section 7); the module's one copy. */
+internal const val PERMESSAGE_DEFLATE: String = "permessage-deflate"
 private const val SERVER_NO_CONTEXT_TAKEOVER = "server_no_context_takeover"
 private const val CLIENT_NO_CONTEXT_TAKEOVER = "client_no_context_takeover"
 private const val SERVER_MAX_WINDOW_BITS = "server_max_window_bits"

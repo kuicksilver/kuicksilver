@@ -229,6 +229,8 @@ internal suspend fun EndpointLoop.flush(
     touched: ConnectionCore? = null,
     signalTimer: Boolean = true,
 ) {
+    // the admission path's refusals of the batch just handled, to the listener (bounded by RefusalReports)
+    core.refusals?.drain { remote, reason -> observer.refused(remote, reason) }
     if (sendsNeverSuspend() && flushLock.tryLock()) {
         try {
             flushNow(touched, signalTimer, currentCoroutineContext())
