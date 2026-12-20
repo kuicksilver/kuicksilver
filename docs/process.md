@@ -719,7 +719,7 @@ file can still get through, accepted:
 - a name split across two zip entries, or across two members of a stream, is not found;
 - a file Git takes for text (no NUL byte in its first 8000 bytes) is searched as the lines it adds only, not decoded;
 - a home path right after a letter or digit (a length byte in a class file's constant pool) is not taken for one: the
-  lookbehind that keeps `$tmp/home/x/` out of the findings;
+  same rule keeps a test fixture's home under its temporary directory out of the findings;
 - the other way, a binary that merely starts like a zlib stream (`x^` and a byte) and is not one is refused as
   "not fully scanned": that case fails closed.
 
