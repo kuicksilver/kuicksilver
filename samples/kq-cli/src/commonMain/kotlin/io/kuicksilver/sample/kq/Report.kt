@@ -30,7 +30,7 @@ data class Timing(
  * The verbose lines (`-v`) of one response, from public API only: the engine's [ProtocolDiagnostics] of the response, the
  * [QuicObserver]'s facts about its QUIC connection (joined by `QuicConnectionSnapshot.connectionId`), the QUIC version the
  * connection speaks (`QuicConnectionSnapshot.version`) and, when the snapshot has none, the versions the engine offers
- * ([offered], `KuicksilverEngineConfig.quic.versions`).
+ * ([offered], the engine's `http3 { quic { versions } }`, read by [offerVersions]).
  */
 fun report(
     req: Request,
