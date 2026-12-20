@@ -34,12 +34,12 @@ class ArgsTest {
 
     @Test fun offeredVersionsAreTheEnginesOwn() {
         // without --quic-v2 kq names what the engine's configuration offers, not a list of its own
-        assertEquals(QuicConfig.Builder().versions, QuicConfig.Builder().offerVersions(quicV2 = false))
+        assertEquals(QuicConfig.Builder().versions, QuicConfig.Builder().configureVersions(quicV2 = false))
         val changedDefault = QuicConfig.Builder().apply { versions = listOf(VersionProfile.V2) }
-        assertEquals(listOf(VersionProfile.V2), changedDefault.offerVersions(quicV2 = false))
+        assertEquals(listOf(VersionProfile.V2), changedDefault.configureVersions(quicV2 = false))
         // --quic-v2 offers v2 first and the engine is configured with exactly what kq then reports
         val b = QuicConfig.Builder()
-        assertEquals(listOf(VersionProfile.V2, VersionProfile.V1), b.offerVersions(quicV2 = true))
+        assertEquals(listOf(VersionProfile.V2, VersionProfile.V1), b.configureVersions(quicV2 = true))
         assertEquals(listOf(VersionProfile.V2, VersionProfile.V1), b.versions)
     }
 

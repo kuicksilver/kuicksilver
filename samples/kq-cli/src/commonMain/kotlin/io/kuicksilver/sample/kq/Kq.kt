@@ -135,7 +135,7 @@ private suspend fun run(
                     trust?.let { tls { this.trust = it } }
                     o.connectTimeout?.let { connectTimeout = it }
                     http3 {
-                        quic { offered = offerVersions(o.quicV2) }
+                        quic { offered = configureVersions(o.quicV2) }
                         when (o.mode) {
                             Mode.Auto -> discovery = Http3Discovery.Auto
                             Mode.Http3 -> discovery = Http3Discovery.Preferred
@@ -267,17 +267,17 @@ private suspend fun copyBody(
     return total
 }
 
-/** `HTTP/3 200` and the header fields, as curl -i prints them. */
 /**
- * The QUIC versions the engine offers, in preference order, as its configuration holds them (`http3 { quic { versions } }`):
- * the engine's own default, or v2 first with `--quic-v2` ([quicV2]). What `-v` names when a connection's snapshot has no
- * version yet.
+ * Configures the QUIC versions the engine offers (`http3 { quic { versions } }`) and returns them in preference order:
+ * with `--quic-v2` ([quicV2]) it sets v2 first, otherwise it leaves the engine's own default. The result is what `-v`
+ * names when a connection's snapshot has no version yet.
  */
-fun QuicConfig.Builder.offerVersions(quicV2: Boolean): List<VersionProfile> {
+fun QuicConfig.Builder.configureVersions(quicV2: Boolean): List<VersionProfile> {
     if (quicV2) versions = listOf(VersionProfile.V2, VersionProfile.V1)
     return versions
 }
 
+/** `HTTP/3 200` and the header fields, as curl -i prints them. */
 fun statusAndHeaders(response: HttpResponse): String =
     buildString {
         append(protocolName(response.version)).append(' ').append(response.status.value)
