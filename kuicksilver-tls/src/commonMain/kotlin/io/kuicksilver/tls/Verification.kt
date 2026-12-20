@@ -179,6 +179,10 @@ internal class Verification(
         hiddenName: Boolean,
     ): VerifyResult {
         if (presented.isEmpty()) return VerifyResult.Rejected(VerifyReason.NoCertificate)
+        // one DER certificate each (RFC 5280 section 4.1, X.690 section 10.1): no verifier is asked about bytes after one, which
+        // a platform's parser may skip (the JDK's CertificateFactory reads the prefix), or a longer outer length than DER's,
+        // which one platform refuses and another takes; every platform answers BadEncoding alike
+        if (presented.any { Der.notOneDerSequence(it.encoded) }) return VerifyResult.Rejected(VerifyReason.BadEncoding)
         val base =
             when (val t = trust) {
                 is TrustConfig.Pinned -> t.base

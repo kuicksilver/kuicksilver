@@ -189,6 +189,10 @@ static int
 void ksl_udp_split_port_for_test(int port) {
     split_port_for_test = port;
 }
+static int refuse_v6only_for_test; /* simulates a system refusing IPV6_V6ONLY (WSAEINVAL) on every AF_INET6 socket */
+void ksl_udp_refuse_v6only_for_test(int on) {
+    refuse_v6only_for_test = on;
+}
 static uint32_t split_retries_for_test; /* port-0 splits that gave a port up because IPv4 holds it (open_split) */
 uint32_t ksl_udp_split_retries_for_test(void) {
     return __atomic_load_n(&split_retries_for_test, __ATOMIC_RELAXED);
@@ -368,6 +372,16 @@ static SOCKET open_wake(struct sockaddr_in *sa) {
     return w;
 }
 
+/* IPV6_V6ONLY on [fd]: 0 when set, SOCKET_ERROR with the WSA error otherwise */
+static int set_v6only(SOCKET fd, BOOL on) {
+#ifdef KSL_TEST
+    if (refuse_v6only_for_test) {
+        WSASetLastError(WSAEINVAL);
+        return SOCKET_ERROR;
+    }
+#endif
+    return setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&on, sizeof on);
+}
 /* socket, the options bind needs first, bind: INVALID_SOCKET with the WSA error and the failed step. dual: AF_INET6 on :: with
    IPV6_V6ONLY off for a 0.0.0.0 request */
 static SOCKET open_bound(ksl_udp *u, const uint8_t addr[KSL_UDP_ADDR_LEN], int dual, int *wsa, const char **step) {
@@ -407,11 +421,8 @@ static SOCKET open_bound(ksl_udp *u, const uint8_t addr[KSL_UDP_ADDR_LEN], int d
     setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&yes,
                sizeof yes); /* nobody binds over this port (msquic does the same) */
     /* every IPv6 socket is dual-stack here, but the IPv6 half of a split (open_split), which must not take IPv4 */
-    int v6only_off = u->family == AF_INET6 && !u->v6only_needed &&
-                     setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&no, sizeof no) == 0;
-    if (u->family == AF_INET6 && !v6only_off &&
-        (dual ||
-         (u->v6only_needed && setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&yes, sizeof yes) != 0))) {
+    int v6only_off = u->family == AF_INET6 && !u->v6only_needed && set_v6only(fd, no) == 0;
+    if (u->family == AF_INET6 && !v6only_off && (dual || (u->v6only_needed && set_v6only(fd, yes) != 0))) {
         *wsa = WSAGetLastError();
         *step = "IPV6_V6ONLY";
         closesocket(fd);
@@ -1400,7 +1411,8 @@ static void udp_release(ksl_udp *u) {
         closesocket(u->wake);
     free(u->scratch);
     free(u->tx);
-    memset(u, 0, sizeof *u);
+    /* no stale descriptors or pointers left in the freed block: OPENSSL_cleanse, which the compiler keeps */
+    OPENSSL_cleanse(u, sizeof *u);
     free(u);
 }
 void ksl_udp_close(ksl_udp *u) {
@@ -1411,7 +1423,7 @@ void ksl_udp_close(ksl_udp *u) {
     if (u->base) { /* a sender clone: its own scratch, then its reference to the socket */
         ksl_udp *root = u->base;
         free(u->tx);
-        memset(u, 0, sizeof *u);
+        OPENSSL_cleanse(u, sizeof *u);
         free(u);
         udp_release(root);
         return;

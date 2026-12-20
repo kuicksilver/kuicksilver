@@ -908,7 +908,8 @@ int ksl_parse_chain(const uint8_t *framed, size_t len, STACK_OF(X509) * *out) {
             break; /* off != len below then refuses the framing */
         const unsigned char *p = framed + off;
         X509 *x = d2i_X509(NULL, &p, (long)l);
-        if (!x || !sk_X509_push(sk, x)) {
+        /* an entry is one certificate and nothing after it */
+        if (!x || p != framed + off + l || !sk_X509_push(sk, x)) {
             X509_free(x);
             sk_X509_pop_free(sk, X509_free);
             return 0;
@@ -959,7 +960,9 @@ int ksl_ctx_set_identity_pkey(ksl_ctx *c, const uint8_t *chain, size_t chain_len
     STACK_OF(X509) *sk = NULL;
     if (!ksl_parse_chain(chain, chain_len, &sk) || sk_X509_num(sk) == 0) {
         sk_X509_pop_free(sk, X509_free);
-        ksl_ctx_set_error(c, KSL_E_BAD_ARG, "ksl: bad certificate chain framing");
+        ksl_ctx_set_error(
+            c, KSL_E_BAD_ARG,
+            "ksl: bad certificate chain: empty, an entry not exactly one DER certificate, or bad framing");
         return KSL_ERROR;
     }
     /* RFC 9325 section 4.5: "servers MUST authenticate using certificates with at least a 2048-bit modulus ... SHA-1 or MD5 MUST
@@ -1155,7 +1158,7 @@ int ksl_ctx_set_roots(ksl_ctx *c, const uint8_t *roots, size_t roots_len) {
     }
     STACK_OF(X509) *sk = NULL;
     if (!ksl_parse_chain(roots, roots_len, &sk)) {
-        ksl_ctx_set_error(c, KSL_E_BAD_ARG, "ksl: bad roots framing");
+        ksl_ctx_set_error(c, KSL_E_BAD_ARG, "ksl: bad roots: an entry not exactly one DER certificate, or bad framing");
         return KSL_ERROR;
     }
     int ok = 1;

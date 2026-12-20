@@ -571,7 +571,7 @@ public actual object Ksl {
         alg: Int,
         keyDer: ByteArray,
         message: ByteArray,
-    ): ByteArray = KslNative.sign(alg, keyDer, message) ?: badArg("sign failed: key does not match the algorithm")
+    ): ByteArray = KslNative.sign(alg, keyDer, message) ?: badArg("sign failed: not exactly one DER key of the algorithm's type")
 
     public actual fun verify(
         alg: Int,
@@ -582,10 +582,10 @@ public actual object Ksl {
         when (val r = KslNative.verify(alg, publicKeyDer, message, signature)) {
             1 -> true
             0 -> false
-            else -> badArg("verify failed: key does not match the algorithm ($r)")
+            else -> badArg("verify failed: not exactly one DER SubjectPublicKeyInfo of the algorithm's type ($r)")
         }
 
-    public actual fun spkiSha256(certDer: ByteArray): ByteArray = KslNative.spkiSha256(certDer) ?: badArg("not a certificate")
+    public actual fun spkiSha256(certDer: ByteArray): ByteArray = KslNative.spkiSha256(certDer) ?: badArg("not exactly one DER certificate")
 
     private fun udpError(udp: Long): KslException.Internal {
         val b =

@@ -8,7 +8,9 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.Ksl
 
 /**
- * An X.509 certificate in DER form with the few fields the TLS layer needs; parsing is lazy and failures surface as [TlsException.Config].
+ * An X.509 certificate in DER form with the few fields the TLS layer needs; parsing is lazy and failures surface as [TlsException.Config],
+ * also for bytes after the certificate (one DER SEQUENCE, RFC 5280 section 4.1), which the native layer and the verification of a
+ * presented chain refuse as well ([VerifyReason.BadEncoding], on every platform).
  * A validity time the minimal walker cannot read (OpenSSL also accepts a fractional GeneralizedTime or a UTCTime offset) fails only
  * the validity bounds, never the names.
  */
@@ -71,8 +73,9 @@ public class Certificate(
     public companion object {
         /**
          * Every `CERTIFICATE` block of [pem] in order (a CA bundle, a chain file); blocks of other types and text between
-         * blocks are skipped. Each block is parsed now, so a damaged file fails here with [TlsException.Config], as does a
-         * text without any certificate.
+         * blocks are skipped. Each block is parsed now, so a damaged file fails here with [TlsException.Config] naming the block
+         * (1-based) for bad base64, an unterminated block, DER the walker cannot read and bytes after the certificate (RFC 5280
+         * section 4.1: one DER SEQUENCE); a text without any certificate fails too.
          */
         public fun parsePem(pem: String): List<Certificate> {
             val blocks =
@@ -84,7 +87,7 @@ public class Certificate(
                     throw TlsException.Config("malformed PEM: ${e.message}")
                 }
             if (blocks.isEmpty()) throw TlsException.Config("no CERTIFICATE block in PEM")
-            return blocks.map { der ->
+            return blocks.mapIndexed { i, der ->
                 // the minimal DER walker reports structural damage as Config, but truncated field lists surface as index errors
                 try {
                     Certificate(der).also {
@@ -93,11 +96,15 @@ public class Certificate(
                         it.notAfterEpochSeconds
                     }
                 } catch (
+                    e: TlsException.Config,
+                ) {
+                    throw TlsException.Config("${e.message} (CERTIFICATE block ${i + 1})")
+                } catch (
                     e: TlsException,
                 ) {
                     throw e
                 } catch (e: RuntimeException) {
-                    throw TlsException.Config("malformed certificate DER")
+                    throw TlsException.Config("malformed certificate DER (CERTIFICATE block ${i + 1})")
                 }
             }
         }
@@ -169,9 +176,37 @@ internal object Der {
     /** The content octets of the OID 1.3.6.1.5.5.7.1.24 (id-pe-tlsfeature). */
     private val TLS_FEATURE_OID = byteArrayOf(0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x01, 0x18)
 
+    /** "1 byte", "2 bytes". */
+    fun bytes(n: Int): String = if (n == 1) "1 byte" else "$n bytes"
+
+    /**
+     * Whether [b] is a SEQUENCE that is not exactly one DER object: bytes after it (RFC 5280 section 4.1), or an outer length
+     * longer than its shortest form (DER, X.690 section 10.1: `30 81 05`, `30 83 00 01 4a`). False when even that SEQUENCE
+     * cannot be read: the platform verifiers decide about such input, as before.
+     */
+    fun notOneDerSequence(b: ByteArray): Boolean {
+        val outer =
+            try {
+                tlv(b, 0, b.size).takeIf { it.tag == 0x30 } ?: return false
+            } catch (_: TlsException.Config) {
+                return false
+            } catch (_: RuntimeException) {
+                return false
+            }
+        // tlv read the header, so b[1] exists, and b[2] too when the long form (bit 0x80) is set
+        val first = b[1].toInt() and 0xff
+        val lengthOctets = first and 0x7f
+        val longerThanMinimal =
+            first and 0x80 != 0 &&
+                ((b[2].toInt() and 0xff) == 0 || (lengthOctets == 1 && outer.end - outer.start < 0x80))
+        return outer.end != b.size || longerThanMinimal
+    }
+
     fun parseCertificate(b: ByteArray): CertificateFields {
         val cert = tlv(b, 0, b.size)
         if (cert.tag != 0x30) fail()
+        // one Certificate SEQUENCE and nothing after it (RFC 5280 section 4.1), as the native layer takes it
+        if (cert.end != b.size) throw TlsException.Config("malformed certificate DER: ${bytes(b.size - cert.end)} after the certificate")
         val tbs = tlv(b, cert.start, cert.end)
         if (tbs.tag != 0x30) fail()
         val fields = children(b, tbs)

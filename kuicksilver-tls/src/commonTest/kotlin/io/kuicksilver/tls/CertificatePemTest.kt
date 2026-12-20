@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class CertificatePemTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -37,6 +38,46 @@ class CertificatePemTest {
     @Test fun parsePemWithoutCertificatesFails() {
         assertFailsWith<TlsException.Config> { Certificate.parsePem("") }
         assertFailsWith<TlsException.Config> { Certificate.parsePem(pem("PRIVATE KEY", TestCerts.serverKey)) }
+    }
+
+    /**
+     * A certificate is one DER SEQUENCE (RFC 5280 section 4.1): a block with bytes after it fails [Certificate.parsePem] with
+     * [TlsException.Config] naming the block, not later as a native error when a context takes the list.
+     */
+    @Test fun negative_parsePemRejectsBytesAfterTheCertificate() {
+        val good = pem("CERTIFICATE", TestCerts.testCa)
+        for (extra in listOf(byteArrayOf(0), byteArrayOf(0, 0), TestCerts.server)) {
+            val e = assertFailsWith<TlsException.Config> { Certificate.parsePem(good + pem("CERTIFICATE", TestCerts.server + extra)) }
+            val n = if (extra.size == 1) "1 byte" else "${extra.size} bytes"
+            assertTrue(e.message!!.startsWith("malformed certificate DER: $n after the certificate"), e.message)
+            assertTrue(e.message!!.contains("CERTIFICATE block 2"), e.message)
+        }
+    }
+
+    /**
+     * The constructor stays lazy (a peer's chain is wrapped before it is verified), but the fields refuse bytes after the
+     * certificate with [TlsException.Config], as [Certificate.parsePem] does.
+     */
+    @Test fun negative_certificateWithBytesAfterItFailsOnItsFields() {
+        val c = Certificate(TestCerts.server + 0.toByte())
+        assertEquals(
+            "malformed certificate DER: 1 byte after the certificate",
+            assertFailsWith<TlsException.Config> { c.dnsNames }.message,
+        )
+        assertFailsWith<TlsException.Config> { c.notAfterEpochSeconds }
+        assertTrue(Certificate(TestCerts.server).dnsNames.isNotEmpty(), "the same certificate without the byte reads")
+    }
+
+    /** Every error of [Certificate.parsePem] about one block names it: bad base64 and an unterminated block too. */
+    @Test fun negative_parsePemNamesTheBlockOfBadBase64() {
+        val good = pem("CERTIFICATE", TestCerts.testCa)
+        val e =
+            assertFailsWith<TlsException.Config> {
+                Certificate.parsePem(good + "-----BEGIN CERTIFICATE-----\nQQ=A\n-----END CERTIFICATE-----\n")
+            }
+        assertTrue(e.message!!.startsWith("malformed PEM: ") && e.message!!.endsWith("(CERTIFICATE block 2)"), e.message)
+        val u = assertFailsWith<TlsException.Config> { Certificate.parsePem(good + "-----BEGIN CERTIFICATE-----\nMIIB\n") }
+        assertTrue(u.message!!.startsWith("unterminated PEM block CERTIFICATE") && u.message!!.endsWith("(CERTIFICATE block 2)"), u.message)
     }
 
     @Test fun parsePemRejectsMalformedDer() {

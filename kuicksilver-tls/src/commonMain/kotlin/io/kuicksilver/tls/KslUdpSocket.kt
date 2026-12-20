@@ -199,7 +199,7 @@ public class KslUdpSocket private constructor(
      * sends on this socket while this one's sender sends too (one sender thread per object). [receive] on the clone throws
      * [KslException.Internal] ([KslConst.E_NOT_SUPPORTED] in [KslException.Internal.alert]): this socket's receiver alone reads.
      * Closing the clone ends the clone only; after this socket's [shutdown] a [send] on the clone throws [KslException.Internal]
-     * (a socket error, ESHUTDOWN), and the descriptor
+     * (a socket error: EPIPE, on Windows WSAESHUTDOWN), and the descriptor
      * closes with the last [close] of the group, in any order. Take clones before this socket sends, or from its sender thread.
      * Throws [IllegalStateException] after [shutdown].
      */

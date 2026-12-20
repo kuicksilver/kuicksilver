@@ -351,7 +351,8 @@ int ksl_live_objects(int64_t *out,
 ksl_ctx *ksl_ctx_new(int role);
 void ksl_ctx_free(ksl_ctx *);
 int ksl_ctx_set_alpn(ksl_ctx *, const uint8_t *wire, size_t len);
-/* chain: concatenation of (uint32 big-endian length || DER), leaf first; key: PKCS#8 DER */
+/* chain: concatenation of (uint32 big-endian length || DER), leaf first, each entry exactly one DER certificate (bytes after it
+   refuse the chain); key: PKCS#8 DER */
 int ksl_ctx_set_identity(ksl_ctx *, const uint8_t *chain, size_t chain_len, const uint8_t *key_der, size_t key_len);
 /* the same with a parsed key: the context takes its own reference, so the caller may free its handle right after */
 int ksl_ctx_set_identity_pkey(ksl_ctx *, const uint8_t *chain, size_t chain_len, ksl_pkey *key);
@@ -716,7 +717,7 @@ int ksl_udp_fd_v6only(int64_t fd);
    sender thread. ksl_udp_send / ksl_udp_send_src, ksl_udp_get and ksl_udp_emsgsize work on it (its own counters and error);
    ksl_udp_recv / ksl_udp_recv_dst answer KSL_ERROR with KSL_E_NOT_SUPPORTED in its error (the socket's receiver alone reads).
    ksl_udp_shutdown and ksl_udp_close of a clone end that clone only; after the socket's shutdown a send on a clone fails
-   (KSL_ERROR, ESHUTDOWN / WSAESHUTDOWN in its error). The descriptor closes with the last ksl_udp_close of the group, in any order. NULL with KSL_E_BAD_ARG for NULL or
+   (KSL_ERROR, EPIPE / WSAESHUTDOWN in its error: what the system gives a send on a socket shut down). The descriptor closes with the last ksl_udp_close of the group, in any order. NULL with KSL_E_BAD_ARG for NULL or
    a socket already shut down, with KSL_E_NO_MEMORY when an allocation fails; never while another thread may close the socket. Each clone counts in KSL_LIVE_UDP and holds no
    wake descriptor. Additive in ABI 7 */
 ksl_udp *ksl_udp_sender(ksl_udp *base, uint32_t *err, char *msg, size_t msglen);
@@ -784,6 +785,8 @@ int ksl_rand(uint8_t *out, size_t len);
 int ksl_sha2(int bits, const uint8_t *in, size_t len, uint8_t *out);
 int ksl_hkdf_expand_label(int hash, const uint8_t *secret, size_t slen, const char *label, const uint8_t *ctx,
                           size_t clen, uint8_t *out, size_t olen);
+/* key_der, pub_der and cert_der are each exactly one DER object (a PKCS#8 or traditional private key, a SubjectPublicKeyInfo, a
+   certificate), as ksl_pkey_new takes a key: bytes after it, an empty input or a length above LONG_MAX are KSL_ERROR */
 int ksl_sign(int alg, const uint8_t *key_der, size_t klen, const uint8_t *msg, size_t mlen, uint8_t *sig, size_t *slen);
 int ksl_verify(int alg, const uint8_t *pub_der, size_t plen, const uint8_t *msg, size_t mlen, const uint8_t *sig,
                size_t slen);

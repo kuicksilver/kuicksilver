@@ -1374,6 +1374,19 @@ static void udp_sender_cases(void) {
             CHECK(ksl_udp_sender(base, &err, msg, sizeof msg) == NULL && err == KSL_E_BAD_ARG,
                   "negative: no clone of a socket shut down");
         }
+        /* negative_udp_sender_after_shutdown_is_epipe: a send on a clone of a socket shut down fails as the system fails a send
+           on a socket shut down for writing (Linux and Darwin: EPIPE; Windows: WSAESHUTDOWN), so every platform's socket-lost
+           classifier (SocketDefunct) reads it the same way; *sent is 0, as on Windows */
+        if (base && clone) {
+            uint8_t z[8] = {0}, ze[1] = {0}, eb[600];
+            uint8_t *zb[1] = {z};
+            uint32_t zl[1] = {8}, sent = 7;
+            size_t en = 0;
+            CHECK(ksl_udp_send(clone, zb, zl, la, ze, 1, &sent) == KSL_ERROR && sent == 0,
+                  "negative_udp_sender_after_shutdown_is_epipe: KSL_ERROR, nothing sent");
+            CHECK(ksl_udp_get(clone, KSL_UDP_GET_ERROR, eb, sizeof eb, &en) == KSL_OK && en >= 4 && rd32(eb) == EPIPE,
+                  "negative_udp_sender_after_shutdown_is_epipe: the clone's error is EPIPE");
+        }
         ksl_udp_close(clone);
         ksl_udp_close(base);
         ksl_udp_close(peer);
@@ -3139,13 +3152,38 @@ void run_udp(void) {
                 ksl_udp_shutdown(c);
                 uint8_t buf[8] = {0};
                 uint8_t *bufs[1] = {buf};
-                uint32_t lens[1] = {8}, caps[1] = {8}, got = 0, sent = 0;
+                uint32_t lens[1] = {8}, caps[1] = {8}, got = 0, sent = 7;
                 uint8_t e[1] = {0};
-                CHECK(ksl_udp_send(c, bufs, lens, lb, e, 1, &sent) == KSL_ERROR, "send after shutdown is an error");
+                CHECK(ksl_udp_send(c, bufs, lens, lb, e, 1, &sent) == KSL_ERROR && sent == 0,
+                      "send after shutdown is an error, nothing sent (*sent 0, as on Windows)");
                 CHECK(ksl_udp_recv(c, bufs, caps, lens, lc, e, 1, &got, 1000) == KSL_ERROR && got == 0,
                       "recv after shutdown is an error, at once");
                 ksl_udp_close(c);
             }
+        }
+        /* negative_udp_open_v6only_refused_is_not_supported: a refused IPV6_V6ONLY is a platform failure, not a caller error: the
+           open fails with KSL_E_NOT_SUPPORTED on every platform (ksl_udp.c and ksl_udp_win.c classify a failed step alike), the step
+           named in the message. Only the IPv6 half of a split needs the option set (KSL_UDP_SPLIT asked goes there at once) */
+        {
+            uint8_t any6[KSL_UDP_ADDR_LEN] = {6};
+            uint32_t err = 0;
+            char msg[128] = {0};
+            ksl_udp_refuse_v6only_for_test(1);
+            ksl_udp *w = ksl_udp_open(any6, KSL_UDP_SPLIT, &err, msg, sizeof msg);
+            ksl_udp_refuse_v6only_for_test(0);
+            CHECK(w == NULL && err == KSL_E_NOT_SUPPORTED && strncmp(msg, "IPV6_V6ONLY", 11) == 0,
+                  "negative_udp_open_v6only_refused_is_not_supported: KSL_E_NOT_SUPPORTED, the step named");
+            if (w)
+                ksl_udp_close(w);
+            else if (err != KSL_E_NOT_SUPPORTED)
+                printf("    v6only refused: %u %s\n", err, msg);
+            /* the option off is no requirement of a plain :: socket: it opens (IPv6 alone where the system keeps it on) */
+            ksl_udp_refuse_v6only_for_test(1);
+            w = ksl_udp_open(any6, 0, &err, msg, sizeof msg);
+            ksl_udp_refuse_v6only_for_test(0);
+            CHECK(w != NULL, "udp_open_v6only_refused: a :: socket without KSL_UDP_SPLIT still opens");
+            if (w)
+                ksl_udp_close(w);
         }
         /* negative_udp_dropped_datagrams_keep_the_timeout (0.2.1 review): datagrams ksl drops without handing them out (empty ones,
            here) must not restart the wait. A sender of one empty datagram every 5 ms (200 datagrams/s, 28 bytes each on the wire)

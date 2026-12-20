@@ -151,10 +151,17 @@ int ksl_udp_send(ksl_udp *u, uint8_t *const *bufs, const uint32_t *lens, const u
 }
 int ksl_udp_send_src(ksl_udp *u, uint8_t *const *bufs, const uint32_t *lens, const uint8_t *addrs, const uint8_t *srcs,
                      const uint8_t *ecn, uint32_t n, uint32_t *sent) {
-    if (!u || KSL_ALOAD(u->closed))
+    if (!u || KSL_ALOAD(u->closed)) {
+        if (sent)
+            *sent = 0;
         return KSL_ERROR;
-    if (u->base && KSL_ALOAD(u->base->closed)) { /* a sender clone whose socket was shut down: a socket error */
-        set_err(u, ESHUTDOWN, "sendmsg");
+    }
+    /* a sender clone whose socket was shut down: a socket error, EPIPE, which Linux and Darwin give a send on a socket shut down
+       for writing (as WSAESHUTDOWN is Winsock's, ksl_udp_win.c): the error every SocketDefunct classifier reads as a lost socket */
+    if (u->base && KSL_ALOAD(u->base->closed)) {
+        set_err(u, EPIPE, "sendmsg");
+        if (sent)
+            *sent = 0;
         return KSL_ERROR;
     }
     *sent = 0;

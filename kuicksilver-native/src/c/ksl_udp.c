@@ -66,6 +66,10 @@ static int
 void ksl_udp_split_port_for_test(int port) {
     split_port_for_test = port;
 }
+static int refuse_v6only_for_test; /* the system refuses IPV6_V6ONLY (EINVAL) on every AF_INET6 socket */
+void ksl_udp_refuse_v6only_for_test(int on) {
+    refuse_v6only_for_test = on;
+}
 static uint32_t split_retries_for_test; /* port-0 splits that gave a port up because IPv4 holds it (open_split) */
 uint32_t ksl_udp_split_retries_for_test(void) {
     return __atomic_load_n(&split_retries_for_test, __ATOMIC_RELAXED);
@@ -352,8 +356,15 @@ static int bind_socket(ksl_udp *u, const uint8_t addr[KSL_UDP_ADDR_LEN], int dua
     any[2] = addr[2];
     struct sockaddr_storage ss;
     socklen_t sl = to_sockaddr(dual ? any : addr, &ss);
-    if (family == AF_INET6 && setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof v6only) != 0 &&
-        (dual || u->v6only_needed)) { /* the IPv6 half of a split must not take IPv4 (open_split) */
+    int v6only_set = family == AF_INET6 && setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof v6only) == 0;
+#ifdef KSL_TEST
+    if (family == AF_INET6 && refuse_v6only_for_test) {
+        v6only_set = 0;
+        errno = EINVAL;
+    }
+#endif
+    /* the IPv6 half of a split must not take IPv4 (open_split) */
+    if (family == AF_INET6 && !v6only_set && (dual || u->v6only_needed)) {
         *step = "IPV6_V6ONLY";
     } else if ((flags & KSL_UDP_DF) && !set_df(u, fd, &transient)) {
         *step = DF_STEP;
@@ -644,13 +655,15 @@ ksl_udp *ksl_udp_open(const uint8_t addr[KSL_UDP_ADDR_LEN], int flags, uint32_t 
         u->granted = 0;
         u->fd = bind_socket(u, addr, 0, flags, 0, &step);
     }
+    /* the failed step's code, as ksl_udp_win.c gives it: bind KSL_E_BIND; a resource running out (socket, DF) KSL_E_NO_MEMORY; any
+       other refusal (socket for a lasting reason, DF, IPV6_V6ONLY, no DF for good) is the platform's, KSL_E_NOT_SUPPORTED: a bad
+       address was refused above, so no step here is the caller's error (KSL_E_BAD_ARG) */
     if (u->fd < 0)
         return open_failed(u,
                            step[0] == 's'              ? (socket_lasting(errno) ? KSL_E_NOT_SUPPORTED : KSL_E_NO_MEMORY)
                            : strcmp(step, "bind") == 0 ? KSL_E_BIND
-                           : strcmp(step, DF_STEP) == 0
-                               ? (errno == ENOBUFS || errno == ENOMEM ? KSL_E_NO_MEMORY : KSL_E_NOT_SUPPORTED)
-                               : KSL_E_BAD_ARG,
+                           : strcmp(step, DF_STEP) == 0 && (errno == ENOBUFS || errno == ENOMEM) ? KSL_E_NO_MEMORY
+                                                                                                 : KSL_E_NOT_SUPPORTED,
                            step, errno, err, msg, msglen);
     uint32_t opts = sock_options(u, u->fd, u->family == AF_INET || u->dual, u->family == AF_INET6, flags, wildcard);
     if (u->fd4 >= 0) /* a split socket has what both descriptors took */
@@ -837,7 +850,8 @@ static void udp_release(ksl_udp *u) {
     pthread_mutex_destroy(&u->ptb_mu);
     free(u->scratch);
     free(u->tx);
-    memset(u, 0, sizeof *u);
+    /* no stale descriptors or pointers left in the freed block: OPENSSL_cleanse, which the compiler keeps */
+    OPENSSL_cleanse(u, sizeof *u);
     free(u);
 }
 void ksl_udp_close(ksl_udp *u) {
@@ -850,7 +864,7 @@ void ksl_udp_close(ksl_udp *u) {
         pthread_mutex_destroy(&u->err_mu);
         pthread_mutex_destroy(&u->ptb_mu);
         free(u->tx);
-        memset(u, 0, sizeof *u);
+        OPENSSL_cleanse(u, sizeof *u);
         free(u);
         udp_release(root);
         return;

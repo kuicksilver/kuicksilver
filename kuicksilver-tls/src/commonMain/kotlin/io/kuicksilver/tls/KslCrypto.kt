@@ -140,7 +140,11 @@ public object KslCrypto {
         return Ksl.hkdfExpandLabel(hash.ksl, secret, label, context, length)
     }
 
-    /** Signs [data] (unhashed) with a PKCS#8 DER key of the algorithm's type; ECDSA uses SHA-256 and DER-encoded signatures. */
+    /**
+     * Signs [data] (unhashed) with a DER private key of the algorithm's type, PKCS#8 or the traditional form (as `ksl_pkey_new`
+     * takes it); ECDSA uses SHA-256 and DER-encoded signatures. [privateKeyDer] must be exactly one DER object with nothing after
+     * it: bytes after the key, an empty key or a key of another type throw `KslException.Internal` (`KslConst.E_BAD_ARG`).
+     */
     public fun sign(
         alg: SignatureAlgorithm,
         privateKeyDer: ByteArray,
@@ -151,8 +155,9 @@ public object KslCrypto {
     }
 
     /**
-     * Verifies with a DER SubjectPublicKeyInfo; a key of the wrong type throws, a bad signature returns false (also one that is
-     * not a DER-encoded ECDSA signature, or empty).
+     * Verifies with a DER SubjectPublicKeyInfo; a bad signature returns false (also one that is not a DER-encoded ECDSA
+     * signature, or empty). [publicKeyDer] must be exactly one DER object with nothing after it: bytes after the key, an empty key
+     * or a key of the wrong type throw `KslException.Internal` (`KslConst.E_BAD_ARG`).
      */
     public fun verify(
         alg: SignatureAlgorithm,
@@ -164,7 +169,11 @@ public object KslCrypto {
         return Ksl.verify(alg.ksl, publicKeyDer, data, signature)
     }
 
-    /** SHA-256 over the SubjectPublicKeyInfo of a DER certificate. */
+    /**
+     * SHA-256 over the SubjectPublicKeyInfo of a DER certificate. [certificateDer] must be exactly one DER object with nothing
+     * after it: bytes after the certificate, an empty input or one that is no certificate throw `KslException.Internal`
+     * (`KslConst.E_BAD_ARG`).
+     */
     public fun spkiSha256(certificateDer: ByteArray): SpkiSha256 {
         ready()
         return SpkiSha256(Ksl.spkiSha256(certificateDer))

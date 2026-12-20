@@ -128,6 +128,28 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Native layer, input validation: each entry of a framed certificate list (identity chains, roots,
+  `ksl_ctx_verify_chain*`, the OCSP check's chain) must be exactly one DER certificate (RFC 5280 section 4.1); bytes after
+  the certificate inside an entry now refuse the list, as the CRL list, `ksl_pkey_new` and an issuer candidate already
+  did. `ksl_sign`, `ksl_verify` and `ksl_spki_sha256` (`KslCrypto.sign`, `verify`, `spkiSha256`) likewise take exactly
+  one DER key, SubjectPublicKeyInfo or certificate, and refuse an empty input or a length above `LONG_MAX` before parsing
+  (on Windows, where `long` is 32 bits, a longer length reached the parser cut to another value).
+- TLS: `Certificate.parsePem` refuses a `CERTIFICATE` block with bytes after its certificate with `TlsException.Config`
+  ("malformed certificate DER: 1 byte after the certificate", naming the block), and every message about a block (bad
+  base64, an unterminated block, DER it cannot read) now names the block (1-based); the fields of a `Certificate(der)`
+  with bytes after it fail the same way. Before, such a certificate passed both and failed only when a context took it,
+  as a native error.
+- TLS, input validation: a chain given to `QuicTlsSession.verifyPeer` (and so any verifier's own input) with a
+  certificate whose outer encoding is not exactly one DER object (bytes after it, or a longer outer length than DER's) is refused as
+  `VerifyReason.BadEncoding` under every trust, before a platform or application verifier is asked; the JDK and
+  Android verifiers read only the certificate at the start and verified that prefix. In a handshake OpenSSL already
+  refuses a certificate with bytes after it with `decode_error` (50).
+- Native layer, `ksl_udp`: a send on a sender clone after its socket's shutdown now fails with `EPIPE` on Linux, Android
+  and Apple (what those systems give a send on a socket shut down), as it fails with `WSAESHUTDOWN` on Windows; it was
+  `ESHUTDOWN`, which the POSIX socket-lost classifiers do not count, so the same condition was `PathEvent.SocketLost` on
+  Windows and a plain `KslException.Internal` elsewhere. A failed open step is classified alike on every platform: a
+  refused `IPV6_V6ONLY` (or no Don't Fragment) is `KSL_E_NOT_SUPPORTED` on Linux and Apple too (it was `KSL_E_BAD_ARG`,
+  which means a caller error), and a send on a socket shut down sets the sent count to 0 there as on Windows.
 - Ktor client, proxies: a CONNECT-UDP proxy or an `https://` proxy that refuses the client's certificate
   (`certificate_required`, or an alert about the certificate the client sent) after the client's side of the TLS 1.3
   handshake completed now fails the call with `ProxyTlsException` around that alert, as a refusal in the handshake does.

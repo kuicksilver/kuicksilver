@@ -284,6 +284,27 @@ class KslSmokeTest {
         val sig = Ksl.sign(KslConst.SIG_ECDSA_P256, TestCerts.serverKey, "m".encodeToByteArray())
         assertTrue(sig.size >= 64)
     }
+
+    /**
+     * A certificate or a key is exactly one DER object (RFC 5280 section 4.1): a byte after it is refused through both bindings,
+     * by the crypto helpers and by every framed certificate list, as `ksl_pkey_new` refuses a key with bytes after it.
+     */
+    @Test fun negative_derInputWithTrailingBytesIsRefused() {
+        val cert = TestCerts.server + 0.toByte()
+        assertEquals(KslConst.E_BAD_ARG, assertFailsWith<KslException.Internal> { Ksl.spkiSha256(cert) }.packed)
+        assertFailsWith<KslException.Internal> { Ksl.sign(KslConst.SIG_ECDSA_P256, TestCerts.serverKey + 0.toByte(), byteArrayOf(1)) }
+        val client = Ksl.ctxNew(KslConst.CLIENT)
+        val server = Ksl.ctxNew(KslConst.SERVER)
+        try {
+            assertFailsWith<KslException> { Ksl.ctxSetRoots(client, listOf(TestCerts.testCa + 0.toByte())) }
+            assertFailsWith<KslException> { Ksl.ctxSetIdentity(server, listOf(cert), TestCerts.serverKey) }
+            Ksl.ctxSetRoots(client, listOf(TestCerts.testCa))
+            Ksl.ctxSetIdentity(server, listOf(TestCerts.server), TestCerts.serverKey)
+        } finally {
+            Ksl.ctxFree(client)
+            Ksl.ctxFree(server)
+        }
+    }
 }
 
 /** Sessions on different threads must not share the event buffer (double free / cross-wired CRYPTO otherwise). */

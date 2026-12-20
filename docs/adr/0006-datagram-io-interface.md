@@ -50,7 +50,9 @@ Cross-check 2026-10-02: `ktor-network` on Native closes receiving forever on an 
   takes after a kernel refusal stays with that clone). A receive on a clone answers `KSL_ERROR` with `KSL_E_NOT_SUPPORTED`:
   the socket's receiver alone reads. The socket counts its owner and its clones (`refs`): `ksl_udp_close` of a clone frees
   only the clone, and the descriptor and the wake pair close with the last close of the group, in any order; after the
-  socket's shutdown a clone's send fails with `ESHUTDOWN` (`WSAESHUTDOWN`). Each clone counts in `KSL_LIVE_UDP` and holds
+  socket's shutdown a clone's send fails with `EPIPE` (Windows: `WSAESHUTDOWN`), what each system gives a send on a socket
+  shut down, so every platform's `SocketDefunct` classifier reads it as a lost socket (until 0.3.0: `ESHUTDOWN` on Linux and
+  Apple, which they left out). Each clone counts in `KSL_LIVE_UDP` and holds
   no wake descriptor. `KslUdpSocket.sender()` wraps it; the in-process loop dispatch of `loops > 1` (below) gives every loop
   its own clone. Tests: `test_udp.c` / `test_udp_win.c` `udp_sender_clones_send_concurrently` (four threads, 10 000
   datagrams each through four clones, all 40 000 received intact by the socket; clean under `KSL_TSAN=1`),
