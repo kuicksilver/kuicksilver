@@ -7714,6 +7714,7 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificateCompressionTest.tcp
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificateCompressionTest.tls12And13PeersCompressUnderTls13
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificatePemTest.negative_certificateWithBytesAfterItFailsOnItsFields
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificatePemTest.negative_derLengthPastIntMaxIsMalformed
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificatePemTest.negative_parsePemNamesTheBlockOfBadBase64
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificatePemTest.negative_parsePemRejectsBytesAfterTheCertificate
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificatePemTest.parsePemRejectsMalformedDer
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.CertificatePemTest.parsePemReturnsBlocksInOrder
@@ -8107,6 +8108,8 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuCommitTest.negative_tcpFir
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuCommitTest.negative_tcpStoreThatFailsFailsTheConnection
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuCommitTest.quicFirstContactPinsOnceTheHandshakeCompleted
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuCommitTest.tcpFirstContactPinsOnceTheHandshakeCompleted
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TrailingBytesVerifyTest.negative_applicationVerifierIsNotAskedAboutBytesAfterACertificate
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TrailingBytesVerifyTest.negative_platformTrustRefusesBytesAfterACertificate
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TransportCloseUnderDrainTest.negative_theTransportOutputEndsOnlyBetweenDrains
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TrustConfigTest.anchoredCaNeedsRoots
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TrustConfigTest.expectedNameNeedsName
@@ -8188,6 +8191,7 @@ kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.EchKeysRaceJvmTest.appliesNeverOv
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.EchKeysRaceJvmTest.concurrentRotationsGetDistinctVersions
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.EchKeysRaceJvmTest.keysAreAppliedWhenTheContextIsBuilt
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.EchKeysRaceJvmTest.racingAppliesNeverLeaveAnOlderSet
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.JvmTrustTrailingBytesTest.negative_jdkVerifierRefusesBytesAfterACertificate
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.KeylogFileNoNioTest.negative_keylogFileWithoutNioIsRefused
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.KslDnsRaceTest.negative_anAnswerThatCameAsTheTimeoutFiresIsTheAnswer
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.KslDnsTest.answerForms
