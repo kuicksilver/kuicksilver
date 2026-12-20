@@ -223,8 +223,12 @@ samples' own builds delete their test results and run without the build cache. A
 [`tools/ci/step-tests.py`](../tools/ci/step-tests.py) checks the JUnit results written since the step started: every test
 task the step names wrote results, the step ran at least one test, and a task without `--tests` ran at least as many
 tests as `tools/check/test-count.lock` lists for its source sets. A step that passed without running its tests fails.
-The record holds each test step's counts (`step.<n>.tests=tests=... skipped=... failed=...`), and its skipped tests,
-with the `SKIPPED` and `KSL-SKIP` lines of its log, are listed in `build/ci/<n>.skips`.
+The record holds each test step's counts (`step.<n>.tests=tests=... skipped=... failed=...`) and each test task's
+(`step.<n>.runner.<task>=tests=... skipped=...`), and its skipped tests, with the `SKIPPED` and `KSL-SKIP` lines of its
+log, are listed in `build/ci/<n>.skips`. A task that [`tools/ci/test-skips.lock`](../tools/ci/test-skips.lock) lists
+fails its step when it skips more tests than its ceiling there: a test that ran before and now skips (a server that did
+not start, a missing tool, a platform check gone wrong) fails the gate instead of passing quietly. A ceiling comes from
+the record of a passing run and is lowered when skips go away; a task not listed is counted and not held to a number.
 
 After a fix, some steps can be run again without the whole gate: `--only 25,48-50,53` runs the listed steps (numbers
 and ranges), `--from 44` runs step 44 and every later one. The numbers are those of a full run with the same

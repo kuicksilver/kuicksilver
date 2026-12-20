@@ -113,7 +113,8 @@ failed_tests() { # <dir>: one line per failed or errored JUnit test case in the 
 #   --tests         a test step: after it passed, tools/ci/step-tests.py checks that every test task it names wrote its
 #                   results in this run, that it ran a test at all and, for a task without --tests, at least the lane's
 #                   floor of tools/check/test-count.lock; a step that ran no test fails. Its counts go into the record
-#                   (step.<n>.tests=...), its skips into build/ci/<n>.skips
+#                   (step.<n>.tests=..., and per test task step.<n>.runner.<task>=tests=<n> skipped=<n>; a task that
+#                   skips more than tools/ci/test-skips.lock allows fails the step), its skips into build/ci/<n>.skips
 #   --pre <group>   the preflight it needs: macos, linux-x64, linux-arm64 or mingw (build/openssl/<target> read by a
 #                   script, or the kuicksilver-openssl-<target> image it runs in, which the same Gradle task rebuilds when
 #                   its Dockerfile changes); interop (the Linux one of the JVM interop image's platforms, resolved after
@@ -151,6 +152,8 @@ step() { # [--needs <name>]... [--after <name>]... [--pre <group>]... [--tests] 
     echo "ok${counted:+ (${counted%%$'\n'*})}"; state[n]=ok; results="${results}step.$n=ok $name"$'\n'
     if [ -n "$counted" ]; then
       results="${results}step.$n.tests=${counted%%$'\n'*}"$'\n'
+      local per; per=$(sed -nE "s/^runner: ([^ ]+) (tests=[0-9]+ skipped=[0-9]+).*/step.$n.runner.\1=\2/p" <<< "$counted")
+      [ -z "$per" ] || results="${results}${per}"$'\n'
       grep '^skip: ' <<< "$counted" | sed 's/^skip: //' > "build/ci/$n.skips"; [ -s "build/ci/$n.skips" ] || rm -f "build/ci/$n.skips"
     fi
   elif [ -n "$why" ]; then   # the command passed, but on no test of this run
