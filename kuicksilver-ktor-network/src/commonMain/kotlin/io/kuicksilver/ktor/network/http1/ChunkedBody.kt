@@ -210,6 +210,22 @@ private enum class LineState {
 }
 
 /**
+ * The next byte of the body, or [PeerTruncation] when the input ends before it: the CRLF after a chunk's data and the
+ * trailer section are part of the message (RFC 9112 section 7.1), so a cut there is the peer's end of an incomplete one
+ * (section 8), as a cut inside a chunk or before the last chunk is. Ktor's `readByte` threw its own EOFException there,
+ * with no cause, which neither engine took for the peer's end.
+ */
+@OptIn(InternalAPI::class)
+private suspend fun ByteReadChannel.nextByte(): Byte {
+    if (readBuffer.exhausted() &&
+        !awaitContent()
+    ) {
+        throw PeerTruncation("The chunked body ended after a chunk's data or in its trailer section")
+    }
+    return readBuffer.readByte()
+}
+
+/**
  * Reads one chunk-size line strictly by the grammar of RFC 9112 section 7.1:
  * `chunk-size [ chunk-ext ] CRLF`, `chunk-size = 1*HEXDIG`,
  * `chunk-ext = *( BWS ";" BWS chunk-ext-name [ BWS "=" BWS chunk-ext-val ] )`, `chunk-ext-val = token / quoted-string`;
@@ -220,19 +236,6 @@ private enum class LineState {
  * [MalformedChunkedBodyException]: a recipient that tolerates what a front proxy reads differently (a CR skipped inside the size, a quote
  * outside an extension) frames the body differently, the chunk-line request smuggling class.
  */
-
-/**
- * The next byte of the body, or [PeerTruncation] when the input ends before it: the CRLF after a chunk's data and the
- * trailer section are part of the message (RFC 9112 section 7.1), so a cut there is the peer's end of an incomplete one
- * (section 8), as a cut inside a chunk or before the last chunk is. Ktor's `readByte` threw its own EOFException there,
- * with no cause, which neither engine took for the peer's end.
- */
-@OptIn(InternalAPI::class)
-private suspend fun ByteReadChannel.nextByte(): Byte {
-    if (readBuffer.exhausted() && !awaitContent()) throw PeerTruncation("The chunked body ended before its last chunk")
-    return readBuffer.readByte()
-}
-
 @OptIn(InternalAPI::class)
 private suspend fun parseChunkSize(input: ByteReadChannel): Long {
     val buffer = input.readBuffer
@@ -241,7 +244,7 @@ private suspend fun parseChunkSize(input: ByteReadChannel): Long {
     var state = LineState.SIZE
     var i = 0
     while (i++ < MAX_CHUNK_SIZE_LENGTH) {
-        if (buffer.exhausted() && !input.awaitContent()) throw PeerTruncation("The chunked body ended before its last chunk")
+        if (buffer.exhausted() && !input.awaitContent()) throw PeerTruncation("The chunked body ended in or before a chunk-size line")
         val b = buffer.readByte().toInt() and 0xff
         state =
             when (state) {

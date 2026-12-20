@@ -243,7 +243,19 @@ class ChunkedBodyTest {
      */
     @Test fun negative_truncatedBodyIsThePeersEnd() =
         runTest {
-            for (wire in listOf("5\r\nhel", "5\r\nhello\r\n", "5\r\nhello\r\n0\r\n", "")) {
+            // the cuts after a chunk's data and inside the trailer section too: the CRLF after the data and the trailer lines
+            // are read by nextByte, whose end is the peer's (Ktor's readByte had thrown an EOFException without a cause)
+            val cuts =
+                listOf(
+                    "5\r\nhel",
+                    "5\r\nhello",
+                    "5\r\nhello\r",
+                    "5\r\nhello\r\n",
+                    "5\r\nhello\r\n0\r\n",
+                    "5\r\nhello\r\n0\r\nA: 1\r\n",
+                    "",
+                )
+            for (wire in cuts) {
                 val out = ByteChannel()
                 val e =
                     assertFailsWith<PeerTruncation>(wire.visible()) { decodeChunkedBody(ByteReadChannel(wire.encodeToByteArray()), out) }
