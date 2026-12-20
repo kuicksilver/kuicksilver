@@ -8,7 +8,8 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.Ksl
 
 /**
- * An X.509 certificate in DER form with the few fields the TLS layer needs; parsing is lazy and failures surface as [TlsException.Config].
+ * An X.509 certificate in DER form with the few fields the TLS layer needs; parsing is lazy and failures surface as [TlsException.Config],
+ * also for bytes after the certificate (one DER SEQUENCE, RFC 5280 section 4.1), which the native layer refuses as well.
  * A validity time the minimal walker cannot read (OpenSSL also accepts a fractional GeneralizedTime or a UTCTime offset) fails only
  * the validity bounds, never the names.
  */
@@ -71,8 +72,9 @@ public class Certificate(
     public companion object {
         /**
          * Every `CERTIFICATE` block of [pem] in order (a CA bundle, a chain file); blocks of other types and text between
-         * blocks are skipped. Each block is parsed now, so a damaged file fails here with [TlsException.Config], as does a
-         * text without any certificate.
+         * blocks are skipped. Each block is parsed now, so a damaged file fails here with [TlsException.Config] naming the block
+         * (1-based), as does a block with bytes after its certificate (RFC 5280 section 4.1: one DER SEQUENCE) and a text without any
+         * certificate.
          */
         public fun parsePem(pem: String): List<Certificate> {
             val blocks =
@@ -84,7 +86,7 @@ public class Certificate(
                     throw TlsException.Config("malformed PEM: ${e.message}")
                 }
             if (blocks.isEmpty()) throw TlsException.Config("no CERTIFICATE block in PEM")
-            return blocks.map { der ->
+            return blocks.mapIndexed { i, der ->
                 // the minimal DER walker reports structural damage as Config, but truncated field lists surface as index errors
                 try {
                     Certificate(der).also {
@@ -93,11 +95,15 @@ public class Certificate(
                         it.notAfterEpochSeconds
                     }
                 } catch (
+                    e: TlsException.Config,
+                ) {
+                    throw TlsException.Config("${e.message} (CERTIFICATE block ${i + 1})")
+                } catch (
                     e: TlsException,
                 ) {
                     throw e
                 } catch (e: RuntimeException) {
-                    throw TlsException.Config("malformed certificate DER")
+                    throw TlsException.Config("malformed certificate DER (CERTIFICATE block ${i + 1})")
                 }
             }
         }
@@ -172,6 +178,8 @@ internal object Der {
     fun parseCertificate(b: ByteArray): CertificateFields {
         val cert = tlv(b, 0, b.size)
         if (cert.tag != 0x30) fail()
+        // one Certificate SEQUENCE and nothing after it (RFC 5280 section 4.1), as the native layer takes it
+        if (cert.end != b.size) throw TlsException.Config("malformed certificate DER: ${b.size - cert.end} bytes after the certificate")
         val tbs = tlv(b, cert.start, cert.end)
         if (tbs.tag != 0x30) fail()
         val fields = children(b, tbs)
