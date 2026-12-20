@@ -14,12 +14,12 @@
 # another bit, a duplicate bit, constant or trace name, a gap, a flag of the source without a row and a row without a
 # flag, a constant its KDoc does not name, a target or source that is not there and a malformed row; against the merge
 # base a renamed flag needs a reason naming its program's targets, and a new flag does not; annotations between a program's
-# KDoc and its object are skipped. KSL_FUZZ_FORMATS_BASE names the base (CI: the commit before a push to main), and a base
+# KDoc and its object are skipped. KSL_BASE names the base (CI: the commit before a push to main), and a base
 # that is no commit is skipped with a message.
 # Usage: fuzz-formats-test.sh
 set -uo pipefail
 # the hosted lint job exports its base for the real check (build.yml): every control below names its own base, or none
-unset KSL_FUZZ_FORMATS_BASE
+unset KSL_BASE
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 r="$tmp/repo"; rc=0
@@ -196,11 +196,12 @@ reset
 git -C "$r" checkout -q main; git -C "$r" branch -qD topic
 write_lock "$S" 1111111111111111 "$A" dddddddddddddddd "$B" bbbbbbbbbbbbbbbb; sort_lock; git -C "$r" commit -qam direct
 expect 0 "on main itself the reason rule is skipped, and said so" "the reason rule is skipped"
-# a push to main: CI names the commit before the push as the base (KSL_FUZZ_FORMATS_BASE)
+# a push to main: CI names the commit before the push as the base (KSL_BASE)
 program TINY 2 tiny 1; manifest "XProgram flags 1 LIVE live" "XProgram flags 2 TINY tiny" "XProgram outcome 0 OK ok" "XProgram outcome 1 LOST lost"
 git -C "$r" commit -qam renamed
 before=$(git -C "$r" rev-parse HEAD~1)
-KSL_FUZZ_FORMATS_BASE=$before expect 1 "negative: a push to main that renames a flag, against the commit before it" "flags.txt | changed | 1 row(s) of XProgram"
-KSL_FUZZ_FORMATS_BASE=0000000000000000000000000000000000000000 expect 0 "a base that is no commit here is skipped, and said so" "is no commit here"
+KSL_BASE=$before expect 1 "negative: a push to main that renames a flag, against the commit before it" "flags.txt | changed | 1 row(s) of XProgram"
+KSL_BASE=0000000000000000000000000000000000000000 expect 0 "a base that is no commit here is skipped, and said so" "is no commit here"
+KSL_BASE= expect 0 "an empty KSL_BASE (CI: no base) skips the rule, and says so" "KSL_BASE is empty"
 [ "$rc" = 0 ] && echo "all passed" || echo "FAILED"
 exit "$rc"

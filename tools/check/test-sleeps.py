@@ -13,7 +13,7 @@ function first, a private or local one nowhere else, an explicit import before t
 the code of a string template does, a declaration `fun delay(` does not. Test files are the Kotlin files of the test
 source sets (src/<set>Test/, src/test/) and the C tests (kuicksilver-native/src/c/test/).
   added     a file has more than its line (no line: 0), and no file it was renamed or copied from gave them up;
-  moved     a file has more than its line, but Git (git diff -M -C from the merge base with main) takes it for a
+  moved     a file has more than its line, but Git (git diff -M -C from the base of tools/check/gitbase.py) takes it for a
             rename or copy of a locked file of the same source set that has as many fewer: a rename, a move or a
             split; --update moves the count with it. Sleeps removed in one file never pay for new ones in another;
   lower     a file has fewer than its line: run --update, so the count can only go down;
@@ -32,6 +32,7 @@ import sys
 sys.dont_write_bytecode = True  # no __pycache__ in the tree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kotlin_scan as ks  # noqa: E402
+import gitbase  # noqa: E402
 
 LOCK = "tools/check/test-sleeps.lock"
 ALLOW = "tools/check/test-sleeps.allow"
@@ -183,11 +184,12 @@ def read_table(path, sep):
 
 
 def sources(root):
-    """new path -> the paths Git takes it to be renamed or copied from, between the merge base with main (or HEAD) and the
-    files as they are (git diff -M -C)."""
+    """new path -> the paths Git takes it to be renamed or copied from, between the base (tools/check/gitbase.py: KSL_BASE,
+    else the merge base with origin/main, else with main; HEAD when there is none) and the files as they are (git diff
+    -M -C)."""
     def git(*args):
         return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
-    base = git("merge-base", "HEAD", "main").stdout.strip() or git("rev-parse", "-q", "--verify", "HEAD").stdout.strip()
+    base = gitbase.base_commit(root)[0] or git("rev-parse", "-q", "--verify", "HEAD").stdout.strip()
     if not base:
         return {}
     out = {}

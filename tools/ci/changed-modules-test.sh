@@ -52,7 +52,7 @@ got=$(bash "$script" --base no-such-ref-of-this-repo kuicksilver-tls 2>/dev/null
 if [ "$got" = "kuicksilver-tls" ]; then echo "ok   negative_noMergeBase"; else echo "FAIL negative_noMergeBase: got '$got'"; fails=$((fails + 1)); fi
 # git mode, in a scratch repository: kuicksilver-b depends on kuicksilver-a, kuicksilver-c on nothing
 repo="$tmp/repo"; mkdir -p "$repo/tools/ci" "$repo/kuicksilver-a" "$repo/kuicksilver-b" "$repo/kuicksilver-c"
-cp "$script" "$repo/tools/ci/changed-modules.sh"
+mkdir -p "$repo/tools/check"; cp "$script" "$repo/tools/ci/changed-modules.sh"; cp "$here/../check/gitbase.py" "$repo/tools/check/"
 echo '// none' > "$repo/kuicksilver-a/build.gradle.kts"; echo 'implementation(project(":kuicksilver-a"))' > "$repo/kuicksilver-b/build.gradle.kts"
 echo '// none' > "$repo/kuicksilver-c/build.gradle.kts"
 echo a > "$repo/kuicksilver-a/A.kt"; echo d > "$repo/kuicksilver-a/D.kt"; echo c > "$repo/kuicksilver-c/C.kt"; echo x > "$repo/README.md"
@@ -77,4 +77,19 @@ gt deleted              "kuicksilver-a kuicksilver-b"              -- 'git rm -q
 gt stagedOnly           "kuicksilver-c"                            -- 'echo s >> kuicksilver-c/C.kt && git add kuicksilver-c/C.kt'
 gt unstagedOnly         "kuicksilver-c"                            -- 'echo s >> kuicksilver-c/C.kt'
 gt docsCommitted        ""                                         -- 'echo y >> README.md && '"$c"
+# without --base: the base of every gate (tools/check/gitbase.py), here the merge base with main (no origin/main), or
+# the commit KSL_BASE names; none at all selects every module
+dflt() { # <name> <expected modules> [env...]
+  local name="$1" exp="$2" got; shift 2
+  got=$(cd "$repo" && env -u KSL_BASE KSL_MATRIX_ALL_MODULES=0 "$@" bash tools/ci/changed-modules.sh kuicksilver-a kuicksilver-b kuicksilver-c 2>/dev/null | tr '\n' ' ' | sed 's/ $//')
+  if [ "$got" = "$exp" ]; then echo "ok   default_$name"; else echo "FAIL default_$name: got '$got', want '$exp'"; fails=$((fails + 1)); fi
+}
+g checkout -q -B work main && g reset -q --hard main && g clean -qfdx
+echo s >> "$repo/kuicksilver-c/C.kt"; g commit -qam c-changed; echo s >> "$repo/kuicksilver-a/A.kt"; g commit -qam a-changed
+dflt mergeBaseWithMain   "kuicksilver-a kuicksilver-b kuicksilver-c"
+dflt ksBaseNamesACommit  "kuicksilver-a kuicksilver-b" KSL_BASE="$(g rev-parse HEAD~1)"
+g update-ref refs/remotes/origin/main HEAD~1
+dflt originMainFirst     "kuicksilver-a kuicksilver-b"
+dflt negative_ksBaseEmpty "kuicksilver-a kuicksilver-b kuicksilver-c" KSL_BASE=   # no base: every module, not origin/main's
+g update-ref -d refs/remotes/origin/main
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

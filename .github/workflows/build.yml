@@ -80,10 +80,11 @@ jobs:
         run: |
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
           git fetch origin 'refs/tags/v*:refs/tags/v*'
-      - name: 'lint: the base the fuzz-formats reason rule compares with'
+      - name: 'lint: the base the checks compare with (KSL_BASE, tools/check/gitbase.py)'
         # a push to main or release/**: the commit before it (github.event.before; none for a new branch, all zeros);
-        # anything else (a pull request, a dispatched or weekly run of another branch): its merge base with origin/main.
-        # Empty when there is none, and fuzz-formats.py then skips the rule and says so.
+        # anything else (a pull request, a dispatched or weekly run of another branch): gitbase.py's, the merge base with
+        # origin/main (this checkout has no local main). Empty when there is none: fuzz-formats.py then skips its reason
+        # rule and says so, test-sleeps.py compares with HEAD. Every later step reads it (lint-gates.sh, race-repeat.sh).
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
@@ -93,10 +94,10 @@ jobs:
             && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             base=$BEFORE
           else
-            base=$(git merge-base HEAD origin/main 2>/dev/null || true)
+            base=$(env -u KSL_BASE python3 -I tools/check/gitbase.py)
           fi
-          echo "fuzz-formats base: ${base:-none}"
-          echo "KSL_FUZZ_FORMATS_BASE=$base" >> "$GITHUB_ENV"
+          echo "base: ${base:-none}"
+          echo "KSL_BASE=$base" >> "$GITHUB_ENV"
       - name: 'lint: action/image pins'
         run: bash tools/check/pins.sh .
       # the cheap checks below (no Gradle, no network) are listed once, in tools/ci/lint-gates.sh, which steps 3 and 4 of the

@@ -242,7 +242,7 @@ step "lint: doc refs, test gates, commit types" bash -c 'rc=0
   bash tools/check/commit-msg.sh --range main..HEAD || rc=1
   exit $rc'
 # the negative controls (lint-gates.sh's group negatives), with the base CI's lint job exports to all its later steps
-# (KSL_FUZZ_FORMATS_BASE, which lint-gates.sh computes as build.yml does), so a control that reads it unasked fails here as
+# (KSL_BASE, which lint-gates.sh computes with tools/check/gitbase.py as build.yml does), so a control that reads it unasked fails here as
 # there; then the controls of the gate's own scripts
 step "lint: doc refs and test gates, negatives" bash -c 'rc=0
   bash tools/ci/lint-gates.sh --group negatives || rc=1

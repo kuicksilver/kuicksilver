@@ -23,7 +23,7 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 r="$tmp/repo"; rc=0
 mkdir -p "$r/tools/ci" "$r/tools/check"
 cp "$here/race-repeat.sh" "$r/tools/ci/"
-cp "$here/../check/race-tests.py" "$here/../check/kotlin_scan.py" "$r/tools/check/"
+cp "$here/../check/race-tests.py" "$here/../check/kotlin_scan.py" "$here/../check/gitbase.py" "$r/tools/check/"
 cat > "$r/tools/ci/flake-hunt.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "flake-hunt $*" >> "$(dirname "$0")/../../calls.txt"
@@ -153,6 +153,11 @@ git -C "$r" add -A; git -C "$r" commit -qm after-gate
 run --list; out=$?
 check $out 0 "with a passed gate of an ancestor, what came after it is picked" "*.LateRaceTest.late"
 check $out 0 "negative: and what the gate already passed is not" "since $(cut -c1-7 "$tmp/gated")" "StopTest"
+(cd "$r" && KSL_BASE=main bash tools/ci/race-repeat.sh --list) > "$tmp/out.txt" 2>&1
+check $? 0 "KSL_BASE comes before the gate's commit (tools/check/gitbase.py)" "since $(git -C "$r" rev-parse --short main)" "since $(cut -c1-7 "$tmp/gated")"
+mv "$r/build/ci/gate" "$tmp/gate.keep"; git -C "$r" update-ref refs/remotes/origin/main main; git -C "$r" branch -qm main base-only
+run --list; check $? 0 "without a local main, the merge base with origin/main (a CI checkout)" "since $(git -C "$r" rev-parse --short origin/main)"
+git -C "$r" branch -qm base-only main; git -C "$r" update-ref -d refs/remotes/origin/main; mv "$tmp/gate.keep" "$r/build/ci/gate"
 rm -f "$r/calls.txt"
 run --quiet --base main; out=$?
 calls=$(cat "$r/calls.txt" 2>/dev/null)

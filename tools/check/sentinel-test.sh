@@ -22,7 +22,7 @@ printf 'package x\n\nclass ATest {\n    @Test fun leaks() = Unit\n}\n' > "$r/kui
 R="leaks until the fix on k10/some-branch lands in main"
 allow() { printf '# header\n' > "$r/tools/check/sentinel.allow"; printf '%s\n' "$@" >> "$r/tools/check/sentinel.allow"; }
 expect() { # <0|1> <what> <pattern>
-  KSL_LEAK_ALLOW_BASE="${BASE:-}" python3 -I "$here/sentinel.py" "$r" > "$tmp/out.txt" 2>&1; local got=$?
+  KSL_BASE="${BASE:-}" python3 -I "$here/sentinel.py" "$r" > "$tmp/out.txt" 2>&1; local got=$?
   if [ "$got" = "$1" ] && grep -qF -- "$3" "$tmp/out.txt"; then echo "ok: $( [ "$1" = 1 ] && echo 'negative: ')$2"
   else echo "FAIL: $2 (exit $got, want $1 and '$3')"; sed 's/^/  | /' "$tmp/out.txt"; rc=1; fi
 }

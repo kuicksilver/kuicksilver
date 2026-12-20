@@ -4,7 +4,7 @@
 # Negative controls of tools/ci/lint-gates.sh. On a scratch repository with a list of stub checks (KSL_LINT_GATES_LIST):
 # a failing check fails the run, prints its output and is named in the FAIL list, and the checks after it still run; a
 # check that exits 77 (its tool missing) is skipped outside CI and fails under CI=true; --group runs one group; an unknown
-# group or option is refused with exit 2; KSL_FUZZ_FORMATS_BASE is the merge base with origin/main when unset, and kept
+# group or option is refused with exit 2; KSL_BASE is the merge base with origin/main when unset, and kept
 # when set, also empty. Against this repository: every group of the list is called by the lint job of
 # .github/workflows/build.yml and the job calls no other, no script of the list is called by that job other than
 # through lint-gates.sh (no inline copy of the list left to drift), local-matrix.sh calls the groups docs, gates and
@@ -19,8 +19,8 @@ ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; [ ! -f "$tmp/out.txt" ] || sed 's/^/  | /' "$tmp/out.txt"; rc=1; }
 
 r="$tmp/repo"
-mkdir -p "$r/tools/ci"
-cp "$here/lint-gates.sh" "$r/tools/ci/"
+mkdir -p "$r/tools/ci" "$r/tools/check"
+cp "$here/lint-gates.sh" "$r/tools/ci/"; cp "$here/../check/gitbase.py" "$r/tools/check/"
 git -C "$r" init -q -b main
 git -C "$r" config user.email t@t; git -C "$r" config user.name t
 git -C "$r" commit -q --allow-empty -m base
@@ -33,9 +33,9 @@ a|first|echo first-ran
 a|broken|echo broken-says-why; exit 3
 b|later|echo later-ran
 b|missing-tool|echo no tool; exit 77
-c|base|echo "base=[$KSL_FUZZ_FORMATS_BASE]"
+c|base|echo "base=[$KSL_BASE]"
 EOF
-run() { (cd "$tmp" && env -u CI -u KSL_FUZZ_FORMATS_BASE KSL_LINT_GATES_LIST="$tmp/list.txt" bash "$r/tools/ci/lint-gates.sh" "$@") > "$tmp/out.txt" 2>&1; }
+run() { (cd "$tmp" && env -u CI -u KSL_BASE KSL_LINT_GATES_LIST="$tmp/list.txt" bash "$r/tools/ci/lint-gates.sh" "$@") > "$tmp/out.txt" 2>&1; }
 has() { grep -qF -- "$1" "$tmp/out.txt"; }
 
 run; st=$?
@@ -51,13 +51,13 @@ run --group b; st=$?
 (cd "$tmp" && CI=true KSL_LINT_GATES_LIST="$tmp/list.txt" bash "$r/tools/ci/lint-gates.sh" --group b) > "$tmp/out.txt" 2>&1; st=$?
 [ "$st" = 1 ] && has "lint-gates: FAIL b/missing-tool" && ok "under CI a missing tool fails" || bad "a missing tool under CI (exit $st)"
 run --group c --verbose; st=$?
-[ "$st" = 0 ] && has "base=[$base]" && ok "unset KSL_FUZZ_FORMATS_BASE: the merge base with origin/main" || bad "the computed base (exit $st)"
-(cd "$tmp" && KSL_FUZZ_FORMATS_BASE="" KSL_LINT_GATES_LIST="$tmp/list.txt" bash "$r/tools/ci/lint-gates.sh" --group c --verbose) \
+[ "$st" = 0 ] && has "base=[$base]" && ok "unset KSL_BASE: the merge base with origin/main" || bad "the computed base (exit $st)"
+(cd "$tmp" && KSL_BASE="" KSL_LINT_GATES_LIST="$tmp/list.txt" bash "$r/tools/ci/lint-gates.sh" --group c --verbose) \
   > "$tmp/out.txt" 2>&1
-has "base=[]" && ok "an empty KSL_FUZZ_FORMATS_BASE stays empty (CI: no base)" || bad "an empty base was replaced"
-(cd "$tmp" && KSL_FUZZ_FORMATS_BASE=abc KSL_LINT_GATES_LIST="$tmp/list.txt" bash "$r/tools/ci/lint-gates.sh" --group c --verbose) \
+has "base=[]" && ok "an empty KSL_BASE stays empty (CI: no base)" || bad "an empty base was replaced"
+(cd "$tmp" && KSL_BASE=abc KSL_LINT_GATES_LIST="$tmp/list.txt" bash "$r/tools/ci/lint-gates.sh" --group c --verbose) \
   > "$tmp/out.txt" 2>&1
-has "base=[abc]" && ok "a given KSL_FUZZ_FORMATS_BASE is kept" || bad "a given base was replaced"
+has "base=[abc]" && ok "a given KSL_BASE is kept" || bad "a given base was replaced"
 run --group nosuch; st=$?
 [ "$st" = 2 ] && has "no group 'nosuch'" && ok "negative: an unknown group is refused" || bad "an unknown group (exit $st)"
 run --bogus; st=$?

@@ -133,6 +133,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Repository checks: one base commit for every check that compares a branch with where it started
+  (`tools/check/gitbase.py`: `KSL_BASE`, else the merge base with `origin/main`, else with `main`). The base was
+  computed five ways: `test-sleeps.py` used the merge base with a local `main` only, else `HEAD`, so in the hosted lint
+  job, whose checkout has no local `main`, a test file renamed or split on the branch without `--update` passed
+  locally and failed in CI (or the other way round); `fuzz-formats.py` and `race-repeat.sh` took a local `main` before
+  `origin/main`, and `fuzz-formats.py` ignored an empty base CI set to mean none. `KSL_FUZZ_FORMATS_BASE` and
+  `KSL_LEAK_ALLOW_BASE` are replaced by `KSL_BASE`, which `lint-gates.sh` exports to every check;
+  `tools/check/gitbase-test.sh` refuses a merge base computed anywhere else.
 - Release tooling: one version grammar and one version source. The development site of each main build (build.yml),
   the local gate's site step and `tools/check/consumer-smoke.sh` named `0.3.0-SNAPSHOT` by hand, so after main moved to
   the next line they would have built and looked for the old version; they now read the build's default through
