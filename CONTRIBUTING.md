@@ -435,6 +435,36 @@ request without such tests is not merged. The tests run in the automated suites 
   table; the fuzzer of `quic.frameDecode` is `quic_frameDecode`), the ksl harness aside (a C target in a JVM project,
   with test data read from the source tree).
 
+## Reporting bugs
+
+**A vulnerability never goes into a public issue**: report it privately as [SECURITY.md](SECURITY.md) describes (if you
+are unsure whether it is one, report it privately). Questions go to
+[GitHub Discussions](https://github.com/kuicksilver/kuicksilver/discussions). For a bug, open an issue with the
+[bug form](https://github.com/kuicksilver/kuicksilver/issues/new?template=bug.yml), or the
+[interoperability form](https://github.com/kuicksilver/kuicksilver/issues/new?template=interop.yml) when another QUIC,
+HTTP/3 or TLS implementation is involved. An issue opened through the API or by a tool (`gh issue create`, an AI agent)
+skips the forms, so give the same facts in its text:
+
+- **Version**: the Kuicksilver version or commit, and how you depend on it (the BOM, a snapshot from `mavenLocal()`, a
+  composite build).
+- **Platform**: JVM (JDK, OS and version, CPU architecture), Android (API level, device or emulator, ABI, AGP version)
+  or the Kotlin/Native target; the Kotlin, Ktor and Gradle versions.
+- **Engine and protocol**: the Ktor client engine, the Ktor server engine or the QUIC and HTTP/3 API itself; whether
+  Kuicksilver is the client or the server; which protocol the call used and which you expected (HTTP/3, HTTP/2 or
+  HTTP/1.1; [Observability and diagnostics](docs/guide/observability.md) shows how to tell, and why a request did not use
+  HTTP/3); for an interoperability problem the peer and its version.
+- **A minimal reproducer**: a test or a small program with its configuration, what you expected and what happened, and
+  the whole stack trace or error text (an error of [Troubleshooting](docs/guide/troubleshooting.md) by its exact text).
+- **Traces, with care**: a qlog trace ([Observability and diagnostics](docs/guide/observability.md)) helps with any
+  QUIC or HTTP/3 problem, and a packet capture with the key log of the same connection
+  ([TLS guide, Key logging](docs/guide/tls.md#key-logging)) with a handshake or interoperability one. A key log decrypts
+  everything its connection carried: attach one only of a test connection, never of production or personal traffic.
+  qlog traces, logs and captures name host names, IP addresses, paths and header fields, and may hold cookies or
+  tokens: reproduce against a test server where you can, and remove what is private before you attach them.
+
+New issues get the `triage` label (the forms set it; [`.github/workflows/triage.yml`](.github/workflows/triage.yml)
+adds it to an issue opened without a form) until a maintainer has read them.
+
 ## Proposing a change
 
 1. **Open an issue first** for anything beyond a small fix: new API, changed behaviour, a new dependency, a new

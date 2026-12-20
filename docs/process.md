@@ -554,6 +554,9 @@ change lands; the hosted results are read, not enforced. The other workflows:
 - [`release.yml`](../.github/workflows/release.yml): a hosted release, not used ([release.md](release.md#alternative-the-release-workflow-not-used));
 - [`interop-image.yml`](../.github/workflows/interop-image.yml): publishes the interop images of a released version to
   GHCR, by hand;
+- [`triage.yml`](../.github/workflows/triage.yml): labels every new issue `triage`, so one opened through the API or by
+  a tool, which skips the issue forms (they set the label themselves), is not left unlabelled ([CONTRIBUTING.md,
+  Reporting bugs](../CONTRIBUTING.md#reporting-bugs)); no action and no checkout, a token that may write issues only;
 
 ## 7. Before a release: soak, fuzzing, benchmarks
 

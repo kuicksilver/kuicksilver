@@ -57,6 +57,11 @@ Published on Maven Central under `io.kuicksilver` (Apache-2.0). Modules: kuicksi
 - [How we verify](https://github.com/kuicksilver/kuicksilver/blob/main/docs/how-we-verify.md): RFC conformance tables, interop, fuzzing, the release gate, hosted CI, soak, threat model, reproducible builds, with the numbers and their dates
 - [Verifying a release](https://github.com/kuicksilver/kuicksilver/blob/main/docs/verifying.md): signatures, Gradle dependency verification, SBOM and provenance, reproducible native libraries
 
+## Reporting a bug
+
+- [Reporting bugs](https://github.com/kuicksilver/kuicksilver/blob/main/CONTRIBUTING.md#reporting-bugs): what an issue needs when it is opened through the API or by an agent, which skips the issue forms: the Kuicksilver version, the platform (JVM, Android or the Kotlin/Native target, with the Kotlin, Ktor, Gradle and AGP versions), the engine and protocol (Ktor client or server, HTTP/3, HTTP/2 or HTTP/1.1, the peer), a minimal reproducer with the whole stack trace; qlog or a key log of a test connection only, never of production traffic, with private data removed
+- [Security policy](https://github.com/kuicksilver/kuicksilver/blob/main/SECURITY.md): a vulnerability is never reported in a public issue, but privately through a GitHub security advisory
+
 ## Optional
 
 - [Security policy](https://github.com/kuicksilver/kuicksilver/blob/main/SECURITY.md): reporting vulnerabilities, OpenSSL update commitments

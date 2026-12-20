@@ -1,0 +1,30 @@
+# Copyright 2026 The Kuicksilver Authors
+# SPDX-License-Identifier: Apache-2.0
+# Every new issue gets the `triage` label until a maintainer has read it (CONTRIBUTING.md, "Reporting bugs"). The issue
+# forms set it themselves; an issue opened through the API or by a tool (gh issue create, an AI agent) skips the forms
+# and would otherwise carry no label at all. No action, no checkout and no secret: the job's token may write issues
+# only, and the issue number reaches the shell through the environment, never through the script text.
+name: triage
+on:
+  issues:
+    types: [opened]
+permissions: {}
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  label:
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write   # add the label, nothing else
+    timeout-minutes: 5
+    steps:
+      - name: 'triage: label the new issue'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "::error::not an issue number: '$NUMBER'"; exit 1; }
+          gh issue edit "$NUMBER" --add-label triage
