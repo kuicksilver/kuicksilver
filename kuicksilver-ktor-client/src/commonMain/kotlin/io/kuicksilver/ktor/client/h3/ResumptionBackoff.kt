@@ -3,8 +3,7 @@
 package io.kuicksilver.ktor.client.h3
 
 import io.kuicksilver.ktor.client.bootTimeMillis
-import kotlin.concurrent.atomics.AtomicReference
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import io.kuicksilver.native.SharedMap
 
 /**
  * Origin hosts whose QUIC connections must not resume (no session ticket, no 0-RTT) for a while: a resumed handshake there
@@ -17,14 +16,15 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * new mark of the host up to 2 days, all forgotten when the network changes. The periods run on [clock], by default
  * [bootTimeMillis]: a clock that is never stepped and goes on while the device sleeps, so neither a wall clock stepped
  * forward (NTP, a user) ends a period early nor a phone asleep makes it longer. At most [MAX_HOSTS] hosts are kept,
- * the least recently marked dropped first. Safe to call from any thread (one immutable map, replaced by compare-and-set).
+ * the least recently marked dropped first. Safe to call from any thread (one immutable map, replaced by compare-and-set,
+ * a [SharedMap]).
  *
  * Only a failure of a handshake that offered resumption marks a host (`ServerConnectionIdChanged.resumptionOffered`): the
  * same failure on a full handshake marks the alternative broken instead, as nothing would get better by not resuming. The
  * backoff is the pool's alone, as its session cache is: another engine keeps its own tickets and marks the host on its own
  * failure.
  */
-@OptIn(ExperimentalAtomicApi::class)
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal class ResumptionBackoff(
     private val clock: () -> Long = ::bootTimeMillis,
 ) {
@@ -35,7 +35,7 @@ internal class ResumptionBackoff(
         val settled: Boolean = false,
     )
 
-    private val marks = AtomicReference<Map<String, Mark>>(emptyMap())
+    private val marks = SharedMap<String, Mark>()
 
     /** The clock the periods run on (tests: the engine's backoff runs on [bootTimeMillis]). */
     internal val clockForTest: () -> Long get() = clock

@@ -26,11 +26,12 @@ import kotlin.concurrent.atomics.update
  *
  * Safe for several threads at once: endpoints with several loops (`loops = 2`, dispatched groups, supplied dispatchers)
  * open, close and send on their own threads while the test thread cuts addresses and reads the counters. The socket table
- * and the cut set are copied on write, the counters are atomic (MemoryNetworkConcurrencyTest).
+ * and the cut set are copied on write, the tables' snapshots made shareable before they are published
+ * (io.kuicksilver.native.SharedMap; a set needs no such step), the counters are atomic (MemoryNetworkConcurrencyTest).
  */
 @OptIn(ExperimentalKuicksilverApi::class, ExperimentalAtomicApi::class)
 internal class MemoryNetwork {
-    private val sockets = AtomicReference<Map<InetSocketAddress, MemoryDatagramIo>>(emptyMap())
+    private val sockets = io.kuicksilver.native.SharedMap<InetSocketAddress, MemoryDatagramIo>()
     private val cut = AtomicReference<Set<InetSocketAddress>>(emptySet())
     private val droppedCount = AtomicLong(0)
 
@@ -87,7 +88,7 @@ internal class MemoryNetwork {
     }
 
     // copied on write: the loops read it while the test thread changes it; an address stays once held, so its order stays
-    private val holds = AtomicReference<Map<InetSocketAddress, Hold>>(emptyMap())
+    private val holds = io.kuicksilver.native.SharedMap<InetSocketAddress, Hold>()
 
     /**
      * Runs in [release] once the hold of its address is lifted and before what it kept is handed on: a send of a loop that

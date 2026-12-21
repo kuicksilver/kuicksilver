@@ -62,7 +62,7 @@ internal class RequestDns private constructor(
      */
     val tunnelTarget: Pair<String, Int>?,
     /** The ECH routes of the request's origins (by host), shared by every view. */
-    private val echRoutes: kotlin.concurrent.atomics.AtomicReference<Map<String, EchRoute>>,
+    private val echRoutes: io.kuicksilver.native.SharedMap<String, EchRoute>,
 ) {
     constructor(
         nat64: Nat64 = Nat64.system,
@@ -79,7 +79,7 @@ internal class RequestDns private constructor(
         familyEvents,
         null,
         null,
-        kotlin.concurrent.atomics.AtomicReference(emptyMap()),
+        io.kuicksilver.native.SharedMap(),
     )
 
     /** Whether this is the system's resolution ([Dns.System]), made as before the application resolver existed (tests). */

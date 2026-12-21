@@ -6,6 +6,7 @@ import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.frame.FrameType
 import io.kuicksilver.http3.frame.SettingsId
 import io.kuicksilver.http3.webtransport.WtSettings
+import io.kuicksilver.native.sharedSnapshot
 
 /**
  * The server SETTINGS a client keeps with its session tickets and complies with in 0-RTT (RFC 9114 section 7.2.4.2:
@@ -13,7 +14,11 @@ import io.kuicksilver.http3.webtransport.WtSettings
  * provided"; "A client MUST comply with stored settings ... when attempting 0-RTT").
  */
 internal object StoredSettings {
-    /** The settings this client understands, each with its default; MAX_FIELD_SECTION_SIZE has none (absent: unlimited). */
+    /**
+     * The settings this client understands, each with its default; MAX_FIELD_SECTION_SIZE has none (absent: unlimited).
+     * Read by the loop of every resumed connection, so its views are made here, once (io.kuicksilver.native.SharedMap says why).
+     */
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
     private val DEFAULTS: Map<Long, Long?> =
         mapOf(
             SettingsId.QPACK_MAX_TABLE_CAPACITY to 0L,
@@ -21,7 +26,7 @@ internal object StoredSettings {
             SettingsId.MAX_FIELD_SECTION_SIZE to null,
             SettingsId.ENABLE_CONNECT_PROTOCOL to 0L,
             SettingsId.H3_DATAGRAM to 0L,
-        ) + WtSettings.ALL.associateWith { 0L }
+        ).plus(WtSettings.ALL.associateWith { 0L }).sharedSnapshot()
 
     /** What is stored: the server's SETTINGS without reserved (GREASE) identifiers, which carry no meaning. */
     fun kept(received: Map<Long, Long>): List<Pair<Long, Long>> = received.filterKeys { !FrameType.isGrease(it) }.toList()

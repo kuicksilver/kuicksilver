@@ -303,7 +303,7 @@ internal class UdpRelay(
 
     /** Client Initial datagrams per first DCID, and the server's SCIDs (a DCID that is one of those is no first DCID). */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    private val initials = kotlin.concurrent.atomics.AtomicReference(emptyMap<String, Int>())
+    private val initials = io.kuicksilver.native.SharedMap<String, Int>()
 
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     private val serverScids = kotlin.concurrent.atomics.AtomicReference(emptySet<String>())

@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.server.h2
 
-import kotlin.concurrent.atomics.AtomicReference
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import io.kuicksilver.native.SharedMap
 import kotlin.time.TimeSource
 
 /**
@@ -18,7 +17,7 @@ import kotlin.time.TimeSource
  * [refreshMillis] after the last one, so a client on a long-lived connection whose entry expired (`ma=86400`) or was
  * cleared learns it again. At most [MAX_ORIGINS] origins are remembered; past them, the memory starts over.
  */
-@OptIn(ExperimentalAtomicApi::class)
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal class H2AltSvc(
     private val value: () -> String?,
     private val refreshMillis: Long = REFRESH_MILLIS,
@@ -30,7 +29,7 @@ internal class H2AltSvc(
     )
 
     /** The value last sent as a frame per origin (the request's authority, lowercase), and when. */
-    private val sent = AtomicReference<Map<String, Sent>>(emptyMap())
+    private val sent = SharedMap<String, Sent>()
 
     /**
      * Reads the engine's value once for a response to a request for [authority] and returns it (null: none), for the

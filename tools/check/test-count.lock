@@ -49,6 +49,7 @@ kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.HttpPairSuit
 kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.HttpPairSuite.statusCodes
 kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.HttpPairSuite.streamingResponse
 kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.JavaToServerH2Test.gracefulStopCompletesTheRequestInFlight
+kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.JavaToServerWebSocketTest.clientCloseCodeAndReason
 kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.NettyH3ClientToServerTest.concurrentStreams
 kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.NettyH3ClientToServerTest.get
 kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.NettyH3ClientToServerTest.headAnd204
@@ -3170,6 +3171,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecor
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.oneLookupPerNameAndFailuresNotCached
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.protectedSystemIsSecureWhenItsCheckSaysSo
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.ttlKeptAndBounded
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordsConcurrencyTest.oneAnswerReadOnEightThreadsAtOnceWithCachingOff
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordsOfTest.messageGoesThroughTheMessageParser
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordsOfTest.negative_malformedRecordInTheListRejectsTheRrset
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordsOfTest.negative_recordListTtlWithTheTopBitIsZero
@@ -3357,6 +3359,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3FailureFa
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3WebSocketStreamEndTest.aWholeStreamNotCutGetsAFin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3WebSocketStreamEndTest.negative_aSessionCutByTheCloseWaitWithFramesQueuedIsReset
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3WebSocketStreamEndTest.negative_aWriterThatEndedInsideAFrameIsReset
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffConcurrencyTest.marksAndClearsOnEightThreadsAtOnceKeepEveryHost
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.aPeriodEndsWhenItsClockPassesIt
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.clearForgetsOneHost
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.negative_aMarkWhileTheBackoffLivesChangesNothing
@@ -5120,6 +5123,12 @@ kuicksilver-native/src/commonTest	io.kuicksilver.native.PacketBufferTest.copyInA
 kuicksilver-native/src/commonTest	io.kuicksilver.native.PacketBufferTest.negative_arrayBoundsChecked
 kuicksilver-native/src/commonTest	io.kuicksilver.native.PacketBufferTest.negative_openBuffersAreCounted
 kuicksilver-native/src/commonTest	io.kuicksilver.native.PacketBufferTest.useAfterCloseThrows
+kuicksilver-native/src/commonTest	io.kuicksilver.native.SharedMapTest.compareAndSetPublishesOnlyOverTheSnapshotItWasGiven
+kuicksilver-native/src/commonTest	io.kuicksilver.native.SharedMapTest.freshMapsMadeShareableAreCopiedOnEightThreadsAtOnce
+kuicksilver-native/src/commonTest	io.kuicksilver.native.SharedMapTest.freshSetsAreCopiedOnEightThreadsAtOnce
+kuicksilver-native/src/commonTest	io.kuicksilver.native.SharedMapTest.putsAndRemovesOnEightThreadsAtOnceKeepEveryKey
+kuicksilver-native/src/commonTest	io.kuicksilver.native.SharedMapTest.sharedSnapshotReturnsTheMapItself
+kuicksilver-native/src/commonTest	io.kuicksilver.native.SharedMapTest.snapshotsCopiedAndIteratedOnEightThreadsAtOnceStayWhole
 kuicksilver-native/src/commonTest	io.kuicksilver.native.SpinLockTest.aNonLocalReturnReleasesTheLock
 kuicksilver-native/src/commonTest	io.kuicksilver.native.SpinLockTest.aSectionReturnsItsValue
 kuicksilver-native/src/commonTest	io.kuicksilver.native.SpinLockTest.aSectionThatThrowsReleasesTheLock
@@ -5237,6 +5246,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkConcurrencyTest
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkConcurrencyTest.addressesCutOnSeveralThreadsAtOnceAreAllCut
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkConcurrencyTest.datagramsDeliveredOnSeveralThreadsAtOnceAreEachCountedOnce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkConcurrencyTest.socketsClosedWhileOthersOpenLeaveOnlyTheOpenOnesBound
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkConcurrencyTest.socketsOpenedAndClosedOnSeveralThreadsAtOnceKeepTheTableWhole
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkConcurrencyTest.socketsOpenedOnSeveralThreadsAtOnceAreAllBound
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkHoldTest.aDatagramSentRacingTheReleaseGoesBehindWhatTheHoldKept
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.MemoryNetworkHoldTest.aSecondHoldKeepsAgainAndCountsAfresh
@@ -7651,6 +7661,9 @@ kuicksilver-soak/src/commonTest	io.kuicksilver.soak.SoakResultTest.theReportName
 kuicksilver-soak/src/commonTest	io.kuicksilver.soak.SoakTest.attribute
 kuicksilver-soak/src/commonTest	io.kuicksilver.soak.SoakTest.soak
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.GlitchHonestTransferTest.honestTransferSpendsNothing
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkChurnTest.cutsAndRestoresOnEightThreadsAtOnceLeaveNoAddressCut
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkChurnTest.ephemeralPortsTakenAndFreedOnEightThreadsAtOnceAreEachBoundOnce
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkChurnTest.socketsOpenedAndClosedOnEightThreadsAtOnceKeepTheTableWhole
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.cutAddressDropsTraffic
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.echoOverMemoryNetworkWithRealTls
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.ephemeralPortIsAssigned
