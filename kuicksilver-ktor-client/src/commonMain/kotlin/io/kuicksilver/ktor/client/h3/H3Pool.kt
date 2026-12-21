@@ -832,7 +832,7 @@ internal class H3Pool(
     private val monitorsLock = Mutex()
 
     /** Connections that stalled and are not over yet: [usable] is false for them and [acquire] refuses them. */
-    private val stalledConnections = kotlin.concurrent.atomics.AtomicReference(emptyMap<Http3Connection, Stall>())
+    private val stalledConnections = io.kuicksilver.native.SharedMap<Http3Connection, Stall>()
 
     /**
      * Marks the alternatives of a stalled connection broken: the stall and the `origin|alternative` keys of the requests on
@@ -2606,8 +2606,7 @@ internal class H3Pool(
      * has not run, with its origin host: usually empty but for the moments a resumed handshake takes (an entry whose
      * handshake watch was cancelled with its scope stays until the connection ends, bounded by the live connections).
      */
-    private val resuming =
-        kotlin.concurrent.atomics.AtomicReference<Map<kotlinx.coroutines.Deferred<Throwable>, String>>(emptyMap())
+    private val resuming = io.kuicksilver.native.SharedMap<kotlinx.coroutines.Deferred<Throwable>, String>()
 
     /**
      * Marks [host] for the [noResumption] backoff when one of its resumed connections has ended with

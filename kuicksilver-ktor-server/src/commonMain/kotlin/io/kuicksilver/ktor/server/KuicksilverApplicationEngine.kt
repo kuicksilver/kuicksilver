@@ -25,6 +25,7 @@ import io.kuicksilver.http3.Http3Settings
 import io.kuicksilver.ktor.network.ipv6Bindable
 import io.kuicksilver.ktor.server.h1.installH1CallHandling
 import io.kuicksilver.native.LeakRegistry
+import io.kuicksilver.native.sharedSnapshot
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.ConnectionListener
 import io.kuicksilver.quic.KuicksilverLogger
@@ -381,12 +382,15 @@ public class KuicksilverApplicationEngine(
                 }
             }
 
-            /** The QUIC options the server engine derives, and why (the refusal names both). */
+            /**
+             * The QUIC options the server engine derives, and why (the refusal names both). Engines are made on any thread,
+             * so its views (and [H3_DERIVED]'s) are made here, once (io.kuicksilver.native.SharedMap says why).
+             */
             val QUIC_DERIVED: Map<String, String> =
                 mapOf(
                     "expert.resetStreamAt" to "on with http3 { webTransport { enabled } }, draft-ietf-webtrans-http3-17 section 4.4",
                     "expert.cancelErrorCode" to "HTTP/3 resets with its own codes (RFC 9114 section 8.1)",
-                )
+                ).sharedSnapshot()
 
             /** The HTTP/3 SETTINGS the server engine derives. */
             val H3_DERIVED: Map<String, String> =
@@ -399,7 +403,7 @@ public class KuicksilverApplicationEngine(
                     "webTransport.initialMaxStreamsUni" to "from http3 { webTransport { initialMaxStreamsUni } }: set it there",
                     "webTransport.initialMaxData" to "from http3 { webTransport { initialMaxData } }: set it there",
                     "earlyData" to "set with http3 { earlyData { policy } }",
-                )
+                ).sharedSnapshot()
 
             /**
              * The stream limits of the HTTP/3 connections, bidirectional and unidirectional. An explicit value is kept (the

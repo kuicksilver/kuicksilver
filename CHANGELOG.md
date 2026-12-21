@@ -169,6 +169,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
+  stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
+  `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and
+  `values` views on first use without synchronisation, so two threads copying the same map at once could read a view whose
+  map was not yet set. Every such map now has its views made before it is shared (`SharedMap`), as do the constant maps
+  read on every handshake (key-exchange group names, the HTTP/3 settings kept for 0-RTT). The JVM and Android were not
+  affected.
 - Ktor server engine, HTTP/3: a handler that had answered in full is no longer cancelled when the client closes the
   connection as soon as it has the response. The response counted as complete only once its final flush had returned,
   a little after its FIN was the transport's, and a close the client sent in between was taken for an abandoned

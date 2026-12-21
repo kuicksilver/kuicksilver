@@ -6,6 +6,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
+import io.kuicksilver.native.sharedSnapshot
 
 /**
  * The key-exchange groups of a TLS configuration (RFC 9846 sections 4.3.7 and 4.3.8), most preferred first, and the groups a client
@@ -133,6 +134,8 @@ public class KeyExchangeGroups(
 /** The key shares a client sends at most (OpenSSL's `OPENSSL_CLIENT_MAX_KEY_SHARES`). */
 private const val MAX_KEY_SHARES = 4
 
+// read on the thread of every handshake (groupOf): its views are made here, once (io.kuicksilver.native.SharedMap says why)
+@OptIn(InternalKuicksilverApi::class)
 private val CODE_POINTS: Map<String, Int> =
     linkedMapOf(
         KeyExchangeGroups.X25519MLKEM768 to 0x11EC,
@@ -143,7 +146,7 @@ private val CODE_POINTS: Map<String, Int> =
         KeyExchangeGroups.SECP256R1 to 0x0017,
         KeyExchangeGroups.SECP384R1 to 0x0018,
         KeyExchangeGroups.SECP521R1 to 0x0019,
-    )
+    ).sharedSnapshot()
 
 private val HYBRIDS = setOf(KeyExchangeGroups.X25519MLKEM768, KeyExchangeGroups.SECP256R1MLKEM768, KeyExchangeGroups.SECP384R1MLKEM1024)
 

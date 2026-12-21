@@ -1246,7 +1246,7 @@ internal class KuicksilverEngine(
      * a newer frame for an origin replaces the one waiting, so a flood holds one value per origin, not one per frame.
      */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    private val pendingAltSvcFrames = kotlin.concurrent.atomics.AtomicReference<Map<String, PendingAltSvcFrame>>(emptyMap())
+    private val pendingAltSvcFrames = io.kuicksilver.native.SharedMap<String, PendingAltSvcFrame>()
 
     /** Whether the one coroutine that learns [pendingAltSvcFrames] runs. */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)

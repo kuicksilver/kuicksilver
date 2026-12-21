@@ -12,6 +12,7 @@ import io.kuicksilver.annotations.KuicksilverDsl
 import io.kuicksilver.annotations.SecuritySensitive
 import io.kuicksilver.http2.Http2Settings
 import io.kuicksilver.http3.Http3Settings
+import io.kuicksilver.native.sharedSnapshot
 import io.kuicksilver.quic.ConnectionListener
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
@@ -1081,13 +1082,16 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
             }
         }
 
-        /** The QUIC options the engine derives, and why (the refusal names both). */
+        /**
+         * The QUIC options the engine derives, and why (the refusal names both). Engines are made on any thread, so its
+         * views (and [H3_DERIVED]'s) are made here, once (io.kuicksilver.native.SharedMap says why).
+         */
         val QUIC_DERIVED: Map<String, String> =
             mapOf(
                 "handshakeTimeout" to "the engine's connectTimeout",
                 "expert.resetStreamAt" to "on for WebTransport (draft-ietf-webtrans-http3-17 section 3.1)",
                 "expert.cancelErrorCode" to "HTTP/3 resets with its own codes (RFC 9114 section 8.1)",
-            )
+            ).sharedSnapshot()
 
         /** The HTTP/3 SETTINGS the client engine derives. */
         val H3_DERIVED: Map<String, String> =
@@ -1097,7 +1101,7 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
                 "webTransport.enabled" to "on for each webTransport() call",
                 "webTransport.maxSessions" to "from http3 { webTransport { maxSessionsPerConnection } }: set it there",
                 "earlyData" to "a server's policy; the client's 0-RTT is http3 { earlyData { enabled } }",
-            )
+            ).sharedSnapshot()
 
         /**
          * The stream limits of the HTTP/3 connections, bidirectional and unidirectional. An explicit value is kept (the
