@@ -4,6 +4,7 @@ package io.kuicksilver.engineinterop
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
@@ -149,9 +150,13 @@ internal abstract class WebSocketPairSuite(
     @Test fun clientCloseCodeAndReason() =
         interopTest {
             val id = UUID.randomUUID().toString()
-            val s = client.webSocketSession(server.wsUrl("/ws/client-close/$id"))
-            s.close(CloseReason(4002, "client bye"))
-            val reason = withTimeout(10.seconds) { server.probe.closeOf(id).await() }
+            var reason: CloseReason? = null
+            // the call stays alive until the server has the reason: Ktor 3.6.1's Java engine (JavaHttpWebSocket) sends
+            // INTERNAL_ERROR "Client failed" instead when the call's context is cancelled before the user's Close went out
+            client.webSocket(server.wsUrl("/ws/client-close/$id")) {
+                close(CloseReason(4002, "client bye"))
+                reason = withTimeout(10.seconds) { server.probe.closeOf(id).await() }
+            }
             assertEquals(CloseReason(4002, "client bye"), reason)
         }
 
