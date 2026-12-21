@@ -52,7 +52,7 @@ import kotlin.time.Duration.Companion.seconds
  * The runner's `http3` case on the server side: `GET /path` over HTTP/3 answers 200 with the file from
  * `www` (`content-length` set), 404 otherwise; IPv4 and, when the host has it, IPv6 on the same port like [HqInteropServer].
  */
-@OptIn(ExperimentalAtomicApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
+@OptIn(ExperimentalAtomicApi::class)
 internal class H3InteropServer private constructor(private val endpoints: List<Http3Endpoint>, private val www: String) : InteropServer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val accepted = AtomicInt(0)

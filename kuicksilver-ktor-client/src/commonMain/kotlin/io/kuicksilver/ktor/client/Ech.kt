@@ -36,6 +36,8 @@ public class EchClientConfig {
      * The engine builds each entry's client configuration when it is created, for the check: a `TlsException.Config` from
      * that build becomes the entry's IllegalArgumentException (its message names the host).
      */
+    // read on request threads ([listFor]); safe on Kotlin/Native only because the engine's init reads its keys and entries,
+    // making those views, before the engine is shared (KuicksilverEngine init)
     public var configLists: Map<String, EchConfigList> = emptyMap()
 
     /**
@@ -44,6 +46,7 @@ public class EchClientConfig {
      */
     internal fun listFor(host: String): EchConfigList? {
         val key = echHostKey(host)
+        // the entries view was made by the engine's init (see configLists), so several threads may read it at once
         return configLists.entries.firstOrNull { echHostKey(it.key) == key }?.value
     }
 

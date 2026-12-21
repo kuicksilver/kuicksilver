@@ -75,7 +75,6 @@ public class MemoryNetwork
          * it. Port 0 binds a free ephemeral port of the same host when [assignEphemeralPorts] is true (the socket's `localAddress`
          * says which).
          */
-        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
         public fun open(local: InetSocketAddress): DatagramIo {
             // the host as its literal: `hostname` is a reverse DNS lookup on the JVM and Android (the name, not the literal,
             // would then name the bound address)
@@ -107,7 +106,6 @@ public class MemoryNetwork
         }
 
         /** Undoes [cut]. */
-        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
         public fun restore(address: InetSocketAddress) {
             update(cutAddresses) { list -> list.filterNot { it.sameIpAs(address) } }
         }
@@ -141,7 +139,6 @@ public class MemoryNetwork
          * The socket bound at [a]: among the map's own hit first, else among all, each confirmed by [sameIpAs] (bytes and
          * zone: the map's equality is java.net's on the JVM, which leaves the zone out, and the text on Kotlin/Native).
          */
-        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
         private fun find(
             bound: Map<InetSocketAddress, List<MemorySocket>>,
             a: InetSocketAddress,
@@ -151,7 +148,6 @@ public class MemoryNetwork
             return null
         }
 
-        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
         private fun isCut(
             cut: List<InetSocketAddress>,
             a: InetSocketAddress,
