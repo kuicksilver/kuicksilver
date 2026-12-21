@@ -147,16 +147,12 @@ internal abstract class WebSocketPairSuite(
         }
 
     /** The client's close code and reason reach the server's application unchanged. */
-    @Test fun clientCloseCodeAndReason() =
+    @Test open fun clientCloseCodeAndReason() =
         interopTest {
             val id = UUID.randomUUID().toString()
-            var reason: CloseReason? = null
-            // the call stays alive until the server has the reason: Ktor 3.6.1's Java engine (JavaHttpWebSocket) sends
-            // INTERNAL_ERROR "Client failed" instead when the call's context is cancelled before the user's Close went out
-            client.webSocket(server.wsUrl("/ws/client-close/$id")) {
-                close(CloseReason(4002, "client bye"))
-                reason = withTimeout(10.seconds) { server.probe.closeOf(id).await() }
-            }
+            val s = client.webSocketSession(server.wsUrl("/ws/client-close/$id"))
+            s.close(CloseReason(4002, "client bye"))
+            val reason = withTimeout(10.seconds) { server.probe.closeOf(id).await() }
             assertEquals(CloseReason(4002, "client bye"), reason)
         }
 
@@ -268,4 +264,19 @@ internal class OkHttpToServerWebSocketTest : WebSocketPairSuite(ServerEngine.Kui
 }
 
 /** Ktor Java client, our server, wss://. */
-internal class JavaToServerWebSocketTest : WebSocketPairSuite(ServerEngine.Kuicksilver, ClientEngine.Java, tls = true)
+internal class JavaToServerWebSocketTest : WebSocketPairSuite(ServerEngine.Kuicksilver, ClientEngine.Java, tls = true) {
+    /**
+     * The call stays alive until the server has the reason: Ktor 3.6.1's Java engine (JavaHttpWebSocket) sends
+     * INTERNAL_ERROR "Client failed" instead when the call's context is cancelled before the user's Close went out.
+     */
+    @Test override fun clientCloseCodeAndReason() =
+        interopTest {
+            val id = UUID.randomUUID().toString()
+            var reason: CloseReason? = null
+            client.webSocket(server.wsUrl("/ws/client-close/$id")) {
+                close(CloseReason(4002, "client bye"))
+                reason = withTimeout(10.seconds) { server.probe.closeOf(id).await() }
+            }
+            assertEquals(CloseReason(4002, "client bye"), reason)
+        }
+}

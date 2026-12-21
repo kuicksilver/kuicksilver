@@ -49,6 +49,7 @@ kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.HttpPairSuit
 kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.HttpPairSuite.statusCodes
 kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.HttpPairSuite.streamingResponse
 kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.JavaToServerH2Test.gracefulStopCompletesTheRequestInFlight
+kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.JavaToServerWebSocketTest.clientCloseCodeAndReason
 kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.NettyH3ClientToServerTest.concurrentStreams
 kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.NettyH3ClientToServerTest.get
 kuicksilver-engine-interop/src/jvmTest	io.kuicksilver.engineinterop.NettyH3ClientToServerTest.headAnd204
