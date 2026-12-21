@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client.dns
 
+import io.kuicksilver.native.sharedSnapshot
+
 /**
  * What a DNS response says for the HTTPS record client ([DnsMessage.read]).
  *
@@ -16,6 +18,7 @@ package io.kuicksilver.ktor.client.dns
  * @property chain the name asked and its CNAMEs: [related] and [addresses] of names at or under one of these may be cached
  *   beyond this resolution, the others serve it only (they are another zone's data).
  */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal class DnsAnswer(
     val records: List<SvcbRecord>,
     val negativeTtl: Long? = null,
@@ -24,6 +27,14 @@ internal class DnsAnswer(
     val chain: Set<String> = emptySet(),
     val cnames: Map<String, List<String>> = emptyMap(),
 ) {
+    init {
+        // one answer goes to every request waiting for its name (HttpsRecords.answer), each reading these maps on its own
+        // thread: their views are made here, before the answer is shared (io.kuicksilver.native.SharedMap says why)
+        related.sharedSnapshot()
+        addresses.sharedSnapshot()
+        cnames.sharedSnapshot()
+    }
+
     /**
      * Whether what this answer files under [owner] is in the bailiwick of the query (RFC 2181 section 5.4.1): [owner] and
      * every name of its [cnames] are at or under a name of [chain].

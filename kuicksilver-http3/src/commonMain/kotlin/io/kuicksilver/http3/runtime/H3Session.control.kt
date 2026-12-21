@@ -27,6 +27,7 @@ import io.kuicksilver.http3.runtime.H3Session.Companion.beforeControlFrameForTes
 import io.kuicksilver.http3.runtime.H3Session.Companion.transportCause
 import io.kuicksilver.http3.webtransport.WtSettings
 import io.kuicksilver.http3.webtransport.WtVersion
+import io.kuicksilver.native.sharedSnapshot
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.rememberWithTickets
@@ -416,7 +417,9 @@ private suspend fun H3Session.applyPeerSettings(m: Map<Long, Long>) {
             m[SettingsId.MAX_FIELD_SECTION_SIZE],
             m[SettingsId.ENABLE_CONNECT_PROTOCOL] == 1L,
             m[SettingsId.H3_DATAGRAM] == 1L,
-            m.filterKeys { it !in known },
+            // handed out through peerSettings to collectors on any thread: its views are made before it is shared
+            // (io.kuicksilver.native.SharedMap says why)
+            m.filterKeys { it !in known }.sharedSnapshot(),
             webTransport = WtVersion.of(m) != null,
         )
     // H3_DATAGRAM=1 without the transport's max_datagram_frame_size is no error: RFC 9297 section 2.1.1 makes only a

@@ -3170,6 +3170,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecor
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.oneLookupPerNameAndFailuresNotCached
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.protectedSystemIsSecureWhenItsCheckSaysSo
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.ttlKeptAndBounded
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordsConcurrencyTest.oneAnswerReadOnEightThreadsAtOnceWithCachingOff
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordsOfTest.messageGoesThroughTheMessageParser
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordsOfTest.negative_malformedRecordInTheListRejectsTheRrset
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordsOfTest.negative_recordListTtlWithTheTopBitIsZero
