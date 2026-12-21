@@ -32,7 +32,8 @@ data class QuicFacts(
 /**
  * Hears every QUIC connection of the engine (`observability { connectionListener }`) and keeps, by connection ID, when it opened,
  * how long its handshake took, the ALPN it agreed and what became of 0-RTT. The callbacks run on the endpoint loops, so the
- * map is replaced atomically, never locked; kq joins it with `QuicConnectionSnapshot.connectionId` of each response.
+ * map is replaced atomically, never locked (copied, its views made before it is shared); kq joins it with
+ * `QuicConnectionSnapshot.connectionId` of each response.
  */
 class QuicObserver : ConnectionListener {
     private val facts = AtomicReference(emptyMap<String, QuicFacts>())
@@ -45,8 +46,15 @@ class QuicObserver : ConnectionListener {
     ) {
         while (true) {
             val now = facts.load()
-            val next = f(now[id]) ?: return
-            if (facts.compareAndSet(now, now + (id to next))) return
+            val fact = f(now[id]) ?: return
+            val next = now + (id to fact)
+            // Kotlin/Native makes a map's entries, keys and values views on first use, unsynchronised: a copy of a shared
+            // map on several threads at once (`now + ...` reads `now.entries`) could crash. They are made here, before the
+            // map is shared, so other threads only read them.
+            next.entries
+            next.keys
+            next.values
+            if (facts.compareAndSet(now, next)) return
         }
     }
 
