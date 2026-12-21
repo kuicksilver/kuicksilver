@@ -15,10 +15,11 @@ import kotlin.test.assertEquals
 
 /**
  * One [MemoryNetwork] shared by endpoint loops on several threads: sockets opened, closed and cut on all of them at once. Every
- * change copies the snapshot the other threads copy at the same moment; on Kotlin/Native that crashed the process (SIGSEGV in
- * `HashMap.putAll` under `MemoryNetwork.open`) until each snapshot's views were made before it was published
- * (io.kuicksilver.native.SharedMap). The sockets hold one datagram: a socket costs little to make, so the threads meet in
- * the table more often.
+ * change copies the snapshot the other threads copy at the same moment, which on Kotlin/Native is safe only because each
+ * snapshot's views are made before it is published (io.kuicksilver.native.SharedMap). A guard: this public table never
+ * crashed here without that (the same race did in the quic module's MemoryDatagramIo, MemoryNetworkConcurrencyTest), but
+ * the tables and their bookkeeping must stay whole under churn. The sockets hold one datagram: a socket costs little to
+ * make, so the threads meet in the table more often.
  */
 @OptIn(ExperimentalKuicksilverApi::class)
 class MemoryNetworkChurnTest {
