@@ -248,7 +248,11 @@ are `TlsException` (on the JVM an `SSLException`). Configuration errors are thro
 first packet. `CancellationException` is never wrapped.
 
 **Threads.** Coroutines guarantee sequential execution, not one OS thread; every rule is phrased as "one owner at a
-time". OpenSSL objects are owned by one loop; immutable contexts are shared.
+time". OpenSSL objects are owned by one loop; immutable contexts are shared. A map that several threads read and replace
+is a `SharedMap` (`kuicksilver-native`, `native/SharedMap.kt`), and a constant map read on several threads is made with
+`sharedSnapshot()`: Kotlin/Native's `HashMap` creates its `entries`, `keys` and `values` views on first use without
+synchronisation, so copies of one immutable map on two threads at once crashed the process; each snapshot's views are made
+before it is shared. A short section under a lock (`SpinLock`) needs neither.
 
 **Buffers.** On the hot path (receive → decrypt → frames → ACK → send) the steady state allocates nothing;
 `kuicksilver-bench` holds the gate. Native code receives addresses and lengths, never copies of Kotlin arrays.
