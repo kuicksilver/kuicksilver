@@ -171,6 +171,7 @@ io.kuicksilver.http3.runtime.RequestFrames.next | kotlin.jvm.functions.Function1
 io.kuicksilver.http3.runtime.RequestFrames.readGrowing | java.lang.Number.intValue | 1
 io.kuicksilver.http3.runtime.RequestFrames.readGrowing | kotlin.jvm.functions.Function1.invoke | 1
 io.kuicksilver.http3.runtime.RequestFrames.readSection | java.lang.Number.intValue | 1
+io.kuicksilver.http3.runtime.RequestStreamKt.pumpBody | io.kuicksilver.quic.QuicStream.getInput | 1
 io.kuicksilver.http3.runtime.ResponseWriterImpl$pump$1.invokeSuspend | io.ktor.utils.io.ByteWriteChannel.flush | 1
 io.kuicksilver.http3.runtime.ResponseWriterImpl$pump$1.invokeSuspend | io.kuicksilver.quic.QuicStream.getId | 1
 io.kuicksilver.http3.runtime.ResponseWriterImpl$pump$1.invokeSuspend | io.kuicksilver.quic.QuicStream.getOutput | 2
