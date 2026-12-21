@@ -43,7 +43,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
 import kotlin.concurrent.atomics.AtomicInt
-import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.time.Duration
@@ -53,14 +52,14 @@ import kotlin.time.Duration.Companion.seconds
  * The runner's `http3` case on the server side: `GET /path` over HTTP/3 answers 200 with the file from
  * `www` (`content-length` set), 404 otherwise; IPv4 and, when the host has it, IPv6 on the same port like [HqInteropServer].
  */
-@OptIn(ExperimentalAtomicApi::class)
+@OptIn(ExperimentalAtomicApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal class H3InteropServer private constructor(private val endpoints: List<Http3Endpoint>, private val www: String) : InteropServer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val accepted = AtomicInt(0)
     val port: Int get() = endpoints[0].localAddress.port
     val port6: Int? get() = endpoints.getOrNull(1)?.localAddress?.port
     val connectionsAccepted: Int get() = accepted.load()
-    private val statuses = AtomicReference<Map<String, Int>>(emptyMap())
+    private val statuses = io.kuicksilver.native.SharedMap<String, Int>() // requests are handled on several threads at once
     /** The status last answered for the file [name] (tests). */
     fun lastStatusFor(name: String): Int? = statuses.load()[name]
 
@@ -72,7 +71,7 @@ internal class H3InteropServer private constructor(private val endpoints: List<H
         val path = (r.path ?: "/").substringBefore('?').trimStart('/'); val file = "$www/$path"
         val bytes = if (r.method == "GET" && path.isNotEmpty() && Files.inside(www, file)) Files.read(file) else null
         val status = if (bytes == null) 404 else 200
-        while (true) { val m = statuses.load(); if (statuses.compareAndSet(m, m + (path.substringAfterLast('/') to status))) break }
+        statuses.update { it + (path.substringAfterLast('/') to status) }
         if (bytes == null) { r.respond(404, Http3Headers.of("content-length" to "0")).finish(); return }
         val w = r.respond(200, Http3Headers.of("content-type" to "application/octet-stream", "content-length" to bytes.size.toString()))
         w.output.writeFully(bytes, 0, bytes.size); w.finish()

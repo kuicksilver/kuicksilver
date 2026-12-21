@@ -42,7 +42,7 @@ class TofuRuntimeTest {
     /** A store whose `put` waits for [gate] once [entered] says it was called. */
     private class GatedStore : TofuStore {
         // written by the commit's coroutine, read by the test's thread: an immutable map behind an atomic reference
-        private val pins = kotlin.concurrent.atomics.AtomicReference(emptyMap<String, SpkiSha256>())
+        private val pins = io.kuicksilver.native.SharedMap<String, SpkiSha256>()
         val m: Map<String, SpkiSha256> get() = pins.load()
         val entered = CompletableDeferred<Unit>()
         val gate = CompletableDeferred<Unit>()

@@ -48,9 +48,11 @@ import kotlin.time.TimeSource
 internal class MemoryNet {
     /**
      * The open sockets by address, copied on write: sockets are opened on several threads at once (a CONNECT-UDP proxy's
-     * tunnels set up together) while the endpoints' loops deliver, and a HashMap could lose one of them.
+     * tunnels set up together) while the endpoints' loops deliver, and a HashMap could lose one of them; each snapshot is
+     * shareable before it is published, as copies of it on several threads at once crashed Kotlin/Native
+     * (io.kuicksilver.native.SharedMap).
      */
-    private val sockets = kotlin.concurrent.atomics.AtomicReference<Map<InetSocketAddress, MemoryIo>>(emptyMap())
+    private val sockets = io.kuicksilver.native.SharedMap<InetSocketAddress, MemoryIo>()
 
     /**
      * How long a datagram takes from its sender to its receiver. They arrive in the order they were sent, a later one never

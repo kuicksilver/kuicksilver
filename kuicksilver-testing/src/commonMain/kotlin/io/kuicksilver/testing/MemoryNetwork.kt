@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(ExperimentalKuicksilverApi::class, ExperimentalAtomicApi::class)
+@file:OptIn(ExperimentalKuicksilverApi::class, ExperimentalAtomicApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
 
 package io.kuicksilver.testing
 
@@ -57,7 +57,9 @@ public class MemoryNetwork
         // every platform, though Kotlin/Native's InetSocketAddress compares the text it was made with, and `fe80::1%1` and
         // `fe80::1%2` are two, though java.net's equality leaves the IPv6 zone out (so a map key holds a list, and the cut
         // addresses are a list)
-        private val sockets = AtomicReference<Map<InetSocketAddress, List<MemorySocket>>>(emptyMap())
+        // copied on write, each snapshot shareable before it is published (io.kuicksilver.native.SharedMap): opens and closes
+        // of several threads copy the same snapshot at once
+        private val sockets = io.kuicksilver.native.SharedMap<InetSocketAddress, List<MemorySocket>>()
         private val cutAddresses = AtomicReference<List<InetSocketAddress>>(emptyList())
         private val droppedCount = AtomicLong(0)
         private val nextEphemeral = AtomicLong(EPHEMERAL_FIRST.toLong())
@@ -125,7 +127,7 @@ public class MemoryNetwork
         }
 
         internal fun unbind(socket: MemorySocket) {
-            update(sockets) {
+            sockets.update {
                 val here = it[socket.localAddress].orEmpty()
                 when {
                     socket !in here -> it

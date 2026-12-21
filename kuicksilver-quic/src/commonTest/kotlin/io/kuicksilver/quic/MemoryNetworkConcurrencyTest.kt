@@ -80,6 +80,25 @@ class MemoryNetworkConcurrencyTest {
         }
     }
 
+    /**
+     * Opens and closes on all threads at once into one small table: every change copies the snapshot the other threads
+     * copy at the same moment. On Kotlin/Native that crashed the process (SIGSEGV in `HashMap.putAll` under
+     * `MemoryNetwork.open`) until each snapshot's views were made before it was published (io.kuicksilver.native.SharedMap).
+     */
+    @Test fun socketsOpenedAndClosedOnSeveralThreadsAtOnceKeepTheTableWhole() {
+        val net = MemoryNetwork()
+        together { w ->
+            val a = InetSocketAddress("10.2.$w.1", 1000 + w)
+            repeat(CHURN) { net.open(a).close() }
+            net.open(a)
+        }
+        val from = InetSocketAddress("10.0.0.1", 1)
+        for (w in 0 until threads) net.deliver(from, InetSocketAddress("10.2.$w.1", 1000 + w), byteArrayOf(1))
+        assertEquals(0L, net.dropped, "the socket each thread left open is bound")
+        net.deliver(from, InetSocketAddress("10.2.0.1", 999), byteArrayOf(1))
+        assertEquals(1L, net.dropped, "and nothing else")
+    }
+
     @Test fun addressesCutOnSeveralThreadsAtOnceAreAllCut() {
         val perWorker = 200
         repeat(ROUNDS) {
@@ -168,5 +187,8 @@ class MemoryNetworkConcurrencyTest {
     private companion object {
         /** Each round is a fresh network; a race that slips through one round is caught in a later one. */
         const val ROUNDS = 20
+
+        /** Opens and closes per thread in the churn test: a few seconds of copies racing on the slowest CI runner. */
+        const val CHURN = 5_000
     }
 }
