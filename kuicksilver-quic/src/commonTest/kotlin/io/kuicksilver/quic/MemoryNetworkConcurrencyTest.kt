@@ -50,8 +50,8 @@ class MemoryNetworkConcurrencyTest {
     ) = InetSocketAddress("10.1.$worker.${i % 250 + 1}", 1000 + i)
 
     @Test fun socketsOpenedOnSeveralThreadsAtOnceAreAllBound() {
-        val perWorker = 200
-        repeat(ROUNDS) {
+        val perWorker = PER_WORKER
+        repeat(TABLE_ROUNDS) {
             val net = MemoryNetwork()
             together { w -> repeat(perWorker) { i -> net.open(addr(w, i)) } }
             val from = InetSocketAddress("10.0.0.1", 1)
@@ -63,8 +63,8 @@ class MemoryNetworkConcurrencyTest {
     }
 
     @Test fun socketsClosedWhileOthersOpenLeaveOnlyTheOpenOnesBound() {
-        val perWorker = 200
-        repeat(ROUNDS) {
+        val perWorker = PER_WORKER
+        repeat(TABLE_ROUNDS) {
             val net = MemoryNetwork()
             val early = (0 until perWorker).map { i -> net.open(addr(0, i)) }
             together { w ->
@@ -100,8 +100,8 @@ class MemoryNetworkConcurrencyTest {
     }
 
     @Test fun addressesCutOnSeveralThreadsAtOnceAreAllCut() {
-        val perWorker = 200
-        repeat(ROUNDS) {
+        val perWorker = PER_WORKER
+        repeat(TABLE_ROUNDS) {
             val net = MemoryNetwork()
             for (w in 0 until threads) repeat(perWorker) { i -> net.open(addr(w, i)) }
             together { w -> repeat(perWorker) { i -> net.cut(addr(w, i)) } }
@@ -187,6 +187,14 @@ class MemoryNetworkConcurrencyTest {
     private companion object {
         /** Each round is a fresh network; a race that slips through one round is caught in a later one. */
         const val ROUNDS = 20
+
+        /**
+         * Rounds and changes per worker of the tests that fill a table: every change copies the table on write, so a round
+         * costs (workers x [PER_WORKER])^2 copied entries; 8 x 200 and 20 rounds took 20 to 65 s per test on the arm64 CI
+         * runners. 8 x 64 changes still race (the threads meet behind one gate and each copy is shared by the others).
+         */
+        const val TABLE_ROUNDS = 10
+        const val PER_WORKER = 64
 
         /** Opens and closes per thread in the churn test: a few seconds of copies racing on the slowest CI runner. */
         const val CHURN = 5_000
