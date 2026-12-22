@@ -83,6 +83,13 @@ class ServerH1ResponseFramingTest {
                     writeFully(ByteArray(1 shl 20))
                 }
             }
+            get("/102") { call.respond(HttpStatusCode.Processing) }
+            get("/101") { call.respond(HttpStatusCode.SwitchingProtocols) }
+            get("/103-text") {
+                call.response.header("Link", "</style.css>; rel=preload")
+                call.respondText("hint", status = HttpStatusCode(103, "Early Hints"))
+            }
+            get("/102-stream") { call.respondBytesWriter(status = HttpStatusCode.Processing) { writeStringUtf8("abc") } }
             get("/204-heavy") {
                 call.respond(
                     object : OutgoingContent.ReadChannelContent() {
@@ -138,6 +145,42 @@ class ServerH1ResponseFramingTest {
                     assertTrue(resp.substringAfter("\r\n\r\n").startsWith("HTTP/1.1 200 "), "$path: $resp")
                     assertTrue(resp.endsWith("root"), "$path: $resp")
                     if (path == "/304") assertTrue(head.contains("\r\nETag: \"v1\""), resp)
+                }
+            }
+        }
+
+    /**
+     * A 1xx is never a final response (RFC 9110 section 15.2: it is "an interim response ... prior to completing the
+     * requested action and sending a final response"; a client reads on for the final one): the application's goes out as
+     * a 500 without content, whatever content it had, as over HTTP/2, and the next response follows it. A 101 without an
+     * upgrade is one too, also to a request that offered an upgrade: the connection stays HTTP/1.1.
+     */
+    @Test fun negative_aFinalInterimStatusIs500() =
+        serverTest {
+            plainServer { port ->
+                val offer = "Upgrade: test\r\nConnection: Upgrade\r\n"
+                for ((path, fields) in listOf("/102" to "", "/101" to "", "/101" to offer, "/103-text" to "", "/102-stream" to "")) {
+                    for (method in listOf("GET", "HEAD")) {
+                        if (method == "HEAD" && fields.isNotEmpty()) continue
+                        val resp =
+                            withTimeout(10.seconds) {
+                                rawHttp(
+                                    port,
+                                    "$method $path HTTP/1.1\r\nHost: s\r\n$fields\r\nGET / HTTP/1.1\r\nHost: s\r\nConnection: close\r\n\r\n",
+                                    tls = null,
+                                )
+                            }
+                        val case = "$method $path $fields: $resp"
+                        val head = resp.substringBefore("\r\n\r\n")
+                        if (method == "GET") {
+                            assertTrue(head.startsWith("HTTP/1.1 500 "), case)
+                            assertTrue("\r\nContent-Length: 0" in head, case)
+                            assertFalse("Link:" in head, case)
+                        }
+                        assertFalse("HTTP/1.1 1" in resp, case)
+                        assertTrue(resp.substringAfter("\r\n\r\n").startsWith("HTTP/1.1 200 "), case)
+                        assertTrue(resp.endsWith("root"), case)
+                    }
                 }
             }
         }
