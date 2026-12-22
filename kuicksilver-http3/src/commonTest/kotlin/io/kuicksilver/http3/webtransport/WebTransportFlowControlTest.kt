@@ -226,11 +226,12 @@ class WebTransportFlowControlTest {
                     st.output.writeFully(data)
                     st.output.flushAndClose()
                 }
+                // read from only now: a reader that keeps up returns the credit before the writer runs out of it
+                p.client.awaitFlow(session) { (it.sentForTest[WtFlow.DATA_BLOCKED] ?: 0) >= 1 }
+                assertEquals(1000L to 1000L, withContext(p.client.session.dispatcher) { assertNotNull(session.flow).sendDataForTest })
                 val got = withTimeout(5.seconds) { serverSide.await() }.acceptUni().input.readAllBytes()
                 assertContentEquals(data, got)
-                val f = assertNotNull(session.flow)
                 p.client.awaitFlow(session) { it.sendDataForTest.first > 1000 }
-                assertTrue(withContext(p.client.session.dispatcher) { (f.sentForTest[WtFlow.DATA_BLOCKED] ?: 0) >= 1 })
             }
         }
 
