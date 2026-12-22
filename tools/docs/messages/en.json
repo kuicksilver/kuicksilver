@@ -13,6 +13,7 @@
   "nav.version": "Version",
   "nav.versions": "Versions",
   "nav.allVersions": "All versions",
+  "nav.missing": "without this page",
   "nav.groupDev": "Development builds",
   "nav.groupPre": "Newest prerelease",
   "nav.groupRel": "Releases",

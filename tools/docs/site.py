@@ -94,6 +94,7 @@ ANCHOR_MAP = "anchors.json"   # guide/anchors.json: {page: {anchor: part}} of th
 LABELS = {"nav.guide": "Guide", "nav.api": "API reference", "nav.verify": "How we verify", "nav.skip": "Skip to content",
           "nav.search": "Search the guide", "ui.copy": "Copy", "ui.copied": "Copied", "ui.noresults": "No results",
           "ui.searchfailed": "The search did not load. Reload the page, or type again to retry.",
+          "nav.missing": "without this page",
           "ui.anchor": "Link to this section", "nav.version": "Version", "nav.versions": "Versions",
           "nav.allVersions": "All versions", "badge.final": "final", "badge.prerelease": "prerelease",
           "badge.snapshot": "snapshot", "badge.dev": "dev", "badge.latest": "latest",
@@ -259,6 +260,7 @@ p.note { color: var(--muted); }
   main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; }
   .js:not(.ready) nav.pages details > :not(summary) { display: none; } }   /* as the script leaves it: nothing jumps */
 .js .search[hidden] { display: block !important; visibility: hidden; }   /* its place, until the script shows it */
+details.versions .missing { color: var(--muted); font-size: 12px; }
 """
 
 # In the head, before the first paint: that there is a script, and a clipboard for the copy buttons, so the style keeps
@@ -1315,24 +1317,46 @@ def where_label(e, labels=LABELS):
     return badges(e, labels)
 
 
-def switcher(out, entries, current=None, rel=None, labels=LABELS):
-    """The version menu of a page at <current>/<rel> (each version links to the same page where it has one, else to its
-    index); without rel, the landing page's (each version's index). The summary names the page's version and what it is
-    (final, latest, prerelease, dev of a commit); a page of anything but the latest version links the latest release's
-    same page beside it."""
-    up = "../" * (rel.count("/") + 1) if rel else ""
+def parent_page(out, d, rel):
+    """For a part of a split guide page (guide/quic-connections.html of version d), the page it is a part of."""
+    m = re.fullmatch(r"guide/([a-z0-9-]+)\.html", rel)
+    if not m or not d:
+        return None
+    try:
+        with open(os.path.join(out, d, "guide", ANCHOR_MAP), encoding="utf-8") as f:
+            return next((f"guide/{p}.html" for p, parts in json.load(f).items() if m.group(1) in parts.values()), None)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def switcher(out, entries, current=None, rel=None, labels=LABELS, base=""):
+    """The version menu of a page at <current>/<rel> (each version links to the same page where it has one, else to the
+    page this one is a part of, else to its section's or the version's index, and says that it lacks the page); without
+    rel, a landing page's, from which the site's root is base (each version's index). The summary names the page's
+    version and what it is (final, latest, prerelease, dev of a commit); a page of anything but the latest version links
+    the latest release's same page beside it."""
+    up = "../" * (rel.count("/") + 1) if rel else base
     esc = html.escape
+    parent = parent_page(out, current, rel) if rel else None
 
     def target(d):
-        return rel if rel and os.path.isfile(os.path.join(out, d, rel)) else "index.html"
+        """The page of version d a reader of this one goes to, and whether it is this same page."""
+        def has(p):
+            return bool(p) and os.path.isfile(os.path.join(out, d, p))
+        if not rel or has(rel):
+            return rel or "index.html", True
+        section = rel.rsplit("/", 1)[0] + "/index.html"   # verify/, rfc/, ru/verify/; the guide's is the version's index
+        return next((p for p in (parent, None if rel.startswith("guide/") else section) if has(p)), "index.html"), False
     items = []
     for key, group in menu_groups(entries, current):
         # a group a screen reader announces by its name (the visible label is the same text, not read twice)
         rows = []
         for e in group:
             mark = ' aria-current="true"' if e["dir"] == current else ""
-            rows.append(f'<li><a href="{up}{e["dir"]}/{target(e["dir"])}"{mark}><span>{esc(e["dir"])}</span>'
-                        f'{where_label(e, labels)}</a></li>')
+            page, same = target(e["dir"])
+            lacks = "" if same else f' <span class="missing">{esc(labels["nav.missing"])}</span>'
+            rows.append(f'<li><a href="{up}{e["dir"]}/{page}"{mark}><span>{esc(e["dir"])}</span>'
+                        f'{where_label(e, labels)}{lacks}</a></li>')
         items.append(f'<li class="group"><span class="group-label" aria-hidden="true">{esc(labels[key])}</span>'
                      f'<ul role="group" aria-label="{esc(labels[key])}">{"".join(rows)}</ul></li>')
     items.append(f'<li class="all"><a href="{up}index.html">{esc(labels["nav.allVersions"])}</a></li>')
@@ -1344,7 +1368,7 @@ def switcher(out, entries, current=None, rel=None, labels=LABELS):
     newer = ""
     latest = next((e for e in entries if e["latest"]), None)
     if me and latest and not me["latest"] and latest["kind"] == "final":
-        newer = (f' <a class="newer" href="{up}{latest["dir"]}/{target(latest["dir"])}">'
+        newer = (f' <a class="newer" href="{up}{latest["dir"]}/{target(latest["dir"])[0]}">'
                  f'{esc(labels["nav.newer"])} {esc(latest["dir"])}</a>')
     return f'<details class="versions"><summary>{label}</summary><ul>{"".join(items)}</ul></details>{newer}'
 
@@ -1745,7 +1769,7 @@ def landing(out):
         f'<th scope="col">Documentation</th></tr></thead><tbody>{"".join(rows)}</tbody></table>\n'
     )
     pages = landings()
-    head_html = header("", "latest/", None, verify=has(latest, "verify/index.html"), switcher=switcher(out, entries),
+    head_html = header("", "latest/", None, verify=has(latest, "verify/index.html"), switcher=switcher(out, entries, latest),
                        search=has(latest, SEARCH_INDEX), extra=lang_switch(pages, "en", ""))
     write(os.path.join(out, "index.html"), document("Kuicksilver documentation", head_html, body, main_class="landing"))
     for code, prefix, _, fragment in pages:
@@ -1754,7 +1778,7 @@ def landing(out):
         up = "../" * prefix.count("/")
         labels = labels_for(code)
         top = header(up, up + "latest/", None, labels=labels, verify=has(latest, "verify/index.html"),
-                     switcher="", search=False, extra=lang_switch(pages, code, up))
+                     switcher=switcher(out, entries, latest, labels=labels, base=up), search=has(latest, SEARCH_INDEX), extra=lang_switch(pages, code, up))
         body = translated_landing(fragment, up + "latest/guide/", install_v, lambda name: has(latest, "guide/" + name))
         write(os.path.join(out, prefix, "index.html"),
               document("Kuicksilver", top, body, lang=code, labels=labels, main_class="landing"))

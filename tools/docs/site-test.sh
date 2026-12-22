@@ -173,8 +173,8 @@ case "$sw" in *'<li><a href="../../0.5.0-SNAPSHOT/guide/quic.html"><span>0.5.0-S
   pass "switcher: newest first, the same page where it exists, else the version's index, current marked" ;; *) fail "switcher" "$sw" ;; esac
 grep -q '<!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.4.0-rc1 <span class="badge prerelease">prerelease</span></summary>' "$out/0.4.0-rc1/guide/tls.html" \
   && pass "switcher: an older build's pages learn of a newer version, and say what they are" || fail "switcher in another version"
-grep -q '<details class="versions"><summary>Versions</summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="0.5.0-SNAPSHOT/index.html">' "$l" \
-  && pass "switcher on the landing page links each version's index" || fail "landing switcher"
+grep -q '<details class="versions"><summary><span class="sr">Version </span>0.3.0 <span class="badge final">final</span> <span class="badge latest">latest</span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="0.5.0-SNAPSHOT/index.html">' "$l" \
+  && pass "switcher on the landing page names the newest version and links each version's index" || fail "landing switcher"
 grep -q '<summary><span class="sr">Version </span>0.3.0 <span class="badge final">final</span> <span class="badge latest">latest</span></summary>' "$out/latest/guide/quic.html" && grep -q 'href="../../0.4.0-rc1/guide/quic.html"' "$out/latest/guide/quic.html" \
   && pass "latest/ pages switch versions like the version they copy" || fail "latest switcher"
 # the shared header: one layout on every page
@@ -294,7 +294,7 @@ if "${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --g
 latest_of() { sed -n 's/.*<h1[^>]*>Kuicksilver \([^ ]*\) guide<\/h1>.*/\1/p' "$1/latest/guide/index.html"; }
 mkdir -p "$tmp/pre"; build 0.4.0-rc9 v0.4.0-rc9 "$tmp/pre"; build 0.4.0-rc10 v0.4.0-rc10 "$tmp/pre"; build 0.3.9-rc2 v0.3.9-rc2 "$tmp/pre"
 "${site[@]}" build --version 0.5.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/pre" --dir dev --snapshot "$SHA" 2>/dev/null
-order="$(sed -n 's/.*<summary>Versions<\/summary><ul>\(.*\)<\/ul><\/details>.*/\1/p' "$tmp/pre/index.html" | grep -o '<span>[^<]*</span>' | tr -d '\n')"
+order="$(sed -n 's/.*<details class="versions"><summary>.*<\/summary><ul>\(.*\)<\/ul><\/details>.*/\1/p' "$tmp/pre/index.html" | grep -o '<span>[^<]*</span>' | tr -d '\n')"
 [ "$(latest_of "$tmp/pre")" = 0.4.0-rc10 ] && grep -q 'Kuicksilver 0.4.0-rc10 is a prerelease (no final release yet); where it is published, Maven Central or GitHub only, is on <a href="https://github.com/kuicksilver/kuicksilver/releases/tag/v0.4.0-rc10">its release page</a>' "$tmp/pre/index.html" \
   && ! grep -q 'rc10[^<]*is on Maven Central' "$tmp/pre/index.html" \
   && grep -q 'kuicksilver-bom:0.4.0-rc10' "$tmp/pre/index.html" \
@@ -436,6 +436,19 @@ grep -q '<table class="cards">' "$g/tls.html" && grep -q '<td data-label="Defaul
   && grep -q '<td data-label="What x does?">text</td>' "$g/tls.html" && grep -q '<td data-label="Default:"></td>' "$g/tls.html" \
   && ! grep -q '<table class="cards">' "$g/quic.html" && grep -q '@container (max-width: 720px)' "$g/tls.html" && grep -q 'table.cards td:empty { display: none; }' "$g/tls.html" \
   && pass "a guide table of three columns or more names each cell's column, for the row cards of a narrow page; one of two stays a table" || fail "table cards" "$(grep '<t[dr]' "$g/tls.html")"
+for l in ru zh; do
+  grep -q '<a href="../dev/index.html"' "$out/$l/index.html" && grep -q '<a href="../0.4.0-rc1/index.html"' "$out/$l/index.html" \
+    && grep -q 'data-index="../latest/search-index.js" data-root="../latest/"' "$out/$l/index.html" && pass "landing $l: version menu and search" || fail "landing $l: version menu and search"
+done
+# a page the other version lacks: the page it is a part of, else its section's index, and the menu says so
+sp="$tmp/miss"; mkdir -p "$sp/docs/guide"; cp "$repo/docs/guide/"* "$sp/docs/guide/"
+printf '%s\n' '[[split]]' 'page = "quic"' 'parts = [{ name = "quic-more", title = "More", from = "content-1" }]' >> "$sp/docs/guide/nav.toml"
+build 0.3.0 v0.3.0 "$tmp/missout"; "${site[@]}" build --version 0.4.0 --ref main --api "$tmp/api" --guide "$sp/docs/guide" --out "$tmp/missout" 2>/dev/null
+for d in 0.3.0 0.4.0; do mkdir -p "$tmp/missout/$d/verify"; printf '<html lang="en"><body><!--ksl:versions--><!--/ksl:versions--></body></html>\n' > "$tmp/missout/$d/verify/index.html"; done
+cp "$tmp/missout/0.4.0/verify/index.html" "$tmp/missout/0.4.0/verify/new.html"; "${site[@]}" index "$tmp/missout" 2>/dev/null
+grep -q '<a href="../../0.3.0/guide/quic.html"><span>0.3.0</span><span class="badge final">final</span> <span class="missing">without this page</span></a>' "$tmp/missout/0.4.0/guide/quic-more.html" \
+  && grep -q '<a href="../../0.3.0/verify/index.html"><span>0.3.0</span>.*without this page' "$tmp/missout/0.4.0/verify/new.html" && ! grep -q '<span class="missing">' "$tmp/missout/0.4.0/guide/quic.html" \
+  && "${site[@]}" check "$tmp/missout" >/dev/null 2>&1 && pass "switcher: a page another version lacks leads to the page it is a part of, else its section, and says so" || fail "switcher to a version without the page"
 printf '%s\n' "$load" '
 import re
 S, J = m.STYLE, m.SCRIPT
