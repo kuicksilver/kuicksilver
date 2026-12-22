@@ -16,7 +16,6 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
-import io.ktor.http.fullPath
 import io.ktor.http.takeFrom
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.util.AttributeKey
@@ -94,6 +93,7 @@ import io.kuicksilver.ktor.client.statusRepeatOf
 import io.kuicksilver.ktor.client.tlsConfigFor
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.wireAuthority
+import io.kuicksilver.ktor.client.wirePath
 import io.kuicksilver.ktor.client.withEchRetry
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.client.withSocketTimeout
@@ -108,11 +108,15 @@ import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.MigrationEvent
 import io.kuicksilver.quic.MigrationRefusedException
+import io.kuicksilver.quic.PathFailureReason
+import io.kuicksilver.quic.PathValidationException
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.activePath
+import io.kuicksilver.quic.activeSocketLost
 import io.kuicksilver.quic.awaitSendsSettled
 import io.kuicksilver.quic.currentPto
+import io.kuicksilver.quic.endIfSocketLost
 import io.kuicksilver.quic.handshakeEchStatus
 import io.kuicksilver.quic.handshakeStapleUntil
 import io.kuicksilver.quic.ipLiteral
@@ -132,20 +136,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.update
 import kotlin.coroutines.CoroutineContext
@@ -408,12 +411,13 @@ internal class H3FailureFacts(
      * message), never repeated on a new connection.
      */
     val credentialRefusal: Throwable? = null,
+    /** The socket under the connection was gone (`QuicConnection.activeSocketLost`): the failure is this device's, not the alternative's. */
+    val socketLost: Boolean = false,
 )
 
 /**
  * The [H3FailureFacts] of [e], a failure of [H3Pool.execute]'s exchange, with [connectionEnd] the end of its QUIC connection
- * when known (none for a cancellation, whose causes are not looked for a SCID change). Pure: every value is the one the
- * loop computed inline before.
+ * when known (none for a cancellation, whose causes are not looked for a SCID change). It changes nothing.
  */
 internal fun h3FailureFacts(
     e: Throwable,
@@ -422,6 +426,8 @@ internal fun h3FailureFacts(
     handshakeConfirmed: Boolean? = null,
     /** Whether the server accepted the connection's 0-RTT (`QuicConnection.earlyDataAccepted`); null when none was offered or not known. */
     earlyDataAccepted: Boolean? = null,
+    /** The connection itself, asked whether its socket is gone; null when not known. */
+    quic: io.kuicksilver.quic.QuicConnection? = null,
 ): H3FailureFacts {
     val cidChange = e !is CancellationException && (resumedServerCidChange(e) || resumedServerCidChange(connectionEnd))
     val named = e is QuicStalledException || e.cause is QuicStalledException
@@ -430,7 +436,10 @@ internal fun h3FailureFacts(
             connectionEnd.initiator == Initiator.Peer && connectionEnd.code in 0x0100L..0x01ffL &&
             handshakeConfirmed == false && earlyDataAccepted != true
     val credentials = if (e is CancellationException) null else credentialRefusalOf(connectionEnd)
-    return H3FailureFacts(cidChange, named, isPeerShutdownClose(e), echRejectionIn(e), refused, credentials)
+
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+    val socketLost = e !is CancellationException && quic?.activeSocketLost() == true
+    return H3FailureFacts(cidChange, named, isPeerShutdownClose(e), echRejectionIn(e), refused, credentials, socketLost)
 }
 
 /**
@@ -455,8 +464,8 @@ internal enum class H3Mark {
     /** Reads the [WebSocketLifetimeKey] a WebSocket's exchange set. */
     WebSocketLifetime,
 
-    /** Sets [H3ClosedAfterGoAwayKey]. */
-    ClosedAfterGoAway,
+    /** Sets [H3NoBrokenMarkKey]. */
+    NoBrokenMark,
 
     /** Sets [io.kuicksilver.ktor.client.NoCoalescingKey]. */
     NoCoalescing,
@@ -481,8 +490,8 @@ internal fun h3RequestMark(
             data.attributes.getOrNull(WebSocketLifetimeKey)
         }
 
-        H3Mark.ClosedAfterGoAway -> {
-            data.attributes.put(H3ClosedAfterGoAwayKey, Unit)
+        H3Mark.NoBrokenMark -> {
+            data.attributes.put(H3NoBrokenMarkKey, Unit)
             null
         }
 
@@ -505,10 +514,12 @@ internal class H3NotSent(
 ) : Exception(cause.message, cause)
 
 /**
- * Set on a request whose HTTP/3 connection the server closed with H3_NO_ERROR after it had sent GOAWAY ([H3Pool.execute]): the engine's
- * fallback for it does not mark the alternative broken (RFC 9114 section 5.2; the engine's mark rule, docs/spec/endpoint-selection.md).
+ * Set on a request whose HTTP/3 connection ended for a reason that says nothing about the alternative ([H3Pool.execute]): the
+ * server closed it with H3_NO_ERROR after it had sent GOAWAY (RFC 9114 section 5.2), or this client's socket under it was
+ * gone. The engine's fallback for the request does not mark the alternative broken (its mark rule,
+ * docs/spec/endpoint-selection.md).
  */
-internal val H3ClosedAfterGoAwayKey: AttributeKey<Unit> = AttributeKey("io.kuicksilver.ktor.client.H3ClosedAfterGoAway")
+internal val H3NoBrokenMarkKey: AttributeKey<Unit> = AttributeKey("io.kuicksilver.ktor.client.H3NoBrokenMark")
 
 /**
  * Whether [e] is the peer ending the whole connection the way a graceful shutdown does (RFC 9114 section 5.2: "An
@@ -562,8 +573,24 @@ internal class H3Entry(
         io.kuicksilver.ktor.client
             .CoalescedHosts()
 
-    /** Requests and WebTransport sessions using the connection. */
+    /** Requests and WebTransport sessions using the connection ([use], [release]), or [CLOSING]. */
     val active = kotlin.concurrent.atomics.AtomicInt(0)
+
+    /**
+     * Counts one more request or session on the connection, unless the pool has begun to close it: false then, and the
+     * caller looks for another one. One step with [beginClose], so a connection never closes under a user it was given, and
+     * none is given one that is open only until its GOAWAY is acknowledged ([H3Pool.goAwayAndClose]).
+     */
+    fun use(): Boolean {
+        while (true) {
+            val n = active.load()
+            if (n < 0) return false
+            if (active.compareAndSet(n, n + 1)) return true
+        }
+    }
+
+    /** True for exactly one caller, which closes the connection now: nothing uses it, and nothing will ([use]). */
+    fun beginClose(): Boolean = active.compareAndSet(0, CLOSING)
 
     /**
      * The connection this entry's setup made offered a retry's ECH configuration (RFC 9849 section 6.1.6): a rejection of
@@ -629,7 +656,33 @@ internal class H3Entry(
     /** Drained by `closeHttp3Connections()`: no request is handed this connection any more, not even one that found it retired. */
     val drained: Boolean get() = drainedFlag.load() != 0
 
-    /** Takes no new requests and closes at its last [release]; [closeIfIdle] closes it when it has none (after its GOAWAY). */
+    /**
+     * A request on it was refused and goes again on another connection ([H3Pool]'s `leave`), set under the pool's lock with
+     * its retirement: no request that looked it up before joins it now, each looks again.
+     */
+    @kotlin.concurrent.Volatile
+    var refused: Boolean = false
+
+    /** Whether [retire] or [drain] was called on it. */
+    val retiring: Boolean get() = retiredFlag.load() != 0
+
+    /** How the entry's connection through a CONNECT-UDP proxy that is going away ([H3Pool]'s `tunnelLeaving`) is replaced. */
+    internal enum class Replacement {
+        /** Not tried: the next request sets up a new tunnel. */
+        None,
+
+        /** A request is setting one up; the others go on in this one meanwhile. */
+        Running,
+
+        /** It failed: this one is used while it lasts. */
+        Failed,
+    }
+
+    /** Raised under the pool's lock; the request that sets the replacement up lowers it when it gives up. */
+    @kotlin.concurrent.Volatile
+    var replacement: Replacement = Replacement.None
+
+    /** Takes no new requests and closes at its last [release]; [closeIfIdle] closes it when it has none. */
     fun drain() {
         drainedFlag.store(1)
         retiredFlag.store(1)
@@ -639,9 +692,17 @@ internal class H3Entry(
         if (active.load() == 0) closeConnection()
     }
 
+    /** Closes the connection, once, when it was set up and has no user ([H3Pool.goAwayAndClose]; an entry without a pool closes it at once). */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun closeConnection() {
-        if (deferred.isCompleted && deferred.getCompletionExceptionOrNull() == null) deferred.getCompleted().close()
+        if (!deferred.isCompleted || deferred.getCompletionExceptionOrNull() != null || !beginClose()) return
+        val c = deferred.getCompleted()
+        if (pool != null) pool.goAwayAndClose(c) else c.close()
+    }
+
+    private companion object {
+        /** [active] of an entry whose connection is being closed. */
+        const val CLOSING = Int.MIN_VALUE
     }
 }
 
@@ -656,7 +717,11 @@ internal class MonotonicMillis {
         kotlin.time.TimeSource.Monotonic
             .markNow()
 
-    operator fun invoke(): Long = start.elapsedNow().inWholeMilliseconds
+    /** Milliseconds added to the clock: a test moves it past a timeout instead of waiting for one. */
+    @kotlin.concurrent.Volatile
+    internal var aheadForTest: Long = 0
+
+    operator fun invoke(): Long = start.elapsedNow().inWholeMilliseconds + aheadForTest
 }
 
 /**
@@ -677,7 +742,7 @@ internal class H3Pool(
     private val webSocketConnecting: WebSocketConnecting = WebSocketConnecting(),
 ) {
     // the pool's clock (MonotonicMillis says why it is no lambda), and the same clock as a `() -> Long` for the stall monitors
-    private val clock = MonotonicMillis()
+    internal val clock = MonotonicMillis()
     private val clockFn: () -> Long = { clock() }
 
     private val lock = Mutex()
@@ -902,7 +967,9 @@ internal class H3Pool(
                             it.drain()
                         }
                     }
-                    stallMarker?.let { mark -> monitorScope.launch { mark(stall, keys) } }
+                    // silence on a connection without its socket says nothing about the alternative
+                    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                    if (!conn.quic.activeSocketLost()) stallMarker?.let { mark -> monitorScope.launch { mark(stall, keys) } }
                     warn(stall.exception(null).message ?: "HTTP/3 connection stalled", null)
                     stalledForTest?.invoke(conn)
                 },
@@ -1332,14 +1399,13 @@ internal class H3Pool(
                                 e.deferred.getCompletedOrNull()?.let { e.takesSessions(it) } == true
                             } else {
                                 e.active.load() < perConnection
-                            }
+                            } && e.use()
                     }
                 if (found != null) {
-                    found.active.addAndFetch(1)
                     found to false
                 } else {
                     val e = H3Entry(CompletableDeferred(), clock(), webTransport = true, pool = this@H3Pool, origin = t.originHost)
-                    e.active.addAndFetch(1)
+                    e.use()
                     e.retire() // kept for the sessions of [t] and closed with its last one
                     wtExtras.getOrPut(t.key) { ArrayList() } += e
                     e to true
@@ -1348,6 +1414,7 @@ internal class H3Pool(
         if (made) {
             try {
                 val c = connectWebTransport(t.originHost, t.port, data, dns, connectTimeoutMillis, deadline)
+                endWithoutSocket(c, "WebTransport connection to ${originKeyOf(data.url)}") // no migrator follows these
                 c.closed.invokeOnCompletion { launchUnderLock { wtExtras[t.key]?.remove(e) } }
                 e.deferred.complete(c)
             } catch (x: Throwable) {
@@ -1363,7 +1430,7 @@ internal class H3Pool(
             try {
                 // the joiner rule, as for the pool's connection: the setup's failure is this session's too
                 return e to joinSetup(e.deferred, data, deadline)
-            } catch (x: JoinAbandoned) {
+            } catch (x: LookAgain) {
                 e.release(clock())
                 currentCoroutineContext().ensureActive()
                 // its opener was cancelled: one of its own, within the session's deadline (connectWebTransport)
@@ -1457,7 +1524,9 @@ internal class H3Pool(
         var made: Http3Connection? = null
         val failures = ArrayList<Throwable>()
         try {
-            withTimeout(left) {
+            // withTimeoutOrNull: only this setup's own timeout is a connect timeout. The caller's (an application's
+            // withTimeout around the session) cancels the call, and the sessions waiting for it set up another
+            withTimeoutOrNull(left) {
                 extraConnectForTest?.invoke()
                 made =
                     raceQuic(originHost, port, dns, failures) { remote ->
@@ -1476,15 +1545,16 @@ internal class H3Pool(
                         }
                     }
             }
-        } catch (e: TimeoutCancellationException) {
-            if (made == null) {
-                throw data.connectTimeoutException(config, e).withAttempts(failures)
-            }
         } catch (e: Throwable) {
-            made?.let { withContext(NonCancellable) { runCatching { it.close(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR, "") } } }
+            made?.let(::goAwayAndClose)
             throw e
         }
-        return made ?: throw data.connectTimeoutException(config, null)
+        return made ?: throw data
+            .connectTimeoutException(
+                config,
+                io.kuicksilver.ktor.client
+                    .SetupTimedOut(data.budgetCapped()),
+            ).withAttempts(failures)
     }
 
     /**
@@ -1514,7 +1584,7 @@ internal class H3Pool(
             delay,
             dns.order(),
             connect = { a -> connect(InetSocketAddress(a.hostText, a.port)).also { connected(it, a) } },
-            close = { it.close() },
+            close = ::goAwayAndClose,
             failures = failures,
             chooseFailure = chooseFailure,
         )
@@ -1625,6 +1695,7 @@ internal class H3Pool(
         val settled =
             withTimeoutOrNull(bound) {
                 coroutineScope { for (session in wt) launch { runCatching { session.close() } } }
+                runCatching { c.goAway() } // before the close, as goAwayAndClose: the settle below waits for it too
                 // a frame goes again only once it went unacknowledged for a probe timeout (RFC 9002 section 6.2.1: srtt +
                 // 4 rttvar + max_ack_delay, the time its acknowledgment may take), at most half the bound: one acknowledged
                 // within it is not sent again (no spurious copy), one lost goes again without waiting for the connection's
@@ -1656,6 +1727,36 @@ internal class H3Pool(
         delay(minOf(pto, CLOSE_REPEAT_CAP))
         q.repeatClose()
     }
+
+    /**
+     * Closes [c], which this client chooses to close (idle, past its lifetime, replaced, one connection too many), after a
+     * GOAWAY: RFC 9114 section 3.3, "When either endpoint chooses to close the HTTP/3 connection, the terminating endpoint
+     * SHOULD first send a GOAWAY frame (Section 5.2) so that both endpoints can reliably determine whether previously sent
+     * frames have been processed". The one way this pool closes a connection while the client is open; [closeOrderly] does
+     * the same for the client's own close. The close waits until the server acknowledged the GOAWAY, for as long as
+     * [closeOrderly] waits at most (a path that is gone answers nothing), in a coroutine of its own that closes [c] also
+     * when it is cancelled. A connection that ended, whose handshake has not completed (nothing on it was processed yet)
+     * or whose socket is gone is closed at once.
+     */
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, kotlinx.coroutines.DelicateCoroutinesApi::class)
+    internal fun goAwayAndClose(c: Http3Connection) {
+        if (c.ended() || !c.quic.isHandshakeComplete || c.quic.activeSocketLost()) return c.close()
+        monitorScope.launch(start = CoroutineStart.ATOMIC) {
+            try {
+                closingForTest?.invoke(c)
+                withTimeoutOrNull(orderlyCloseTimeoutForTest) {
+                    runCatching { c.goAway() }
+                    c.quic.awaitSendsSettled()
+                }
+            } finally {
+                c.close()
+            }
+        }
+    }
+
+    /** Test hook: [goAwayAndClose] has a connection to close, and sends its GOAWAY once this returns. */
+    @kotlin.concurrent.Volatile
+    internal var closingForTest: (suspend (Http3Connection) -> Unit)? = null
 
     /** How one connection's wait in [closeOrderly] ended (tests). */
     internal enum class SettleOutcome { Settled, Ended, TimedOut }
@@ -1745,7 +1846,65 @@ internal class H3Pool(
      */
     private fun Http3Connection.ended(): Boolean = closed.isCompleted || quic.closed.isCompleted
 
-    private fun Http3Connection.usable(): Boolean = !ended() && goAwayReceived.value == null && stalledConnections.load()[this] == null
+    private fun Http3Connection.usable(): Boolean =
+        !ended() && goAwayReceived.value == null && stalledConnections.load()[this] == null && !withoutSocket()
+
+    /** How a connection's migrator (`http3 { migration }`) stands, for a loss of the connection's socket. */
+    private class Following {
+        /** The migrator knows the network the connection is on, so it replaces a socket lost from now on. */
+        @kotlin.concurrent.Volatile var network = false
+
+        /** An attempt failed, or the network went: the connection stays where it is until another network comes. */
+        @kotlin.concurrent.Volatile var waiting = false
+    }
+
+    /** The connections a migrator follows the network with ([followNetwork]). */
+    private val following = io.kuicksilver.native.SharedMap<Http3Connection, Following>()
+
+    /** Tests: whether [c]'s migrator replaces a socket it loses from now on. */
+    internal fun replacesSocketForTest(c: Http3Connection): Boolean = following.load()[c]?.network == true
+
+    /** Whether the socket under [this] is gone and no move to another one is under way: no request goes on it. */
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+    private fun Http3Connection.withoutSocket(): Boolean =
+        quic.activeSocketLost() && following.load()[this].let { it == null || !it.network || it.waiting }
+
+    /**
+     * Ends [c] at once when its socket is gone (`PathEvent.SocketLost`: iOS takes the sockets of a suspended app, an interface
+     * goes away) and nothing moves it to another one: the calls on it fail then, instead of waiting for its idle timeout on
+     * a connection nothing leaves or reaches, and the next request opens a new one from a new socket ([connectFrom]). A
+     * connection a migrator follows is left to it ([Following]). Watched until [c] ends; a loss before this call is found
+     * too. [what] names the connection in the log.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private fun endWithoutSocket(
+        c: Http3Connection,
+        what: String,
+    ) {
+        suspend fun check() {
+            if (following.load()[c]?.network != true) endLost(c, what)
+        }
+        val job =
+            monitorScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    c.quic.pathEvents.collect { if (it is io.kuicksilver.quic.PathEvent.SocketLost) check() }
+                }
+                check()
+            }
+        c.closed.invokeOnCompletion { job.cancel() }
+    }
+
+    /** [c] ends if its socket is gone, and only then. */
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private suspend fun endLost(
+        c: Http3Connection,
+        what: String,
+    ) {
+        if (!c.quic.endIfSocketLost()) return
+        runCatching {
+            if (events.logger.isEnabled(LogLevel.Info)) events.logger.log(LogLevel.Info, "$what ended: its socket is gone", null)
+        }
+    }
 
     /** WebTransport sessions of this client and their connections ([track]), for [goAwayAll]. */
     private val sessions =
@@ -1755,8 +1914,8 @@ internal class H3Pool(
     internal val sessionCountForTest: Int get() = sessions.load().size
 
     /**
-     * `HttpClient.closeHttp3Connections()`. First, under the lock, every pooled connection, and every extra WebTransport
-     * one, leaves the pool: an established one is drained ([H3Entry.drain]: no request or session is handed it any more,
+     * `HttpClient.closeHttp3Connections()`. First, under the lock, every pooled connection, every extra WebTransport one
+     * and every one that was replaced and still carries requests ([retired]) leaves the pool: an established one is drained ([H3Entry.drain]: no request or session is handed it any more,
      * and a session that opens on it after this is drained at once, [track]), one still being set up is retired (the
      * requests waiting for it use it, and it closes after the last one, or when [evictExpired] finds it unused). Then,
      * concurrently in [scope], every drained connection gets our GOAWAY (RFC 9114 section 5.2; a client announces 0, it
@@ -1768,7 +1927,7 @@ internal class H3Pool(
     suspend fun goAwayAll(scope: CoroutineScope) {
         val drained = ArrayList<Pair<H3Entry, Http3Connection>>()
         lock.withLock {
-            for (e in (connections.values + wtExtras.values.flatten()).distinct()) {
+            for (e in (connections.values + retired + wtExtras.values.flatten()).distinct()) {
                 val c = e.deferred.getCompletedOrNull()
                 if (c != null) {
                     e.drain()
@@ -1822,6 +1981,14 @@ internal class H3Pool(
     private fun H3Entry.pastLifetime(now: Long): Boolean = now - createdAt >= maxLifetimeMillis
 
     /**
+     * This entry's connection when a new request may go on it, else null: set up, [usable], neither drained nor past `pool
+     * { maxConnectionLifetime }`. The one rule for every look at the pool that hands out a connection or says that there is
+     * one; a request that waits for a setup under way takes its connection whatever this says.
+     */
+    private fun H3Entry.takesRequests(): Http3Connection? =
+        deferred.getCompletedOrNull()?.takeIf { it.usable() && !drained && !pastLifetime(clock()) }
+
+    /**
      * Under the lock: [e] takes no new requests and finishes the ones it has ([H3Entry.retire]); it leaves the map under
      * every key it was filed under (a connection [shareSameAddress] shares is filed under several), so a retired entry is
      * never in the map and [goAwayAll] and [evictExpired] see it only in [retired].
@@ -1830,6 +1997,43 @@ internal class H3Pool(
         connections.entries.removeAll { it.value === e }
         addRetired(e)
         e.retire()
+    }
+
+    /** The connection to the CONNECT-UDP proxy under each tunnelled connection ([connectThroughUdpProxy]), until that one ends. */
+    private val proxyUnder = io.kuicksilver.native.SharedMap<Http3Connection, Http3Connection>()
+
+    /**
+     * Whether [c] runs in a tunnel whose proxy is going away: the connection to the proxy got GOAWAY (RFC 9114 section 5.2).
+     * The tunnel, a request of that connection, works until the proxy's grace period ends, and is cut then with whatever is
+     * on [c], so the next request sets up another one first ([connectionEntryOnce]).
+     */
+    private fun tunnelLeaving(c: Http3Connection): Boolean = proxyUnder.load()[c]?.goAwayReceived?.value != null
+
+    /**
+     * Under the lock: whether the next request sets up a replacement for this entry's connection [c] first ([tunnelLeaving]).
+     * Asked wherever a request is given a connection: in [connectionEntryOnce], which starts the setup, and in [acquire] for
+     * one the caller found itself ([existing]), which goes there then.
+     */
+    private fun H3Entry.awaitsNewTunnel(c: Http3Connection): Boolean = replacement == H3Entry.Replacement.None && tunnelLeaving(c)
+
+    /** Tests: [tunnelLeaving]. */
+    internal fun tunnelLeavingForTest(c: Http3Connection): Boolean = tunnelLeaving(c)
+
+    /**
+     * Under the lock: [e], set up to replace [old] ([tunnelLeaving]), takes its place, and [old] finishes what it carries. When
+     * the pool moved on meanwhile (another connection is filed, or `closeHttp3Connections()` retired [e]) [e] serves only the
+     * request that set it up.
+     */
+    private fun replaceTunnel(
+        t: H3Target,
+        old: H3Entry,
+        e: H3Entry,
+    ) {
+        val filed = connections[t.key]
+        if (e.retiring || (filed != null && filed !== old)) return e.retire()
+        retired.remove(e)
+        if (filed != null) retireUnderEveryKey(old)
+        connections[t.key] = e
     }
 
     /**
@@ -1845,17 +2049,12 @@ internal class H3Pool(
     ): Http3Connection? {
         if (connections[t.key] !== e) return null
         val here = e.connectedTo ?: return null
-        val now = clock()
         for ((k, other) in connections) {
             // a connection of another origin filed here by coalescing is not taken on without its checks (shareSameAddress)
-            if (other === e || originOfKey(k) != t.originHost || other.origin != t.originHost || other.drained ||
-                other.pastLifetime(now)
-            ) {
-                continue
-            }
+            if (other === e || originOfKey(k) != t.originHost || other.origin != t.originHost) continue
             // a WebTransport-capable connection serves requests too, not the other way round
             if (e.webTransport && !other.webTransport) continue
-            val o = other.deferred.getCompletedOrNull()?.takeIf { it.usable() } ?: continue
+            val o = other.takesRequests() ?: continue
             val there = other.connectedTo ?: continue
             if (there.sameAs(here)) {
                 connections[t.key] = other
@@ -1945,15 +2144,11 @@ internal class H3Pool(
         wt: Boolean,
         coalesce: Boolean,
     ): ShareRound {
-        val now = clock()
-
-        fun H3Entry.shareable(): Http3Connection? = deferred.getCompletedOrNull()?.takeIf { it.usable() && !drained && !pastLifetime(now) }
-
         // a connection of another origin, filed under [t] by an earlier request: used only after this request's own checks
         val filed =
             lock.withLock {
                 connections[t.key]?.takeIf { it.origin != t.originHost }?.let { e ->
-                    if (coalesce && e.shareable() != null) return@let e
+                    if (coalesce && e.takesRequests() != null) return@let e
                     connections.remove(t.key) // left, never retired: it is its own origin's
                     null
                 }
@@ -1984,7 +2179,7 @@ internal class H3Pool(
                     return@withLock emptyList<H3Entry>() to emptyList()
                 }
                 if (existing != null && (!wt || existing.webTransport) &&
-                    (!existing.deferred.isCompleted || existing.shareable() != null)
+                    (!existing.deferred.isCompleted || existing.takesRequests() != null)
                 ) {
                     return ShareRound(true)
                 }
@@ -1992,7 +2187,7 @@ internal class H3Pool(
                     connections.entries
                         .filter { (k, e) ->
                             k != t.key && originOfKey(k) == t.originHost && e.origin == t.originHost && (!wt || e.webTransport) &&
-                                (!e.deferred.isCompleted || e.shareable() != null)
+                                (!e.deferred.isCompleted || e.takesRequests() != null)
                         }.map { it.value }
                         .distinct()
                 // another origin's: set up, its handshake complete, direct (a key of a CONNECT-UDP tunnel has a third part)
@@ -2003,7 +2198,7 @@ internal class H3Pool(
                         connections.entries
                             .filter { (k, e) ->
                                 e.origin != t.originHost && k.count { it == '|' } == 1 && e.connectedTo != null &&
-                                    e.shareable()?.quic?.isHandshakeComplete == true
+                                    e.takesRequests()?.quic?.isHandshakeComplete == true
                             }.map { it.value }
                             .distinct()
                     }
@@ -2035,7 +2230,7 @@ internal class H3Pool(
         }
         val match =
             candidates.firstOrNull { e ->
-                val remote = e.shareable()?.let { e.connectedTo }
+                val remote = e.takesRequests()?.let { e.connectedTo }
                 remote != null && addresses.any { it.sameAs(remote) }
             } ?: others.firstOrNull { e ->
                 val remote = e.connectedTo
@@ -2059,14 +2254,16 @@ internal class H3Pool(
         return lock.withLock {
             val existing = connections[t.key]
             if (existing != null && existing !== match && existing.origin != t.originHost) return@withLock ShareRound(false)
-            if (existing != null && (!wt || existing.webTransport) && (!existing.deferred.isCompleted || existing.shareable() != null)) {
+            if (existing != null && (!wt || existing.webTransport) &&
+                (!existing.deferred.isCompleted || existing.takesRequests() != null)
+            ) {
                 return@withLock ShareRound(true, existing.takeIf { it === match && it.origin != t.originHost })
             }
-            if (match.shareable() == null || connections.values.none { it === match }) return@withLock ShareRound(true)
+            if (match.takesRequests() == null || connections.values.none { it === match }) return@withLock ShareRound(true)
             // a replaced connection of [t] past its lifetime finishes its requests first, as when a new one replaces it; one of
             // another origin is that origin's and is left alone
             val old = existing?.deferred?.getCompletedOrNull()
-            if (existing != null && existing.origin == t.originHost && old != null && old.usable()) {
+            if (existing != null && existing.origin == t.originHost && old != null && !old.ended()) {
                 retireUnderEveryKey(existing)
             }
             connections[t.key] = match
@@ -2128,9 +2325,9 @@ internal class H3Pool(
                 val by = within ?: return connectionEntryOnce(t, data, dns, wt)
                 // the setup of its own gets only what the call's budget has left
                 return byDeadline(data, by) { connectionEntryOnce(t, data, dns, wt) }
-            } catch (j: JoinAbandoned) {
+            } catch (j: LookAgain) {
                 // the caller that was setting the connection up was cancelled: not a failure of the origin, so this caller
-                // starts (or joins) a new setup, by its own budget's end (joinSetup)
+                // starts (or joins) a new setup, by its own budget's end (joinSetup); or a leaving tunnel got no replacement
                 within = j.deadline
             }
         }
@@ -2195,6 +2392,11 @@ internal class H3Pool(
         wt: Boolean = false,
     ): Pair<H3Entry, Http3Connection> {
         ensureOpen()
+        val by =
+            kotlin.time.TimeSource.Monotonic
+                .markNow() + data.connectTimeoutMillis(config).milliseconds
+        // the entry this setup replaces while it stays in use ([tunnelLeaving])
+        var replaces: H3Entry? = null
         val route = t.ech ?: dns.echRoute(t.originHost) { config.tls.ech.listFor(it) }
         // another origin's connection only for a request that may coalesce (ADR-0018); never a WebTransport session
         val coalesce = !wt && config.mayCoalesce(data, viaProxy = t.udpProxy != null)
@@ -2210,15 +2412,24 @@ internal class H3Pool(
                 // a WebTransport session needs a WebTransport-capable connection; a request takes either kind
                 val fits = existing == null || !wt || existing.webTransport
                 if (existing != null && fits &&
-                    (!existing.deferred.isCompleted || (done != null && done.usable() && !existing.pastLifetime(clock())))
+                    (!existing.deferred.isCompleted || existing.takesRequests() != null)
                 ) {
-                    existing to false
+                    if (done != null && existing.awaitsNewTunnel(done)) {
+                        // its proxy is going away: a new tunnel first, this one stays filed until that is up. The new entry is
+                        // among the retired ones meanwhile, where goAwayAll finds it (replaceTunnel files it)
+                        existing.replacement = H3Entry.Replacement.Running
+                        replaces = existing
+                        H3Entry(CompletableDeferred(), clock(), webTransport = wt, pool = this@H3Pool, origin = t.originHost)
+                            .also(::addRetired) to true
+                    } else {
+                        existing to false
+                    }
                 } else {
                     // past its lifetime, or not WebTransport-capable when a session needs it (RFC 9114 section 3.3: one
                     // connection per origin, the capable one serving the requests from now on): it finishes what it carries
                     // first ([evictExpired] closes it); one still being set up is closed once set up and unused
                     if (existing != null && existing.origin == t.originHost &&
-                        ((done != null && done.usable()) || !existing.deferred.isCompleted)
+                        ((done != null && !done.ended()) || !existing.deferred.isCompleted)
                     ) {
                         retireUnderEveryKey(existing)
                     }
@@ -2290,6 +2501,7 @@ internal class H3Pool(
                                 e.echOfferedRetry = offeredRetry
                                 // a new connection: the first call on it is not on a reused one (diagnostics and events)
                                 e.newConnection.store(1)
+                                replaces?.let { old -> replaceTunnel(t, old, e) }
                                 d.complete(c)
                             }
                         }
@@ -2297,11 +2509,12 @@ internal class H3Pool(
                 setupDoneForTest?.invoke()
                 if (kept != null) {
                     sharedForTest.addAndFetch(1)
-                    withContext(NonCancellable) { runCatching { c.close() } }
+                    goAwayAndClose(c)
                     return e to kept
                 }
                 // a tunnel has one target and no network of its own: no preferred address to follow, no migration
                 if (t.udpProxy == null) {
+                    endWithoutSocket(c, "connection to ${originKeyOf(data.url)}")
                     followNetwork(c, data)
                     followPreferredAddress(e, c)
                 }
@@ -2326,21 +2539,31 @@ internal class H3Pool(
                 for (a in cut) events.connectFailed(data, a.failure(timeout))
                 d.completeExceptionally(timeout)
                 forget(t, e)
+                replaces?.replacement = H3Entry.Replacement.Failed
             } catch (
                 x: CancellationException,
             ) {
-                made?.close()
+                made?.let(::goAwayAndClose)
                 // only this caller is cancelled: the others waiting on d start a new setup (cancelling d would cancel them too)
                 d.completeExceptionally(SetupAbandoned(x))
+                replaces?.replacement = H3Entry.Replacement.None // says nothing about the proxy: the next request tries
                 withContext(NonCancellable) { forget(t, e) }
                 throw x
             } catch (x: Throwable) {
-                if (!d.isCompleted) made?.close()
+                if (!d.isCompleted) made?.let(::goAwayAndClose)
                 d.completeExceptionally(x)
                 forget(t, e)
+                replaces?.replacement = H3Entry.Replacement.Failed
             }
+            // no replacement for a tunnel that is going away: the call looks again, and finds that tunnel while it lasts, else
+            // sets up a connection of its own with what its connect timeout has left
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+            val failure = if (replaces != null) d.getCompletionExceptionOrNull() else null
+            if (failure != null) throw LookAgain(failure, by)
         } else {
             setupWaitersForTest.addAndFetch(1)
+            // set up already: nothing to wait for, whatever the connect timeout has left
+            d.getCompletedOrNull()?.let { return e to it }
             return e to
                 joinSetup(
                     d,
@@ -2358,7 +2581,7 @@ internal class H3Pool(
      * setup is alive. It waits for the setup's result no longer than its own budget, [deadline]; when that comes first, it
      * fails as its own connect timeout ([namedConnectTimeoutMillis]: the ct it was given, or its cut budget). The setup's
      * failure is the call's failure, not tried again. Only a setup its opener abandoned (cancelled, [SetupAbandoned]) is
-     * no answer: [JoinAbandoned], and the caller sets up one of its own within what [deadline] has left.
+     * no answer: [LookAgain], and the caller sets up one of its own within what [deadline] has left.
      */
     private suspend fun <C> joinSetup(
         d: kotlinx.coroutines.Deferred<C>,
@@ -2368,7 +2591,7 @@ internal class H3Pool(
         try {
             withTimeoutOrNull((-deadline.elapsedNow()).coerceAtLeast(kotlin.time.Duration.ZERO)) { d.await() }
         } catch (x: SetupAbandoned) {
-            throw JoinAbandoned(x, deadline)
+            throw LookAgain(x, deadline)
         } catch (x: CancellationException) {
             throw x
         } catch (x: Throwable) {
@@ -2377,11 +2600,15 @@ internal class H3Pool(
             throw if (x.isSetupTimeout()) data.connectTimeoutException(config, x) else x
         } ?: throw data.connectTimeoutException(config, null)
 
-    /** The setup a call joined was abandoned by its opener: the call sets up its own by [deadline] ([joinSetup]). */
-    private class JoinAbandoned(
+    /**
+     * The setup a call waited for is no answer to it, and the call looks for a connection again by [deadline]: the setup it
+     * joined was abandoned by its opener ([joinSetup]), or the one it started was to replace a tunnel that still works
+     * ([connectionEntryOnce]).
+     */
+    private class LookAgain(
         cause: Throwable,
         val deadline: kotlin.time.TimeMark,
-    ) : Exception("the joined connection setup was abandoned", cause)
+    ) : Exception("the connection setup gave no answer", cause)
 
     /**
      * An HTTP/3 connection to [t]'s origin through its CONNECT-UDP proxy (RFC 9298): a connection to the proxy (raced over
@@ -2438,6 +2665,7 @@ internal class H3Pool(
         // from here on the CONNECT (and its proxy-authorization) may go out: a timeout is no longer the proxy's TLS failure
         (failures as? SetupFailures)?.proxyReached = true
         var inner: Http3Endpoint? = null
+        endWithoutSocket(outer, "connection to the CONNECT-UDP proxy ${p.host}:${p.port}") // the tunnel ends with it
         try {
             val headers = p.authorization?.let { Http3Headers(listOf("proxy-authorization" to it)) } ?: Http3Headers.Empty
             val at = addressOfWinner(outer, reached.load())
@@ -2500,14 +2728,16 @@ internal class H3Pool(
                         }
                     }
                 }
+            proxyUnder.update { it + (c to outer) }
             c.closed.invokeOnCompletion {
+                proxyUnder.update { it - c }
                 closeTunnelEndpoint(ep)
-                outer.close()
+                goAwayAndClose(outer)
             }
             return c
         } catch (e: Throwable) {
             inner?.let { closeTunnelEndpoint(it) }
-            outer.close()
+            goAwayAndClose(outer)
             throw e
         }
     }
@@ -2741,7 +2971,7 @@ internal class H3Pool(
                 }
             }
         } catch (e: Throwable) {
-            made?.close()
+            made?.let(::goAwayAndClose)
             throw e
         }
     }
@@ -2996,20 +3226,71 @@ internal class H3Pool(
                         logMigration("connection migration for $origin not started: the hook failed", e)
                         return@launch
                     }
+                val f = Following()
+                following.update { it + (c to f) }
                 try {
-                    launch(start = CoroutineStart.UNDISPATCHED) { m.events.collect { reportMigration(origin, it) } }
-                    try {
-                        m.start()
-                    } catch (_: IllegalStateException) {
-                        // the hook started it already
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        m.events.collect {
+                            noteMove(c, f, it, "connection to $origin")
+                            reportMigration(origin, it)
+                        }
                     }
+                    launch {
+                        m.network.first { it != null }
+                        f.network = true
+                        // a socket lost before that is one the migrator does not replace; a later loss reaches it
+                        endLost(c, "connection to $origin")
+                    }
+                    val run =
+                        try {
+                            m.start()
+                        } catch (_: IllegalStateException) {
+                            null // the hook started it already
+                        }
+                    run?.join()
+                    // the source ended: nothing moves the connection from here on
+                    if (run != null) following.update { it - c }
+                    if (run != null) endLost(c, "connection to $origin")
                     awaitCancellation() // until the connection ends or the client closes
                 } finally {
+                    following.update { it - c }
                     m.close()
                 }
             }
         // a connection that ended already cancels at once
         c.closed.invokeOnCompletion { job.cancel() }
+    }
+
+    /** What the event [e] of [c]'s migrator means for a socket [c] lost ([Following]): a move that can never happen ends [c]. */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private suspend fun noteMove(
+        c: Http3Connection,
+        f: Following,
+        e: MigrationEvent<*>,
+        what: String,
+    ) {
+        when (e) {
+            is MigrationEvent.Migrated -> {
+                f.waiting = false
+            }
+
+            is MigrationEvent.NetworkLost -> {
+                f.waiting = true
+            }
+
+            is MigrationEvent.Failed -> {
+                val cause = e.cause
+                // the server allows no move (disable_active_migration, zero-length connection IDs), to any network
+                if (cause is MigrationRefusedException) endLost(c, what)
+                // without a spare connection ID the migrator goes on as soon as the server issues one
+                f.waiting = (cause as? PathValidationException)?.reason != PathFailureReason.NoSpareConnectionId
+            }
+
+            is MigrationEvent.SourceFailed -> {
+                following.update { it - c }
+                endLost(c, what)
+            }
+        }
     }
 
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
@@ -3074,8 +3355,9 @@ internal class H3Pool(
                     (listOfNotNull(connections[t.key]) + retired)
                         .firstOrNull {
                             // another origin's connection goes through connectionEntry, which checks it for this request
-                            it.deferred.getCompletedOrNull() === prefer && !it.drained && prefer.usable() && it.origin == t.originHost
-                        }?.also { it.active.addAndFetch(1) }
+                            it.deferred.getCompletedOrNull() === prefer && !it.drained && !it.refused && prefer.usable() &&
+                                it.origin == t.originHost && !it.awaitsNewTunnel(prefer) && it.use()
+                        }
                 }
             if (e != null) return e to prefer
         }
@@ -3106,9 +3388,8 @@ internal class H3Pool(
                             null
                         }
 
-                        (connections[t.key] === e || (e in retired && !e.drained)) && !c.ended() -> {
-                            e.active.addAndFetch(1)
-                            true
+                        (connections[t.key] === e || (e in retired && !e.drained && !e.refused)) && !c.ended() && !c.withoutSocket() -> {
+                            e.use()
                         }
 
                         else -> {
@@ -3155,7 +3436,7 @@ internal class H3Pool(
                 val idleEnd = saturatedAdd(e.idleSince.load(), idleTimeoutMillis)
                 if (now >= idleEnd) {
                     it.remove()
-                    toClose += c
+                    if (e.beginClose()) toClose += c // once, also when it is filed under several keys
                 } else {
                     val d = idleEnd - now
                     next = next?.let { n -> minOf(n, d) } ?: d
@@ -3173,7 +3454,7 @@ internal class H3Pool(
                         true
                     }
 
-                    e.active.load() == 0 -> {
+                    e.beginClose() -> {
                         toClose += c
                         true
                     }
@@ -3184,7 +3465,7 @@ internal class H3Pool(
                 }
             }
         }
-        toClose.distinct().forEach { it.close() }
+        toClose.distinct().forEach(::goAwayAndClose)
         // an endpoint whose socket is gone goes once nothing is left on it
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         for (ep in lostEndpoints.load()) {
@@ -3195,27 +3476,20 @@ internal class H3Pool(
         return next
     }
 
-    /** The open, usable connection to [t], if one exists (no connection attempt). */
+    /** The open connection to [t] that takes a new request now ([takesRequests]), if one exists (no connection attempt). */
     suspend fun existing(t: H3Target): Http3Connection? =
         lock
             .withLock { connections[t.key] }
             // another origin's connection filed here is checked per request (connectionEntry): not "existing" for [t]
             ?.takeIf { it.origin == t.originHost }
-            ?.deferred
-            ?.getCompletedOrNull()
-            ?.takeIf { it.usable() }
+            ?.takesRequests()
 
     /**
      * Whether an open connection to [t] exists that may still carry a new request (no GOAWAY from its peer, after which
-     * this client opens no new request on it, RFC 9114 section 5.2, as [usable] says) and whose peer accepts Extended
+     * this client opens no new request on it, RFC 9114 section 5.2, as [existing] says) and whose peer accepts Extended
      * CONNECT (WebSockets over HTTP/3, RFC 9220).
      */
-    suspend fun canConnectProtocol(t: H3Target): Boolean =
-        lock.withLock { connections[t.key] }?.takeIf { it.origin == t.originHost }?.deferred?.getCompletedOrNull()?.let {
-            it.usable() &&
-                it.peerSettings.value?.enableConnectProtocol == true
-        } ==
-            true
+    suspend fun canConnectProtocol(t: H3Target): Boolean = existing(t)?.peerSettings?.value?.enableConnectProtocol == true
 
     private suspend fun forget(
         t: H3Target,
@@ -3226,6 +3500,24 @@ internal class H3Pool(
         ) {
             connections.remove(t.key)
         }
+    }
+
+    /**
+     * A request to [t] was refused on [e]'s connection and goes on another one. [t]'s own connection leaves the pool as any
+     * replaced one does ([retireUnderEveryKey]): it finishes what it carries and closes with it. Another origin's
+     * connection (coalescing, ADR-0018) only serves [t] no more, under any of its keys, and stays its own origin's.
+     */
+    private suspend fun leave(
+        t: H3Target,
+        e: H3Entry,
+    ) = lock.withLock {
+        if (e.origin != t.originHost) {
+            connections.entries.removeAll { (k, v) -> v === e && originOfKey(k) == t.originHost }
+        } else {
+            e.refused = true
+            if (connections.values.any { it === e }) retireUnderEveryKey(e)
+        }
+        Unit
     }
 
     /**
@@ -3246,7 +3538,7 @@ internal class H3Pool(
         var repeats = 0 // every repeat on a new connection, for the retry event's number and the diagnostics' attempts
         var echRetried = false
         var echOffResent = false // once more with ECH off after a rejected retry (EchRoute.earlyRejected)
-        data.attributes.remove(H3ClosedAfterGoAwayKey) // a mark of an earlier execution of the same request data
+        data.attributes.remove(H3NoBrokenMarkKey) // a mark of an earlier execution of the same request data
         // the request's attributes are read here, before the retry loop, and written in it through h3RequestMark only
         // (H3FailureFacts says why): the engine sets both before the request reaches the pool and changes neither during it
         val webSocketRequest = data.attributes.contains(WEBSOCKETS_KEY)
@@ -3387,6 +3679,7 @@ internal class H3Pool(
                         conn.quic.wasHandshakeConfirmed(),
                         @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                         conn.quic.wasEarlyDataAccepted(),
+                        conn.quic,
                     )
                 // a resumed handshake that met a server SCID change: the host's backoff starts now, before the retry below or
                 // the caller's fallback, so a retry makes a plain full handshake
@@ -3413,7 +3706,9 @@ internal class H3Pool(
                 }
                 // the server sent GOAWAY, then closed the connection under this request with H3_NO_ERROR (a stopping server at
                 // the end of its grace period): an orderly close (RFC 9114 section 5.2), not a failure of the alternative
-                if (conn.goAwayReceived.value != null && facts.peerShutdown) h3RequestMark(data, H3Mark.ClosedAfterGoAway)
+                if (conn.goAwayReceived.value != null && facts.peerShutdown) h3RequestMark(data, H3Mark.NoBrokenMark)
+                // the socket under the connection was gone (endWithoutSocket): this device's loss, not the alternative's
+                if (facts.socketLost) h3RequestMark(data, H3Mark.NoBrokenMark)
                 // the connection stalled under the request: the stall is the failure, with what the request saw as its cause
                 val stall = watch?.stall
                 if (stall != null && e !is CancellationException && !facts.stallNamed) {
@@ -3431,7 +3726,7 @@ internal class H3Pool(
                 ) {
                     if (offeredRetry) echOffResent = true else echRetried = true
                     echEarlyRetriesForTest.addAndFetch(1)
-                    lock.withLock { connections[t.key]?.let { if (it === entry) connections.remove(t.key) } }
+                    leave(t, entry)
                     // a repeat on a new connection, counted as the RequestNotProcessed one below is
                     repeats++
                     val number = data.countRepeat(repeats + 1)
@@ -3455,7 +3750,7 @@ internal class H3Pool(
                     // fresh connection specific to the target resource's origin". The connection carries no request of
                     // this origin any more, and this call coalesces no more: the repeat goes on a connection of its own
                     entry.hosts.record(t.originHost, accepted = false)
-                    lock.withLock { connections.entries.removeAll { (k, v) -> v === entry && originOfKey(k) == t.originHost } }
+                    leave(t, entry)
                     h3RequestMark(data, H3Mark.NoCoalescing)
                     if (e.bodyConsumed) throw e.consumed()
                     repeats++
@@ -3472,11 +3767,9 @@ internal class H3Pool(
                     continue
                 }
                 if (e !is Http3Exception.RequestNotProcessed) throw e
-                lock.withLock {
-                    connections[t.key]?.let {
-                        if (it === entry) connections.remove(t.key)
-                    }
-                } // a new connection for the retry (RFC 9114 section 5.2)
+                leave(t, entry) // a new connection for the retry (RFC 9114 section 5.2)
+                // nor back to the same one by coalescing: a rejection leaves it open for its own origin's requests
+                if (entry.origin != t.originHost) h3RequestMark(data, H3Mark.NoCoalescing)
                 // a request refused before anything of it went out (this client's own GOAWAY, closeHttp3Connections) left
                 // its body unread: it goes again whatever the body
                 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
@@ -3706,7 +3999,7 @@ internal class H3Pool(
         channel?.let { onChannel(SentBody(it, touched)) }
         return try {
             conn.request(
-                http3Request(data.method.value, data.url.authority(), data.url.h3Path()) {
+                http3Request(data.method.value, data.url.authority(), data.url.wirePath(data.method)) {
                     headers =
                         (headersOf(data, body) + Http3Headers(extraHeaders)).let { h ->
                             val marked = data.attributes.getOrNull(io.kuicksilver.ktor.client.NeverIndexKey).orEmpty()
@@ -3830,7 +4123,7 @@ internal class H3Pool(
                 withTimeoutOrNull(millis) {
                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                     conn.connect(
-                        http3Request("CONNECT", data.url.authority(), data.url.h3Path()) {
+                        http3Request("CONNECT", data.url.authority(), data.url.wirePath()) {
                             this.headers = headers
                             priority = data.priority
                         },
@@ -4030,9 +4323,6 @@ internal class H3Pool(
 
         /** `:authority` (HTTP/2, HTTP/3): [wireAuthority], so without an IPv6 zone. */
         fun io.ktor.http.Url.authority(): String = wireAuthority()
-
-        /** `:path`: an http(s) URI without a path is sent as "/" (RFC 9114 section 4.3.1), also before a query (`?a=1` -> `/?a=1`). */
-        fun io.ktor.http.Url.h3Path(): String = fullPath.let { if (it.startsWith('/')) it else "/$it" }
 
         fun OutgoingContent.unwrap(): OutgoingContent = if (this is OutgoingContent.ContentWrapper) delegate().unwrap() else this
 

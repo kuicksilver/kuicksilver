@@ -301,6 +301,37 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   says when a version lacks the page and then leads to the nearest one, and is in the API reference, whose pages of
   every version now lead back to the guide. An unknown address shows a page of the site; the sidebar shows the current
   page; a search that could not load says so; logs of the interop matrix are linked where a signed-out reader can go.
+- Ktor client engine, HTTP/3 through a CONNECT-UDP proxy: when the proxy announces that it is going away (GOAWAY on its
+  connection), the next request opens a tunnel over a new connection to the proxy, and the requests in the old tunnel
+  finish there. Before, the client went on using the old tunnel until the proxy cut it, with every request on it. If no
+  new tunnel can be opened, the old one is used while it lasts.
+- Ktor client engine: a pooled HTTP/3 connection whose UDP socket is gone (iOS takes the sockets of a suspended app, a
+  network interface goes away) carries no new request: the next one opens a new connection over HTTP/3 from a new
+  socket. Before, a request after a pause shorter than the idle timeout went onto the dead connection, waited for the
+  stall detection (or, with `H3Only`, for the idle timeout), and `Auto` marked the alternative broken for minutes. Calls
+  in flight on such a connection now fail, or fall back, at once and without a broken mark, unless `http3 { migration }`
+  moves the connection to a new socket; the same goes for WebTransport sessions and tunnels through a CONNECT-UDP proxy.
+- Ktor client engine: `pool { maxConnectionLifetime }` holds for every HTTP/3 connection. An endpoint of HTTPS records
+  reached over QUIC alone (`H3Only`, or a record with `no-default-alpn`) went on using its connection past the lifetime
+  for as long as requests kept coming; and with a TCP alternative the request that replaced an expired connection set up
+  the new one without the protocol race, so on a network that had stopped carrying UDP it waited for the whole connect
+  timeout before TCP.
+- Ktor client engine, HTTP/3: every connection the pool closes gets a GOAWAY first (RFC 9114 section 3.3), an idle one, one
+  past `pool { maxConnectionLifetime }`, a replaced one after its last request, and all of them when the client closes; only
+  `closeHttp3Connections()` sent one. `closeHttp3Connections()` now also reaches a connection that a new one replaced and
+  that still carries a request: it gets the GOAWAY and no further request.
+- Ktor client engine, HTTP/3: a connection the pool leaves because a request goes to another one finishes its requests, and
+  the client closes it after the last, as it does every replaced connection. With `pool { coalescing }` a request that goes
+  again from another origin's connection gets a connection of its own origin.
+- Ktor client engine, WebTransport: a timeout of the application's own around `HttpClient.webTransport` (`withTimeout`,
+  `withTimeoutOrNull`) ends the session's call as a cancellation while it sets up a further connection. It was reported
+  as a `ConnectTimeoutException`, which another session waiting for the same connection failed with too; that session now
+  sets up a connection of its own.
+- Ktor client engine: an `OPTIONS` request to a URL without a path and query (`https://host`) goes out as the server-wide
+  request it names, `*`, over every protocol (RFC 9112 section 3.2.4, RFC 9113 section 8.3.1, RFC 9114 section 4.3.1); to
+  a plain HTTP proxy it is the URI with an empty path. It went out as `/`, which asks about that one resource;
+  `https://host/` still does. A `webTransport` URL with a query and no path (`https://host?a=1`) opens `/?a=1`; it was
+  refused as malformed.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and

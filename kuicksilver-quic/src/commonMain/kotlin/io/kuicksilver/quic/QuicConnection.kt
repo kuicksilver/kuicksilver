@@ -325,3 +325,21 @@ public fun QuicConnection.wasEarlyDataAccepted(): Boolean? = (this as? io.kuicks
 @io.kuicksilver.annotations.InternalKuicksilverApi
 public suspend fun QuicConnection.currentPto(): kotlin.time.Duration? =
     (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.currentPto()
+
+/**
+ * Whether the socket under the active path of [this] connection is gone ([PathEvent.SocketLost], which is reported right
+ * after this turns true): nothing leaves or arrives until the connection moves to another socket. Keeps its answer once the
+ * connection ended; false when not an endpoint's connection.
+ */
+@io.kuicksilver.annotations.InternalKuicksilverApi
+public fun QuicConnection.activeSocketLost(): Boolean = (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.activeSocketLost ?: false
+
+/**
+ * Ends [this] connection at once with [QuicException.ConnectionLost.NoViablePath] when the socket under its active path is
+ * gone ([activeSocketLost]) and returns true; false, and nothing changes, when the path has its socket or the connection
+ * is over. For an owner that knows of no other socket the connection could move to: nothing else ends it before its idle
+ * timeout.
+ */
+@io.kuicksilver.annotations.InternalKuicksilverApi
+public suspend fun QuicConnection.endIfSocketLost(): Boolean =
+    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.endIfSocketLost() ?: false

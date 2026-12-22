@@ -442,7 +442,8 @@ iOS reclaims the sockets of a suspended app; `sendmsg`/`recvmsg` then fail with 
 `SocketDefunctException`, stops using the socket and reports `PathEvent.SocketLost(path, cause)`; the connection is not
 closed. Call `QuicConnection.rebind()` (or let `followDefaultNetwork` / `NetworkMigrator` do it). A client endpoint whose
 own socket is gone refuses new connections with `SocketDefunctException` "the endpoint's socket is gone: bind a new
-endpoint"; bind a new `QuicEndpoint`. A server endpoint's socket loss ends the endpoint. Details:
+endpoint"; bind a new `QuicEndpoint`. The Ktor client engine does this by itself: it ends such a pooled connection (or
+moves it, with `http3 { migration }`) and opens the next one from a new socket. A server endpoint's socket loss ends the endpoint. Details:
 [QUIC: Suspended apps and lost sockets](quic.md#suspended-apps-and-lost-sockets).
 
 ## Throughput and packet size

@@ -18,8 +18,10 @@ import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.activePath
+import io.kuicksilver.quic.activeSocketLost
 import io.kuicksilver.quic.core.releasePathCid
 import io.kuicksilver.quic.core.switchPath
+import io.kuicksilver.quic.endIfSocketLost
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -41,7 +43,7 @@ import kotlin.time.Duration.Companion.seconds
  * A socket the system took away (iOS suspends the app, `ENOTCONN` on return) is a lost path, not a failed connection or endpoint:
  * fault injection on the in-memory socket ([io.kuicksilver.quic.MemoryDatagramIo.failWith]).
  */
-@OptIn(ExperimentalKuicksilverApi::class)
+@OptIn(ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
 class SocketLostTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -103,6 +105,40 @@ class SocketLostTest {
                     ping(c, s)
                     collector.cancel()
                     c.close()
+                }
+            }
+        }
+
+    /**
+     * An owner without another socket for the connection asks whether the active path's is gone and ends the connection
+     * then, at once; with its socket, or on a path a migration brought, the connection stays. Both answers are in place
+     * when [PathEvent.SocketLost] arrives.
+     */
+    @Test fun anOwnerEndsAConnectionWithoutItsSocket() =
+        runBlocking<Unit> {
+            ApiPair.open().use { p ->
+                withTimeout(60.seconds) {
+                    val (c, _) = p.connect()
+                    val (events, collector) = pathEventsOf(c)
+                    awaitSpareConnectionId(c)
+                    assertFalse(c.activeSocketLost())
+                    assertFalse(c.endIfSocketLost(), "it has its socket")
+                    p.clientIo.failWith(enotconn)
+                    events.next<PathEvent.SocketLost>(PathEvent.SocketLost::class)
+                    assertTrue(c.activeSocketLost())
+                    val io = p.net.open(InetSocketAddress("10.0.0.9", 9999))
+                    c.migrate(io)
+                    assertFalse(c.activeSocketLost(), "it moved")
+                    assertFalse(c.endIfSocketLost(), "it moved")
+                    assertFalse(c.closed.isCompleted)
+                    io.failWith(enotconn)
+                    events.next<PathEvent.SocketLost>(PathEvent.SocketLost::class)
+                    assertTrue(c.endIfSocketLost())
+                    val end = assertIs<QuicException.ConnectionLost.NoViablePath>(c.closed.await())
+                    assertIs<SocketDefunctException>(end.cause)
+                    assertTrue(c.activeSocketLost(), "still the reason after the end")
+                    assertFalse(c.endIfSocketLost(), "it is over")
+                    collector.cancel()
                 }
             }
         }

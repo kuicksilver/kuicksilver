@@ -28,6 +28,7 @@ import io.ktor.websocket.readBytes
 import io.ktor.websocket.readReason
 import io.ktor.websocket.readText
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.KuicksilverLogger
@@ -39,10 +40,12 @@ import io.kuicksilver.quic.NetworkMigrator
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -50,8 +53,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
@@ -62,6 +67,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -69,6 +75,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import io.ktor.server.websocket.WebSockets as ServerWebSockets
 import io.ktor.server.websocket.webSocketRaw as serverWebSocketRaw
@@ -88,6 +95,13 @@ class ClientMigrationTest {
     ) : DatagramIo by d {
         @Volatile var gone = false
 
+        private val taken = CompletableDeferred<Throwable>()
+
+        /** The system takes the socket away ([SocketDefunctException] from its receive on), as on an iOS app's return. */
+        fun take() {
+            taken.complete(SocketDefunctException("Socket is not connected", 57))
+        }
+
         override suspend fun send(batch: PacketBatch): Int = if (gone) batch.count else d.send(batch)
 
         override fun trySend(batch: PacketBatch): Int = if (gone) batch.count else d.trySend(batch)
@@ -95,7 +109,7 @@ class ClientMigrationTest {
         override suspend fun receive(into: PacketBatch): Int {
             while (true) {
                 val before = into.count
-                val n = d.receive(into)
+                val n = receiveUntilTaken(d, into, taken)
                 if (!gone) return n
                 into.count = before // dropped: the interface is gone
             }
@@ -123,6 +137,14 @@ class ClientMigrationTest {
     ) : KuicksilverEventListener() {
         val migrations = Channel<Pair<String, MigrationEvent<*>>>(Channel.UNLIMITED)
         val fallbacks = Channel<Throwable>(Channel.UNLIMITED)
+        val marks = Channel<String>(Channel.UNLIMITED)
+
+        override fun altSvcMarkedBroken(
+            origin: String,
+            alternative: String,
+        ) {
+            marks.trySend(alternative)
+        }
 
         override fun connectionMigrated(
             origin: String,
@@ -142,8 +164,11 @@ class ClientMigrationTest {
 
     /** The test's network source and the migrators the hook made. */
     private class Networks(
-        /** Opening a socket on network 2 and up throws this instead (a socket the platform refuses). */
+        /** Opening a socket on a network [refuses] names throws this instead (a socket the platform refuses). */
         val openFailure: Exception? = null,
+        val refuses: (Int) -> Boolean = { it > 1 },
+        /** The source ends once it comes to this network. */
+        val ends: Int? = null,
     ) {
         val current = MutableStateFlow<Int?>(1)
         val made = Channel<NetworkMigrator<Int>>(Channel.UNLIMITED)
@@ -155,9 +180,9 @@ class ClientMigrationTest {
             Http3ConnectionMigration { c, scope ->
                 NetworkMigrator(
                     c,
-                    current.onCompletion { sourceStopped.incrementAndFetch() },
+                    current.takeWhile { it == null || it != ends }.onCompletion { sourceStopped.incrementAndFetch() },
                     { n ->
-                        if (n > 1) openFailure?.let { throw it }
+                        if (refuses(n)) openFailure?.let { throw it }
                         DatagramIo.open(InetSocketAddress("127.0.0.1", 0)).also { io -> opened.update { it + io } }
                     },
                     scope,
@@ -212,6 +237,8 @@ class ClientMigrationTest {
         maxIdle: Duration = 10.seconds,
         engineIdle: Duration? = null,
         log: KuicksilverLogger? = null,
+        // stall detection after this silence; null: off, so a call waits for its connection however long a move takes
+        stall: Duration? = 2.seconds,
         block: io.ktor.client.HttpClientConfig<KuicksilverEngineConfig>.() -> Unit = {},
     ): HttpClient =
         testClient(Http3Discovery.Preferred, block = block, engine = {
@@ -221,6 +248,10 @@ class ClientMigrationTest {
             engineIdle?.let { pool { idleTimeout = it } }
             http3 {
                 expert { raceHeadStart = RaceHeadStart.NoRace }
+                this.stall {
+                    enabled = stall != null
+                    stall?.let { minSilence = it }
+                }
                 this.migration = migration
                 endpointIoForTest = { local -> CuttableIo(DatagramIo.open(local)).also { cut.complete(it) } }
             }
@@ -558,6 +589,155 @@ class ClientMigrationTest {
                 server.stop(100, 500)
             }
         }
+
+    /**
+     * A connection that follows the network takes a new socket when it loses its own: the call on it goes on, and so does the
+     * pool with it.
+     */
+    @Test fun aLostSocketIsReplacedUnderTheConnection() =
+        lostSocket { c, port, conn, held, heard, _ ->
+            assertIs<MigrationEvent.Migrated<*>>(withTimeout(10.seconds) { heard.migrations.receive() }.second)
+            assertEquals("HTTP/3", c.get("https://127.0.0.1:$port/small").bodyAsText())
+            assertSame(conn, engineOf(c).h3.connectionsForTest().single(), "the same connection")
+            assertFalse(held.isCompleted)
+        }
+
+    /**
+     * The new socket could not be opened (the interface is still down): the connection waits for another network with the
+     * calls it carries, and new requests get a connection of their own meanwhile. The network that comes moves it, and the
+     * calls finish.
+     */
+    @Test fun negative_aConnectionThatWaitsForANetworkTakesNoRequest() =
+        lostSocket(
+            Networks(openFailure = IllegalStateException("interface gone"), refuses = { it == 1 }),
+        ) { c, port, conn, held, heard, nets ->
+            assertIs<MigrationEvent.Failed<*>>(withTimeout(10.seconds) { heard.migrations.receive() }.second)
+            assertEquals("HTTP/3", withTimeout(5.seconds) { c.get("https://127.0.0.1:$port/small").bodyAsText() })
+            assertTrue(engineOf(c).h3.connectionsForTest().none { it === conn }, "a connection of its own")
+            assertFalse(conn.closed.isCompleted)
+            assertFalse(held.isCompleted)
+            nets.current.value = 2
+            assertIs<MigrationEvent.Migrated<*>>(withTimeout(10.seconds) { heard.migrations.receive() }.second)
+        }
+
+    /**
+     * The network source ends while its connection has no socket: nothing will move the connection any more, so it ends with
+     * the call on it.
+     */
+    @Test fun negative_aConnectionWithoutASocketEndsWithItsNetworkSource() {
+        val nets = Networks(openFailure = IllegalStateException("interface gone"), refuses = { it == 1 }, ends = 9)
+        lostSocket(nets, after = {
+            held,
+            _,
+            ->
+            assertEquals("HTTP/1.1", withTimeout(10.seconds) { held.await() })
+        }) { _, _, conn, _, heard, _ ->
+            assertIs<MigrationEvent.Failed<*>>(withTimeout(10.seconds) { heard.migrations.receive() }.second)
+            assertFalse(conn.closed.isCompleted)
+            nets.current.value = 9
+            assertIs<QuicException.ConnectionLost.NoViablePath>(withTimeout(10.seconds) { conn.quic.closed.await() })
+        }
+    }
+
+    /**
+     * Silence on a connection that waits for a network without its socket is this device's, not the server's: the call goes
+     * over TCP as from any stalled connection, and the alternative is not marked broken.
+     */
+    @Test fun negative_silenceWithoutASocketMarksNoAlternative() =
+        lostSocket(
+            Networks(openFailure = IllegalStateException("interface gone"), refuses = { it == 1 }),
+            stall = 100.milliseconds,
+            after = { _, _ -> },
+        ) { c, port, conn, held, heard, _ ->
+            assertIs<MigrationEvent.Failed<*>>(withTimeout(10.seconds) { heard.migrations.receive() }.second)
+            assertEquals("HTTP/1.1", withTimeout(20.seconds) { held.await() })
+            assertIs<QuicStalledException>(heard.fallbacks.tryReceive().getOrNull())
+            assertEquals("HTTP/3", withTimeout(10.seconds) { c.get("https://127.0.0.1:$port/small").bodyAsText() })
+            assertTrue(heard.marks.tryReceive().isFailure, "not marked broken")
+        }
+
+    /** A server that allows no migration: the connection cannot leave the socket it lost, so it ends with its calls. */
+    @Test fun negative_aLostSocketEndsAConnectionThatMayNotMigrate() =
+        h3Test {
+            val g = Gates()
+            val (server, port) = server(g, allowMigration = false)
+            val cut = CompletableDeferred<CuttableIo>()
+            val nets = Networks()
+            val heard = Heard()
+            try {
+                client(cut, heard, nets.hook).use { c ->
+                    coroutineScope {
+                        val held = async { c.get("https://127.0.0.1:$port/hold").bodyAsText() }
+                        withTimeout(10.seconds) { g.held.await() }
+                        val conn = engineOf(c).h3.connectionsForTest().single()
+                        withTimeout(10.seconds) { while (!engineOf(c).h3.replacesSocketForTest(conn)) yield() }
+                        cut.getCompleted().take()
+                        assertIs<QuicException.ConnectionLost.NoViablePath>(withTimeout(5.seconds) { conn.quic.closed.await() })
+                        assertEquals("HTTP/1.1", withTimeout(5.seconds) { held.await() }, "the fallback of a GET")
+                        val r = withTimeout(5.seconds) { c.get("https://127.0.0.1:$port/small") }
+                        assertEquals("HTTP/3", r.bodyAsText(), "the alternative is not marked: ${r.kuicksilverDiagnostics}")
+                    }
+                }
+            } finally {
+                g.release.complete(Unit)
+                server.stop(100, 500)
+            }
+        }
+
+    /** No network came yet when the socket went: the migrator has nothing to open one on, and the connection ends. */
+    @Test fun negative_aLostSocketEndsAConnectionWhoseNetworkIsUnknown() =
+        h3Test {
+            val g = Gates()
+            val (server, port) = server(g)
+            val cut = CompletableDeferred<CuttableIo>()
+            val nets = Networks().also { it.current.value = null }
+            val heard = Heard()
+            try {
+                client(cut, heard, nets.hook).use { c ->
+                    assertEquals("HTTP/3", c.get("https://127.0.0.1:$port/small").bodyAsText())
+                    assertIs<MigrationEvent.NetworkLost>(withTimeout(10.seconds) { heard.migrations.receive() }.second)
+                    val conn = engineOf(c).h3.connectionsForTest().single()
+                    cut.getCompleted().take()
+                    assertIs<QuicException.ConnectionLost.NoViablePath>(withTimeout(5.seconds) { conn.quic.closed.await() })
+                    assertEquals("HTTP/3", withTimeout(5.seconds) { c.get("https://127.0.0.1:$port/small").bodyAsText() })
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /** A call held open on a connection that follows network 1 as its socket goes; it finishes after [block]. */
+    private fun lostSocket(
+        nets: Networks = Networks(),
+        stall: Duration? = null,
+        after: suspend (Deferred<String>, Heard) -> Unit = { held, heard ->
+            assertEquals("HTTP/3", withTimeout(10.seconds) { held.await() })
+            assertTrue(heard.fallbacks.tryReceive().isFailure, "no fallback")
+        },
+        block: suspend (HttpClient, Int, Http3Connection, Deferred<String>, Heard, Networks) -> Unit,
+    ) = h3Test {
+        val g = Gates()
+        val (server, port) = server(g)
+        val cut = CompletableDeferred<CuttableIo>()
+        val heard = Heard()
+        try {
+            client(cut, heard, nets.hook, stall = stall).use { c ->
+                coroutineScope {
+                    val held = async { c.get("https://127.0.0.1:$port/hold").bodyAsText() }
+                    withTimeout(10.seconds) { g.held.await() }
+                    val conn = engineOf(c).h3.connectionsForTest().single()
+                    withTimeout(10.seconds) { while (!engineOf(c).h3.replacesSocketForTest(conn)) yield() }
+                    cut.getCompleted().take()
+                    block(c, port, conn, held, heard, nets)
+                    g.release.complete(Unit)
+                    after(held, heard)
+                }
+            }
+        } finally {
+            g.release.complete(Unit)
+            server.stop(100, 500)
+        }
+    }
 
     @Test fun hookNotCalledWithoutHttp3() =
         h3Test {

@@ -353,7 +353,7 @@ the server closed meanwhile is detected when it is taken from the pool and repla
   which covers the time without progress until the response head. A connection without requests for `idleTimeout` is closed (QUIC's
   own idle timeout, `http3 { quic { maxIdleTimeout } }` (30 s) and the server's, may end it first: the effective idle time
   of an HTTP/3 connection is the smaller of the two unless `http3 { quic { keepAlive } }` is set); one past `maxConnectionLifetime` takes
-  no new requests and closes once its requests are done.
+  no new requests and closes once its requests are done. Every close the client chooses sends the server a GOAWAY first.
 - **Cleanup.** A background task of the engine closes expired connections; it sleeps until the next expiry, at most
   `idleTimeout` and at most a minute, and stops when the client closes. Per-origin bookkeeping lives only while an
   origin has connections or waiting requests, so a client that talks to many origins does not grow without bound.
