@@ -3152,6 +3152,18 @@ static void test_write_waiting_for_the_peer_says_so(void) {
           "with the rest of the message the write goes out");
     CHECK(shuttle(c, s) > 0 && ksl_tcp_read(s, r, sizeof r, &n) == KSL_OK && n == 1 && r[0] == 9,
           "and the server reads it");
+    /* an abort meets the same wait: nothing goes out before the message's rest, and the error names that, not the pair's room */
+    CHECK(ksl_tcp_read(c, r, sizeof r, &n) == KSL_OK && n == 1, "the client reads the byte behind the ticket");
+    CHECK(ksl_ssl_new_session_ticket(s) == KSL_OK && ksl_tcp_write(s, &b, 1, &n) == KSL_OK, "another ticket");
+    len = 0;
+    while (len < sizeof wire && ksl_tcp_drain(s, wire + len, sizeof wire - len, &n) == KSL_OK && n)
+        len += n;
+    first = 5 + ((size_t)wire[3] << 8 | wire[4]);
+    CHECK(len > first && ksl_tcp_feed(c, wire, first, &used) == KSL_OK && used == first &&
+              ksl_tcp_read(c, r, sizeof r, &n) == KSL_WANT_READ,
+          "the client read its first record");
+    CHECK(ksl_tcp_abort(c) == KSL_ERROR && last_message_has(c, "a handshake message of the peer is incomplete"),
+          "no alert can follow, and the error says what is missing");
     ksl_ssl_free(c);
     ksl_ssl_free(s);
     ksl_ctx_free(cc);

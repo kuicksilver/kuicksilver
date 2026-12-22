@@ -233,14 +233,22 @@ int ksl_tcp_read(ksl_ssl *s, uint8_t *out, size_t cap, size_t *read) {
    building a handshake message fails, and two of those messages run a ksl callback first: a TLS 1.3 server's NewSessionTicket
    and a TLS 1.2 client's renegotiation ClientHello (both reach ksl_ctx.c abort_ext_add_cb, before any byte of them is written). With
    abort_alert set the callback fails them with that alert (internal_error for a failed stream, the certificate alert of a peer
-   refused after its handshake completed), and OpenSSL writes the alert under the current keys, after everything it wrote before. A TLS 1.3 client (it can only start a KeyUpdate, which runs no callback) and a TLS 1.2 server (its
-   HelloRequest runs none either) have no such message: they send nothing, and the caller resets the transport.
+   refused after its handshake completed), and OpenSSL writes the alert under the current keys, after everything it wrote before.
+   A TLS 1.3 client (it can only start a KeyUpdate, which runs no callback) and a TLS 1.2 server (its HelloRequest runs none
+   either) have no such message: they send nothing, and the caller resets the transport.
    What is under way goes out first, as OpenSSL would send it before anything after it: a record ksl_tcp_write left pending (OpenSSL
    drops an alert behind a pending write, ssl3_dispatch_alert), then a handshake message in progress (a KeyUpdate ksl_ssl_key_update
    or the record bound queued, or the answer to the peer's update_requested), during which SSL_new_session_ticket starts nothing.
-   Either needs room in the BIO pair: the caller drained it before (ksl_tcp_drain), else no alert can follow. */
+   Either needs room in the BIO pair: the caller drained it before (ksl_tcp_drain), else no alert can follow. Nor can one while a
+   handshake message of the peer has arrived only in part: OpenSSL writes nothing before its rest (ksl_tcp_write). */
 static int alert_sent(const ksl_ssl *s) { /* info_cb: a fatal alert we sent, 0x100 marks one received */
     return s->last_alert && !(s->last_alert & 0x100);
+}
+/* Why OpenSSL, which answered r, did not write what an abort has to send ahead of its alert: `room`, or the peer's message */
+static const char *stuck_on(ksl_ssl *s, int r, const char *room) {
+    return SSL_get_error(s->ssl, r) == SSL_ERROR_WANT_READ
+               ? "ksl: session aborted without an alert: a handshake message of the peer is incomplete, and OpenSSL writes nothing before its rest arrives"
+               : room;
 }
 static int abort_session(ksl_ssl *s, int alert, const char *why) {
     /* a session that failed already (its record limit included) keeps the error that ended it */
@@ -260,13 +268,21 @@ static int abort_session(ksl_ssl *s, int alert, const char *why) {
             "ksl: session aborted without an alert: a record write is pending and its bytes could not be kept (out of memory)";
     else if (s->pending_write) {
         size_t n = 0;
-        if (SSL_write_ex(s->ssl, s->pending_write, s->pending_write_len, &n) == 1)
+        int r = SSL_write_ex(s->ssl, s->pending_write, s->pending_write_len, &n);
+        if (r == 1)
             drop_pending_write(s);
         else
-            stuck = "ksl: session aborted without an alert: a record write is pending and the transport takes no more";
+            stuck = stuck_on(
+                s, r,
+                "ksl: session aborted without an alert: a record write is pending and the transport takes no more");
     }
-    if (!stuck && SSL_in_init(s->ssl) && SSL_do_handshake(s->ssl) != 1 && !alert_sent(s))
-        stuck = "ksl: session aborted without an alert: a handshake message is pending and the transport takes no more";
+    if (!stuck && SSL_in_init(s->ssl)) {
+        int r = SSL_do_handshake(s->ssl);
+        if (r != 1 && !alert_sent(s))
+            stuck = stuck_on(
+                s, r,
+                "ksl: session aborted without an alert: a handshake message is pending and the transport takes no more");
+    }
     if (!stuck && !alert_sent(s)) { /* a queued ticket fails as soon as it is built */
         if (SSL_version(s->ssl) >= TLS1_3_VERSION)
             started = !client && SSL_new_session_ticket(s->ssl) == 1;

@@ -534,7 +534,8 @@ int ksl_tcp_shutdown(ksl_ssl *);
    last received record arrived only in part); the error message names the cause. A session that failed already answers KSL_ERROR and
    keeps the error that ended it.
    A record write left pending (KSL_WANT_WRITE) and a KeyUpdate under way go out ahead of the alert, so drain the pair before the call;
-   when it has no room for them, no alert follows and the error message says so. The session is failed either way: it takes no more
+   when it has no room for them, or the peer's own handshake message has arrived only in part (KSL_WANT_READ of a write), no alert
+   follows and the error message says so. The session is failed either way: it takes no more
    data and never sends close_notify. Additive in ABI 7. */
 int ksl_tcp_abort(ksl_ssl *);
 /* ksl_tcp_abort with the error alert `alert` (RFC 9846 section 6.2) instead of internal_error: bad_certificate for a peer whose
