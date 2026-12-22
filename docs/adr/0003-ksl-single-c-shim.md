@@ -65,7 +65,9 @@ release: `KSL_ABI_VERSION 7`, and later 0.3.0 additions go under 7. 72 functions
 (0xff000c: `ksl_udp_open` whose bind was refused; other steps keep their codes), and `ksl_tcp_read` answering `KSL_OK`
 with nothing read when it must write first and the pair is full (it answered `KSL_WANT_READ`), and `ksl_tcp_write` answering
 `KSL_WANT_WRITE` when the pair is full (it answered `KSL_WANT_READ` for that too; now that one means only that a handshake
-message of the peer has arrived in part and the write waits for its rest), and the local-address calls of a
+message of the peer has arrived in part and the write waits for its rest), and `ksl_tcp_shutdown` sending a queued KeyUpdate or
+ticket ahead of `close_notify` and answering `KSL_WANT_PEER` (new code 6) while a handshake message of the peer has arrived in
+part (it failed the session in both states), and the local-address calls of a
 wildcard UDP socket: `KSL_UDP_PKTINFO`, `ksl_udp_send_src` (a source per slot) and `ksl_udp_recv_dst` (each datagram's
 destination), additive (ADR-0006, "Local addresses on a wildcard bind"), and `ksl_tcp_abort` (a failed stream ends with the
 fatal alert internal_error instead of a clean close); 75 functions. Also additive under 7:

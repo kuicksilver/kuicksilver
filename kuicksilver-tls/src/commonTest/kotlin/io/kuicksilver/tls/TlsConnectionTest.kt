@@ -369,6 +369,35 @@ class TlsConnectionTest {
         }
 
     /**
+     * RFC 9846 section 6.1: a side sends close_notify before it closes, also when a KeyUpdate is queued and nothing was
+     * written after it. The byte each way first leaves the reader pumps waiting, so nothing else sends the update.
+     */
+    @Test fun aCloseAfterAKeyUpdateIsCleanForThePeer(): Unit =
+        runBlocking {
+            for (server in listOf(false, true)) {
+                for (requestPeer in listOf(false, true)) {
+                    val (c, s) = both()
+                    try {
+                        for ((from, to) in listOf(c to s, s to c)) {
+                            from.output.writeFully(byteArrayOf(5), 0, 1)
+                            from.output.flush()
+                            assertContentEquals(byteArrayOf(5), withTimeout(5.seconds) { to.input.readExactly(1) })
+                        }
+                        val (me, peer) = if (server) s to c else c to s
+                        me.keyUpdate(requestPeer)
+                        me.output.flushAndClose()
+                        val end = withTimeout(5.seconds) { peer.input.readAvailable(ByteArray(8), 0, 8) }
+                        assertEquals(-1, end, "clean EOF, server $server, requestPeer $requestPeer")
+                        assertTrue(me.closeNotifySent, "server $server, requestPeer $requestPeer")
+                    } finally {
+                        c.close()
+                        s.close()
+                    }
+                }
+            }
+        }
+
+    /**
      * An output the application failed (cancelled with a cause, a handler that threw mid-stream) is not an end: no
      * close_notify, so the peer, reading to the end, gets an error when the transport ends, not a clean end of a cut
      * stream. ktor's `readAvailable` answers -1 for a failed channel as for a closed one when the failure is there

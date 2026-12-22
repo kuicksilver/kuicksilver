@@ -15,6 +15,9 @@ public object KslConst {
 
     /** ksl_tcp_shutdown, ksl_tcp_write: what the call writes found no room; drain, then call again. */
     public const val WANT_WRITE: Int = 5
+
+    /** ksl_tcp_shutdown: a handshake message of the peer arrived in part, and nothing is sent before its rest; feed more, then call again. */
+    public const val WANT_PEER: Int = 6
     public const val ERROR: Int = -1
 
     public const val CLIENT: Int = 0

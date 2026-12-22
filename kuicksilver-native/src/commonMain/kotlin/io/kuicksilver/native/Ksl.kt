@@ -329,6 +329,11 @@ public expect object Ksl {
         capacity: Int,
     ): Int
 
+    /**
+     * `ksl_tcp_shutdown`: OK or WANT_READ once close_notify is queued (a queued KeyUpdate or ticket goes out before it),
+     * WANT_WRITE when it found no room (drain, then again), WANT_PEER when a handshake message of the peer has arrived only
+     * in part (again once more ciphertext was fed and read).
+     */
     public fun tcpShutdown(ssl: Long): Int
 
     /**

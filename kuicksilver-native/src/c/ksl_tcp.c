@@ -333,7 +333,22 @@ int ksl_tcp_shutdown(ksl_ssl *s) {
     if (s->fatal)
         return KSL_ERROR;
     ERR_clear_error();
+    if (s->done && SSL_in_init(s->ssl)) {
+        if (s->close_notify_sent) /* nothing follows it; the peer's comes with its records */
+            return SSL_get_shutdown(s->ssl) & SSL_RECEIVED_SHUTDOWN ? KSL_OK : KSL_WANT_READ;
+        /* a post-handshake message under way: SSL_shutdown refuses and ends the session. Queued by us (a KeyUpdate, a ticket), it
+           goes out first; of the peer's, OpenSSL waits for the rest and writes nothing before it (ksl_tcp_write) */
+        int h = SSL_do_handshake(s->ssl);
+        if (h != 1 && SSL_get_error(s->ssl, h) == SSL_ERROR_WANT_READ) {
+            ERR_clear_error();
+            return KSL_WANT_PEER;
+        }
+        if (h != 1)
+            return map_error(s, h);
+    }
     int r = SSL_shutdown(s->ssl);
+    if (r >= 0)
+        s->close_notify_sent = 1;
     if (r == 1)
         return KSL_OK; /* both close_notify alerts exchanged */
     if (r == 0)

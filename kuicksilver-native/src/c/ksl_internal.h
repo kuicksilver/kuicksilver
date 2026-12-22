@@ -158,6 +158,7 @@ struct ksl_ssl {
     size_t
         pending_write_len; /* a copy of the bytes of the write ksl_tcp_write left pending in OpenSSL (WANT_WRITE), for ksl_tcp_abort */
     int pending_write_unkept; /* such a write is pending but its copy could not be made (malloc failed) */
+    int close_notify_sent;    /* ksl_tcp_shutdown queued our close_notify: no message of ours follows it */
     SSL_SESSION *new_sessions[KSL_CLIENT_TICKETS];
     int new_sessions_n;           /* client: tickets not yet handed out by ksl_ssl_get1_session, oldest first */
     SSL_SESSION *offered_session; /* client: the session set by ksl_ssl_set_session (a reference), for own_alpn */

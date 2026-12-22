@@ -1188,6 +1188,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   meanwhile (a handler that has not answered yet, a streamed response gone quiet, the connection's last request); such a
   handler used to run until the server stopped. A client's half-close after a complete request (a FIN, or close_notify
   over TLS) does not: RFC 9112 section 9.6 says it does not mean the client lost interest in the response.
+- TLS over TCP: closing a connection right after `TlsConnection.keyUpdate()`, or after the write that reached the
+  automatic key update, sends the `KeyUpdate` and then `close_notify` (RFC 9846 section 6.1). OpenSSL refuses to close
+  while such a message is queued, so the session failed, the peer got no `close_notify` and the transport was reset after
+  a complete exchange. While a handshake message of the peer has arrived only in part, a close waits for its rest within
+  the bound of `shutdown()` and then sends `close_notify` too.
 
 ### Security
 
