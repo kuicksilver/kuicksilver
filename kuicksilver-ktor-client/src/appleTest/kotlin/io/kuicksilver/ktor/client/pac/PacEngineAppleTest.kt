@@ -29,6 +29,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +38,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -121,6 +124,7 @@ class PacEngineAppleTest {
             PacRunner.nowForTest = null
             PacRunner.preparedForTest = null
             PacScripts.downloadForTest = null
+            PacScripts.dispatcherForTest = null
         }
 
     /** Echoes what the script gets: the URL and host, made a host name. */
@@ -359,32 +363,54 @@ class PacEngineAppleTest {
 
     /**
      * A download that hangs until the lookup's whole time is over is remembered as a failure: the next lookups in that
-     * minute do not wait for it again, neither for a PAC URL nor for any of WPAD's candidates.
+     * minute do not wait for it again, neither for a PAC URL nor for any of WPAD's candidates. In virtual time, once with
+     * a clock that runs true (the lookup takes its time and no more) and once with one that loses a millisecond at each
+     * reading: the download's bound then ends after one set around the whole lookup at its start would, so such a bound
+     * would cut the download off before it is remembered, every time.
      */
-    @Test fun negative_aLookupsHangingDownloadIsRemembered() =
-        runBlocking {
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun negative_aLookupsHangingDownloadIsRemembered() =
+        runTest {
+            PacScripts.nowForTest = { testScheduler.currentTime }
+            PacScripts.dispatcherForTest = StandardTestDispatcher(testScheduler)
             // a download that takes a while to stop, as an HTTP exchange does: the lookup itself remembers the failure
             val stopped = CompletableDeferred<Unit>()
             PacScripts.downloadForTest = {
                 try {
-                    kotlinx.coroutines.awaitCancellation()
+                    awaitCancellation()
                 } finally {
                     withContext(NonCancellable) { stopped.await() }
                 }
             }
+            val url = "http://hang.test/p.pac"
+            val candidates = listOf("http://wpad.a.test/wpad.dat", "http://wpad/wpad.dat")
             try {
-                val url = "http://hang.test/p.pac"
-                assertEquals("Failed", evaluated(auto(url), timeoutMillis = 200))
-                assertEquals(false, PacScripts.cachedForTest(url))
-                assertEquals("Failed", evaluated(auto(url), timeoutMillis = 200))
-                assertEquals(1, PacScripts.downloads)
-                val candidates = listOf("http://wpad.a.test/wpad.dat", "http://wpad/wpad.dat")
-                assertEquals("NoWpad", evaluated(auto(wpad = true), timeoutMillis = 200, candidates))
-                for (c in candidates) assertEquals(false, PacScripts.cachedForTest(c), c)
-                assertEquals("NoWpad", evaluated(auto(wpad = true), timeoutMillis = 200, candidates))
-                assertEquals(3, PacScripts.downloads)
+                for (loses in listOf(0L, 1L)) {
+                    PacScripts.clearForTest()
+                    var lost = 0L
+                    PacRunner.nowForTest = { testScheduler.currentTime - lost.also { lost += loses } }
+
+                    /** The answer for [entry], and how long the lookup took. */
+                    suspend fun timed(entry: CfProxy): Pair<String, Long> {
+                        val from = testScheduler.currentTime
+                        return evaluated(entry, 5_000, candidates) to testScheduler.currentTime - from
+                    }
+                    val (failed, waited) = timed(auto(url))
+                    assertEquals("Failed", failed)
+                    assertEquals(false, PacScripts.cachedForTest(url), "loses $loses")
+                    assertEquals("Failed" to 0L, timed(auto(url)))
+                    assertEquals(1, PacScripts.downloads)
+                    val (none, waitedForAll) = timed(auto(wpad = true))
+                    assertEquals("NoWpad", none)
+                    for (c in candidates) assertEquals(false, PacScripts.cachedForTest(c), "$c, loses $loses")
+                    assertEquals("NoWpad" to 0L, timed(auto(wpad = true)))
+                    assertEquals(3, PacScripts.downloads)
+                    if (loses == 0L) assertEquals(5_000L to 5_000L, waited to waitedForAll)
+                }
             } finally {
                 stopped.complete(Unit)
+                testScheduler.runCurrent() // the downloads given up end
             }
         }
 

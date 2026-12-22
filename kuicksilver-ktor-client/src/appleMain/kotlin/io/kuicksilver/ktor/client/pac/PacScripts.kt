@@ -27,6 +27,7 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.readBytes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -154,7 +155,7 @@ internal object PacScripts {
                 (
                     inFlight[url]?.takeUnless { it.job.isCompleted } ?: Flight(generation).also { f ->
                         f.job =
-                            GlobalScope.async(Dispatchers.IO) {
+                            GlobalScope.async(dispatcherForTest ?: Dispatchers.IO) {
                                 try {
                                     val script =
                                         try {
@@ -239,6 +240,9 @@ internal object PacScripts {
 
     /** Tests: replaces the download of a URL. */
     var downloadForTest: (suspend (String) -> String?)? = null
+
+    /** Tests: where downloads run (virtual time for their bound); null for [Dispatchers.IO]. */
+    var dispatcherForTest: CoroutineDispatcher? = null
 
     private suspend fun download(url: String): String? {
         downloadForTest?.let { return it(url) }
