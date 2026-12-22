@@ -26,7 +26,7 @@ answer against the repository when updating the entry; this file is not kept in 
 | `sites_https` | MUST | Met | The project site is the GitHub repository and, from 0.3.0-rc1, the documentation site on GitHub Pages (both HTTPS); artifacts come from Maven Central over HTTPS. Owner: if `kuicksilver.io` serves pages, they must be HTTPS only |
 | `discussion` | MUST | Met | GitHub issues: searchable, addressable by URL, open to new participants, no proprietary client needed (GitHub Discussions are not enabled) |
 | `english` | SHOULD | Met | Documentation, code, issues and commits are in English (the repository itself; CONTRIBUTING, Style) |
-| `maintained` | MUST | Met | Releases 0.2.0 (2026-10-18) and 0.2.1 (2026-11-04), both withdrawn for a build path, and 0.3.0-rc1 (2026-12-08); active `main` ([CHANGELOG.md](../CHANGELOG.md)) |
+| `maintained` | MUST | Met | Releases 0.2.0 (2026-10-18) and 0.2.1 (2026-11-04), both removed from Maven Central for a build path, and 0.3.0-rc1 (2026-12-09); active `main` ([CHANGELOG.md](../CHANGELOG.md)) |
 
 ## Change control
 

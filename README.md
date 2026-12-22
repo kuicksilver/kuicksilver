@@ -28,7 +28,7 @@ Kuicksilver is QUIC, HTTP/3 and TLS in Kotlin, the same code on the JVM, Android
 drop-in Ktor client and server engines.
 
 > **Status: 0.x, experimental, no production users we know of. Do not use it in production yet.** The API can change between any two 0.x releases
-> ([stability](docs/stability.md)). 0.2.0 and 0.2.1 are withdrawn; this README describes 0.3.0,
+> ([stability](docs/stability.md)). 0.2.0 and 0.2.1 were removed from Maven Central; this README describes 0.3.0,
 > the release in preparation. Its release candidate, **0.3.0-rc1**, is on Maven Central: to try it now, use
 > `0.3.0-rc1` as the BOM version below ([Install](docs/install.md#versions)). Try it, and tell us what breaks.
 

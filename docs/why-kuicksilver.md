@@ -77,7 +77,7 @@ caveats. In short (one Apple Silicon host; the quiche and msquic interop images 
 All peer numbers are of the peers' interop endpoints, not their tuned servers, so they flatter no one: quinn and msquic
 handshake at twice Kuicksilver's rate and msquic uses less CPU per GB even under emulation, while quinn and quiche use
 more CPU per GB. The handshake gap is on the
-[roadmap](roadmap.md#030--client-and-server-completeness-feature-parity-release-candidate-030-rc1-2026-12-08).
+[roadmap](roadmap.md#030--client-and-server-completeness-feature-parity-release-candidate-030-rc1-2026-12-09).
 
 - Planned for 0.4.0 ([roadmap](roadmap.md#040-planned)): HTTP/3 client benchmarks against Cronet and URLSession on a
   phone (requests per second, time to first byte, CPU and battery). No tool in the repository measures these yet.
@@ -108,7 +108,7 @@ not been measured yet.
 
 | | Who uses it, by its own account |
 |---|---|
-| **Kuicksilver** | No production users we know of. 0.2.0 was the first public release (2026-10-18); 0.2.0 and 0.2.1 are withdrawn; 0.3.0-rc1 (2026-12-08) is the current release candidate. One maintainer, no second reviewer ([GOVERNANCE.md](../GOVERNANCE.md)). |
+| **Kuicksilver** | No production users we know of. 0.2.0 was the first public release (2026-10-18); 0.2.0 and 0.2.1 were removed from Maven Central; 0.3.0-rc1 (2026-12-09) is the current release candidate. One maintainer, no second reviewer ([GOVERNANCE.md](../GOVERNANCE.md)). |
 | **Cronet** | YouTube, the Google app, Google Photos and Maps ([Android docs][cronet-android]). |
 | **URLSession** | Apple's networking API on its OSes; HTTP/3 since iOS 15 ([TN3102][tn3102]). |
 | **quiche** | Cloudflare's edge network for HTTP/3, Android's DNS resolver for DNS over HTTP/3, and curl as an HTTP/3 backend ([README][quiche-readme]). |

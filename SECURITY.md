@@ -62,7 +62,7 @@ release's `CHANGELOG.md` entry lists the fix under **Security**. There is no bug
 
 | Version | Supported |
 |---|---|
-| the latest 0.x release (0.3.0-rc1 until 0.3.0 is out; 0.2.0 and 0.2.1 are withdrawn, see the [CHANGELOG](CHANGELOG.md)) | yes: security fixes and OpenSSL updates |
+| the latest 0.x release (0.3.0-rc1 until 0.3.0 is out; 0.2.0 and 0.2.1 were removed from Maven Central, see the [CHANGELOG](CHANGELOG.md)) | yes: security fixes and OpenSSL updates |
 | older 0.x releases | no — upgrade to the latest |
 | unreleased code on `main` | fixes land there first; not a supported release |
 

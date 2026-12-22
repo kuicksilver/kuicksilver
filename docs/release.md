@@ -126,7 +126,7 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
    Maven Central" and drops the build-it-yourself note (in the README and in `docs/install.md`), and `docs/guide/ios.md`
    (its dependency line and xcframework URL) and `docs/install.md` are bumped in the same commit as the README. The script refuses the release while the status line still names
    the previous version, and while the README, `docs/install.md` or the quickstart still says "release in preparation" or "Until X.Y.Z is on Maven Central". For a final version of
-   the newest line, the supported-versions table of `SECURITY.md` names it too (today "0.3.0-rc1 until 0.3.0 is out; 0.2.0 and 0.2.1 are withdrawn"; the
+   the newest line, the supported-versions table of `SECURITY.md` names it too (today "0.3.0-rc1 until 0.3.0 is out; 0.2.0 and 0.2.1 were removed from Maven Central"; the
    script does not check this). The same commit carries the regenerated reliability page [reliability.md](reliability.md): its numbers are
    never typed by hand. Generate it before the commit, from the artifacts that exist then: the gate record of the last
    commit before this one (the gate that already passed on the branch), the fuzz campaign statistics and the soak reports

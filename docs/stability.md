@@ -15,8 +15,8 @@ page says how far below that ceiling each part of the API stays. From 1.0, Seman
 breaking change of the public API within 1.x. Which release carries what is the
 [version policy](roadmap.md#version-policy).
 
-0.2.0 and 0.2.1 are withdrawn: their Kotlin/Native artifacts contain a local build path, and their removal from Maven
-Central has been requested. Use 0.3.0; what this page says of 0.2.x describes those releases as they were published.
+0.2.0 and 0.2.1 were removed from Maven Central, because their Kotlin/Native artifacts contained a local build path. Use
+0.3.0-rc1 or newer; what this page says of 0.2.x describes those releases as they were published.
 
 ## Stability levels
 

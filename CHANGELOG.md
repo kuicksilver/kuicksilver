@@ -1153,7 +1153,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   without ECH, RFC 9848 section 5.1) nor fails a request that has no usable record (it goes to the origin, section 3),
   and it no longer turns an `http://` request into a redirect to `https://` (section 9.5).
 
-## [0.3.0-rc1] - 2026-12-08
+## [0.3.0-rc1] - 2026-12-09
 
 ### Added
 
@@ -5616,8 +5616,7 @@ QUIC loss recovery and congestion control (RFC 9002 review):
 
 ## [0.2.1] - 2026-11-04
 
-**Withdrawn.** Its Kotlin/Native artifacts contain a local build path; their removal from Maven Central has been
-requested. Use 0.3.0.
+**Removed from Maven Central**, because its Kotlin/Native artifacts contained a local build path. Use 0.3.0-rc1 or newer.
 
 ### Added
 
@@ -6539,8 +6538,7 @@ requested. Use 0.3.0.
 
 ## [0.2.0] - 2026-10-18
 
-**Withdrawn.** Its Kotlin/Native artifacts contain a local build path; their removal from Maven Central has been
-requested. Use 0.3.0.
+**Removed from Maven Central**, because its Kotlin/Native artifacts contained a local build path. Use 0.3.0-rc1 or newer.
 
 The first version published on Maven Central, made on top of the 0.1.0 candidate. That candidate, frozen on 2026-10-09,
 was never published (no tag, no Central deployment); it is summarised in the last section, and its changes reach users
