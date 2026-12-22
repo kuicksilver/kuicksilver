@@ -31,6 +31,8 @@ import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.DatagramUnsupportedReason
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.quicConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -519,6 +521,71 @@ class CapsuleStreamTest {
                 assertTrue(outcome!!.isFailure, "the sender finished all $offered bytes though the peer read nothing")
                 assertTrue(accepted.value <= bound, "${accepted.value} bytes accepted, above the bound of $bound")
                 assertFails("close() succeeded after the reset") { withTimeout(10.seconds) { c.close() } }
+            }
+        }
+
+    /**
+     * `close()` reports a queue that could not be written also when the peer stopped the stream while nothing was being
+     * written: its STOP_SENDING meets the stream only at the next write, after the capsule left the queue.
+     */
+    @Test fun negative_closeFailsWhenAQueuedCapsuleCouldNotBeWritten() =
+        h3Test {
+            H3Pair.open(serverSettings = connectOn).useScoped { p ->
+                launch {
+                    p.server
+                        .acceptRequest()
+                        .acceptConnect()
+                        .stopSending(Http3ErrorCode.CONNECT_ERROR)
+                }
+                val c = p.client.connect(connectReq(), "test-capsules").useCapsuleProtocol(known)
+                awaitOutputStopped((c.stream as Http3StreamImpl).quicStream)
+                val e =
+                    assertFailsWith<Throwable>("close() returned though the capsule was not written") {
+                        withTimeout(5.seconds) {
+                            c.send(Capsule(WT_TYPE, ByteArray(1)))
+                            c.close()
+                        }
+                    }
+                assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "$e")
+                // asked again, the same answer
+                assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(assertFailsWith<Throwable> { withTimeout(5.seconds) { c.close() } }))
+            }
+        }
+
+    /** The other order: the capsule went out before the stop, so nothing of the queue was lost and `close()` succeeds. */
+    @Test fun closeSucceedsWhenTheStopCameAfterTheLastCapsule() =
+        h3Test {
+            H3Pair.open(serverSettings = connectOn).useScoped { p ->
+                launch {
+                    val s =
+                        p.server
+                            .acceptRequest()
+                            .acceptConnect()
+                            .useCapsuleProtocol(known)
+                    s.capsules.first()
+                    s.stream.stopSending(Http3ErrorCode.CONNECT_ERROR)
+                }
+                val c = p.client.connect(connectReq(), "test-capsules").useCapsuleProtocol(known)
+                c.send(Capsule(WT_TYPE, ByteArray(1)))
+                awaitOutputStopped((c.stream as Http3StreamImpl).quicStream)
+                withTimeout(5.seconds) { c.close() }
+            }
+        }
+
+    /** A connection lost with the queue unwritten: `close()` ends with the connection's error, it does not wait. */
+    @Test fun negative_closeFailsWhenTheConnectionIsLostWithTheQueueUnwritten() =
+        h3Test {
+            val little = quicConfig { flowControl { maxSendBuffer = 64 * 1024 } }
+            H3Pair.open(serverSettings = connectOn, clientQuic = little).useScoped { p ->
+                launch { p.server.acceptRequest().acceptConnect() } // reads nothing
+                val c = p.client.connect(connectReq(), "test-capsules").useCapsuleProtocol(known)
+                // above what the peer's stream window and our send buffer take, so the last of it waits for credit
+                repeat(15) { c.send(Capsule(WT_TYPE, ByteArray(60_000))) }
+                val closing = async(start = CoroutineStart.UNDISPATCHED) { runCatching { c.close() } }
+                assertTrue(closing.isActive, "close() returned with the queue unwritten")
+                p.client.close()
+                val e = withTimeout(5.seconds) { closing.await() }.exceptionOrNull()
+                assertTrue(e != null && e !is CancellationException, "close() ended with $e though the capsules were not written")
             }
         }
 

@@ -1177,6 +1177,16 @@ internal class ResponseWriterImpl(
         released.first { it >= target }
     }
 
+    /**
+     * After [output] was closed, waits for the pump to write what it still holds, and throws why it could not hand the
+     * first [bytes] to the transport (the peer's stop, the stream's reset, the connection's end). A failure after them (a
+     * stop that met only the FIN) lost nothing of the content and is not thrown.
+     */
+    internal suspend fun awaitContentWritten(bytes: Long) {
+        pump.join()
+        if (handed.value < bytes) throw abandoned ?: session.connectionError()
+    }
+
     /** Why the pump abandoned the response (set before it ends): [finish] reports it, also once the channel was closed. */
     @Volatile private var abandoned: Throwable? = null
 

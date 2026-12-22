@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: `CapsuleStream.close()` throws the write's error when a queued capsule could not be handed to the transport, as
+  it documents: it waits for the stream's writer. Before, a stream the peer had stopped while nothing was being written
+  took the last capsules and `close()` returned as if they had gone out.
 - HTTP/3: a request or response whose application side fails with an exception of another QUIC connection (a relay that
   sends on a body it receives) is abandoned as one that fails with any other exception: the stream is reset with
   H3_REQUEST_CANCELLED and `request` fails with an IOException that has it as the cause. Before, the exception was taken

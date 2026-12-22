@@ -179,16 +179,21 @@ internal class CapsuleStreamImpl(
 
     private suspend fun writeLoop() {
         val out = stream.output
+        var written = 0L
         try {
             for (first in outgoing) {
                 out.writeFully(first)
+                written += first.size
                 while (true) {
                     val next = outgoing.tryReceive().getOrNull() ?: break
                     out.writeFully(next)
+                    written += next.size
                 }
                 out.flush()
             }
             out.flushAndClose()
+            // the output is a buffer in front of the transport: closed, it tells nothing of what became of its bytes
+            stream.awaitContentWritten(written)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

@@ -431,6 +431,11 @@ internal class Http3StreamImpl(
             generateSequence(st.input.closedCause) { it.cause }
                 .any { it is QuicException.StreamError.Reset && it.initiator == io.kuicksilver.quic.Initiator.Peer }
 
+    /** [ResponseWriterImpl.awaitContentWritten] of this stream's writer, whose [output] was closed; returns at once for another kind. */
+    internal suspend fun awaitContentWritten(bytes: Long) {
+        (writer as? ResponseWriterImpl)?.awaitContentWritten(bytes)
+    }
+
     /** [ResponseWriterImpl.awaitAcknowledged] of this stream's writer; returns at once for a writer of another kind. */
     internal suspend fun awaitAcknowledged(bytes: Long) {
         (writer as? ResponseWriterImpl)?.awaitAcknowledged(bytes)
