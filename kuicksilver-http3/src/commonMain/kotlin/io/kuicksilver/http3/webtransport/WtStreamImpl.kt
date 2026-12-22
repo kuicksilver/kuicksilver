@@ -21,6 +21,7 @@ import io.kuicksilver.http3.runtime.ApplicationSideFailure
 import io.kuicksilver.http3.runtime.H3Session
 import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
 import io.kuicksilver.http3.runtime.applicationSide
+import io.kuicksilver.http3.runtime.handOver
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
@@ -238,11 +239,11 @@ internal class WtStreamImpl(
                                 if (turns != null && account != null) {
                                     turns.run(account, left.toLong(), { st.sendCredit() }, { st.awaitSendCredit() }) { m ->
                                         st.output.writeFully(buf, from, from + m) // start and end index
-                                        st.output.flush()
+                                        st.output.handOver()
                                     }
                                 } else {
                                     st.output.writeFully(buf, from, from + left)
-                                    st.output.flush()
+                                    st.output.handOver()
                                     left
                                 }
                             sent += wrote
@@ -252,7 +253,7 @@ internal class WtStreamImpl(
                         if (room() <= 0) break
                     }
                 }
-                st.output.flush()
+                st.output.handOver()
             }
             if (pendingReset != null) {
                 // the reset with a reliable offset goes once the pump ended ([reset] with two arguments): no FIN

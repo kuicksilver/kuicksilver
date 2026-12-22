@@ -132,6 +132,16 @@ internal suspend fun ByteWriteChannel.writeFrame(
     writeFully(payload, off, off + len)
 }
 
+/**
+ * Hands what was just written to the stream's transport. An output that flushes every write itself (`autoFlush`, the QUIC
+ * stream's) did so before the write returned. A second flush would hand over nothing and only report an end that came
+ * after the write (the peer's STOP_SENDING, a reset), as if the bytes before it had not gone out.
+ */
+@OptIn(io.ktor.utils.io.InternalAPI::class)
+internal suspend fun ByteWriteChannel.handOver() {
+    if (!autoFlush) flush()
+}
+
 /** One frame of a request stream as the reader sees it. */
 internal sealed interface RequestFrame {
     class Headers(

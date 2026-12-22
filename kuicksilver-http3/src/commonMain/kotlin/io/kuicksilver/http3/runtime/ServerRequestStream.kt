@@ -992,7 +992,7 @@ internal class ServerRequestImpl(
             headersTurn.withLock {
                 writeHeaders(status, headers)
                 try {
-                    st.output.flush()
+                    st.output.handOver()
                 } catch (e: Throwable) {
                     throw session.map(e) // a client that stopped or reset the stream meanwhile: an Http3Exception, as from writeHeaders
                 }
@@ -1210,8 +1210,8 @@ internal class ResponseWriterImpl(
 
     /**
      * The bytes of [output] the pump has handed to the QUIC stream so far, each piece counted once the stream's own
-     * buffer handed it to the connection's send buffer (its flush returned): what a reset can still discard is no
-     * longer queued in front of the transport ([io.kuicksilver.http3.contentHandedToTransport]).
+     * buffer handed it to the connection's send buffer ([handOver]), also when the stream ends right after that: what a
+     * reset can still discard is no longer queued in front of the transport ([io.kuicksilver.http3.contentHandedToTransport]).
      */
     internal val handedToTransport: Long get() = handed.value
 
@@ -1277,7 +1277,7 @@ internal class ResponseWriterImpl(
                         }
                         st.output.writeFrame(FrameType.DATA, buf, 0, n)
                         session.qlog { it.frameCreated(st.id, FrameType.DATA, n.toLong(), H3Qlog.DATA) }
-                        st.output.flush()
+                        st.output.handOver()
                         sent += n
                         handed.value = sent
                     }

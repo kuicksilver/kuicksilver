@@ -823,6 +823,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.capsuleProtocolFieldParsing
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.capsulesBothWays
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.closeSucceedsWhenTheStopCameAfterTheLastCapsule
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.closeSucceedsWhenTheStopFollowsTheLastByteAtOnce
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.connectionCloseFailsCapsules
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.datagramCapsuleFallback
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.datagramCapsuleReceivedWithQuicDatagrams
@@ -836,6 +837,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_capsuleSendsBoundedWhenPeerReadsNothing
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_closeFailsWhenAQueuedCapsuleCouldNotBeWritten
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_closeFailsWhenTheConnectionIsLostWithTheQueueUnwritten
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_closeFailsWhenTheStopCameInTheMiddleOfAPiece
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_knownCapsuleAboveLimit
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_malformedCapsuleStopsThePeersSending
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_noCapsuleProtocolOnAClassicConnect

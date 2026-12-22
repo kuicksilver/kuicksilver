@@ -5,6 +5,9 @@
 package io.kuicksilver.http3.runtime
 
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.ClosedWriteChannelException
+import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Capsule
 import io.kuicksilver.http3.CapsuleConfig
@@ -22,6 +25,7 @@ import io.kuicksilver.http3.frame.SettingsId
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.http3Settings
+import io.kuicksilver.http3.message.PseudoHeaders
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.webtransport.readHeaders
@@ -31,11 +35,13 @@ import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.DatagramUnsupportedReason
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -43,6 +49,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.Sink
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -571,6 +578,102 @@ class CapsuleStreamTest {
                 withTimeout(5.seconds) { c.close() }
             }
         }
+
+    /**
+     * A capsule stream whose QUIC stream ends with the peer's stop right after it took [writes] writes: a DATA frame is
+     * two of them, its header and its content. Gives what `close()` made of [capsules].
+     */
+    private suspend fun closedWhenStoppedAfter(
+        p: H3Pair,
+        writes: Int,
+        vararg capsules: Capsule,
+    ): Result<Unit> {
+        val session = p.client.session
+        val real = session.quic.openBidi()
+        // a request of its own for the server: content first would be its connection error
+        session.writeHeadersFrame(real, PseudoHeaders.buildRequest(http3Request("POST", "server.test", "/capsules")))
+        val stopped = QuicException.StreamError.Stopped(real.id, Http3ErrorCode.CONNECT_ERROR, Initiator.Peer)
+        val st =
+            object : QuicStream by real {
+                override val output = StoppedAfter(writes, real.output, stopped)
+            }
+        val none = Http3Headers.of()
+        val writer = ResponseWriterImpl(session, st, request = null, tunnel = true)
+        val stream =
+            Http3StreamImpl(session, st, ByteChannel(), writer, Channel(), none, 200, none, isClient = true)
+        val c = stream.useCapsuleProtocol(known)
+        return runCatching {
+            withTimeout(5.seconds) {
+                capsules.forEachIndexed { i, capsule ->
+                    val before = writer.handedToTransport
+                    c.send(capsule)
+                    // a frame of its own for each capsule
+                    if (i < capsules.lastIndex) awaitCondition("the capsule written") { writer.handedToTransport > before }
+                }
+                c.close()
+            }
+        }
+    }
+
+    /**
+     * [closeSucceedsWhenTheStopCameAfterTheLastCapsule] with the stop at the earliest moment after the capsule: the QUIC
+     * stream took its last byte, and whatever the writer asks of the stream next fails.
+     */
+    @Test fun closeSucceedsWhenTheStopFollowsTheLastByteAtOnce() =
+        h3Test {
+            H3Pair.open(serverSettings = connectOn).useScoped { p ->
+                val capsule = Capsule(WT_TYPE, ByteArray(5))
+                closedWhenStoppedAfter(p, writes = 2, capsule).getOrThrow()
+                closedWhenStoppedAfter(p, writes = 4, capsule, capsule).getOrThrow()
+            }
+        }
+
+    /** A stop in the middle of a frame, or between two, leaves capsules unwritten: `close()` fails with the peer's code. */
+    @Test fun negative_closeFailsWhenTheStopCameInTheMiddleOfAPiece() =
+        h3Test {
+            H3Pair.open(serverSettings = connectOn).useScoped { p ->
+                val capsule = Capsule(WT_TYPE, ByteArray(5))
+                for ((writes, count) in listOf(0 to 1, 1 to 1, 2 to 2, 3 to 2)) {
+                    val e = closedWhenStoppedAfter(p, writes, *Array(count) { capsule }).exceptionOrNull()
+                    assertEquals(Http3ErrorCode.CONNECT_ERROR, e?.let(::h3Code), "stopped after $writes writes of $count capsules: $e")
+                }
+            }
+        }
+
+    /** The output of a stream the peer stops, with [cause], right after [left] writes went to [inner]. */
+    @OptIn(InternalAPI::class)
+    private class StoppedAfter(
+        private var left: Int,
+        private val inner: ByteWriteChannel,
+        private val cause: Throwable,
+    ) : ByteWriteChannel by inner {
+        private var written = false
+        override val autoFlush get() = true
+        override val closedCause: Throwable? get() = cause.takeIf { left == 0 }
+        override val isClosedForWrite: Boolean get() = left == 0
+        override val writeBuffer: Sink
+            get() {
+                failIfStopped()
+                written = true
+                return inner.writeBuffer
+            }
+
+        private fun failIfStopped() {
+            if (left == 0) throw ClosedWriteChannelException(cause)
+        }
+
+        override suspend fun flush() {
+            failIfStopped()
+            inner.flush()
+            if (written) left--
+            written = false
+        }
+
+        override suspend fun flushAndClose() {
+            failIfStopped()
+            inner.flushAndClose()
+        }
+    }
 
     /** A connection lost with the queue unwritten: `close()` ends with the connection's error, it does not wait. */
     @Test fun negative_closeFailsWhenTheConnectionIsLostWithTheQueueUnwritten() =

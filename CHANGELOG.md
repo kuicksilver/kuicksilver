@@ -1192,6 +1192,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   of a `reset` or a `stopSending` and ended the stream itself could reach the connection first, and the peer got that
   code. HTTP/3: a request reset by the server's application carries the application's code also when a response was being
   written then; now and then it was `H3_REQUEST_CANCELLED`, which for a client means that nothing failed on the server.
+- HTTP/3: what was written to a stream before its peer stopped it counts as written. `CapsuleStream.close()` could fail
+  though every capsule was with the transport, and `sendInformational` though the interim response had gone out, when the
+  peer's STOP_SENDING came right after the last byte.
 
 ### Security
 
