@@ -169,6 +169,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: the header rules of the Capsule Protocol (RFC 9297 section 3.2) are checked before anything is answered or
+  sent. `UdpProxy.serve` refuses a request with `content-length` or `content-type` with 400 before it opens a socket, also
+  with `requireCapsuleProtocolField = false`; `acceptWebTransport` and the client's `webTransport` throw
+  `IllegalArgumentException` for such headers of our own, with nothing sent. The peer saw a 200, or a CONNECT, and then a
+  reset.
 - `Http3Endpoint.shutdown(grace)` sends GOAWAY on every live connection, as the guides say (RFC 9114 section 5.2), so
   clients stop sending requests, finish the running ones and leave before the grace ends. The application had to call
   `Http3Connection.goAway()` on each connection itself; doing so still works.

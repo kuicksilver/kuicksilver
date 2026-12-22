@@ -26,6 +26,7 @@ import io.kuicksilver.http3.WebTransportSession
 import io.kuicksilver.http3.frame.FrameType
 import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.frame.VarInt
+import io.kuicksilver.http3.message.CapsuleRules
 import io.kuicksilver.http3.runtime.DatagramDemux
 import io.kuicksilver.http3.runtime.H3Session
 import io.kuicksilver.http3.runtime.HandOffQueue
@@ -886,6 +887,7 @@ internal suspend fun H3Session.webTransport(
     check(settings.webTransport) {
         "Http3Settings.webTransport is off on this connection: the session's streams could not be received"
     }
+    CapsuleRules.requireOwn(r.headers, null) // before a stream is opened for it
     for (p in protocols) require(WtProtocols.isValid(p)) { "WebTransport protocol '$p' is not a non-empty printable ASCII string" }
     val ps =
         withinWtDeadline { awaitPeerSettingsBeforeConnect("WebTransport CONNECT") }

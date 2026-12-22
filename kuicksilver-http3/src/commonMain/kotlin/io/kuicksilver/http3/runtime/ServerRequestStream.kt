@@ -856,6 +856,7 @@ internal class ServerRequestImpl(
         require(protocol == null || protocol in availableProtocols) {
             "WebTransport protocol '$protocol' is not one the client offered: $availableProtocols"
         }
+        CapsuleRules.requireOwn(headers, 200) // before any 200: nothing is sent, and the request can still be answered
         val ps = session.withinWtDeadline { session.awaitPeerSettings() }
         // section 3.1: "If the server receives SETTINGS that do not have correct values for every required setting, or
         // transport parameters that do not have correct values for every required transport parameter, the server MUST treat
@@ -953,9 +954,14 @@ internal class ServerRequestImpl(
      * throws [Http3Exception.MessageError].
      */
     private suspend fun refuseMalformed(reason: String): Nothing {
-        runCatching { st.stopSending(Http3ErrorCode.MESSAGE_ERROR) }
+        stopMalformed()
         runCatching { respond(400).finish() }
         throw Http3Exception.MessageError(st.id, reason)
+    }
+
+    /** The first half of [refuseMalformed], for a caller with a 400 of its own: the client's direction ends with H3_MESSAGE_ERROR. */
+    fun stopMalformed() {
+        runCatching { st.stopSending(Http3ErrorCode.MESSAGE_ERROR) }
     }
 
     /** A PRIORITY_UPDATE from the client; a priority the server chose in [respond] stays. */

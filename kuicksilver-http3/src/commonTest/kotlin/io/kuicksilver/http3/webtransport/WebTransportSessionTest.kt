@@ -1106,6 +1106,42 @@ class WebTransportSessionTest {
                 assertEquals(Http3ErrorCode.MESSAGE_ERROR, awaitOutputStopped(st)) // RFC 9114 section 4.1.2: the stream error
             }
         }
+
+    /** Our own 200 with such a field is refused before anything of it is sent: the request can still be answered. */
+    @Test fun negative_ownAcceptThatRulesOutCapsulesIsRefusedUnsent() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val (c, s) = q.connect(H3Fixtures.quic)
+                val server = Http3Connection.server(s, wtOn)
+                val raw = RawPeer(c)
+                raw.openControl(wtClientSettings)
+                val st = c.openBidi()
+                st.output.writeFully(raw.wtConnect(st))
+                st.output.flush()
+                val r = withTimeout(5.seconds) { server.acceptRequest() }
+                for (name in listOf("content-type", "content-length", "transfer-encoding")) {
+                    assertFailsWith<IllegalArgumentException>(name) { r.acceptWebTransport(Http3Headers.of(name to "5")) }
+                }
+                r.respond(403).finish()
+                assertEquals("403", readHeaders(st)[":status"])
+            }
+        }
+
+    /** The client's mirror: such a CONNECT is refused before a stream is opened for it, and takes no session's place. */
+    @Test fun negative_ownRequestThatRulesOutCapsulesOpensNoStream() =
+        h3Test {
+            H3Pair.open(wtOn, wtOn).useScoped { p ->
+                var opened = 0
+                p.client.session.requestStreamOpenedForTest = { opened++ }
+                for (name in listOf("content-type", "content-length", "transfer-encoding")) {
+                    assertFailsWith<IllegalArgumentException>(name) {
+                        withTimeout(5.seconds) { p.client.webTransport(wtReq("/wt", name to "5")) }
+                    }
+                }
+                assertEquals(0, opened)
+                assertEquals(0, sessions(p.client))
+            }
+        }
 }
 
 private suspend fun kotlinx.coroutines.flow.StateFlow<Int>.awaitValue(n: Int) {

@@ -17,12 +17,14 @@ import io.kuicksilver.http3.PacketTooBigStatus
 import io.kuicksilver.http3.UdpProxyConfig
 import io.kuicksilver.http3.UdpProxyStats
 import io.kuicksilver.http3.frame.VarInt
+import io.kuicksilver.http3.message.CapsuleRules
 import io.kuicksilver.http3.message.DatagramFilter
 import io.kuicksilver.http3.message.DatagramVerdict
 import io.kuicksilver.http3.message.TemplateMatch
 import io.kuicksilver.http3.message.UdpHost
 import io.kuicksilver.http3.runtime.CapsuleStreamImpl
 import io.kuicksilver.http3.runtime.Http3StreamImpl
+import io.kuicksilver.http3.runtime.ServerRequestImpl
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.Ecn
@@ -279,6 +281,12 @@ internal class UdpProxyImpl(
     ) {
         // section 3.4: an Extended CONNECT with :protocol connect-udp; anything else is not ours to serve
         if (!ConnectUdp.isConnectUdp(request)) return refuse(request, answered, 400, "http_request_error")
+        // RFC 9297 section 3.2: a request that rules capsules out is malformed, also one that does not announce them
+        // (requireCapsuleProtocolField = false): a CONNECT-UDP stream carries them all the same
+        if (CapsuleRules.violation(request.headers, null) != null) {
+            (request as? ServerRequestImpl)?.stopMalformed()
+            return refuse(request, answered, 400, "http_request_error")
+        }
         val target =
             when (val m = config.template.match(request.path.orEmpty())) {
                 is TemplateMatch.NoMatch -> return refuse(request, answered, 404, null)
@@ -422,7 +430,7 @@ internal class UdpProxyImpl(
         // listener's own), then the filter sees every address; the socket sends to the one it allowed, never a later answer
         val own =
             if (config.refuseOwnAddresses) {
-                (request as? io.kuicksilver.http3.runtime.ServerRequestImpl)
+                (request as? ServerRequestImpl)
                     ?.connectionOwnAddresses
                     ?.mapNotNull { UdpHost.parse(it.ipLiteral().substringBefore('%')) }
                     ?.map { if (it is UdpHost.Ipv4) it.bytes else (it as UdpHost.Ipv6).bytes }
