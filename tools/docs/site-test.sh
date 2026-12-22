@@ -513,6 +513,16 @@ assert "Return to" in read("guide", "tls.md") and "Return to" in read("guide", "
 assert index(fix("guide/tls.html", "no such text", "its new text"), fix("guide/*.md", "nor this", "its new text"), fix("llms-full.txt", "nor that", "its new text")).splitlines() == [
     f"site.py: 99.0.0/{p}: a correction of corrections.json finds nothing" for p in ("guide/tls.html", "guide/*.md", "llms-full.txt")]' | py_site "$tmp" "$tmp/ver" \
   && pass "corrections: a pattern of pages, Markdown copies and llms files; negative_correctionFindsNothing is named" || fail "corrections of Markdown, by pattern"
+# the published 0.3.0-rc1 page's highlights are CHANGELOG.md's, in HTML and Markdown alike
+printf '%s\n' "$load" '
+import html, re
+block = re.search(r"^## \[0\.3\.0-rc1\].*?^### Highlights\n(.*?)^### ", open("CHANGELOG.md", encoding="utf-8").read(), re.S | re.M).group(1)
+assert 5 <= len(re.findall("^- ", block, re.M)) <= 10 and all("](docs/" in e for e in re.split("^- ", block, flags=re.M)[1:]), "each of 5 to 10 highlights links its guide"
+words = lambda s: re.sub(r"\W+", " ", re.sub(r"\]\([^)]*\)", "", s)).strip()
+shown = {c["page"][-4:]: c["replace"] for c in m.corrections() if c["page"].startswith("guide/changelog-0-3-0-rc1.") and "ighlights" in c["replace"]}
+page = re.search(r"</h3>\n(.*)<h3 ", shown["html"], re.S).group(1); copy = re.search(r"### Highlights\n(.*)### ", shown["1.md"], re.S).group(1)
+assert words(html.unescape(re.sub("<[^>]+>", "", page))) == words(block) and words(copy) == words(block)' | py_site \
+  && pass "changelog: the published page's highlights say what CHANGELOG.md's do, five to ten, each with a link" || fail "highlights differ from CHANGELOG.md"
 # a release's date is its tag's, in UTC, not its commit's; pages.yml, which builds from a checkout without the tag, hands it on
 gr="$tmp/daterepo"; git init -q "$gr"
 gd() { TZ=UTC GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.org GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.org GIT_COMMITTER_DATE="$1" GIT_AUTHOR_DATE="$1" git -C "$gr" "${@:2}"; }

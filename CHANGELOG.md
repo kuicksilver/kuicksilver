@@ -5,15 +5,18 @@ SPDX-License-Identifier: Apache-2.0
 
 # Changelog
 
-All notable changes to this project are documented in this file.
+What changed in each release of Kuicksilver, newest first. Before 1.0, any 0.x release may contain breaking changes.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, any 0.x release may contain breaking changes.
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
 ### Added
 
+- Changelog: a release starts with its highlights, each linked to its guide page, here and on the documentation site.
+- Documentation site: the landing pages lead to a quickstart that runs, the search puts the page about a term first and
+  finds pages by what they are about, and a release's date is the day of its tag.
 - Bug reports: CONTRIBUTING.md has a "Reporting bugs" section (the version, platform, engine and protocol, a minimal
   reproducer, qlog and key logs of test connections only with private data removed, vulnerabilities through
   SECURITY.md), `llms.txt` points agents and users to it, since an issue opened through the API or by an agent skips
@@ -1154,6 +1157,28 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   and it no longer turns an `http://` request into a redirect to `https://` (section 9.5).
 
 ## [0.3.0-rc1] - 2026-12-09
+
+### Highlights
+
+- **HTTP/2 over TLS** in both Ktor engines, on by default: [client](docs/guide/client.md#http2-on-the-client),
+  [server](docs/guide/server.md#http2-on-the-server).
+- **HTTP/3 can be turned off without a new build or a restart**: in the
+  [client](docs/guide/client-http3.md#turning-http3-off-remotely) by your own remote configuration, on the
+  [server](docs/guide/server.md#turning-http3-off-on-the-server) at run time.
+- **Downloads can carry on across a switch of networks**, such as Wi-Fi to mobile: HTTP/3 connections of the Ktor client
+  follow the device's network ([connection migration](docs/guide/client-http3.md#connection-migration); off by default,
+  experimental).
+- **Proxies**: the client follows the system's proxy settings by default, and speaks SOCKS5 and TLS to a proxy
+  ([proxies](docs/guide/client-proxies.md#proxies)).
+- **Certificates**: a server takes renewed ones [without a restart](docs/guide/engine-tls.md#certificate-rotation), a
+  client can [pin them per host](docs/guide/engine-tls.md#certificate-pinning).
+- **WebTransport and Encrypted Client Hello** in the Ktor client and server, both experimental:
+  [WebTransport](docs/guide/realtime.md#webtransport-over-http3-experimental),
+  [ECH](docs/guide/engine-tls.md#encrypted-client-hello-experimental).
+- **One QUIC connection moves about 7 times the bytes** over loopback, 29 to 213 MiB/s on the JVM
+  ([benchmarks](docs/benchmarks.md#one-connection-over-loopback-2026-11-08)). The bundled OpenSSL went from 3.5.9 to 4.1.1.
+- **Breaking**: the options are grouped in blocks ([what to change](docs/guide/configuration.md#migrating-from-02x)). New
+  defaults in the client: a socket timeout of 10 seconds, and TLS 1.2 offered next to TLS 1.3 over TCP.
 
 ### Added
 
