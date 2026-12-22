@@ -4,24 +4,34 @@
 
 package io.kuicksilver.ktor.server
 
+import io.ktor.http.HttpProtocolVersion
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.QuicEndpointConfig
+import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.tls.ClientAuth
 import io.kuicksilver.tls.TrustConfig
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertTrue
 
-/** What a start owns: each connector's own TLS on both its ports. */
+/** What a start owns: each connector's own TLS on both its ports, a listener that takes its clients. */
 class ServerStartTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -87,6 +97,64 @@ class ServerStartTest {
             } finally {
                 held.close()
                 selector.close()
+            }
+        }
+
+    /** Hands every block to the default dispatcher, after [onDispatch]. */
+    private class Watched(
+        private val onDispatch: () -> Unit,
+    ) : CoroutineDispatcher() {
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            onDispatch()
+            Dispatchers.Default.dispatch(context, block)
+        }
+    }
+
+    /**
+     * The accept loop begins once its listener is there to take connections: clients may complete their handshake as soon
+     * as the port is bound, and the first of them is waiting when the loop starts.
+     */
+    @Test fun theHttp3ListenerIsRegisteredBeforeItsAcceptLoopRuns() =
+        h3ServerTest {
+            val opened = CompletableDeferred<Unit>()
+            val engine =
+                kuicksilverServer(null, configure = {
+                    observability {
+                        eventListener =
+                            object : KuicksilverServerEventListener() {
+                                override fun connectionOpened(
+                                    protocol: HttpProtocolVersion,
+                                    remote: InetSocketAddress?,
+                                ) {
+                                    opened.complete(Unit)
+                                }
+                            }
+                    }
+                }) {}.engine
+            val connector =
+                testConnector {
+                    host = "127.0.0.1"
+                    tls { identity = ServerFixtures.identity() }
+                }
+            val config = QuicEndpointConfig.Builder().apply { server = QuicServerConfig.Builder(connector.tlsConfig(listOf("h3"))).build() }
+            val endpoint = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0), config.build())
+            val client = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+            val registered = MutableStateFlow(emptyList<Int>())
+            val scope = CoroutineScope(Job() + Watched { registered.update { it + engine.h3ListenersForProbe.size } })
+            try {
+                val port = endpoint.localAddress.port
+                client.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                val listener = engine.startHttp3(scope, connector, endpoint, port)
+                opened.await()
+                assertEquals(1, registered.value.first(), "listeners registered when the accept loop was first dispatched")
+                assertEquals(1, listener.size(), "the client that was waiting")
+            } finally {
+                client.close()
+                endpoint.closeAndJoin()
+                scope.cancel()
             }
         }
 }

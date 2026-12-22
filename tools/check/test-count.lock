@@ -4549,6 +4549,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAl
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.theConnectorsTcpConfigurationsTakeHttp11ForAClientWithoutAlpn
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.everyConnectorsHttp3PortHasItsOwnTls
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.negative_aTlsConfigurationQuicRefusesFailsTheStartBeforeItsPortIsBound
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.theHttp3ListenerIsRegisteredBeforeItsAcceptLoopRuns
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.aFailedTlsHandshakeIsLoggedAtDebug
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.certificateKeyTypeIsRead
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.h2OverTls12WhenHttp2On

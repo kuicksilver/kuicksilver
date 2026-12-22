@@ -169,6 +169,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: the HTTP/3 accept loop starts once its listener is registered, so a client that finished its handshake
+  while the server was still starting is served whatever the threads' timing.
 - Ktor server: with several TLS connectors, the HTTP/3 side of each always has its own connector's TLS (identity, client
   certificate policy and trust, `sniSelector`, ECH keys). The connectors bind at the same time and shared one endpoint
   configuration while they did, so one could start HTTP/3 with another's. The configuration is now made per connector

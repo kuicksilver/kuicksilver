@@ -46,6 +46,7 @@ import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -260,7 +261,8 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
         val connections = SupervisorJob(coroutineContext[Job])
         lateinit var listener: H3Listener
         val acceptJob =
-            launch(CoroutineName("http3-$port")) {
+            // started below: the port is bound already, so a client may be waiting, and the loop hands it to [listener]
+            launch(CoroutineName("http3-$port"), start = CoroutineStart.LAZY) {
                 while (true) {
                     val conn =
                         try {
@@ -397,6 +399,7 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
             }
         listener = H3Listener(endpoint, acceptJob, connections)
         h3ListenersForProbe += listener
+        acceptJob.start()
         return listener
     }
 }
