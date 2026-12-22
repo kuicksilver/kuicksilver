@@ -34,7 +34,10 @@ public class H2ClientConnection private constructor(
     /** The peer's SETTINGS_MAX_CONCURRENT_STREAMS (unlimited until it says otherwise). */
     public val peerMaxConcurrentStreams: Long get() = rt.peerMaxConcurrentStreams
 
-    /** Streams reserved ([tryReserve]) and not released yet. */
+    /**
+     * Streams reserved ([tryReserve]) and not released yet, and those released whose last frame is still to be written: the
+     * server has them open until then (RFC 9113 section 5.1.2).
+     */
     public val reservedStreams: Int get() = rt.reservedStreams
 
     /** Not ending, no GOAWAY received, transport alive: a new stream may be opened. */
@@ -68,7 +71,7 @@ public class H2ClientConnection private constructor(
      */
     public val serverPrefaceMissed: Boolean get() = rt.peerPrefaceMissed
 
-    /** When the last reserved stream was released, on the connection's monotonic clock (milliseconds). */
+    /** When the last of [reservedStreams] was done, on the connection's monotonic clock (milliseconds). */
     public val idleSinceMillis: Long get() = rt.idleSince / 1_000_000
 
     /** The connection's monotonic clock, in milliseconds. */

@@ -30,8 +30,6 @@ internal fun H2ConnectionCore.closeStream(
     weReset: Boolean,
     flush: Boolean = false,
 ) {
-    // a normal end comes here with the state already CLOSED; a reset or GOAWAY with the stream still open
-    if (s.local && (flush || s.state != StreamState.CLOSED)) localOpen--
     s.state = StreamState.CLOSED
     s.pendingCredit = 0
     if (!flush) {
@@ -41,9 +39,27 @@ internal fun H2ConnectionCore.closeStream(
     s.wantsWindow = false
     writers.remove(s)
     blockedOnConnection.remove(s)
+    uncount(s)
     rememberClosed(s.id, weReset)
     if (s.out.isEmpty() && s.released) removeStream(s)
     maybeFinished()
+}
+
+/**
+ * [s] stops counting toward the limit of the side that opened it once it is closed and nothing of it waits in the queue:
+ * for the peer it is open until our END_STREAM (or RST_STREAM, which goes ahead of any new HEADERS) reaches it (section
+ * 5.1.2).
+ */
+internal fun H2ConnectionCore.uncount(s: H2Stream) {
+    if (!s.counted || s.state != StreamState.CLOSED || s.out.isNotEmpty()) return
+    s.counted = false
+    if (!s.local) return
+    localOpen--
+    if (s.releasedOpen) {
+        s.releasedOpen = false
+        releasedOpen--
+        emit(H2Event.SlotFreed)
+    }
 }
 
 internal fun H2ConnectionCore.removeStream(s: H2Stream) {
@@ -163,6 +179,7 @@ internal fun H2ConnectionCore.connectionError(
     }
     if (streams.values.any { it.out.isNotEmpty() }) queuedDropped++ // never written now: only the GOAWAY goes out
     streams.clear()
+    releasedOpen = 0
     report(code, byPeer = false, message)
 }
 

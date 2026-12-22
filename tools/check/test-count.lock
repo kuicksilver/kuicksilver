@@ -242,6 +242,10 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SettingsTest.ourSmall
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SettingsTest.peerHeaderListSizeHonouredWhenSending
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SettingsTest.peerHeaderTableSizeZeroSentAsUpdate
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SettingsTest.peerMaxConcurrentStreamsRespected
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamSlotTest.aDroppedLastFrameFreesTheSlot
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamSlotTest.aRequestKeepsItsSlotUntilItsLastFrameIsWritten
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamSlotTest.negative_thePeersLimitHoldsInItsOwnCount
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamSlotTest.theDriverHearsWhenTheSlotOfAReleasedStreamIsFree
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamStateTest.clientPrefaceAndSettings
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamStateTest.completeResponseBeforeReleaseLeavesTheRequestOpen
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.StreamStateTest.fieldBlockSplitOverContinuationFrames
@@ -464,6 +468,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2StreamOutputTest
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2StreamOutputTest.negative_flushAndCloseDoesNotWaitForTheLead
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2StreamOutputTest.negative_writeAfterCloseFails
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2StreamOutputTest.negative_writerIsHeldAtTheLimit
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2StreamSlotTest.negative_aSlotIsNotGivenAgainBeforeTheRequestsEndIsWritten
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.core.SettingsAckBench.measure
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.fuzz.CampaignTableTest.aCorpusInputNamedByTheSha1OfItsBytesPasses
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.fuzz.CampaignTableTest.aWellFormedTablePasses

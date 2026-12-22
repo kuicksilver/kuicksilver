@@ -104,8 +104,14 @@ internal class H2Stream(
     /** Send side: the first field section was written (its HPACK encoding is on the wire): the stream is no longer idle to the peer. */
     var headersSent = false
 
+    /** Counts toward the limit of the side that opened it ([H2ConnectionCore.localOpen]). */
+    var counted = true
+
     /** The driver said it is done with the stream ([H2ConnectionCore.release]). */
     var released = false
+
+    /** Ours, released while it still counted ([H2ConnectionCore.releasedOpen]). */
+    var releasedOpen = false
 
     /** Released after a complete response with the request still open: RST_STREAM NO_ERROR follows the last frame (section 8.1). */
     var stopPeerAfterFlush = false

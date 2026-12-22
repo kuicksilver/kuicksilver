@@ -81,7 +81,17 @@ internal class H2ConnectionCore(
     // engine retries) come out in that order on every platform, not in a hash table's
     internal val streams = LinkedHashMap<Int, H2Stream>()
     internal var peerStreams = 0 // peer-initiated streams in [streams]: their handlers count toward our limit
-    internal var localOpen = 0 // our streams not closed: they count toward the peer's limit
+
+    /**
+     * Our streams that count toward the peer's SETTINGS_MAX_CONCURRENT_STREAMS (section 5.1.2): those not closed, and those
+     * closed here whose last frame still waits in the queue, since the peer has them open until our END_STREAM reaches it.
+     */
+    internal var localOpen = 0
+
+    /**
+     * Those of [localOpen] the driver released already: it counts them on top of the streams it holds until [H2Event.SlotFreed].
+     */
+    internal var releasedOpen = 0
 
     /**
      * Recently closed streams: true when we sent RST_STREAM or discarded them (late frames are ignored), false otherwise
@@ -410,7 +420,7 @@ internal class H2ConnectionCore(
 
     /**
      * Opens a client stream with [fields] (section 8.3.1 pseudo-header fields first, already validated by the caller) and
-     * returns its identifier. Throws [H2StreamLimit] at the peer's SETTINGS_MAX_CONCURRENT_STREAMS, [H2ConnectionUnusable]
+     * returns its identifier. Throws [H2StreamLimit] at the peer's SETTINGS_MAX_CONCURRENT_STREAMS ([localOpen]), [H2ConnectionUnusable]
      * after a GOAWAY or the last identifier, [H2HeaderListTooLarge] above the peer's SETTINGS_MAX_HEADER_LIST_SIZE.
      * Fields named in [neverIndexed] are encoded as literals never indexed (RFC 7541 section 6.2.3).
      */
@@ -623,7 +633,11 @@ internal class H2ConnectionCore(
             if (s.out.isEmpty()) resetStream(s.id, Http2ErrorCode.NO_ERROR, lastNow, causedByPeer = false) else s.stopPeerAfterFlush = true
             return
         }
-        if (s.state == StreamState.CLOSED && s.out.isEmpty()) removeStream(s) // else once its last frame is written
+        if (s.state == StreamState.CLOSED && s.out.isEmpty()) return removeStream(s) // else once its last frame is written
+        if (s.local && !s.releasedOpen) {
+            s.releasedOpen = true
+            releasedOpen++
+        }
     }
 
     /** Sends a PING (section 6.7) and returns its payload; [H2Event.PingAck] reports the answer. */
@@ -1021,6 +1035,7 @@ internal class H2ConnectionCore(
             // the client ended its side meanwhile, or the reset of [release] (section 8.1) goes out now, after the response
             if (s.state == StreamState.HALF_CLOSED_LOCAL) resetStream(s.id, Http2ErrorCode.NO_ERROR, now, causedByPeer = false)
         }
+        uncount(s)
         if (s.state == StreamState.CLOSED && s.out.isEmpty() && s.released) removeStream(s)
         return frame
     }
@@ -1211,6 +1226,7 @@ internal class H2ConnectionCore(
         s.refillBy = -1
         s.dataQueued = false
         stalled.remove(s)
+        uncount(s)
         if (refund == 0L) return
         queuedDataBytes -= refund
         connSendWindow += refund

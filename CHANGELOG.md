@@ -182,6 +182,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, HTTP/2: a request keeps its place in the server's SETTINGS_MAX_CONCURRENT_STREAMS until its last frame is
+  written, as the server counts it (RFC 9113 section 5.1.2, "Endpoints MUST NOT exceed the limit set by their peer"). A
+  response that came whole before the request's end went out freed the place too early, and the next request could reach
+  the server above its limit and be refused.
 - HTTP/2, both engines: a connection that ends because the peer sent GOAWAY and its last stream is done now answers with
   a GOAWAY of its own, naming the last stream it took, before it closes (RFC 9113 section 6.8, SHOULD); it closed
   without one.

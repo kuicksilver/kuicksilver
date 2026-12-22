@@ -292,7 +292,13 @@ internal class H2Runtime(
     /** Streams reserved by the pool and not released (under lock). */
     private var reserved = 0
 
-    /** When [reserved] last fell to 0, on [clock]. */
+    /**
+     * Streams that count toward the peer's SETTINGS_MAX_CONCURRENT_STREAMS (under lock): those reserved, and those released
+     * whose last frame the writer has not taken yet, which the peer still has open (RFC 9113 section 5.1.2).
+     */
+    private val slotsTaken: Int get() = reserved + core.releasedOpen
+
+    /** When [slotsTaken] last fell to 0, on [clock]. */
     @Volatile var idleSince: Long = clock()
         private set
 
@@ -399,6 +405,7 @@ internal class H2Runtime(
                 goAwayReceived = true
             }
             if (e is H2Event.Closed && closeCause == null) closeCause = closedCause(e)
+            if (e is H2Event.SlotFreed && slotsTaken == 0) idleSince = clock()
             pending.addLast(e)
         }
     }
@@ -485,6 +492,10 @@ internal class H2Runtime(
 
             is H2Event.WindowAvailable -> {
                 lock.withLock { streams[e.streamId] }?.writable?.trySend(Unit)
+            }
+
+            is H2Event.SlotFreed -> {
+                onChange() // a request waiting for a stream can take it ([tryReserve])
             }
 
             is H2Event.AltSvc -> {
@@ -1196,7 +1207,7 @@ internal class H2Runtime(
             // before the peer's preface one stream (the request that opened the connection): its SETTINGS_MAX_CONCURRENT_STREAMS
             // is not known yet, and a burst under the initial "unlimited" (RFC 9113 section 6.5.2) would only be refused
             val limit = if (core.peerPrefaceReceived) core.peerMaxConcurrentStreams else 1L
-            if (!usableLocked() || reserved >= limit) {
+            if (!usableLocked() || slotsTaken >= limit) {
                 false
             } else {
                 reserved++
@@ -1208,7 +1219,7 @@ internal class H2Runtime(
         val drained =
             lock.withLock {
                 reserved--
-                if (reserved == 0) idleSince = clock()
+                if (slotsTaken == 0) idleSince = clock()
                 reserved == 0 && !core.streamIdsLeft && !core.isClosed
             }
         // a connection without identifiers left has nothing more to do: GOAWAY and close, now that its streams are done
@@ -1217,8 +1228,8 @@ internal class H2Runtime(
         onChange()
     }
 
-    /** Streams reserved and not released. */
-    val reservedStreams: Int get() = lock.withLock { reserved }
+    /** Streams reserved and not released, and those released that the peer still has open ([slotsTaken]). */
+    val reservedStreams: Int get() = lock.withLock { slotsTaken }
 
     /** Bytes of content the streams hold for their bodies, delivered and not yet pulled (tests: the memory a connection holds). */
     internal val contentHeld: Long

@@ -67,6 +67,12 @@ internal sealed interface H2Event {
     ) : H2Event
 
     /**
+     * A stream of ours that the driver had released ([H2ConnectionCore.release]) before its last frame was written is done:
+     * its slot in the peer's SETTINGS_MAX_CONCURRENT_STREAMS is free ([H2ConnectionCore.releasedOpen]).
+     */
+    data object SlotFreed : H2Event
+
+    /**
      * An ALTSVC frame (RFC 7838 section 4) a client takes: on stream 0 for [origin] (its Origin field), on one of our streams
      * ([streamId]) for that stream's origin ([origin] null). [value] is an `Alt-Svc` field value, "semantically equivalent
      * to receiving an Alt-Svc header field".

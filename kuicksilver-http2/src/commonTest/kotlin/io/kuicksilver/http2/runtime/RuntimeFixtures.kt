@@ -44,7 +44,10 @@ internal suspend fun TestScope.h2Pair(serverSettings: Http2Settings = Http2Setti
     return h2Client(w) to server
 }
 
-internal suspend fun TestScope.h2Client(w: MemoryWire): H2ClientConnection =
+internal suspend fun TestScope.h2Client(
+    w: MemoryWire,
+    onChange: () -> Unit = {},
+): H2ClientConnection =
     H2ClientConnection.start(
         w.toClient,
         w.toServer,
@@ -52,6 +55,7 @@ internal suspend fun TestScope.h2Client(w: MemoryWire): H2ClientConnection =
         backgroundScope,
         Duration.INFINITE,
         { w.close() },
+        onChange = onChange,
         clock = nanos(),
     )
 
@@ -129,14 +133,24 @@ internal class HandWrittenPeer(
         }
 }
 
-/** A client of a [HandWrittenPeer] whose SETTINGS give every stream [window] and whose connection window is as good as none. */
-internal suspend fun TestScope.clientOfHandWrittenPeer(window: Long = 65_535): Pair<HandWrittenPeer, H2ClientConnection> {
+/**
+ * A client of a [HandWrittenPeer] whose SETTINGS give every stream [window] and allow [maxStreams] at once, and whose
+ * connection window is as good as none.
+ */
+internal suspend fun TestScope.clientOfHandWrittenPeer(
+    window: Long = 65_535,
+    maxStreams: Long = 100,
+    onChange: () -> Unit = {},
+): Pair<HandWrittenPeer, H2ClientConnection> {
     val w = MemoryWire()
     val peer = HandWrittenPeer(w.toServer, w.toClient, clientPreface = true, nanos())
-    val client = h2Client(w)
+    val client = h2Client(w, onChange)
     peer.readIn(this)
     peer.write(
-        FrameEncoder.settings(intArrayOf(SettingId.INITIAL_WINDOW_SIZE), longArrayOf(window)),
+        FrameEncoder.settings(
+            intArrayOf(SettingId.INITIAL_WINDOW_SIZE, SettingId.MAX_CONCURRENT_STREAMS),
+            longArrayOf(window, maxStreams),
+        ),
         FrameEncoder.settingsAck(),
         FrameEncoder.windowUpdate(0, 1 shl 30),
     )
