@@ -151,7 +151,8 @@ public const val DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE: Long = 16L shl 20
  * With [inflate] (Kuicksilver's engines with permessage-deflate negotiated, by [PerMessageDeflate] or by Ktor's own
  * extension, RFC 7692 section 7.2.2), each message whose
  * first frame has RSV1 is decompressed as its frames arrive and handed on as plain frames (no RSV1) of at most 64 KiB
- * each, the first with the message's opcode and the rest continuations, so Ktor's session and the extension see it
+ * each, the first with the message's opcode and the RSV bits of other extensions (section 6.2) and the rest
+ * continuations, so Ktor's session and the extension see it
  * uncompressed; uncompressed messages and control frames between the fragments pass as they are. A message that inflates
  * past its limit is cut off there with 1009 after at most 64 KiB more than the limit was handed on; malformed compressed
  * data ends it with 1002.
@@ -263,6 +264,9 @@ private class InputGuard(
     private var text = false
     private var messageBytes = 0L
     private var emitted = false
+
+    /** The RSV bits of other extensions (RSV2, RSV3) the message in progress began with. */
+    private var otherRsv = 0
     private var output: ByteArray? = null
     private var outputLength = 0
     private var buffer: ByteArray? = null
@@ -319,7 +323,7 @@ private class InputGuard(
         val opcode = b0 and 0x0f
         val fin = b0 and 0x80 != 0
         if (opcode >= OPCODE_CLOSE) return control(opcode, fin, length, n, frameMask)
-        data(opcode, fin, b0 and WS_RSV1 != 0, length, n, frameMask)
+        data(opcode, fin, b0 and WS_RSV_ALL, length, n, frameMask)
         return true
     }
 
@@ -371,7 +375,7 @@ private class InputGuard(
     private suspend fun data(
         opcode: Int,
         fin: Boolean,
-        rsv1: Boolean,
+        rsv: Int,
         length: Long,
         headerLength: Int,
         mask: ByteArray?,
@@ -381,7 +385,8 @@ private class InputGuard(
         if (opcode != OPCODE_CONTINUATION && inMessage) throw protocolError("a new message before the fragmented one ended")
         if (opcode != OPCODE_CONTINUATION) {
             messageOpcode = opcode
-            compressed = rsv1 && inflater != null
+            compressed = rsv and WS_RSV1 != 0 && inflater != null
+            otherRsv = rsv and WS_RSV1.inv()
             text = rules.checkText && opcode == OPCODE_TEXT
             messageBytes = 0
             emitted = false
@@ -541,8 +546,9 @@ private class InputGuard(
     }
 
     private suspend fun emit(fin: Boolean) {
-        val opcode = if (emitted) OPCODE_CONTINUATION else messageOpcode
-        out.writeByte(((if (fin) 0x80 else 0) or opcode).toByte())
+        // RFC 7692 section 6.2: the message goes on with its header values, only the "Per-Message Compressed" bit unset
+        val first = if (emitted) OPCODE_CONTINUATION else messageOpcode or otherRsv
+        out.writeByte(((if (fin) 0x80 else 0) or first).toByte())
         when {
             outputLength < 126 -> {
                 out.writeByte(outputLength.toByte())

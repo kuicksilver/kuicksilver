@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor engines: a compressed WebSocket message keeps the RSV2 and RSV3 bits of another negotiated extension when the engine
+  decompresses it (RFC 7692 section 6.2: only RSV1 is cleared). Without them that extension took the message for one it
+  had not transformed.
 - Ktor client engine: a WebSocket's Close goes out also when the session's outgoing channel is full (a bounded one, Ktor's
   `channels { outgoing = bounded(n) }`): it is queued as soon as there is room, within the close wait. A call cancelled
   under backpressure ended the connection without a Close, and after a `trySend` or a cancelled `send` of a Close that

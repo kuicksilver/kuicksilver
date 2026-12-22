@@ -8,7 +8,11 @@ import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.readByte
 import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeFully
+import io.ktor.websocket.Frame
+import io.ktor.websocket.WebSocketExtensionHeader
 import io.kuicksilver.ktor.network.WS_RSV1
+import io.kuicksilver.ktor.network.WS_RSV2
+import io.kuicksilver.ktor.network.WS_RSV3
 import io.kuicksilver.ktor.network.guardWebSocketInput
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -16,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.io.EOFException
 import kotlinx.io.IOException
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertTrue
@@ -91,6 +96,7 @@ class GuardInflateTest {
         input: ByteArray,
         inflate: WebSocketInflate = WebSocketInflate(noContextTakeover = false, maxMessageSize = 16L * 1024 * 1024),
         peerMasks: Boolean = false,
+        allowedRsv: Int = WS_RSV1,
         block: suspend (List<Out>) -> Unit,
     ) = runTest {
         val raw = ByteChannel()
@@ -99,7 +105,7 @@ class GuardInflateTest {
             raw.flushAndClose()
         }
         val out =
-            guardWebSocketInput(raw, WS_RSV1, untilClose = false, peerMasks = peerMasks, context = coroutineContext, inflate = inflate)
+            guardWebSocketInput(raw, allowedRsv, untilClose = false, peerMasks = peerMasks, context = coroutineContext, inflate = inflate)
         block(frames(out))
     }
 
@@ -115,6 +121,36 @@ class GuardInflateTest {
             assertEquals(0x82, out[1].b0, "an uncompressed message passes as it was")
             assertEquals(listOf<Byte>(1, 2, 3), out[1].payload.toList())
         }
+
+    /**
+     * RFC 7692 section 6.2: the decompressed message goes to the extension before this one with its header values, only the
+     * "Per-Message Compressed" bit unset. RSV2 and RSV3, another negotiated extension's, stay on the message's first frame
+     * and on no other, however the message is cut, and never pass to the next message.
+     */
+    @Test fun theOtherExtensionsBitsStayOnAnInflatedMessage() {
+        val d = PerMessageDeflate.install {}
+        d.clientNegotiation(listOf(WebSocketExtensionHeader("permessage-deflate", emptyList())))
+        val large = ByteArray(200_000) { (it % 251).toByte() }
+        val compressed = d.processOutgoingFrame(Frame.Binary(true, large)).data
+        d.dispose()
+        val all = WS_RSV1 or WS_RSV2 or WS_RSV3
+        guarded(frame(0xE1, hello) + frame(0xC1, hello) + frame(0xA2, bytes(1)), allowedRsv = all) { out ->
+            assertEquals(listOf(0xA1, 0x81, 0xA2), out.map { it.b0 }, "RSV2 kept, RSV1 cleared, and none on the message after it")
+            assertEquals("Hello", out[0].payload.decodeToString())
+        }
+        guarded(frame(0xF2, compressed), allowedRsv = all) { out ->
+            assertTrue(out.size > 1)
+            assertEquals(0x32, out[0].b0, "RSV2 and RSV3 on the first piece")
+            assertTrue(out.drop(1).all { it.rsv == 0 && it.opcode == 0 }, "and on no other")
+            assertContentEquals(large, out.fold(ByteArray(0)) { a, f -> a + f.payload })
+        }
+        // the first fragment gives nothing yet: the bits come with what the second gives
+        guarded(frame(0x61, ByteArray(0)) + frame(0x80, hello), allowedRsv = all) { out ->
+            assertEquals(0x21, out.first().b0 and 0x7f)
+            assertTrue(out.drop(1).all { it.rsv == 0 })
+            assertEquals("Hello", out.text())
+        }
+    }
 
     /** RFC 7692 section 7.2.3.1, fragmented, with a Ping between the fragments; the client's frames are masked. */
     @Test fun fragmentedCompressedMessageWithInterleavedControlFrame() {

@@ -3870,6 +3870,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.Gu
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.GuardInflateTest.negative_inflateBombClosesWith1009
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.GuardInflateTest.negative_newMessageInsideAFragmentedOneClosesWith1002
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.GuardInflateTest.noContextTakeoverStartsEachMessageEmpty
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.GuardInflateTest.theOtherExtensionsBitsStayOnAnInflatedMessage
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.PerMessageDeflateTest.clientAcceptsValidResponses
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.PerMessageDeflateTest.clientNoContextTakeoverFromServerIsHonoured
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.PerMessageDeflateTest.clientOffer
