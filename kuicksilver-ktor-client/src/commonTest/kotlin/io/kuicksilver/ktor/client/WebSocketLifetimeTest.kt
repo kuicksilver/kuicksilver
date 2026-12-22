@@ -7,6 +7,7 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
 import io.ktor.websocket.Frame
 import io.ktor.websocket.WebSocketSession
+import io.ktor.websocket.readFrame
 import io.ktor.websocket.readReason
 import io.kuicksilver.ktor.network.WebSocketPongs
 import io.kuicksilver.ktor.network.guardWebSocketInput
@@ -29,6 +30,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -94,11 +96,11 @@ class WebSocketLifetimeTest {
     /** A session whose outgoing frames go nowhere: only what passes through [WebSocketLifetime.watch] matters here. */
     private class NullSession(
         override val coroutineContext: CoroutineContext,
+        override val outgoing: Channel<Frame>,
     ) : WebSocketSession {
         override var masking = false
         override var maxFrameSize = Long.MAX_VALUE
         override val incoming = Channel<Frame>()
-        override val outgoing = Channel<Frame>(Channel.UNLIMITED)
         override val extensions = emptyList<io.ktor.websocket.WebSocketExtension<*>>()
 
         override suspend fun flush() {}
@@ -128,6 +130,8 @@ class WebSocketLifetimeTest {
         val call: CompletableJob = Job(),
         /** The call's dispatcher, when the test steers it ([SteeredDispatcher]); else none (Dispatchers.Default). */
         dispatcher: CoroutineDispatcher? = null,
+        /** The session's own outgoing channel: unlimited as Ktor's default, or bounded as `channels { outgoing = bounded(n) }`. */
+        outgoing: Channel<Frame> = Channel(Channel.UNLIMITED),
     ) {
         /** The engine's in-flight job of the call: it waits for the session's end. */
         val inFlight = Job()
@@ -144,7 +148,7 @@ class WebSocketLifetimeTest {
         // the session's writer: runs until released (or cancelled)
         val release = CompletableDeferred<Unit>()
         val writer = kotlinx.coroutines.CoroutineScope(lifetime.context).launch { release.await() }
-        val raw = NullSession(lifetime.context)
+        val raw = NullSession(lifetime.context, outgoing)
         val session = if (watched) lifetime.watch(raw) else raw
 
         /** The Close frames that reached the session's own outgoing channel, as codes. */
@@ -271,6 +275,176 @@ class WebSocketLifetimeTest {
         val codes = listOf(assertIs<Frame.Close>(first).readReason()?.code) + s.closesSent()
         assertEquals(listOf<Short?>(1001), codes, "one Close, Going Away")
     }
+
+    /** A session whose bounded outgoing channel (one frame) is full, the state of a sender under backpressure. */
+    private fun fullSetup(closeWait: Long = 60_000) =
+        Setup(closeWait, outgoing = Channel<Frame>(1).also { it.trySend(Frame.Text("queued before")).getOrThrow() })
+
+    /** The queued frame, then the session's one Close with [code], and nothing after it. */
+    private suspend fun assertCloseBehindTheQueuedFrame(
+        s: Setup,
+        code: Short,
+    ) {
+        assertIs<Frame.Text>(s.raw.outgoing.receive())
+        assertEquals(code, assertIs<Frame.Close>(s.raw.outgoing.receive()).readReason()?.code)
+        assertEquals(emptyList(), s.closesSent(), "one Close")
+        assertTrue(s.writer.isActive, "the session goes on to write it")
+        s.release.complete(Unit)
+        s.writer.join()
+    }
+
+    /**
+     * A call that ends while the outgoing channel is full: the session's Close (RFC 6455 section 7.1.7) is queued as soon as
+     * the channel has room, within the close wait; a full channel is no closed one.
+     */
+    @Test fun negative_aCallCancelledWhileTheOutgoingChannelIsFullStillClosesTheSession(): Unit =
+        runBlocking {
+            withTimeout(10.seconds) {
+                val s = fullSetup()
+                s.call.cancel(CancellationException("the application gave up"))
+                s.call.join()
+                assertCloseBehindTheQueuedFrame(s, 1001)
+                assertNull(s.ended.await(), "the session ended in order")
+            }
+        }
+
+    /**
+     * The same with Ktor's own session (`channels { outgoing = bounded(1) }`) and an output the server does not read yet:
+     * once it reads, every frame queued before arrives, and the Close 1001 behind them.
+     */
+    @OptIn(io.ktor.utils.io.InternalAPI::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun negative_aCallCancelledUnderBackpressureEndsWithAClose() =
+        kotlinx.coroutines.test.runTest {
+            val call = Job()
+            val lifetime = WebSocketLifetime(Setup().data, coroutineContext + call, 60_000)
+            val output = ByteChannel()
+            val config = io.ktor.websocket.WebSocketChannelsConfig()
+            config.outgoing = config.bounded(1)
+            val raw =
+                io.ktor.websocket
+                    .RawWebSocket(ByteChannel(), output, coroutineContext = lifetime.context, channelsConfig = config)
+            val session = lifetime.watch(raw)
+            session.send(Frame.Binary(true, ByteArray(1 shl 20))) // more than the output takes: the writer waits in it
+            var queued = 0
+            // full, and the writer (which takes some frames ahead) does nothing more until the server reads
+            while (true) {
+                testScheduler.runCurrent()
+                if (session.outgoing.trySend(Frame.Text("queued")).isSuccess) queued++ else break
+            }
+            call.cancel(CancellationException("the application gave up"))
+            assertEquals(1 shl 20, output.readFrame(Long.MAX_VALUE, 0).data.size)
+            repeat(queued) { assertIs<Frame.Text>(output.readFrame(Long.MAX_VALUE, 0)) }
+            assertEquals(1001.toShort(), assertIs<Frame.Close>(output.readFrame(Long.MAX_VALUE, 0)).readReason()?.code)
+            raw.coroutineContext[Job]?.cancel()
+        }
+
+    /** The application's trySend of a Close takes it although the channel is full; a second Close is not sent. */
+    @Test fun negative_aCloseTriedOnAFullChannelGoesOut(): Unit =
+        runBlocking {
+            withTimeout(10.seconds) {
+                val s = fullSetup()
+                val tried = s.session.outgoing.trySend(Frame.Close(io.ktor.websocket.CloseReason(4000, "bye")))
+                assertTrue(tried.isSuccess)
+                s.session.outgoing.send(Frame.Close(io.ktor.websocket.CloseReason(4001, "again")))
+                assertCloseBehindTheQueuedFrame(s, 4000)
+                s.call.complete()
+            }
+        }
+
+    /** A `send` of a Close cancelled while it waits for room, and the application closing again: one Close, the first. */
+    @Test fun negative_aCloseWhoseSendWasCancelledGoesOut(): Unit =
+        runBlocking {
+            withTimeout(10.seconds) {
+                val s = fullSetup()
+                val sender =
+                    launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                        s.session.outgoing.send(Frame.Close(io.ktor.websocket.CloseReason(4000, "bye")))
+                    }
+                assertTrue(sender.isActive, "the send waits for room")
+                sender.cancel()
+                sender.join()
+                s.session.send(Frame.Close(io.ktor.websocket.CloseReason(4001, "again")))
+                assertCloseBehindTheQueuedFrame(s, 4000)
+                s.call.complete()
+            }
+        }
+
+    /** A `send` of a Close on a full channel returns once the channel took it, as any other frame's does. */
+    @Test fun aCloseSentOnAFullChannelWaitsForRoom(): Unit =
+        runBlocking {
+            withTimeout(10.seconds) {
+                val s = fullSetup()
+                val sender =
+                    launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                        s.session.outgoing.send(Frame.Close(io.ktor.websocket.CloseReason(4000, "bye")))
+                    }
+                assertTrue(sender.isActive, "the send waits for room")
+                assertIs<Frame.Text>(s.raw.outgoing.receive())
+                sender.join()
+                assertFalse(sender.isCancelled)
+                assertEquals(listOf<Short?>(4000), s.closesSent())
+                s.release.complete(Unit)
+                s.call.complete()
+            }
+        }
+
+    /** A channel that never has room: the close wait still ends the session, and the Close waiting for room with it. */
+    @Test fun negative_aCloseThatNeverGetsRoomEndsWithTheCloseWait(): Unit =
+        runBlocking {
+            withTimeout(10.seconds) {
+                val s = fullSetup(closeWait = 50)
+                s.call.cancel(CancellationException("the application gave up"))
+                assertIs<CancellationException>(s.ended.await())
+                assertTrue(s.lifetime.cutByCloseWait)
+                assertIs<Frame.Text>(s.raw.outgoing.receive())
+                assertEquals(emptyList(), s.closesSent(), "nothing is queued after the cut")
+            }
+        }
+
+    /** A closed channel takes no Close: the application's attempt says so, and an ended call's session ends at once. */
+    @Test fun negative_aClosedChannelTakesNoClose(): Unit =
+        runBlocking {
+            withTimeout(10.seconds) {
+                val s = Setup()
+                s.raw.outgoing.close()
+                assertTrue(
+                    s.session.outgoing
+                        .trySend(Frame.Close(io.ktor.websocket.CloseReason(4000, "")))
+                        .isClosed,
+                )
+                s.release.complete(Unit)
+                s.call.complete()
+
+                val t = Setup()
+                t.raw.outgoing.close()
+                assertFailsWith<kotlinx.coroutines.channels.ClosedSendChannelException> {
+                    t.session.outgoing.send(Frame.Close(io.ktor.websocket.CloseReason(4000, "")))
+                }
+                t.release.complete(Unit)
+                t.call.complete()
+
+                val u = Setup()
+                u.raw.outgoing.close()
+                u.call.cancel(CancellationException("the application gave up"))
+                assertIs<CancellationException>(u.ended.await())
+                assertFalse(u.lifetime.cutByCloseWait, "at once, not at the close wait")
+            }
+        }
+
+    /** The channel closes while the ended call's Close waits for room: the session ends then. */
+    @Test fun negative_aChannelClosedUnderAWaitingCloseEndsTheSession(): Unit =
+        runBlocking {
+            withTimeout(10.seconds) {
+                val s = fullSetup()
+                s.call.cancel(CancellationException("the application gave up"))
+                s.call.join()
+                assertTrue(s.writer.isActive)
+                s.raw.outgoing.cancel()
+                assertIs<CancellationException>(s.ended.await())
+                assertFalse(s.lifetime.cutByCloseWait)
+            }
+        }
 
     /** A handshake still under way ([WebSocketLifetime.watch] not called): there is no session to close, it is cancelled. */
     @Test fun aCallCancelledBeforeTheSessionWasMadeCancelsItAtOnce(): Unit =

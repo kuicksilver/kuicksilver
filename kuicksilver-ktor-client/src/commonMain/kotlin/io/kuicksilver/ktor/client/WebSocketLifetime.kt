@@ -18,16 +18,19 @@ import io.kuicksilver.ktor.network.endWebSocketOutputHold
 import io.kuicksilver.ktor.network.holdsWebSocketOutputEnd
 import io.kuicksilver.quic.LogLevel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.ChannelResult
+import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -252,7 +255,7 @@ internal class WebSocketLifetime(
     val cutByCloseWait: Boolean get() = cut.load()
     private val cut = AtomicBoolean(false)
 
-    /** The session's own Close went to its outgoing channel (queued, maybe not written yet). */
+    /** The session's own Close is on its way out: in its outgoing channel, or waiting for room there ([queueClose]). */
     val ownCloseQueued: Boolean get() = ownClose.load()
 
     /**
@@ -477,7 +480,43 @@ internal class WebSocketLifetime(
         ownCloseHook = onClose
         watched.store(session)
         job.complete()
-        return OwnCloseWatch(session, ::claimClose)
+        return OwnCloseWatch(session) { close -> claimClose(close)?.let { queueClose(session.outgoing, it) } }
+    }
+
+    /**
+     * Hands the session's [claimed][claimClose] Close to its [outgoing] channel: at once when that has room, else (a
+     * bounded channel, `channels { outgoing = bounded(n) }`, that a slow server keeps full) as soon as it has, from a
+     * coroutine of the session. So the Close goes out whatever becomes of the one that sent it (RFC 6455 section 7.1.2: an
+     * endpoint "MUST send a Close control frame"), until the session ends: at the close wait (T1) at the latest. The
+     * result completes once the channel took the Close, and fails when it takes nothing more.
+     */
+    private fun queueClose(
+        outgoing: SendChannel<Frame>,
+        close: Frame.Close,
+    ): Deferred<Unit> {
+        val queued = CompletableDeferred<Unit>()
+        val now = outgoing.trySend(close)
+        when {
+            now.isSuccess -> {
+                queued.complete(Unit)
+            }
+
+            now.isClosed -> {
+                queued.completeExceptionally(now.exceptionOrNull() ?: ClosedSendChannelException("the session's channel is closed"))
+            }
+
+            else -> {
+                CoroutineScope(context + CoroutineName("kuicksilver-websocket-queue-close")).launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        outgoing.send(close)
+                        queued.complete(Unit)
+                    } catch (e: Throwable) {
+                        queued.completeExceptionally(e) // the sender's, not a failure of the session on its own
+                    }
+                }
+            }
+        }
+        return queued
     }
 
     /** The session as [watch] got it (its own outgoing channel, under the watch); null before. */
@@ -506,15 +545,19 @@ internal class WebSocketLifetime(
      * The call ended with [cause] before the session queued its own Close. An established session ([watch]) sends one,
      * 1001 Going Away, and has the close wait (T1) for it and the server's, as after any own Close; the transport then
      * ends in order. A Close the session (Ktor's, or the application's) sent meanwhile is that one. A session not
-     * established yet, or whose outgoing channel no longer takes the Close, is cancelled at once.
+     * established yet, or whose outgoing channel is closed, is cancelled at once; a full channel takes the Close when it
+     * has room ([queueClose]).
      */
     private fun closeForEndedCall(cause: Throwable) {
         val session = watched.load()
-        if (session != null) {
-            val close = claimClose(Frame.Close(CloseReason(CloseReason.Codes.GOING_AWAY, ""))) ?: return // one is queued
-            if (session.outgoing.trySend(close).isSuccess) return
+        if (session == null) {
+            job.cancel(CancellationException("the call ended before the session's Close", cause))
+            return
         }
-        job.cancel(CancellationException("the call ended before the session's Close", cause))
+        val close = claimClose(Frame.Close(CloseReason(CloseReason.Codes.GOING_AWAY, ""))) ?: return // one is on its way
+        queueClose(session.outgoing, close).invokeOnCompletion { closed ->
+            if (closed != null) job.cancel(CancellationException("the call ended before the session's Close", cause))
+        }
     }
 
     /**
@@ -680,38 +723,41 @@ internal class WebSocketLifetime(
 }
 
 /**
- * [raw] with every Close the session sends passed through [onClose] (see [WebSocketLifetime.watch]): what it gives is sent
- * in its place, and a Close it refuses (null) is dropped, as if sent.
+ * [raw] with every Close the session sends handed to [sendClose] (see [WebSocketLifetime.watch]), which queues it and says
+ * when the channel took it; a Close it refuses (null) is dropped, as if sent. A `trySend` of a Close succeeds on a full
+ * channel too: the Close has its place, as soon as there is room.
  */
 private class OwnCloseWatch(
     private val raw: WebSocketSession,
-    private val onClose: (Frame.Close) -> Frame.Close?,
+    private val sendClose: (Frame.Close) -> Deferred<Unit>?,
 ) : WebSocketSession by raw {
     override val outgoing: SendChannel<Frame> =
         object : SendChannel<Frame> by raw.outgoing {
             override suspend fun send(element: Frame) {
-                raw.outgoing.send(if (element is Frame.Close) onClose(element) ?: return else element)
+                if (element is Frame.Close) sendClose(element)?.await() else raw.outgoing.send(element)
             }
 
             override fun trySend(element: Frame): ChannelResult<Unit> {
-                // dropped: the success a channel that takes everything gives (ChannelResult's constructors are internal)
-                val frame =
-                    if (element is Frame.Close) {
-                        onClose(element) ?: return kotlinx.coroutines.channels
-                            .Channel<Frame>(1)
-                            .trySend(element)
-                    } else {
-                        element
-                    }
-                return raw.outgoing.trySend(frame)
+                if (element !is Frame.Close) return raw.outgoing.trySend(element)
+                val queued = sendClose(element)
+                // the closed channel's own result
+                if (queued != null && queued.failed()) return raw.outgoing.trySend(element)
+                // the success a channel that takes everything gives (ChannelResult's constructors are internal)
+                return kotlinx.coroutines.channels
+                    .Channel<Frame>(1)
+                    .trySend(element)
             }
 
             @Deprecated("Use trySend", level = DeprecationLevel.ERROR)
             @Suppress("DEPRECATION_ERROR", "OVERRIDE_DEPRECATION")
             override fun offer(element: Frame): Boolean {
-                val frame = if (element is Frame.Close) onClose(element) ?: return true else element
-                return raw.outgoing.offer(frame)
+                if (element !is Frame.Close) return raw.outgoing.offer(element)
+                val queued = sendClose(element)
+                return if (queued != null && queued.failed()) raw.outgoing.offer(element) else true
             }
+
+            /** The channel is closed: a Close waiting for room is not completed yet. */
+            private fun Deferred<Unit>.failed() = isCompleted && isCancelled
         }
 
     override suspend fun send(frame: Frame) {

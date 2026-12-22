@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine: a WebSocket's Close goes out also when the session's outgoing channel is full (a bounded one, Ktor's
+  `channels { outgoing = bounded(n) }`): it is queued as soon as there is room, within the close wait. A call cancelled
+  under backpressure ended the connection without a Close, and after a `trySend` or a cancelled `send` of a Close that
+  found no room a later one was dropped.
 - Ktor engines: a `Sec-WebSocket-Extensions` value outside the grammar of RFC 6455 section 9.1 (an empty parameter as in
   `permessage-deflate;`, an empty field, a quoted value that is not a token) fails the WebSocket handshake: with
   `WebSocketException` in the client, with 400 from the server. It was read as if it were valid. An extension that names
