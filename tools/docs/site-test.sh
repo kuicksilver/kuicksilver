@@ -188,12 +188,13 @@ quick_at() { # <directory both links of every landing page must name>
     [ "$(grep -o 'href="[^"]*guide/quickstart.html[^"]*"' "$tmp/quickout/$p" | sort | uniq -c | tr -s ' ')" = " 2 href=\"$up$1/guide/quickstart.html\"" ] || return 1; done
 }
 "${site[@]}" build --version 0.0.2-rc1 --ref v0.0.2-rc1 --api "$tmp/api" --guide "$sq/docs/guide" --out "$tmp/quickout" 2>/dev/null
-quick_at latest && "${site[@]}" build --version 0.0.2-SNAPSHOT --ref main --api "$tmp/api" --guide "$nq/docs/guide" --out "$tmp/quickout" \
-    --dir dev --snapshot 0123456789abcdef0123456789abcdef01234567 --snapshot-date 2026-11-18T09:00:00Z 2>/dev/null \
+dev_quick() { "${site[@]}" build --version 0.0.2-SNAPSHOT --ref main --api "$tmp/api" --guide "$1/docs/guide" --out "$tmp/quickout" \
+    --dir dev --snapshot 0123456789abcdef0123456789abcdef01234567 --snapshot-date 2026-11-18T09:00:00Z 2>/dev/null; }
+quick_at latest && dev_quick "$sq" && quick_at latest && dev_quick "$nq" \
   && quick_at dev && grep -q "kuicksilver-bom:$pubv\"" "$tmp/quickout/dev/guide/quickstart.html" && grep -q 'href="../guide/quickstart.html" aria-current="true">Get started' "$tmp/quickout/latest/guide/quickstart.html" \
   && "${site[@]}" build --version 0.0.2 --ref v0.0.2 --api "$tmp/api" --guide "$nq/docs/guide" --out "$tmp/quickout" 2>/dev/null \
   && quick_at latest && "${site[@]}" check "$tmp/quickout" >/dev/null 2>&1 \
-  && pass "landing: the development build's quickstart while the newest release has the old one, the release's once it has the new" || fail "landing quickstart" "$(grep -o 'href="[^"]*guide/quickstart.html[^"]*"' "$tmp/quickout/index.html")"
+  && pass "landing: the development build's quickstart while it alone has the new one, the release's once it has it too" || fail "landing quickstart" "$(grep -o 'href="[^"]*guide/quickstart.html[^"]*"' "$tmp/quickout/index.html")"
 "$py" -I -B -c '
 import importlib.util
 spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -513,10 +514,13 @@ assert "Return to" in read("guide", "tls.md") and "Return to" in read("guide", "
 assert index(fix("guide/tls.html", "no such text", "its new text"), fix("guide/*.md", "nor this", "its new text"), fix("llms-full.txt", "nor that", "its new text")).splitlines() == [
     f"site.py: 99.0.0/{p}: a correction of corrections.json finds nothing" for p in ("guide/tls.html", "guide/*.md", "llms-full.txt")]' | py_site "$tmp" "$tmp/ver" \
   && pass "corrections: a pattern of pages, Markdown copies and llms files; negative_correctionFindsNothing is named" || fail "corrections of Markdown, by pattern"
-# the published 0.3.0-rc1 page's highlights are CHANGELOG.md's, in HTML and Markdown alike
+# the published 0.3.0-rc1 page's highlights are CHANGELOG.md's, in HTML and Markdown alike, as long as CHANGELOG.md has
+# the section: the release commit of 0.3.0 merges it into its own (docs/release.md)
 printf '%s\n' "$load" '
 import html, re
-block = re.search(r"^## \[0\.3\.0-rc1\].*?^### Highlights\n(.*?)^### ", open("CHANGELOG.md", encoding="utf-8").read(), re.S | re.M).group(1)
+log = open("CHANGELOG.md", encoding="utf-8").read()
+if not re.search(r"^## \[0\.3\.0-rc1\]", log, re.M): sys.exit(0)
+block = re.search(r"^## \[0\.3\.0-rc1\].*?^### Highlights\n(.*?)^### ", log, re.S | re.M).group(1)
 assert 5 <= len(re.findall("^- ", block, re.M)) <= 10 and all("](docs/" in e for e in re.split("^- ", block, flags=re.M)[1:]), "each of 5 to 10 highlights links its guide"
 words = lambda s: re.sub(r"\W+", " ", re.sub(r"\]\([^)]*\)", "", s)).strip()
 shown = {c["page"][-4:]: c["replace"] for c in m.corrections() if c["page"].startswith("guide/changelog-0-3-0-rc1.") and "Highlights of CHANGELOG" in c["why"]}
@@ -602,7 +606,8 @@ bg = re.search(r"\.snapshot \{ background: (#3b2e00)", S).group(1); link = re.se
 assert ratio(link, bg) >= 4.5 and ratio(link, dark["code"]) >= 4.5
 assert ".clip main pre:not(:has(> .language-text)) { padding-top: 38px; }" in S and "clip" in m.HEAD_SCRIPT and ".js .search[hidden] { display: block !important; visibility: hidden; }" in S
 assert ".js:not(.ready) nav.pages details > :not(summary) { display: none; }" in S and "classList.add(\"ready\")" in J and "nav.scrollTop +=" in J
-fail = J[J.index("s.onerror"):]; fail = fail[:fail.index("};")]; assert "searchfailed" in fail and "index = []" not in fail' | py_site \
+fail = J[J.index("s.onerror"):]; fail = fail[:fail.index("};")]; assert "searchfailed" in fail and "index = []" not in fail
+about = J[J.index("var about ="):]; assert "about.indexOf(w) >= 0" in about[:about.index("var sections")], "a search reads what nav.toml says of a page"' | py_site \
   && pass "style: contrast of text, links, code and of the snapshot banner is 4.5 or more; the copy buttons, the search and the phone's page list keep their place from the first paint; a search that did not load says so" || fail "style and script rules"
 
 # negative controls

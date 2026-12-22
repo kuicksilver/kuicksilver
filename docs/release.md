@@ -400,16 +400,16 @@ In this order (the script prints the steps after the upload, with the commands f
 The documentation around it:
 
 - The tree is still the line of the final version: every Gradle and sample fallback names `<X.Y.Z>-SNAPSHOT`, which the
-  script checks as for any release. The README, `docs/install.md` and `docs/guide/ios.md` keep naming the final
-  version `X.Y.Z` as the version to depend on, and keep calling it the release in preparation: the script checks their
-  coordinates, and refuses the "release in preparation" note, only for a final version.
+  script checks as for any release. The README keeps naming the final version `X.Y.Z` as the version to depend on, and
+  keeps calling it the release in preparation: the script checks the documents' coordinates, and refuses the "release in
+  preparation" note, only for a final version.
 - The CHANGELOG gets the prerelease's section as described under [Prereleases on GitHub only](#prereleases-on-github-only).
 - **The pointer to the prerelease**: after it is on Central, and not before (its coordinates would not resolve), a commit
   of its own on `main` adds it, in the README's status note and the "Versions" section of `docs/install.md`: the
   prerelease's version as the one to try now (`0.3.0-rc1` in the BOM line), next to the build-from-source path. The
-  release commit of the final version removes it with the "release in preparation" note. The quickstart's dependency
-  block names the prerelease itself, so that it resolves; the release commit puts the final version there, and the
-  script refuses the release until it does. The same commit sets `tools/docs/published-version`, the one place that
+  release commit of the final version removes it with the "release in preparation" note. The Gradle blocks of
+  `docs/install.md`, `docs/guide/ios.md`, `docs/guide/quickstart.md` and `llms-small.txt` name the prerelease itself, so
+  that they resolve; the release commit puts the final version there, and the script refuses the release until it does. The same commit sets `tools/docs/published-version`, the one place that
   holds the version the documentation site tells readers to install: whatever version the Markdown of the guide names,
   `tools/docs/site.py` writes this one into the install snippets of `/dev/`, and a release's own version into the
   snippets of its pages, their Markdown copies and its `llms*.txt` (the site's root has the latest release's). It never names a version that does not resolve yet;

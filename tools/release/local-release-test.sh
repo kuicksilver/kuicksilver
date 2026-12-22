@@ -945,7 +945,8 @@ published=$(grep -v 'Until [0-9.]* is on Maven Central' README.md \
 printf '# Changelog\n\n## [%s] - 2026-01-01\n' "$line" > CHANGELOG.md; git add -A; git commit -qm real
 # before the release the README names the line's version, says that it is in preparation, and may name the last published
 # one; the other documents' blocks have to resolve today, so each names the one version that can be installed
-# (tools/docs/published-version) or, the iOS guide's Swift package, the line's: any other version is a mistake
+# (tools/docs/published-version, or the final release the README calls published: that file moves for prereleases only)
+# or, the iOS guide's Swift package, the line's: any other version is a mistake
 installable=$(grep -v '^#' "$root/tools/docs/published-version"); want=""; wrong=""
 if [ "$published" != "$line" ]; then
   want="README.md still calls $line the release in preparation"
@@ -953,7 +954,7 @@ if [ "$published" != "$line" ]; then
 fi
 for f in docs/install.md docs/guide/ios.md docs/guide/quickstart.md llms-small.txt; do
   named=$(sed -nE 's/.*io\.kuicksilver:kuicksilver-[a-z0-9-]*:([0-9][-.A-Za-z0-9]*).*/\1/p; s/.*kuicksilver-swift", \.upToNextMinor\(from: "([^"]*)".*/\1/p; s/.*releases\/download\/v([^/]*)\/.*/\1/p' "$f" | sort -u)
-  for v in ${named:-none}; do [ "$v" = "$line" ] || [ "$v" = "$installable" ] || wrong="$wrong $f names $v, neither $line nor the published $installable;"; done
+  for v in ${named:-none}; do [ "$v" = "$line" ] || [ "$v" = "$installable" ] || [ "$v" = "$published" ] || wrong="$wrong $f names $v, neither $line nor the published ${published:-$installable};"; done
   named=$(tr '\n' ' ' <<< "$named" | sed 's/ $//')
   [ "$named" = "$line" ] || want=$(printf '%s\n%s names %s instead of %s' "$want" "$f" "$named" "$line")
   # a document may say that the line's version is in preparation (docs/install.md does): the release commit takes it out
