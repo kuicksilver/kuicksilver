@@ -806,6 +806,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   connection lives on.
 - WebTransport: the flow-control capsules that wait for a session's CONNECT stream are one of each type, the latest, so
   what a session holds for them is bounded.
+- WebTransport: a stream whose opening waits for the peer's QUIC credit now ends with its session
+  (draft-ietf-webtrans-http3 section 6), not with the connection.
 - WebTransport, `reset(code, reliableOffset)` with an offset at or below the bytes already sent: on a session without
   WebTransport flow control, with output still buffered, the stream was reset with code 0 in place of the
   application's code and the output failed with an `IllegalArgumentException`; with flow control, the reset was not

@@ -38,6 +38,8 @@ import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitSendStopped
+import io.kuicksilver.quic.sendCredit
+import io.kuicksilver.quic.sentToConnection
 import io.kuicksilver.quic.setSchedulingGroup
 import io.kuicksilver.tls.completedWithin
 import kotlinx.coroutines.CancellationException
@@ -595,6 +597,9 @@ internal class WtSessionImpl(
      */
     internal var openLaunchedForTest: (suspend (kotlinx.coroutines.Job) -> Unit)? = null
 
+    /** Test hook: the QUIC stream of an open exists, its header not written yet. Runs on the session's dispatcher. */
+    internal var streamOpenedForTest: ((QuicStream) -> Unit)? = null
+
     /** Test hook: runs before each flow-control capsule is handed to the CONNECT stream, on the session's dispatcher. */
     internal var beforeFlowCapsuleForTest: (suspend (Capsule) -> Unit)? = null
 
@@ -674,7 +679,9 @@ internal class WtSessionImpl(
      * current stream limit set by its peer"), the QUIC stream, then its whole header, as one unit on the connection's
      * scope that the caller only waits for. Section 5.3 counts the streams both sides agree on, so the unit keeps the
      * count exact: a slot taken for a stream that never existed goes back, and a stream that exists gets its whole header
-     * out, then is reset keeping it when nobody wants it any more (the caller gave up, or the session ended).
+     * out, then is reset keeping it when nobody wants it any more (the caller gave up, or the session ended). A header
+     * that still waits for the peer's QUIC credit when the session ends is not waited for: section 6 has the session's end
+     * reset "all unidirectional and bidirectional streams associated with the session", and the count no longer matters.
      */
     private suspend fun open(bidi: Boolean): WtStreamImpl {
         if (closedInfo.isCompleted) throw sessionClosed()
@@ -700,7 +707,23 @@ internal class WtSessionImpl(
                         f?.returnStream(bidi)
                         throw if (e is QuicException) h3.map(e) else e
                     }
+                streamOpenedForTest?.invoke(st)
                 withContext(NonCancellable) {
+                    // the header may wait for the peer's credit without a deadline, but no longer than the session lasts. Not a
+                    // child of this block: the block would wait for it, and that wait ends with the caller's cancellation, past
+                    // the steps below that end the stream
+                    var over = false
+                    val end =
+                        h3.scope.launch {
+                            closedInfo.await()
+                            // on the transport's loop after the write's turn there: what the transport takes without waiting
+                            // for the peer has gone, and a header that is out whole is left to the steps below
+                            st.sendCredit()
+                            if ((st.sentToConnection() ?: return@launch) < header.size) {
+                                over = true
+                                unwanted(st)
+                            }
+                        }
                     try {
                         st.output.writeFully(header)
                         h3.qlog { q ->
@@ -716,10 +739,12 @@ internal class WtSessionImpl(
                         }
                         st.output.flush()
                     } catch (e: Throwable) {
-                        // only the connection's end gets here (nobody stops a stream it has not seen): the header goes reliably
-                        // as far as it was written
-                        runCatching { st.resetAt(Http3ErrorCode.WT_SESSION_GONE, header.size.toLong()) }
-                        throw h3.map(e)
+                        // the session's end (above) or the connection's (nobody stops a stream it has not seen): the header goes
+                        // reliably as far as it was written
+                        unwanted(st)
+                        throw if (over) sessionClosed() else h3.map(e)
+                    } finally {
+                        end.cancel()
                     }
                 }
                 // given up while the header went out: the result would be dropped, so the stream is ended here

@@ -141,7 +141,11 @@ Original row: draft-ietf-webtrans-http3-16 §4.4, §4.5, §4.7, §6 (session); d
 - application codes 0..2^32-1 mapped into `0x52e4a40fa8db..0x52e5ac983162` skipping GREASE, a peer code outside it reads as `StreamReset(null)`/`StreamStopped(null)`; on a draft-02 session a stream's codes are 0..255 (draft-02 §4.3: "WebTransport application errors for streams are limited to an unsigned 8-bit integer, assuming values between 0x00 and 0xff", mapped into `0x52e4a40fa8db..0x52e4a40fa9e2`): `reset` and `stopSending` above 255 throw IllegalArgumentException, a peer's code above 255 reads as null (`webtransport.WtHeaderlessResetTest.negative_aDraft02StreamCodeAbove255IsNoApplicationCode`, `negative_aDraft02ResetAbove255IsRefused`); a session's close code stays 32-bit (draft-02 §5: "Application Error Code: A 32-bit error code") Open: check on the next Chrome and Firefox rerun how a stream code above 255 behaves on draft-02; no receive shim (owner decision 2026-11-26).
 - datagrams by the session's quarter stream ID, `TooLarge` reports the payload limit
 - the Capsule Protocol on the CONNECT stream (`WT_CLOSE_SESSION` terminal, ≤ 4 + 1024 bytes; `WT_DRAIN_SESSION` empty; the flow-control capsules read with flow control on, [flow-control row](#s5-flow-control), and skipped without it; other types skipped)
-- the session's streams are reset and stopped with `WT_SESSION_GONE`
+- the session's streams are reset and stopped with `WT_SESSION_GONE`, one whose header still waits for the peer's QUIC
+  credit too (reset with what was sent of it: its opening ends with the session, not with the connection;
+  `webtransport.WebTransportCloseTest.negative_aStreamWhoseHeaderWaitsForCreditEndsWithTheSession`,
+  `.negative_aStreamWhoseHeaderWentInPartEndsWithTheSession`); a header the transport takes without waiting still goes
+  whole before the reset (`.aHeaderTheTransportTakesGoesWholeAsTheSessionEnds`)
 - a cancelled `close()` still ends the session completely (the CONNECT is ended in the connection's scope)
 - §6 "the CONNECT stream is closed, either cleanly or abruptly, on either side": the peer's STOP_SENDING for our side of
   it (which our transport answers with RESET_STREAM) ends the session; the capsule reader gets one second for what the
