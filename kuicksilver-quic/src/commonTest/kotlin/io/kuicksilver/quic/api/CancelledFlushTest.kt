@@ -37,6 +37,7 @@ import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -164,11 +165,14 @@ class CancelledFlushTest {
 
     private fun cancelledAt(at: Int) =
         three { t ->
+            val lostBefore = withContext(t.loop.dispatcher) { t.loop.sendFailures to t.loop.socketDrops }
             val (caller, gate) = flushAll(t, at)
             gate.reached.await()
             caller.cancel()
             gate.open.complete(Unit)
             caller.join()
+            // the send it was cancelled in went through too: no batch counted as lost
+            assertEquals(lostBefore, withContext(t.loop.dispatcher) { t.loop.sendFailures to t.loop.socketDrops })
             t.served()
         }
 
@@ -193,34 +197,60 @@ class CancelledFlushTest {
             t.served(0..1)
         }
 
-    /** A call cancelled while it waits for another flush: what it handed to its connection is sent all the same. */
+    /**
+     * A call cancelled while it waits for another flush: what it handed to its connection is sent all the same. The
+     * connection is on the dirty list, and the timer coroutine is woken for it: here nothing else would flush.
+     */
     @Test fun negative_aCallCancelledBeforeItsFlushStartsStillHasItsBytesSent() =
         three { t ->
-            val locked = CompletableDeferred<Unit>()
             val unlock = CompletableDeferred<Unit>()
-            val holder =
-                launch(t.loop.dispatcher) {
-                    t.loop.withFlushLockForTest {
-                        locked.complete(Unit)
-                        unlock.await()
-                    }
-                }
-            locked.await()
+            val holder = holdLockWithIdleTimers(t, unlock)
+            val rounds = withContext(t.loop.dispatcher) { t.loop.timerRoundsForTest }
             val st = t.streams[1] as StreamRuntime
             val before = st.sentToConnection
             val caller = launch { st.output.writeFully(byteArrayOf(1)) }
             // the bytes are handed over and the lock waited for in one task of the loop
             while (withContext(t.loop.dispatcher) { st.sentToConnection } == before) yield()
+            withContext(t.loop.dispatcher) { assertEquals(rounds, t.loop.timerRoundsForTest, "the timer coroutine is idle") }
             caller.cancel()
             caller.join()
             withContext(t.loop.dispatcher) {
                 assertTrue(t.cores[1].dirty, "the connection waits for the next flush")
-                t.loop.timers.remove(t.cores[1]) // no timer of its own sends the byte
+                assertEquals(rounds + 1, t.loop.timerRoundsForTest, "the timer coroutine was woken for that flush")
             }
             unlock.complete(Unit)
             holder.join()
             t.served(1..1)
         }
+
+    /** Holds the flush lock until [unlock], taken while the timer coroutine waits for a wake-up with no deadline in the heap. */
+    private suspend fun CoroutineScope.holdLockWithIdleTimers(
+        t: Three,
+        unlock: CompletableDeferred<Unit>,
+    ): Job {
+        while (true) {
+            // a round with an empty heap ends in a wait for the next wake-up
+            val rounds =
+                withContext(t.loop.dispatcher) {
+                    t.cores.forEach { t.loop.timers.remove(it) }
+                    t.loop.wake.trySend(Unit)
+                    t.loop.timerRoundsForTest
+                }
+            while (withContext(t.loop.dispatcher) { t.loop.timerRoundsForTest } == rounds) yield()
+            val idle = CompletableDeferred<Boolean>()
+            val holder =
+                launch(t.loop.dispatcher) {
+                    t.loop.withFlushLockForTest {
+                        // a packet handled meanwhile put its connection's deadline back
+                        val none = t.loop.timers.peek() == null
+                        idle.complete(none)
+                        if (none) unlock.await()
+                    }
+                }
+            if (idle.await()) return holder
+            holder.join()
+        }
+    }
 
     /** A socket's own CancellationException is a failed send, also when the caller of the flush is cancelled already. */
     @Test fun negative_aSocketsCancellationInACancelledCallsFlushIsAFailedSend() = foreignCancellation { it }
