@@ -749,7 +749,8 @@ already validated; a `probe()` within a PTO of the path's last `PATH_CHALLENGE`,
 PTO before its first one, RFC 9000 section 8.2.1, and its validation timeout runs from that challenge), `switchTo()` moves the connection, `close()` forgets the path and closes its socket on the loop (on the active path it
 throws `IllegalStateException` and changes nothing). `migrate` does the
 three in a row and throws `PathValidationException` (an `IllegalStateException`, "path validation failed") when the new
-socket never hears back, leaving the connection where it was.
+socket never hears back, leaving the connection where it was. A `migrate` or `rebind` cancelled before the switch (a
+`withTimeout` shorter than the validation) leaves it there too and closes the new path and its socket.
 
 Moves in quick succession: a server may refuse a migration it does not permit (RFC 9000 section 9.3), and one that
 limits the rate of new client addresses refuses moves made faster than that. A Kuicksilver server permits three new

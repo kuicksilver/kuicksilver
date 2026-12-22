@@ -190,6 +190,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: a frame that finds no room in the packet (a DATAGRAM larger than the anti-amplification budget of an address not
   validated yet) no longer lets several packets with nothing but an ACK leave in its place: one at most for each
   ack-eliciting packet received (RFC 9000 section 13.2.1), and the budget stays for what fits.
+- QUIC: a cancelled `migrate`, `rebind` or `addPath` (a `withTimeout` shorter than the path validation) leaves neither
+  the new path nor its socket behind. Three such calls used up the connection's four paths, and every later migration
+  failed with "at most 4 paths". Once the connection switched, a cancelled `migrate` returns the change and `rebind`
+  closes the path it left.
 - TLS over TCP: a peer whose certificate is refused once the handshake completed (a pin over a CA OpenSSL verifies, a
   client CA reloaded meanwhile) gets the certificate's alert, `bad_certificate` (42) for a pin, as over QUIC and during the
   handshake (RFC 9846 section 6.2), or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose

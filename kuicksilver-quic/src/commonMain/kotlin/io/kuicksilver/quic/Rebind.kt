@@ -5,6 +5,8 @@ package io.kuicksilver.quic
 import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /**
  * Moves this client connection to a fresh socket: the recovery after [PathEvent.SocketLost] (iOS took the socket while the app
@@ -23,7 +25,16 @@ public suspend fun QuicConnection.rebind(
     local: InetSocketAddress? = null,
     prefer: IoPreference = IoPreference.Accelerated,
 ): PathEvent.Changed {
-    val changed = migrate(DatagramIo.open(local ?: rebindLocal(), prefer))
+    val at = local ?: rebindLocal()
+    return moveTo { DatagramIo.open(at, prefer) }
+}
+
+/**
+ * [migrates][QuicConnection.migrate] to the socket [open] returns and closes the path the connection left. [open] is not
+ * cancelled midway, as its result would be lost: a cancelled caller's migrate closes the socket.
+ */
+internal suspend fun QuicConnection.moveTo(open: suspend () -> DatagramIo): PathEvent.Changed {
+    val changed = migrate(withContext(NonCancellable) { open() })
     try {
         changed.old.close()
     } catch (_: IllegalStateException) {

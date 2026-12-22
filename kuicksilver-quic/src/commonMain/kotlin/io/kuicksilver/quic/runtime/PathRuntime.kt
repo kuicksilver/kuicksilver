@@ -41,8 +41,8 @@ internal class PathRuntime(
     /** Completed by the next PathValidated / PathFailed event for this path. */
     internal var validation = CompletableDeferred<Boolean>()
 
-    /** Why the last validation failed (set with the PathFailed event); null while none did. Loop dispatcher only. */
-    internal var failureReason: PathFailureReason? = null
+    /** Why the last validation failed (set on the loop, before [validation] completes with false); null while none did. */
+    @Volatile internal var failureReason: PathFailureReason? = null
 
     /** Set before [PathEvent.SocketLost][io.kuicksilver.quic.PathEvent.SocketLost] is reported for this path, once. Written on the loop, read anywhere. */
     @Volatile internal var socketLost = false
