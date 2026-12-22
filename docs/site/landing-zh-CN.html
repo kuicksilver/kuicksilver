@@ -7,8 +7,8 @@ docs/guide/quickstart.md this page was last checked against: when the quickstart
 hash.
 en-quickstart: b0c4bf5c2cda39d67d70150f4c5786df5ff880c6586c66bcf80e1b9fb118659a
 -->
-<h1>Kuicksilver 是一个 Kotlin Multiplatform 库，支持 QUIC、HTTP/3、HTTP/2 和 TLS，并提供 Ktor 客户端与服务器引擎。</h1>
-<p>同一套代码可运行在 JVM、Android、iOS、macOS、Linux 和 Windows 上。本页是简要介绍，完整文档为英文。</p>
+<h1>面向 Kotlin Multiplatform 的 QUIC 和 HTTP/3</h1>
+<p>Kuicksilver 还提供 HTTP/2、TLS 以及 Ktor 客户端与服务器引擎。同一套代码可运行在 JVM、Android、iOS、macOS、Linux 和 Windows 上。本页是简要介绍，完整文档为英文。</p>
 <p><strong>@VERSION@ 是实验性版本，请暂勿用于生产环境。</strong>各个 0.x 版本之间 API 可能会变化。</p>
 <h2 id="what">简介</h2>
 <p>Kuicksilver 是一个用 Kotlin 编写的 QUIC 和 HTTP/3 库，支持 Android、iOS、JVM 和 Kotlin/Native（Linux、macOS、Windows）。它静态链接 OpenSSL 4.1，构建时会校验其签名。在此之上提供 Ktor 客户端引擎（<code>HttpClient(Kuicksilver)</code>）和 Ktor 服务器引擎（<code>embeddedServer(Kuicksilver)</code>），两者都支持 HTTP/3、HTTP/2 和 HTTP/1.1。如需实现自己的协议，也可以直接使用 QUIC：流、数据报和连接迁移。</p>

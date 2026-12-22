@@ -6,8 +6,8 @@ short translation; the full documentation is in English. en-quickstart below is 
 this page was last checked against: when the quickstart changes, check this page and update the hash.
 en-quickstart: b0c4bf5c2cda39d67d70150f4c5786df5ff880c6586c66bcf80e1b9fb118659a
 -->
-<h1>Kuicksilver — библиотека Kotlin Multiplatform для QUIC, HTTP/3, HTTP/2 и TLS с движками Ktor для клиента и сервера.</h1>
-<p>Один и тот же код работает на JVM, Android, iOS, macOS, Linux и Windows. Это краткое введение, полная документация — на английском языке.</p>
+<h1>QUIC и HTTP/3 для Kotlin Multiplatform</h1>
+<p>В Kuicksilver также есть HTTP/2, TLS и движки Ktor для клиента и сервера. Один и тот же код работает на JVM, Android, iOS, macOS, Linux и Windows. Это краткое введение, полная документация — на английском языке.</p>
 <p><strong>Версия @VERSION@ экспериментальная. Пока не используйте её в продакшене.</strong> API может меняться между выпусками 0.x.</p>
 <h2 id="what">Что это</h2>
 <p>Kuicksilver — библиотека QUIC и HTTP/3 на Kotlin для Android, iOS, JVM и Kotlin/Native (Linux, macOS, Windows). Внутри — статически слинкованный OpenSSL 4.1, подпись которого проверяется при сборке. Поверх неё — движок клиента Ktor (<code>HttpClient(Kuicksilver)</code>) и движок сервера Ktor (<code>embeddedServer(Kuicksilver)</code>): оба говорят на HTTP/3, HTTP/2 и HTTP/1.1. Для своих протоколов есть прямой доступ к QUIC: потоки, датаграммы, миграция соединения.</p>

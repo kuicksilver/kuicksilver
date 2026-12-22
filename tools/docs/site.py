@@ -198,7 +198,7 @@ main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: bre
 main > :is(h1, h2, h3, h4, p, ul, ol, dl, pre, blockquote, .codeblock, .pager) { max-width: 760px; }
 /* the landing page: a row per section, its heading where the guide has its sidebar */
 main.landing { max-width: 1440px; margin: 0 auto; padding: 0 24px 64px; }
-main.landing > section { display: grid; grid-template-columns: 226px minmax(0, 760px) minmax(0, 1fr); gap: 0 32px; max-width: none;
+main.landing > section { display: grid; grid-template-columns: 226px minmax(0, 760px); gap: 0 32px; max-width: none;
   padding: 32px 0; border-top: 1px solid var(--line); }
 main.landing > section:first-child { border-top: 0; padding-top: 48px; }
 main.landing > section > div { grid-column: 2; }
@@ -212,8 +212,7 @@ main.landing dd code { background: none; padding: 0; }
 p.note { color: var(--muted); }
 dl.links { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px 16px; margin: 16px 0 0; }
 dl.links dt { font-weight: 600; } dl.links dd { margin: 0; }
-nav.lang { display: flex; flex-direction: column; gap: 4px; font-size: 14px; grid-column: 3; justify-self: end; width: 190px; }
-header nav.lang { flex-direction: row; gap: 12px; width: auto; }
+nav.lang { display: flex; gap: 12px; font-size: 14px; }
 nav.lang a[aria-current] { color: var(--fg); text-decoration: none; }
 aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
   overflow: auto; font-size: 14px; }
@@ -276,7 +275,7 @@ nav.pager a[rel=next] { text-align: right; margin-left: auto; }
   nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
   header, .snapshot { padding-left: 16px; padding-right: 16px; } main { padding: 16px; } h1, main.landing h1 { font-size: 26px; }
   main.landing { padding: 0 16px 48px; } main.landing > section, main.landing > section:first-child { display: block; padding: 24px 0; }
-  main.landing h2 { font-size: 20px; margin-bottom: 12px; } nav.lang { flex-direction: row; gap: 16px; margin-top: 20px; width: auto; justify-self: auto; }
+  main.landing h2 { font-size: 20px; margin-bottom: 12px; }
   :lang(en) main.landing pre { white-space: pre-wrap; overflow-wrap: anywhere; }   /* the version is in the first line: in view */
   main.landing :is(table, tbody, tr, tbody th, td) { display: block; } main.landing thead { display: none; }
   main.landing tr { padding: 10px 0; border-bottom: 1px solid var(--line); } main.landing tr:last-child { border: 0; padding-bottom: 0; }
@@ -1766,10 +1765,10 @@ def fill(fragment, guide, version):
                           f'{highlight(html.unescape(m.group(2)), m.group(1)) or m.group(2)}</code></pre>', body)
 
 
-def rows(body, aside=""):
-    """A landing body as the rows of STYLE's main.landing: what is above the first h2 (aside beside it), then one per h2."""
+def rows(body):
+    """A landing body as the rows of STYLE's main.landing: what is above the first h2, then one per h2."""
     first, *rest = re.split(r"(?=<h2\b)", body.strip())
-    out = [f"<section><div>\n{first.strip()}\n</div>{aside}</section>\n"]
+    out = [f"<section><div>\n{first.strip()}\n</div></section>\n"]
     for part in rest:
         head, text = part.split("</h2>", 1)
         out.append(f"<section>{head}</h2><div>\n{text.strip()}\n</div></section>\n")
@@ -1876,19 +1875,21 @@ def landing(out):
         body = body.replace(key, text)
     pages = landings()
     verify, start = has(latest, "verify/index.html"), has(latest, QUICKSTART)
-    head_html = header("", "latest/", None, verify=verify, start=start, switcher=switcher(out, entries, latest), search=has(latest, SEARCH_INDEX))
+    head_html = header("", "latest/", None, verify=verify, start=start, switcher=switcher(out, entries, latest),
+                       search=has(latest, SEARCH_INDEX), extra=lang_switch(pages, "en", ""))
     write(os.path.join(out, "index.html"), document("Kuicksilver: QUIC, HTTP/3 and HTTP/2 for Kotlin Multiplatform", head_html,
-                                                    rows(body, lang_switch(pages, "en", "")), main_class="landing"))
+                                                    rows(body), main_class="landing"))
     for code, prefix, _, fragment in pages:
         if fragment is None:
             continue
         up = "../" * prefix.count("/")
         labels = labels_for(code)
         top = header(up, up + "latest/", None, labels=labels, verify=verify, start=start,
-                     switcher=switcher(out, entries, latest, labels=labels, base=up), search=has(latest, SEARCH_INDEX))
+                     switcher=switcher(out, entries, latest, labels=labels, base=up), search=has(latest, SEARCH_INDEX),
+                     extra=lang_switch(pages, code, up))
         body = fill(fragment, site_guide(out, latest, up), install_v)
         write(os.path.join(out, prefix, "index.html"),
-              document("Kuicksilver", top, rows(body, lang_switch(pages, code, up)), lang=code, labels=labels, main_class="landing"))
+              document("Kuicksilver", top, rows(body), lang=code, labels=labels, main_class="landing"))
     for name in LLMS_FILES:
         if os.path.isfile(os.path.join(SOURCE_ROOT, name)):
             with open(os.path.join(SOURCE_ROOT, name), encoding="utf-8") as f:   # main's text: the version of dev's pages

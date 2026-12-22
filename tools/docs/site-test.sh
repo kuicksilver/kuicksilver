@@ -167,7 +167,8 @@ grep -q 'kuicksilver-bom:0.3.0&quot;\|kuicksilver-bom:0.3.0"' "$l" && grep -q '<
   && grep -q 'A newer prerelease, <a href="0.4.0-rc1/index.html">0.4.0-rc1</a>' "$l" \
   && grep -q 'href="latest/guide/quic.html"' "$l" && ! grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md' "$l" \
   && grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/android.md">Android</a>' "$l" && ! grep -q '@[A-Z]*@' "$l" "$out/ru/index.html" "$out/zh/index.html" \
-  && [ "$(grep -o '<section>' "$l" | wc -l | tr -d ' ')" = 5 ] && grep -q '<nav class="lang" aria-label="Language">' "$l" \
+  && [ "$(grep -o '<section>' "$l" | wc -l | tr -d ' ')" = 5 ] && grep -q '<h1>QUIC and HTTP/3 for Kotlin Multiplatform</h1>' "$l" \
+  && (for p in "$l" "$out/ru/index.html" "$out/zh/index.html"; do grep -q '<nav class="lang" aria-label="Language">.*</nav></header>' "$p" || exit 1; done) \
   && pass "landing: BOM of the newest final release, its state, labelled version table with dates, the newer rc named, guide links to the site or to GitHub, no placeholder left" \
   || fail "landing page content"
 # "Get started" in the header: where the version has the quickstart, current on that page (and "Guide" not)
