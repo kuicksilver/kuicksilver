@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 # Samples
 
 Each directory here is a Gradle build of its own that depends on `io.kuicksilver:*` by coordinates, the way your project
-would. What each one shows is in its README and in the table of the [repository README](../README.md#see-it-work).
+would. What each one shows is in its README and in [this table](../README.md#see-it-work).
 
 ## Where the library comes from
 
@@ -28,6 +28,8 @@ code in `settings.gradle.kts`. Nothing of a sample reads a file of the repositor
 composite build of the default mode, so a sample copied out of the repository configures on its own with
 `-Pkuicksilver.fromMavenLocal=true` or `-Pkuicksilver.fromMavenCentral=true` (or after you drop `includeBuild` from its
 settings). Drop the `gradle/verification-*` links too: they point at the repository's dependency verification.
+
+## For maintainers: keeping the versions equal
 
 Kotlin, AGP, Ktor and coroutines are the repository's own versions, written again in each catalog, and so are the
 version floors the repository's build pins for its tools (opentelemetry-api for Swift export, the Android plugin's

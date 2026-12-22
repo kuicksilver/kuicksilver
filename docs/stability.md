@@ -3,7 +3,10 @@ Copyright 2026 The Kuicksilver Authors
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# API stability and support
+# Status and stability
+
+**Kuicksilver 0.x is experimental, with no production users we know of. Do not use it in production yet.** The API can
+change between any two 0.x releases, within the limits below.
 
 What Kuicksilver 0.3.x promises: which API you can build on, what may still change, how the promise is checked, and
 which platforms, Ktor versions and OpenSSL releases are covered. Kuicksilver is pre-1.0 ([README](../README.md),
