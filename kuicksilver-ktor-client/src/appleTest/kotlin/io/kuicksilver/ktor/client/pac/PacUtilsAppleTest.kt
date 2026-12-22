@@ -109,24 +109,43 @@ class PacUtilsAppleTest {
     }
 
     /**
-     * Mozilla's semantics: two hours exclude the end hour; with minutes the whole end minute is included; no wrap past
-     * midnight. Before, two hours included the end hour.
+     * Mozilla's semantics, which Chromium ships too: two hours include both whole; with minutes the whole end minute is
+     * included, and a range that ends before it starts goes past midnight (one of two hours does not).
      */
     @Test fun timeRange() {
         assertEquals("true", js("timeRange(new Date().getUTCHours(), 'GMT')"))
         assertEquals("false", js("timeRange((new Date().getUTCHours() + 12) % 24, 'GMT')"))
         assertEquals("true", js("timeRange(0, 0, 0, 23, 59, 59)"))
         assertEquals("true", js("timeRange(0, 0, 23, 59)"))
-        // (h1, h2): h1 <= hour < h2
-        assertEquals("false", js("var h = new Date().getUTCHours(); timeRange(h, h, 'GMT')"))
-        assertEquals("true", js("var h = new Date().getUTCHours(); h == 23 || timeRange(h, h + 1, 'GMT')"))
-        assertEquals("false", js("var h = new Date().getUTCHours(); h != 0 && timeRange(h - 1, h, 'GMT')"))
+
+        fun at(
+            time: String,
+            range: String,
+        ): String? {
+            val (h, m, s) = time.split(':').map { it.toInt() }
+            return js(
+                "Date = function() { this.getUTCHours = function() { return $h; }; this.getUTCMinutes = function() { return $m; }; " +
+                    "this.getUTCSeconds = function() { return $s; }; }; timeRange($range, 'GMT')",
+            )
+        }
+        // (h1, h2): h1 <= hour <= h2
+        for ((time, inside) in listOf("7:59:59" to false, "8:0:0" to true, "17:59:59" to true, "18:0:0" to false)) {
+            assertEquals("$inside", at(time, "8, 17"), time)
+        }
+        assertEquals("true", at("9:30:0", "9, 9"))
+        assertEquals("false", at("23:0:0", "22, 6"))
+        // (h1, m1, h2, m2) and with seconds, past midnight
+        for (time in listOf("22:0:0", "23:0:0", "0:0:0", "6:0:59")) assertEquals("true", at(time, "22, 0, 6, 0"), time)
+        for (time in listOf("21:59:59", "6:1:0")) assertEquals("false", at(time, "22, 0, 6, 0"), time)
+        for ((time, inside) in listOf("22:0:4" to false, "22:0:5" to true, "3:0:0" to true, "6:0:7" to true, "6:0:8" to false)) {
+            assertEquals("$inside", at(time, "22, 0, 5, 6, 0, 7"), time)
+        }
+        assertEquals("false", at("12:0:0", "22, 0, 6, 0"))
         // (h1, m1, h2, m2): the end minute is whole
         assertEquals(
             "true",
             js("var d = new Date(); timeRange(d.getUTCHours(), d.getUTCMinutes(), d.getUTCHours(), d.getUTCMinutes(), 'GMT')"),
         )
-        assertEquals("false", js("timeRange(23, 0, 1, 0)")) // no wrap past midnight
     }
 
     /**
