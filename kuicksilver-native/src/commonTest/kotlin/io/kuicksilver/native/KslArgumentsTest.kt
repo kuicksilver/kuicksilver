@@ -10,9 +10,12 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** What the C side receives for an empty array: the same through JNI and through cinterop. */
+/** What the C side receives for an empty array and for a string with a NUL: the same through JNI and through cinterop. */
 class KslArgumentsTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -54,6 +57,40 @@ class KslArgumentsTest {
                 assertEquals(tls13, none.contentEquals(empty), "TLS 1.${if (tls13) 3 else 2}")
             }
         }
+    }
+
+    /** A name is the caller's whole string: one with a NUL is no name, and nothing is looked up for the part before it. */
+    @Test fun negative_aNameWithANulIsNotLookedUp() {
+        assertTrue(Ksl.resolve("127.0.0.1", KslConst.ADDR_V4)!!.isNotEmpty(), "the control")
+        for (name in listOf("127.0.0.1\u0000", "127.0.0.1\u0000.invalid", "\u0000", "\u0000127.0.0.1")) {
+            assertEquals(0, Ksl.resolve(name, KslConst.ADDR_V4)?.size ?: 0, "resolve")
+            assertNull(Ksl.dnsQuery(name, 65, null, 1), "dnsQuery")
+        }
+    }
+
+    /** The other strings C reads up to a NUL: refused with one, never read as the part before it. */
+    @Test fun negative_aStringWithANulIsRefused() {
+        val client = Ksl.ctxNew(KslConst.CLIENT)
+        try {
+            Ksl.ctxSetGroups(client, "X25519")
+            Ksl.ctxSetCiphers(client, "TLS_AES_128_GCM_SHA256", "ECDHE-ECDSA-AES128-GCM-SHA256")
+            assertFailsWith<KslException> { Ksl.ctxSetGroups(client, "X25519\u0000:P-256") }
+            assertFailsWith<KslException> { Ksl.ctxSetCiphers(client, "TLS_AES_128_GCM_SHA256\u0000x", null) }
+            assertFailsWith<KslException> { Ksl.ctxSetCiphers(client, null, "ECDHE-ECDSA-AES128-GCM-SHA256\u0000x") }
+            Ksl.ctxSetRoots(client, listOf(TestCerts.testCa))
+            Ksl.ctxFreeze(client)
+            val chain = listOf(TestCerts.server)
+            assertEquals(0, Ksl.ctxVerifyChain(client, chain, "server.test", 0), "the control")
+            assertNotEquals(0, Ksl.ctxVerifyChain(client, chain, "server.test\u0000.other", 0))
+            val path = mutableListOf<ByteArray>()
+            assertNotEquals(0, Ksl.ctxVerifyChainPath(client, chain, "server.test\u0000.other", 0, path))
+            assertTrue(path.isEmpty())
+        } finally {
+            Ksl.ctxFree(client)
+        }
+        val key = Ksl.hkdfExpandLabel(KslConst.HASH_SHA256, ByteArray(32), "key", ByteArray(0), 16)
+        val cut = runCatching { Ksl.hkdfExpandLabel(KslConst.HASH_SHA256, ByteArray(32), "key\u0000x", ByteArray(0), 16) }
+        assertFalse(cut.getOrNull().contentEquals(key), "a label is never its part before a NUL")
     }
 
     private fun session(

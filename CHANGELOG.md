@@ -1369,6 +1369,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   it no longer makes the request SVCB-optional (an origin whose only usable endpoints have `ech` is no longer reached
   without ECH, RFC 9848 section 5.1) nor fails a request that has no usable record (it goes to the origin, section 3),
   and it no longer turns an `http://` request into a redirect to `https://` (section 9.5).
+- Kotlin/Native: a host name with a NUL character is not looked up, as on the JVM; cipher and group lists, a name to verify
+  and an HKDF label with one are refused.
 
 ## [0.3.0-rc1] - 2026-12-09
 

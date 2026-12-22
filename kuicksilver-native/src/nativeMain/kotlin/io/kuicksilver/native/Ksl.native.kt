@@ -72,6 +72,12 @@ public actual object Ksl {
 
     private fun unsupported(msg: String): Nothing = throw KslException.Internal(KslConst.E_NOT_SUPPORTED, 0, msg)
 
+    /**
+     * C reads a string up to its first NUL. One with a NUL inside is refused here, never read as the part before it: that is
+     * another name (or label, or list) than the caller's.
+     */
+    private fun String?.hasNul(): Boolean = this != null && '\u0000' in this
+
     /** What an empty array's pointer points at: no byte of it is read or written, its length is 0. */
     private val emptyArray = ByteArray(1)
 
@@ -130,12 +136,18 @@ public actual object Ksl {
         ctx: Long,
         tls13: String?,
         tls12: String?,
-    ): Unit = ctxCheck(ctx, ksl_ctx_set_ciphers(ctx(ctx), tls13, tls12))
+    ) {
+        if (tls13.hasNul() || tls12.hasNul()) badArg("a cipher list has a NUL")
+        ctxCheck(ctx, ksl_ctx_set_ciphers(ctx(ctx), tls13, tls12))
+    }
 
     public actual fun ctxSetGroups(
         ctx: Long,
         groups: String,
-    ): Unit = ctxCheck(ctx, ksl_ctx_set_groups(ctx(ctx), groups))
+    ) {
+        if (groups.hasNul()) badArg("a group list has a NUL")
+        ctxCheck(ctx, ksl_ctx_set_groups(ctx(ctx), groups))
+    }
 
     public actual fun ctxUseDefaultTicketKeys(
         ctx: Long,
@@ -169,8 +181,9 @@ public actual object Ksl {
         chainDer: List<ByteArray>,
         name: String?,
         atEpochSeconds: Long,
-    ): Int =
-        memScoped {
+    ): Int {
+        if (name.hasNul()) return -1
+        return memScoped {
             val err = alloc<IntVar>()
             err.value = 0
             val rc = frameDerList(chainDer).pin { p, n -> ksl_ctx_verify_chain(ctx(ctx), p, n, name, atEpochSeconds, err.ptr) }
@@ -180,6 +193,7 @@ public actual object Ksl {
                 else -> -1
             }
         }
+    }
 
     public actual fun ctxVerifyChainPath(
         ctx: Long,
@@ -187,8 +201,9 @@ public actual object Ksl {
         name: String?,
         atEpochSeconds: Long,
         path: MutableList<ByteArray>,
-    ): Int =
-        memScoped {
+    ): Int {
+        if (name.hasNul()) return -1
+        return memScoped {
             val err = alloc<IntVar>()
             val len = alloc<ULongVar>()
             val framed = frameDerList(chainDer)
@@ -214,6 +229,7 @@ public actual object Ksl {
             if (rc == 0) path += unframeDerList(bytes ?: return@memScoped -1)
             rc
         }
+    }
 
     public actual fun echConfigListCheck(list: ByteArray): ByteArray? =
         memScoped {
@@ -762,6 +778,7 @@ public actual object Ksl {
         length: Int,
     ): ByteArray =
         memScoped {
+            if (label.hasNul()) badArg("an HKDF label has a NUL")
             val out = allocArray<UByteVar>(length)
             val rc =
                 secret.pin {
@@ -1145,7 +1162,7 @@ public actual object Ksl {
         server: ByteArray?,
         timeoutMs: Int,
     ): ByteArray? {
-        if (type !in 0..0xffff || (server != null && server.size != KslConst.UDP_ADDR_LEN)) return null
+        if (name.hasNul() || type !in 0..0xffff || (server != null && server.size != KslConst.UDP_ADDR_LEN)) return null
         val out = ByteArray(DNS_ANSWER_CAP)
         return memScoped {
             val len = alloc<ULongVar>()
@@ -1169,6 +1186,7 @@ public actual object Ksl {
         name: String,
         family: Int,
     ): ByteArray? {
+        if (name.hasNul()) return null
         val out = ByteArray(KslConst.RESOLVE_ENTRY_LEN * 256)
         return memScoped {
             val len = alloc<ULongVar>()

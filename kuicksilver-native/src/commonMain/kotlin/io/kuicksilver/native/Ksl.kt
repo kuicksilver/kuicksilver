@@ -597,7 +597,7 @@ public expect object Ksl {
      * blocking for at most about [timeoutMs] (not on Windows, which takes no timeout). The answer starts with its kind,
      * `KSL_DNS_MESSAGE` (1: a whole DNS message follows) or `KSL_DNS_RECORDS` (2: `ttl:4 | owner length:1 | owner |
      * rdata length:2 | rdata` records follow); empty when the name has none (NXDOMAIN, NODATA); null when the lookup failed
-     * or the platform cannot make it (Android, or [server] where it cannot be set). [server]: `KSL_UDP_ADDR_LEN` bytes, a
+     * or the platform cannot make it (Android, a [name] with a NUL, or [server] where it cannot be set). [server]: `KSL_UDP_ADDR_LEN` bytes, a
      * resolver to ask instead of the system's (tests).
      */
     public fun dnsQuery(
@@ -610,7 +610,8 @@ public expect object Ksl {
     /**
      * `ksl_resolve` (additive under ABI 7): the addresses of [family] (`KslConst.ADDR_V4` or `ADDR_V6`) of [name] from
      * `getaddrinfo`, in its order, as `KslConst.RESOLVE_ENTRY_LEN`-byte entries (`family:1 | address:16 | scope id:4`);
-     * empty when the name has none of that family, null when the lookup failed. Blocks for as long as the resolver takes.
+     * empty when the name has none of that family, null when the lookup failed or [name] has a NUL, which no resolver takes.
+     * Blocks for as long as the resolver takes.
      */
     public fun resolve(
         name: String,
