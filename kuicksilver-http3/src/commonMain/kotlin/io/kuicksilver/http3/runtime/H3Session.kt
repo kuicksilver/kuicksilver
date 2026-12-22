@@ -1169,8 +1169,12 @@ internal class H3Session(
         return true
     }
 
-    /** Whether the peer's direction of [st] is over: all of it arrived, or it was read to its end or failed. */
-    private fun receiveOver(st: QuicStream): Boolean = st.receivedAll || st.input.isClosedForRead
+    /**
+     * Whether the peer's direction of [st] is over: all of it arrived, it was read to its end, the peer reset it, or it
+     * failed otherwise (our own stop of it included). [QuicStream.input] reads as closed after a clean end only.
+     */
+    private fun receiveOver(st: QuicStream): Boolean =
+        st.receivedAll || st.input.isClosedForRead || st.input.closedCause != null || st.receiveAborted?.isCompleted == true
 
     /**
      * Client bidirectional stream [id] lies beyond the stream limit: the one we granted on a server, the one the server

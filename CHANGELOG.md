@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: a datagram for a request without datagram semantics that arrives after the peer's direction of the stream was
+  reset or stopped is dropped (RFC 9297 section 2.1), and the response in progress goes out whole. The stream was aborted
+  with `H3_DATAGRAM_ERROR`.
 - HTTP/3: the header rules of the Capsule Protocol (RFC 9297 section 3.2) are checked before anything is answered or
   sent. `UdpProxy.serve` refuses a request with `content-length` or `content-type` with 400 before it opens a socket, also
   with `requireCapsuleProtocolField = false`; `acceptWebTransport` and the client's `webTransport` throw
