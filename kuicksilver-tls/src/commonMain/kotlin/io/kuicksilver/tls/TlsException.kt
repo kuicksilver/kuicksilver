@@ -67,7 +67,9 @@ public expect sealed class TlsException(
 
 /**
  * The TLS alert code that [TlsException.Verify] produces (RFC 9846 section 6.2) when the reason comes from a verifier that
- * chooses the alert (a [CertificateVerifier], the platform, pins). Where `ksl` decides, the alert sent follows OpenSSL: a failed
+ * chooses the alert (a [CertificateVerifier], the platform, pins). Pins over a trust OpenSSL verifies are checked once the
+ * handshake completed: over TCP a TLS 1.3 server and a TLS 1.2 client send the alert then; a TLS 1.3 client and a TLS 1.2
+ * server cannot, and fail the transport instead. Where `ksl` decides, the alert sent follows OpenSSL: a failed
  * stapled OCSP check is always `bad_certificate_status_response` (113, RFC 6066 section 8), whatever the reason ([VerifyReason.Revoked],
  * [VerifyReason.InvalidStatusResponse], [VerifyReason.UnknownRevocationStatus]) and also with [TlsConfig.genericAlerts]; a
  * configured CRL gives the alert OpenSSL maps its error to (`ssl_x509err2alert`): `certificate_revoked` (44) for a revoked

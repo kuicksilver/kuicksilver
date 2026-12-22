@@ -1,0 +1,276 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
+package io.kuicksilver.tls
+
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.InternalAPI
+import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.writeFully
+import io.kuicksilver.native.Ksl
+import io.kuicksilver.native.KslConst
+import io.kuicksilver.native.KslException
+import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.concurrent.Volatile
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFails
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * This side's input fails with the peer's fatal alert [code]: the peer refused it after its handshake had completed here.
+ * Never a clean end, which is the peer's close_notify alone.
+ */
+internal suspend fun TlsConnection.assertRefusedWith(
+    code: Int,
+    message: String = "",
+) {
+    val e = assertFails(message) { withTimeout(10.seconds) { input.awaitContent() } }
+    val alert = generateSequence(e) { it.cause }.firstOrNull { it is TlsException.AlertReceived }
+    assertEquals(code, assertIs<TlsException.AlertReceived>(alert, "$message: $e").code, message)
+}
+
+/**
+ * A peer whose certificate is refused once its handshake completed (a pin, a client CA reloaded meanwhile) learns that it was:
+ * RFC 9846 section 6.2, "it SHOULD send an appropriate fatal alert", the alert of [VerifyReason] ([VerifyReason.alertCode]),
+ * where OpenSSL can send one; elsewhere the transport fails. It never reads the refusal as the clean end of a stream.
+ */
+class TlsRefusalAlertTest {
+    private val caches = TestCaches()
+
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    @AfterTest fun closeCaches() {
+        refusing.cancel()
+        caches.close()
+    }
+
+    /** The sides that refuse run here: their failure is what a test looks at, not the test's own. */
+    private val refusing = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** A pin nobody here has, over the CA both sides' certificates come from (made after [load]: the hash is ksl's). */
+    private val notPinned by lazy {
+        TrustConfig.Pinned(setOf(Certificate(TestCerts.proxy).spkiSha256), base = TrustConfig.AnchoredCa(listOf(Fixtures.testCa)))
+    }
+
+    private fun clientWithIdentity(block: TlsConfig.Builder.() -> Unit = {}) =
+        TcpFixtures.client {
+            identity = TlsIdentity.fromDer(listOf(TestCerts.client), TestCerts.clientKey.copyOf())
+            block()
+        }
+
+    private fun pinningServer(block: TlsConfig.Builder.() -> Unit = {}) =
+        TcpFixtures.server {
+            clientAuth = ClientAuth.Required
+            trust = notPinned
+            block()
+        }
+
+    private suspend fun assertPinMismatch(refusing: Deferred<TlsConnection>) =
+        assertIs<VerifyReason.PinMismatch>(
+            assertIs<TlsException.Verify>(runCatching { withTimeout(10.seconds) { refusing.await() } }.exceptionOrNull()).reason,
+        )
+
+    private fun refusedClient(
+        server: TlsConfig,
+        code: Int,
+    ): Unit =
+        runBlocking {
+            val (cd, sd) = connect(clientWithIdentity(), server, clientCache = caches.new())
+            assertPinMismatch(sd)
+            val c = withTimeout(10.seconds) { cd.await() } // the client's TLS 1.3 handshake is over before the server decides
+            try {
+                c.assertRefusedWith(code)
+                assertTrue(c.peerAlerted)
+            } finally {
+                c.close()
+            }
+        }
+
+    @Test fun negative_aClientRefusedByItsPinGetsBadCertificate() = refusedClient(pinningServer(), 42)
+
+    @Test fun negative_genericAlertsHideTheReasonOfALateRefusalToo() = refusedClient(pinningServer { expert { genericAlerts = true } }, 40)
+
+    @Test fun negative_aClientRefusedByThePinOfAnSniOverrideGetsBadCertificate() =
+        refusedClient(
+            TcpFixtures.server {
+                sniSelector =
+                    {
+                        ServerTlsOverride(
+                            TlsIdentity.fromDer(listOf(TestCerts.server), TestCerts.serverKey.copyOf()),
+                            clientAuth = ClientAuth.Required,
+                            trust = notPinned,
+                        )
+                    }
+            },
+            42,
+        )
+
+    /** A TLS 1.3 client can send no alert once its handshake is over: its transport fails, and the server sees no end. */
+    @Test fun negative_aServerRefusedByATls13ClientReadsNoCleanEnd(): Unit =
+        runBlocking {
+            val pair = ChannelPair()
+            val (cd, sd) = connect(TcpFixtures.client { trust = notPinned }, TcpFixtures.server(), pair, caches.new())
+            assertPinMismatch(cd)
+            assertIs<TlsException.Verify>(
+                generateSequence(pair.clientOut.closedCause) { it.cause }.firstOrNull { it is TlsException },
+                "the transport's owner is told to reset it",
+            )
+            val s = withTimeout(10.seconds) { sd.await() }
+            try {
+                val e = assertFails { withTimeout(10.seconds) { s.input.awaitContent() } }
+                assertIs<TlsException.Protocol>(generateSequence(e) { it.cause }.firstOrNull { it is TlsException }, "$e")
+                assertNotNull(s.input.closedCause)
+            } finally {
+                s.close()
+            }
+        }
+
+    /** A transport output with no room once [full]: a flush says so in [waiting] and waits for good. */
+    @OptIn(InternalAPI::class)
+    private class FullOutput(
+        private val inner: ByteWriteChannel,
+    ) : ByteWriteChannel by inner {
+        @Volatile var full = false
+        val waiting = CompletableDeferred<Unit>()
+
+        override suspend fun flush() {
+            if (full) {
+                waiting.complete(Unit)
+                awaitCancellation()
+            }
+            inner.flush()
+        }
+    }
+
+    /** The caller gives up (its own deadline, a stop) while the alert waits for room: no alert left, so the transport fails. */
+    @Test fun negative_aRefusalWhoseAlertIsCutShortFailsTheTransport(): Unit =
+        runBlocking {
+            val pair = ChannelPair()
+            val out = FullOutput(pair.serverOut)
+            TlsConnection.handshakeLoopEndedForTest = { c -> if (c.transportInForTest === pair.serverIn) out.full = true }
+            try {
+                val cd = async(Dispatchers.Default) { TlsConnection.client(pair.clientIn, pair.clientOut, clientWithIdentity()) }
+                val sd = async(Dispatchers.Default) { TlsConnection.server(pair.serverIn, out, pinningServer()) }
+                withTimeout(10.seconds) { out.waiting.await() }
+                sd.cancelAndJoin()
+                assertNotNull(pair.serverOut.closedCause, "the transport's owner is told to reset it")
+                withTimeout(10.seconds) { cd.await() }.close()
+            } finally {
+                TlsConnection.handshakeLoopEndedForTest = null
+            }
+        }
+
+    /** A session of a raw ksl peer of TLS 1.2 (a TlsConfig cannot cap itself there); [block] gets it with its role's context. */
+    private suspend fun rawTls12(
+        role: Int,
+        block: suspend (Long) -> Unit,
+    ) {
+        val ctx = Ksl.ctxNew(role)
+        try {
+            if (role == KslConst.CLIENT) {
+                Ksl.ctxSetAlpn(ctx, byteArrayOf(2, 'x'.code.toByte(), '1'.code.toByte()))
+                Ksl.ctxSetIdentity(ctx, listOf(TestCerts.client), TestCerts.clientKey.copyOf())
+            } else {
+                Ksl.ctxSetIdentity(ctx, listOf(TestCerts.server), TestCerts.serverKey.copyOf())
+            }
+            Ksl.ctxSetOption(ctx, KslConst.OPT_MIN_VERSION, KslConst.TLS1_2)
+            Ksl.ctxSetOption(ctx, KslConst.OPT_MAX_VERSION, KslConst.TLS1_2)
+            Ksl.ctxSetOption(ctx, KslConst.OPT_VERIFY_MODE, KslConst.VERIFY_NONE)
+            Ksl.ctxFreeze(ctx)
+            val ssl = Ksl.sslNew(ctx, KslConst.MODE_TCP)
+            try {
+                block(ssl)
+            } finally {
+                Ksl.sslFree(ssl)
+            }
+        } finally {
+            Ksl.ctxFree(ctx)
+        }
+    }
+
+    /** Handshakes and reads on until the peer ends: the alert it failed the session with, null when the transport just ended. */
+    private suspend fun readToTheEnd(
+        ssl: Long,
+        input: ByteReadChannel,
+        output: ByteWriteChannel,
+    ): Int? {
+        val buf = ByteArray(16 * 1024)
+        var done = false
+        while (true) {
+            try {
+                if (!done) done = Ksl.drive(ssl) == KslConst.OK
+                while (done) {
+                    val r = Ksl.tcpRead(ssl, buf, 0, buf.size)
+                    check(r != -KslConst.EOF) { "a clean end" }
+                    if (r <= 0) break
+                }
+            } catch (e: KslException.Internal) {
+                return e.alert
+            }
+            while (true) {
+                val n = Ksl.tcpDrain(ssl, buf, 0, buf.size)
+                if (n <= 0) break
+                output.writeFully(buf, 0, n)
+            }
+            output.flush()
+            val n = runCatching { input.readAvailable(buf, 0, buf.size) }.getOrDefault(-1) // a failed transport ends it too
+            if (n < 0) return null
+            var off = 0
+            while (off < n) off += Ksl.tcpFeed(ssl, buf, off, n - off)
+        }
+    }
+
+    /** A TLS 1.2 client can send the alert (its peer's handshake completed just before it). */
+    @Test fun negative_aServerRefusedByATls12ClientGetsBadCertificate(): Unit =
+        runBlocking {
+            rawTls12(KslConst.SERVER) { ssl ->
+                val pair = ChannelPair()
+                val client =
+                    refusing.async {
+                        val config =
+                            TcpFixtures.client {
+                                alpn = emptyList()
+                                versions = TlsVersions.Tls12And13
+                                trust = notPinned
+                            }
+                        TlsConnection.client(pair.clientIn, pair.clientOut, config)
+                    }
+                assertEquals(0x100 or 42, withTimeout(10.seconds) { readToTheEnd(ssl, pair.serverIn, pair.serverOut) })
+                assertPinMismatch(client)
+            }
+        }
+
+    /** A TLS 1.2 server has no message to send one with: its transport fails. */
+    @Test fun negative_aClientRefusedByATls12ServerReadsNoCleanEnd(): Unit =
+        runBlocking {
+            rawTls12(KslConst.CLIENT) { ssl ->
+                val pair = ChannelPair()
+                val server =
+                    refusing.async {
+                        TlsConnection.server(pair.serverIn, pair.serverOut, pinningServer { versions = TlsVersions.Tls12And13 })
+                    }
+                assertEquals(null, withTimeout(10.seconds) { readToTheEnd(ssl, pair.clientIn, pair.clientOut) }, "no alert")
+                assertPinMismatch(server)
+                assertNotNull(pair.serverOut.closedCause, "the transport's owner is told to reset it")
+            }
+        }
+}

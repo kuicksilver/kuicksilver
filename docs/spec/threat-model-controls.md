@@ -121,7 +121,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>157 controls in 51 test classes</summary>
+<details><summary>164 controls in 52 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -165,6 +165,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `TlsConnectionTest`: `negative_aCancelledJobFailsTheInputWithACauseEveryRuntimeKeeps`, `negative_aFailedServerOutputSendsInternalError`, `negative_aJobCancelledBeforeTheReaderPumpRanFailsTheChannelsWithTheCancellation`
 - `TlsDeliveringReadTest`: `negative_aReadAfterTheAbortGetsTheDeliveredBytesThenTheLocalClose`, `negative_aSecondReadChannelIsRefused`, `negative_anAbortUnderABusyRelayDeliversThenThrows`, `negative_connectionInputAfterTheFailureThrows`, `negative_copyToAfterTheFailureThrows`, `negative_copyToLimitAfterTheFailureThrows`, `negative_copyToLimitWaitingAtTheFailureThrows`, `negative_copyToWaitingAtTheFailureThrows`, `negative_discardAfterTheFailureThrows`, `negative_discardWaitingAtTheFailureThrows`, `negative_ktorsOpenReadChannelOnATlsSocketIsRefused`, `negative_peekAfterTheFailureThrows`, `negative_peekWaitingAtTheFailureThrows`, `negative_readAvailableAfterTheFailureThrows`, `negative_readAvailableWaitingAtTheFailureThrows`, `negative_readBlockAfterTheFailureThrows`, `negative_readBlockWaitingAtTheFailureThrows`, `negative_readBufferAfterTheFailureThrows`, `negative_readBufferWaitingAtTheFailureThrows`, `negative_readLineAfterTheFailureThrows`, `negative_readLineWaitingAtTheFailureThrows`, `negative_readRemainingAfterTheFailureThrows`, `negative_readRemainingWaitingAtTheFailureThrows`
 - `TlsFailedStreamTest`: `negative_aCancelledStreamEndsWithInternalError`, `negative_aStreamFailingAsTheCloseBeginsEndsWithInternalError`
+- `TlsRefusalAlertTest`: `negative_aClientRefusedByATls12ServerReadsNoCleanEnd`, `negative_aClientRefusedByItsPinGetsBadCertificate`, `negative_aClientRefusedByThePinOfAnSniOverrideGetsBadCertificate`, `negative_aRefusalWhoseAlertIsCutShortFailsTheTransport`, `negative_aServerRefusedByATls12ClientGetsBadCertificate`, `negative_aServerRefusedByATls13ClientReadsNoCleanEnd`, `negative_genericAlertsHideTheReasonOfALateRefusalToo`
 - `TlsWriteFailureTest`: `negative_aCancelledTransportInputFailsTheInputWithATlsException`, `negative_aCancelledTransportOutputFailsTheOutput`, `negative_aCancelledTransportOutputMetByTheDrainerFailsBothChannels`, `negative_aTransportCancelledDuringTheHandshakeIsATlsFailure`, `negative_anOutputCancelledWithACancellationFailsTheConnection`, `negative_plaintextReceivedBeforeAFailedDrainIsDelivered`, `negative_plaintextReceivedBeforeAFailedWriteIsDelivered`
 - `TofuCommitTest`: `negative_tcpStoreThatFailsFailsTheConnection`
 - `TofuRuntimeTest`: `negative_aConnectionClosedAtOncePinsItsKeyAndAnotherKeyIsRefused`, `negative_aStoreThatFailsFailsTheConnection`, `negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout`

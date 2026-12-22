@@ -118,7 +118,7 @@ static void count_records(ksl_ssl *s) {
 static int at_record_limit(ksl_ssl *s) {
     return record_limit(s) != KSL_NO_RECORD_LIMIT && s->records_sent + 1 >= record_limit(s);
 }
-static int abort_session(ksl_ssl *s, const char *why);
+static int abort_session(ksl_ssl *s, int alert, const char *why);
 static void drop_pending_write(ksl_ssl *s) {
     s->pending_write_unkept = 0;
     if (!s->pending_write)
@@ -150,7 +150,8 @@ int ksl_tcp_write(ksl_ssl *s, const uint8_t *plaintext, size_t len, size_t *cons
         len = frag;
     /* one more record would reach the keys' limit: the session ends, with internal_error where an alert can be sent */
     if (len && !s->pending_write && at_record_limit(s)) {
-        (void)abort_session(s, "ksl: the sending keys reached their record limit (RFC 9846 section 5.5)");
+        (void)abort_session(s, SSL_AD_INTERNAL_ERROR,
+                            "ksl: the sending keys reached their record limit (RFC 9846 section 5.5)");
         return KSL_ERROR;
     }
     ERR_clear_error();
@@ -192,7 +193,7 @@ int ksl_tcp_read(ksl_ssl *s, uint8_t *out, size_t cap, size_t *read) {
     uint32_t renegotiations = s->renegotiations;
     for (;;) {
         if (s->limit_due || (limit != KSL_NO_RECORD_LIMIT && s->records_sent + 2 >= limit)) {
-            (void)abort_session(s, why);
+            (void)abort_session(s, SSL_AD_INTERNAL_ERROR, why);
             return KSL_ERROR;
         }
         ERR_clear_error();
@@ -205,7 +206,7 @@ int ksl_tcp_read(ksl_ssl *s, uint8_t *out, size_t cap, size_t *read) {
             return KSL_OK;
         }
         if (at_record_limit(s)) {
-            (void)abort_session(s, why);
+            (void)abort_session(s, SSL_AD_INTERNAL_ERROR, why);
             return KSL_ERROR;
         }
         int e = SSL_get_error(s->ssl, r);
@@ -230,15 +231,18 @@ int ksl_tcp_read(ksl_ssl *s, uint8_t *out, size_t cap, size_t *read) {
    already sent some error alert". A session whose application failed must not end with close_notify: the peer would take the cut
    stream for a whole one. OpenSSL 3.5 has no call that sends an alert on an established connection, but it sends one whenever
    building a handshake message fails, and two of those messages run a ksl callback first: a TLS 1.3 server's NewSessionTicket
-   (ksl_ctx.c ticket_gen_cb) and a TLS 1.2 client's renegotiation ClientHello (ksl_ctx.c abort_ext_add_cb, before any byte of it is
-   written). With abort_alert set both fail with internal_error (80), and OpenSSL writes the alert under the current keys, after
-   everything it wrote before. A TLS 1.3 client (it can only start a KeyUpdate, which runs no callback) and a TLS 1.2 server (its
+   and a TLS 1.2 client's renegotiation ClientHello (both reach ksl_ctx.c abort_ext_add_cb, before any byte of them is written). With
+   abort_alert set the callback fails them with that alert (internal_error for a failed stream, the certificate alert of a peer
+   refused after its handshake completed), and OpenSSL writes the alert under the current keys, after everything it wrote before. A TLS 1.3 client (it can only start a KeyUpdate, which runs no callback) and a TLS 1.2 server (its
    HelloRequest runs none either) have no such message: they send nothing, and the caller resets the transport.
    What is under way goes out first, as OpenSSL would send it before anything after it: a record ksl_tcp_write left pending (OpenSSL
    drops an alert behind a pending write, ssl3_dispatch_alert), then a handshake message in progress (a KeyUpdate ksl_ssl_key_update
    or the record bound queued, or the answer to the peer's update_requested), during which SSL_new_session_ticket starts nothing.
    Either needs room in the BIO pair: the caller drained it before (ksl_tcp_drain), else no alert can follow. */
-static int abort_session(ksl_ssl *s, const char *why) {
+static int alert_sent(const ksl_ssl *s) { /* info_cb: a fatal alert we sent, 0x100 marks one received */
+    return s->last_alert && !(s->last_alert & 0x100);
+}
+static int abort_session(ksl_ssl *s, int alert, const char *why) {
     /* a session that failed already (its record limit included) keeps the error that ended it */
     if (s->fatal)
         return KSL_ERROR;
@@ -249,7 +253,7 @@ static int abort_session(ksl_ssl *s, const char *why) {
     ERR_clear_error();
     int started = 0, client = s->owner->role == KSL_CLIENT;
     const char *stuck = NULL;
-    s->abort_alert = 1;
+    s->abort_alert = alert;
     s->last_alert = 0;
     if (s->pending_write_unkept)
         stuck =
@@ -261,10 +265,9 @@ static int abort_session(ksl_ssl *s, const char *why) {
         else
             stuck = "ksl: session aborted without an alert: a record write is pending and the transport takes no more";
     }
-    if (!stuck && SSL_in_init(s->ssl) && SSL_do_handshake(s->ssl) != 1 && s->last_alert != SSL_AD_INTERNAL_ERROR)
+    if (!stuck && SSL_in_init(s->ssl) && SSL_do_handshake(s->ssl) != 1 && !alert_sent(s))
         stuck = "ksl: session aborted without an alert: a handshake message is pending and the transport takes no more";
-    if (!stuck &&
-        s->last_alert != SSL_AD_INTERNAL_ERROR) { /* a queued ticket fails as soon as it is built (ticket_gen_cb) */
+    if (!stuck && !alert_sent(s)) { /* a queued ticket fails as soon as it is built */
         if (SSL_version(s->ssl) >= TLS1_3_VERSION)
             started = !client && SSL_new_session_ticket(s->ssl) == 1;
         else if (client) {
@@ -276,15 +279,16 @@ static int abort_session(ksl_ssl *s, const char *why) {
         if (started)
             (void)SSL_do_handshake(s->ssl);
     }
-    int sent = s->last_alert == SSL_AD_INTERNAL_ERROR; /* info_cb: a fatal alert we sent */
+    int sent = alert_sent(s);
     /* a TLS 1.2 client whose last received record arrived in part: OpenSSL keeps its first bytes and starts no renegotiation while
        it does (ssl3_renegotiate_check), and only the rest of the record, from the peer, would release them */
     if (!sent && !stuck && client && started && SSL_version(s->ssl) < TLS1_3_VERSION && SSL_has_pending(s->ssl) &&
         SSL_pending(s->ssl) == 0)
         stuck =
             "ksl: session aborted without an alert: a received record is incomplete, and OpenSSL starts no renegotiation before its rest arrives";
-    char m[KSL_MSG];
-    const char *how = sent    ? "ksl: session aborted with internal_error"
+    char m[KSL_MSG], with[64];
+    snprintf(with, sizeof with, "ksl: session aborted with %s", SSL_alert_desc_string_long(s->last_alert));
+    const char *how = sent    ? with
                       : stuck ? stuck
                               : "ksl: session aborted; OpenSSL can send no alert for this role and version";
     if (why)
@@ -295,7 +299,17 @@ static int abort_session(ksl_ssl *s, const char *why) {
     return sent ? KSL_OK : KSL_ERROR;
 }
 int ksl_tcp_abort(ksl_ssl *s) {
-    return tcp_only(s) ? abort_session(s, NULL) : KSL_ERROR;
+    return ksl_tcp_abort_with(s, SSL_AD_INTERNAL_ERROR);
+}
+int ksl_tcp_abort_with(ksl_ssl *s, int alert) {
+    if (!tcp_only(s))
+        return KSL_ERROR;
+    /* an AlertDescription (one byte) that is an error alert: neither close_notify nor user_canceled (RFC 9846 section 6.1) */
+    if (alert <= SSL_AD_CLOSE_NOTIFY || alert > 255 || alert == SSL_AD_USER_CANCELLED) {
+        ksl_ssl_set_error(s, KSL_E_BAD_ARG, "ksl: not an error alert");
+        return KSL_ERROR;
+    }
+    return abort_session(s, alert, NULL);
 }
 int ksl_tcp_shutdown(ksl_ssl *s) {
     if (!tcp_only(s))

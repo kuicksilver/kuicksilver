@@ -202,3 +202,9 @@ platforms, Windows). New function, no `KSL_OPT` or `KSL_GET` number. JNI
 Recount (2026-12-11): `ksl.h` declares 101 functions. The running totals above were counted by hand per entry and fell
 behind the header before the ICMP entries; no function was added after the last entry. Count the declarations of `ksl.h`
 for the next entry rather than adding to the last total.
+
+Under ABI 7 as well: `ksl_tcp_abort_with(ssl, alert)`, `ksl_tcp_abort` with an error alert of the caller's choice: the
+certificate's alert for a peer refused once its handshake had completed (a pin, a client CA reloaded meanwhile), where
+`ksl_tcp_abort` sends internal_error. The alert is chosen where OpenSSL lets a callback choose it, in an extension that is
+never sent: a TLS 1.2 client's ClientHello, as before, and now a TLS 1.3 server's NewSessionTicket, whose ticket callback
+could only fail with internal_error. JNI `KslNative.tcpAbort` and Kotlin `Ksl.tcpAbort` take the alert. 102 functions.

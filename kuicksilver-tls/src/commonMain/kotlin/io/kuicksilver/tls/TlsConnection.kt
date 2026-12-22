@@ -356,7 +356,7 @@ public class TlsConnection private constructor(
         // What follows the last flight is under the same deadline: the re-verification of a resumed session and a Tofu
         // first contact's store run the platform's or the application's code, which may wait on the network, and a
         // server's tickets wait for room on the transport. A refusal decided there stays the failure when the deadline
-        // passes while its alert is being written ([abort]).
+        // passes while its alert is being written ([refuse]).
         completedWithin(timeout) {
             handshakeLoop()
             handshakeLoopEndedForTest?.invoke(this)
@@ -545,10 +545,10 @@ public class TlsConnection private constructor(
                         // a ticket of the ECH partition resumes only under ECH: its name is hidden
                         verification.verify(cached.chain, reference!!, hiddenName = echOffered)
                     }
-                if (r is VerifyResult.Rejected) abort(TlsException.Verify(r.reason, presented))
+                if (r is VerifyResult.Rejected) refuse(r.reason)
             } else if (ctx.verifyMode == KslConst.VERIFY_OPENSSL) {
                 val r = verification.pinCheck(validated())
-                if (r is VerifyResult.Rejected) abort(TlsException.Verify(r.reason, presented))
+                if (r is VerifyResult.Rejected) refuse(r.reason)
             }
         } else {
             val pinnedClients = effective.clientAuth != ClientAuth.None && effective.trust is TrustConfig.Pinned
@@ -562,12 +562,12 @@ public class TlsConnection private constructor(
                 !anonymous
             ) {
                 val r = Verification(effective).pinCheck(validated())
-                if (r is VerifyResult.Rejected) abort(TlsException.Verify(r.reason, presented))
+                if (r is VerifyResult.Rejected) refuse(r.reason)
             }
             // a ReloadableCa reloaded since the ClientHello: the certificate must pass the bundle current now. Tickets OpenSSL
             // already sent in the handshake (not with pinned clients) are bound to the old bundle's session context, so they
             // resume nothing once it is replaced
-            if (!anonymous) (overrideCtx?.ctx ?: ctx).recheckClientChain(presented)?.let { abort(TlsException.Verify(it, presented)) }
+            if (!anonymous) (overrideCtx?.ctx ?: ctx).recheckClientChain(presented)?.let { refuse(it) }
             // explicit tickets: after the pin verdict (never before), six after a full handshake as KslContext's count for the other
             // servers (RFC 9846 appendix C.4), and one after a resumption (client tickets are single-use). TLS 1.3 only: OpenSSL
             // refuses the request on TLS 1.2, whose ticket travels in the handshake (renewed there on a resumption)
@@ -578,13 +578,23 @@ public class TlsConnection private constructor(
         }
     }
 
-    /** What [abort] refused the completed handshake with, kept for a deadline that passes while its alert leaves. */
+    /** What [refuse] refused the completed handshake with, kept for a deadline that passes while its alert leaves. */
     private var refusal: TlsException? = null
 
-    private suspend fun abort(e: TlsException): Nothing {
+    /**
+     * Refuses a peer whose handshake completed for OpenSSL, on both sides perhaps: RFC 9846 section 6.2, "it SHOULD send an
+     * appropriate fatal alert", the alert of [reason] as a refusal during the handshake sends it ([resume]), where OpenSSL
+     * can send one ([canSendFailureAlert]). Elsewhere nothing is sent, and [start] fails the transport. Never close_notify: the
+     * peer, whose handshake may have succeeded, would read a complete, empty stream.
+     */
+    private suspend fun refuse(reason: VerifyReason): Nothing {
+        val e = TlsException.Verify(reason, presented)
         refusal = e
-        lock.withLock { runCatching { Ksl.tcpShutdown(s()) } }
-        drainToTransport()
+        val alert = if (config.genericAlerts) 40 else reason.alertCode
+        if (lock.withLock { canSendFailureAlert() && Ksl.tcpAbort(s(), alert) }) {
+            drainToTransport()
+            alertSent = true
+        }
         close()
         throw e
     }
@@ -1535,7 +1545,10 @@ public class TlsConnection private constructor(
          * (the channels fail, the native session is freed).
          * Throws [TlsException]: [TlsException.Config] for a server configuration or a client without a reference identifier,
          * [TlsException.Verify], [TlsException.AlertReceived], or [TlsException.Protocol] (also after
-         * [TlsConfig.handshakeTimeout]). On failure the alert is flushed and `transportOut` is closed.
+         * [TlsConfig.handshakeTimeout]). On failure the alert is flushed and `transportOut` is closed. A server refused
+         * once the handshake had completed (its pins, over a trust OpenSSL verifies) gets its alert under TLS 1.2 only;
+         * under TLS 1.3 OpenSSL can send none there, and `transportOut` is cancelled with the failure instead: reset the
+         * transport then, so that the server does not take the end for a complete stream.
          */
         public suspend fun client(
             transportIn: ByteReadChannel,
@@ -1560,7 +1573,9 @@ public class TlsConnection private constructor(
         /**
          * Runs a server handshake over `transportIn`/`transportOut` and returns once it completed: the identity is chosen
          * (through [TlsConfig.sniSelector] when set) and a client certificate, when requested, passed [TlsConfig.trust]
-         * and the pins. Same [context], errors and failure handling as [client].
+         * and the pins. Same [context], errors and failure handling as [client]; here the alert after a completed
+         * handshake (a client certificate that misses the pins) goes out under TLS 1.3, and `transportOut` is cancelled
+         * instead under TLS 1.2.
          */
         public suspend fun server(
             transportIn: ByteReadChannel,
@@ -1601,6 +1616,9 @@ public class TlsConnection private constructor(
             if (failure == null && c.handshakeOver()) return c
             c.close()
             if (failure != null) c.handshakeOver() // the close during the handshake marked it: freed now
+            // a peer refused after its handshake completed that got no alert may take the end of the transport for the end of
+            // a complete stream: the transport fails, and its owner resets it
+            if (c.refusal != null && !c.alertSent) transportOut.cancel(keptCause(failure ?: c.refusal))
             // clean close: the alert already written stays readable for the peer. Under the drain lock, as every end of the
             // transport's output (closeTransportOutput); no pump holds it after a failed handshake (they start only after
             // one that succeeded, and the session is closed), so it waits only for room, within the caller's bound on start

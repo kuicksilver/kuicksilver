@@ -1988,6 +1988,92 @@ static void test_abort_sends_an_alert(void) {
     END();
 }
 
+static void test_abort_with_a_chosen_alert(void) {
+    SECTION("tcp_abort_with_sends_the_alert_asked_for");
+    /* RFC 9846 section 6.2: "Whenever an implementation encounters a fatal error condition, it SHOULD send an appropriate fatal
+       alert": a peer refused after its handshake completed (a pin, a reloaded client CA) gets the certificate's alert. The alert
+       does not depend on what tickets the server issues: with keys, without any, after tickets already sent, and with
+       KSL_OPT_NUM_TICKETS 0 before the verdict, as a server that pins its clients runs. */
+    static const int alerts[] = {SSL_AD_BAD_CERTIFICATE, SSL_AD_UNKNOWN_CA, SSL_AD_HANDSHAKE_FAILURE,
+                                 SSL_AD_INTERNAL_ERROR};
+    uint8_t keys[80] = {5}, out[512];
+    size_t n;
+    int alert = 0;
+    for (int kind = 0; kind < 3; kind++)
+        for (size_t a = 0; a < sizeof alerts / sizeof *alerts; a++) {
+            ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+            if (kind)
+                ksl_ctx_set_ticket_keys(sc, keys, 1);
+            ksl_ctx_set_option(sc, KSL_OPT_NUM_TICKETS, kind == 2 ? 2 : 0);
+            ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+            CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK && echo_bytes(c, s, 100), "TLS 1.3 handshake and data");
+            CHECK(ksl_tcp_abort_with(s, alerts[a]) == KSL_OK, "the server aborts with the alert asked for");
+            size_t sent = 0, k;
+            uint8_t held[2048];
+            while (ksl_tcp_drain(s, held + sent, sizeof held - sent, &k) == KSL_OK && k)
+                sent += k;
+            CHECK(sent > 0 && sent < 64, "one alert record leaves, no part of a ticket");
+            size_t used;
+            CHECK(ksl_tcp_feed(c, held, sent, &used) == KSL_OK && read_after_abort(c, &alert) == KSL_ERROR &&
+                      alert == (alerts[a] | 0x100),
+                  "the client receives it, not a clean end");
+            CHECK(ksl_tcp_write(s, out, 1, &n) == KSL_ERROR && ksl_tcp_shutdown(s) == KSL_ERROR,
+                  "the aborted session takes no more data and sends no close_notify");
+            ksl_ssl_free(c);
+            ksl_ssl_free(s);
+            ksl_ctx_free(cc);
+            ksl_ctx_free(sc);
+        }
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+    ksl_ctx_set_option(cc, KSL_OPT_MIN_VERSION, KSL_TLS1_2);
+    ksl_ctx_set_option(cc, KSL_OPT_MAX_VERSION, KSL_TLS1_2);
+    ksl_ctx_set_option(sc, KSL_OPT_MIN_VERSION, KSL_TLS1_2);
+    ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+    CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.2 handshake");
+    CHECK(ksl_tcp_abort_with(c, SSL_AD_BAD_CERTIFICATE) == KSL_OK && shuttle(c, s) > 0 &&
+              read_after_abort(s, &alert) == KSL_ERROR && alert == (SSL_AD_BAD_CERTIFICATE | 0x100),
+          "a TLS 1.2 client sends it too");
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
+    static const int refused[] = {SSL_AD_CLOSE_NOTIFY, SSL_AD_USER_CANCELLED, -1, 256};
+    c = tcp_client(cc, "server.test");
+    s = ksl_ssl_new(sc, KSL_MODE_TCP);
+    CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "handshake");
+    for (size_t i = 0; i < sizeof refused / sizeof *refused; i++)
+        CHECK(ksl_tcp_abort_with(c, refused[i]) == KSL_ERROR && last_code(c, NULL) == KSL_E_BAD_ARG,
+              "negative: a code that is no error alert is refused");
+    CHECK(echo_bytes(c, s, 100), "and the session goes on");
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
+    ksl_ctx_free(cc);
+    ksl_ctx_free(sc);
+    END();
+}
+/* Puts an extension of the type ksl_tcp_abort's callback is registered under into a client's ClientHello */
+static int private_ext_add_cb(SSL *ssl, unsigned int type, unsigned int context, const unsigned char **out,
+                              size_t *outlen, X509 *x, size_t chainidx, int *al, void *arg) {
+    (void)ssl, (void)type, (void)context, (void)x, (void)chainidx, (void)al, (void)arg;
+    *out = (const unsigned char *)"ab";
+    *outlen = 2;
+    return 1;
+}
+static void test_client_private_extension_is_ignored(void) {
+    SECTION("tcp_client_private_use_extension_is_ignored");
+    /* RFC 9846 section 4.2.2: "Servers MUST ignore unrecognized extensions", also one of the Private Use type ksl uses itself */
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+    CHECK(SSL_CTX_add_custom_ext(cc->ctx, 0xff5a, SSL_EXT_CLIENT_HELLO, private_ext_add_cb, NULL, NULL, NULL, NULL) ==
+              1,
+          "setup: the client sends the extension");
+    ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+    CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK && echo_bytes(c, s, 100), "the handshake completes");
+    CHECK(ksl_tcp_abort_with(s, SSL_AD_BAD_CERTIFICATE) == KSL_OK, "and the server can still end with an alert");
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
+    ksl_ctx_free(cc);
+    ksl_ctx_free(sc);
+    END();
+}
+
 /* Moves from a to b as much ciphertext as b's end of the pair has room for (shuttle drops what does not fit) */
 static size_t shuttle_room(ksl_ssl *a, ksl_ssl *b) {
     uint8_t buf[4096];
@@ -3561,6 +3647,8 @@ void run_tcp(void) {
     test_server_acknowledges_server_name();
     test_key_update_before_record_limit();
     test_abort_sends_an_alert();
+    test_abort_with_a_chosen_alert();
+    test_client_private_extension_is_ignored();
     test_abort_after_pending_messages();
     test_record_limits_per_cipher();
     test_legacy_version_must_be_0303();

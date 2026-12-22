@@ -537,6 +537,10 @@ int ksl_tcp_shutdown(ksl_ssl *);
    when it has no room for them, no alert follows and the error message says so. The session is failed either way: it takes no more
    data and never sends close_notify. Additive in ABI 7. */
 int ksl_tcp_abort(ksl_ssl *);
+/* ksl_tcp_abort with the error alert `alert` (RFC 9846 section 6.2) instead of internal_error: bad_certificate for a peer whose
+   certificate was refused once the handshake had completed. KSL_E_BAD_ARG, and the session goes on, for a code that is no error
+   alert (0, 90, above 255). Additive in ABI 7. */
+int ksl_tcp_abort_with(ksl_ssl *, int alert);
 
 /* --- packet protection keys --- */
 ksl_key *ksl_key_initial(const uint8_t *dcid, size_t len, int is_server, int direction, uint32_t version);

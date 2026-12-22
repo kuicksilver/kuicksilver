@@ -1348,7 +1348,7 @@ class TlsServerTest {
                 val (cd, sd) = connect(client, server)
                 val e = assertFailsWith<TlsException.Verify>("attempt $attempt") { withTimeout(10.seconds) { sd.await() } }
                 assertIs<VerifyReason.PinMismatch>(e.reason, "attempt $attempt: the pin is checked")
-                // the server's close_notify follows anything it sent: reading to the end has processed a ticket, if one came
+                // the server's alert follows anything it sent: reading to the end has processed a ticket, if one came
                 runCatching {
                     withTimeout(10.seconds) {
                         val c = cd.await()
