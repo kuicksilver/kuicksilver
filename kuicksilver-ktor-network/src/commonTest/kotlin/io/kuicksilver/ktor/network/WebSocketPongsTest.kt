@@ -589,9 +589,18 @@ class WebSocketPongsTest {
             c.peer.flushAndClose()
         }
 
-    /** The same while the Pong is inside its write: it is cut there, and the output is reset, never ended in order. */
+    /**
+     * The same while the Pong is inside its write: it is cut there, nothing the session staged behind it follows it (a data
+     * frame, a Pong of its own, its Close), and the output is reset, never ended in order.
+     */
     @Test
-    fun negative_aCancelledWritersEndResetsBehindACutPong() =
+    fun negative_aCancelledWritersEndResetsBehindACutPong() {
+        val message = frame(0x82, bytes(1))
+        val pong = frame(0x8A, "own".encodeToByteArray())
+        for (staged in listOf(message, pong, close(1000), pong + message + close(1000))) resetsBehindACutPong(staged)
+    }
+
+    private fun resetsBehindACutPong(staged: ByteArray) =
         runTest {
             val peer = ByteChannel()
             val wire = ByteChannel()
@@ -604,8 +613,10 @@ class WebSocketPongsTest {
             peer.flush()
             runCurrent()
             assertTrue(output.waiting, "inside the write of the Pong")
-            session.writeFully(frame(0x82, bytes(1))) // staged behind it
+            assertEquals(3L, output.flushed, "the Pong is all that was written")
+            session.writeFully(staged)
             endedByACancelledWriter(session) { output.closed = false }
+            assertEquals(3L, output.flushed, "nothing follows the cut Pong")
             assertTrue(!session.awaitWebSocketOutputHold())
             assertTrue(session.isWebSocketFrameCut(), "the engine resets the transport")
             assertNotNull(wire.closedCause, "reset, not ended in order")
@@ -749,8 +760,12 @@ class WebSocketPongsTest {
         var closed = false
         var waiting = false
 
+        /** What the last flush left on [wire] to be read: all that was written, when nobody reads and [autoFlush] is on. */
+        var flushed = 0L
+
         override suspend fun flush() {
             wire.flush()
+            flushed = wire.availableForRead.toLong()
             if (!closed) return
             waiting = true
             try {
