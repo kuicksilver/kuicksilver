@@ -1508,6 +1508,110 @@ class ConnectUdpTest {
             }
         }
 
+    /**
+     * A CancellationException the resolver throws itself is a resolution that failed, not the request's cancellation: the
+     * request is answered (section 3.1: "the UDP proxy MUST reject the request"), a timeout of the resolver's own as
+     * `dns_timeout`, and serve returns.
+     */
+    @Test fun negative_aResolversOwnCancellationIsAnswered() =
+        h3Test {
+            // no serveAll: the test serves each request itself, to see how the call ends
+            val rig =
+                ProxyRig(H3Pair.open(serverSettings = proxySettings)) { f ->
+                    UdpProxyConfig(
+                        targetFilter = UdpTargetFilter.AllowAll,
+                        resolver =
+                            UdpProxyResolver { host ->
+                                when (host) {
+                                    "timeout.example" -> withTimeout(1.milliseconds) { awaitCancellation() }
+                                    else -> throw CancellationException("the resolver's own")
+                                }
+                            },
+                        resolveTimeout = kotlin.time.Duration.INFINITE, // only the resolver ends the lookup
+                        socketFactory = f,
+                    )
+                }
+            rig.use { r ->
+                var refused = 0L
+                for ((host, status, error) in listOf(
+                    Triple("timeout.example", 504, "dns_timeout"),
+                    Triple("cancelled.example", 502, "dns_error"),
+                    Triple("cancelled.example", 502, "dns_error"), // the client's lookups are given back
+                )) {
+                    val served = CompletableDeferred<Throwable?>()
+                    r.background {
+                        val request = r.pair.server.acceptRequest()
+                        served.complete(runCatching { r.proxy.serve(request) }.exceptionOrNull())
+                    }
+                    val e =
+                        withTimeout(10.seconds) {
+                            assertFailsWith<Http3Exception.ConnectRejected>(host) { r.pair.client.connectUdp(template, host, 53) }
+                        }
+                    assertEquals(status, e.status, host)
+                    assertEquals("proxy; error=$error", e.headers["proxy-status"], host)
+                    assertEquals(null, withTimeout(10.seconds) { served.await() }, "serve() threw for $host")
+                    assertEquals(++refused, r.proxy.stats.requestsRefused)
+                    assertEquals(0, r.proxy.activeTunnels.value)
+                }
+                assertEquals(0, r.socketsOpened.load())
+            }
+        }
+
+    /** A serve() cancelled while the name is resolved stays a cancellation: the lookup is cancelled and the request reset. */
+    @Test fun negative_aCancelledServeDuringResolutionIsNotAnswered() =
+        h3Test {
+            val asked = CompletableDeferred<Unit>()
+            val rig =
+                ProxyRig(H3Pair.open(serverSettings = proxySettings)) { f ->
+                    UdpProxyConfig(
+                        targetFilter = UdpTargetFilter.AllowAll,
+                        resolver =
+                            UdpProxyResolver {
+                                asked.complete(Unit)
+                                try {
+                                    awaitCancellation()
+                                } catch (_: CancellationException) {
+                                    throw CancellationException("the resolver's own words")
+                                }
+                            },
+                        resolveTimeout = kotlin.time.Duration.INFINITE,
+                        socketFactory = f,
+                    )
+                }
+            rig.use { r ->
+                val client = CompletableDeferred<Throwable?>()
+                r.background { client.complete(runCatching { r.pair.client.connectUdp(template, "slow.example", 53) }.exceptionOrNull()) }
+                val request = withTimeout(10.seconds) { r.pair.server.acceptRequest() }
+                val served = CompletableDeferred<Throwable?>()
+                val serving = r.background { served.complete(runCatching { r.proxy.serve(request) }.exceptionOrNull()) }
+                asked.await()
+                serving.cancel()
+                assertTrue(withTimeout(10.seconds) { served.await() } is CancellationException)
+                assertEquals(Http3ErrorCode.REQUEST_CANCELLED, h3Code(withTimeout(10.seconds) { client.await() }!!))
+                assertEquals(0L, r.proxy.stats.requestsRefused)
+                assertEquals(0, r.proxy.activeTunnels.value)
+            }
+        }
+
+    /** A CancellationException a tunnel's socket throws itself is a socket that failed: the tunnel ends (section 3.1). */
+    @Test fun negative_aSocketsOwnCancellationClosesTheTunnel() =
+        h3Test {
+            for (sending in listOf(false, true)) {
+                val rig =
+                    rig { f ->
+                        UdpProxyConfig(targetFilter = UdpTargetFilter.AllowAll, socketFactory = { a -> SelfCancellingIo(f(a), sending) })
+                    }
+                rig.use { r ->
+                    val tunnel = r.pair.client.connectUdp(template, "192.0.2.50", 5000)
+                    if (sending) tunnel.send("x".encodeToByteArray())
+                    val e = assertFailsWith<Exception> { withTimeout(10.seconds) { tunnel.stream.capsules.collect { } } }
+                    assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "sending=$sending")
+                    withTimeout(10.seconds) { r.proxy.activeTunnels.first { it == 0 } }
+                    withTimeout(10.seconds) { r.socketsClosed.receive() }
+                }
+            }
+        }
+
     /** An AF_INET target socket reports IPv6 as without DF (it cannot reach IPv6 at all): later IPv6 targets are unaffected. */
     @Test fun anIpv4SocketReportingIpv6DoesNotRefuseIpv6Targets() =
         h3Test {
@@ -2431,6 +2535,18 @@ internal fun h3Code(e: Throwable): Long? =
             else -> null
         }
     }
+
+/** A socket whose send ([sending]) or receive throws a CancellationException of its own. */
+private class SelfCancellingIo(
+    private val inner: io.kuicksilver.quic.DatagramIo,
+    private val sending: Boolean,
+) : io.kuicksilver.quic.DatagramIo by inner {
+    override suspend fun receive(into: io.kuicksilver.quic.PacketBatch): Int =
+        if (sending) inner.receive(into) else throw CancellationException("the socket's own")
+
+    override suspend fun send(batch: io.kuicksilver.quic.PacketBatch): Int =
+        if (sending) throw CancellationException("the socket's own") else inner.send(batch)
+}
 
 /** A socket whose [close] closes [inner], tells [onClose] and then throws. */
 private class ThrowingClose(

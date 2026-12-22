@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- CONNECT-UDP proxy: a request whose `UdpProxyConfig.resolver` throws a CancellationException of its own is answered, 504
+  with `dns_timeout` for the resolver's own `withTimeout`, else 502 with `dns_error`, and counted as refused (RFC 9298
+  section 3.1). A tunnel whose `socketFactory` socket throws one from `receive` or `send` ends as with any other socket
+  failure.
 - HTTP/3: the never-indexed marks of the headers given to `connectUdp`, `webTransport` and `acceptWebTransport`
   (`Http3Headers.withNeverIndexed`, or received with the bit) are kept, so those field lines go as literals with QPACK's
   'N' bit (RFC 9204 section 7.1.3), beside the fields these calls add.

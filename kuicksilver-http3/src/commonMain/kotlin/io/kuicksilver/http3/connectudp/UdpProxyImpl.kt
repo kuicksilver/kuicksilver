@@ -48,8 +48,11 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -407,14 +410,22 @@ internal class UdpProxyImpl(
                         completedWithin(config.resolveTimeout) {
                             try {
                                 Result.success(resolve(h.name, client))
-                            } catch (e: CancellationException) {
-                                throw e
                             } catch (e: Throwable) {
+                                rethrowIfCancelled(e)
                                 Result.failure(e)
                             }
                         } ?: return refuse(request, answered, 504, "dns_timeout")
-                    if (r.exceptionOrNull() is ResolverBusyException) return refuse(request, answered, 503, "dns_error")
-                    val list = r.getOrNull() ?: return refuse(request, answered, 502, "dns_error")
+                    val list =
+                        r.getOrElse { e ->
+                            return when (e) {
+                                is ResolverBusyException -> refuse(request, answered, 503, "dns_error")
+
+                                is TimeoutCancellationException -> refuse(request, answered, 504, "dns_timeout")
+
+                                // the resolver's own
+                                else -> refuse(request, answered, 502, "dns_error")
+                            }
+                        }
                     list.filter { it.size == 4 || it.size == 16 }.ifEmpty { return refuse(request, answered, 502, "dns_error") }
                 }
             }
@@ -702,6 +713,14 @@ internal class UdpProxyImpl(
     }
 }
 
+/**
+ * In a catch around the application's code (a resolver, a socket): throws when this coroutine itself was cancelled. A
+ * CancellationException thrown while it is active is the callee's own (its `withTimeout`, say): a failure like any other.
+ */
+private suspend fun rethrowIfCancelled(e: Throwable) {
+    if (e is CancellationException) currentCoroutineContext().ensureActive()
+}
+
 /** Why a tunnel ended. */
 private enum class End { ClientFin, ClientGone, SocketFailed, Idle, Unreachable }
 
@@ -748,27 +767,24 @@ private class ProxyTunnel(
                             try {
                                 capsules.capsules.collect { }
                                 end.complete(End.ClientFin)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
+                            } catch (e: Throwable) {
+                                rethrowIfCancelled(e)
                                 end.complete(End.ClientGone)
                             }
                         },
                         launch {
                             try {
                                 capsules.datagrams.collect { up(it) }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
+                            } catch (e: Throwable) {
+                                rethrowIfCancelled(e)
                                 end.complete(End.SocketFailed)
                             }
                         },
                         launch {
                             try {
                                 down()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
+                            } catch (e: Throwable) {
+                                rethrowIfCancelled(e)
                                 end.complete(End.SocketFailed)
                             }
                         },

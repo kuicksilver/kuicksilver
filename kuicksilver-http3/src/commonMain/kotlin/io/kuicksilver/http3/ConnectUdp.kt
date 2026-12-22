@@ -264,7 +264,8 @@ public fun interface UdpTargetFilter {
 public fun interface UdpProxyResolver {
     /**
      * The IPv4 (4 bytes) and IPv6 (16 bytes) addresses of [host], in order of preference; empty or an exception when it
-     * has none. Cancelled at the proxy's `resolveTimeout`.
+     * has none. Cancelled at the proxy's `resolveTimeout`. A CancellationException of the resolver's own is an exception like
+     * any other: the request is answered 502 with `dns_error`, or 504 with `dns_timeout` for a `withTimeout` that ran out.
      */
     public suspend fun resolve(host: String): List<ByteArray>
 
