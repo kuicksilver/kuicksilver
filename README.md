@@ -35,15 +35,13 @@ drop-in Ktor client and server engines.
 ## See it work
 
 Each sample is a Gradle build of its own that takes the library by coordinates, the way your project would; the commands
-run from the repository root. CI builds every one of them. How a sample takes the library, keeps its versions and builds
+run from the repository root. How a sample takes the library, keeps its versions and builds
 when copied out: [samples/README.md](samples/README.md).
 
 **[compose-demo](samples/compose-demo/README.md)**, Android and iOS: a download over Kuicksilver's HTTP/3 keeps going when
 the phone moves from Wi-Fi to the mobile network, while the same download over TCP next to it (OkHttp on Android) breaks.
-The release gate checks it on an Android emulator (`MigrationDemoAndroidTest`): the default network goes off at 30 % of a
-20 MiB download, and the HTTP/3 download must complete after a `connectionMigrated` event while the OkHttp one must fail.
-On a phone it is the manual check in the sample's README; the iOS app has the same screen, but the simulator has no
-mobile network, so the switch has not been shown on iOS. The app also compares the two under packet loss and shows why
+It has been seen on an Android emulator; the sample's README says how to try it on a phone. The iOS app has the same
+screen, but the simulator has no mobile network, so the switch has not been shown on iOS. The app also compares the two under packet loss and shows why
 a request did not use HTTP/3. Guide: [connection
 migration](docs/guide/client-http3.md#connection-migration).
 
