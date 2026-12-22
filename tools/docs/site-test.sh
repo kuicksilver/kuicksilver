@@ -244,8 +244,8 @@ import importlib.util
 spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 for s in (m.SCRIPT, m.HEAD_SCRIPT): assert "</script" not in s.lower() and "<!--" not in s and "http" not in s
 ' && pass "two inline scripts per page (one before the first paint), nothing loaded by URL, no end tag, comment or URL inside it" || fail "page script"
-grep -qF 'if (s && (!sections || (every(t) && !named)))' "$q" \
-  && pass "search: a page is listed once (its section hit, not the page too, when a section heading has every term)" || fail "search page once"
+grep -qF 'if (s && (!sections || every(t))) hits.push({ s: s + (every(t) ? 10.5 : 0.5), u: p.u' "$q" \
+  && pass "search: a page whose title has every term comes before the sections; any other only when none of its sections matched" || fail "search page first"
 "$py" -I -B -c '
 import importlib.util, re
 spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -618,6 +618,7 @@ has("changelog", '<a href="changelog-0-3-0.html">0.3.0 (2027-01-02)</a>', '<a hr
 assert not os.path.exists(os.path.join(d, "guide", "changelog-unreleased.html"))
 has("changelog-0-3-0", '>0.3.0 (2027-01-02)</h1>', 'aria-current="true">Changelog</a>', "kuicksilver-bom:0.1.0")
 has("index", '<span id="before"></span>', '<dt><a href="install.html">Install</a></dt><dd>How to add it.</dd>')
+assert '"a":"How to add it."' in open(os.path.join(d, "search-index.js"), encoding="utf-8").read()
 assert "changelog-0-3-0.html" not in r("tls") and ">Changelog</a>" in r("tls")
 s = open(os.path.join(d, "search-index.js"), encoding="utf-8").read()
 for w in ('"Install"', '"Which module"', '"Samples"', '"Status and stability"', '"Changelog"'): assert w in s, w

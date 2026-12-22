@@ -457,15 +457,18 @@ SCRIPT = r"""
       // the inline code of each section (exception names, messages, options): found in its section, weakly
       var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
       var all = Object.keys(k).map(code).join(" ");
-      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
-      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
+      // p.a: the line of nav.toml that says what the page is about ("What changed in each release.")
+      var about = (p.a || "").toLowerCase();
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all,
+        function (w) { return about.indexOf(w) >= 0 || hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
       p.h.forEach(function (h, j) {
         var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
-        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; }
       });
-      // the page itself only when its title has every term and no section heading has them all, or no section
-      // matched: one page is listed once (a section hit leads into it already)
-      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      // the page itself when its title has every term, before any section ("android": the Android page), or when no
+      // section matched (a section hit leads into the page already)
+      if (s && (!sections || every(t))) hits.push({ s: s + (every(t) ? 10.5 : 0.5), u: p.u, t: p.t, sub: "" });
     });
     hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
     if (!hits.length) return message(say("noresults", "No results"));
@@ -1797,9 +1800,14 @@ def snippet(text, limit=160):
 
 
 def search_index(base):
-    """search-index.js of a version directory: the guide pages but its index, the English "How we verify" pages and the
+    """search-index.js of a version directory: the guide pages (each with nav.toml's line about it) but its index, the English "How we verify" pages and the
     RFC pages (a search for "RFC 9000" or a section's title finds its requirements)."""
-    entries = []
+    entries, about = [], {}
+    try:   # what nav.toml says of each page: the lines of the guide's index page
+        with open(os.path.join(base, "guide", "index.html"), encoding="utf-8", errors="replace") as fh:
+            about = dict(re.findall(r'<dt><a href="([a-z0-9-]+\.html)">[^<]*</a></dt><dd>([^<]+)</dd>', fh.read()))
+    except OSError:
+        pass
     for section in ("guide", "verify", "rfc"):
         d = os.path.join(base, section)
         if not os.path.isdir(d):
@@ -1811,6 +1819,8 @@ def search_index(base):
             p.feed(open(os.path.join(d, f), encoding="utf-8", errors="replace").read())
             p.close()
             entry = {"u": f"{section}/{f}", "s": section, "t": p.title or f[:-5], "h": p.heads, "x": snippet(p.para or "")}
+            if section == "guide" and f in about:
+                entry["a"] = html.unescape(about[f])
             codes = {} if section == "guide" and f.startswith(HISTORY) else p.code_terms()   # it names every option ever changed
             if codes:
                 entry["k"] = codes   # an older page script ignores it
