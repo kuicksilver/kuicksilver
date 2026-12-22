@@ -12,9 +12,16 @@ it in production yet ([stability](../stability.md)).
 
 ## 1. Add the dependencies
 
+In a Kotlin/JVM project built with Gradle:
+
 <!-- guide-sync: not compiled (a Gradle build script) -->
 ```kotlin
 // build.gradle.kts
+plugins {
+    kotlin("jvm") version "2.4.20"
+    application // the "run" task
+}
+repositories { mavenCentral() }
 dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
     implementation(platform("io.ktor:ktor-bom:3.6.1")) // Kuicksilver needs Ktor 3.6.x
@@ -23,9 +30,11 @@ dependencies {
     implementation("io.ktor:ktor-server-core")
     runtimeOnly("org.slf4j:slf4j-simple:2.0.17") // prints the server's log
 }
+// ./gradlew run starts the server, ./gradlew run -Pmain=ClientKt the client
+application { mainClass.set(providers.gradleProperty("main").orElse("ServerKt")) }
 ```
 
-This is a JVM project. For Android, iOS and Kotlin/Native, see [Install](../install.md#gradle).
+For Android, iOS and Kotlin/Native, see [Install](../install.md#gradle).
 
 ## 2. Make a test certificate
 
@@ -50,7 +59,7 @@ On macOS, use Homebrew's `openssl`: the system's is LibreSSL, which cannot run t
 ## 3. Run the server
 
 ```kotlin
-// Server.kt
+// src/main/kotlin/Server.kt
 // guide:quickstart:server-imports
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.httpVersion
@@ -72,7 +81,13 @@ fun main() {
 }
 ```
 
-Start it from that directory, then ask it from another terminal:
+Start it in the project's directory, where the certificate is:
+
+```sh
+./gradlew run
+```
+
+It runs until you press Ctrl+C. Ask it from another terminal, in the same directory:
 
 ```sh
 curl --cacert ca.pem https://localhost:8443/
@@ -90,10 +105,10 @@ below speaks HTTP/3 itself.
 ## 4. Run the client
 
 <a id="3-a-client"></a>
-With the server still running:
+With the server still running, add the client:
 
 ```kotlin
-// Client.kt
+// src/main/kotlin/Client.kt
 // guide:quickstart:client-imports
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -113,6 +128,12 @@ suspend fun main() {
     }
     client.close()
 }
+```
+
+Run it in the second terminal:
+
+```sh
+./gradlew -q run -Pmain=ClientKt
 ```
 
 ```text
