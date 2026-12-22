@@ -323,7 +323,8 @@ class ReloadableCaTest {
             s0.getOrThrow().close()
             val (c1, s1) = gated(fwd, client, server) { r.reload(weak) }
             assertIs<VerifyReason.WeakKey>(assertIs<TlsException.Verify>(s1.exceptionOrNull()).reason, "the recheck: CA key too small")
-            c1.getOrNull()?.close()
+            c1.getOrThrow().assertRefusedWith(42, "the client's handshake was over: it reads the alert")
+            c1.getOrThrow().close()
             assertIs<VerifyReason.WeakKey>(refused(client, server), "a fresh handshake under the weak bundle is refused alike")
         }
 
@@ -344,7 +345,8 @@ class ReloadableCaTest {
             s0.getOrThrow().close()
             val (c1, s1) = gated(fwd, crossClient(), server) { r.reload(crossSignedByY) }
             assertIs<VerifyReason.PinMismatch>(assertIs<TlsException.Verify>(s1.exceptionOrNull()).reason, "the new path has no pin")
-            c1.getOrNull()?.close()
+            c1.getOrThrow().assertRefusedWith(42, "the client's handshake was over: it reads the alert")
+            c1.getOrThrow().close()
             assertIs<VerifyReason.PinMismatch>(refused(crossClient(), server), "as a fresh handshake under the new bundle")
         }
 

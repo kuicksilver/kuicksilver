@@ -509,7 +509,12 @@ plaintext; `shutdown()` sends what is still queued and `close_notify`, waits for
 all at the latest, also when the peer stopped reading. `close()` ends the connection at once. Cancelling the job of the
 `context` passed to `client`/`server` ends it the same way: `input` and `output` fail and the native session is freed,
 without a `close()`. When the transport fails (a reset), the `TlsException.Protocol` of the handshake or of the input
-carries the transport's failure as its cause.
+carries the transport's failure as its cause; what the peer sent before a write failed is read first.
+
+A handshake that fails closes `transportOut` after its alert. When it refused the peer and could send no alert (the pins of a
+TLS 1.3 client over a trust OpenSSL verifies, those of a TLS 1.2 server), or the call was cancelled or failed otherwise
+once the handshake had completed, `transportOut` is cancelled with a `TlsException` instead: reset the transport then, so
+that the peer does not take its end for a complete stream.
 
 ## Key logging
 

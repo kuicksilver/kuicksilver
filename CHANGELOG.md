@@ -177,6 +177,23 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: a frame that finds no room in the packet (a DATAGRAM larger than the anti-amplification budget of an address not
   validated yet) no longer lets several packets with nothing but an ACK leave in its place: one at most for each
   ack-eliciting packet received (RFC 9000 section 13.2.1), and the budget stays for what fits.
+- TLS over TCP: a peer whose certificate is refused once the handshake completed (a pin over a CA OpenSSL verifies, a
+  client CA reloaded meanwhile) gets the certificate's alert, `bad_certificate` (42) for a pin, as over QUIC and during the
+  handshake (RFC 9846 section 6.2), or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose
+  handshake had succeeded read an empty, complete stream. OpenSSL can send no alert there for a TLS 1.3 client and a TLS
+  1.2 server: `transportOut` is cancelled with a `TlsException` instead of closed, and its owner resets the transport. The
+  same holds when the alert is cut short, or the call is cancelled or fails once the handshake completed (RFC 9846
+  section 6.1).
+- TLS over TCP: what the peer sent before this side's writes failed stays readable: `TlsConnection.input` delivers it, then
+  the failure. A server that answers early and closes under a request body still being written (413, 401) had its answer
+  dropped with the first failed write. An output the application cancels with a cause ends `input` with that cause; where
+  this side can send its alert, what was not decrypted by then is not read any more (RFC 9846 section 6.2).
+- TLS over TCP: a transport or an output that fails with a `CancellationException` of someone else (the socket's owner was
+  cancelled, the application cut its stream with one) fails the connection as any other failure does: `input` and
+  `output` of a `TlsConnection` end with a `TlsException`, and so does a handshake. Such a cancellation ended the pump
+  that met it and left the channels open, so a writer of a long body waited for good.
+- TLS over TCP: `TlsConnection.shutdown()` releases the native session also when its caller is cancelled while it runs, or
+  was cancelled before (`finally { tls.shutdown() }`); the connection stayed open then, and its native session with it.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and
@@ -997,6 +1014,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- TLS over TCP: a write that has to wait for the rest of a handshake message the peer sent in several records (RFC 9846
+  section 5.1) waits for it without doing any work meanwhile, goes out once it came, and fails with the connection when
+  the peer's side ends before it.
 - Release privacy scan (`tools/check/build-paths.py`): it now also reads UTF-16 LE and BE strings, the members of gzip,
   bzip2, xz, tar and static archives and what those containers hold outside their members (a zip's comment and extra
   fields, gzip and pax headers), and the base64 payload of the provenance bundle, and fails on an e-mail address off an

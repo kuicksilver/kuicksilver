@@ -376,9 +376,12 @@ public actual object Ksl {
 
     public actual fun tcpShutdown(ssl: Long): Int = sslCheck(ssl, KslNative.tcpShutdown(ssl))
 
-    public actual fun tcpAbort(ssl: Long): Boolean = KslNative.tcpAbort(ssl) == KslConst.OK
+    public actual fun tcpAbort(
+        ssl: Long,
+        alert: Int,
+    ): Boolean = KslNative.tcpAbort(ssl, alert) == KslConst.OK
 
-    /** write/read: bytes >= 0, or the negated KslConst code (-WANT_READ, -EOF) for the caller to act on. */
+    /** write/read: bytes >= 0, or the negated KslConst code (-WANT_READ, -WANT_WRITE, -EOF) for the caller to act on. */
     private fun tcpCode(
         ssl: Long,
         r: Int,
@@ -387,6 +390,7 @@ public actual object Ksl {
             -1 -> throw sslError(ssl)
             -2 -> -KslConst.WANT_READ
             -3 -> -KslConst.EOF
+            -4 -> -KslConst.WANT_WRITE
             else -> r
         }
 

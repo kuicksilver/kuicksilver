@@ -309,6 +309,12 @@ public expect object Ksl {
         capacity: Int,
     ): Int
 
+    /**
+     * `ksl_tcp_write`: the plaintext bytes taken (one record's worth at most), or a negated [KslConst] code with none taken:
+     * `-WANT_WRITE`, the session's pair is full (drain with [tcpDrain], then retry); `-WANT_READ`, a handshake message of the
+     * peer has arrived only in part (retry once more ciphertext was fed and read; nothing drained changes that). A retry has
+     * the same bytes and length.
+     */
     public fun tcpWrite(
         ssl: Long,
         data: ByteArray,
@@ -326,11 +332,15 @@ public expect object Ksl {
     public fun tcpShutdown(ssl: Long): Int
 
     /**
-     * `ksl_tcp_abort`: fails the session with a fatal internal_error alert instead of close_notify. True when the alert is
+     * `ksl_tcp_abort_with`: fails the session with the fatal [alert] (internal_error unless told otherwise) instead of
+     * close_notify. True when the alert is
      * queued (drain it with [tcpDrain]); false when OpenSSL can send none for this role and version (a TLS 1.3 client, a TLS
      * 1.2 server) or the session is not established. The session takes no more data either way.
      */
-    public fun tcpAbort(ssl: Long): Boolean
+    public fun tcpAbort(
+        ssl: Long,
+        alert: Int = 80,
+    ): Boolean
 
     // keys
     public fun keyInitial(

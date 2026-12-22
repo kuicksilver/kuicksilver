@@ -473,6 +473,7 @@ public actual object Ksl {
         when (rc) {
             KSL_OK -> n.toInt()
             KSL_WANT_READ -> -KslConst.WANT_READ
+            KSL_WANT_WRITE -> -KslConst.WANT_WRITE
             KSL_EOF -> -KslConst.EOF
             else -> throw sslError(ssl)
         }
@@ -535,7 +536,10 @@ public actual object Ksl {
 
     public actual fun tcpShutdown(ssl: Long): Int = sslCheck(ssl, ksl_tcp_shutdown(ssl(ssl)))
 
-    public actual fun tcpAbort(ssl: Long): Boolean = ksl_tcp_abort(ssl(ssl)) == KSL_OK
+    public actual fun tcpAbort(
+        ssl: Long,
+        alert: Int,
+    ): Boolean = ksl_tcp_abort_with(ssl(ssl), alert) == KSL_OK
 
     public actual fun keyInitial(
         dcid: ByteArray,

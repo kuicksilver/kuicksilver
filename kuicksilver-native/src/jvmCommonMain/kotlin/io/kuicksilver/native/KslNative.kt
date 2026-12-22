@@ -240,7 +240,7 @@ internal object KslNative {
         capacity: Int,
     ): Int
 
-    /** feed/drain: bytes moved, -1 error. write/read: bytes, -2 WANT_READ, -3 EOF, -1 error. shutdown: KSL code. */
+    /** feed/drain: bytes moved, -1 error. write/read: bytes, -2 WANT_READ, -3 EOF, -4 WANT_WRITE, -1 error. shutdown: KSL code. */
     @JvmStatic external fun tcpFeed(
         ssl: Long,
         data: ByteArray,
@@ -271,7 +271,10 @@ internal object KslNative {
 
     @JvmStatic external fun tcpShutdown(ssl: Long): Int
 
-    @JvmStatic external fun tcpAbort(ssl: Long): Int
+    @JvmStatic external fun tcpAbort(
+        ssl: Long,
+        alert: Int,
+    ): Int
 
     @JvmStatic external fun keyInitial(
         dcid: ByteArray,

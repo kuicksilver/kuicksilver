@@ -152,11 +152,11 @@ struct ksl_ssl {
     /* KSL_OPT_NUM_TICKETS 0: set by ksl_ssl_new_session_ticket, the only way such a session gets a ticket (after the pin verdict) */
     int ticket_authorized;
     /* TCP mode */
-    BIO *net;        /* our end of the bio pair */
-    int abort_alert; /* ksl_tcp_abort: the next ticket (server) or ClientHello (client) fails with internal_error */
+    BIO *net; /* our end of the bio pair */
+    int abort_alert; /* ksl_tcp_abort: the next ticket (server) or ClientHello (client) fails with this alert (0: none asked) */
     uint8_t *pending_write;
     size_t
-        pending_write_len; /* a copy of the bytes of the write ksl_tcp_write left pending in OpenSSL (WANT_READ), for ksl_tcp_abort */
+        pending_write_len; /* a copy of the bytes of the write ksl_tcp_write left pending in OpenSSL (WANT_WRITE), for ksl_tcp_abort */
     int pending_write_unkept; /* such a write is pending but its copy could not be made (malloc failed) */
     SSL_SESSION *new_sessions[KSL_CLIENT_TICKETS];
     int new_sessions_n;           /* client: tickets not yet handed out by ksl_ssl_get1_session, oldest first */
