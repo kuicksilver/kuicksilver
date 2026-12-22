@@ -4554,6 +4554,9 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAl
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.negative_anH3OnlyNameIsRefusedOverTcpWithNoApplicationProtocol
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.negative_h3IsNeverSelectedOverTcp
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.theConnectorsTcpConfigurationsTakeHttp11ForAClientWithoutAlpn
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTcpSlotTest.aStopGivesTheSlotBack
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTcpSlotTest.negative_aHandlerThatOutlivesItsSocketKeepsTheAddressCount
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTcpSlotTest.negative_aHandlerThatOutlivesItsSocketKeepsTheSlot
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.aFailedTlsHandshakeIsLoggedAtDebug
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.certificateKeyTypeIsRead
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.h2OverTls12WhenHttp2On
@@ -4677,6 +4680,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebTrans
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebTransportTest.webTransportOffByDefault
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.TcpLimitsTest.atTheLimitAcceptingStops
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.TcpLimitsTest.limitsAreValidated
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.TcpLimitsTest.negative_aLeaseIsHeldUntilTheLastOfItsJobs
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.TcpLimitsTest.negative_failedAcceptReturnsItsSlot
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.TcpLimitsTest.negative_perIpExcessClosedBeforeTls
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.TcpLimitsTest.negative_perIpKeyNeverResolves

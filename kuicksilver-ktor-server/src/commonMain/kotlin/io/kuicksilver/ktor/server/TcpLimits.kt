@@ -4,7 +4,11 @@
 
 package io.kuicksilver.ktor.server
 
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -17,8 +21,10 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * accepting and the kernel backlog holds new clients (Go `x/net/netutil.LimitListener`, Jetty `ConnectionLimit`, nginx
  * `worker_connections`); a client is counted per address ([maxPerIp], by [peerIpKey]) right after `accept()`, the earliest
  * its address is known, and refused over the limit (nginx stream `limit_conn`, Envoy `connection_limit`). Each accepted
- * client holds a [TcpLease] that gives both back once, when its socket's job completes; a socket whose release hangs past
- * the abort wait ([closeWithin]) is given up then, so its descriptor can briefly outlive its slot.
+ * client holds a [TcpLease] that gives both back once, when its socket is released and its connection's coroutine is over
+ * ([TcpLease.releaseAfter]): a handler may work on after its response, also when the client is gone, and the limits bound
+ * those handlers with their connections. A socket whose release hangs past the abort wait ([closeWithin]) is given up then,
+ * so its descriptor can briefly outlive its slot.
  *
  * The per-address counts belong to the accept loop's coroutine alone (no lock on the accept path); a lease released from
  * any other thread hands its address back through [left], which the loop takes in before it counts the next client.
@@ -40,10 +46,13 @@ internal class TcpLimits(
     /** Address keys of released leases, for the accept loop to take off [perIp]; at most one per open connection. */
     private val left = Channel<String>(Channel.UNLIMITED)
 
-    private val open = AtomicInt(0)
+    private val open = MutableStateFlow(0)
 
     /** Accepted connections not released yet (a slot the loop holds for an `accept()` still waiting is not one). */
-    val connections: Int get() = open.load()
+    val connections: Int get() = open.value
+
+    /** [connections], to wait on (tests): an address given back may connect again once the count says so. */
+    val held: StateFlow<Int> get() = open
 
     /** Waits for a free slot; the next `accept()` may then run. */
     suspend fun awaitSlot() = slots.acquire()
@@ -53,7 +62,7 @@ internal class TcpLimits(
 
     /** The lease of the slot [awaitSlot] took, for the client `accept()` returned. */
     fun lease(): TcpLease {
-        open.addAndFetch(1)
+        open.update { it + 1 }
         return TcpLease(this)
     }
 
@@ -87,7 +96,7 @@ internal class TcpLimits(
 
     internal fun released(lease: TcpLease) {
         lease.ipKey?.let { left.trySend(it) } // an unlimited channel that is never closed: never fails
-        open.addAndFetch(-1)
+        open.update { it - 1 }
         slots.release()
     }
 }
@@ -103,5 +112,11 @@ internal class TcpLease(
 
     fun release() {
         if (done.compareAndSet(false, true)) limits.released(this)
+    }
+
+    /** Releases the lease once every one of [jobs] has completed, in whatever order and however they end. */
+    fun releaseAfter(vararg jobs: Job) {
+        val running = AtomicInt(jobs.size)
+        for (job in jobs) job.invokeOnCompletion { if (running.addAndFetch(-1) == 0) release() }
     }
 }

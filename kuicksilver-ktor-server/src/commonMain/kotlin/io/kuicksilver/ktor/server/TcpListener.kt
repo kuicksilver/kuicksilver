@@ -340,13 +340,13 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 refusedPerIp.update { it + 1 } // after the event: a test that sees the count sees the event
                             },
                         ) { client, lease ->
-                            // the slot and the address count until the descriptor is released, however the connection ends
-                            // (HTTP/1.1 or HTTP/2, a refusal below, a failed handshake, a stop); aborted sockets release it at once
+                            // the lease (the slot and the address count) is held until the descriptor is released, for a client
+                            // refused below; aborted sockets release it at once. For one that is served, until its connection's
+                            // coroutine is over too: every handler of the connection runs in it, HTTP/1.1 or HTTP/2, one that has
+                            // answered and outlives the socket included, so a client that takes its answer, goes away and comes
+                            // back has no more handlers running than the limits allow it connections
                             openTcpSockets.update { it + 1 }
-                            client.socketContext.invokeOnCompletion {
-                                lease.release()
-                                openTcpSockets.update { it - 1 }
-                            }
+                            client.socketContext.invokeOnCompletion { openTcpSockets.update { it - 1 } }
                             val from = runCatching { client.remoteAddress as? InetSocketAddress }.getOrNull()
                             // the PROXY protocol: "only trusted proxies are allowed to use this protocol" (threat model 3.27); any
                             // other peer is closed before a byte is read, so no client that reaches the port can name its own address
@@ -354,6 +354,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 !proxyProtocol.trusts(from?.let { runCatching { peerAddressBytes(it) }.getOrNull() })
                             ) {
                                 client.abort()
+                                lease.releaseAfter(client.socketContext)
                                 untrustedRefusals.take()?.let {
                                     val who = from?.let { a -> peerAddressBytes(a) }?.let { b -> describeIp(b) } ?: "an unknown address"
                                     log.warn("${l.config}: ${refusalLine(who, "it is not a trusted source of the PROXY protocol", it)}")
@@ -375,6 +376,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 }
                             if (refused) {
                                 client.abort()
+                                lease.releaseAfter(client.socketContext)
                                 refusals.take()?.let {
                                     log.warn(
                                         "${l.config}: ${refusalLine(
@@ -395,7 +397,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                             client.setCloseTimeout(null) // the engine bounds the close (closeWithin), on progress
                             // a stop between accept() and here leaves the scope cancelled: the coroutine still starts and
                             // aborts the socket, which releases its slot (a plain launch never ran, nor its finally)
-                            connectionScope.launchOrElse(onCancelled = { client.abort() }) {
+                            connectionScope.launchOrElse({ client.abort() }, { lease.releaseAfter(client.socketContext, it) }) {
                                 val sock: Socket
                                 val peer: List<Certificate>
                                 val own: List<Certificate>
@@ -621,7 +623,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                     connection?.let { stopH1Writer(it, sendTimeout) }
                                     closeWithin(sock, { sock.abort() }, stall)
                                     // a handler that answered in full may outlive the socket (a client that went away): the
-                                    // connection keeps its place among `tcp { maxConnections }` until it ends
+                                    // connection is over, and gives its place in the limits back, once it has ended
                                     try {
                                         pipeline?.join()
                                     } finally {
@@ -948,8 +950,8 @@ internal val ACCEPT_BACKOFF_MAX: Duration = 1.seconds
  * [limits] bound what is accepted, cheapest check first: a slot of `tcp { maxConnections }` is taken before [accept] (none free:
  * the loop waits and the OS backlog holds new clients), then right after it the client's address ([ipKeyOf]) is counted
  * against `tcp { maxConnectionsPerIp }`; a client over it goes to [refuse], which closes it, and is never served. A client
- * handed to [serve] comes with its [TcpLease], which [serve] releases when the client's socket is released; a failed or
- * cancelled accept, a refusal, and a [serve] that throws give the slot back here.
+ * handed to [serve] comes with its [TcpLease], which [serve] sees released once the client's socket is released and its
+ * connection is over ([TcpLease.releaseAfter]); a failed or cancelled accept, a refusal, and a [serve] that throws give the slot back here.
  */
 internal suspend fun <S : Any> acceptLoop(
     accept: suspend () -> S,
@@ -1029,10 +1031,12 @@ internal suspend fun <T : Any> withTimeoutOrRelease(
 /**
  * Launches [block] even when this scope is already cancelled ([CoroutineStart.ATOMIC]), and then runs [onCancelled]
  * instead of it: what the caller handed over (an accepted socket) is released either way. A plain `launch` on a cancelled
- * scope never runs its body, nor a `finally` in it.
+ * scope never runs its body, nor a `finally` in it. [onLaunched] gets the coroutine's job right after the launch, which may
+ * be over by then.
  */
 internal fun CoroutineScope.launchOrElse(
     onCancelled: () -> Unit,
+    onLaunched: (Job) -> Unit = {},
     block: suspend CoroutineScope.() -> Unit,
 ): Job =
     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
@@ -1042,7 +1046,7 @@ internal fun CoroutineScope.launchOrElse(
             return@launch
         }
         block()
-    }
+    }.also(onLaunched)
 
 /**
  * Closes [sock] gracefully (what was written is still sent, then TLS `close_notify` and FIN) for as long as the drain

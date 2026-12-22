@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server engine: a TCP connection keeps its place among `tcp { maxConnections }` and `tcp { maxConnectionsPerIp }` until
+  its last handler has ended, not only until its socket is released, so the limits also bound the handlers that work on
+  after their response when the client is gone, over HTTP/1.1 and HTTP/2.
 - Guides: the server guide and the migration guide say that a handler is cancelled by default when its client is gone, over
   HTTP/1.1, HTTP/2 and HTTP/3 (CIO and Netty mostly let it finish), and how to protect work that has to be finished.
 - Ktor server engine: an HTTP/1.1 handler that has not decided yet on the upgrade its client offered is cancelled when the

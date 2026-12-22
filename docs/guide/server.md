@@ -147,8 +147,10 @@ server.start(wait = true)
 
 Each TCP connector holds at most `tcp { maxConnections }` (10,000) connections at once, and, when it is set, at most
 `tcp { maxConnectionsPerIp }` (null, off, by default) from one client address, HTTP/1.1 and HTTP/2 alike. A
-connection counts from `accept` (its TLS handshake included) until its socket is released (a socket whose release hangs
-is given up after the abort wait, so for that moment the descriptors in use can briefly exceed the limit).
+connection counts from `accept` (its TLS handshake included) until its socket is released and its last handler has ended:
+a handler that works on after its response, also when its client is gone, keeps its connection's place, so the limits
+bound the handlers still running, too (a socket whose release hangs is given up after the abort wait, so for that moment
+the descriptors in use can briefly exceed the limit).
 
 - At `maxConnections` the connector stops accepting, as Go's `netutil.LimitListener`, Jetty's `ConnectionLimit` and
   nginx's `worker_connections` do: new clients wait in the OS backlog (their connect succeeds, nothing is read from

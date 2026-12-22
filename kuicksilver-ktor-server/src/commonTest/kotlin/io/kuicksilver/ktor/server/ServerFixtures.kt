@@ -261,6 +261,11 @@ internal suspend fun slowHttp(
     }
 }
 
+/** Waits until the engine's only TCP connector holds [n] connections: what `tcp { maxConnections }` and the per-address limit count. */
+internal suspend fun KuicksilverApplicationEngine.awaitTcpConnections(n: Int) {
+    withTimeout(10.seconds) { tcpLimitsForProbe.single().held.first { it == n } }
+}
+
 internal fun serverTest(block: suspend () -> Unit) = runBlocking { withTimeout(60.seconds) { block() } }
 
 /**
