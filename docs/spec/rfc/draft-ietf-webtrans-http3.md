@@ -200,9 +200,11 @@ unless the peer advertised support using the reset_stream_at transport parameter
 
 **How it is met.**
 
-- `WebTransportSendStream.reset(code, reliableOffset)`: `output` takes no more writes; the bytes written before the call
-  are sent up to `reliableOffset` (under the session's flow control and turns), then RESET_STREAM_AT with Reliable Size
-  = header + `reliableOffset`; an offset beyond the bytes written before the call is cut to them, a negative one is
+- `WebTransportSendStream.reset(code, reliableOffset)`: `output` takes no more writes; the bytes written and flushed
+  before the call are sent up to `reliableOffset` (under the session's flow control and turns), then RESET_STREAM_AT with
+  Reliable Size = header + `reliableOffset`; what a writer has not flushed stays in its own buffer, which the reset does
+  not touch, as the writer may be another coroutine in the middle of a write; an offset beyond the bytes written and
+  flushed before the call is cut to them, a negative one is
   IllegalArgumentException, 0 is `reset(code)`; it goes also when `output` was already closed (its FIN not yet
   acknowledged); sending the reliable bytes may wait indefinitely for the peer's flow-control credit, and the offset is
   never cut on a deadline (that would break the reliability asked for); a later `reset(code)`, or the session's end,
@@ -227,7 +229,7 @@ unless the peer advertised support using the reset_stream_at transport parameter
 
 **Tests that pin it.**
 
-- `webtransport.WtReliableResetTest.*` (`theReliablePrefixReachesThePeerThroughLoss`, `negative_anOffsetBeyondTheWrittenBytesIsCutToThem`, `negative_aNegativeOffsetIsRefused`, `negative_aReliableOffsetWithoutResetStreamAtIsRefused`, `aReliableResetAfterTheFinStillGoes`, `negative_aLaterResetTakesOverAReliableResetWaitingForCredit`, `negative_aReliableResetBelowTheBytesSentKeepsItsCodeWithOutputStillBuffered`, `negative_aReliableResetWhoseBytesWereSentDoesNotWaitForCredit`, `negative_aReliableResetWaitingForCreditSendsNothingBeyondItsOffset`, `negative_aReliableResetInsideAPartlySentChunkDoesNotWaitForCredit`, `negative_aReliableResetWaitingForQuicCreditSendsNothingBeyondItsOffset`, `negative_aLaterResetKeepsTheBytesSentOfAnUnfinishedChunk`, `negative_aReliableResetDoesNotWaitForTheRestOfAWriteThatLostItsCredit`), `webtransport.WtInputTest.aPeerResetFailsTheReadsAfterTheDeliveredBytes`, `.negative_aChunkDeliveredAsTheResetLandsIsReadFirst`
+- `webtransport.WtReliableResetTest.*` (`theReliablePrefixReachesThePeerThroughLoss`, `negative_anOffsetBeyondTheWrittenBytesIsCutToThem`, `negative_aNegativeOffsetIsRefused`, `negative_aReliableOffsetWithoutResetStreamAtIsRefused`, `aReliableResetAfterTheFinStillGoes`, `negative_aLaterResetTakesOverAReliableResetWaitingForCredit`, `negative_aReliableResetBelowTheBytesSentKeepsItsCodeWithOutputStillBuffered`, `negative_aReliableResetWhoseBytesWereSentDoesNotWaitForCredit`, `negative_aReliableResetWaitingForCreditSendsNothingBeyondItsOffset`, `negative_aReliableResetInsideAPartlySentChunkDoesNotWaitForCredit`, `negative_aReliableResetWaitingForQuicCreditSendsNothingBeyondItsOffset`, `negative_aLaterResetKeepsTheBytesSentOfAnUnfinishedChunk`, `negative_aReliableResetDoesNotWaitForTheRestOfAWriteThatLostItsCredit`, `negative_aReliableResetLeavesTheWritersBufferAlone`, `negative_aReliableResetBesideAWriterDeliversAnUnbrokenPrefix`), `webtransport.WtInputTest.aPeerResetFailsTheReadsAfterTheDeliveredBytes`, `.negative_aChunkDeliveredAsTheResetLandsIsReadFirst`
 
 **Open items.** None.
 

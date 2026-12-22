@@ -26,7 +26,9 @@ import io.kuicksilver.quic.sendCredit
 import io.kuicksilver.quic.sentToConnection
 import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.readString
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -482,6 +484,80 @@ class WtReliableResetTest {
                             awaitCondition("the output pump ending") { out.outputEndedForTest }
                             assertTrue(out.pumpedForTest < 4_000, "the write never got the credit for all of it: ${out.pumpedForTest}")
                         }
+                }
+            }
+        }
+
+    /**
+     * The application's write buffer belongs to its writer: a reset with a reliable offset from another coroutine closes
+     * the output without touching what a write in progress put there. What the writer flushed is delivered up to the
+     * offset; the rest was not written as far as the reset goes, and the writer's next write fails.
+     */
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
+    @Test
+    fun negative_aReliableResetLeavesTheWritersBufferAlone() =
+        h3Test {
+            for (offset in listOf(2L, 100L)) {
+                val sizes = SentReliableSizes()
+                H3Pair.open(clientSettings = wtOn, serverSettings = wtOn, clientQlog = sizes).useScoped { p ->
+                    val (client, server) = sessions(p)
+                    val out = client.openUni() as WtStreamImpl
+                    out.output.writeFully("hello".encodeToByteArray())
+                    out.output.flush()
+                    awaitCondition("the flushed bytes handed to the transport") { out.pumpedForTest == 5L }
+                    val held = out.output.writeBuffer // a write that has its buffer and is not done
+                    held.write("abc".encodeToByteArray())
+                    out.reset(5, reliableOffset = offset)
+                    assertEquals(3L, (held as kotlinx.io.Buffer).size, "the writer's bytes stay in its buffer")
+                    held.write("def".encodeToByteArray())
+                    assertEquals("abcdef", held.copy().readString())
+                    assertFailsWith<kotlinx.io.IOException> { out.output.writeFully("more".encodeToByteArray()) }
+                    val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+                    assertEquals(5L, code)
+                    val kept = minOf(offset, 5L)
+                    assertContentEquals("hello".encodeToByteArray().copyOf(kept.toInt()), got.copyOf(kept.toInt()))
+                    awaitCondition("the RESET_STREAM_AT") { sizes.sizes.isNotEmpty() }
+                    assertEquals(listOf(3L + kept), sizes.sizes.distinct())
+                }
+            }
+        }
+
+    /**
+     * Writers on other threads, reset at any point of their writes: every stream delivers an unbroken prefix of what was
+     * written, at least up to the offset or what was flushed, then the application's code; the writer meets a closed
+     * channel and nothing else.
+     */
+    @Test fun negative_aReliableResetBesideAWriterDeliversAnUnbrokenPrefix() =
+        h3Test {
+            H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
+                val (client, server) = sessions(p)
+                val all = pattern(60_000)
+                repeat(60) { round ->
+                    val out = client.openUni() as WtStreamImpl
+                    val flushed = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    val writer =
+                        async(kotlinx.coroutines.Dispatchers.Default) {
+                            var at = 0
+                            runCatching {
+                                while (at < all.size) {
+                                    val n = minOf(1 + (at * 7 + round) % 997, all.size - at)
+                                    out.output.writeFully(all, at, at + n)
+                                    at += n
+                                    if (at > 2_000 && !flushed.isCompleted) {
+                                        out.output.flush()
+                                        flushed.complete(Unit)
+                                    }
+                                }
+                            }.exceptionOrNull()
+                        }
+                    flushed.await()
+                    out.reset(5, reliableOffset = 2_000)
+                    val failure = withTimeout(10.seconds) { writer.await() }
+                    if (failure != null) assertTrue(failure is kotlinx.io.IOException, "round $round: $failure")
+                    val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+                    assertEquals(5L, code, "round $round")
+                    assertTrue(got.size >= 2_000, "round $round: ${got.size} bytes")
+                    assertContentEquals(all.copyOf(got.size), got, "round $round")
                 }
             }
         }

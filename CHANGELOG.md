@@ -812,6 +812,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   whose write waited for the peer's QUIC credit now goes at once when its bytes were already sent, the reset waits for
   no credit beyond its offset and sends nothing beyond it, and a reset or session end that takes over keeps the bytes
   sent.
+- WebTransport, `reset(code, reliableOffset)` from another coroutine than the stream's writer no longer moves the
+  writer's buffer under it, which could fail the writer with an unrelated exception or damage the bytes to keep. The
+  offset covers the bytes written and flushed before the call: flush first what the peer must get.
 - WebTransport, `reset(code, reliableOffset)` with an offset at or below the bytes already sent: on a session without
   WebTransport flow control, with output still buffered, the stream was reset with code 0 in place of the
   application's code and the output failed with an `IllegalArgumentException`; with flow control, the reset was not

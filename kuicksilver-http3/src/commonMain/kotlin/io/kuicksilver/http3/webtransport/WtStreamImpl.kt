@@ -338,13 +338,16 @@ internal class WtStreamImpl(
             "stream $streamId: a reliable offset needs RESET_STREAM_AT, which this connection does not have (draft-02, or no " +
                 "reset_stream_at on both sides)"
         }
-        // the output takes no more; the pump hands over what was written up to the offset, then the reset goes (draft-17
-        // section 4.4: the header plus the application's offset, cut to what was written before the call). Also when the
+        // the output takes no more; the pump hands over what was flushed up to the offset, then the reset goes (draft-17
+        // section 4.4: the header plus the application's offset, cut to what was flushed before the call). Also when the
         // pump had already ended (the output closed, the FIN sent but not all acknowledged). A later reset, or the
         // session's end, takes over ([abandon]) and this one no longer goes
         val p = PendingReset(h, reliableOffset)
         pendingReset = p
-        outCh.close()
+        // closed without a cause, so the pump still reads what was flushed, then the end. Not `close()`: that first moves the
+        // writer's buffer into the channel, on this thread, while a writer on another may be in the middle of a write there
+        // (kotlinx-io buffers have no lock). What was never flushed stays the writer's and was not written
+        outCh.cancel(null)
         if (pumped >= reliableOffset) {
             // every reliable byte is with the transport already, so the reset needs nothing more from the pump: it goes
             // now. The pump may be waiting for the peer's credit (the session's, or QUIC's) for bytes beyond the offset
