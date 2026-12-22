@@ -147,6 +147,26 @@ class InterimResponseTest {
             for (f in got.drop(1).dropLast(1)) assertTrue(f.toList() in allowed, "a frame of ${f.size} bytes")
         }
 
+    /** Interim responses that wait behind another one when the final response is asked for: none is dropped, and it goes last. */
+    @Test fun negative_interimResponsesAskedForBeforeTheFinalOneGoOutBeforeIt() =
+        withoutCredit {
+            val interims = listOf(100, 200, 300)
+            val calls =
+                interims.map { padding ->
+                    async(start = CoroutineStart.UNDISPATCHED) { runCatching { r.sendInformational(103, interim(padding)) } }
+                }
+            awaitCondition("the first of them waiting for credit") { held(r.stream) > 0 }
+            val final = async(start = CoroutineStart.UNDISPATCHED) { runCatching { r.respond(200).finish() } }
+            awaitCondition("the final response's claim") { r.responseStarted }
+            // one asked for after the final response is refused, and told so while that one still waits
+            val late = withTimeout(5.seconds) { runCatching { r.sendInformational(103, interim(400)) } }.exceptionOrNull()
+            assertEquals("the final response was already started", assertIs<IllegalStateException>(late).message)
+            val got = frames(withTimeout(5.seconds) { client.input.readAllBytes() })
+            for (call in calls + final) withTimeout(5.seconds) { call.await() }.getOrThrow()
+            val expected = listOf(first) + interims.map { head(103, interim(it)) } + head(200)
+            assertEquals(expected.map { it.toList() }, got.map { it.toList() })
+        }
+
     /** The request is reset while an interim response waits: its caller and the final response's fail, the request ends. */
     @Test fun negative_aResetEndsABlockedInterimResponseAndWhoWaitsBehindIt() =
         withoutCredit {

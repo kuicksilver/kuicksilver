@@ -982,9 +982,11 @@ internal class ServerRequestImpl(
         // a step of the session's: the caller can be cancelled while the write waits for the client's credit, and a frame cut
         // after its header would take the start of the next one as its payload
         session.step {
+            // before the turn, not in it: a final response asked for while this one waits claims [responseStarted] and queues
+            // behind it, so the frames go out in the order they were asked for (the lock is first in, first out)
+            checkNotAnswered431()
+            check(!responseStarted) { "the final response was already started" }
             headersTurn.withLock {
-                checkNotAnswered431()
-                check(!responseStarted) { "the final response was already sent" }
                 writeHeaders(status, headers)
                 try {
                     st.output.flush()

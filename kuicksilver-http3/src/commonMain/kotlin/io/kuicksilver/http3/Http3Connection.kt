@@ -296,8 +296,9 @@ public interface Http3ServerRequest {
 
     /**
      * Sends an interim response (100..199 except 101), such as 103 Early Hints. Interim and final responses go out one
-     * after another in the order they were asked for. Cancelling the call (a `withTimeout` that expired while the client
-     * gave no credit) stops only the wait: the interim response may still go out, ahead of the final one.
+     * after another in the order they were asked for; once [respond] was called this throws IllegalStateException.
+     * Cancelling the call (a `withTimeout` that expired while the client gave no credit) stops only the wait: the interim
+     * response may still go out, ahead of the final one.
      */
     public suspend fun sendInformational(
         status: Int,
