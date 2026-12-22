@@ -182,6 +182,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a sender blocked by the peer's flow control repeats its `DATA_BLOCKED` / `STREAM_DATA_BLOCKED` as long as it is
+  blocked (RFC 9000 section 4.1), also when the writer the limit was first reported for gave up and another one waits at
+  the same limit, and when the block began before the handshake was confirmed. The repeats stopped for good then, so a
+  connection with a waiting writer could close as idle.
 - QUIC: a read of `QuicStream.input` that waits for more than 64 KiB at once (`awaitContent(min)`, ktor's `peek(count)`,
   the JVM's `read(min)`) gets the bytes that arrived before it was called. It took 64 KiB and waited for another packet,
   so with everything received it never returned, and after a lost connection it failed although all its bytes were there.

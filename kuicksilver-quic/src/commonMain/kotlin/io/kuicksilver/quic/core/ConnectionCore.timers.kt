@@ -33,13 +33,32 @@ internal fun ConnectionCore.pto(): Duration {
         (if (loss.handshakeConfirmed) loss.peerMaxAckDelay else Duration.ZERO)
 }
 
-/** After a send: a newly reported flow-control limit (re)starts the fast schedule of [onBlockedRepeatTimer]. */
+/**
+ * After a send: a newly reported flow-control limit (re)starts the fast schedule of [onBlockedRepeatTimer]; a writer held up
+ * at a limit reported before resumes the schedule where it stopped ([resumeBlockedRepeat]).
+ */
 internal fun ConnectionCore.armBlockedRepeat(now: TimeMark) {
+    val again = streams.takeBlockedAgain()
     val epoch = streams.blockedEpoch
-    if (epoch == timers.blockedEpochSeen) return
-    timers.blockedEpochSeen = epoch
-    timers.blockedRepeats = 0
-    timers.blockedRepeatAt = now + blockedRepeatGap(0)
+    if (epoch != timers.blockedEpochSeen) {
+        timers.blockedEpochSeen = epoch
+        timers.blockedRepeats = 0
+        timers.blockedRepeatAt = now + blockedRepeatGap(0)
+        timers.blockedPausedAt = TimeMark.NEVER
+    } else if (again) {
+        resumeBlockedRepeat()
+    }
+}
+
+/**
+ * The repeat timer that stopped with nothing to repeat runs again, from the deadline it stopped at (past: it fires at once) and
+ * with the repeats already counted: the gap since the last report stays within [blockedRepeatCap], so the idle timeout does
+ * not outrun the next one, and writers that come and go at one limit get no faster schedule than one that stays.
+ */
+internal fun ConnectionCore.resumeBlockedRepeat() {
+    if (timers.blockedPausedAt == TimeMark.NEVER) return
+    timers.blockedRepeatAt = timers.blockedPausedAt
+    timers.blockedPausedAt = TimeMark.NEVER
 }
 
 /**
@@ -51,6 +70,8 @@ internal fun ConnectionCore.armBlockedRepeat(now: TimeMark) {
 internal fun ConnectionCore.onBlockedRepeatTimer(now: TimeMark) {
     if (timers.blockedRepeatAt > now) return
     if (state != ConnectionState.Confirmed || !streams.flowBlocked()) {
+        // until the handshake is confirmed (confirmHandshake), or a writer is held up at this limit again (armBlockedRepeat)
+        timers.blockedPausedAt = timers.blockedRepeatAt
         timers.blockedRepeatAt = TimeMark.NEVER
         return
     }
