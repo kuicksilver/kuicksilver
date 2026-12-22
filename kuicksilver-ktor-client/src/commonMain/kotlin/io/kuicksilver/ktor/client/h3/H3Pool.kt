@@ -627,6 +627,13 @@ internal class H3Entry(
     /** Drained by `closeHttp3Connections()`: no request is handed this connection any more, not even one that found it retired. */
     val drained: Boolean get() = drainedFlag.load() != 0
 
+    /**
+     * A request on it was refused and goes again on another connection ([H3Pool]'s `leave`), set under the pool's lock with
+     * its retirement: no request that looked it up before joins it now, each looks again.
+     */
+    @kotlin.concurrent.Volatile
+    var refused: Boolean = false
+
     /** Takes no new requests and closes at its last [release]; [closeIfIdle] closes it when it has none (after its GOAWAY). */
     fun drain() {
         drainedFlag.store(1)
@@ -2067,7 +2074,7 @@ internal class H3Pool(
             // a replaced connection of [t] past its lifetime finishes its requests first, as when a new one replaces it; one of
             // another origin is that origin's and is left alone
             val old = existing?.deferred?.getCompletedOrNull()
-            if (existing != null && existing.origin == t.originHost && old != null && old.usable()) {
+            if (existing != null && existing.origin == t.originHost && old != null && !old.ended()) {
                 retireUnderEveryKey(existing)
             }
             connections[t.key] = match
@@ -2219,7 +2226,7 @@ internal class H3Pool(
                     // connection per origin, the capable one serving the requests from now on): it finishes what it carries
                     // first ([evictExpired] closes it); one still being set up is closed once set up and unused
                     if (existing != null && existing.origin == t.originHost &&
-                        ((done != null && done.usable()) || !existing.deferred.isCompleted)
+                        ((done != null && !done.ended()) || !existing.deferred.isCompleted)
                     ) {
                         retireUnderEveryKey(existing)
                     }
@@ -3075,7 +3082,8 @@ internal class H3Pool(
                     (listOfNotNull(connections[t.key]) + retired)
                         .firstOrNull {
                             // another origin's connection goes through connectionEntry, which checks it for this request
-                            it.deferred.getCompletedOrNull() === prefer && !it.drained && prefer.usable() && it.origin == t.originHost
+                            it.deferred.getCompletedOrNull() === prefer && !it.drained && !it.refused && prefer.usable() &&
+                                it.origin == t.originHost
                         }?.also { it.active.addAndFetch(1) }
                 }
             if (e != null) return e to prefer
@@ -3107,7 +3115,7 @@ internal class H3Pool(
                             null
                         }
 
-                        (connections[t.key] === e || (e in retired && !e.drained)) && !c.ended() -> {
+                        (connections[t.key] === e || (e in retired && !e.drained && !e.refused)) && !c.ended() -> {
                             e.active.addAndFetch(1)
                             true
                         }
@@ -3227,6 +3235,24 @@ internal class H3Pool(
         ) {
             connections.remove(t.key)
         }
+    }
+
+    /**
+     * A request to [t] was refused on [e]'s connection and goes on another one. [t]'s own connection leaves the pool as any
+     * replaced one does ([retireUnderEveryKey]): it finishes what it carries and closes with it. Another origin's
+     * connection (coalescing, ADR-0018) only serves [t] no more, under any of its keys, and stays its own origin's.
+     */
+    private suspend fun leave(
+        t: H3Target,
+        e: H3Entry,
+    ) = lock.withLock {
+        if (e.origin != t.originHost) {
+            connections.entries.removeAll { (k, v) -> v === e && originOfKey(k) == t.originHost }
+        } else {
+            e.refused = true
+            if (connections.values.any { it === e }) retireUnderEveryKey(e)
+        }
+        Unit
     }
 
     /**
@@ -3432,7 +3458,7 @@ internal class H3Pool(
                 ) {
                     if (offeredRetry) echOffResent = true else echRetried = true
                     echEarlyRetriesForTest.addAndFetch(1)
-                    lock.withLock { connections[t.key]?.let { if (it === entry) connections.remove(t.key) } }
+                    leave(t, entry)
                     // a repeat on a new connection, counted as the RequestNotProcessed one below is
                     repeats++
                     val number = data.countRepeat(repeats + 1)
@@ -3456,7 +3482,7 @@ internal class H3Pool(
                     // fresh connection specific to the target resource's origin". The connection carries no request of
                     // this origin any more, and this call coalesces no more: the repeat goes on a connection of its own
                     entry.hosts.record(t.originHost, accepted = false)
-                    lock.withLock { connections.entries.removeAll { (k, v) -> v === entry && originOfKey(k) == t.originHost } }
+                    leave(t, entry)
                     h3RequestMark(data, H3Mark.NoCoalescing)
                     if (e.bodyConsumed) throw e.consumed()
                     repeats++
@@ -3473,11 +3499,9 @@ internal class H3Pool(
                     continue
                 }
                 if (e !is Http3Exception.RequestNotProcessed) throw e
-                lock.withLock {
-                    connections[t.key]?.let {
-                        if (it === entry) connections.remove(t.key)
-                    }
-                } // a new connection for the retry (RFC 9114 section 5.2)
+                leave(t, entry) // a new connection for the retry (RFC 9114 section 5.2)
+                // nor back to the same one by coalescing: a rejection leaves it open for its own origin's requests
+                if (entry.origin != t.originHost) h3RequestMark(data, H3Mark.NoCoalescing)
                 // a request refused before anything of it went out (this client's own GOAWAY, closeHttp3Connections) left
                 // its body unread: it goes again whatever the body
                 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)

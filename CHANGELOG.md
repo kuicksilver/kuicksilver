@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine, HTTP/3: a connection the pool leaves because a request goes to another one finishes its requests, and
+  the client closes it after the last, as it does every replaced connection. With `pool { coalescing }` a request that goes
+  again from another origin's connection gets a connection of its own origin.
 - Ktor client engine, WebTransport: a timeout of the application's own around `HttpClient.webTransport` (`withTimeout`,
   `withTimeoutOrNull`) ends the session's call as a cancellation while it sets up a further connection. It was reported
   as a `ConnectTimeoutException`, which another session waiting for the same connection failed with too; that session now

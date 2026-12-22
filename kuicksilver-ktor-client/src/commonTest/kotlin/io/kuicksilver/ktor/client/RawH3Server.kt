@@ -36,6 +36,8 @@ internal class RawH3Server private constructor(
     ) {
         val h3 = CompletableDeferred<Http3Connection>()
 
+        val closed: Boolean get() = quic.closed.isCompleted
+
         /** Sends GOAWAY on this connection (it returns once the frames are queued; the round goes on in the background). */
         suspend fun goAway(on: CoroutineScope) {
             val c = withTimeout(10.seconds) { h3.await() }
