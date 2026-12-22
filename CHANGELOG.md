@@ -980,6 +980,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: a `ProxyResolver` that throws a `CancellationException` of its own (a `withTimeout` inside it) fails the
   request with `ProxyException`, as a `Dns` that does so fails it; the caller's coroutine ended as if it had been
   cancelled. `HttpsRecordSource.ProtectedSystem` takes such an exception from its check as "not protected", as any other.
+- Ktor client, JVM: a request to a host such as `my_service` (an underscore, a label that ends with `-`) works with the
+  default `ProxyResolvers.System`; it failed with `URISyntaxException`.
 
 ### Security
 
