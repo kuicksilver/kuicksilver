@@ -1,0 +1,6 @@
+# The version of Kuicksilver the documentation site tells a reader to install where a page is not of a release: the
+# development snapshot (/dev/), a -SNAPSHOT build, the llms*.txt files. One line, a version that resolves on Maven
+# Central now, never one in preparation: tools/docs/site.py writes it into every install snippet of those pages. A
+# release's own pages name that release. Changed by the commit after a prerelease is PUBLISHED (docs/release.md,
+# "Prereleases on Maven Central"); a newer final release whose pages are on the site takes its place by itself.
+0.3.0-rc1

@@ -283,7 +283,11 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
    branch to <https://kuicksilver.github.io/kuicksilver/> with `actions/deploy-pages` (Pages enabled once: [step 7](#once-accounts-keys-dns) above).
    The guide's sidebar groups and page order come from `docs/guide/nav.toml`: a new guide page goes into one of its
    groups, or the site build (and `tools/docs/site-test.sh`) fails.
-   Check the version's pages once the run is green; *Actions → pages → Run workflow* with the version rebuilds one. A
+   The install snippets of a version's pages name that version (`site.py` writes it, whatever the Markdown says), and
+   those of `/dev/` name the newest final release from the moment its pages are on the site; so nothing changes
+   `tools/docs/published-version` for a final release until the next prerelease is on Maven Central.
+   Check the version's pages once the run is green; *Actions → pages → Run workflow* with the version rebuilds one,
+   which is also how pages published earlier get a new page layout. A
    release update of `gh-pages` waits for another release update (a later one can replace one still waiting: re-run a
    cancelled `pages` run); one that races a development-snapshot update is redone on the new `gh-pages`, and each
    deployment publishes `gh-pages` as it is when it starts. Each
@@ -402,6 +406,14 @@ The documentation around it:
   of its own on `main` adds it, in the README's status note, the "Versions" section of `docs/install.md` and step 1 of
   the quickstart: the prerelease's version as the one to try now (`0.3.0-rc1` in the BOM line), next to the
   build-from-source path. The release commit of the final version removes it with the "release in preparation" note.
+  The same commit sets `tools/docs/published-version`, the one place that holds the version the documentation site tells
+  readers to install: whatever version the Markdown of the guide names, `tools/docs/site.py` writes this one into the
+  install snippets of `/dev/` and of the site's `llms*.txt`, and a release's own version into the snippets of its pages.
+  It never names a version that does not resolve yet; `tools/docs/site-test.sh` fails while the quickstart names another
+  prerelease as the one on Maven Central, and the site build while a page's snippet names another version than it should.
+- **Text a release froze.** A tag's guide says what was true before the release ("will be on Maven Central"). What became
+  untrue on the published pages of a version is corrected in `tools/docs/corrections.json` (the text as the page has it,
+  its replacement and why), which `site.py index` applies at the next publication; the tag is not touched.
 - **Context7** (`context7.json`): the prerelease's tag (`v0.3.0-rc1`) goes into `previousVersions` after the release, in
   that same commit; the release commit of the final version replaces it with the final tag (`v0.3.0`).
 

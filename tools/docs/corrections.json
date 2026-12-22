@@ -1,0 +1,23 @@
+[
+ {
+  "version": "0.3.0-rc1",
+  "page": "guide/quickstart.html",
+  "why": "written before 0.3.0-rc1 was on Maven Central",
+  "find": "<strong>0.3.0 is the release in preparation and not published yet.</strong> A release candidate, 0.3.0-rc1, will be on Maven\nCentral first. Until then the block below does not resolve: build the library from a checkout and depend on\n",
+  "replace": "<strong>These pages describe 0.3.0-rc1</strong>, the release candidate of 0.3.0, which is on Maven Central: the block below\nresolves (this paragraph was corrected after the release). To build the library from a checkout instead, depend on\n"
+ },
+ {
+  "version": "0.3.0-rc1",
+  "page": "guide/ios.html",
+  "why": "the Swift package has no tag 0.3.0, and a version range never takes 0.3.0-rc1",
+  "find": "<em>Up to Next Minor Version</em> from 0.3.0: before 1.0 a minor version may break the API,",
+  "replace": "<em>Exact Version</em> 0.3.0-rc1: before 1.0 a minor version may break the API,"
+ },
+ {
+  "version": "0.3.0-rc1",
+  "page": "guide/ios.html",
+  "why": "the Swift package has no tag 0.3.0",
+  "find": "SwiftPM resolves the tag <code>0.3.0</code> of that repository",
+  "replace": "SwiftPM resolves the tag <code>0.3.0-rc1</code> of that repository"
+ }
+]

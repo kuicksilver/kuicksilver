@@ -28,10 +28,15 @@
                                                     prerelease, without one the development snapshot (dev), without
                                                     one the newest -SNAPSHOT build
                        OUT/index.html               the landing page
+                       the version in the install snippets of every guide page, whatever its Markdown says: a release's
+                       own version, elsewhere the one of tools/docs/published-version; and the corrections of
+                       tools/docs/corrections.json to pages of tags that cannot change any more
   site.py check OUT [--version V --baseline FILE [--undocumented FILE] [--sources REPO]]
                      every relative link and image of the landing and guide pages under OUT must resolve to a file (and,
-                     into a guide page, to one of its anchors), and no page but the API reference may load a script,
-                     style sheet, image or frame from another site; exit 1 with one line per problem. Broken links
+                     into a guide page, to one of its anchors), no page but the API reference may load a script,
+                     style sheet, image or frame from another site, every install snippet must name the version of its
+                     pages (or the published one), and no page may call its own version unpublished; exit 1 with one
+                     line per problem. Broken links
                      inside the Dokka output are listed on stderr; with --baseline, their number in OUT/V/api and the
                      number of undocumented declarations must equal the baseline, and with --sources no top-level
                      @InternalKuicksilverApi declaration of the sources may have a page; an ERROR CLASS in an API
@@ -425,6 +430,86 @@ def kind_of(name):
     if pre is None:
         return "final"
     return "snapshot" if pre == "SNAPSHOT" else "prerelease"
+
+
+# ------------------------------------------------------------------------------------------------- the version to install
+HERE = os.path.dirname(os.path.abspath(__file__))
+PUBLISHED_FILE = os.path.join(HERE, "published-version")   # the one place that holds it; its header says who changes it
+CORRECTIONS_FILE = os.path.join(HERE, "corrections.json")
+_V = r"[0-9][\w.-]*"   # whatever stands where a version does: a misspelt one is replaced, and refused, too
+COORDINATE = re.compile(rf"(io\.kuicksilver:kuicksilver-[a-z0-9-]+:)({_V})")
+# the Swift package's requirement in Package.swift, highlighted (a string is a span) or not
+_STR = rf'(<span class="tok-s">)?"({_V})"((?:</span>)?)'
+SWIFT = re.compile(rf'(kuicksilver-swift"(?:</span>)?, )(?:\.upToNextMinor\(from: {_STR}\)|exact: {_STR})')
+DOWNLOAD = re.compile(rf"(/releases/download/v)({_V})(?=/)")
+PRE = re.compile(r"<pre\b.*?</pre>", re.S)
+FENCE = re.compile(r"^```.*?^```", re.S | re.M)
+
+
+def published():
+    """The version of tools/docs/published-version: a release (never a -SNAPSHOT), on Maven Central."""
+    try:
+        with open(PUBLISHED_FILE, encoding="utf-8") as f:
+            lines = [x.strip() for x in f if x.strip() and not x.startswith("#")]
+    except OSError as e:
+        sys.exit(f"site.py: {PUBLISHED_FILE}: {e.strerror}")
+    if len(lines) != 1 or not _release_version().RELEASE.match(lines[0]):
+        sys.exit(f"site.py: {PUBLISHED_FILE}: one line with a released version (X.Y.Z or a prerelease of it), not {lines}")
+    return lines[0]
+
+
+def install_version(name, entries=()):
+    """The version the install snippets of the directory `name` give: a release's pages name that release (they are built
+    once it is published); the pages of dev or a -SNAPSHOT name the published version, or a newer final release that has
+    its pages in the site."""
+    if kind_of(name) in ("final", "prerelease"):
+        return name
+    finals = [e["dir"] for e in entries if e["kind"] == "final"]
+    return max([published(), *finals], key=version_key)
+
+
+def write_versions(text, version, block=PRE):
+    """text with `version` in the install lines of its code blocks (block: how one looks) and in every address of a
+    release's download. A -SNAPSHOT stays: it is what a build from source publishes to mavenLocal()."""
+    def coordinate(m):
+        return m.group(0) if m.group(2).endswith("-SNAPSHOT") else m.group(1) + version
+
+    def swift(m):   # SwiftPM takes no prerelease for a version range
+        q = f'<span class="tok-s">"{version}"</span>' if m.group(2) or m.group(5) else f'"{version}"'
+        return m.group(1) + (f"exact: {q}" if kind_of(version) == "prerelease" else f".upToNextMinor(from: {q})")
+    text = block.sub(lambda b: SWIFT.sub(swift, COORDINATE.sub(coordinate, b.group(0))), text)
+    return DOWNLOAD.sub(lambda m: m.group(1) + version, text)
+
+
+def version_problems(text, name, version):
+    """What a page of the directory `name` says about versions that is not so: an install line with another version than
+    `version`, or its own release called not published."""
+    found = []
+    for b in PRE.findall(text):
+        found += [f"installs {m.group(0)}, not {version}" for m in COORDINATE.finditer(b)
+                  if m.group(2) != version and not (m.group(2).endswith("-SNAPSHOT") and "mavenLocal" in text)]
+        found += [f"installs the Swift package {m.group(3) or m.group(6)}, not {version}" for m in SWIFT.finditer(b)
+                  if (m.group(3) or m.group(6)) != version]
+    found += [f"names the download of {m.group(2)}, not of {version}" for m in DOWNLOAD.finditer(text) if m.group(2) != version]
+    if kind_of(name) in ("final", "prerelease"):
+        plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", re.sub(r"<(script|style)\b.*?</\1>", "", text, flags=re.S)))
+        if re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\d),? (?:will be on Maven|is not (?:yet )?(?:on Maven|published)"
+                     r"|is the release in preparation)", plain):
+            found.append(f"says that {name} is not published")
+    return found
+
+
+def corrections():
+    """tools/docs/corrections.json: [{version, page, find, replace, why}], texts of published pages that became untrue
+    after their tag, which never changes. `index` puts `replace` for `find` (HTML as the page has it)."""
+    try:
+        with open(CORRECTIONS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        assert all(set(c) == {"version", "page", "find", "replace", "why"} and all(isinstance(v, str) and v for v in c.values())
+                   and c["find"] not in c["replace"] for c in data)
+    except (OSError, ValueError, TypeError, AssertionError) as e:
+        sys.exit(f"site.py: {CORRECTIONS_FILE}: not a list of version, page, find, replace and why ({e})")
+    return data
 
 
 def slug(heading):
@@ -1108,10 +1193,10 @@ def write_if_changed(path, text):
 
 
 # ------------------------------------------------------------------------------------------- versions and the landing page
-def site_versions(out):
+def site_versions(out, required=True):
     """Every version directory of the site, newest first (dev first): [{dir, kind, date, latest}], and the dir /latest/
     copies: the newest final release; without one the newest prerelease; without one dev; without one the newest
-    -SNAPSHOT build."""
+    -SNAPSHOT build. A site without one ends the program, or, with required=False, gives [] and None."""
     names = sorted((d for d in os.listdir(out) if VERSION.match(d) and os.path.isdir(os.path.join(out, d))), key=version_key)
     entries = []
     dev = None
@@ -1131,7 +1216,7 @@ def site_versions(out):
         except (OSError, ValueError, AttributeError):
             pass
         entries.append({"dir": v, "kind": kind_of(v), "date": date, "version": v})
-    if not entries:
+    if not entries and required:
         sys.exit(f"site.py: no version directory in {out}")
     latest = None
     for kind in ("final", "prerelease", "dev", "snapshot"):
@@ -1347,6 +1432,8 @@ def refresh(out, entries):
         d = e["dir"]
         base = os.path.join(out, d)
         write_if_changed(os.path.join(base, "index.html"), version_index(out, e))
+        install = install_version(d, entries)
+        fixes = [c for c in corrections() if c["version"] == d]
         has_verify = os.path.isfile(os.path.join(base, "verify", "index.html"))
         marked = False
         for root, dirs, files in os.walk(base):
@@ -1397,7 +1484,15 @@ def refresh(out, entries):
                         inner = f'<a class="slink" href="{vroot}../dev/{rel}">{html.escape(labels.get("nav.devData", "dev"))}</a>'
                     return f"<!--ksl:slink:{kind}-->{inner}<!--/ksl:slink-->"
 
-                write_if_changed(path, SLINK.sub(slink, GLINK.sub(glink, VLINK.sub(vlink, REGION.sub(region, text)))))
+                text = SLINK.sub(slink, GLINK.sub(glink, VLINK.sub(vlink, REGION.sub(region, text))))
+                if rel.startswith("guide/"):
+                    text = write_versions(text, install)
+                    for c in (c for c in fixes if c["page"] == rel):
+                        if c["find"] in text:
+                            text = text.replace(c["find"], c["replace"])
+                        elif c["replace"] not in text:
+                            print(f"site.py: {d}/{rel}: a correction of corrections.json finds nothing", file=sys.stderr)
+                write_if_changed(path, text)
         if marked:
             write_if_changed(os.path.join(base, SEARCH_INDEX), search_index(base))
 
@@ -1543,12 +1638,17 @@ def landing(out):
                   if latest != DEV and os.path.isfile(os.path.join(out, DEV, "verify", "index.html")) else "")
                + f'<a class="button" href="{REPO}">GitHub</a>')
 
+    install_v = install_version(latest, entries)
+
     def code(v):
         return f'<pre><code class="language-kotlin">{highlight(INSTALL.format(v=v), "kotlin")}</code></pre>\n'
 
     if target["kind"] in ("final", "prerelease"):
         if target["kind"] == "final":
             lead = f"<p>Kuicksilver {esc(latest)}, the newest release, is on Maven Central:</p>\n"
+        elif latest == published():
+            lead = (f'<p>Kuicksilver {esc(latest)}, a <a href="{REPO}/releases/tag/v{esc(latest)}">prerelease</a>, is on Maven '
+                    "Central. There is no final release yet; this is the version to install:</p>\n")
         else:
             # a prerelease may be on GitHub only (docs/release.md): its release page says where it is published
             lead = (f"<p>Kuicksilver {esc(latest)} is a prerelease (no final release yet); where it is published, Maven "
@@ -1564,10 +1664,11 @@ def landing(out):
     else:
         snap = target.get("version") or "X.Y.Z-SNAPSHOT"
         building = "latest/guide/building.html" if has(latest, "guide/building.html") else f"{REPO}/blob/main/docs/install.md#versions"
-        install = (f"<p>No release has its pages here yet. Build Kuicksilver from a checkout of <code>main</code> "
+        install = (f"<p>No release has its pages here yet. Kuicksilver {esc(install_v)} is on Maven Central:</p>\n{code(install_v)}"
+                   f"<p>For the code of <code>main</code>, build it from a checkout "
                    f'(<a href="{REPO}/blob/main/docs/install.md#versions">Install: versions</a>, '
-                   f'<a href="{building}">Building from source</a>), publish it with <code>./gradlew publishToMavenLocal</code> '
-                   f"and add <code>mavenLocal()</code> to your repositories:</p>\n{code(snap)}")
+                   f'<a href="{building}">Building from source</a>), publish it with <code>./gradlew publishToMavenLocal</code>, '
+                   f"add <code>mavenLocal()</code> to your repositories and depend on <code>{esc(snap)}</code>.</p>\n")
     rows = []
     for e in entries:
         d = e["dir"]
@@ -1593,7 +1694,6 @@ def landing(out):
     head_html = header("", "latest/", None, verify=has(latest, "verify/index.html"), switcher=switcher(out, entries),
                        search=has(latest, SEARCH_INDEX), extra=lang_switch(pages, "en", ""))
     write(os.path.join(out, "index.html"), document("Kuicksilver documentation", head_html, body, main_class="landing"))
-    version = latest if target["kind"] in ("final", "prerelease") else (target.get("version") or "X.Y.Z-SNAPSHOT")
     for code, prefix, _, fragment in pages:
         if fragment is None:
             continue
@@ -1601,12 +1701,13 @@ def landing(out):
         labels = labels_for(code)
         top = header(up, up + "latest/", None, labels=labels, verify=has(latest, "verify/index.html"),
                      switcher="", search=False, extra=lang_switch(pages, code, up))
-        body = translated_landing(fragment, up + "latest/guide/", version, lambda name: has(latest, "guide/" + name))
+        body = translated_landing(fragment, up + "latest/guide/", install_v, lambda name: has(latest, "guide/" + name))
         write(os.path.join(out, prefix, "index.html"),
               document("Kuicksilver", top, body, lang=code, labels=labels, main_class="landing"))
     for name in LLMS_FILES:
         if os.path.isfile(os.path.join(SOURCE_ROOT, name)):
-            shutil.copyfile(os.path.join(SOURCE_ROOT, name), os.path.join(out, name))
+            with open(os.path.join(SOURCE_ROOT, name), encoding="utf-8") as f:   # main's text: the version of dev's pages
+                write(os.path.join(out, name), write_versions(f.read(), install_version(DEV, entries), FENCE))
     write(os.path.join(out, ".nojekyll"), "")
     return latest
 
@@ -1691,6 +1792,14 @@ def check(out, version=None, baseline=None, undocumented=None, sources=None):
             parsed[path] = p
         return parsed[path]
 
+    entries, latest = site_versions(out, required=False)
+    latest = latest or DEV
+    names = {e["dir"]: e["dir"] for e in entries} | {"latest": latest}
+    install = {n: install_version(e, entries) for n, e in names.items()}
+    for c in corrections():
+        path = os.path.join(out, c["version"], c["page"])
+        if os.path.isfile(path) and c["find"] in open(path, encoding="utf-8", errors="replace").read():
+            broken.append((f'{c["version"]}/{c["page"]}', "a correction of corrections.json is not applied (site.py index)"))
     for d, _, files in os.walk(out):
         for f in sorted(files):
             if not f.endswith(".html"):
@@ -1707,6 +1816,10 @@ def check(out, version=None, baseline=None, undocumented=None, sources=None):
                         broken.append((rel, f"<{tag}>: {url}"))
                     elif foreign(url):
                         broken.append((rel, f"<{tag}> loads {url!r} from another site"))
+                top = rel.split("/", 1)[0]
+                name = names.get(top, latest)   # the landing pages are of the newest version
+                problems = version_problems(open(path, encoding="utf-8", errors="replace").read(), name, install.get(top, install["latest"]))
+                broken.extend((rel, p) for p in problems)
             for url in parse(path).links:
                 if SCHEME.match(url) or url.startswith("//"):
                     continue

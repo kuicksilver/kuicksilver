@@ -11,6 +11,7 @@ py="${DOCS_PYTHON:-$HOME/.kuicksilver-tools/markdown-it/bin/python}"
 site=(env "$py" -I tools/docs/site.py)
 tmp="$(mktemp -d)"; [ -n "${SITE_TEST_KEEP:-}" ] && echo "site-test.sh: keeping $tmp" || trap 'rm -rf "$tmp"' EXIT
 fails=0
+pubv="$(grep -v '^#' tools/docs/published-version)"   # the version dev's pages tell a reader to install
 had_cache=$([ -d tools/docs/__pycache__ ] && echo 1)   # this test writes none (python -B, dont_write_bytecode)
 pass() { echo "ok   $1"; }
 fail() { echo "FAIL $1${2:+: $2}"; fails=$((fails + 1)); }
@@ -283,11 +284,12 @@ grep -q '<a class="button" href="dev/verify/index.html">How we verify (dev)</a>'
 mkdir -p "$tmp/devonly"
 if "${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/devonly" \
      --dir dev --snapshot "$SHA" 2>/dev/null && grep -q 'No release has its pages here yet' "$tmp/devonly/index.html" \
-     && grep -q 'kuicksilver-bom:0.4.0-SNAPSHOT' "$tmp/devonly/index.html" \
+     && grep -q "kuicksilver-bom:$pubv\"" "$tmp/devonly/index.html" && ! grep -q 'kuicksilver-bom:0.4.0-SNAPSHOT' "$tmp/devonly/index.html" \
+     && grep -q 'depend on <code>0.4.0-SNAPSHOT</code>' "$tmp/devonly/index.html" \
      && grep -q 'href="dev/api/index.html"' "$tmp/devonly/index.html" && grep -q "title=\"$SHA\"><code>${SHA:0:12}</code>" "$tmp/devonly/latest/guide/quic.html" \
      && grep -q 'its artifacts are not on Maven Central' "$tmp/devonly/dev/guide/index.html" && ! grep -q 'kuicksilver-bom:' "$tmp/devonly/dev/guide/index.html" \
      && grep -q '<meta name="robots" content="noindex">' "$tmp/devonly/latest/index.html" "$tmp/devonly/dev/index.html"; then
-  pass "dev: a site with only the snapshot: latest/ is dev (noindex), the landing says to build from source"; else fail "dev: a site with only the snapshot"; fi
+  pass "dev: a site with only the snapshot: latest/ is dev (noindex), the landing gives the published version and says how to build from source"; else fail "dev: a site with only the snapshot"; fi
 # latest/ without a final release: the newest prerelease (rc10 after rc9), else dev, else the newest -SNAPSHOT build
 latest_of() { sed -n 's/.*<h1[^>]*>Kuicksilver \([^ ]*\) guide<\/h1>.*/\1/p' "$1/latest/guide/index.html"; }
 mkdir -p "$tmp/pre"; build 0.4.0-rc9 v0.4.0-rc9 "$tmp/pre"; build 0.4.0-rc10 v0.4.0-rc10 "$tmp/pre"; build 0.3.9-rc2 v0.3.9-rc2 "$tmp/pre"
@@ -339,6 +341,92 @@ if "${site[@]}" build --version 0.4.0-SNAPSHOT --ref main --api "$tmp/api" --gui
   || "${site[@]}" build --version 0.4.0-SNAPSHOT --ref main --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/devbad" --dir latest >/dev/null 2>&1; then
   fail "negative_devArguments: dev without a snapshot, a snapshot without dev, a short SHA or another directory was accepted"
 else pass "negative_devArguments: dev and the snapshot go together, a full SHA, no other directory"; fi
+
+# the version to install: whatever a guide's Markdown names, a release's pages give that release, dev's the published
+# version (or a newer final release of the site), pages published earlier are corrected by `index`, and check refuses a
+# page that differs
+py_site() { "$py" -I -B - "$@"; }
+load='import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)'
+vr="$tmp/verrepo"; mkdir -p "$vr/docs/guide"; cp "$repo/docs/guide/"* "$vr/docs/guide/"
+cat >> "$vr/docs/guide/tls.md" <<'EOF'
+
+```kotlin
+implementation(platform("io.kuicksilver:kuicksilver-bom:0.2.9"))
+```
+
+```swift
+.package(url: "https://github.com/kuicksilver/kuicksilver-swift", .upToNextMinor(from: "0.2.9")),
+```
+
+It downloads `https://github.com/kuicksilver/kuicksilver/releases/download/v0.2.9/Kuicksilver.xcframework.zip`. Needs
+`io.kuicksilver:kuicksilver-tls:0.2.8` or newer.
+EOF
+vb() { "${site[@]}" build --version "$1" --ref main --api "$tmp/api" --guide "$vr/docs/guide" --out "$tmp/ver" "${@:2}" 2>/dev/null; }
+vb 0.0.2-rc1; vb 0.0.3-SNAPSHOT --dir dev --snapshot "$SHA"
+says() { grep -q "kuicksilver-bom:$2\"" "$1" && grep -qF "$3" "$1" && grep -q "releases/download/v$2/" "$1" && grep -q 'kuicksilver-tls:0.2.8</code> or newer' "$1"; }
+exact="exact: <span class=\"tok-s\">\""; range=".upToNextMinor(from: <span class=\"tok-s\">\""
+case "$pubv" in *-*) req="$exact$pubv\"" ;; *) req="$range$pubv\"" ;; esac
+says "$tmp/ver/0.0.2-rc1/guide/tls.html" 0.0.2-rc1 "${exact}0.0.2-rc1\"" && says "$tmp/ver/latest/guide/tls.html" 0.0.2-rc1 "${exact}0.0.2-rc1\"" \
+  && says "$tmp/ver/dev/guide/tls.html" "$pubv" "$req" && "${site[@]}" check "$tmp/ver" >/dev/null 2>&1 \
+  && pass "version: a release's snippets name that release (Swift: exact for a prerelease), dev's the published one; a minimum version in the text stays" \
+  || fail "version in snippets" "$(grep -h 'kuicksilver-bom:\|kuicksilver-swift"' "$tmp/ver"/*/guide/tls.html)"
+vb 99.0.0
+says "$tmp/ver/dev/guide/tls.html" 99.0.0 "${range}99.0.0\"" && says "$tmp/ver/0.0.2-rc1/guide/tls.html" 0.0.2-rc1 "${exact}0.0.2-rc1\"" \
+  && says "$tmp/ver/99.0.0/guide/tls.html" 99.0.0 "${range}99.0.0\"" && "${site[@]}" check "$tmp/ver" >/dev/null 2>&1 \
+  && pass "version: a final release published later moves dev's snippets to it, without a change of the file, and no older release's" || fail "version after a final release"
+grep -q 'kuicksilver-bom:0.3.0"' llms-full.txt && ! grep -q 'kuicksilver-bom:0.3.0"' "$tmp/ver/llms-full.txt" && grep -q 'kuicksilver-bom:99.0.0"' "$tmp/ver/llms-full.txt" \
+  || ! grep -q 'kuicksilver-bom:0.3.0"' llms-full.txt && pass "version: the site's llms-full.txt names it too" || fail "version in llms-full.txt"
+vneg() { # <name> <sed expression on 99.0.0's tls page> <expected>
+  local d="$tmp/vneg-$1" msg; cp -R "$tmp/ver" "$d"; sed "$2" "$tmp/ver/99.0.0/guide/tls.html" > "$d/99.0.0/guide/tls.html"
+  msg="$("${site[@]}" check "$d" 2>/dev/null)" && { fail "negative_version_$1: check passed"; return; }
+  case "$msg" in *"99.0.0/guide/tls.html: $3"*) pass "negative_version_$1 fails the check" ;; *) fail "negative_version_$1" "$msg" ;; esac
+}
+vneg otherBom 's/kuicksilver-bom:99.0.0/kuicksilver-bom:99.0.1/' "installs io.kuicksilver:kuicksilver-bom:99.0.1, not 99.0.0"
+vneg misspelt 's/kuicksilver-bom:99.0.0/kuicksilver-bom:99.0.0.RC/' "installs io.kuicksilver:kuicksilver-bom:99.0.0.RC, not 99.0.0"
+vneg swift 's/from: <span class="tok-s">"99.0.0"/from: <span class="tok-s">"98.0.0"/' "installs the Swift package 98.0.0"
+vneg download 's/download\/v99.0.0/download\/v98.0.0/' "names the download of 98.0.0"
+vneg unpublished 's/Back to/99.0.0, will be on <b>Maven<\/b> Central. Back to/' "says that 99.0.0 is not published"
+# a page an older generator published, with the wrong version: `index` alone repairs it
+cp -R "$tmp/ver" "$tmp/verold"; sed -i.bak 's/bom:99.0.0/bom:98.0.0/' "$tmp/verold/99.0.0/guide/tls.html"; rm "$tmp/verold/99.0.0/guide/tls.html.bak"
+"${site[@]}" index "$tmp/verold" 2>/dev/null; diff -r "$tmp/ver" "$tmp/verold" > /dev/null \
+  && pass "version: index repairs a page published with another version (in its directory and in latest/), and nothing else" || fail "version repair by index"
+printf '%s\n' "$load" '
+tmp = sys.argv[1]; m.PUBLISHED_FILE = os.path.join(tmp, "pub")
+def put(text): open(m.PUBLISHED_FILE, "w").write(text)
+put("# note\n0.3.0-rc2\n")
+final = lambda *v: [{"dir": x, "kind": m.kind_of(x)} for x in v]
+assert m.install_version("dev") == "0.3.0-rc2" and m.install_version("0.4.0-SNAPSHOT") == "0.3.0-rc2" and m.install_version("0.2.1") == "0.2.1"
+assert m.install_version("dev", final("0.3.0", "0.3.0-rc3", "0.2.1")) == "0.3.0" and m.install_version("dev", final("0.2.1")) == "0.3.0-rc2"
+snap = "<pre>\"io.kuicksilver:kuicksilver-bom:0.4.0-SNAPSHOT\"</pre>"
+assert m.write_versions(snap, "0.3.0") == snap and m.version_problems(snap, "dev", "0.3.0") and not m.version_problems(snap + "mavenLocal()", "dev", "0.3.0")
+for bad in ("", "0.4.0-SNAPSHOT\n", "0.3.0\n0.4.0\n", "v0.3.0\n"):
+    put(bad)
+    try: m.published(); raise AssertionError(bad)
+    except SystemExit: pass
+m.CORRECTIONS_FILE = os.path.join(tmp, "corr"); open(m.CORRECTIONS_FILE, "w").write("[{\"version\": \"0.3.0\"}]")
+try: m.corrections(); raise AssertionError("corrections")
+except SystemExit: pass' | py_site "$tmp" \
+  && pass "version: the file's version or a newer final release; a -SNAPSHOT only beside mavenLocal(); negative_publishedFile and negative_correctionsFile are refused" || fail "install_version rules"
+# corrections.json: a frozen page's text that became untrue is replaced by index, once; check refuses a page that has it
+printf '%s\n' "$load" '
+import json, shutil
+tmp, src = sys.argv[1:]; site = os.path.join(tmp, "corrsite"); shutil.copytree(src, site)
+m.CORRECTIONS_FILE = os.path.join(tmp, "corr.json")
+json.dump([{"version": "99.0.0", "page": "guide/tls.html", "find": "Back to", "replace": "Return to", "why": "test"},
+           {"version": "1.2.3", "page": "guide/tls.html", "find": "a", "replace": "b", "why": "no such version"}], open(m.CORRECTIONS_FILE, "w"))
+sys.stdout = open(os.devnull, "w")
+assert m.check(site) == 1; m.landing(site); assert m.check(site) == 0
+read = lambda d: open(os.path.join(site, d, "guide/tls.html")).read()
+assert "Return to" in read("99.0.0") and "Return to" in read("latest") and "Back to" in read("dev")
+before = read("99.0.0"); m.landing(site); assert read("99.0.0") == before' | py_site "$tmp" "$tmp/ver" 2>/dev/null \
+  && pass "corrections: applied to that version's page and its latest/ copy, once; negative_correctionNotApplied fails the check" || fail "corrections"
+# the repository's own words: the prerelease its documents call published is the one the site tells to install
+bad=""; for f in README.md docs/install.md docs/guide/quickstart.md; do
+  named="$(tr '\n' ' ' < "$f" | sed 's/> //g' | grep -oE '\*\*[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)[0-9]+\*\*,([a-z ]*,)? is on Maven +Central' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+-[a-z]+[0-9]+' | sort -u)"
+  if grep -q 'release in preparation' "$f" && [ "$named" != "$pubv" ] || [ -n "$named" ] && [ "$named" != "$pubv" ]; then bad="$bad $f:${named:-none}"; fi
+done
+[ -z "$bad" ] && pass "version: README, install page and quickstart call $pubv published, as tools/docs/published-version does" || fail "published version in the documents" "$bad, the file has $pubv"
 
 # negative controls
 neg="$tmp/neg"; cp -R "$out" "$neg"

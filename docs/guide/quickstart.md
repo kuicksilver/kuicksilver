@@ -16,8 +16,8 @@ on the JVM another Ktor version fails when the engine is created; on Android not
 at 3.6.x in the build ([Ktor: Supported Ktor versions](ktor.md#supported-ktor-versions)).
 
 **0.3.0 is the release in preparation and not published yet.** Its release candidate, **0.3.0-rc1**, is on Maven
-Central: until 0.3.0 is, use `0.3.0-rc1` as the BOM version in the block below. To build the library from a checkout
-instead, depend on `0.3.0-SNAPSHOT` with `mavenLocal()`, which needs Docker (and Xcode on macOS) even for a JVM
+Central: until 0.3.0 is, `0.3.0-rc1` is the BOM version to depend on. To build the library from a checkout instead,
+depend on `0.3.0-SNAPSHOT` with `mavenLocal()`, which needs Docker (and Xcode on macOS) even for a JVM
 application ([Install: Versions](../install.md#versions) has the commands).
 
 <!-- guide-sync: not compiled (a Gradle build script) -->
