@@ -196,7 +196,11 @@ class BlockedBackoffTest {
         }
     }
 
-    /** Writers that come and go at one limit do not restart its schedule: no more reports than one that stays. */
+    /**
+     * Writers that come and go at one limit do not restart its schedule: no more reports than one that stays. Each waits, and
+     * is gone, for several steps, so that reports fall due in both; the number of steps varies the point of the schedule at
+     * which the next one comes.
+     */
     @Test fun negative_writersThatComeAndGoGetNoFasterSchedule() {
         val stays =
             blocked(30.seconds).let { b ->
@@ -206,17 +210,22 @@ class BlockedBackoffTest {
                     b.reports.size
                 }
             }
-        val b = blocked(30.seconds)
-        b.p.use { p ->
-            b.write()
-            val end = p.now + 1.minutes
-            var waits = true
-            p.runUntil(1.minutes) {
-                waits = !waits
-                if (waits) p.client.streamWriteRoom(b.id, register = true) else p.client.streamWriterGone(b.id)
-                p.now >= end
+        for (steps in listOf(3, 5, 20)) {
+            val b = blocked(30.seconds)
+            b.p.use { p ->
+                b.write()
+                val end = p.now + 1.minutes
+                var step = 0
+                p.runUntil(1.minutes) {
+                    when (step++ % (2 * steps)) {
+                        0 -> p.client.streamWriterGone(b.id)
+                        steps -> p.client.streamWriteRoom(b.id, register = true)
+                    }
+                    p.now >= end
+                }
+                // half the time nobody waits: a report due then goes out with the next writer
+                assertTrue(b.reports.size in stays * 3 / 4..stays + 1, "$steps steps: ${b.reports.size} reports, $stays with one writer")
             }
-            assertTrue(b.reports.size in 2..stays + 1, "${b.reports.size} reports, $stays with one writer")
         }
     }
 
