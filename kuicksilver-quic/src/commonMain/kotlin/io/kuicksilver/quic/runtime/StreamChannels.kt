@@ -99,6 +99,7 @@ internal class StreamInput(
                 pendingCause?.let { if (buffer.size >= min) return@withContext true else throw failNow(it) }
                 var pulled = 0
                 var touched = false
+                var drained = false // the core answered that it holds nothing more for now
                 // what is taken from the core leaves its flow-control window: never past [readLimit] (a stream offset), unless
                 // the reader asks for those bytes itself
                 val limit = maxOf(readLimit, takenTotal - buffer.size + min)
@@ -130,6 +131,7 @@ internal class StreamInput(
                                 eof = true
                             }
                         }
+                        drained = true
                         break
                     }
                 }
@@ -139,6 +141,12 @@ internal class StreamInput(
                 if (buffer.size >= min) return@withContext true
                 pendingCause?.let { throw failNow(it) }
                 if (eof) return@withContext false
+                // [min] is more than one turn takes and the core may hold the rest: no signal comes for bytes that arrived
+                // before, so the next turn asks for them, after the loop's other work
+                if (!drained) {
+                    yield()
+                    continue
+                }
                 // the core held nothing more of a stream whose connection is gone: it is cut short there
                 lostCause?.let { throw failNow(it) }
                 try {
@@ -195,6 +203,7 @@ internal class StreamInput(
     }
 
     internal companion object {
+        /** What one turn on the loop takes from the core at most; a reader that asks for more gets it in several. */
         const val PULL_TARGET = 64 * 1024L
     }
 }

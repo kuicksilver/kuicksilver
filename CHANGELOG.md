@@ -182,6 +182,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a read of `QuicStream.input` that waits for more than 64 KiB at once (`awaitContent(min)`, ktor's `peek(count)`,
+  the JVM's `read(min)`) gets the bytes that arrived before it was called. It took 64 KiB and waited for another packet,
+  so with everything received it never returned, and after a lost connection it failed although all its bytes were there.
 - QUIC: a cancelled application call (a write under `withTimeout`, a cancelled request) on a socket whose send waits for
   room (the portable JVM and Android socket, an application's own `DatagramIo`) no longer cuts short the send round it
   runs for every connection of its endpoint loop: another connection could be left without its timers, so neither a loss
