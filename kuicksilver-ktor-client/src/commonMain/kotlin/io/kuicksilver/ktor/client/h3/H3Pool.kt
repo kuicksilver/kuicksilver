@@ -634,7 +634,7 @@ internal class H3Entry(
     @kotlin.concurrent.Volatile
     var refused: Boolean = false
 
-    /** Takes no new requests and closes at its last [release]; [closeIfIdle] closes it when it has none (after its GOAWAY). */
+    /** Takes no new requests and closes at its last [release]; [closeIfIdle] closes it when it has none. */
     fun drain() {
         drainedFlag.store(1)
         retiredFlag.store(1)
@@ -644,9 +644,14 @@ internal class H3Entry(
         if (active.load() == 0) closeConnection()
     }
 
+    private val closing = kotlin.concurrent.atomics.AtomicInt(0)
+
+    /** Closes the connection, once, when it was set up ([H3Pool.goAwayAndClose]; an entry without a pool closes it at once). */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun closeConnection() {
-        if (deferred.isCompleted && deferred.getCompletionExceptionOrNull() == null) deferred.getCompleted().close()
+        if (!deferred.isCompleted || deferred.getCompletionExceptionOrNull() != null || !closing.compareAndSet(0, 1)) return
+        val c = deferred.getCompleted()
+        if (pool != null) pool.goAwayAndClose(c) else c.close()
     }
 }
 
@@ -661,7 +666,11 @@ internal class MonotonicMillis {
         kotlin.time.TimeSource.Monotonic
             .markNow()
 
-    operator fun invoke(): Long = start.elapsedNow().inWholeMilliseconds
+    /** Milliseconds added to the clock: a test moves it past a timeout instead of waiting for one. */
+    @kotlin.concurrent.Volatile
+    internal var aheadForTest: Long = 0
+
+    operator fun invoke(): Long = start.elapsedNow().inWholeMilliseconds + aheadForTest
 }
 
 /**
@@ -682,7 +691,7 @@ internal class H3Pool(
     private val webSocketConnecting: WebSocketConnecting = WebSocketConnecting(),
 ) {
     // the pool's clock (MonotonicMillis says why it is no lambda), and the same clock as a `() -> Long` for the stall monitors
-    private val clock = MonotonicMillis()
+    internal val clock = MonotonicMillis()
     private val clockFn: () -> Long = { clock() }
 
     private val lock = Mutex()
@@ -1484,7 +1493,7 @@ internal class H3Pool(
                     }
             }
         } catch (e: Throwable) {
-            made?.let { withContext(NonCancellable) { runCatching { it.close(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR, "") } } }
+            made?.let(::goAwayAndClose)
             throw e
         }
         return made ?: throw data
@@ -1522,7 +1531,7 @@ internal class H3Pool(
             delay,
             dns.order(),
             connect = { a -> connect(InetSocketAddress(a.hostText, a.port)).also { connected(it, a) } },
-            close = { it.close() },
+            close = ::goAwayAndClose,
             failures = failures,
             chooseFailure = chooseFailure,
         )
@@ -1633,6 +1642,7 @@ internal class H3Pool(
         val settled =
             withTimeoutOrNull(bound) {
                 coroutineScope { for (session in wt) launch { runCatching { session.close() } } }
+                runCatching { c.goAway() } // before the close, as goAwayAndClose: the settle below waits for it too
                 // a frame goes again only once it went unacknowledged for a probe timeout (RFC 9002 section 6.2.1: srtt +
                 // 4 rttvar + max_ack_delay, the time its acknowledgment may take), at most half the bound: one acknowledged
                 // within it is not sent again (no spurious copy), one lost goes again without waiting for the connection's
@@ -1663,6 +1673,31 @@ internal class H3Pool(
         val pto = q.currentPto() ?: return
         delay(minOf(pto, CLOSE_REPEAT_CAP))
         q.repeatClose()
+    }
+
+    /**
+     * Closes [c], which this client chooses to close (idle, past its lifetime, replaced, one connection too many), after a
+     * GOAWAY: RFC 9114 section 3.3, "When either endpoint chooses to close the HTTP/3 connection, the terminating endpoint
+     * SHOULD first send a GOAWAY frame (Section 5.2) so that both endpoints can reliably determine whether previously sent
+     * frames have been processed". The one way this pool closes a connection while the client is open; [closeOrderly] does
+     * the same for the client's own close. The close waits until the server acknowledged the GOAWAY, for as long as
+     * [closeOrderly] waits at most (a path that is gone answers nothing), in a coroutine of its own that closes [c] also
+     * when it is cancelled. A connection that ended, or whose handshake has not completed (nothing on it was processed
+     * yet), is closed at once.
+     */
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, kotlinx.coroutines.DelicateCoroutinesApi::class)
+    internal fun goAwayAndClose(c: Http3Connection) {
+        if (c.ended() || !c.quic.isHandshakeComplete) return c.close()
+        monitorScope.launch(start = CoroutineStart.ATOMIC) {
+            try {
+                withTimeoutOrNull(orderlyCloseTimeoutForTest) {
+                    runCatching { c.goAway() }
+                    c.quic.awaitSendsSettled()
+                }
+            } finally {
+                c.close()
+            }
+        }
     }
 
     /** How one connection's wait in [closeOrderly] ended (tests). */
@@ -1763,8 +1798,8 @@ internal class H3Pool(
     internal val sessionCountForTest: Int get() = sessions.load().size
 
     /**
-     * `HttpClient.closeHttp3Connections()`. First, under the lock, every pooled connection, and every extra WebTransport
-     * one, leaves the pool: an established one is drained ([H3Entry.drain]: no request or session is handed it any more,
+     * `HttpClient.closeHttp3Connections()`. First, under the lock, every pooled connection, every extra WebTransport one
+     * and every one that was replaced and still carries requests ([retired]) leaves the pool: an established one is drained ([H3Entry.drain]: no request or session is handed it any more,
      * and a session that opens on it after this is drained at once, [track]), one still being set up is retired (the
      * requests waiting for it use it, and it closes after the last one, or when [evictExpired] finds it unused). Then,
      * concurrently in [scope], every drained connection gets our GOAWAY (RFC 9114 section 5.2; a client announces 0, it
@@ -1776,7 +1811,7 @@ internal class H3Pool(
     suspend fun goAwayAll(scope: CoroutineScope) {
         val drained = ArrayList<Pair<H3Entry, Http3Connection>>()
         lock.withLock {
-            for (e in (connections.values + wtExtras.values.flatten()).distinct()) {
+            for (e in (connections.values + retired + wtExtras.values.flatten()).distinct()) {
                 val c = e.deferred.getCompletedOrNull()
                 if (c != null) {
                     e.drain()
@@ -2305,7 +2340,7 @@ internal class H3Pool(
                 setupDoneForTest?.invoke()
                 if (kept != null) {
                     sharedForTest.addAndFetch(1)
-                    withContext(NonCancellable) { runCatching { c.close() } }
+                    goAwayAndClose(c)
                     return e to kept
                 }
                 // a tunnel has one target and no network of its own: no preferred address to follow, no migration
@@ -2337,13 +2372,13 @@ internal class H3Pool(
             } catch (
                 x: CancellationException,
             ) {
-                made?.close()
+                made?.let(::goAwayAndClose)
                 // only this caller is cancelled: the others waiting on d start a new setup (cancelling d would cancel them too)
                 d.completeExceptionally(SetupAbandoned(x))
                 withContext(NonCancellable) { forget(t, e) }
                 throw x
             } catch (x: Throwable) {
-                if (!d.isCompleted) made?.close()
+                if (!d.isCompleted) made?.let(::goAwayAndClose)
                 d.completeExceptionally(x)
                 forget(t, e)
             }
@@ -2510,12 +2545,12 @@ internal class H3Pool(
                 }
             c.closed.invokeOnCompletion {
                 closeTunnelEndpoint(ep)
-                outer.close()
+                goAwayAndClose(outer)
             }
             return c
         } catch (e: Throwable) {
             inner?.let { closeTunnelEndpoint(it) }
-            outer.close()
+            goAwayAndClose(outer)
             throw e
         }
     }
@@ -2749,7 +2784,7 @@ internal class H3Pool(
                 }
             }
         } catch (e: Throwable) {
-            made?.close()
+            made?.let(::goAwayAndClose)
             throw e
         }
     }
@@ -3193,7 +3228,7 @@ internal class H3Pool(
                 }
             }
         }
-        toClose.distinct().forEach { it.close() }
+        toClose.distinct().forEach(::goAwayAndClose)
         // an endpoint whose socket is gone goes once nothing is left on it
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         for (ep in lostEndpoints.load()) {

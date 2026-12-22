@@ -351,7 +351,8 @@ What it does while it returns false:
   alternative without a warm-up.
 
 `HttpClient.closeHttp3Connections()` (experimental) takes HTTP/3 out of use at once, whatever the switch says: every established
-pooled connection gets a GOAWAY and no further request (a request that had just been handed one, before its stream
+connection of the client, one that a new connection replaced and that still carries requests included, gets a GOAWAY and
+no further request (a request that had just been handed one, before its stream
 opened, goes again on a new connection or, switched off, the next call goes over TCP), calls running on them
 finish, and each closes when its last call is done; a connection still being set up serves the requests already
 waiting for it and then closes; a race's own HTTP/3 setup still serves the request it was made for. A request refused

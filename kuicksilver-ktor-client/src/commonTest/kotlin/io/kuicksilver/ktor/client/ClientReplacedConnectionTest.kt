@@ -21,18 +21,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * A pooled HTTP/3 connection another one takes the place of: it finishes the requests it carries and then this client
- * closes it, whatever made the pool leave it (RFC 9114 section 5.2: "Clients will typically close the connection once [...]
- * idle"). Seen from the server's side ([RawH3Server]).
+ * How the pool ends an HTTP/3 connection. One another connection takes the place of finishes the requests it carries, and
+ * then this client closes it, whatever made the pool leave it; every connection the pool closes gets a GOAWAY first (RFC
+ * 9114 sections 3.3 and 5.2). Seen from the server's side ([RawH3Server]).
  */
 class ClientReplacedConnectionTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -142,5 +144,97 @@ class ClientReplacedConnectionTest {
             assertEquals("1", c.text("https://b.wild.test:${server.port}/reject"))
             assertEquals("0", c.text("$own/x"), "a.wild.test keeps its connection")
             assertFalse(server.connection(0).closed)
+        }
+
+    private val HttpClient.pool get() = (engine as KuicksilverEngine).h3
+
+    /** The server's connection number [index] got this client's GOAWAY: 0, it accepts no pushes (RFC 9114 section 5.2). */
+    private suspend fun RawH3Server.assertGoAway(index: Int) {
+        val h3 = withTimeout(10.seconds) { connection(index).h3.await() }
+        assertEquals(0L, withTimeout(10.seconds) { h3.goAwayReceived.first { it != null } }, "connection $index")
+    }
+
+    /**
+     * `closeHttp3Connections()` takes every connection out of use, also one a new connection replaced (its lifetime ended)
+     * that still carries a request: it gets the GOAWAY too, and finishes that request.
+     */
+    @Test fun closeHttp3ConnectionsReachesAReplacedConnection() =
+        test(engine = { pool { maxConnectionLifetime = 1.hours } }) { server, c, held ->
+            val origin = "https://server.test:${server.port}"
+            val slow = heldCall(c, origin)
+            c.pool.clock.aheadForTest = 2.hours.inWholeMilliseconds
+            assertEquals("1", c.text("$origin/x"))
+            c.closeHttp3Connections()
+            server.assertGoAway(1)
+            server.assertGoAway(0)
+            assertFalse(server.connection(0).closed, "it carries a request")
+            held.release.complete(Unit)
+            assertEquals("ab", slow.await())
+            assertClosedByTheClient(server.connection(0).ended())
+        }
+
+    /** A request that looked such a connection up before the call is not counted on it after: it goes on a new one. */
+    @Test fun negative_noRequestJoinsAReplacedConnectionAfterCloseHttp3Connections() =
+        test(engine = { pool { maxConnectionLifetime = 1.hours } }) { server, c, held ->
+            val origin = "https://server.test:${server.port}"
+            val slow = heldCall(c, origin)
+            val first = c.pool.connectionsForTest().single()
+            c.pool.beforeCountForTest = { conn ->
+                if (conn === first) {
+                    c.pool.beforeCountForTest = null
+                    c.pool.clock.aheadForTest = 2.hours.inWholeMilliseconds
+                    assertEquals("1", c.text("$origin/x"), "replaces the first connection")
+                    c.closeHttp3Connections()
+                }
+            }
+            assertEquals("2", c.text("$origin/x"), "looked the first one up, sent on neither closed one")
+            held.release.complete(Unit)
+            assertEquals("ab", slow.await())
+        }
+
+    /** One replaced after the server's GOAWAY that still carries a request is reached too. */
+    @Test fun closeHttp3ConnectionsReachesAConnectionReplacedAfterItsGoAway() =
+        test { server, c, held ->
+            val origin = "https://server.test:${server.port}"
+            val slow = heldCall(c, origin)
+            val first = c.pool.connectionsForTest().single()
+            server.connection(0).goAway(this)
+            withTimeout(10.seconds) { first.goAwayReceived.first { it != null } }
+            assertEquals("1", c.text("$origin/x"))
+            c.closeHttp3Connections()
+            server.assertGoAway(0)
+            held.release.complete(Unit)
+            assertEquals("ab", slow.await())
+        }
+
+    /** RFC 9114 section 3.3: a side that chooses to close "SHOULD first send a GOAWAY frame": here for idleness. */
+    @Test fun anIdleConnectionIsSentGoAwayBeforeItsClose() =
+        test(engine = { pool { idleTimeout = 1.hours } }) { server, c, _ ->
+            assertEquals("0", c.text("https://server.test:${server.port}/x"))
+            c.pool.clock.aheadForTest = 2.hours.inWholeMilliseconds
+            c.pool.evictExpired()
+            assertClosedByTheClient(server.connection(0).ended())
+            server.assertGoAway(0)
+        }
+
+    /** The same for a replaced connection, as its last request ends. */
+    @Test fun aReplacedConnectionIsSentGoAwayBeforeItsClose() =
+        test { server, c, held ->
+            val origin = "https://server.test:${server.port}"
+            val slow = heldCall(c, origin)
+            assertEquals("1", c.text("$origin/reject"))
+            held.release.complete(Unit)
+            assertEquals("ab", slow.await())
+            assertClosedByTheClient(server.connection(0).ended())
+            server.assertGoAway(0)
+        }
+
+    /** The same for the client's own close. */
+    @Test fun aClosedClientSendsGoAwayFirst() =
+        test { server, c, _ ->
+            assertEquals("0", c.text("https://server.test:${server.port}/x"))
+            c.close()
+            assertClosedByTheClient(server.connection(0).ended())
+            server.assertGoAway(0)
         }
 }

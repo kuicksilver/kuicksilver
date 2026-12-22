@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine, HTTP/3: every connection the pool closes gets a GOAWAY first (RFC 9114 section 3.3), an idle one, one
+  past `pool { maxConnectionLifetime }`, a replaced one after its last request, and all of them when the client closes; only
+  `closeHttp3Connections()` sent one. `closeHttp3Connections()` now also reaches a connection that a new one replaced and
+  that still carries a request: it gets the GOAWAY and no further request.
 - Ktor client engine, HTTP/3: a connection the pool leaves because a request goes to another one finishes its requests, and
   the client closes it after the last, as it does every replaced connection. With `pool { coalescing }` a request that goes
   again from another origin's connection gets a connection of its own origin.
