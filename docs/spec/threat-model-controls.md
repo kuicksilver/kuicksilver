@@ -536,8 +536,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ### <a id="s3-20-3"></a>3.20.3 Proxy auto-configuration scripts on Apple platforms (PAC, WPAD; RFC 6455 §4.1)
 
-<details><summary>3 controls in 1 test class</summary>
+<details><summary>4 controls in 2 test classes</summary>
 
+- `PacEngineAppleTest`: `negative_aRunWithLessTimeLeftDoesNotGiveUpTheOneBeforeIt`
 - `ProxyResolverTest`: `negative_windowsPacCallAfterAWaitIsNoOverrunWhenItsLookupGivesUp`, `negative_windowsPacCallThatHangsIsBounded`, `negative_windowsPacWaitForASlotEndsWithAnOverrunAndACancellation`
 
 </details>

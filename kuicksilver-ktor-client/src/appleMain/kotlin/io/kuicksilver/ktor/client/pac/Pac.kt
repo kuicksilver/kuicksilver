@@ -7,7 +7,7 @@ import io.kuicksilver.ktor.client.PAC_TIMEOUT_MILLIS
 import io.kuicksilver.ktor.client.PacOutcome
 import kotlin.time.Duration.Companion.milliseconds
 
-/** How long one run of `FindProxyForURL` may take. */
+/** How long a script may run for one lookup; its waits for DNS answers come on top ([PacRunner]). */
 internal const val PAC_EVAL_TIMEOUT_MILLIS: Long = 2_000
 
 /**

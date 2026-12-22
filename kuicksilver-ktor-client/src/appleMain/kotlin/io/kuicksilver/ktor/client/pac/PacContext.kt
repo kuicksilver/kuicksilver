@@ -11,6 +11,7 @@ import kotlinx.cinterop.allocArrayOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.staticCFunction
@@ -39,6 +40,7 @@ import platform.JavaScriptCore.JSValueIsString
 import platform.JavaScriptCore.JSValueIsUndefined
 import platform.JavaScriptCore.JSValueMakeNull
 import platform.JavaScriptCore.JSValueMakeString
+import platform.JavaScriptCore.JSValueMakeUndefined
 import platform.JavaScriptCore.JSValueProtect
 import platform.JavaScriptCore.JSValueRef
 import platform.JavaScriptCore.JSValueRefVar
@@ -60,6 +62,12 @@ internal open class PacScriptException(
 internal class PacNotAScriptException(
     message: String,
 ) : PacScriptException(message)
+
+/** The script stopped at a name still to be looked up ([PacDns.answer]), without catching that. */
+internal class PacAwaitsDnsException : PacScriptException(PAC_AWAITS_DNS)
+
+/** What `dnsResolve` and `dnsResolveEx` throw in a script for a name still to be looked up; the script then runs again. */
+private const val PAC_AWAITS_DNS = "kuicksilver: the name is being looked up"
 
 /**
  * A PAC script's text made ready for JavaScriptCore: its size checked against [PAC_MAX_SCRIPT_BYTES] (a script given
@@ -137,7 +145,10 @@ internal class PacContext(
                 val args = allocArrayOf(u, h)
                 val exception = alloc<JSValueRefVar>()
                 val result = JSObjectCallAsFunction(ctx, fn, null, 2u, args, exception.ptr)
-                exception.value?.let { throw PacScriptException("FindProxyForURL threw: ${errorText(it)}") }
+                exception.value?.let {
+                    val thrown = errorText(it)
+                    throw if (thrown == PAC_AWAITS_DNS) PacAwaitsDnsException() else PacScriptException("FindProxyForURL threw: $thrown")
+                }
                 if (result == null || !JSValueIsString(ctx, result)) throw PacScriptException("FindProxyForURL returned no string")
                 answerText(result)
             }
@@ -351,6 +362,29 @@ private fun answer(
     s: String?,
 ): JSValueRef? = if (s == null) JSValueMakeNull(ctx) else jsValue(ctx, s)
 
+/**
+ * `dnsResolve` ([ipv4Only]: the first address, or null) and `dnsResolveEx` (every address, or an empty string): the answer
+ * [PacDns] has, else [exception] is set, which ends the run unless the script catches it.
+ */
+private fun dnsAnswer(
+    ctx: JSContextRef?,
+    count: ULong,
+    args: CPointer<JSValueRefVar>?,
+    exception: CPointer<JSValueRefVar>?,
+    ipv4Only: Boolean,
+): JSValueRef? {
+    val addresses =
+        when (val name = firstArgument(ctx, count, args)) {
+            null -> emptyList()
+            else -> PacDns.answer(name, ipv4Only)
+        }
+    if (addresses == null) {
+        exception?.pointed?.value = jsValue(ctx, PAC_AWAITS_DNS)
+        return JSValueMakeUndefined(ctx)
+    }
+    return if (ipv4Only) answer(ctx, addresses.firstOrNull()) else answer(ctx, addresses.joinToString(";"))
+}
+
 private val NATIVES: List<Pair<String, JSCallback>> =
     listOf(
         "dnsResolve" to
@@ -360,9 +394,9 @@ private val NATIVES: List<Pair<String, JSCallback>> =
                 _: JSObjectRef?,
                 n: ULong,
                 a: CPointer<JSValueRefVar>?,
-                _: CPointer<JSValueRefVar>?,
+                e: CPointer<JSValueRefVar>?,
                 ->
-                answer(ctx, firstArgument(ctx, n, a)?.let { PacDns.resolve(it, ipv4Only = true).firstOrNull() })
+                dnsAnswer(ctx, n, a, e, ipv4Only = true)
             },
         "dnsResolveEx" to
             staticCFunction {
@@ -371,9 +405,9 @@ private val NATIVES: List<Pair<String, JSCallback>> =
                 _: JSObjectRef?,
                 n: ULong,
                 a: CPointer<JSValueRefVar>?,
-                _: CPointer<JSValueRefVar>?,
+                e: CPointer<JSValueRefVar>?,
                 ->
-                answer(ctx, firstArgument(ctx, n, a)?.let { PacDns.resolve(it, ipv4Only = false).joinToString(";") } ?: "")
+                dnsAnswer(ctx, n, a, e, ipv4Only = false)
             },
         "myIpAddress" to
             staticCFunction {

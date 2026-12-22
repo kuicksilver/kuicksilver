@@ -32,7 +32,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -69,6 +71,12 @@ class PacEngineAppleTest {
         val entered = CompletableDeferred<Unit>()
         val resolveCalls = AtomicInt(0)
 
+        /** Lookups of `slow.test` started so far. */
+        val slowLookups = MutableStateFlow(0)
+
+        /** Runs in each `myIpAddressEx()`, on the PAC thread. */
+        var onMyAddressEx: () -> Unit = {}
+
         override fun resolve(
             name: String,
             ipv4Only: Boolean,
@@ -76,6 +84,7 @@ class PacEngineAppleTest {
             resolveCalls.incrementAndGet()
             return when (name) {
                 "slow.test" -> {
+                    slowLookups.update { it + 1 }
                     runBlocking { release.await() }
                     listOf("10.0.0.9")
                 }
@@ -92,6 +101,7 @@ class PacEngineAppleTest {
          */
         override fun myAddresses(ipv4Only: Boolean): List<String> {
             entered.complete(Unit)
+            if (!ipv4Only) onMyAddressEx()
             if (!ipv4Only) return if (release.isCompleted) listOf("192.168.1.2") else emptyList()
             runBlocking { release.await() }
             return listOf("192.168.1.2")
@@ -492,6 +502,100 @@ class PacEngineAppleTest {
             assertEquals(1, PacScripts.downloads, "as the settings' own URL it still counts")
             assertEquals("a.test", evaluated(auto(wpad = true)))
             assertEquals(2, PacScripts.downloads)
+        }
+
+    /**
+     * Scripts that wait for DNS do not hold each other up: every one of many lookups at once has its name asked for before
+     * any answer came, and gets its script's answer. Another script answers meanwhile.
+     */
+    @Test fun scriptsWaitForDnsSideBySide() =
+        runBlocking {
+            val n = 40
+            val script = "function FindProxyForURL(url, host) { return 'PROXY ' + dnsResolve('slow.test') + '.' + host + ':1'; }"
+            withTimeout(60.seconds) {
+                val lookups =
+                    (1..n).map { i ->
+                        async(Dispatchers.Default) { PacRunner.findProxy("dns", script, "https://h$i/", "h$i", 40_000) }
+                    }
+                host.slowLookups.first { it == n }
+                assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 40_000))
+                host.release.complete(Unit)
+                assertEquals((1..n).map { "PROXY 10.0.0.9.h$it:1" }, lookups.awaitAll())
+            }
+            assertEquals(0, PacRunner.abandonedThreads.value)
+        }
+
+    /** A run is over its own limit, not over the shorter one a later run has left: that one waits for its turn. */
+    @Test fun negative_aRunWithLessTimeLeftDoesNotGiveUpTheOneBeforeIt() =
+        runBlocking {
+            val now = MutableStateFlow(0L)
+            PacRunner.nowForTest = { now.value }
+            host.onMyAddressEx = {
+                now.value = 10_000
+                runBlocking { host.release.await() }
+            }
+            withTimeout(60.seconds) {
+                val long = "function FindProxyForURL(url, host) { myIpAddressEx(); return 'DIRECT'; }"
+                val first = async(Dispatchers.Default) { PacRunner.findProxy("long", long, "https://a/", "a", 40_000) }
+                now.first { it > 0 }
+                val second = async(Dispatchers.Default) { PacRunner.findProxy("ok", ok, "https://b/", "b", 5_000) }
+                PacRunner.queuedForTest.first { it == 1 || second.isCompleted }
+                assertEquals(0, PacRunner.abandonedThreads.value)
+                host.release.complete(Unit)
+                assertEquals("DIRECT", first.await())
+                assertEquals("PROXY ok.test:1", second.await())
+            }
+        }
+
+    /** A lookup cancelled while its script waits for DNS leaves nothing on the thread, and the next one is served. */
+    @Test fun negative_aLookupCancelledDuringItsDnsWaitLeavesNothing() =
+        runBlocking {
+            val script = "function FindProxyForURL(url, host) { return dnsResolve(host == 'a' ? 'slow.test' : 'fast.test') + ''; }"
+            withTimeout(30.seconds) {
+                val gone = async(Dispatchers.Default) { PacRunner.findProxy("dns", script, "https://a/", "a", 20_000) }
+                host.slowLookups.first { it == 1 }
+                gone.cancelAndJoin()
+                assertEquals("10.0.0.1", PacRunner.findProxy("dns", script, "https://b/", "b", 20_000))
+            }
+            assertEquals(0, PacRunner.abandonedThreads.value)
+        }
+
+    /**
+     * What a script does with the interruption for a name still being looked up is void: one that catches it, in its
+     * top-level code or in the call, and keeps a value of its own for the name gets the name's address all the same.
+     */
+    @Test fun negative_aScriptThatCatchesTheDnsInterruptionGetsTheAnswer() =
+        runBlocking {
+            val script =
+                "function r(n) { try { return dnsResolve(n); } catch (e) { return 'caught'; } } var top = r('top.test'), kept = {}; " +
+                    "function FindProxyForURL(url, host) { if (!kept[host]) kept[host] = r(host) + r('b.test'); " +
+                    "return 'PROXY ' + [top, kept[host], isInNet(host, '10.0.0.0', '255.0.0.0'), isResolvable('c.test'), dnsResolveEx('d.test')].join('-') + ':1'; }"
+            repeat(2) {
+                assertEquals(
+                    "PROXY 10.0.0.1-10.0.0.110.0.0.1-true-true-10.0.0.1:1",
+                    PacRunner.findProxy("catch", script, "https://x.test/", "x.test", 5_000),
+                )
+            }
+        }
+
+    /** The runs of one lookup share its time limit, and a script that asks for a new name each time ends too. */
+    @Test fun negative_interruptedRunsShareTheLimitsOfOneLookup() =
+        runBlocking {
+            var now = 0L
+            PacRunner.nowForTest = { now }
+            host.onMyAddressEx = { now += 900 }
+            val slowScript =
+                "function FindProxyForURL(url, host) { for (var i = 0; i < 3; i++) { myIpAddressEx(); dnsResolve('n' + i + '.test'); } return 'DIRECT'; }"
+            // 900 ms, then 1800 ms of its 2000
+            assertNull(PacRunner.findProxy("share", slowScript, "https://x.test/", "x.test", 2_000))
+            assertEquals(2, host.resolveCalls.value)
+            assertEquals("DIRECT", PacRunner.findProxy("share", slowScript, "https://x.test/", "x.test", 60_000))
+            val before = host.resolveCalls.value
+            val random =
+                "var n = 0; function FindProxyForURL(url, host) { for (var i = 0; i < 100; i++) dnsResolve('r' + Math.random() + (n++) + '.test'); return 'DIRECT'; }"
+            assertEquals("DIRECT", PacRunner.findProxy("random", random, "https://x.test/", "x.test", 60_000))
+            assertEquals(PAC_MAX_DNS_LOOKUPS, host.resolveCalls.value - before)
+            assertEquals(0, PacRunner.abandonedThreads.value)
         }
 
     /**

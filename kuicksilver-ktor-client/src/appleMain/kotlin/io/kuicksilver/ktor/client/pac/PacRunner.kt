@@ -30,16 +30,19 @@ import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Runs PAC scripts on one thread of their own, each in its [PacContext] (kept per script source until the network
- * changes, at most [MAX_CONTEXTS], the least recently used released). A run's time limit counts from when it starts on that thread, not from when it was
- * queued behind others, nor from the preparation of a new script's text before it ([PacSource]: no script code runs then,
+ * Runs PAC scripts on one thread of their own, each in its [PacContext] (kept per script source until the network changes,
+ * at most [MAX_CONTEXTS], the least recently used released). The thread never waits for DNS: a script that asks for a
+ * name not looked up yet is interrupted, and runs again from its start once the answer is there ([PacDns]), so a slow
+ * resolver delays the lookup that asked, not the ones behind it. The runs of one lookup share one limit, and its waits
+ * for DNS have another, three quarters as long. A run's time limit counts from when it
+ * starts on that thread, not from when it was queued behind others, nor from the preparation of a new script's text before it ([PacSource]: no script code runs then,
  * and the size cap bounds it). A slow preparation is so never taken for an overrun: it keeps the thread busy until it
  * ends, and each lookup queued behind it is bounded only by its caller's own overall limit (5 s, [evaluatePac]).
  * JavaScriptCore's public API cannot interrupt a script, so a run that overruns its limit gives no
  * answer and its thread is abandoned to it: the next run gets a new thread and new contexts. While [MAX_ABANDONED]
  * threads are abandoned no script runs (lookups give no answer, so the next setting or a direct connection); when an
  * abandoned run ends its thread and contexts are released and scripts run again. A hostile script can so hold at most
- * [MAX_ABANDONED] threads at a time. The DNS lookups a script makes are bounded by its run's limit ([PacRun]).
+ * [MAX_ABANDONED] threads at a time.
  */
 internal object PacRunner {
     const val MAX_CONTEXTS: Int = 8
@@ -52,8 +55,8 @@ internal object PacRunner {
         /** Source key → (script, its context); touched only on [dispatcher]'s thread. */
         val contexts = LinkedHashMap<String, Pair<String, PacContext>>()
 
-        /** When the run now on the thread started; [IDLE] when none runs. */
-        val busySince = AtomicLong(IDLE)
+        /** When the run now on the thread is over its limit; [IDLE] when none runs. */
+        val busyUntil = AtomicLong(IDLE)
 
         /** The network ([PacRunner.network]) the contexts were made on; touched only on [dispatcher]'s thread. */
         private var contextsOf = network.load()
@@ -72,6 +75,11 @@ internal object PacRunner {
             if (contextsOf != current) releaseContexts()
             contextsOf = current
             return if (contexts[key]?.first == script) null else PacSource(script)
+        }
+
+        /** Releases the context held under [key], if any. */
+        fun drop(key: String) {
+            contexts.remove(key)?.second?.close()
         }
 
         /** The answer of [script]'s context under [key], created from [source] ([prepare]) unless one is held. */
@@ -99,6 +107,20 @@ internal object PacRunner {
             for ((_, c) in contexts.values) c.close()
             contexts.clear()
         }
+    }
+
+    /** How a run on the PAC thread ended. */
+    private sealed interface Run {
+        /** With the script's answer, or its failure. */
+        class Ended(
+            val answer: Result<String>,
+        ) : Run
+
+        /** At names still to be looked up (a name and its family), after [tookMillis]. */
+        class Interrupted(
+            val names: List<Pair<String, Boolean>>,
+            val tookMillis: Long,
+        ) : Run
     }
 
     /** Counts the network changes. */
@@ -142,12 +164,43 @@ internal object PacRunner {
         host: String,
         limitMillis: Long,
     ): String? {
+        val answers = HashMap<Pair<String, Boolean>, List<String>>()
+        var left = limitMillis
+        var dnsLeft = limitMillis * 3 / 4
+        // each interruption adds an answer, and PacDns interrupts for at most PAC_MAX_DNS_LOOKUPS names: the runs end
+        while (left > 0) {
+            when (val run = run(key, script, url, host, answers, left) ?: return null) {
+                is Run.Ended -> {
+                    (run.answer.exceptionOrNull() as? PacNotAScriptException)?.let { throw it }
+                    return run.answer.getOrNull()
+                }
+
+                is Run.Interrupted -> {
+                    left -= run.tookMillis
+                    val asked = now()
+                    answers += PacDns.resolve(run.names, dnsLeft)
+                    dnsLeft -= now() - asked
+                }
+            }
+        }
+        return null
+    }
+
+    /** One run of [script] with the DNS [answers] had so far; null when it ran longer than [limitMillis] or none may start. */
+    private suspend fun run(
+        key: String,
+        script: String,
+        url: String,
+        host: String,
+        answers: Map<Pair<String, Boolean>, List<String>>,
+        limitMillis: Long,
+    ): Run? {
         val w =
             lock.withLock {
                 // a run that overran while its caller was cancelled (no accounting then) is found here
                 worker?.let { cur ->
-                    val since = cur.busySince.load()
-                    if (since != IDLE && now() - since > limitMillis) abandon(cur)
+                    val until = cur.busyUntil.load()
+                    if (until != IDLE && now() > until) abandon(cur)
                 }
                 if (abandonedCount.value >= MAX_ABANDONED) return null
                 worker ?: Worker(newSingleThreadContext("kuicksilver-pac")).also { worker = it }
@@ -160,20 +213,28 @@ internal object PacRunner {
                 try {
                     ensureActive() // its caller gave up while the text was prepared: no run
                     val at = now()
-                    w.busySince.store(at)
+                    w.busyUntil.store(at + limitMillis)
                     started.complete(at)
                     try {
-                        PacRun.begin(at + limitMillis * 3 / 4)
-                        source.mapCatching { w.find(key, script, it, url, host) }
+                        PacRun.begin(answers)
+                        val answer = source.mapCatching { w.find(key, script, it, url, host) }
+                        if (PacRun.missing.isEmpty()) {
+                            Run.Ended(answer)
+                        } else {
+                            // whatever the script made of the interruption is void. One it caught may have left its mark
+                            // in the script's variables, so then the next run gets a new context
+                            if (PacRun.interruptions > 1 || answer.exceptionOrNull() !is PacAwaitsDnsException) w.drop(key)
+                            Run.Interrupted(PacRun.missing.toList(), now() - at)
+                        }
                     } finally {
                         PacRun.end()
-                        w.busySince.store(IDLE)
+                        w.busyUntil.store(IDLE)
                     }
                 } finally {
                     source.getOrNull()?.close()
                 }
             }
-        var answer: Result<String>? = null
+        var ended: Run? = null
         try {
             queued.update { it + 1 }
             try {
@@ -182,13 +243,12 @@ internal object PacRunner {
                 queued.update { it - 1 }
             }
             // keptWithin: a run that answered as the limit fires is the answer, not a failure
-            answer =
+            ended =
                 io.kuicksilver.ktor.client
                     .keptWithin(limitMillis.milliseconds) { call.await() }
-            (answer?.exceptionOrNull() as? PacNotAScriptException)?.let { throw it }
-            return answer?.getOrNull()
+            return ended
         } finally {
-            if (answer == null) {
+            if (ended == null) {
                 call.cancel() // a run not started yet never starts; one under way ends on its own
                 val since = if (started.isCompleted) started.getCompleted() else null
                 if (since != null && !call.isCompleted && now() - since >= limitMillis) {
@@ -220,25 +280,29 @@ internal object PacRunner {
 }
 
 /**
- * The run under way on the PAC thread: the deadline of its DNS lookups and their answers, so a script that resolves
- * the same name again gets it at once. Touched only on that thread.
+ * The run under way on the PAC thread: the DNS answers its script has, and the names it asked for without one. Touched
+ * only on that thread.
  */
 @kotlin.native.concurrent.ThreadLocal
 internal object PacRun {
-    var deadline: Long = 0
+    /** The answers by name and family (`true`: IPv4 only); null outside a run. */
+    var answers: Map<Pair<String, Boolean>, List<String>>? = null
         private set
-    val answers = HashMap<Pair<String, Boolean>, List<String>>()
 
-    fun begin(deadlineMillis: Long) {
-        deadline = deadlineMillis
-        answers.clear()
+    /** What the script asked for that [answers] does not have, each once. */
+    val missing = LinkedHashSet<Pair<String, Boolean>>()
+
+    /** How often the script was interrupted for one of [missing]: more than once when it caught an interruption. */
+    var interruptions = 0
+
+    fun begin(known: Map<Pair<String, Boolean>, List<String>>) {
+        end()
+        answers = known
     }
 
     fun end() {
-        deadline = 0
-        answers.clear()
+        answers = null
+        missing.clear()
+        interruptions = 0
     }
-
-    /** What remains of the run's DNS budget, in milliseconds (0 outside a run). */
-    fun remaining(): Long = if (deadline == 0L) 0 else (deadline - PacRunner.now()).coerceAtLeast(0)
 }

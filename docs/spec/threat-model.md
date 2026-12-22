@@ -537,12 +537,14 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   Each script gets a bare `JSGlobalContextCreate` context: ECMAScript's built-ins, the PAC utility functions written in
   JavaScript, and four native functions (`dnsResolve`, `dnsResolveEx`, `myIpAddress`, `myIpAddressEx`, read-only; an
   argument longer than 1024 characters or holding a NUL gives nothing), so no network, file, timer, module or process API; scripts share
-  no context. A run is limited to 2 s from its start (not from its queueing, nor from the engine's
+  no context. A lookup's script is limited to 2 s from its start (not from its queueing, nor from the engine's
   preparation of a new script's text before it: the size check and the copy into JavaScriptCore, in which no script
   code runs and which the 1 MiB cap bounds, so a device slow at it does not lose a legitimate script's answer; the
   residual risk: a slow preparation is never taken for an overrun, so it keeps the PAC thread busy until it ends, and
-  each lookup queued behind it is bounded only by its own 5 s overall limit), its DNS lookups to three quarters of that
-  (a lookup that does not answer in time gives nothing; answers are kept for the run), a lookup with its download to
+  each lookup queued behind it is bounded only by its own 5 s overall limit), its waits for DNS to 1.5 s more (a name that
+  does not resolve in time gives nothing; the script is interrupted for a name not looked up yet and runs again from its
+  start with the answer, as in Chromium, so the PAC thread never waits for a resolver and a slow one delays no other
+  lookup; the runs share the 2 s; at most 64 threads hold `getaddrinfo` calls given up), a lookup with its download to
   5 s. JavaScriptCore's public API cannot interrupt a script, so a run that overruns gives no answer and its thread is
   abandoned, also when its caller gave up first (the next run finds it busy past its limit); the next run gets a new
   thread. While two threads are abandoned no script runs (lookups fall back to the next setting or a direct connection,
@@ -563,7 +565,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   ASCII (measured before it is copied out of the context); an entry that breaks the grammar (`DIRECT` with more after
   it, a host that is no DNS name or IP address, a bad port) is skipped, and an answer with none left counts as a failed
   script (the next setting, else direct: fail-open, as for any script that fails, and as browsers do). A script given
-  inline in the settings has the 1 MiB cap too. A run resolves at most 20 distinct names (Chromium's
+  inline in the settings has the 1 MiB cap too. A lookup's script resolves at most 20 distinct names (Chromium's
   `kMaxUniqueResolveDnsPerExec`); later new names give nothing without a lookup, which narrows `dnsResolve` as a channel
   out and as an oracle of the internal network. A thrown value's text is copied out only when short. The origin's TLS
   and host-name verification apply through any proxy (a PAC script cannot read or alter HTTPS traffic). What a script
@@ -576,7 +578,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   which a LAN attacker can serve as easily; nor a `file:` URL with a host, `file://srv/share/p.pac`, which WinHTTP
   fetches over SMB, spoofable on a LAN without SMB signing), does a `wss` URI reach the script whole; on Apple platforms the entry's
   URL must equal the settings' string exactly, and a mismatch gives the origin. The same URI rule holds on Windows,
-  where WinHTTP runs the script. A run's 20 lookups count in total: a name looked up by both families counts twice.
+  where WinHTTP runs the script. The 20 lookups count in total: a name looked up by both families counts twice.
 - **Residual (accepted):** the engine uses JavaScriptCore's public API only; the execution time limit of
   `JSContextGroupSetExecutionTimeLimit` is declared in a private header and was left out for App Review. So a hostile
   script (a PAC URL an attacker controls, or, on a LAN, whoever answers WPAD's DHCP option or `wpad.<domain>`, which
@@ -601,15 +603,16 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   `.negative_hugeThrownValueIsNotCopied`, `.negative_wssScriptsGetTheOriginUnlessTheSettingsNameThemAndTheAppOptsIn`,
   `.negative_plainHttpPacUrlGetsTheOriginEvenWhenNamed`, `.negative_slowPreparationIsNotARunaway`,
   `.negative_aCallerGoneDuringPreparationLeavesNoRun`, `.negative_aNulDoesNotEndTheScript`, `.negative_aNulInTheAnswerFailsTheRun`,
-  `.negative_aNulInADnsNameResolvesNothing`,
-  `.negative_aNetworkChangeForgetsTheLastNetworksScripts`, `.negative_aLookupsHangingDownloadIsRemembered`,
-  `.negative_anAnswerThatIsNoScriptIsAFailedDownload` (macOS);
+  `.negative_aNulInADnsNameResolvesNothing`, `.negative_aNetworkChangeForgetsTheLastNetworksScripts`,
+  `.negative_aLookupsHangingDownloadIsRemembered`, `.negative_anAnswerThatIsNoScriptIsAFailedDownload`,
+  `.negative_interruptedRunsShareTheLimitsOfOneLookup`, `.negative_aLookupCancelledDuringItsDnsWaitLeavesNothing`,
+  `.negative_aScriptThatCatchesTheDnsInterruptionGetsTheAnswer` (macOS);
   `ProxyResolverTest.negative_unsupportedOnlyPacAnswerFailsClosed`, `.negative_pacTargetOfASecureUrlIsItsOriginOnly`,
   `.negative_wpadScriptOnWindowsGetsTheOriginOnly`, `.negative_plainHttpPacUrlOnWindowsGetsTheOriginOnly`, `.negative_remoteFilePacUrlGetsTheOriginOnly`, `.pacHostIsLowerCase`.
 
 0.3.0 status (curl #23551, #23474, #23473 classes, HTTP client): (1) Close of a silent peer: every orderly close arms its own bound when it starts, in the coroutine that closes (`H1Pool` `closeOrderly`, 1 s; `SocketTls.close`, 3 s, after which the socket is aborted), not on a later event, so a peer that never sends close_notify does not hold a connection (`ClientOrderlyCloseTest.negative_aServerThatNeverAnswersCloseNotifyHoldsTheConnectionForTheBoundOnly`: a server that reads on but never answers sees the client's FIN within the bound). (2) Sizes the server declares: a Content-Length of 19 digits or more is `CONTENT_LENGTH_TOO_LARGE` and fails the response (no wrap to a sentinel; `-1`, "no length", is only ever the absence of the field), HTTP/2 and HTTP/3 refuse a `content-length` that is no non-negative 63-bit number as malformed before the length is used, and an HTTP/3 control frame's length is checked against its limit before it is read (`negative_h3ReservedFrameHugeLength`). (3) State on a reused connection: framing is per exchange, the connection's only parser state (`HeadLimitedInput`'s head budget) is set again at every head, and a connection is reused only with nothing unread and a body that ended by its framing.
 
-- **Negative controls by name:** 3 further controls: see [controls §3.20.3](threat-model-controls.md#s3-20-3).
+- **Negative controls by name:** 4 further controls: see [controls §3.20.3](threat-model-controls.md#s3-20-3).
 
 ### 3.21 TCP peers that read slowly or not at all (JVM and Android)
 
