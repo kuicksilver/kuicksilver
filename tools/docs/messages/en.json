@@ -1,7 +1,8 @@
 {
+  "nav.start": "Get started",
   "nav.guide": "Guide",
-  "nav.api": "API reference",
-  "nav.verify": "How we verify",
+  "nav.api": "API",
+  "nav.verify": "Verification",
   "nav.language": "Language",
   "nav.skip": "Skip to content",
   "nav.search": "Search the guide",

@@ -156,17 +156,47 @@ grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/main/README.md"' 
 ok=1; for d in 0.2.1 0.3.0 0.4.0-rc1 0.5.0-SNAPSHOT latest; do
   grep -q '<meta http-equiv="refresh" content="0; url=guide/index.html">' "$out/$d/index.html" 2>/dev/null || ok=0; done
 [ $ok = 1 ] && pass "every version directory and latest/ has an index.html leading to its guide" || fail "version index pages"
-# the landing page: install lines of latest, buttons, a version table with labelled columns and badges
+# the landing page: install lines of latest, the state in words, a version table with labelled columns; a guide page the
+# version lacks is linked in the development build, or on GitHub
 l="$out/index.html"
-grep -q 'kuicksilver-bom:0.3.0&quot;\|kuicksilver-bom:0.3.0"' "$l" && grep -q '<a class="button primary" href="latest/guide/index.html">Guide</a>' "$l" \
+grep -q 'kuicksilver-bom:0.3.0&quot;\|kuicksilver-bom:0.3.0"' "$l" && grep -q '<strong>Version 0.3.0 is experimental. Do not use it in production yet.</strong>' "$l" \
   && grep -q '<th scope="col">Version</th><th scope="col">Status</th><th scope="col">Date</th><th scope="col">Documentation</th>' "$l" \
   && grep -q '<th scope="row"><a href="0.3.0/index.html">0.3.0</a></th><td><span class="badge final">final</span> <span class="badge latest">latest</span></td><td>2026-01-02</td>' "$l" \
   && grep -q '<a href="0.4.0-rc1/index.html">0.4.0-rc1</a></th><td><span class="badge prerelease">prerelease</span></td>' "$l" \
   && grep -q '<a href="0.5.0-SNAPSHOT/index.html">0.5.0-SNAPSHOT</a></th><td><span class="badge snapshot">snapshot</span></td>' "$l" \
   && grep -q 'A newer prerelease, <a href="0.4.0-rc1/index.html">0.4.0-rc1</a>' "$l" \
   && grep -q 'href="latest/guide/quic.html"' "$l" && ! grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md' "$l" \
-  && pass "landing: BOM of the newest final release, buttons, labelled version table with badges and dates, the newer rc named, feature links to the site's guide" \
+  && grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/android.md">Android</a>' "$l" && ! grep -q '@[A-Z]*@' "$l" "$out/ru/index.html" "$out/zh/index.html" \
+  && [ "$(grep -o '<section>' "$l" | wc -l | tr -d ' ')" = 5 ] && grep -q '<nav class="lang" aria-label="Language">' "$l" \
+  && pass "landing: BOM of the newest final release, its state, labelled version table with dates, the newer rc named, guide links to the site or to GitHub, no placeholder left" \
   || fail "landing page content"
+# "Get started" in the header: where the version has the quickstart, current on that page (and "Guide" not)
+sq="$tmp/startrepo"; mkdir -p "$sq/docs"; cp -R "$repo/docs/guide" "$sq/docs/guide"; printf '# Quickstart\n\nText.\n\n```text\nHello\n```\n' > "$sq/docs/guide/quickstart.md"
+printf '[[group]]\ntitle = "Start"\npages = ["quickstart"]\n' > "$tmp/startnav"; cat "$repo/docs/guide/nav.toml" >> "$tmp/startnav"; mv "$tmp/startnav" "$sq/docs/guide/nav.toml"
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$sq/docs/guide" --out "$tmp/startout" 2>/dev/null; sg="$tmp/startout/0.3.0/guide"
+grep -q '<!--ksl:start--><a href="../guide/quickstart.html" aria-current="true">Get started</a><!--/ksl:start--><a href="../guide/index.html">Guide</a>' "$sg/quickstart.html" \
+  && grep -q '<!--ksl:start--><a href="../guide/quickstart.html">Get started</a><!--/ksl:start--><a href="../guide/index.html" aria-current="true">Guide</a>' "$sg/tls.html" \
+  && grep -q '<!--ksl:start--><!--/ksl:start-->' "$q" && grep -q 'aria-label="Site"><a href="latest/guide/quickstart.html">Get started</a>' "$tmp/startout/index.html" \
+  && pass "header: Get started where the version has the quickstart, current on it alone; nothing where it has none" || fail "header Get started"
+# the landing page's facts: every RFC it names is in the README's feature table, every result in docs/spec/interop.md, and
+# the quickstart's own block names a version that resolves (the published one, or the final release that is being made)
+facts() { "$py" -I -B -c '
+import re, sys
+home, readme, interop, quick = (open(f, encoding="utf-8").read() for f in sys.argv[1:5]); pubv = sys.argv[5]
+table = re.search(r"^## Features\n(.*?)^## ", readme, re.S | re.M).group(1)
+body = home.split("-->", 1)[1]
+rfcs = {n for m in re.finditer(r"RFC (\d+(?:, \d+)*)", body) for n in m.group(1).split(", ")}
+bad = [f"RFC {n}" for n in sorted(rfcs) if n not in table]
+found = re.findall(r"(\d+) of (\d+) (?:cases|tests)", body)
+bad += [f"{a} of {b}" for a, b in found if f"{a} / {b}" not in interop and f"{a} of the {b} cells" not in interop]
+bad += [] if len(rfcs) > 5 and len(found) == 3 else ["the page has other facts than this test reads"]
+v = re.search(r"kuicksilver-bom:([\w.-]+)", quick).group(1)
+bad += [] if v == pubv or re.fullmatch(r"\d+\.\d+\.\d+", v) and v not in quick.replace(v, "", 1) and pubv.split("-")[0] == v else [f"quickstart: {v}, published {pubv}"]
+print("; ".join(bad)); sys.exit(bool(bad))' "$@"; }
+if f="$(facts docs/site/home.html README.md docs/spec/interop.md docs/guide/quickstart.md "$pubv")"; then pass "landing facts: RFCs as in the README, results as in docs/spec/interop.md, the quickstart's version resolves"
+else fail "landing facts" "$f"; fi
+sed 's/146 of 146/147 of 147/' docs/site/home.html > "$tmp/home-neg.html"
+if facts "$tmp/home-neg.html" README.md docs/spec/interop.md docs/guide/quickstart.md "$pubv" >/dev/null; then fail "negative_landingFacts: a result interop.md lacks passed"; else pass "negative_landingFacts: a result interop.md lacks is refused"; fi
 # the version switcher: every version, the same page where it has one, else its index; the current one marked
 sw="$(sed -n 's/.*<!--ksl:versions-->\(.*\)<!--\/ksl:versions-->.*/\1/p' "$q")"
 case "$sw" in *'<li><a href="../../0.5.0-SNAPSHOT/guide/quic.html"><span>0.5.0-SNAPSHOT</span>'*'<li><a href="../../0.4.0-rc1/guide/quic.html"><span>0.4.0-rc1</span>'*'<li><a href="../../0.3.0/guide/quic.html" aria-current="true"><span>0.3.0</span>'*'<li><a href="../../0.2.1/index.html"><span>0.2.1</span>'*'<li class="all"><a href="../../index.html">All versions</a></li>'*)
@@ -224,15 +254,15 @@ grep -q 'href="latest/verify/index.html"' "$out/index.html" && grep -q 'href="0.
   && ! grep -q 'href="0.2.1/verify/index.html"' "$out/index.html" && [ -f "$out/latest/verify/index.html" ] \
   && "${site[@]}" check "$out" >/dev/null 2>&1 \
   && pass "landing links the verification pages of a version that has them" || fail "landing verification link"
-grep -q '<!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify-->' "$q" \
+grep -q '<!--ksl:verify--><a href="../verify/index.html">Verification</a><!--/ksl:verify-->' "$q" \
   && grep -q '<!--ksl:verify--><!--/ksl:verify-->' "$out/0.4.0-rc1/guide/quic.html" \
-  && pass "guide header: How we verify where the version has the pages, nothing where it has none" || fail "guide header verify link"
+  && pass "guide header: Verification where the version has the pages, nothing where it has none" || fail "guide header verify link"
 # a translated page's switcher and verify link speak its language (tools/docs/messages)
 cp -R "$out" "$tmp/ru"; mkdir -p "$tmp/ru/0.3.0/ru/verify"
 printf '<!DOCTYPE html>\n<html lang="ru">\n<body><!--ksl:versions--><!--/ksl:versions--><!--ksl:verify--><!--/ksl:verify--></body></html>\n' > "$tmp/ru/0.3.0/ru/verify/index.html"
 "${site[@]}" index "$tmp/ru" 2>/dev/null; r="$tmp/ru/0.3.0/ru/verify/index.html"
 grep -q '<span class="sr">Версия </span>0.3.0' "$r" && grep -q '>Все версии</a>' "$r" && grep -q '<span class="badge final">релиз</span> <span class="badge latest">последняя</span>' "$r" \
-  && grep -q '<!--ksl:verify--><a href="../../verify/index.html">Как мы проверяем</a>' "$r" && grep -q '>All versions</a>' "$q" \
+  && grep -q '<!--ksl:verify--><a href="../../verify/index.html">Проверка</a>' "$r" && grep -q '>All versions</a>' "$q" \
   && pass "switcher labels, badges and the verify link in the page's language" || fail "translated switcher" "$(cat "$r")"
 python3 -I -c '
 import json, sys
@@ -254,7 +284,7 @@ SHA=0123456789abcdef0123456789abcdef01234567
 grep -q "Development snapshot</strong> of <a href=\"https://github.com/kuicksilver/kuicksilver/commit/$SHA\" title=\"$SHA\"><code>${SHA:0:12}</code></a> (2026-11-18T09:00:00Z), not a release" "$out/dev/guide/quic.html" \
   && grep -q "title=\"$SHA\"><code>${SHA:0:12}</code>" "$out/dev/api/mod/index.html" && grep -q "/blob/$SHA/README.md" "$out/dev/guide/quic.html" \
   && ! grep -q 'class="snapshot"' "$out/0.3.0/guide/quic.html" && [ -f "$out/dev/snapshot.json" ] \
-  && grep -q 'href="dev/guide/index.html"' "$out/index.html" && grep -q '<span class="badge dev">dev</span></td><td>2026-11-18</td>' "$out/index.html" \
+  && grep -q 'href="dev/guide/index.html"' "$out/index.html" && grep -q '<td>development build of <code>main</code></td><td>2026-11-18</td>' "$out/index.html" \
   && grep -q 'Kuicksilver 0.3.0 guide' "$out/latest/guide/index.html" && "${site[@]}" check "$out" >/dev/null 2>&1 \
   && pass "dev: banner on guide and API pages, links at the commit, listed on the landing page, never latest" \
   || fail "dev: banner on guide and API pages, links at the commit, listed on the landing page, never latest"
@@ -278,9 +308,9 @@ vd="$tmp/verifydev"
 "${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$vd" 2>/dev/null
 "${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$vd" --dir dev --snapshot "$SHA" 2>/dev/null
 mkdir -p "$vd/dev/verify"; printf '<html><body>v</body></html>\n' > "$vd/dev/verify/index.html"; "${site[@]}" index "$vd" 2>/dev/null
-grep -q '<a class="button" href="dev/verify/index.html">How we verify (dev)</a>' "$vd/index.html" \
+grep -q '<a href="dev/verify/index.html">Verification</a>' "$vd/index.html" \
   && ! grep -q 'href="latest/verify/index.html"' "$vd/index.html" && "${site[@]}" check "$vd" >/dev/null 2>&1 \
-  && pass "landing: a release without verify pages links dev's, marked (dev)" || fail "landing dev verify link"
+  && pass "landing: a release without verify pages has no link to them, the row of dev has its own" || fail "landing dev verify link"
 mkdir -p "$tmp/devonly"
 if "${site[@]}" build --version 0.4.0-SNAPSHOT --ref "$SHA" --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/devonly" \
      --dir dev --snapshot "$SHA" 2>/dev/null && grep -q 'No release has its pages here yet' "$tmp/devonly/index.html" \
@@ -472,6 +502,7 @@ bn="$tmp/borrowed"; mkdir -p "$bn/docs/guide"; cp "$repo/docs/guide/"* "$bn/docs
 "${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$bn/docs/guide" --out "$tmp/bnout" --borrowed-nav 2>/dev/null && ! grep -q 'newer.html' "$tmp/bnout/0.3.0/guide/index.html" \
   && ! "${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$bn/docs/guide" --out "$tmp/bnout2" 2>/dev/null \
   && grep -q 'DOCS_BORROWED_NAV=1 >> "$GITHUB_ENV"' .github/workflows/pages.yml && grep -q 'site-tools/tools/docs/published-version site-tools/tools/docs/corrections.json' .github/workflows/pages.yml \
+  && grep -q 'cp -R site-tools/docs/site docs/site' .github/workflows/pages.yml \
   && pass "an older tag builds with a later nav.toml: its missing pages left out; a guide's own nav.toml stays strict" || fail "borrowed nav.toml"
 printf '%s\n' "$load" '
 import re
@@ -481,12 +512,13 @@ def ratio(a, b): a, b = sorted((lum(a), lum(b)), reverse=True); return (a + .05)
 light, dark = [dict(re.findall(r"--([a-z]+): (#[0-9a-f]{6})", b)) for b in re.findall(r":root \{(.*?)\}", S, re.S)[:2]]
 for t in (light, dark):
     for k in "kscnapvt": assert ratio(t[k], t["code"]) >= 4.5, (k, t[k], ratio(t[k], t["code"]))
+    for a, b in (("fg", "bg"), ("muted", "bg"), ("link", "bg"), ("fg", "hi"), ("fg", "code"), ("link", "hi")): assert ratio(t[a], t[b]) >= 4.5, (a, b, ratio(t[a], t[b]))
 bg = re.search(r"\.snapshot \{ background: (#3b2e00)", S).group(1); link = re.search(r"\.snapshot a \{ color: (#[0-9a-f]{6}); \} \}", S).group(1)
 assert ratio(link, bg) >= 4.5 and ratio(link, dark["code"]) >= 4.5
-assert ".clip main pre { padding-top: 38px; }" in S and "clip" in m.HEAD_SCRIPT and ".js .search[hidden] { display: block !important; visibility: hidden; }" in S
+assert ".clip main pre:not(:has(> .language-text)) { padding-top: 38px; }" in S and "clip" in m.HEAD_SCRIPT and ".js .search[hidden] { display: block !important; visibility: hidden; }" in S
 assert ".js:not(.ready) nav.pages details > :not(summary) { display: none; }" in S and "classList.add(\"ready\")" in J and "nav.scrollTop +=" in J
 fail = J[J.index("s.onerror"):]; fail = fail[:fail.index("};")]; assert "searchfailed" in fail and "index = []" not in fail' | py_site \
-  && pass "style: contrast of code and of the snapshot banner is 4.5 or more; the copy buttons, the search and the phone's page list keep their place from the first paint; a search that did not load says so" || fail "style and script rules"
+  && pass "style: contrast of text, links, code and of the snapshot banner is 4.5 or more; the copy buttons, the search and the phone's page list keep their place from the first paint; a search that did not load says so" || fail "style and script rules"
 
 # negative controls
 neg="$tmp/neg"; cp -R "$out" "$neg"
@@ -742,13 +774,13 @@ grep -q '<!--ksl:slink:dev--><a class="slink" href="../../../dev/ru/verify/inter
   && pass "verify page without a run links the same page of dev, where dev has it" || fail "verify dev link"
 rm -rf "$tmp/rfc/dev" "$tmp/rfc/0.3.0/ru"; "${site[@]}" index "$tmp/rfc" 2>/dev/null
 grep -q '<!--ksl:vlink:interop--><a class="vlink" href="../verify/interop.html">interop results</a><!--/ksl:vlink-->' "$rp/1.html" \
-  && "${site[@]}" check "$tmp/rfc" >/dev/null 2>&1 && grep -q 'href="latest/rfc/index.html">RFC compliance</a>' "$tmp/rfc/index.html" \
+  && "${site[@]}" check "$tmp/rfc" >/dev/null 2>&1 \
   && grep -q '"u":"rfc/1.html"' "$tmp/rfc/0.3.0/search-index.js" \
-  && pass "rfc: index links the verify page once it exists, every link resolves, the landing page links the RFC index, search finds the RFC pages" \
+  && pass "rfc: index links the verify page once it exists, every link resolves, search finds the RFC pages" \
   || fail "rfc verify link and landing"
 "${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$repo/docs/guide" --out "$tmp/rfc-none" --rfc "$tmp/missing.json" 2>/dev/null
-[ ! -e "$tmp/rfc-none/0.3.0/rfc" ] && grep -q 'blob/main/docs/spec/rfc-compliance.md">RFC compliance</a>' "$tmp/rfc-none/index.html" \
-  && pass "negative_noRfcData: no RFC section, the landing page links the summary on GitHub" || fail "negative_noRfcData"
+[ ! -e "$tmp/rfc-none/0.3.0/rfc" ] && "${site[@]}" check "$tmp/rfc-none" >/dev/null 2>&1 \
+  && pass "negative_noRfcData: no RFC section, and no page links one" || fail "negative_noRfcData"
 
 if [ -n "$had_cache" ] || [ ! -d tools/docs/__pycache__ ]; then pass "no __pycache__ written into tools/docs"; else fail "__pycache__ in tools/docs"; fi
 [ "$fails" -eq 0 ] && { echo "site-test.sh: all passed"; exit 0; }

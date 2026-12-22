@@ -1,7 +1,8 @@
 {
+  "nav.start": "Старт",
   "nav.guide": "Руководство",
-  "nav.api": "Справочник API",
-  "nav.verify": "Как мы проверяем",
+  "nav.api": "API",
+  "nav.verify": "Проверка",
   "nav.language": "Язык",
   "nav.skip": "Перейти к содержимому",
   "nav.search": "Поиск по руководству",

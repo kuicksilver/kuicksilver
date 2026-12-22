@@ -1,7 +1,8 @@
 {
+  "nav.start": "快速入门",
   "nav.guide": "指南",
-  "nav.api": "API 参考",
-  "nav.verify": "我们如何验证",
+  "nav.api": "API",
+  "nav.verify": "验证",
   "nav.language": "语言",
   "nav.skip": "跳到正文",
   "nav.search": "搜索指南",
