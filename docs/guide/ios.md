@@ -72,7 +72,7 @@ kotlin {
         it.binaries.framework { baseName = "Shared"; isStatic = true }
     }
     sourceSets.commonMain.dependencies {
-        implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
+        implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
         implementation(project.dependencies.platform("io.ktor:ktor-bom:3.6.1"))  // with -ktor-client: Ktor 3.6.x
         implementation("io.kuicksilver:kuicksilver-ktor-client")   // or -http3, -quic
     }
