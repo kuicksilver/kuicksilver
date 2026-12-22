@@ -78,10 +78,8 @@ int ksl_dns_query(const char *name, uint16_t type, const uint8_t *server, int ti
         return KSL_DNS_NOT_SUPPORTED; /* an IPv6 server would need the glibc-private _u._ext */
     struct __res_state st;
     memset(&st, 0, sizeof st);
-    if (res_ninit(&st) != 0) {
-        res_nclose(&st);
-        return KSL_ERROR;
-    }
+    if (res_ninit(&st) != 0)
+        return KSL_ERROR; /* nothing to release: res_nclose would close the socket st names, and in this zeroed state that is 0 */
     if (server) {
         struct sockaddr_in a;
         memset(&a, 0, sizeof a);

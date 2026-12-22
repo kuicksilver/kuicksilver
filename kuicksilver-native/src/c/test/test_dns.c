@@ -7,9 +7,11 @@
 
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <time.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <netinet/in.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <poll.h>
 
@@ -121,6 +123,25 @@ static void dns_query_timeout_bounded(void) {
     CHECK(elapsed_ms < 2500, "negative: the query ended within its bound (one try of 1 s)");
     CHECK(elapsed_ms >= 150, "and it did wait for an answer");
 }
+/* A resolver state that could not be set up (no descriptor left to read resolv.conf with) is released without closing one that is
+   not its own. Must be the first lookup of the process: glibc keeps the configuration it read */
+static void dns_query_without_a_descriptor_left(void) {
+    int placeholder =
+        fcntl(0, F_GETFD) == -1 ? open("/dev/null", O_RDONLY) : -1; /* descriptor 0, when the run has none */
+    struct rlimit old, none;
+    CHECK(getrlimit(RLIMIT_NOFILE, &old) == 0, "getrlimit");
+    none = old;
+    none.rlim_cur = 0;
+    uint8_t out[512];
+    size_t len = 0;
+    CHECK(setrlimit(RLIMIT_NOFILE, &none) == 0, "no descriptor can be opened");
+    int r = ksl_dns_query("a.example", 65, NULL, 1000, out, sizeof out, &len);
+    setrlimit(RLIMIT_NOFILE, &old);
+    CHECK(r == KSL_ERROR && len == 0, "dns_query_without_a_descriptor_left: an error");
+    CHECK(fcntl(0, F_GETFD) != -1, "dns_query_without_a_descriptor_left: descriptor 0 is still open");
+    if (placeholder >= 0)
+        close(placeholder);
+}
 #endif
 
 static void dns_query_invalid_name(void) {
@@ -186,6 +207,9 @@ static void dns_apple_cname_does_not_end_the_query(void) {
 
 void run_dns(void) {
     SECTION("dns");
+#if defined(__linux__) && !defined(__ANDROID__)
+    dns_query_without_a_descriptor_left(); /* first */
+#endif
     dns_query_invalid_name();
     dns_query_server_where_not_supported();
 #if defined(__APPLE__)

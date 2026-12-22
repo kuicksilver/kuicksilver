@@ -1204,6 +1204,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   section 5.2) and goes on; the handshake ended there before.
 - Kotlin/Native: `exportKeyingMaterial` with an empty context in TLS 1.2 gives the value RFC 5705 section 4 defines for an
   empty context, as on the JVM and as the peer computes it; it gave the value for no context.
+- Linux: a DNS lookup whose resolver state cannot be set up (no file descriptor left) no longer closes descriptor 0 of the
+  process, which can be a socket or a file of the application.
 
 ### Security
 
