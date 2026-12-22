@@ -372,6 +372,9 @@ internal fun numericAnswer(
  * DNS, SNI and the cleartext policy already need ([cleartextPolicyHost]). The engine checks it before any route (a proxy
  * included), so a proxy never reads such a host its own way past rules that never saw its address. A name with an empty
  * label (`a..b`, `.a`) is refused too: it is no domain name (RFC 1035 section 3.1), whatever a resolver would make of it.
+ * So is a name with any other character than RFC 3986 section 3.2.2 lets a `reg-name` have (a control character, a space,
+ * `/`, `@`, ...): the name goes as it is into a request line (RFC 9112 section 3.2: "No whitespace is allowed in the
+ * request-target"), a Host field and a SOCKS5 request, which each must carry this one host.
  */
 internal fun requireOneReading(urlHost: String) {
     val host = unbracketed(urlHost) // the zone as written: it is checked before it is decoded (socketHost)
@@ -382,6 +385,15 @@ internal fun requireOneReading(urlHost: String) {
             throw IOException("$urlHost is not an IP address: its zone is not unreserved or percent-encoded ASCII text (no NUL)")
         }
         return
+    }
+    // first, and without the host: the messages below repeat it
+    host.firstOrNull { it.code < 0x80 && it != '%' && it !in HOST_CHARS }?.let {
+        val code =
+            it.code
+                .toString(16)
+                .uppercase()
+                .padStart(4, '0')
+        throw IOException("the URL's host has the character U+$code, which no host name has (RFC 3986 section 3.2.2)")
     }
     if (host.any { it.code >= 0x80 }) {
         throw IOException(

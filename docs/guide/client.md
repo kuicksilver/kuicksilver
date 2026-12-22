@@ -547,7 +547,8 @@ How the engine behaves in detail, for when a guide above is not enough.
   quad (`192.0.2.1`), the address the connection goes to; and a name as it is. Write `<domain>` entries in these
   spellings. A host that can be in none of them fails before the policy is asked, with an `IOException` of its own: an
   IP literal that is no IPv6 address ("not an IP address"), an IPv4 form that platforms read differently (`010.0.0.1`),
-  a host beginning with a dot, and a name with non-ASCII characters: the engine does not map an internationalised name
+  a host beginning with a dot, a name with a character no host name has (a control character, a space, `/`, `@` and
+  the like; an underscore is taken), and a name with non-ASCII characters: the engine does not map an internationalised name
   to its A-label, so the URL must carry the A-label (`xn--...`), as the `<domain>` entry does.
 - HTTP/1.1 requests are written and responses parsed with Ktor's CIO code (vendored, see `docs/ktor-internal-api.md`):
   chunked bodies, `Expect: 100-continue`, keep-alive with at most `pool { maxIdleConnectionsPerRoute }` idle connections per route

@@ -2512,6 +2512,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.contentLengthOnConnectResponseIsIgnored
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.interimResponsesBeforeTheConnectAnswerAreSkipped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_aHostPlatformsReadDifferentlyIsNotSentThroughAConnectProxy
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_aHostWithACharacterNoHostNameHasReachesNoProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_aZonedAddressGoesThroughNoProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_connectCarriesNoProxyConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_h3OnlyWithAProxyFails
@@ -2780,6 +2781,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negati
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aCallerThatStopsWaitingLeavesNoQueuedBlockingLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aCancellationTheDnsThrowsOnItsOwnIsAFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aDnsFailureIsTheLookupsFailure
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHostWithACharacterNoHostNameHasIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHostWithAnEmptyLabelIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHostWithMoreThanOneReadingIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHugeAnswerIsCappedPerFamily

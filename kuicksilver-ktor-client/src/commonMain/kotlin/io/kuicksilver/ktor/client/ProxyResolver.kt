@@ -246,7 +246,7 @@ private fun splitHostPort(
 }
 
 /** RFC 3986 `unreserved` and `sub-delims` (section 3.2.2 `reg-name`, without `pct-encoded`; also IPv4 addresses). */
-private val HOST_CHARS: Set<Char> = (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._~!$&'()*+,;=".toList()).toSet()
+internal val HOST_CHARS: Set<Char> = (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._~!$&'()*+,;=".toList()).toSet()
 
 /**
  * `localhost` or a name under it (RFC 6761 section 6.3, the names the resolution answers with loopback: ktor-network's

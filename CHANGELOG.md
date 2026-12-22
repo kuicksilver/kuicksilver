@@ -987,6 +987,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- Ktor client: a URL host with a character no host name has (RFC 3986 section 3.2.2: a control character, a space, a URI
+  delimiter such as `/` or `@`), which only a `Url` built from parts can hold, fails the request with an `IOException`
+  before any connection, so a proxy is given exactly the host the proxy rules judged (RFC 9112 section 3.2).
 - Release privacy scan (`tools/check/build-paths.py`): it now also reads UTF-16 LE and BE strings, the members of gzip,
   bzip2, xz, tar and static archives and what those containers hold outside their members (a zip's comment and extra
   fields, gzip and pax headers), and the base64 payload of the provenance bundle, and fails on an e-mail address off an
