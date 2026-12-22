@@ -206,6 +206,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Linux and Android, the accelerated socket: an ICMP error the system reports is a dropped datagram for the receive and
   one more try for the send, whatever its type. A receive the system refuses for good (`EACCES` from a security policy)
   still ends the endpoint with that error.
+- Linux and Android, the accelerated socket: UDP GSO stays on when a batched send meets an error that says nothing about
+  it (a local firewall rule for one destination, an interface that is down for a moment, memory running out); that batch
+  goes out datagram by datagram and the next one uses GSO again, as on Windows.
 - macOS, a server on `0.0.0.0` or `::`: it answers from an address added as an alias with a `255.255.255.255` netmask (the
   usual form for a further address of the same subnet). The address was taken for a broadcast address, so replies left from
   the interface's main address and a client of the alias dropped them (RFC 9000 section 9).

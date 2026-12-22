@@ -535,6 +535,73 @@ static void udp_gso_error_cases(void) {
             CHECK(ok, "udp_gso_kept_on_every_icmp_errno: met again and again");
             ksl_udp_fail_gso_for_test(g, 0, 0);
         }
+        /* udp_gso_kept_on_transient_errors: the interface went down, memory ran out, or an errno nobody listed: that run goes one by
+           one without another GSO send, the next run is a GSO send again */
+        static const int transient[] = {ENETDOWN, ENOMEM, EACCES, EADDRNOTAVAIL, ENODEV};
+        for (size_t i = 0; i < sizeof transient / sizeof transient[0]; i++) {
+            ksl_udp_fail_gso_for_test(p, transient[i], 1);
+            s0 = ksl_udp_syscalls_for_test(p);
+            int ok = send_n(p, lh, 6, 1000, &sent) == KSL_OK && sent == 6 && ksl_udp_syscalls_for_test(p) - s0 == 7 &&
+                     recv_mask(h, 0x3f) == 0x3f;
+            s0 = ksl_udp_syscalls_for_test(p);
+            ok = ok && (caps_of(p, NULL) & KSL_UDP_GSO) && send_n(p, lh, 6, 1000, &sent) == KSL_OK && sent == 6 &&
+                 ksl_udp_syscalls_for_test(p) - s0 == 1 && recv_mask(h, 0x3f) == 0x3f;
+            CHECK(ok, "udp_gso_kept_on_transient_errors");
+            if (!ok)
+                printf("    errno %d\n", transient[i]);
+        }
+        /* udp_gso_kept_when_a_filter_refuses_a_run: EPERM on the GSO send, on the datagram sent alone, and on the next GSO send: only
+           the refused datagram is lost */
+        ksl_udp_fail_gso_for_test(p, EPERM, 2);
+        ksl_udp_fail_send_for_test(p, EPERM, 1);
+        CHECK(send_n(p, lh, 6, 1000, &sent) == KSL_OK && sent == 6 && recv_mask(h, 0x3e) == 0x3e,
+              "udp_gso_kept_when_a_filter_refuses_a_run: one datagram lost");
+        CHECK(caps_of(p, NULL) & KSL_UDP_GSO, "udp_gso_kept_when_a_filter_refuses_a_run");
+        /* and a destination the filter refuses for good loses its datagrams, nothing else */
+        ksl_udp_fail_gso_for_test(p, EPERM, 100);
+        ksl_udp_fail_send_for_test(p, EPERM, 100);
+        CHECK(send_n(p, lh, 8, 1000, &sent) == KSL_OK && sent == 8 && send_n(p, lh, 8, 1000, &sent) == KSL_OK &&
+                  sent == 8 && (caps_of(p, NULL) & KSL_UDP_GSO),
+              "udp_gso_kept_when_a_filter_refuses_a_run: a destination refused for good");
+        ksl_udp_fail_gso_for_test(p, 0, 0);
+        ksl_udp_fail_send_for_test(p, 0, 0);
+        CHECK(recv_mask(h, 0) == 0 && send_n(p, lh, 6, 1000, &sent) == KSL_OK && sent == 6 &&
+                  recv_mask(h, 0x3f) == 0x3f,
+              "udp_gso_kept_when_a_filter_refuses_a_run: the next batch arrives");
+        /* backpressure in the middle of a run that goes one by one: the caller sends the rest later, as a run again */
+        ksl_udp_fail_gso_for_test(p, ENOMEM, 1);
+        ksl_udp_fail_send_for_test(p, ENOBUFS, 1);
+        CHECK(send_n(p, lh, 6, 1000, &sent) == KSL_OK && sent == 0, "backpressure while a run goes one by one");
+        s0 = ksl_udp_syscalls_for_test(p);
+        CHECK(send_n(p, lh, 6, 1000, &sent) == KSL_OK && sent == 6 && ksl_udp_syscalls_for_test(p) - s0 == 1 &&
+                  recv_mask(h, 0x3f) == 0x3f,
+              "the rest leaves as one GSO send");
+        /* a sender clone keeps its own GSO the same way */
+        ksl_udp *c = ksl_udp_sender(p, NULL, NULL, 0);
+        CHECK(c != NULL, "a sender clone");
+        if (c) {
+            ksl_udp_fail_gso_for_test(c, ENOMEM, 1);
+            CHECK(send_n(c, lh, 6, 1000, &sent) == KSL_OK && sent == 6 && recv_mask(h, 0x3f) == 0x3f &&
+                      (caps_of(c, NULL) & KSL_UDP_GSO),
+                  "udp_gso_kept_on_transient_errors: a sender clone");
+            ksl_udp_close(c);
+        }
+        /* negative_udp_gso_refused_itself_is_withdrawn: EIO on any socket, EOPNOTSUPP where no ICMP message can give it, and EINVAL
+           when the first datagram of the run then leaves alone */
+        static const int refused[] = {EOPNOTSUPP, EINVAL, EIO};
+        for (size_t i = 0; i < 3; i++) {
+            uint8_t lq[KSL_UDP_ADDR_LEN];
+            ksl_udp *q = open_lo(KSL_UDP_GSO, lq);
+            CHECK(q != NULL, "a socket whose GSO is refused");
+            if (!q)
+                break;
+            ksl_udp_as_linux_for_test(q, 0);
+            ksl_udp_fail_gso_for_test(q, refused[i], 1);
+            int ok = send_n(q, lh, 6, 1000, &sent) == KSL_OK && sent == 6 && recv_mask(h, 0x3f) == 0x3f &&
+                     !(caps_of(q, NULL) & KSL_UDP_GSO);
+            CHECK(ok, "negative_udp_gso_refused_itself_is_withdrawn");
+            ksl_udp_close(q);
+        }
     }
     if (g && h) {
         /* udp_send_goes_on_after_every_icmp_errno: a send that meets the errno goes once more; one that meets it twice loses its slot */

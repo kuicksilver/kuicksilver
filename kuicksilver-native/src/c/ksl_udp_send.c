@@ -179,12 +179,13 @@ int ksl_udp_send_src(ksl_udp *u, uint8_t *const *bufs, const uint32_t *lens, con
     int icmp_retried = 0;
     int gso_probe =
         0; /* a GSO send failed with EINVAL: the first datagram of that run, sent alone, tells GSO's fault from the destination's */
+    uint32_t solo_to = 0; /* the slots before this one go one by one: a run whose GSO send met a transient error */
     while (i < n) {
         /* a run of equal-size datagrams to one address with one mark leaves in a single sendmsg when GSO is on */
         uint32_t run = 1;
         /* a run starts only with two equal lengths: a larger first datagram (a PMTU probe) would set gso_size for every segment behind it,
            which a narrower link answers with EINVAL; the last segment of a run may be shorter (kernel rule) */
-        if (u->gso_on && !gso_probe && i + 1 < n && lens[i + 1] == lens[i])
+        if (u->gso_on && !gso_probe && i >= solo_to && i + 1 < n && lens[i + 1] == lens[i])
             while (i + run < n && run < u->gso_max && lens[i + run] <= lens[i] &&
                    !memcmp(addrs + (i + run) * KSL_UDP_ADDR_LEN, addrs + i * KSL_UDP_ADDR_LEN, KSL_UDP_ADDR_LEN) &&
                    ecn[i + run] == ecn[i] &&
@@ -230,12 +231,11 @@ int ksl_udp_send_src(ksl_udp *u, uint8_t *const *bufs, const uint32_t *lens, con
                 else if (e == EIO || e == ENOTSUP || e == EOPNOTSUPP)
                     gso_off(
                         u); /* GSO itself refused (with IP_RECVERR, EOPNOTSUPP is taken for an ICMP message's above) */
-                else if (e == EPERM && !u->eperm_retried) {
+                else if (e == EPERM && !u->eperm_retried)
                     u->eperm_retried = 1;
-                } else {
-                    set_err(u, e, "sendmsg(gso)");
-                    gso_off(u);
-                }
+                else /* the destination, the interface or memory (EPERM again, EACCES, ENETDOWN, ENOMEM, ...) says nothing about GSO:
+                        this run goes one by one, GSO stays for the next, as ksl_udp_win.c */
+                    solo_to = i + run;
             }
             /* fall through: the segments go one by one */
         }

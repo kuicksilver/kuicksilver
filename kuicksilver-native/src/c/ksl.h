@@ -622,7 +622,8 @@ ksl_udp *ksl_udp_open(
 int ksl_udp_send(ksl_udp *, uint8_t *const *bufs, const uint32_t *lens, const uint8_t *addrs, const uint8_t *ecn,
                  uint32_t n, uint32_t *sent);
 /* consecutive slots with equal address, ECN and length (the last may be shorter) leave as one sendmsg + UDP_SEGMENT; EIO on GSO -> GSO off, the
-            segments resent one by one; EINVAL on GSO -> the first segment alone decides: GSO goes off only if it then leaves; EINVAL on a marked datagram ->
+            segments resent one by one; EINVAL on GSO -> the first segment alone decides: GSO goes off only if it then leaves;
+            any other error on GSO -> the segments one by one, GSO stays; EINVAL on a marked datagram ->
             resent once without the IP_TOS cmsg, which goes off only if that resend leaves; the first EPERM -> one retry; EMSGSIZE, unreachable and
             destination errors (EINVAL, EAFNOSUPPORT, EADDRNOTAVAIL, EDESTADDRREQ: port 0, a link-local IPv6 peer) on one datagram -> that slot is
             skipped (counted), never an error of the socket; EAGAIN -> KSL_OK with *sent so far. Link-local IPv6 is not supported: the address has no

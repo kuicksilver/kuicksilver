@@ -119,7 +119,8 @@ Every send error falls into one of four classes, on every platform (POSIX codes 
    goes out alone; `EINVAL` on a single send with a mark only if the same datagram without the `IP_TOS` cmsg goes out. A
    repeated single send always decides between the feature and the destination, so a forged Initial from port 0 can
    neither switch ECN or GSO off nor abort a batch. `EINVAL`/`EMSGSIZE` on a run whose segment exceeds 1200 bytes (a
-   narrow link) resends the run one by one and keeps GSO. On Windows, `WSAEOPNOTSUPP`/`WSAENOPROTOOPT` on a USO send, or a
+   narrow link) resends the run one by one and keeps GSO, and so does every error that says nothing about GSO (`EPERM`
+   again, `EACCES`, `ENETDOWN`, `ENOMEM`, ...). On Windows, `WSAEOPNOTSUPP`/`WSAENOPROTOOPT` on a USO send, or a
    `WSAEINVAL` the single-datagram probe pins on the USO cmsg, switch USO off; any other error resends that run one by one
    and keeps USO for the next run.
 4. **Socket error** — anything else is `KSL_ERROR` and fails the endpoint's send, not the process.

@@ -1340,6 +1340,7 @@
 3.16 negative_udp_df_fallback_v4_only
 3.16 negative_udp_df_fallback_v6_only
 3.16 negative_udp_fd_df_probe_mapped
+3.16 negative_udp_gso_refused_itself_is_withdrawn
 3.16 negative_udp_recv_own_error_fails
 3.16 negative_udp_recv_refused_for_good_fails
 3.12 negative_udp_sender_cannot_receive
