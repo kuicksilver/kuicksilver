@@ -17,10 +17,10 @@ import kotlin.concurrent.Volatile
 
 /**
  * The body of a message between its pump, which takes DATA from the stream, and the application, which reads it through
- * [BodyReadChannel]. What it holds of a body nobody reads is bounded: the pump puts a chunk ([put]) and goes on only while
- * less than [LIMIT] bytes wait here ([hasRoom]), so the rest stays in the transport's receive window, whose credit returns
- * as the application reads. ktor-io's `ByteChannel` lets a writer run a mebibyte ahead of its reader, for every stream of a
- * connection at once and whatever the connection's window allows.
+ * [BodyReadChannel]. What it holds is bounded: the pump puts a chunk ([put]) and goes on only while less than [LIMIT] bytes
+ * wait here ([hasRoom]), so the rest stays in the transport's receive window, whose credit returns as the application
+ * reads. That is at most [LIMIT] and a chunk (80 KiB) of a body nobody reads. A reader takes all that waits at once, so one
+ * that read a part and paused may hold as much again ([taken]), and a read that waits for more bytes at once holds those.
  *
  * A reader that asks for more than [LIMIT] bytes at once ([awaitContent]) gets them: what waits here is moved to its own
  * buffer first, which makes room. The wake-ups are conflated signals that carry no data, so a reader or a pump cancelled

@@ -170,8 +170,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Fixed
 
 - HTTP/3: a datagram for a request without datagram semantics that arrives after the peer's direction of the stream was
-  reset or stopped is dropped (RFC 9297 section 2.1), and the response in progress goes out whole. The stream was aborted
-  with `H3_DATAGRAM_ERROR`.
+  reset or stopped is dropped (RFC 9297 section 2.1), and the response in progress goes out whole.
 - HTTP/3: the header rules of the Capsule Protocol (RFC 9297 section 3.2) are checked before anything is answered or
   sent. `UdpProxy.serve` refuses a request with `content-length` or `content-type` with 400 before it opens a socket, also
   with `requireCapsuleProtocolField = false`; `acceptWebTransport` and the client's `webTransport` throw
@@ -183,24 +182,22 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/3: a client stream that is given up before its request was written carries `H3_REQUEST_CANCELLED`, and a
   connection on which HTTP/3 did not start (a cancelled `Http3Endpoint.connect` too) closes with `H3_NO_ERROR`. Both
   carried QUIC's default code 0, which HTTP/3 does not define.
-- HTTP/3 client: a connection the server closes with `H3_REQUEST_REJECTED` no longer marks its requests as not processed.
-  Each failed with `Http3Exception.RequestNotProcessed`, and the Ktor client sent it again whatever its method; it now
-  fails as on any closed connection (`Http3Exception.Protocol`, `H3_NO_ERROR`, RFC 9114 section 8).
+- HTTP/3 client: `H3_REQUEST_REJECTED` means "not processed" (`Http3Exception.RequestNotProcessed`) on a request's stream
+  only. The requests of a connection the server closes with that code fail as on any closed connection
+  (`Http3Exception.Protocol`, `H3_NO_ERROR`, RFC 9114 section 8), and the Ktor client repeats none because of it.
 - HTTP/3: a peer's unidirectional streams of unknown types count against the limit on useless work (`glitchProtection`),
   as unknown frames do (RFC 9114 section 10.5). The first 8 of reserved (GREASE) types on a connection are free.
-- HTTP/3: the memory unread message bodies hold is bounded by the connection's receive window plus at most 144 KiB per
-  stream. An HTTP/3 body took up to 1 MiB per stream out of the window, so the peer got its credit back before the
-  application had read anything.
+- HTTP/3: the memory unread message bodies hold is bounded by the connection's receive window plus, per stream, at most
+  144 KiB of a body the application does not read and 224 KiB ahead of one it reads. The window's credit goes back as the
+  application reads.
 - HTTP/3: an exchange that ends early leaves nothing behind: the request's body fails with the code the stream was ended
   with, and its reader inside the library ends, also when the application had stopped reading the body.
   `Http3ServerRequest.awaitAbandoned` returns on a client's reset in that state too.
 - HTTP/3 server: a response that fails midway ends both directions of its stream (`H3_REQUEST_CANCELLED`, RFC 9114
   section 4.1.1), so the client stops uploading. Only the response was reset.
-- HTTP/3: the HEADERS frames of a server's exchange go out whole and one after another. A caller of
-  `sendInformational` cancelled while the client gave no credit could leave the frame without its payload, which the
-  final response then supplied: the client closed the connection with an error. The interim response is now written to
-  its end whatever becomes of the caller, and the final response, or the 431 for trailers above the limit, waits for it.
-  Interim responses asked for before the final one go out before it.
+- HTTP/3: the HEADERS frames of a server's exchange go out whole and one after another, in the order they were asked for.
+  An interim response is written to its end whatever becomes of the caller of `sendInformational`, and the final response,
+  or the 431 for trailers above the limit, waits for it.
 - HTTP/3: `CapsuleStream.close()` throws the write's error when a queued capsule could not be handed to the transport, as
   it documents: it waits for the stream's writer. Before, a stream the peer had stopped while nothing was being written
   took the last capsules and `close()` returned as if they had gone out.
