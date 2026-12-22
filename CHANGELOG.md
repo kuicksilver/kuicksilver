@@ -1194,6 +1194,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- HTTP/2, both engines: the memory behind content the application has not read yet follows its size, at most about twice
+  the bytes, whatever the size of the DATA frames it came in: small frames are gathered in arrays of up to 4 KiB.
 - HTTP/2, both engines: one SETTINGS frame holds at most 32 parameters, nghttp2's limit, checked on the frame's header
   before anything of it is buffered; more end the connection with ENHANCE_YOUR_CALM (RFC 9113 section 10.5), so the
   work of a SETTINGS frame is bounded whatever `maxFrameSize` allows.

@@ -1250,6 +1250,7 @@
 3.23 negative_silentUrgentWriterDoesNotStallTheConnection
 3.6 negative_sloppyIdentifiersRejected
 3.2 negative_slowUnacknowledgedPathResponsesStayBounded
+3.23 negative_smallPiecesDoNotEachHoldAnArray
 3.6a negative_sniOverrideStaplesItsOwnResponseOnly
 3.25 negative_socks5hGetsTheEndpointsNameAndPortAndSocks5AsksForNoRecords
 3.20 negative_socksEmptyPasswordRejected
@@ -1429,6 +1430,7 @@
 3.6 negative_unknownNameEndsWithUnrecognizedName
 3.6 negative_unknownNameRefusedOverHttp3
 3.17 negative_unreadBytesWithoutFinBeyondTheLimitCloseTheSession
+3.23 negative_unreadContentOfSmallFramesTakesMemoryByItsBytes
 3.20 negative_unsafeRequestRunsAloneAfterIt
 3.20 negative_unsafeRequestWaitsForTheSafeOnesBeforeIt
 3.6a negative_unsupportedCrlsRefusedWhenTheTrustIsMade

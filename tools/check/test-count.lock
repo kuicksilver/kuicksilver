@@ -96,6 +96,10 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.CompressionOrderTest.
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.CompressionOrderTest.interimResponsesOnOneStreamAndAFinalOnAnother
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.CompressionOrderTest.tableSizeReductionIsSignalledAfterOurAck
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.CompressionOrderTest.trailersOnOneStreamThenHeadersOnAnother
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.ContentQueueTest.aLargePieceIsNotCopied
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.ContentQueueTest.clearDropsWhatIsLeftAndTheQueueGoesOn
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.ContentQueueTest.negative_smallPiecesDoNotEachHoldAnArray
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.ContentQueueTest.randomAddsAndTakesKeepTheContent
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FloodClassesTest.goLikeSlowReaderTakesNoGlitch
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FloodClassesTest.negative_dataDribbleHoldsOneFramePerStream
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FloodClassesTest.negative_emptyFrameFloodsWithoutReading
@@ -370,6 +374,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ReceiveCreditTes
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ReceiveCreditTest.negative_contentOfACancelledResponseIsNotHeld
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ReceiveCreditTest.negative_contentOfAResetRequestIsNotHeld
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ReceiveCreditTest.negative_contentOfAResetResponseIsNotHeld
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ReceiveCreditTest.negative_unreadContentOfSmallFramesTakesMemoryByItsBytes
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.aResponseRefusedBeforeTheCloseIsDispatchedFailsWithTheConnectionsEnd
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.aResponseWhoseEndStreamIsQueuedIsNotFailedByTheConnectionsEnd
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.anUndeliveredRequestOfAnEndedConnectionIsReleased

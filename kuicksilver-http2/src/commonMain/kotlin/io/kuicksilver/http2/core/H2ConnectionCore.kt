@@ -37,8 +37,9 @@ internal enum class Role { CLIENT, SERVER }
  * - Field compression (section 4.3.1): a field list is HPACK-encoded when [poll] writes it, never when it is queued, so
  *   the encoder's state always follows the order on the wire; a list never written is dropped without touching it.
  * - Flow control (sections 5.2, 6.9): WINDOW_UPDATE goes out only when the driver reports with [consumed] that the
- *   application read the data, so memory per connection stays within the connection window; [sendData] takes at most
- *   one frame's worth within both windows and never buffers beyond it.
+ *   application read the data, so what a connection holds stays within the connection window, and the memory behind it in
+ *   proportion ([ContentQueue]: a DATA frame may be one byte long); [sendData] takes at most one frame's worth within both
+ *   windows and never buffers beyond it.
  * - Floods (section 10.5, threat model 3.23): field blocks are bounded in bytes, CONTINUATION frames and time before
  *   decoding; queued control frames, empty DATA frames, glitches and (on a server) the client's stream resets are bounded
  *   per connection; a stream the peer reset still counts toward our SETTINGS_MAX_CONCURRENT_STREAMS until [release].

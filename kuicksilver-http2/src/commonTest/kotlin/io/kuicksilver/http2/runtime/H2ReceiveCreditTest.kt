@@ -13,6 +13,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http2.Http2ErrorCode
 import io.kuicksilver.http2.Http2Settings
+import io.kuicksilver.http2.core.ContentQueue
 import io.kuicksilver.http2.frame.FrameEncoder
 import io.kuicksilver.http2.frame.H2
 import io.kuicksilver.http2.hpack.HpackEncoder
@@ -164,6 +165,24 @@ class H2ReceiveCreditTest {
                 if (read.size % 1_000 == 0) repeat(3) { if (s.body.awaitContent(1)) read += s.body.readByte() }
             }
             assertContentEquals(content(s.id), read.toByteArray())
+            assertEquals(0, client.notCredited(s))
+            s.release()
+        }
+
+    /** Content nobody reads takes memory by its bytes, whatever the size of the DATA frames it came in. */
+    @Test fun negative_unreadContentOfSmallFramesTakesMemoryByItsBytes() =
+        runTest {
+            val raw = Raw()
+            val client = client(raw)
+            val s = client.get()
+            runCurrent()
+            raw.respond(s, content(s.id), end = true, List(total) { 1 })
+            runCurrent()
+            s.response()
+            assertEquals(total.toLong(), client.rt.contentHeld)
+            val arrays = client.rt.contentArrays
+            assertTrue(arrays <= 2 * (total / ContentQueue.SEGMENT + 1), "$arrays arrays for $total bytes")
+            assertContentEquals(content(s.id), s.body.readBuffer().readByteArray())
             assertEquals(0, client.notCredited(s))
             s.release()
         }
