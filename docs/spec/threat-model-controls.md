@@ -591,12 +591,12 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>108 controls in 29 test classes</summary>
+<details><summary>110 controls in 30 test classes</summary>
 
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`
 - `ContentQueueTest`: `negative_smallPiecesDoNotEachHoldAnArray`
-- `FloodClassesTest`: `negative_dataDribbleHoldsOneFramePerStream`, `negative_emptyFrameFloodsWithoutReading`, `negative_onlyThePrefaceSettingsIsFree`, `negative_pingFloodFillsTheQueueBeforeTheGlitchBudget`, `negative_pingFloodWithoutReading`, `negative_priorityShufflingWithoutReading`, `negative_refusalWhileOnlyOurHandlerHoldsTheStreamIsNoGlitch`, `negative_refusedStreamsBetweenFinishedRoundsEndCalm`, `negative_resetsWeAreMadeToSendWithoutReading`, `negative_settingsFloodWithoutReading`, `negative_tinyWindowUpdateFloodEndsCalm`, `negative_zeroLengthFieldBlockFloodWithoutReading`
+- `FloodClassesTest`: `negative_aRequestWhileOnlyOurHandlerHoldsTheStreamIsNoGlitch`, `negative_dataDribbleHoldsOneFramePerStream`, `negative_emptyFrameFloodsWithoutReading`, `negative_onlyThePrefaceSettingsIsFree`, `negative_pingFloodFillsTheQueueBeforeTheGlitchBudget`, `negative_pingFloodWithoutReading`, `negative_priorityShufflingWithoutReading`, `negative_refusedStreamsBetweenFinishedRoundsEndCalm`, `negative_resetsWeAreMadeToSendWithoutReading`, `negative_settingsFloodWithoutReading`, `negative_tinyWindowUpdateFloodEndsCalm`, `negative_zeroLengthFieldBlockFloodWithoutReading`
 - `FloodTest`: `negative_ourGoAwayKeepsTheControlBound`, `negative_settingsFloodWithQueuedDataBounded`
 - `FlowControlTest`: `negative_clientDroppedRequestDataReturnsConnectionWindow`, `negative_droppedDataReturnsConnectionWindow`, `negative_initialWindowChangeOverflowingAHalfClosedLocalStreamIsFlowControlError`, `negative_windowOverflowIsFlowControlError`, `negative_windowOverflowOnAHalfClosedLocalStreamIsFlowControlError`, `negative_windowUpdateOfZero`
 - `FrameCodecTest`: `negative_dataOnStreamZero`, `negative_largeDeclaredFrameIsBufferedAsItArrives`, `negative_pingLengthNotEightIsFrameSizeError`, `negative_settingsLengthNotMultipleOfSixIsFrameSizeError`, `negative_streamIdOnConnectionFrameIsProtocolError`, `negative_windowUpdateLengthNotFour`
@@ -607,6 +607,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H2ReceiveCreditTest`: `negative_contentIsCreditedAsItIsReadNotAsItArrives`, `negative_contentOfACancelledResponseIsNotHeld`, `negative_contentOfAResetRequestIsNotHeld`, `negative_contentOfAResetResponseIsNotHeld`, `negative_unreadContentOfSmallFramesTakesMemoryByItsBytes`
 - `H2RuntimeTest`: `negative_aMalformedResponseIsResetBeforeItsFailureWakesAnyone`, `negative_aResponseHeadAboveTheListSizeIsResetBeforeItsFailureWakesAnyone`, `negative_invalidResponseFieldsAreNeverSent`, `negative_ownTrailersRefuseHostAndContentLength`, `negative_trailersOnAReleasedStreamStartNoRequest`
 - `H2ServerBodyCancelTest`: `negative_aMalformedRequestIsResetAlsoAfterItsBodyWasCancelled`
+- `HeldRequestTest`: `negative_heldRequestsStartInOrderOnePerHandlerThatReturns`, `negative_requestsHeldInARowAreBounded`
 - `HpackLimitsTest`: `negative_fieldsMarkedNeverIndexedAreNeitherIndexedNorReferenced`
 - `Http2SettingsBuilderTest`: `negative_countLimitsAboveTheirCeilingAreRefused`, `negative_floodBudgetsAboveTheirCeilingAreRefused`
 - `PriorityTest`: `negative_silentUrgentWriterDoesNotStallTheConnection`

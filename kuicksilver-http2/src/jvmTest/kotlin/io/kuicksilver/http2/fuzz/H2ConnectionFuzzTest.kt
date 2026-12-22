@@ -254,7 +254,9 @@ class H2ConnectionFuzzTest {
             d.drive(now, 1 + last * 64) // never empty: a body waits for window
             if (mode.actions) d.act(last, now)
             assertTrue(d.handlers.running.size <= settings.maxConcurrentStreams, "handlers running ${d.handlers.running.size}")
-            assertTrue(core.activeStreams <= settings.maxConcurrentStreams, "streams ${core.activeStreams}")
+            // the streams whose handlers run, and as many open for the client that wait for one to return
+            assertTrue(core.peerStreams <= settings.maxConcurrentStreams, "streams the engine holds ${core.peerStreams}")
+            assertTrue(core.activeStreams <= 2 * settings.maxConcurrentStreams, "streams ${core.activeStreams}")
             core.checkBounds()
             mode.drainAfter(pieces, core, mirror, now)
             fireTimeouts(core, now)

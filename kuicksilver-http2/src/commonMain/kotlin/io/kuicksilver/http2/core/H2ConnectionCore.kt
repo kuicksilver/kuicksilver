@@ -42,7 +42,8 @@ internal enum class Role { CLIENT, SERVER }
  *   windows and never buffers beyond it.
  * - Floods (section 10.5, threat model 3.23): field blocks are bounded in bytes, CONTINUATION frames and time before
  *   decoding; queued control frames, empty DATA frames, glitches and (on a server) the client's stream resets are bounded
- *   per connection; a stream the peer reset still counts toward our SETTINGS_MAX_CONCURRENT_STREAMS until [release].
+ *   per connection; the driver never has more streams of the peer's than our SETTINGS_MAX_CONCURRENT_STREAMS, one the
+ *   peer reset included until [release]: a request that finds them all taken waits here ([HeldRequest]).
  * - Order of output: control frames (PING answers first), stream credit, then field blocks, then DATA by RFC 9218 priority
  *   ([setPriority], [DataScheduler]). A stream's writer hands over one frame at a time, so when that frame is written and
  *   the writer still holds more ([H2Event.WindowAvailable]), the less urgent streams wait for its next frame, for at most
@@ -80,7 +81,16 @@ internal class H2ConnectionCore(
     // insertion order is the order each side opened its streams in: the resets a GOAWAY or a close reports (and the
     // engine retries) come out in that order on every platform, not in a hash table's
     internal val streams = LinkedHashMap<Int, H2Stream>()
-    internal var peerStreams = 0 // peer-initiated streams in [streams]: their handlers count toward our limit
+    internal var peerStreams = 0 // the peer's streams the driver was told of and has not released: their handlers count toward our limit
+
+    /**
+     * The peer's streams that count toward our SETTINGS_MAX_CONCURRENT_STREAMS as it counts them (section 5.1.2), like
+     * [localOpen]: not closed, or our END_STREAM still waits in the queue.
+     */
+    internal var peerOpen = 0
+
+    /** Server: the streams whose requests wait for a handler to return ([HeldRequest]), in the order they came. */
+    internal val held = LinkedHashSet<H2Stream>()
 
     /**
      * Our streams that count toward the peer's SETTINGS_MAX_CONCURRENT_STREAMS (section 5.1.2): those not closed, and those
@@ -231,7 +241,7 @@ internal class H2ConnectionCore(
         nextLocalId = id
     }
 
-    /** Streams the core still holds (closed ones the driver has not released yet included). */
+    /** Streams the core still holds (closed ones the driver has not released yet and [held] ones included). */
     val activeStreams: Int get() = streams.size
 
     init {

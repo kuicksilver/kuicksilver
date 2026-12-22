@@ -53,7 +53,10 @@ internal fun H2ConnectionCore.closeStream(
 internal fun H2ConnectionCore.uncount(s: H2Stream) {
     if (!s.counted || s.state != StreamState.CLOSED || s.out.isNotEmpty()) return
     s.counted = false
-    if (!s.local) return
+    if (!s.local) {
+        peerOpen--
+        return
+    }
     localOpen--
     if (s.releasedOpen) {
         s.releasedOpen = false
@@ -69,8 +72,13 @@ internal fun H2ConnectionCore.removeStream(s: H2Stream) {
         closedTinyAllowance[s.id] = s.tinyAllowance
         if (closedTinyAllowance.size > recentlyClosedMax) closedTinyAllowance.remove(closedTinyAllowance.keys.first())
     }
-    if (!s.local) peerStreams--
     dropUnconsumed(s)
+    if (s.held != null) {
+        held.remove(s)
+    } else if (!s.local) {
+        peerStreams--
+        reportHeld()
+    }
     maybeFinished()
 }
 
@@ -107,7 +115,7 @@ internal fun H2ConnectionCore.resetStream(
         }
     }
     queueControl(FrameEncoder.rstStream(id, code.code))
-    if (active) emit(H2Event.StreamReset(id, code, byPeer = false, notProcessed = code == Http2ErrorCode.REFUSED_STREAM))
+    if (active) deliver(s, H2Event.StreamReset(id, code, byPeer = false, notProcessed = code == Http2ErrorCode.REFUSED_STREAM))
 }
 
 /**
@@ -174,11 +182,12 @@ internal fun H2ConnectionCore.connectionError(
         if (s.state !=
             StreamState.CLOSED
         ) {
-            emit(H2Event.StreamReset(s.id, code, byPeer = false, notProcessed = s.local && !s.headersSent))
+            deliver(s, H2Event.StreamReset(s.id, code, byPeer = false, notProcessed = s.local && !s.headersSent))
         }
     }
     if (streams.values.any { it.out.isNotEmpty() }) queuedDropped++ // never written now: only the GOAWAY goes out
     streams.clear()
+    held.clear()
     releasedOpen = 0
     report(code, byPeer = false, message)
 }

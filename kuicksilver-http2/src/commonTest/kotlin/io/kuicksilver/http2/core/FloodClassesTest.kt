@@ -325,11 +325,11 @@ class FloodClassesTest {
     /**
      * RFC 9113 section 5.1.2: "Streams that are in the "open" state or in either of the "half-closed" states count toward
      * the maximum number of streams that an endpoint is permitted to open", closed ones do not. A client at a limit of 1 that opens its next request as soon as
-     * our END_STREAM closed the last one is within the protocol; our handler may still hold that stream, so the request is
-     * refused, but not as the client's error (no glitch). Two requests open at once at that limit are its error.
+     * our END_STREAM closed the last one is within the protocol; our handler may still hold that stream, so the request waits
+     * for it, neither refused nor a glitch. Two requests open at once at that limit are the client's error.
      */
     @Test
-    fun negative_refusalWhileOnlyOurHandlerHoldsTheStreamIsNoGlitch() {
+    fun negative_aRequestWhileOnlyOurHandlerHoldsTheStreamIsNoGlitch() {
         val s =
             RawH2Peer(
                 Role.SERVER,
@@ -342,20 +342,23 @@ class FloodClassesTest {
             )
         s.handshake()
         var id = 1
+        s.send(s.headers(id, endStream = true))
         repeat(10) {
-            s.send(s.headers(id, endStream = true))
-            s.events()
             s.core.sendHeaders(id, OK, endStream = true) // closed both ways; the handler has not returned
             s.read()
-            s.send(s.headers(id + 2, endStream = true)) // the client's next request: refused, as the handler holds a slot
+            s.send(s.headers(id + 2, endStream = true)) // the client's next request: it waits, as the handler holds a slot
             s.events()
             s.core.release(id)
-            id += 4
+            assertEquals(id + 2, s.events().only<H2Event.HeadersReceived>().streamId)
+            id += 2
         }
         assertEquals(false, s.core.isClosed)
-        s.read()
-        assertEquals(10, s.resets().count { it.errorCode == Http2ErrorCode.REFUSED_STREAM.code })
+        assertEquals(emptyList(), s.resets())
         assertEquals(0, s.core.glitchesTaken, "the client's preface SETTINGS is free")
+        s.core.sendHeaders(id, OK, endStream = true)
+        s.core.release(id)
+        s.read()
+        id += 2
         // two open at once at a limit of 1: the second is the client's error
         s.send(s.headers(id, endStream = false), s.headers(id + 2, endStream = false))
         assertEquals(1, s.core.glitchesTaken)

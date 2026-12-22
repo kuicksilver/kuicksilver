@@ -6466,7 +6466,7 @@ a value its SETTINGS field cannot hold. Guide: [HTTP/2 on the client](https://gi
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
 | `headerTableSize` | `Long` (bytes) | 4096 | 0.3.0 | experimental | | `SETTINGS_HEADER_TABLE_SIZE`, 0..65 536: the HPACK dynamic table the peer may use towards us |
-| `maxConcurrentStreams` | `Long` | 100 | 0.3.0 | experimental | 🔒 | `SETTINGS_MAX_CONCURRENT_STREAMS`, 0..2^31 - 1: streams the peer may have open towards us; a stream the peer reset still counts until its handler has finished |
+| `maxConcurrentStreams` | `Long` | 100 | 0.3.0 | experimental | 🔒 | `SETTINGS_MAX_CONCURRENT_STREAMS`, 0..2^31 - 1: streams the peer may have open towards us, and the most requests of one connection whose handlers run at once: a handler still counts after its stream ended or was reset, and a further request waits for one to finish |
 | `initialStreamWindow` | `Long` (bytes) | 524 288 (512 KiB) | 0.3.0 | experimental | | `SETTINGS_INITIAL_WINDOW_SIZE`, 0..2^31 - 1: the receive window each stream starts with |
 | `maxStreamWindow` | `Long` (bytes) | 6 291 456 (6 MiB) | 0.3.0 | experimental | | the largest a stream's receive window grows to while the application reads faster than the window |
 | `initialConnectionWindow` | `Long` (bytes) | 786 432 (768 KiB) | 0.3.0 | experimental | | the connection's receive window, at least 65 535 |

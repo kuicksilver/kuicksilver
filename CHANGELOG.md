@@ -182,6 +182,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server, HTTP/2: a request that keeps to SETTINGS_MAX_CONCURRENT_STREAMS is no longer refused with REFUSED_STREAM
+  because handlers of requests that are over (cancelled by the client, or answered while the handler still works) take
+  up the limit: only open and half-closed streams count (RFC 9113 section 5.1.2). It waits, with its content, until one
+  of them returns; handlers never pass the limit, as before. With the Ktor client, calls cancelled on a full connection
+  made the next ones fail over to another connection, or fail when their streamed body was used up.
 - Ktor client, HTTP/2: a request keeps its place in the server's SETTINGS_MAX_CONCURRENT_STREAMS until its last frame is
   written, as the server counts it (RFC 9113 section 5.1.2, "Endpoints MUST NOT exceed the limit set by their peer"). A
   response that came whole before the request's end went out freed the place too early, and the next request could reach

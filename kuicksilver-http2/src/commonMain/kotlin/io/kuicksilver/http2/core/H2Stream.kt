@@ -107,8 +107,11 @@ internal class H2Stream(
     /** Counts toward the limit of the side that opened it ([H2ConnectionCore.localOpen]). */
     var counted = true
 
-    /** The driver said it is done with the stream ([H2ConnectionCore.release]). */
+    /** The driver said it is done with the stream ([H2ConnectionCore.release]), or does not know it yet ([held]). */
     var released = false
+
+    /** Server: the request waits for a handler to return, and what came for it is kept here; null once it is reported. */
+    var held: HeldRequest? = null
 
     /** Ours, released while it still counted ([H2ConnectionCore.releasedOpen]). */
     var releasedOpen = false
