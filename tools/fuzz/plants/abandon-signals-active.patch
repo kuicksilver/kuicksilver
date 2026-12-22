@@ -15,5 +15,5 @@ diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery
 +                    event.cc = null
 +                    listener.onCongestion(event)
                  }
-                 if (p.ackEliciting) sp.ackElicitingInFlight--
+                 uncount(sp, p)
                  sp.sent.removeAt(i)

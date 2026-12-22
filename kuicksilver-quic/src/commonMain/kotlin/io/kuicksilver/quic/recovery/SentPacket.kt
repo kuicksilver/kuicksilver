@@ -36,6 +36,9 @@ internal class SentFrames {
     var dgCount: Int = 0
     var dgId = LongArray(2)
 
+    /** A PATH_CHALLENGE or PATH_RESPONSE is among the frames. */
+    val isPathFrame: Boolean get() = flags and (PATH_CHALLENGE or PATH_RESPONSE) != 0
+
     /** Whether a PTO probe can resend something of this packet: CRYPTO, STREAM, stream control frames or HANDSHAKE_DONE. */
     fun probeContent(): Boolean {
         if (cryptoCount > 0 || streamCount > 0 || flags and (STREAM_CONTROL or HANDSHAKE_DONE) != 0) return true

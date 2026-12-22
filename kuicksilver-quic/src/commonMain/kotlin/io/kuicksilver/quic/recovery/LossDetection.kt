@@ -277,7 +277,29 @@ internal class LossDetection(
             sp.lastAckElicitingTime = now
             sp.ackElicitingInFlight++
         }
+        if (p.frames.isPathFrame) (pathFrames ?: PathFramePackets().also { pathFrames = it }).add(p.cc)
         timerBase = now
+    }
+
+    /** The stored packets with a PATH_CHALLENGE or PATH_RESPONSE; null while there are none. */
+    private var pathFrames: PathFramePackets? = null
+
+    /** How many packets with a PATH_CHALLENGE or PATH_RESPONSE that [cc] counted are neither acknowledged nor lost yet. */
+    fun pathFramePackets(cc: io.kuicksilver.quic.CongestionController): Int = pathFrames?.count(cc) ?: 0
+
+    /** The same over all controllers. */
+    val pathFramePackets: Int get() = pathFrames?.total ?: 0
+
+    /** [p] left [sp]'s sent history, whatever took it out: the counts of what is outstanding follow. */
+    private fun uncount(
+        sp: PacketNumberSpace,
+        p: SentPacket,
+    ) {
+        if (p.ackEliciting) sp.ackElicitingInFlight--
+        if (!p.frames.isPathFrame) return
+        val f = pathFrames ?: return
+        f.remove(p.cc)
+        if (f.isEmpty) pathFrames = null
     }
 
     /**
@@ -404,7 +426,7 @@ internal class LossDetection(
         for (k in acked.indices) {
             val p = acked[k]
             if (p.inFlight) bytesInFlight -= p.size
-            if (p.ackEliciting) sp.ackElicitingInFlight--
+            uncount(sp, p)
             listener.onAcked(space, p)
             if (p.inFlight) {
                 event.kind = CongestionKind.Acked
@@ -758,7 +780,7 @@ internal class LossDetection(
                     lostBytes += p.size
                 }
             }
-            if (p.ackEliciting) sp.ackElicitingInFlight--
+            uncount(sp, p)
             listener.onLost(sp.id, p)
         }
         var persistentPaths = 0
@@ -1036,7 +1058,7 @@ internal class LossDetection(
                 bytesInFlight -= p.size
                 listener.onDiscarded(p.cc, p.size)
             }
-            if (p.ackEliciting) sp.ackElicitingInFlight--
+            uncount(sp, p)
             sp.sent.removeAt(i)
             sp.release(p)
         }
@@ -1069,7 +1091,7 @@ internal class LossDetection(
                     bytesInFlight -= p.size
                     listener.onDiscarded(cc, p.size)
                 }
-                if (p.ackEliciting) sp.ackElicitingInFlight--
+                uncount(sp, p)
                 sp.sent.removeAt(i)
                 sp.release(p)
                 n++
@@ -1124,6 +1146,7 @@ internal class LossDetection(
                 bytesInFlight -= p.size
                 listener.onDiscarded(p.cc, p.size)
             }
+            uncount(sp, p)
             sp.release(p)
         }
         sp.sent.clear()

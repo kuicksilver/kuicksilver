@@ -114,9 +114,13 @@ internal class PacketBuilder(
     /** The sequence number of the datagram being built ([SentPacket.datagramSeq]). */
     private var datagramSeq = 0L
 
+    /** Set while a datagram of the active path is built whose PATH_CHALLENGE and PATH_RESPONSEs wait for the window ([holdsPathFrames]). */
+    private var pathFramesHeld = false
+
     /**
-     * Polls so far: a path whose PATH_RESPONSEs could not leave (no peer connection ID it may use, no anti-amplification budget, or
-     * nothing built) is passed over for the rest of the poll ([Path.responsesHeldInPoll], [Path.strayResponsesHeldInPoll]).
+     * Polls so far: a path whose PATH_RESPONSEs could not leave (no peer connection ID it may use, no anti-amplification budget, the
+     * window full past its bound of path frames ([holdsPathFrames]), or nothing built) is passed over for the rest of the poll
+     * ([Path.responsesHeldInPoll], [Path.strayResponsesHeldInPoll]).
      */
     private var pollSeq = 0L
 
@@ -141,6 +145,10 @@ internal class PacketBuilder(
             // another of our addresses than its path's leaves from that address, in a datagram of its own
             while (count < out.capacity) {
                 val target = c.paths.nextStrayPath(pollSeq) ?: break
+                if (c.holdsPathFrames(target)) {
+                    target.strayResponsesHeldInPoll = pollSeq
+                    continue
+                }
                 // section 9.5: "MUST NOT reuse a connection ID when sending from more than one local address": a peer ID no path
                 // used, retired after this datagram; with none to spare, or no room to retire it, the responses wait for one (section
                 // 9.3: "it will not be able to send anything on the new path until the peer provides one"; section 8.2.2: "MUST respond"),
@@ -198,6 +206,11 @@ internal class PacketBuilder(
             c.resumeSendableWaiters()
             while (count < out.capacity) {
                 val target = c.paths.nextProbe(pollSeq, skipActive = activeBlocked) ?: break
+                if (c.holdsPathFrames(target)) {
+                    // the challenge stays pending and the responses queued: they leave once the window or the count has room
+                    target.responsesHeldInPoll = pollSeq
+                    continue
+                }
                 var limit = minOf(out.segmentSize, target.mtu)
                 if (!target.amplification.validated) {
                     val budget = target.amplification.budget()
@@ -475,7 +488,8 @@ internal class PacketBuilder(
         c.testInjectCrypto?.let { if (it.first == level) return true }
         if (c.testInjectFrames.firstOrNull()?.first == level) return true
         if (space != SpaceId.Application) return false
-        return c.sendHandshakeDone || c.sendNewToken || c.path.challengePending || c.paths.hasResponseFor(c.path) ||
+        // path frames that wait for the window ([holdsPathFrames]) are no reason to build a packet: it would only acknowledge
+        return c.sendHandshakeDone || c.sendNewToken || (!pathFramesHeld && (c.path.challengePending || c.paths.hasResponseFor(c.path))) ||
             c.testInjectPathChallenges > 0 ||
             c.testInjectPathResponse != null ||
             c.streams.hasControlFrames() ||
@@ -507,6 +521,8 @@ internal class PacketBuilder(
                 ) // a probe of 0-RTT data in flight goes as a 0-RTT PING when nothing is left to resend
         }
         if (hasAckToSend(space, now)) return true
+        // past the bound of path frames ([holdsPathFrames]) path validation waits for the window too (RFC 9000 section 8.2.2)
+        if (pathFramesHeld) return !congested && hasData(space)
         // path validation is not congestion controlled (RFC 9000 section 9.1): a rebind while the window is full must still be challenged
         if (space == SpaceId.Application && (c.path.challengePending || c.paths.hasResponseFor(c.path))) return true
         return !congested && hasData(space)
@@ -524,6 +540,7 @@ internal class PacketBuilder(
         val room = c.cc.cwnd - c.cc.bytesInFlight
         val maxLen = if (probing || room >= limit || room < MIN_WINDOW_DATAGRAM) limit else room.toInt()
         congested = !probing && room < maxLen
+        pathFramesHeld = !probing && c.holdsPathFrames(c.path)
         initialAckOnly = c.role == TlsRole.Server && maxLen < 1200
         // "Probe packets MUST NOT be blocked by the congestion controller" (RFC 9002 section 7.5): the pacer neither; they still
         // spend its credit when sent
@@ -665,6 +682,7 @@ internal class PacketBuilder(
         var padToEnd = padToEnd
         var ackFrom = -1 // where this packet's ACK frame starts and ends ([stretchAck])
         var ackTo = -1
+        var ackOwed = false // it acknowledges an ack-eliciting packet for the first time
         val level = spaceLevel(space)
         val key = c.writeKeys[level] ?: return 0
         if (level == 3 && c.oneRttWriteKeyExhausted) return 0 // RFC 9001 section 6.6: "MUST stop using those keys"
@@ -827,18 +845,14 @@ internal class PacketBuilder(
                 val fit = a.rangesThatFit(now, c.config.ackDelayExponent, w.remaining)
                 if (fit > 0) {
                     ackFrom = w.pos
+                    ackOwed = a.ackElicitingPending
                     a.writeAck(w, now, c.config.ackDelayExponent, fit)
                     ackTo = w.pos
                     frames.ackLargest = a.largestReceived
-                    if (space ==
-                        SpaceId.Application
-                    ) {
-                        c.keyPhase?.onAckSent()
-                    }
                 }
             }
-            // PATH_CHALLENGE / PATH_RESPONSE of the active path: outside the congestion window (RFC 9000 section 9.1)
-            if (type == PacketType.OneRtt) {
+            // PATH_CHALLENGE / PATH_RESPONSE of the active path: outside the congestion window (RFC 9000 section 9.1), up to a bound
+            if (type == PacketType.OneRtt && !pathFramesHeld) {
                 if (target.challengePending &&
                     w.remaining >= 9
                 ) {
@@ -1101,6 +1115,13 @@ internal class PacketBuilder(
             }
         }
         val payloadBytes = w.pos - payloadStart
+        // the ACK frame was to go beside data, and none of it found room: "An endpoint MUST NOT send more than one such packet in
+        // response to receiving an ack-eliciting packet" (RFC 9000 section 13.2.1)
+        if (ackFrom >= 0 && !ackOwed && !ackEliciting && w.pos == ackTo) {
+            sp.release(p)
+            return 0
+        }
+        if (ackFrom >= 0 && space == SpaceId.Application) c.keyPhase?.onAckSent()
         // nothing to carry: no packet, unless it is the one that only fills its datagram ([fill]). Padding asked for a frame
         // that then found no room (an ACK beside a large token in a datagram the window cut short) is not sent in its place:
         // such a packet acknowledges nothing, counts against no window and would be built again by every poll

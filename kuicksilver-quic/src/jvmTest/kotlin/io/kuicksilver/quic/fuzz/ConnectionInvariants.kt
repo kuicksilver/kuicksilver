@@ -21,6 +21,7 @@ import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.core.Path
 import io.kuicksilver.quic.core.hasDcidForTest
+import io.kuicksilver.quic.core.holdsPathFrames
 import io.kuicksilver.quic.core.idleDeadline
 import io.kuicksilver.quic.recovery.SpaceId
 import io.kuicksilver.quic.wire.FrameDecoder
@@ -964,11 +965,13 @@ internal class ConnectionInvariants(
      * F10: after the round's poll, a PATH_RESPONSE stays queued only while it cannot be sent (RFC 9000 section 8.2.2: "MUST respond",
      * "MUST NOT delay transmission ... unless constrained by congestion control"): one owed from the path's own address waits for a
      * peer connection ID it may use there (section 9.5; `hasDcidForTest`: `dcidFor` taking none), one owed from another address of
-     * ours for a spare ID and room to retire it, and either for anti-amplification budget (section 8.1: under 64 bytes left).
+     * ours for a spare ID and room to retire it, and either for anti-amplification budget (section 8.1: under 64 bytes left) or, with
+     * the path's window full, for an acknowledgement once `QuicLimits.pathFramePackets` packets of such frames are out (`holdsPathFrames`).
      * Judged when the connection sends 1-RTT, is not closing and is not past its idle deadline, and for other paths than the active
      * one when the poll left room in its batch. The active path's own responses ride its regular datagrams: they may stay only when
      * that poll sent a whole send quantum and the datagrams it built on the path were full of them (none when the quantum went to
-     * other paths), the path waits for a peer ID, or its budget is under 64 bytes; a full congestion window holds none of them.
+     * other paths), the path waits for a peer ID, or its budget is under 64 bytes; a full congestion window holds none of them below
+     * that bound.
      */
     private fun responseRules(
         side: Int,
@@ -986,7 +989,9 @@ internal class ConnectionInvariants(
         // stay only past one send quantum (the one limit congestion control puts on those datagrams), and then only as many as the
         // datagrams that poll built on the path had no room for; never because the window is full, nor because a batch filled
         // with datagrams that together stayed below the quantum and so had room for them
-        if (a.ownResponses > 0 && (a.amplification.validated || a.amplification.budget() >= 64) && !a.waitsForPeerCid) {
+        if (a.ownResponses > 0 && (a.amplification.validated || a.amplification.budget() >= 64) && !a.waitsForPeerCid &&
+            !c.holdsPathFrames(a)
+        ) {
             val bytes = net.lastPollBytes[c] ?: 0
             if (bytes < c.cc.sendQuantum) {
                 fail(
@@ -1018,6 +1023,7 @@ internal class ConnectionInvariants(
         if (n >= EndpointNet.BATCH) return
         for (p in c.paths.all) {
             if (!p.amplification.validated && p.amplification.budget() < 64) continue
+            if (c.holdsPathFrames(p)) continue
             if (p.strayResponses > 0 && c.cids.canRetireOneMore() && c.cids.hasSparePeer()) {
                 fail(
                     "${name(side)} kept ${p.strayResponses} PATH_RESPONSEs to ${p.remote} from another address of ours after its poll, " +

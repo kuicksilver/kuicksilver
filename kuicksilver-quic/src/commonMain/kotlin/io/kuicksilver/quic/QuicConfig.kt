@@ -52,8 +52,25 @@ internal class QuicLimits(
      */
     val newPathBurst: Int = 4,
     val newPathsPerSecond: Int = 1,
+    /**
+     * Packets with a PATH_CHALLENGE or PATH_RESPONSE one congestion controller may have unacknowledged while its window is full:
+     * up to here they leave beside the window (RFC 9000 section 9.1), past it they wait for room in it, an acknowledgement or a PTO
+     * probe (section 8.2.2: "unless constrained by congestion control").
+     */
+    val pathFramePackets: Int = 32,
+    /**
+     * The same packets over the whole connection, whatever room the windows have: with more of them unacknowledged once a packet of
+     * the peer was processed the connection closes with PROTOCOL_VIOLATION (section 21.9). A peer that acknowledges what it receives
+     * has a few of them open at a time, as it "SHOULD NOT probe a new path with packets containing a PATH_CHALLENGE frame more
+     * frequently than it would send an Initial packet" (section 8.2.1). 256 is [pathFramePackets] of the eight controllers.
+     */
+    val pathFramePacketsPerConnection: Int = 256,
 ) {
     init {
+        require(pathFramePacketsPerConnection > 0) {
+            "pathFramePacketsPerConnection must be positive, was $pathFramePacketsPerConnection"
+        }
+        require(pathFramePackets > 0) { "pathFramePackets must be positive, was $pathFramePackets" }
         require(retiredControllers >= 0) { "retiredControllers must not be negative, was $retiredControllers" }
         require(newPathBurst >= 0) { "newPathBurst must not be negative, was $newPathBurst" }
         require(newPathsPerSecond in 0..io.kuicksilver.quic.core.MAX_NEW_PATHS_PER_SECOND) {

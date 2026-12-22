@@ -1539,6 +1539,17 @@ internal fun ConnectionCore.onPathChallenge(
     }
 }
 
+/**
+ * The PATH_CHALLENGE and PATH_RESPONSEs of [p] wait: its window has no room for a datagram ([MIN_WINDOW_DATAGRAM]) and
+ * `QuicLimits.pathFramePackets` packets with such frames that its controller counted are unacknowledged. Below that bound they leave
+ * beside the window (RFC 9000 section 9.1); past it section 8.2.2 applies ("MUST NOT delay transmission of a packet containing a
+ * PATH_RESPONSE frame unless constrained by congestion control"). They leave as soon as the window or the count has room, or in the
+ * active path's next PTO probe, whose acknowledgement settles the older packets too. A window that acknowledgements open does not hold
+ * them: `QuicLimits.pathFramePacketsPerConnection` then ends the connection.
+ */
+internal fun ConnectionCore.holdsPathFrames(p: Path): Boolean =
+    p.cc.cwnd - p.cc.bytesInFlight < MIN_WINDOW_DATAGRAM && loss.pathFramePackets(p.cc) >= config.limits.pathFramePackets
+
 /** PATH_RESPONSE: validates the path whose challenge it answers, wherever it arrived (RFC 9000 section 8.2.3); unknown data is ignored. */
 internal fun ConnectionCore.onPathResponse(data: Long) {
     for (i in 0 until paths.all.size) {

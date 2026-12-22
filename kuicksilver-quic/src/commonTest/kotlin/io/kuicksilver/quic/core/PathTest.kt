@@ -13,6 +13,8 @@ import io.kuicksilver.quic.Bbr
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.CoreFixtures
+import io.kuicksilver.quic.DatagramPacketWriter
+import io.kuicksilver.quic.DatagramSender
 import io.kuicksilver.quic.NewReno
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PathChangeReason
@@ -4356,6 +4358,44 @@ class PathTest {
                     out.close()
                 }
             }
+        }
+    }
+
+    /**
+     * A frame that finds no room (a DATAGRAM larger than what a new address's 3x budget allows) is no reason for a packet of its own:
+     * "An endpoint MUST NOT send more than one such packet in response to receiving an ack-eliciting packet" (RFC 9000 section
+     * 13.2.1, on packets that only acknowledge). The budget stays for what does fit.
+     */
+    @Test fun negative_aFrameThatDoesNotFitCausesNoAckOnlyPackets() {
+        val (p, c) = connected()
+        p.use { _ ->
+            val s = p.server()
+            var sent = 0
+            s.datagramSender =
+                object : DatagramSender {
+                    override fun hasPending(): Boolean = sent == 0
+
+                    override fun onTransmit(packet: DatagramPacketWriter) {
+                        if (sent == 0 && packet.remaining >= 1000 && packet.write(ByteArray(1000), 0, 1000, -1)) sent++
+                    }
+                }
+            p.clientListensOnSource = false
+            p.clientSource = other
+            for (k in 0 until 3) {
+                val before = p.serverSent.size
+                val packets = c.packetsSent
+                send(c)
+                p.step()
+                val to =
+                    p.serverSent
+                        .drop(before)
+                        .filter { it.first == other }
+                        .map { it.second.size }
+                // the PATH_CHALLENGE, and one ACK-only packet at most for each packet of the client
+                assertTrue(to.count { it < 40 } <= c.packetsSent - packets + 1, "round $k: datagrams of $to bytes")
+                if (k == 0) assertEquals(0, sent, "no room for it yet")
+            }
+            assertEquals(1, sent, "the budget the client's next packets gave was left for it")
         }
     }
 }
