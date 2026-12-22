@@ -984,9 +984,10 @@ internal suspend fun H3Session.webTransport(
             withinWtDeadline { connect(req, version.protocolToken, ended).also { made = it } }
                 ?: throw WebTransportException.Timeout("no answer to the WebTransport CONNECT within $wtDeadline")
         made = stream
-        // a WT-Protocol that is no valid Structured Field String is ignored, as if absent (section 3.3)
+        // a WT-Protocol that is no valid Structured Field String is ignored, as if absent (section 3.3); so is one of several
+        // field lines, whose combined value is no Item
         val selected =
-            stream.headers[WtProtocols.SELECTED_FIELD]?.let { WtProtocols.parseItem(it) }?.also { p ->
+            WtProtocols.fieldValue(stream.headers, WtProtocols.SELECTED_FIELD)?.let { WtProtocols.parseItem(it) }?.also { p ->
                 if (p !in protocols) {
                     stream.reset(Http3ErrorCode.WT_ALPN_ERROR)
                     stream.stopSending(Http3ErrorCode.WT_ALPN_ERROR)

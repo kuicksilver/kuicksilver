@@ -815,6 +815,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - WebTransport, `reset(code, reliableOffset)` from another coroutine than the stream's writer no longer moves the
   writer's buffer under it, which could fail the writer with an unrelated exception or damage the bytes to keep. The
   offset covers the bytes written and flushed before the call: flush first what the peer must get.
+- WebTransport client: an answer with several `WT-Protocol` lines selects no protocol (RFC 8941 section 4.2 combines
+  them into one value, which is no Item). The client used to take the first line, or to close the session with
+  `WT_ALPN_ERROR` when that one was not offered.
 - WebTransport, `reset(code, reliableOffset)` with an offset at or below the bytes already sent: on a session without
   WebTransport flow control, with output still buffered, the stream was reset with code 0 in place of the
   application's code and the output failed with an `IllegalArgumentException`; with flow control, the reset was not

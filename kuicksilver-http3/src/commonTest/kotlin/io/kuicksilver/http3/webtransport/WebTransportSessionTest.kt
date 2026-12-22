@@ -1028,6 +1028,33 @@ class WebTransportSessionTest {
             }
         }
 
+    /**
+     * RFC 8941 section 4.2: "parsers MUST combine all field lines in the same section (header or trailer) that
+     * case-insensitively match the field name into one comma-separated field-value". Two `WT-Protocol` lines make a value
+     * that is no Item (section 3.3 defines the field as one), so the whole field is ignored, whichever protocols the lines
+     * name: neither the first line nor the last is taken, and one that was not offered is no WT_ALPN_ERROR.
+     */
+    @Test fun negative_severalWtProtocolLinesAreIgnoredAsAWhole() =
+        h3Test {
+            val answers = listOf(listOf("a", "b"), listOf("a", "a"), listOf("other", "a"), listOf("a", "other"))
+            for (lines in answers) {
+                QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                    val (c, s) = q.connect(H3Fixtures.quic)
+                    val raw = RawPeer(s)
+                    raw.openControl(listOf(SettingsId.ENABLE_CONNECT_PROTOCOL to 1L) + wtClientSettings)
+                    val client = Http3Connection.client(c, wtOn)
+                    launch {
+                        val st = withTimeout(5.seconds) { s.acceptBidi() }
+                        readHeaders(st)
+                        val fields = listOf(":status" to "200") + lines.map { "wt-protocol" to "\"$it\"" }
+                        st.output.writeFully(raw.headers(st.id, fields))
+                        st.output.flush()
+                    }
+                    assertNull(client.webTransport(wtReq(), listOf("a", "b")).protocol, "$lines")
+                }
+            }
+        }
+
     /** The WebTransport token without our setting is an ordinary Extended CONNECT, left to the application. */
     @Test fun tokenWithoutSettingIsPlainConnect() =
         h3Test {

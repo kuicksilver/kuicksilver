@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.http3.webtransport
 
+import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.message.sfParametersEnd
 
 /**
@@ -19,6 +20,16 @@ internal object WtProtocols {
     fun quote(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
     fun formatList(protocols: List<String>): String = protocols.joinToString(", ") { quote(it) }
+
+    /**
+     * The value of the Structured Field [name] in [headers]: RFC 8941 section 4.2 (RFC 9651 section 4.2 alike), "parsers MUST
+     * combine all field lines in the same section (header or trailer) that case-insensitively match the field name into one
+     * comma-separated field-value". Null when the field is absent.
+     */
+    fun fieldValue(
+        headers: Http3Headers,
+        name: String,
+    ): String? = headers.getAll(name).takeIf { it.isNotEmpty() }?.joinToString(", ")
 
     /** The Strings of a List field value, or null when it is malformed or has a member that is no String. */
     fun parseList(value: String): List<String>? {
