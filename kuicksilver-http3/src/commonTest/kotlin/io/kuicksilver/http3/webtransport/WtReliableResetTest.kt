@@ -36,6 +36,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** The Reliable Size of every RESET_STREAM_AT the client's qlog shows it sent. */
 private class SentReliableSizes : QlogSink {
@@ -87,6 +88,13 @@ private suspend fun awaitUnaccepted(
 ) = awaitCondition("$n streams waiting for an accept") {
     val s = server as WtSessionImpl
     kotlinx.coroutines.withContext(s.dispatcherForTest) { s.waitingForTest } == n
+}
+
+/** Keeps the calling thread until [done] holds, without suspending; the bound only stops a hang. */
+private fun holdUntil(done: () -> Boolean) {
+    val since = TimeSource.Monotonic.markNow()
+    var held = true
+    while (held && since.elapsedNow() < 5.seconds) held = !done()
 }
 
 /** The bytes [s] delivers before its reset, and the reset's application code. */
@@ -459,6 +467,98 @@ class WtReliableResetTest {
             assertEquals(listOf(3L + 5_000), sizes.sizes.distinct())
         }
 
+    /**
+     * The later reset comes after the pump found the first one's offset reached and before the pump stopped for it: it takes
+     * over, and every byte up to its own offset is delivered, as all of them were flushed.
+     */
+    @Test fun negative_aLaterReliableResetAsThePumpReachesTheFirstOffsetDeliversUpToItsOwn() =
+        withAndWithoutFlowControl { flowControl ->
+            // the first offset at the end of a chunk, where the pump looks before it takes the next one, and inside one
+            for (first in listOf(16_384L, 2_500L)) {
+                partlySentChunk(flowControl, written = 30_000) { _, server, out, sizes ->
+                    val raised = CompletableDeferred<Unit>()
+                    out.beforeSettleForTest = { if (raised.complete(Unit)) out.reset(9, reliableOffset = 20_000) }
+                    out.reset(5, reliableOffset = first)
+                    val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+                    assertTrue(raised.isCompleted)
+                    assertEquals(9L, code)
+                    assertContentEquals(pattern(20_000), got)
+                    awaitCondition("the RESET_STREAM_AT") { sizes.sizes.isNotEmpty() }
+                    assertEquals(listOf(3L + 20_000), sizes.sizes.distinct())
+                }
+            }
+        }
+
+    /**
+     * The pump stopped at the first reset's offset, which then goes with its own code and offset: a later reset of either
+     * kind, or the session's end, that comes before the frame left changes nothing.
+     */
+    @Test fun negative_aResetAfterThePumpStoppedAtTheOffsetChangesNothing() =
+        withAndWithoutFlowControl { flowControl ->
+            val laterOnes =
+                listOf<(WtStreamImpl) -> Unit>(
+                    { it.reset(9, reliableOffset = 20_000) },
+                    { it.reset(9, reliableOffset = 1_000) },
+                    { it.reset(9) },
+                    { it.gone() },
+                )
+            for (later in laterOnes) {
+                partlySentChunk(flowControl, written = 30_000) { _, server, out, sizes ->
+                    val stopped = CompletableDeferred<Unit>()
+                    out.settledForTest = { if (stopped.complete(Unit)) later(out) }
+                    out.reset(5, reliableOffset = 2_500)
+                    val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+                    assertTrue(stopped.isCompleted)
+                    assertEquals(5L, code)
+                    assertContentEquals(pattern(2_500), got)
+                    awaitCondition("the RESET_STREAM_AT") { sizes.sizes.isNotEmpty() }
+                    assertEquals(listOf(3L + 2_500), sizes.sizes.distinct())
+                    awaitCondition("the output pump ending") { out.outputEndedForTest }
+                }
+            }
+        }
+
+    /**
+     * A plain reset on another thread took over from a waiting one and its frame has not left yet when the pump finds the
+     * output at its end: the pump sends no FIN, so the stream ends with the reset.
+     */
+    @Test fun negative_aResetTakingOverLeavesThePumpNoFin() =
+        withAndWithoutFlowControl { flowControl ->
+            h3Test {
+                H3Pair
+                    .open(clientSettings = wtOn, serverSettings = if (flowControl) wtOn else wtLimits(bidi = 0, uni = 0, data = 0))
+                    .useScoped { p ->
+                        val (client, server) = sessions(p)
+                        val out = client.openUni() as WtStreamImpl
+                        awaitUnaccepted(server, 1)
+                        val tookOver = CompletableDeferred<Unit>()
+                        var finSent = true
+                        out.settledForTest = {
+                            tookOver.complete(Unit)
+                            holdUntil { out.outputEndedForTest } // the frame leaves only once the pump ended
+                            finSent = out.st.output.isClosedForWrite // the reset closes it only after this
+                        }
+                        // the pump runs on the session's dispatcher too, so it does nothing before this block is done, and the
+                        // block never suspends
+                        val later =
+                            kotlinx.coroutines.withContext((client as WtSessionImpl).dispatcherForTest) {
+                                out.output.writeFully("abc".encodeToByteArray())
+                                out.output.flush()
+                                out.reset(5, reliableOffset = 1_000)
+                                val later = async(kotlinx.coroutines.Dispatchers.Default) { out.reset(9) }
+                                holdUntil { tookOver.isCompleted }
+                                later
+                            }
+                        later.await()
+                        assertTrue(tookOver.isCompleted)
+                        assertTrue(out.outputEndedForTest)
+                        assertEquals(false, finSent, "the pump ended the stream with a FIN")
+                        val (_, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+                        assertEquals(9L, code)
+                    }
+            }
+        }
+
     /** The session's end takes over the waiting reset the same way. */
     @Test fun negative_theSessionsEndTakesOverAReliableResetWaitingForQuicCredit() =
         partlySentChunk { client, _, out, sizes ->
@@ -597,6 +697,56 @@ class WtReliableResetTest {
                             assertTrue(out.pumpedForTest < 4_000, "the write never got the credit for all of it: ${out.pumpedForTest}")
                         }
                 }
+            }
+        }
+
+    /**
+     * The same lost credit, and a later reset that comes after the peer had the bytes up to the first one's offset and before
+     * the waiting write was stopped for it: the write goes on, up to the later offset at least.
+     */
+    @Test fun negative_aLaterReliableResetAsThePeerHasTheFirstOffsetDeliversUpToItsOwn() =
+        h3Test {
+            for (flowControl in listOf(true, false)) {
+                val sizes = SentReliableSizes()
+                H3Pair
+                    .open(
+                        clientSettings = wtOn,
+                        serverSettings = if (flowControl) wtOn else wtLimits(bidi = 0, uni = 0, data = 0),
+                        serverQuic = smallWindow(stream = 20_000, connection = 5_000),
+                        clientQlog = sizes,
+                    ).useScoped { p ->
+                        val (client, server) = sessions(p)
+                        val other = p.client.quic.openUni()
+                        other.output.writeFully(VarInt.encode(StreamType.WT_UNI) + VarInt.encode(client.sessionId))
+                        val out = client.openUni() as WtStreamImpl
+                        awaitUnaccepted(server, 2)
+                        var first = true
+                        out.beforeWriteForTest = {
+                            if (first) other.output.writeFully(ByteArray((other.sendCredit() - 1_000).toInt()))
+                            first = false
+                        }
+                        out.output.writeFully(pattern(16_384))
+                        out.output.flush()
+                        // all the write got is with the peer, so the first offset is met by the watch on it, not by the pump
+                        awaitCondition("the write waiting with a part of it delivered") {
+                            val sent = out.pumpedForTest
+                            sent > 0 && out.st.sendCredit() == 0L && out.st.sendReleased!!.value >= 3 + sent
+                        }
+                        val raised = CompletableDeferred<Unit>()
+                        out.beforeSettleForTest = { if (raised.complete(Unit)) out.reset(9, reliableOffset = 16_000) }
+                        // one byte more than was sent: with it at the peer, the write still waits for all the rest
+                        out.reset(5, reliableOffset = out.pumpedForTest + 1)
+                        val read = withTimeout(5.seconds) { server.acceptUni() }
+                        assertEquals(other.id, read.streamId)
+                        val reader = async { runCatching { read.input.readByteArray(5_000) } }
+                        withTimeout(5.seconds) { raised.await() }
+                        val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+                        reader.cancel()
+                        assertEquals(9L, code)
+                        assertTrue(got.size >= 16_000, "${got.size} bytes before the reset")
+                        assertContentEquals(pattern(got.size), got)
+                        assertEquals(listOf(3L + 16_000), sizes.sizes.distinct())
+                    }
             }
         }
 

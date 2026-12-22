@@ -816,7 +816,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   already begun when the reset came can go beyond the offset, and the Reliable Size is exact then too.
 - WebTransport: a second `reset(code, reliableOffset)` with a higher offset than one still waiting delivers every flushed
   byte up to its own offset, in place. Up to 16 KiB between the two offsets could be left out, with later bytes in their
-  place.
+  place, and a second call that came just as the first one's offset was reached could end the stream there with its own
+  code. A first reset whose offset was reached now goes as asked, and the second then changes nothing.
+- WebTransport: a `reset(code)` or session end that takes over from a waiting `reset(code, reliableOffset)` on another
+  thread always ends the stream with its reset; a FIN could go before it.
 - WebTransport, `reset(code, reliableOffset)` from another coroutine than the stream's writer no longer moves the
   writer's buffer under it, which could fail the writer with an unrelated exception or damage the bytes to keep. The
   offset covers the bytes written and flushed before the call: flush first what the peer must get.

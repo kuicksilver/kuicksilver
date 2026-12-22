@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.io.IOException
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.decrementAndFetch
 
 /**
@@ -102,13 +103,24 @@ internal class WtStreamImpl(
      */
     private val pumped: Long get() = st.sentToConnection()?.let { maxOf(0L, it - headerLength) } ?: written
 
-    /** A reset with a reliable offset ([reset] with two arguments) that the output pump carries out once it got there. */
+    /** How a reset ends the output: null in [ending] while none was asked for. */
+    private sealed interface Ending
+
+    /** A reset with a reliable offset ([reset] with two arguments) that goes once the bytes up to it are handed over. */
     private class PendingReset(
         val code: Long,
         val reliableOffset: Long,
-    )
+    ) : Ending
 
-    @Volatile private var pendingReset: PendingReset? = null
+    /** The reset is chosen, its code and offset too: who set this sends the frame, and nothing changes it any more. */
+    private object Settled : Ending
+
+    /**
+     * A later reset may replace a pending one until it is [Settled], from any thread. So whoever finds that a pending reset
+     * can go sets [Settled] in place of that very one ([settle]), in one step, and stops the pump only then: a later reset
+     * either came first, and the pump goes on to its offset, or finds the stream settled and changes nothing.
+     */
+    private val ending = AtomicReference<Ending?>(null)
 
     /** [pumped] (a test hook). */
     internal val pumpedForTest: Long get() = pumped
@@ -119,11 +131,45 @@ internal class WtStreamImpl(
     /** Test hook: runs before each wait of the output pump for the peer's QUIC credit, once the pump chose what to write. */
     internal var beforeCreditWaitForTest: (() -> Unit)? = null
 
+    /** Test hook: runs once a pending reset was found ready to go, before it is settled. */
+    internal var beforeSettleForTest: (() -> Unit)? = null
+
+    /** Test hook: runs once a reset was settled, before its frame is handed to the transport. */
+    internal var settledForTest: (() -> Unit)? = null
+
     /** Test hook: the output pump ended (the FIN went, or a reset). */
     internal val outputEndedForTest: Boolean get() = outPump?.isCompleted ?: true
 
-    /** Body bytes the pump may still hand to the transport: up to a pending reset's offset, else any. */
-    private fun room(): Long = pendingReset?.let { it.reliableOffset - pumped } ?: Long.MAX_VALUE
+    /** Body bytes the pump may still hand to the transport: up to a pending reset's offset, none once one is settled, else any. */
+    private fun room(): Long =
+        when (val e = ending.load()) {
+            null -> Long.MAX_VALUE
+            is PendingReset -> e.reliableOffset - pumped
+            Settled -> 0
+        }
+
+    /**
+     * Sends [p] if it is still the pending reset, cut to the bytes handed over, and says whether it did: false when a later
+     * reset or the session's end took over, or [p] was settled already.
+     */
+    private fun settle(p: PendingReset): Boolean {
+        beforeSettleForTest?.invoke()
+        if (!ending.compareAndSet(p, Settled)) return false
+        settledForTest?.invoke()
+        runCatching { st.resetAt(p.code, headerLength + minOf(p.reliableOffset, pumped)) }
+        return true
+    }
+
+    /** Whether the pump has nothing more to write because of a reset; one whose offset is reached is settled here. */
+    private fun resetReached(): Boolean {
+        while (true) {
+            val e = ending.load() ?: return false
+            if (e !is PendingReset) return true
+            if (pumped < e.reliableOffset) return false
+            if (settle(e)) return true
+            // a later reset took over just now, and its own offset counts
+        }
+    }
 
     /**
      * This stream's place in the session's data credit, made now, when the session hands the stream to the application:
@@ -210,17 +256,19 @@ internal class WtStreamImpl(
             chunks@ while (true) {
                 // everything given was written: the place in the session's credit stays only if more bytes are here at once
                 credit?.idle()
-                if (room() <= 0) break // a pending reset's reliable bytes are all handed over
+                if (resetReached()) break // a reset's reliable bytes are all handed over
                 val read = outCh.readAvailable(buf, 0, buf.size)
                 if (read < 0) break
                 // a reset with a reliable offset may come during any wait of this loop, at or below what was already sent,
                 // and a later one may move the offset either way. So the room is asked before every write, and a chunk is
-                // never cut to it: the pump goes on to the next chunk only once this one went whole, else it ends
+                // never cut to it: the pump goes on to the next chunk only once this one went whole, or it ends with the
+                // reset settled, which no later one can change
                 var off = 0
                 var taken = 0 // of the session's credit, for bytes not written yet
                 while (off < read) {
+                    if (resetReached()) break@chunks
                     val want = minOf((read - off).toLong(), room()).toInt()
-                    if (want <= 0) break@chunks
+                    if (want <= 0) continue // another reset came in between: look again
                     if (credit != null && taken == 0) {
                         // counted before the write: a reset that cuts the write short is settled by the final size
                         taken = credit.take(want)
@@ -234,8 +282,9 @@ internal class WtStreamImpl(
                 }
                 st.output.flush()
             }
-            if (pendingReset != null) {
-                // the reset with a reliable offset goes once the pump ended ([reset] with two arguments): no FIN
+            if (ending.load() != null) {
+                // no FIN: a reset went, or a pending one goes now that the pump ends with all that was flushed handed over,
+                // before its offset ([reset] with two arguments)
             } else if (outCh.closedCause != null) {
                 // the application cancelled its output: the stream is abandoned, not ended
                 abandon(WtErrorCodes.toHttp3(0))
@@ -348,7 +397,11 @@ internal class WtStreamImpl(
         // pump had already ended (the output closed, the FIN sent but not all acknowledged). A later reset, or the
         // session's end, takes over ([abandon]) and this one no longer goes
         val p = PendingReset(h, reliableOffset)
-        pendingReset = p
+        while (true) {
+            val e = ending.load()
+            if (e == Settled) return // a reset went already
+            if (ending.compareAndSet(e, p)) break
+        }
         // closed without a cause, so the pump still reads what was flushed, then the end. Not `close()`: that first moves the
         // writer's buffer into the channel, on this thread, while a writer on another may be in the middle of a write there
         // (kotlinx-io buffers have no lock). What was never flushed stays the writer's and was not written
@@ -357,11 +410,13 @@ internal class WtStreamImpl(
             // every reliable byte is with the transport already, so the reset needs nothing more from the pump: it goes
             // now. The pump may be waiting for the peer's credit (the session's, or QUIC's) for bytes beyond the offset
             // that will never be sent; left to the pump's end, the reset waited for credit the peer might never give,
-            // with the stream, its slots and the credit it held all kept meanwhile. The pending reset stays set: a pump
-            // that is not waiting stops at its next look at the room, and sends neither a FIN nor a reset of its own
-            runCatching { st.resetAt(h, headerLength + reliableOffset) }
-            outPump!!.cancel()
-            outCh.cancel(IOException("WebTransport stream $streamId reset locally with $code"))
+            // with the stream, its slots and the credit it held all kept meanwhile. A pump that is not waiting stops at its
+            // next look, and sends neither a FIN nor a reset of its own. Not settled here: the pump did it, or a later reset
+            // took over and sees to its own end
+            if (settle(p)) {
+                outPump!!.cancel()
+                outCh.cancel(IOException("WebTransport stream $streamId reset locally with $code"))
+            }
             return
         }
         val pump = outPump!!
@@ -372,12 +427,12 @@ internal class WtStreamImpl(
             st.sendReleased?.let { released ->
                 scope.launch {
                     released.first { it >= headerLength + reliableOffset }
-                    if (pendingReset === p) pump.cancel() // else a later reset took over, whose offset may be higher
+                    if (settle(p)) pump.cancel() // else a later reset took over, whose offset may be higher
                 }
             }
         pump.invokeOnCompletion {
             delivered?.cancel()
-            if (pendingReset === p) runCatching { st.resetAt(p.code, headerLength + minOf(p.reliableOffset, pumped)) }
+            settle(p) // when the pump ended before the offset: the bytes flushed were fewer, or the stream is over
         }
     }
 
@@ -414,10 +469,12 @@ internal class WtStreamImpl(
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private fun abandon(code: Long) {
-        // over a reset with a reliable offset still waiting for credit: it resets now and keeps what was already sent
-        val p = pendingReset
-        pendingReset = null
-        val kept = if (p != null) minOf(p.reliableOffset, pumped) else 0L
+        // over a reset with a reliable offset still waiting for credit: it resets now and keeps what was already sent. One
+        // that is settled goes as it is, with its own code
+        val e = ending.exchange(Settled)
+        if (e == Settled) return
+        settledForTest?.invoke()
+        val kept = if (e is PendingReset) minOf(e.reliableOffset, pumped) else 0L
         runCatching { st.resetAt(code, headerLength + kept) }
     }
 
