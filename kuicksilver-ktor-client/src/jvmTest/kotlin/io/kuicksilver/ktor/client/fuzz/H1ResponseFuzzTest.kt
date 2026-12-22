@@ -13,7 +13,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.cio.ParserException
-import io.ktor.http.cio.parseResponse
 import io.ktor.http.content.TextContent
 import io.ktor.util.date.GMTDate
 import io.ktor.utils.io.ByteChannel
@@ -24,10 +23,9 @@ import io.ktor.utils.io.readBuffer
 import io.kuicksilver.ktor.client.h1.AfterResponse
 import io.kuicksilver.ktor.client.h1.HeadLimitedInput
 import io.kuicksilver.ktor.client.h1.ResponseFraming
-import io.kuicksilver.ktor.client.h1.ResponseHeadBytes
+import io.kuicksilver.ktor.client.h1.ResponseHead
 import io.kuicksilver.ktor.client.h1.readResponse
-import io.kuicksilver.ktor.client.h1.readResponseHeadBytes
-import io.kuicksilver.ktor.client.h1.responseFields
+import io.kuicksilver.ktor.client.h1.readResponseHead
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
@@ -47,15 +45,15 @@ import kotlin.test.assertTrue
  * else they come at once.
  *
  * The client engine's own reading of a response runs on them ([readResponse]: the head with the interim 1xx heads before
- * it, their byte bound, Ktor's parser, the fields as sent, the framing, the refusals of a faulty or too large framing, and
+ * it, their byte bound, the fields as sent, the framing, the refusals of a faulty or too large framing, and
  * the body reader), with a 4 KiB head limit; while it says the connection can be reused ([AfterResponse.Reuse]) the next
  * response is read from the same bytes, as a kept-alive connection does. Only the engine's own failures of a server's
  * bytes may come out (a [ParserException] or an [IOException], with no other exception as a cause: [engineFailure]).
  * Each body is exactly what its framing says, compared with the bytes it took: a Content-Length body is those N bytes, a
  * chunked one what a small reference decoder ([dechunk]) makes of them, a body read until the close is the rest of the
  * input, and the answer to HEAD, a 204 or a 304 takes nothing; the engine never takes more than there is. Then the heads
- * alone, from the whole input: each takes at most the limit from the connection, what it hands on to Ktor's parser is
- * what that parser may rely on ([checkHead]), and the engine's framing agrees with a reading of Transfer-Encoding from
+ * alone, from the whole input: each takes at most the limit from the connection, what it gives is what the engine and the
+ * application may rely on ([checkHead]), and the engine's framing agrees with a reading of Transfer-Encoding from
  * the ABNF alone ([checkFraming]).
  */
 class H1ResponseFuzzTest {
@@ -144,12 +142,11 @@ class H1ResponseFuzzTest {
             try {
                 while (true) {
                     val before = input.availableForRead
-                    val head = readResponseHeadBytes(input, MAX_HEAD) ?: break
-                    // the limit is on what the head takes from the connection: the bytes handed on may be longer (a bare
-                    // LF becomes CRLF, an invalid status code becomes 500 followed by the code sent)
+                    val head = readResponseHead(input, MAX_HEAD) ?: break
                     val took = before - input.availableForRead
                     assertTrue(took <= MAX_HEAD, "a head that took $took bytes")
-                    checkHead(head.bytes)
+                    assertEquals(took, head.size)
+                    checkHead(head)
                     checkFraming(head)
                 }
             } catch (_: ParserException) {
@@ -173,21 +170,21 @@ class H1ResponseFuzzTest {
      * which reads Transfer-Encoding from the ABNF alone: invalid, chunked as the final coding, or another final coding
      * (read until the close). A disagreement is where a peer and the engine would split the stream differently.
      */
-    private suspend fun checkFraming(head: ResponseHeadBytes) {
-        val raw = parseResponse(ByteReadChannel(head.bytes)) ?: return
-        raw.use {
-            val fields = responseFields(raw.headers, head.keptValues)
-            val te = fields.filterKeys { it.equals(HttpHeaders.TransferEncoding, ignoreCase = true) }.values.flatten()
-            if (te.isEmpty() || HttpProtocolVersion.parse(raw.version) == HttpProtocolVersion.HTTP_1_0) return
-            val framing = ResponseFraming.of(fields)
-            val engine =
-                when {
-                    framing.invalidEncoding -> TransferCodingVerdict.INVALID
-                    framing.delimited -> TransferCodingVerdict.CHUNKED_FINAL
-                    else -> TransferCodingVerdict.OTHER
-                }
-            assertEquals(transferCodingVerdict(te), engine, "Transfer-Encoding $te")
-        }
+    private fun checkFraming(head: ResponseHead) {
+        val te =
+            head.fields
+                .filterKeys { it.equals(HttpHeaders.TransferEncoding, ignoreCase = true) }
+                .values
+                .flatten()
+        if (te.isEmpty() || head.version == HttpProtocolVersion.HTTP_1_0) return
+        val framing = ResponseFraming.of(head.fields)
+        val engine =
+            when {
+                framing.invalidEncoding -> TransferCodingVerdict.INVALID
+                framing.delimited -> TransferCodingVerdict.CHUNKED_FINAL
+                else -> TransferCodingVerdict.OTHER
+            }
+        assertEquals(transferCodingVerdict(te), engine, "Transfer-Encoding $te")
     }
 
     private fun request(kind: Int): HttpRequestData =
@@ -246,42 +243,31 @@ class H1ResponseFuzzTest {
     }
 
     /**
-     * What Ktor's parser may rely on in a head handed on: line ends are CRLF only (every CR before an LF, every LF after a
-     * CR), the head ends with an empty line, no field line continues the one before (obs-fold is replaced), no control
-     * character but HTAB, and the status line is `HTTP/1.0` or `HTTP/1.1`, SP and a code in 100..599.
+     * What a head given by the parser holds: HTTP/1.0 or HTTP/1.1, a code in 100..599, field names that are tokens, each
+     * once whatever its case, values without whitespace around them, and no control character but HTAB anywhere.
      */
-    private fun checkHead(b: ByteArray) {
-        val shown = {
-            b
-                .decodeToString()
-                .take(80)
-                .replace("\r", "\\r")
-                .replace("\n", "\\n")
-        }
-        for (i in b.indices) {
-            val c = b[i].toInt() and 0xFF
-            when (c) {
-                0x0D -> assertTrue(i + 1 < b.size && b[i + 1] == LF, "a CR without LF in ${shown()}")
-                0x0A -> assertTrue(i > 0 && b[i - 1] == CR, "an LF without CR in ${shown()}")
-                else -> assertTrue((c >= 0x20 && c != 0x7F) || c == 0x09, "control character $c in ${shown()}")
-            }
-            if (c == 0x0A && i + 1 < b.size) assertTrue(b[i + 1] != SP && b[i + 1] != HTAB, "an obs-fold line in ${shown()}")
-        }
-        assertTrue(
-            b.size >= 4 && b.copyOfRange(b.size - 4, b.size).contentEquals(END),
-            "a head that does not end with CRLF CRLF: ${shown()}",
+    private fun checkHead(head: ResponseHead) {
+        assertTrue(head.version == HttpProtocolVersion.HTTP_1_0 || head.version == HttpProtocolVersion.HTTP_1_1, "${head.version}")
+        assertTrue(head.status in 100..599, "status ${head.status}")
+        assertTrue(head.fields.keys.all { TOKEN.matches(it) }, "names ${head.fields.keys}")
+        assertEquals(
+            head.fields.size,
+            head.fields.keys
+                .distinctBy { it.lowercase() }
+                .size,
+            "names ${head.fields.keys}",
         )
-        assertTrue(STATUS_LINE.containsMatchIn(b.decodeToString(0, minOf(b.size, 14))), "status line ${shown()}")
+        for (text in head.fields.values.flatten() + head.reason) {
+            assertTrue(text.none { (it < ' ' && it != '\t') || it == '\u007F' }, "a control character in \"$text\"")
+        }
+        for (value in head.fields.values.flatten()) assertEquals(value.trim(' ', '\t'), value)
     }
 
     private companion object {
         const val MAX_HEAD = 4_096
         const val CR: Byte = 0x0D
         const val LF: Byte = 0x0A
-        const val SP: Byte = 0x20
-        const val HTAB: Byte = 0x09
         const val HEX = "0123456789abcdefABCDEF"
-        val END = byteArrayOf(CR, LF, CR, LF)
-        val STATUS_LINE = Regex("^HTTP/1\\.[01] [1-5][0-9][0-9][ \r]")
+        val TOKEN = Regex("[!#$%&'*+.^_`|~0-9A-Za-z-]+")
     }
 }

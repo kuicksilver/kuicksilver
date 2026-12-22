@@ -14,8 +14,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 // module above ktor-network.
 
 /**
- * The input of an HTTP/1.1 connection, with a size limit on response heads. Ktor's `parseResponse` bounds each line at
- * 8 KiB but not the number of lines, so a head could be of any size. Between [startHead] and [endHead] at most
+ * The input of an HTTP/1.1 connection, with a size limit on response heads: between [startHead] and [endHead] at most
  * [maxHeadBytes] bytes, counted from the first byte of the head, can be read; a reader that wants more sees the
  * channel end and [exceeded] turns true. Outside a head (bodies, upgraded connections) reads are not limited.
  *

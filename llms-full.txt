@@ -1153,12 +1153,13 @@ How the engine behaves in detail, for when a guide above is not enough.
   IP literal that is no IPv6 address ("not an IP address"), an IPv4 form that platforms read differently (`010.0.0.1`),
   a host beginning with a dot, and a name with non-ASCII characters: the engine does not map an internationalised name
   to its A-label, so the URL must carry the A-label (`xn--...`), as the `<domain>` entry does.
-- HTTP/1.1 requests are written and responses parsed with Ktor's CIO code (vendored, see `docs/ktor-internal-api.md`):
+- HTTP/1.1 requests are written and response bodies read with Ktor's CIO code (vendored, see `docs/ktor-internal-api.md`):
   chunked bodies, `Expect: 100-continue`, keep-alive with at most `pool { maxIdleConnectionsPerRoute }` idle connections per route
   (a pooled connection the server already closed is replaced once, transparently, for idempotent requests; a POST
   that failed on one is reported, never sent again). Requests on one connection are
   sequential; `pipelining` is not used. Limits and idle cleanup: see [Connection pool](#connection-pool). A response head (status
-  line and header fields) is limited to 64 KiB, the same as the HTTP/3 field section, and the interim (1xx) responses
+  line and header fields) is limited to 64 KiB, the same as the HTTP/3 field section, with no other limit on a single line,
+  and the interim (1xx) responses
   skipped before the final one to 64 KiB in all, however many they are (RFC 9110 section 15.2); beyond either the
   request fails with Ktor's `ParserException` and the connection is closed. A chunked response body must follow RFC
   9112 section 7.1 exactly, as on the server: a chunk-size line with whitespace right before its CRLF (`5 \r\n`, which

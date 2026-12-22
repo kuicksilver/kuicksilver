@@ -3302,9 +3302,11 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseH
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.invalidStatusCodeIsProcessedAs5xx
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.longContentLengthValuesAreRead
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.manyInterimResponsesAreSkipped
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.negative_aLongFieldLineIsRead
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.negative_connectHeadCutBeforeTheEmptyLineFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.negative_endlessInterimResponsesFail
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.negative_endlessInterimResponsesToTheConnectFail
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.negative_fieldLinesOfOneNameKeepTheirOrder
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.negative_fieldNameMustBeAToken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.negative_foldRightAfterTheStatusLineFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.negative_headCutBeforeTheEmptyLineFails
