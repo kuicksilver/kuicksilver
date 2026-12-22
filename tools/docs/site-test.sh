@@ -428,6 +428,15 @@ bad=""; for f in README.md docs/install.md docs/guide/quickstart.md; do
 done
 [ -z "$bad" ] && pass "version: README, install page and quickstart call $pubv published, as tools/docs/published-version does" || fail "published version in the documents" "$bad, the file has $pubv"
 
+# the phone layout, the landing pages, the API reference and 404.html
+g="$tmp/ver/99.0.0/guide"; mkdir -p "$tmp/cards/docs/guide"; cp "$repo/docs/guide/"* "$tmp/cards/docs/guide/"
+printf '\n| Option | Default | 🔒 | What `x` does? |\n|---|---|---|---|\n| `a` | 1 | 🔒 | text |\n| `b` | | | "q" |\n' >> "$tmp/cards/docs/guide/tls.md"
+"${site[@]}" build --version 0.3.0 --ref main --api "$tmp/api" --guide "$tmp/cards/docs/guide" --out "$tmp/cardsout" 2>/dev/null; g="$tmp/cardsout/0.3.0/guide"
+grep -q '<table class="cards">' "$g/tls.html" && grep -q '<td data-label="Default:">1</td>' "$g/tls.html" && grep -q '<td>🔒</td>' "$g/tls.html" \
+  && grep -q '<td data-label="What x does?">text</td>' "$g/tls.html" && grep -q '<td data-label="Default:"></td>' "$g/tls.html" \
+  && ! grep -q '<table class="cards">' "$g/quic.html" && grep -q '@container (max-width: 720px)' "$g/tls.html" && grep -q 'table.cards td:empty { display: none; }' "$g/tls.html" \
+  && pass "a guide table of three columns or more names each cell's column, for the row cards of a narrow page; one of two stays a table" || fail "table cards" "$(grep '<t[dr]' "$g/tls.html")"
+
 # negative controls
 neg="$tmp/neg"; cp -R "$out" "$neg"
 printf '<html><body><a href="nowhere.html">x</a></body></html>\n' > "$neg/0.3.0/guide/extra.html"

@@ -189,7 +189,7 @@ nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decorat
 nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
 nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
   text-transform: uppercase; color: var(--muted); }
-main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; container-type: inline-size; }
 main.landing { max-width: 960px; margin: 0 auto; }
 aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
   overflow: auto; font-size: 14px; }
@@ -212,6 +212,19 @@ pre code { font-size: inherit; }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
 th { text-align: left; }
+/* a guide table of three columns or more where the text column is narrow (a phone, a window with the sidebar): a card per
+   row, each cell under the last with its column's name, instead of a table that scrolls sideways */
+@container (max-width: 720px) {
+  table.cards, table.cards tbody, table.cards tr, table.cards td { display: block; }
+  table.cards { overflow: visible; }
+  table.cards thead { display: none; }
+  table.cards tr { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 12px; padding: 8px 12px; }
+  table.cards td { border: 0; padding: 2px 0; overflow-wrap: anywhere; }
+  table.cards td:empty { display: none; }
+  table.cards td[data-label]::before { content: attr(data-label) " "; color: var(--muted); }
+  table.cards td:first-child { font-weight: 600; }
+  table.cards td:first-child::before { content: none; }
+}
 th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
 th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
 th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
@@ -915,6 +928,26 @@ def link_rfcs(body, targets, prefix="../rfc/"):
     return "".join(out)
 
 
+def label_cells(tokens):
+    """A table of three columns or more gets class cards, each of its cells its column's name (data-label): the phone
+    layout of STYLE shows a row as a card. No label where the cell repeats it (a column of one mark)."""
+    heads, table, col = [], None, 0
+    for i, tok in enumerate(tokens):
+        if tok.type == "table_open":
+            heads, table = [], tok
+        elif tok.type == "tr_open":
+            col = 0
+        elif tok.type == "th_open":
+            heads.append(inline_text(tokens[i + 1]))
+        elif tok.type == "tbody_open" and len(heads) > 2:
+            table.attrSet("class", "cards")
+        elif tok.type == "td_open":
+            label = heads[col] if len(heads) > 2 and col < len(heads) else ""
+            if label and label != inline_text(tokens[i + 1]):
+                tok.attrSet("data-label", label if label.endswith("?") else label + ":")
+            col += 1
+
+
 def render_guide(src, dst, version, ref, banner="", rfc=None):
     from markdown_it import MarkdownIt
 
@@ -938,6 +971,7 @@ def render_guide(src, dst, version, ref, banner="", rfc=None):
         text = re.sub(r"\A<!--.*?-->\s*", "", text, flags=re.S)   # the licence header comment
         text = GUIDE_MARKER.sub("", text)   # the `// guide:<page>:<name>` lines that tie a code block to its test
         tokens = md.parse(text)
+        label_cells(tokens)
         title, outline = None, []   # outline: (tag, id, text, token index)
         seen = {i: 1 for i in FIXED_IDS | {f"navgroup-{n}" for n in range(1, len(groups) + 1)}}
         for i, tok in enumerate(tokens):
