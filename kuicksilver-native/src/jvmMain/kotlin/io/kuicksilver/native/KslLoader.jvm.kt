@@ -39,7 +39,8 @@ import java.util.EnumSet
  * Loads `libksl` on the JVM: an explicit path (`-Dkuicksilver.native.path`), otherwise the jar resource
  * extracted into an owner-only directory and checked against the SHA-256 manifest; `-Dkuicksilver.native.system=true` falls
  * back to `System.loadLibrary("ksl")`. The ABI is checked right after loading. One attempt per process, its outcome kept
- * (see [availability]). The library is never unloaded.
+ * (see [availability]). The library is never unloaded. "Per process" is per class loader that has these classes: each one gets
+ * a library of its own from the jar resource, while a file named by a property can serve only one of them (a JVM rule).
  */
 public actual object KslLoader {
     private val state =
@@ -696,7 +697,9 @@ internal object JvmLoader {
         out: File,
         content: ByteArray,
         manifest: String,
-    ): File = installLibrary(out, content, manifest, currentUser(out.toPath().toAbsolutePath().parent ?: out.toPath()))
+        entryName: String = out.name,
+    ): File =
+        installLibrary(out, content, manifest, currentUser(out.toPath().toAbsolutePath().parent ?: out.toPath()), entryName = entryName)
 
     internal fun installLibrary(
         out: File,
@@ -704,6 +707,7 @@ internal object JvmLoader {
         manifest: String,
         expectedOwner: UserPrincipal?,
         move: (Path, Path) -> Unit = ::replaceAtomically,
+        entryName: String = out.name,
     ): File {
         val path = out.toPath()
         val posix = hasPosix(path)
@@ -721,10 +725,10 @@ internal object JvmLoader {
         fun reusable(f: Path): Boolean =
             Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS) &&
                 runCatching { (!posix && !acl) || onlyOwnerMayWrite(f, posix, expectedOwner!!) }.getOrDefault(false) &&
-                runCatching { verifyAgainstManifest(f.toFile(), manifest, out.name) }.isSuccess
+                runCatching { verifyAgainstManifest(f.toFile(), manifest, entryName) }.isSuccess
         if (reusable(path)) return out
         try {
-            writeAndMove(path, content, manifest, out.name, posix, move)
+            writeAndMove(path, content, manifest, entryName, posix, move)
             return out
         } catch (e: KslException) {
             throw e
@@ -733,7 +737,7 @@ internal object JvmLoader {
             val hashed = path.resolveSibling(hashedName(out.name, content))
             if (reusable(hashed)) return hashed.toFile()
             try {
-                writeAndMove(hashed, content, manifest, out.name, posix, move)
+                writeAndMove(hashed, content, manifest, entryName, posix, move)
             } catch (e2: IOException) {
                 if (reusable(hashed)) return hashed.toFile() // another JVM wrote and loaded the same copy meanwhile
                 e2.addSuppressed(e)
@@ -928,33 +932,56 @@ internal object JvmLoader {
                 )
         var failure: Throwable? = null
         for (prepare in workDirs(props, env, warn)) {
-            val lib =
-                try {
-                    val prepared = prepare()
-                    installLibrary(prepared.dir.resolve(name).toFile(), bytes[0], manifest).also {
-                        // a private per-process copy goes at exit (POSIX unlinks a loaded library fine; Windows keeps it)
-                        if (prepared.fresh) {
-                            prepared.dir.toFile().deleteOnExit()
-                            it.deleteOnExit()
-                        }
-                    }
-                } catch (e: KslException.NativeLoad) {
-                    failure = failure ?: e
-                    continue
-                } catch (e: IOException) {
-                    failure = failure ?: e
-                    continue
-                }
-            // the file stays: its name carries the ABI, its content was verified, and another JVM may be between its own check and System.load
             try {
-                System.load(lib.absolutePath)
+                loadFrom(prepare(), name, bytes[0], manifest)
                 return
+            } catch (e: KslException.NativeLoad) {
+                failure = failure ?: e
+            } catch (e: IOException) {
+                failure = failure ?: e
             } catch (e: UnsatisfiedLinkError) {
                 failure = failure ?: e
             }
         }
         throw failure ?: IllegalStateException("no work directory for the native library")
     }
+
+    /**
+     * Installs the library into [prepared] and loads it. The JVM binds a library file to the class loader that loaded it, for as
+     * long as that one lives (JNI specification, "Library and Version Management"), so in a JVM where another class loader has
+     * Kuicksilver too this one takes the next copy ([copyName]) that is free. The files stay: their names carry the ABI and are
+     * the same in every process, their content is verified before each load, and another JVM may be between its own check and
+     * `System.load`.
+     */
+    private fun loadFrom(
+        prepared: PreparedDir,
+        name: String,
+        content: ByteArray,
+        manifest: String,
+    ) {
+        if (prepared.fresh) prepared.dir.toFile().deleteOnExit()
+        for (n in 1..MAX_COPIES) {
+            val lib = installLibrary(prepared.dir.resolve(copyName(name, n)).toFile(), content, manifest, name)
+            // a private per-process copy goes at exit (POSIX unlinks a loaded library fine; Windows keeps it)
+            if (prepared.fresh) lib.deleteOnExit()
+            try {
+                System.load(lib.absolutePath)
+                return
+            } catch (e: UnsatisfiedLinkError) {
+                // "Native Library <file> already loaded in another classloader" (OpenJDK; OpenJ9 writes ClassLoader)
+                if (n == MAX_COPIES || e.message?.contains("already loaded in another class", ignoreCase = true) != true) throw e
+            }
+        }
+    }
+
+    /** Class loaders with a library of their own in one JVM, at most. */
+    private const val MAX_COPIES = 64
+
+    /** The file of the [n]th class loader of a JVM: `libksl_7_linux_x86_64.so`, then `libksl_7_linux_x86_64-copy2.so` and so on. */
+    private fun copyName(
+        name: String,
+        n: Int,
+    ): String = if (n == 1) name else name.substringBeforeLast('.') + "-copy$n." + name.substringAfterLast('.')
 }
 
 internal actual fun kslLoaded(): Boolean = KslLoader.loaded

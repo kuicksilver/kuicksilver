@@ -1208,6 +1208,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   process, which can be a socket or a file of the application.
 - JVM on Linux: the library loads on a glibc system that has its distribution's `musl` package installed. The loader took
   the presence of musl's dynamic loader for a musl system; it now looks at the C library the process runs on.
+- JVM: Kuicksilver works in several class loaders of one JVM (two web applications, two IDE plugins, a redeployment whose
+  old class loader still lives). The JVM binds a library file to one class loader, so every one after the first failed with
+  "already loaded in another classloader"; each now loads a copy of its own, verified like the first.
 
 ### Security
 
