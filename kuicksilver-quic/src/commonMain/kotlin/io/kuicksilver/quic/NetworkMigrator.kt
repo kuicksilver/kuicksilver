@@ -3,6 +3,7 @@
 package io.kuicksilver.quic
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.runtime.PathRuntime
 import io.kuicksilver.tls.TlsRole
@@ -13,6 +14,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -23,9 +26,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -53,7 +57,9 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * - If `networks` throws, [MigrationEvent.SourceFailed] is the last event and the migrator stops; the exception never reaches
  *   `scope`. When `networks` completes, the migrator stops too.
  * - [PathEvent.SocketLost] for the active path (iOS reclaimed the socket of a suspended app) opens a fresh socket on the current
- *   network and migrates to it, reported as [MigrationEvent.Migrated] with `old == new`; nothing happens while there is no network.
+ *   network and migrates to it, reported as [MigrationEvent.Migrated] with `old == new`. While there is no network nothing
+ *   happens: the socket is replaced on the next one, also when that is the network the connection was on. A loss while a
+ *   migration to another network runs does not disturb it, and if it fails, or failed before, that network is tried once more.
  * - Repeated equal values are ignored. A change while a migration runs supersedes it: the unfinished path and its socket are
  *   closed and nothing is reported for it.
  *
@@ -139,86 +145,92 @@ public class NetworkMigrator<N : Any>(
             }
         }
 
-    /** What [follow] reacts to: a value of `networks`, or the loss of the active path's socket on the current network. */
-    private sealed interface Trigger<out T> {
-        class Network<T>(
-            val n: T?,
-        ) : Trigger<T>
+    /** The paths of the connection whose socket went since [start] ([PathEvent.SocketLost]); ids are never used again. */
+    private val lostPaths = MutableStateFlow<Set<PathId>>(emptySet())
 
-        data object SocketLost : Trigger<Nothing>
-    }
+    /** The path of the last migration; only a fallback for when the connection has no active path. */
+    private var lastPath: QuicPath? = null
 
-    /**
-     * `networks` (distinct values) merged with [PathEvent.SocketLost] of the active path; completes when `networks` does. The
-     * path events are subscribed before the first network value is read, so a loss right after [start] is not missed.
-     */
-    private fun triggers(onFailure: (Throwable) -> Unit): Flow<Trigger<N>> =
-        channelFlow {
-            val lost =
-                launch(start = CoroutineStart.UNDISPATCHED) {
-                    connection.pathEvents.collect { e ->
-                        if (e is PathEvent.SocketLost && e.path.id == connection.activePath?.id) send(Trigger.SocketLost)
-                    }
-                }
-            networks
-                .catch { onFailure(it) }
-                .distinctUntilChanged()
-                .collect { send(Trigger.Network(it)) }
-            lost.cancel()
-        }
+    /** Whether the socket under the path the connection sends on is gone, also when it went before [start]. */
+    @OptIn(InternalKuicksilverApi::class)
+    private fun socketLost(): Boolean =
+        connection.activeSocketLost() || connection.activePath?.id.let { it != null && it in lostPaths.value }
 
     private suspend fun follow() {
-        var path: QuicPath? = null // the path of the last migration; only a fallback for when the connection has no active path
         var failure: Throwable? = null
-        var latest: N? = null // the last value of networks: a socket loss re-opens on it only while there is a network
-        // a failing source (Android: registerDefaultNetworkCallback throws TooManyRequestsException) ends the migrator, never the caller's scope
-        triggers { failure = it }.collectLatest { t ->
-            val current = onNetwork.value
-            val n: N? =
-                when (t) {
-                    is Trigger.Network -> t.n.also { latest = it }
-
-                    // the socket under the active path is gone (iOS background): a fresh socket on the same network
-                    Trigger.SocketLost -> latest?.takeIf { it == current } ?: return@collectLatest
-                }
-            when {
-                n == null -> {
-                    eventFlow.tryEmit(MigrationEvent.NetworkLost)
-                }
-
-                current == null -> {
-                    onNetwork.value = n
-                }
-
-                n != current || t === Trigger.SocketLost -> {
-                    while (true) {
-                        // the path the connection is on now: the core may have fallen back (or the peer moved) since the last migration
-                        val from = connection.activePath ?: path
-                        val retry =
-                            migrateTo(n) { p ->
-                                // runs once the connection switched, even if this migration is being superseded right now
-                                onNetwork.value = n
-                                path = p
-                                try {
-                                    from?.takeIf { it.id != p.id }?.close()
-                                } catch (_: IllegalStateException) {
-                                    // the peer's own move made it active again: it stays
-                                }
-                                eventFlow.tryEmit(MigrationEvent.Migrated(current, n, p))
-                            }
-                        if (!retry) break
-                        // no spare connection ID from the server yet: try again once one arrives instead of leaving the connection
-                        // on the network it is leaving (a new network value or close() cancels the wait)
-                        try {
-                            (connection as? ConnectionRuntime)?.awaitSpareConnectionId() ?: break
-                        } catch (_: QuicException.ConnectionLost) {
-                            break // nothing left to migrate: the watcher ends the migrator, whose job must not fail
+        coroutineScope {
+            // tells that a socket went, not which: whether the connection is without one is asked when the migrator gets to it, so
+            // a loss while there is no network, or under a migration to another path, is neither forgotten nor acted on twice
+            val losses = Channel<Unit>(Channel.CONFLATED)
+            // subscribed before the first network value is read, so a loss right after [start] is not missed
+            val watching =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    connection.pathEvents.collect { e ->
+                        if (e is PathEvent.SocketLost) {
+                            lostPaths.update { it + e.path.id }
+                            losses.trySend(Unit)
                         }
                     }
                 }
-            }
+            // a failing source (Android: registerDefaultNetworkCallback throws TooManyRequestsException) ends the migrator, never the caller's scope
+            networks
+                .catch { failure = it }
+                .distinctUntilChanged()
+                .onCompletion { losses.close() } // the last network's block ends with what it is doing
+                .collectLatest { n -> stayOn(n, losses) }
+            watching.cancel()
         }
         failure?.let { eventFlow.tryEmit(MigrationEvent.SourceFailed(it)) }
+    }
+
+    /**
+     * Brings the connection to [n], the network from now on, unless it is there, and replaces its socket there whenever that is
+     * lost, until [losses] is closed. Only another network (or none) cuts a migration short: a loss meanwhile waits for its
+     * outcome, since the migration may be what replaces the lost socket, and starting it over would spend another of the
+     * server's connection IDs (RFC 9000 section 9.5), which cannot replace one while no socket receives.
+     */
+    private suspend fun stayOn(
+        n: N?,
+        losses: ReceiveChannel<Unit>,
+    ) {
+        if (n == null) {
+            eventFlow.tryEmit(MigrationEvent.NetworkLost)
+            return
+        }
+        losses.tryReceive() // a loss up to here shows in socketLost()
+        val elsewhere = onNetwork.value.let { it != null && it != n }
+        if (!elsewhere) onNetwork.value = n
+        if (elsewhere || socketLost()) move(n)
+        for (loss in losses) if (socketLost()) move(n)
+    }
+
+    /** Migrates to [n], again after each time a spare connection ID was missing and came. */
+    private suspend fun move(n: N) {
+        val current = onNetwork.value ?: n
+        while (true) {
+            // the path the connection is on now: the core may have fallen back (or the peer moved) since the last migration
+            val from = connection.activePath ?: lastPath
+            val retry =
+                migrateTo(n) { p ->
+                    // runs once the connection switched, even if this migration is being superseded right now
+                    onNetwork.value = n
+                    lastPath = p
+                    try {
+                        from?.takeIf { it.id != p.id }?.close()
+                    } catch (_: IllegalStateException) {
+                        // the peer's own move made it active again: it stays
+                    }
+                    eventFlow.tryEmit(MigrationEvent.Migrated(current, n, p))
+                }
+            if (!retry) return
+            // no spare connection ID from the server yet: try again once one arrives instead of leaving the connection
+            // on the network it is leaving (a new network value or close() cancels the wait)
+            try {
+                (connection as? ConnectionRuntime)?.awaitSpareConnectionId() ?: return
+            } catch (_: QuicException.ConnectionLost) {
+                return // nothing left to migrate: the watcher ends the migrator, whose job must not fail
+            }
+        }
     }
 
     /**

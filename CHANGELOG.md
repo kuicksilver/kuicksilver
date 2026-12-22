@@ -202,6 +202,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Its job failed with the connection's `ConnectionLost`, which cancelled the scope it was started in or reached the
   uncaught-exception handler. An `openIo` that throws a `CancellationException` of its own (a timeout inside it) is
   reported as `MigrationEvent.Failed`; it ended the migration without an event.
+- QUIC: `NetworkMigrator` replaces a lost socket whatever the order of the loss and the network's changes. A loss during a
+  move to another network leaves that move going (it was cancelled and not started again), a loss after a failed move
+  tries that network once more, and a socket lost while there was no network, or before the first one was known, is
+  replaced on the next network, also when the same one returns. The connection stayed on the dead socket until its idle
+  timeout.
 - TLS over TCP: a peer whose certificate is refused once the handshake completed (a pin over a CA OpenSSL verifies, a
   client CA reloaded meanwhile) gets the certificate's alert, `bad_certificate` (42) for a pin, as over QUIC and during the
   handshake (RFC 9846 section 6.2), or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose
