@@ -533,6 +533,18 @@ internal class H2ConnectionCore(
         return true
     }
 
+    /** Whether a DATA frame of [streamId] waits for [poll]: [sendData] and [endStream] take nothing until it is written. */
+    fun hasQueuedData(streamId: Int): Boolean = streams[streamId]?.dataQueued == true
+
+    /**
+     * When the sending of [streamId]'s DATA last moved, the peer holding nothing back (on the clock of [poll];
+     * [Long.MIN_VALUE] before that and for a stream that is gone): [poll] took a DATA frame of it, or it had one that both
+     * windows allow and [poll] was asked for more, so the transport took what was handed out before, the frames of the
+     * streams that go first ([DataScheduler]) among it. A driver bounds the wait for a peer from here on: time a stream
+     * waits for its turn on a connection that moves is no stall of the peer's.
+     */
+    fun sendMovedAt(streamId: Int): Long = streams[streamId]?.movedAt ?: Long.MIN_VALUE
+
     /** Whether frames of [streamId] still wait in the queue for [poll] (its END_STREAM among them, after [endStream]). */
     fun hasQueued(streamId: Int): Boolean = streams[streamId]?.out?.isNotEmpty() == true
 
@@ -663,6 +675,14 @@ internal class H2ConnectionCore(
         now: Long,
     ): Int {
         lastNow = now
+        if (handedOut) {
+            // asked again: the transport took what the last call returned
+            handedOut = false
+            dataReady.forEach { s ->
+                val head = s.out.firstOrNull()
+                if (head is OutItem.Data && writable(s, head)) s.movedAt = now
+            }
+        }
         var p = off
         while (p < out.size) {
             val cur = partial ?: nextFrame(now) ?: break
@@ -677,8 +697,12 @@ internal class H2ConnectionCore(
                 partial = cur
             }
         }
+        handedOut = p > off
         return p - off
     }
+
+    /** The last [poll] returned output. */
+    private var handedOut = false
 
     /**
      * True when [poll] has something to write. A driver's writer sleeps while this is false and polls while it is true, so
@@ -967,6 +991,7 @@ internal class H2ConnectionCore(
                 }
 
                 is OutItem.Data -> {
+                    s.movedAt = now
                     if (item.charged) {
                         queuedDataBytes -= item.length
                         dataWritten += item.length

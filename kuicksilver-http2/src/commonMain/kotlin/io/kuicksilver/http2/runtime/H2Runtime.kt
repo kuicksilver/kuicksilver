@@ -88,6 +88,18 @@ internal class StreamRt(
     /** The peer's END_STREAM arrived and the message passed its checks: [chunks] hold the rest of the content. */
     var remoteEnded = false
 
+    /**
+     * The application gave [body] up while the stream goes on ([H2Runtime.cancelRead]): content is checked and counted as
+     * it arrives, credited to the peer and dropped.
+     */
+    var readDropped = false
+
+    /**
+     * Content was dropped, or will be, because the stream was released before [body] was read to its end: a read after
+     * that fails, whatever [remoteEnded] says (a body with bytes missing never ends in order).
+     */
+    var cutByRelease = false
+
     /** Our END_STREAM is queued (or our side ended otherwise: the peer stopped it after a complete response). */
     var localEnded = false
 
@@ -505,6 +517,9 @@ internal class H2Runtime(
             if (!client && e.opening) newRequest(e)
             return
         }
+        // a failed stream takes nothing more, as for its DATA ([onData]): this section was read before the stream failed and
+        // is dispatched after (a malformed message with more frames behind it, a failure on another thread)
+        if (lock.withLock { s.failure != null }) return
         if (e.tooLarge) {
             // RFC 9113 section 8.2 and the core's contract: a client fails the request; the stream is no longer wanted
             failAndReset(
@@ -558,7 +573,7 @@ internal class H2Runtime(
                 } catch (m: MalformedMessage) {
                     return malformed(s, m.reason)
                 }
-            lock.withLock { s.trailers = t }
+            lock.withLock { if (s.failure == null) s.trailers = t }
             endOfMessage(s)
         }
     }
@@ -628,6 +643,7 @@ internal class H2Runtime(
         }
         var bad: String? = null
         var dropped = false
+        var unread = false
         lock.withLock {
             when {
                 s.failure != null -> {
@@ -646,7 +662,11 @@ internal class H2Runtime(
 
                 else -> {
                     s.received += e.data.size
-                    if (e.data.isNotEmpty()) s.chunks.addLast(e.data)
+                    if (s.readDropped) {
+                        unread = true
+                    } else if (e.data.isNotEmpty()) {
+                        s.chunks.addLast(e.data)
+                    }
                 }
             }
         }
@@ -658,14 +678,19 @@ internal class H2Runtime(
             withCore { consumed(s.id, e.data.size.toLong(), clock()) }
             return malformed(s, it)
         }
+        if (unread) withCore { consumed(s.id, e.data.size.toLong(), clock()) }
         s.readable.trySend(Unit)
         if (e.endStream) endOfMessage(s)
     }
 
-    /** END_STREAM: RFC 9113 section 8.1.1, the content must match a content-length (not for a response without content). */
+    /**
+     * END_STREAM: RFC 9113 section 8.1.1, the content must match a content-length (not for a response without content). A
+     * stream that failed first does not end in order: its unread content was dropped with it ([failLocked]).
+     */
     private fun endOfMessage(s: StreamRt) {
         val bad =
             lock.withLock {
+                if (s.failure != null) return
                 if (!s.noContent && s.contentLength >= 0 && s.received != s.contentLength) {
                     "content of ${s.received} bytes, content-length ${s.contentLength}"
                 } else {
@@ -1289,8 +1314,9 @@ internal class H2Runtime(
     }
 
     /**
-     * Sends [source] as the content of [s] and ends it, within the peer's windows; a wait for window longer than
-     * [stallMillis] (null: none) fails the stream with [stallError]. Returns quietly when the peer stopped the stream after
+     * Sends [source] as the content of [s] and ends it, within the peer's windows; a peer that holds it back (no window, a
+     * connection it does not read) for longer than [stallMillis] (null: none) fails the stream with [stallError]
+     * ([awaitPeer]). Returns quietly when the peer stopped the stream after
      * a complete response (RFC 9113 section 8.1).
      */
     suspend fun sendBody(
@@ -1301,6 +1327,7 @@ internal class H2Runtime(
         end: Boolean = true,
     ) {
         val buf = s.sendBuffer
+        var since = Long.MIN_VALUE // when the wait for the peer began ([awaitPeer])
         try {
             while (true) {
                 val n = fill(source, buf)
@@ -1322,7 +1349,7 @@ internal class H2Runtime(
                             sendData(s.id, buf, off, n - off, endStream = last).also { if (last && it == n - off) s.localEnded = true }
                         } ?: continue
                     off += k
-                    if (k == 0) awaitWindow(s, stallMillis, stallError)
+                    since = if (k > 0) Long.MIN_VALUE else awaitPeer(s, since, stallMillis, stallError) { s.writable.receive() }
                 }
                 if (last && n > 0) {
                     afterEndStreamQueuedForTest?.invoke()
@@ -1332,8 +1359,6 @@ internal class H2Runtime(
             if (!end) return
             while (true) {
                 if (!sendable(s)) return
-                // read before trying: the writer may write the frame in the way between the try and the wait
-                val seen = written.value
                 beforeEndStreamForTest?.invoke()
                 // our side ends in the section that queues END_STREAM, as for the last DATA frame above
                 val ended = sendStep(s) { endStream(s.id).also { if (it) s.localEnded = true } } ?: continue
@@ -1341,7 +1366,11 @@ internal class H2Runtime(
                     afterEndStreamQueuedForTest?.invoke()
                     return
                 }
-                waitWithin(s, stallMillis, stallError) { written.first { it != seen } }
+                // the frame in the way was written or dropped, or the stream ended: [written] counts after each of them
+                since =
+                    awaitPeer(s, since, stallMillis, stallError) {
+                        written.first { lock.withLock { s.failure != null || s.localEnded || !core.hasQueuedData(s.id) } }
+                    }
             }
         } catch (e: CancellationException) {
             abandon(s, e)
@@ -1438,32 +1467,43 @@ internal class H2Runtime(
             )
     }
 
-    private suspend fun awaitWindow(
+    /**
+     * Runs [wait] (for the peer to let [s] send on) for as long as the peer moves: [stallMillis] without that fail the
+     * stream with [stallError]. The bound runs from the start of the wait, and again from every moment the stream's DATA
+     * moved or only waited for its turn behind other streams of ours on a connection the peer reads
+     * ([H2ConnectionCore.sendMovedAt]; RFC 9218 section 10 orders the streams, so a wait there says nothing of the peer).
+     *
+     * [Long.MIN_VALUE] once [wait] returned. Otherwise the stream moved within the bound: the caller looks again at what
+     * it can send and, when that is still nothing, passes the time returned as [since], from which the bound then runs.
+     */
+    private suspend fun awaitPeer(
         s: StreamRt,
-        stallMillis: Long?,
-        stallError: () -> Throwable,
-    ) = waitWithin(s, stallMillis, stallError) { s.writable.receive() }
-
-    private suspend fun waitWithin(
-        s: StreamRt,
+        since: Long,
         stallMillis: Long?,
         stallError: () -> Throwable,
         wait: suspend () -> Unit,
-    ) {
-        if (stallMillis == null) return wait()
+    ): Long {
+        if (stallMillis == null) {
+            wait()
+            return Long.MIN_VALUE
+        }
+        val now = clock()
+        val from = if (since == Long.MIN_VALUE) now else since
         // set as the wait returns: a window (or a written frame) taken as the bound fires is progress, though
         // withTimeoutOrNull drops what the block returned when its timeout lands after it
         var moved = false
-        withTimeoutOrNull(stallMillis) {
+        // at least 1 ms: what is already there when the bound has run out is taken, a timeout of 0 would not look
+        withTimeoutOrNull((stallMillis - (now - from) / 1_000_000).coerceAtLeast(1)) {
             wait()
             moved = true
             stallWaitedForTest?.invoke()
         }
-        if (!moved) {
-            val err = stallError()
-            abandon(s, err)
-            throw err
-        }
+        if (moved) return Long.MIN_VALUE
+        val movedAt = lock.withLock { core.sendMovedAt(s.id) }
+        if (movedAt > from) return movedAt
+        val err = stallError()
+        abandon(s, err)
+        throw err
     }
 
     /** Test hook: runs once a wait under the send-stall bound saw progress, still inside the bound. */
@@ -1502,14 +1542,26 @@ internal class H2Runtime(
         return taken
     }
 
-    /** The application gave up the body of [s] before its end. */
+    /**
+     * The application gave up the body of [s] before its end. A client no longer wants the response: the stream is reset
+     * with CANCEL. A server's handler wants no more of the request and may still answer (RFC 9113 section 8.1: a server can
+     * send a complete response before the client sent the entire request): the stream goes on, and what the client sends
+     * of it is dropped, its window given back, so a client that finishes its request before it reads the response is not
+     * held up. [release] stops a client that still sends then, with NO_ERROR after the response. Content of a message that
+     * arrived whole is dropped too, without a reset: nobody will read it.
+     */
     fun cancelRead(
         s: StreamRt,
         cause: Throwable,
     ) {
-        val complete = lock.withLock { s.remoteEnded }
-        if (complete) return
-        abandon(s, cause)
+        if (client && !lock.withLock { s.remoteEnded }) return abandon(s, cause)
+        withCore {
+            s.readDropped = true
+            val held = s.chunks.sumOf { it.size.toLong() } - s.chunkOffset
+            s.chunks.clear()
+            s.chunkOffset = 0
+            consumed(s.id, held, clock())
+        }
     }
 
     /**
@@ -1540,9 +1592,11 @@ internal class H2Runtime(
             step(failures) {
                 lock.withLock {
                     streams.remove(s.id)
+                    s.cutByRelease = !s.remoteEnded || s.chunks.isNotEmpty()
                     s.chunks.clear()
                     s.chunkOffset = 0
                 }
+                s.readable.trySend(Unit) // a read still waiting for content that is dropped from now on
             }
         if (client) failures = step(failures) { unreserve() }
         failures?.let { all ->

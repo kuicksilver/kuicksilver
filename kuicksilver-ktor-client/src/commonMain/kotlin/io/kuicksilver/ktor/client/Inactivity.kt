@@ -28,6 +28,18 @@ import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
+ * What the transport under an [Activity] knows of the progress and no [Activity.tick] tells: a request body that waits in
+ * the connection for its turn behind other requests' while the peer reads them (HTTP/2, RFC 9218 section 10).
+ */
+internal interface TransportProgress {
+    /** When the exchange's data last moved, on the transport's clock; it only grows. */
+    val movedAt: Long
+
+    /** Milliseconds from [at], a [movedAt], to now. */
+    fun millisSince(at: Long): Long
+}
+
+/**
  * Progress of one exchange, in either direction, for the socket timeout. Ktor defines `socketTimeoutMillis` as the
  * "maximum time of inactivity between two data packets", and the CIO engine applies it to every socket read and write.
  * Here one timer ([within]) covers a phase that sends and receives at once (a request body going out while the
@@ -64,6 +76,8 @@ internal class Activity {
         // while true the timer stands still (an HTTP/3 connection whose stall detection declared a stall: its own
         // abandonAfter governs then); when it turns false the timer starts over, as if data had moved
         hold: StateFlow<Boolean>? = null,
+        // asked when no tick came within [millis]: data that moved meanwhile moves the expiry to [millis] after it
+        transport: TransportProgress? = null,
         block: suspend () -> T,
     ): T {
         var expired: Inactive? = null
@@ -74,17 +88,20 @@ internal class Activity {
                 val watchdog =
                     launch {
                         var seen = ticks.value
+                        var movedAt = transport?.movedAt ?: Long.MIN_VALUE
+                        var left = millis
                         while (true) {
                             if (hold != null && hold.value) {
                                 hold.first { !it }
                                 seen = ticks.value
+                                left = millis
                                 continue
                             }
                             val start = seen
                             // a tick seen as the timeout fires is progress (withTimeoutOrNull drops what the wait returned
                             // when the timeout lands after it): the count is read again before the timeout counts
                             val moved =
-                                withTimeoutOrNull(millis) {
+                                withTimeoutOrNull(left) {
                                     if (hold == null) {
                                         ticks.first { it != start }
                                     } else {
@@ -94,9 +111,18 @@ internal class Activity {
                                 }
                             if (moved != null || ticks.value != start) {
                                 seen = ticks.value
+                                left = millis
                                 continue
                             }
                             if (hold?.value == true) continue // the hold came as the timer ran out: it stands still
+                            if (transport != null) {
+                                val at = transport.movedAt
+                                if (at > movedAt) {
+                                    movedAt = at
+                                    left = millis - transport.millisSince(at)
+                                    if (left > 0) continue
+                                }
+                            }
                             break
                         }
                         if (!settled.compareAndSet(false, true)) return@launch // the block ended first
@@ -127,8 +153,8 @@ internal class Activity {
 
 /**
  * [block] under [millis] (the request's socket timeout, [socketTimeoutMillis]) as an inactivity timeout over [activity]
- * (see [Activity.within] for [onExpiry] and [hold]); no timeout when either is absent. [cause] gives the timeout's cause, the
- * expiry itself by default (an HTTP/3 request gives the stall its connection was in, if any).
+ * (see [Activity.within] for [onExpiry], [hold] and [transport]); no timeout when either is absent. [cause] gives the
+ * timeout's cause, the expiry itself by default (an HTTP/3 request gives the stall its connection was in, if any).
  */
 internal suspend fun <T> withSocketInactivityTimeout(
     request: HttpRequestData,
@@ -138,10 +164,12 @@ internal suspend fun <T> withSocketInactivityTimeout(
     cause: (CancellationException) -> Throwable = { it },
     // [Activity.within]'s hold: the HTTP/3 stall in force
     hold: StateFlow<Boolean>? = null,
+    // [Activity.within]'s transport: the HTTP/2 stream's own progress
+    transport: TransportProgress? = null,
     block: suspend () -> T,
 ): T {
     if (millis == null || activity == null) return block()
-    return activity.within(millis, { request.socketTimeoutException(millis, cause(it)) }, onExpiry, hold, block)
+    return activity.within(millis, { request.socketTimeoutException(millis, cause(it)) }, onExpiry, hold, transport, block)
 }
 
 /** [delegate], with a [Activity.tick] at every flush: the bytes before it were taken by the transport. */

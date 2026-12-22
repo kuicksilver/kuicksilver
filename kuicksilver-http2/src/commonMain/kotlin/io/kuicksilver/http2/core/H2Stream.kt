@@ -83,6 +83,9 @@ internal class H2Stream(
      */
     var tinyAllowance = 1
 
+    /** See [H2ConnectionCore.sendMovedAt]. */
+    var movedAt = Long.MIN_VALUE
+
     /** [H2ConnectionCore.sendData] accepted less than offered: report [H2Event.WindowAvailable] when it can take more. */
     var wantsWindow = false
 

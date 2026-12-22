@@ -161,6 +161,52 @@ class InactivityTest {
             assertEquals(30_000L, currentTime)
         }
 
+    /** A transport whose data moves at [moves] (virtual milliseconds), without a tick. */
+    private class Moves(
+        private val now: () -> Long,
+        private vararg val moves: Long,
+    ) : TransportProgress {
+        override val movedAt: Long get() = moves.lastOrNull { it <= now() } ?: Long.MIN_VALUE
+
+        override fun millisSince(at: Long): Long = now() - at
+    }
+
+    /** Data the transport moved without a tick restarts the timer from the moment it moved. */
+    @Test fun negative_aBodyTheTransportStillMovesDoesNotTimeOut() =
+        runTest(timeout = 20.seconds) {
+            val moves = Moves({ currentTime }, 200, 900, 1_700, 2_600)
+            assertFailsWith<Timeout> { Activity().within(1_000, { Timeout() }, transport = moves) { awaitCancellation() } }
+            assertEquals(2_600L + 1_000L, currentTime)
+        }
+
+    /** Data that moved before the last tick, or before the wait, adds nothing to it. */
+    @Test fun negative_whatTheTransportMovedBeforeTheLastTickDoesNotExtendTheTimeout() =
+        runTest(timeout = 20.seconds) {
+            val activity = Activity()
+            val moves = Moves({ currentTime }, 0, 300)
+            backgroundScope.launch {
+                delay(500)
+                activity.tick()
+            }
+            assertFailsWith<Timeout> { activity.within(1_000, { Timeout() }, transport = moves) { awaitCancellation() } }
+            assertEquals(1_500L, currentTime)
+        }
+
+    /** The hold wins over the transport's progress: the timer starts over whole when it falls. */
+    @Test fun aHoldOutlastsTheTransportsProgress() =
+        runTest(timeout = 20.seconds) {
+            val hold = MutableStateFlow(false)
+            backgroundScope.launch {
+                delay(1_200)
+                hold.value = true
+                delay(1_000)
+                hold.value = false
+            }
+            val moves = Moves({ currentTime }, 400)
+            assertFailsWith<Timeout> { Activity().within(1_000, { Timeout() }, hold = hold, transport = moves) { awaitCancellation() } }
+            assertEquals(2_200L + 1_000L, currentTime)
+        }
+
     /** A response body that keeps arriving every 900 ms under a 1 s socket timeout reads to its end (virtual time). */
     @Test fun aBodyThatKeepsMovingNeverTimesOut() =
         runTest(timeout = 20.seconds) {

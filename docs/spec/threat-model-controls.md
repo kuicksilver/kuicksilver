@@ -551,16 +551,19 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-21"></a>3.21 TCP peers that read slowly or not at all (JVM and Android)
 
-<details><summary>19 controls in 12 test classes</summary>
+<details><summary>25 controls in 15 test classes</summary>
 
 - `ClientH2WebSocketTest`: `negative_clientWriterIsHeldAtTheWindowAndTheLead`, `negative_closeWaitIsBoundedWhenTheServerNeverOpensTheWindow`, `negative_closeWaitIsBoundedWithALastFrameBeyondTheLead`, `negative_ownCloseIsBoundedBehindALastFrameBeyondTheLead`, `negative_ownCloseIsBoundedWhenTheServerNeverAnswers`
 - `ClientOrderlyCloseTest`: `negative_aRefusedLargeResponseIsCutPastTheDropBound`, `negative_anAbandonedLargeResponseIsCutPastTheDropBound`
 - `ClientWebSocketCloseTest`: `negative_anUnwrittenCloseIsBoundedByTheCloseWait`
 - `ClientWebSocketHeldEndTest`: `negative_aHeldEndBehindAZeroWindowEndsWithinT1`
 - `H1SocketTimeoutTest`: `negative_serverThatStopsReadingTimesOut`
+- `H2ParallelUploadTest`: `negative_uploadsOnAConnectionThatStopsTimeOut`
 - `H2RuntimeTest`: `negative_finalDrainToAServerThatStoppedReadingIsBounded`
+- `H2SendTurnTest`: `negative_aConnectionThatTakesNothingStallsEveryStream`, `negative_aQueuedFrameWithoutWindowIsStalledWhileOthersMove`, `negative_aStreamWithoutWindowIsStalledWhileOthersMove`, `negative_failingStreamsDoNotKeepAStalledBodyWaiting`
 - `H2StreamOutputTest`: `negative_writerIsHeldAtTheLimit`
 - `InactivityTest`: `negative_stalledSenderTimesOut`
+- `SendMovedAtTest`: `negative_aFrameWithoutWindowDoesNotMove`
 - `ServerWebSocketH2Test`: `negative_clientThatStopsReadingStallsTheServerUntilTheDeadline`
 - `TcpSocketContractTest`: `negative_aCloseIsBoundedWhileThePeerDoesNotRead`, `negative_aConnectedSocketsCloseIsBoundedByDefault`
 - `TlsCancelInputTest`: `negative_aClientStopsDroppingPastTheBound`
@@ -588,7 +591,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>98 controls in 26 test classes</summary>
+<details><summary>104 controls in 28 test classes</summary>
 
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`
@@ -598,9 +601,11 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `FrameCodecTest`: `negative_dataOnStreamZero`, `negative_largeDeclaredFrameIsBufferedAsItArrives`, `negative_pingLengthNotEightIsFrameSizeError`, `negative_settingsLengthNotMultipleOfSixIsFrameSizeError`, `negative_streamIdOnConnectionFrameIsProtocolError`, `negative_windowUpdateLengthNotFour`
 - `GoAwayTest`: `negative_goAwayLastStreamIdOfTheWrongParityIsProtocolError`, `negative_goAwayRaisingTheLastStreamIdIsProtocolError`, `negative_newStreamAfterGoAwayRefused`
 - `H2ExtendedConnectTest`: `negative_protocolOnlyWithConnect`
+- `H2FailedMessageEndTest`: `negative_aBodyReadAfterItsStreamWasReleasedIsNotComplete`, `negative_aReaderThatTookTheContentStillFindsTheFailure`, `negative_aRequestPastItsLengthFailsTheHandlersReadWithTrailersBehindIt`, `negative_contentPastItsLengthFailsTheBodyWithTrailersBehindIt`, `negative_trailersDispatchedAfterTheSenderFailedDoNotEndTheBody`
 - `H2InteropTest`: `negative_tls12RenegotiationIsAProtocolError`
 - `H2ReceiveCreditTest`: `negative_contentIsCreditedAsItIsReadNotAsItArrives`, `negative_contentOfACancelledResponseIsNotHeld`, `negative_contentOfAResetRequestIsNotHeld`, `negative_contentOfAResetResponseIsNotHeld`
 - `H2RuntimeTest`: `negative_aMalformedResponseIsResetBeforeItsFailureWakesAnyone`, `negative_aResponseHeadAboveTheListSizeIsResetBeforeItsFailureWakesAnyone`, `negative_invalidResponseFieldsAreNeverSent`, `negative_ownTrailersRefuseHostAndContentLength`, `negative_trailersOnAReleasedStreamStartNoRequest`
+- `H2ServerBodyCancelTest`: `negative_aMalformedRequestIsResetAlsoAfterItsBodyWasCancelled`
 - `HpackLimitsTest`: `negative_fieldsMarkedNeverIndexedAreNeitherIndexedNorReferenced`
 - `Http2SettingsBuilderTest`: `negative_countLimitsAboveTheirCeilingAreRefused`, `negative_floodBudgetsAboveTheirCeilingAreRefused`
 - `PriorityTest`: `negative_silentUrgentWriterDoesNotStallTheConnection`

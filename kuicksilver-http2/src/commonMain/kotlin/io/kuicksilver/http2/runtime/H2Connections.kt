@@ -288,8 +288,9 @@ public class H2ClientStream internal constructor(
 
     /**
      * Sends [source] as the request content and ends the stream ([end], the default; false leaves it open for more),
-     * within the server's flow-control windows; a wait for window longer than [stallMillis] (null: none) fails the stream
-     * with [stallError]'s exception. Returns quietly when the server stopped the request after a complete response (RFC
+     * within the server's flow-control windows; a server that holds it back (no window, a connection it does not read) for
+     * longer than [stallMillis] (null: none) fails the stream with [stallError]'s exception. The time its DATA waits for its
+     * turn behind other requests' on a connection that moves does not count. Returns quietly when the server stopped the request after a complete response (RFC
      * 9113 section 8.1).
      */
     public suspend fun sendBody(
@@ -298,6 +299,16 @@ public class H2ClientStream internal constructor(
         stallMillis: Long?,
         stallError: () -> Throwable,
     ): Unit = rt.sendBody(s, source, stallMillis, stallError, end)
+
+    /**
+     * When the request's content last moved, on the connection's clock ([millisSince]): DATA of it was written, or waited
+     * only for its turn behind other requests' while the server read the connection. It also covers what [sendBody] left
+     * queued when it returned. [Long.MIN_VALUE] while nothing moved.
+     */
+    public val sendMovedAt: Long get() = rt.lock.withLock { rt.core.sendMovedAt(s.id) }
+
+    /** Milliseconds from [at], a [sendMovedAt], to now. */
+    public fun millisSince(at: Long): Long = (rt.clock() - at) / 1_000_000
 
     /**
      * Suspends until the server ended its side of the stream in order (its END_STREAM, after the content it sent was

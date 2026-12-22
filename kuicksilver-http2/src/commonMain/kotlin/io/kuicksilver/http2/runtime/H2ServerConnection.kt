@@ -237,7 +237,9 @@ public class H2ServerStream internal constructor(
 
     /**
      * The request content; reading it credits the client (flow control follows the handler's reading). Only the client's
-     * END_STREAM, after content that matched its content-length, ends it; a reset or a malformed request fails it.
+     * END_STREAM, after content that matched its content-length, ends it; a reset or a malformed request fails it. Cancelling
+     * it only says that the handler wants no more of the request: the response can still be sent (RFC 9113 section 8.1), what
+     * the client sends meanwhile is dropped, and [release] stops a client that still sends then.
      */
     public val body: ByteReadChannel get() = s.body
 
@@ -275,8 +277,9 @@ public class H2ServerStream internal constructor(
 
     /**
      * Sends [source] as the response content within the client's flow-control windows, and ends the stream unless trailers
-     * follow ([end] false). A wait for window longer than [stallMillis] (null: none) fails the stream with [stallError]'s
-     * exception and resets it with CANCEL. Returns quietly when the client stopped the stream after a complete response.
+     * follow ([end] false). A client that holds it back (no window, a connection it does not read) for longer than
+     * [stallMillis] (null: none) fails the stream with [stallError]'s exception and resets it with CANCEL; the time the
+     * response waits for its turn behind others on a connection that moves does not count. Returns quietly when the client stopped the stream after a complete response.
      */
     public suspend fun sendBody(
         source: ByteReadChannel,
