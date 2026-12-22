@@ -513,6 +513,16 @@ assert "Return to" in read("guide", "tls.md") and "Return to" in read("guide", "
 assert index(fix("guide/tls.html", "no such text", "its new text"), fix("guide/*.md", "nor this", "its new text"), fix("llms-full.txt", "nor that", "its new text")).splitlines() == [
     f"site.py: 99.0.0/{p}: a correction of corrections.json finds nothing" for p in ("guide/tls.html", "guide/*.md", "llms-full.txt")]' | py_site "$tmp" "$tmp/ver" \
   && pass "corrections: a pattern of pages, Markdown copies and llms files; negative_correctionFindsNothing is named" || fail "corrections of Markdown, by pattern"
+# a release's date is its tag's, in UTC, not its commit's; pages.yml, which builds from a checkout without the tag, hands it on
+gr="$tmp/daterepo"; git init -q "$gr"
+gd() { TZ=UTC GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.org GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.org GIT_COMMITTER_DATE="$1" GIT_AUTHOR_DATE="$1" git -C "$gr" "${@:2}"; }
+gd 2027-01-01T23:00:00Z commit -q --allow-empty -m x; gd 2027-01-03T01:30:00+05:00 tag -a -m x v9.0.0; gd 2027-01-05T00:00:00Z tag v9.0.1
+rd="$PWD/tools/docs/release-date.sh"
+[ "$(cd "$gr" && bash "$rd" 9.0.0)" = 2027-01-02T20:30:00Z ] && [ "$(cd "$gr" && bash "$rd" 9.0.1)" = 2027-01-01T23:00:00Z ] \
+  && ! (cd "$gr" && bash "$rd" 9.0.2) >/dev/null 2>&1 \
+  && grep -qF 'date=$(bash tools/docs/release-date.sh "$1")' .github/workflows/pages.yml && grep -qF 'DOCS_DATE: ${{ needs.resolve.outputs.date }}' .github/workflows/pages.yml \
+  && grep -qF '"${DOCS_DATE:-$(bash tools/docs/release-date.sh "$version"' tools/docs/site.sh \
+  && pass "release date: the tag's own, in UTC; a lightweight tag's commit; negative_noTag; pages.yml passes it to the build" || fail "release date"
 # the repository's own words: the prerelease its documents call published is the one the site tells to install; while that
 # one is a prerelease of the version in preparation they name it, and with a final release published they need not
 line="$(python3 -I tools/release/version.py default)"; line="${line%-SNAPSHOT}"

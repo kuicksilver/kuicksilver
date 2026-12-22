@@ -58,8 +58,9 @@ api=build/dokka/html
 # for several source sets (common, jvmCommon, native, ...) counts once
 sed -n 's/^w: \[\(:[^]:]*\):[^]]*\] Undocumented: \(.*\) ([A-Za-z0-9]*)$/\1 \2/p' build/dokka/gradle.log | sort -u > build/dokka/undocumented.txt
 
-# a release's date on the landing page: its commit's (the tag's, in pages.yml)
-date_args=(); [ -n "$dev_sha" ] || date_args=(--date "$(git log -1 --format=%cI HEAD 2>/dev/null || true)")
+# a release's date on the landing page: DOCS_DATE (pages.yml has it from the tag), else the tag's, else (a version not
+# tagged yet) the commit's
+date_args=(); [ -n "$dev_sha" ] || date_args=(--date "${DOCS_DATE:-$(bash tools/docs/release-date.sh "$version" 2>/dev/null || git log -1 --format=%cI HEAD 2>/dev/null || true)}")
 "$py" -I tools/docs/site.py build --version "$version" --ref "$ref" --api "$api" --guide docs/guide --out "$out" \
   ${DOCS_BORROWED_NAV:+--borrowed-nav} ${dev_args[@]+"${dev_args[@]}"} ${date_args[@]+"${date_args[@]}"}
 # the guide and landing links must all resolve; the API reference's broken KDoc links and undocumented declarations must

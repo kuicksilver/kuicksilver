@@ -2470,7 +2470,7 @@ def main():
     b.add_argument("--dir", help=f"the directory under OUT (default: the version); '{DEV}' for a development snapshot")
     b.add_argument("--snapshot", help="the commit of a development snapshot (with --dir dev)")
     b.add_argument("--snapshot-date", default="", help="its commit date")
-    b.add_argument("--date", default="", help="a release's commit date (version.json, shown on the landing page)")
+    b.add_argument("--date", default="", help="a release's date, its tag's (version.json, shown on the landing page)")
     b.add_argument("--rfc", default=os.path.join(SOURCE_ROOT, "docs", "spec", "rfc-compliance.json"),
                    help="the RFC compliance data (tools/docs/rfc_blocks.py); default: this checkout's")
     b.add_argument("--borrowed-nav", action="store_true",
