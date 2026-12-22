@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -37,6 +38,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
 
 /** [ReceiveGroup]: many sockets wait for datagrams on one thread; simulated sockets, then the platform's own on loopback. */
@@ -96,7 +98,7 @@ class ReceiveGroupTest {
     }
 
     /** A socket holding [queued] datagrams; [report] makes it ready without one. */
-    private class FakeSocket(
+    private open class FakeSocket(
         private val open: () -> FakeWait?,
     ) : DatagramIo,
         GroupReceive {
@@ -109,9 +111,12 @@ class ReceiveGroupTest {
         /** Receives through the socket itself, not the group. */
         val own = AtomicInt(0)
 
+        /** Looks that took a report in. */
+        protected val taken = AtomicInt(0)
+
         val readable: Boolean get() = lock.withLock { queued > 0 || reports > 0 }
 
-        @kotlin.concurrent.Volatile override var receiveEnded = false
+        @kotlin.concurrent.Volatile final override var receiveEnded = false
             private set
 
         fun datagram() {
@@ -133,7 +138,10 @@ class ReceiveGroupTest {
                     into.setLength(into.count, 1)
                     1
                 } else {
-                    if (reports > 0) reports--
+                    if (reports > 0) {
+                        reports--
+                        taken.incrementAndFetch()
+                    }
                     0
                 }
             }
@@ -155,6 +163,18 @@ class ReceiveGroupTest {
         override fun close() {
             receiveEnded = true
             wait?.wake()
+        }
+    }
+
+    /** A socket that hands out its reports: the look that finds no datagram takes them in, and it is ready no more. */
+    private class ReportingSocket(
+        open: () -> FakeWait?,
+    ) : FakeSocket(open),
+        UnreachableReports {
+        override fun takeUnreachable(): Unreachable? {
+            if (taken.load() == 0) return null
+            taken.store(0)
+            return Unreachable(InetSocketAddress("192.0.2.2", 2), true, ByteArray(0))
         }
     }
 
@@ -193,6 +213,37 @@ class ReceiveGroupTest {
             // whether the wait has begun or not
             socket.report(2) // the receive itself looks twice at most
             assertEquals(0, got.await())
+            member.close()
+            wait.closed.await()
+        }
+
+    /** A report the receive's first look takes in is the caller's before the receive waits, which nothing would end. */
+    @Test fun negative_aReportTakenBeforeTheWaitIsNotHeldBack() =
+        groupTest {
+            val wait = FakeWait().apply { fullAt = 1 }
+            val socket = ReportingSocket { wait }.also { it.wait = wait }
+            val member = ReceiveGroup().join(socket)
+
+            // the caller's loop, as a tunnel's: reports are asked for after every receive
+            suspend fun report(): Unreachable {
+                while (true) {
+                    member.one()
+                    socket.takeUnreachable()?.let { return it }
+                }
+            }
+            socket.report()
+            val first = async { report() }
+            select {
+                first.onAwait { }
+                wait.full.onAwait { fail("the receive waits with a report taken in") }
+            }
+            // and one that comes while it waits
+            val second = async { report() }
+            wait.full.await()
+            socket.report()
+            second.await()
+            socket.datagram()
+            assertEquals(1, member.one())
             member.close()
             wait.closed.await()
         }

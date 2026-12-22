@@ -98,27 +98,37 @@ public class ReceiveGroup {
         /** Looks at the socket in a row that the wait said had something and that had no datagram. */
         private var empty = 0
 
+        /** The last look at the socket found nothing: the next receive waits first. */
+        private var drained = false
+
         /**
          * Fills free slots of [into] (from `count`) and returns how many, suspending until something came for the socket: 0 when
-         * that was no datagram (one that was dropped, an ICMP report: [UnreachableReports], [PacketTooBigSource]). Throws once
-         * the socket is closed or broken, as [DatagramIo.receive].
+         * that was no datagram (one that was dropped, an ICMP report: [UnreachableReports], [PacketTooBigSource]). A socket that
+         * takes in reports may also answer 0 once before it waits: a look that finds no datagram takes the reports that came
+         * from the system, which then no longer calls the socket ready, so the caller asks for them first. Throws once the
+         * socket is closed or broken, as [DatagramIo.receive].
          */
         public suspend fun receive(into: PacketBatch): Int {
             val lane = lane
             if (socket == null || lane == null || lane.broken) return io.receive(into)
             if (into.count >= into.capacity) return 0
-            yield() // a socket that always has datagrams never suspends below
-            val queued = socket.receiveQueued(into)
-            if (queued > 0) {
-                empty = 0
-                return queued
+            if (!drained) {
+                yield() // a socket that always has datagrams never suspends below
+                val queued = socket.receiveQueued(into)
+                if (queued > 0) {
+                    empty = 0
+                    return queued
+                }
+                if (socket.receiveEnded) throw IllegalStateException("datagram io closed")
+                drained = true
+                if (io is UnreachableReports) return 0
             }
-            if (socket.receiveEnded) throw IllegalStateException("datagram io closed")
             // a condition that keeps the socket ready without a datagram, or a flood of ones that are dropped, costs no more
             // than a look in EMPTY_PAUSE
             if (empty >= EMPTY_LOOKS) delay(EMPTY_PAUSE)
             if (!lane.awaitReady(socket)) return io.receive(into)
             val n = socket.receiveQueued(into)
+            drained = n == 0
             if (n > 0) {
                 empty = 0
             } else {

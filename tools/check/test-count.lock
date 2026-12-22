@@ -5319,6 +5319,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.accelerated
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.acceleratedSocketsOnLoopback
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.joiningAndLeavingWhileOthersWait
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.negative_aRefusedWaitLeavesNoReceiverBehind
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.negative_aReportTakenBeforeTheWaitIsNotHeldBack
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.negative_aSocketThatIsReadyWithoutADatagramDoesNotSpin
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.oneThreadWaitsForManySocketsAndWakesTheOnesWithDatagrams
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.portableSocketsOnLoopback
