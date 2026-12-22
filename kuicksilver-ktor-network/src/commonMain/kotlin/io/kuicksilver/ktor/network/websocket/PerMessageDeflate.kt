@@ -29,10 +29,16 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  *
  * ```kotlin
  * HttpClient(Kuicksilver) {
- *     install(WebSockets) { extensions { install(PerMessageDeflate) } }
+ *     install(WebSockets) {
+ *         channels { incoming = bounded(8) } // messages the session has not read yet; Ktor's default is unlimited
+ *         extensions { install(PerMessageDeflate) }
+ *     }
  * }
  * // a server, on any engine
- * install(WebSockets) { extensions { install(PerMessageDeflate) { maxInflatedMessageSize = 1024 * 1024 } } }
+ * install(WebSockets) {
+ *     channels { incoming = bounded(8) }
+ *     extensions { install(PerMessageDeflate) { maxInflatedMessageSize = 1024 * 1024 } }
+ * }
  * ```
  *
  * It works with any Ktor engine. A compressed message that inflates to more than [Config.maxInflatedMessageSize] is
@@ -61,7 +67,10 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * settings to stop one message from sharing a window with the next.
  *
  * Memory per connection: the deflater (≈ 256 KiB of zlib state with a 32 KiB window) and the inflater (≈ 40 KiB), each
- * made on first use, plus the 64 KiB piece the output is produced in. Kuicksilver's engines free the zlib state when the
+ * made on first use, plus the 64 KiB piece the output is produced in, the message being reassembled, and the messages the application has not
+ * read yet. Those wait in Ktor's `incoming` queue, unlimited by default: [Config.maxInflatedMessageSize] bounds each one,
+ * `channels { incoming = bounded(n) }` how many there are (Kuicksilver's engines then stop reading the connection until
+ * the application reads). Kuicksilver's engines free the zlib state when the
  * session ends; on other engines it is freed when the extension is garbage collected.
  */
 @ExperimentalKuicksilverApi
@@ -85,7 +94,10 @@ public class PerMessageDeflate internal constructor(
          */
         public var serverNoContextTakeover: Boolean = false
 
-        /** The largest size, in bytes, an incoming compressed message may inflate to; at least 1. */
+        /**
+         * The largest size, in bytes, an incoming compressed message may inflate to; at least 1. For one message: how many
+         * may wait unread is Ktor's `channels { incoming = bounded(n) }`.
+         */
         public var maxInflatedMessageSize: Long = DEFAULT_MAX_INFLATED_MESSAGE_SIZE
 
         /**

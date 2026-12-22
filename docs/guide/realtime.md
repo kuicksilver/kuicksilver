@@ -115,7 +115,10 @@ over HTTP/1.1, HTTP/2 (RFC 8441) and HTTP/3 (RFC 9220) alike.
 // guide:ktor:websocket-deflate-client
 val client =
     HttpClient(Kuicksilver) {
-        install(WebSockets) { extensions { install(PerMessageDeflate) } }
+        install(WebSockets) {
+            channels { incoming = bounded(8) } // messages the session has not read yet; Ktor's default is unlimited
+            extensions { install(PerMessageDeflate) }
+        }
     }
 ```
 
@@ -123,6 +126,7 @@ val client =
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 // guide:ktor:websocket-deflate-server
 install(WebSockets) {
+    channels { incoming = bounded(8) } // messages the handler has not read yet; Ktor's default is unlimited
     extensions { install(PerMessageDeflate) { maxInflatedMessageSize = 1024 * 1024 } }
 }
 ```
@@ -163,6 +167,14 @@ extension's exception). DEFLATE cannot expand more than about 1032 times, so the
 its compressed size as well; there is no separate ratio limit, which would only refuse legitimate, very repetitive
 messages.
 
+The limit is one message's. Messages the application has not read yet wait, decompressed, in the session's `incoming`
+queue. That queue is Ktor's and unlimited by default, for uncompressed messages too: it grows for as long as messages
+arrive faster than the application reads them. Bound it with `channels { incoming = bounded(n) }`, as above. Once `n`
+messages wait, the engine stops reading the connection, and TCP or the stream's flow control holds the peer back; a
+session then holds at most about twice `n` messages (Ktor queues the frames it reads and the messages it hands out), each
+within the limit, and up to 1 MiB on its way there. What comes behind them waits too, the peer's Pings and its Close
+included, so a handler that only sends must still read `incoming` and drop what it gets.
+
 Compression and secrets. A message compressed in a window shared with data an attacker can choose leaks, through its
 size, how much of a secret the attacker guessed (CRIME, BREACH; RFC 7692 section 8). Do not put secrets (tokens,
 session ids) into messages that also carry attacker-influenced data, or keep such messages out of the shared window:
@@ -171,7 +183,9 @@ from sharing a window with the next (a secret and attacker data within one messa
 
 Memory per connection with permessage-deflate: the deflater's zlib state (about 256 KiB with a 32 KiB window, made on
 the first outgoing compressed message), the inflater's (about 40 KiB, on the first incoming one), 32 KiB of output
-history with context takeover on the JVM and Android and 80 KiB of buffers, plus the message being reassembled (at most the limit).
+history with context takeover on the JVM and Android and 80 KiB of buffers, plus the message being reassembled (at most
+the limit) and the messages waiting in the session's `incoming` queue (each at most the limit; their number is unlimited
+unless `channels { incoming = bounded(n) }` bounds it, see above).
 Kuicksilver's engines free the zlib state when the session ends. On another engine only a cleaner frees it, once the
 garbage collector finds the extension unreachable: zlib's memory is native and does not press the collector, so many
 short sessions can hold some 300 KiB each until it runs.

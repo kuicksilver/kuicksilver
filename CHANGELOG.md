@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Documentation of `PerMessageDeflate`: `maxInflatedMessageSize` bounds one message, not what a session holds. Messages the
+  application has not read wait in Ktor's `incoming` queue, unlimited by default; the guide and the KDoc now say so, count
+  them in the memory of a connection, and bound the queue in their samples with `channels { incoming = bounded(n) }`.
 - Ktor engines: a compressed WebSocket message keeps the RSV2 and RSV3 bits of another negotiated extension when the engine
   decompresses it (RFC 7692 section 6.2: only RSV1 is cleared). Without them that extension took the message for one it
   had not transformed.

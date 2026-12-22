@@ -3858,6 +3858,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.http1.Chunke
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.http1.ChunkedBodyTest.plainChunks
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.http1.ChunkedBodyTest.validTrailerFieldLinesAreDiscarded
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.http1.ChunkedBodyTest.whitespaceBeforeTheLineEndFailsWithAClearMessage
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.GuardInflateTest.aBoundedIncomingQueueBoundsTheInflatedMessagesInSum
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.GuardInflateTest.compressedMessageIsInflatedAndRsv1Cleared
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.GuardInflateTest.contextTakeoverAcrossMessages
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.GuardInflateTest.fragmentedCompressedMessageWithInterleavedControlFrame
