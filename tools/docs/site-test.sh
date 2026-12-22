@@ -552,13 +552,45 @@ grep -q '<h1 id="platforms">Platforms</h1>' "$g/platforms.html" && grep -q '<h2 
   && ! grep -q 'Kotlin version' "$g/platforms.html" && grep -q 'blob/v0.3.0/docs/guide/ios.md#x\|href="ios.md' "$g/platforms.html" \
   && grep -q 'href="platforms.html">platforms</a>' "$g/tls.html" && grep -q 'href="platforms.html#limits-per-platform">limits</a>' "$g/tls.html" \
   && grep -q 'blob/v0.3.0/docs/stability.md#kotlin-version' "$g/tls.html" && grep -q '<a href="platforms.html"' "$g/index.html" \
-  && grep -q '<p class="first"><a href="platforms.html">Platforms</a></p>' "$g/index.html" \
   && pass "generated page: platforms from docs/stability.md (its section only), links into that section go to it, others to GitHub" \
   || fail "generated platforms page"
 rm "$gp/docs/stability.md"
 "${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$gp/docs/guide" --out "$tmp/genout2" 2>/dev/null \
   && [ ! -e "$tmp/genout2/0.3.0/guide/platforms.html" ] && ! grep -q 'platforms.html' "$tmp/genout2/0.3.0/guide/index.html" \
   && pass "generated page: a tree without its source (an older tag with this nav.toml) builds without it" || fail "generated page without source"
+# whole documents and pieces of them as pages: a section with a page of its own is a link in the whole one, the changelog
+# is a page per release, links between the documents stay on the site, old index anchors stay, the search finds them
+sm="$tmp/sitemap"; mkdir -p "$sm/docs/guide" "$sm/samples"; cp "$repo/docs/guide/"*.md "$sm/docs/guide/"
+printf '%s\n' '[[group]]' 'title = "All"' 'was = ["before"]' 'pages = ["quic", "tls", "notes", "install", "modules", "samples", "stability", "changelog"]' \
+  '[about]' 'install = "How to add it."' > "$sm/docs/guide/nav.toml"
+printf '<!-- licence -->\n# Install\n\n## Gradle\n\nSee [modules](#modules), [status](stability.md) and [news](../CHANGELOG.md#fixed).\n\n```md\n## Modules\n[x](../CHANGELOG.md) <!-- kept -->\n```\n\n## Modules\n\nOne artifact, `[a](b.md)`.\n\n## Next\n\nDone.\n' > "$sm/docs/install.md"
+printf '# Status and stability\n\n[install](install.md#gradle) [try](../README.md#see-it-work) [samples](../samples/README.md)\n' > "$sm/docs/stability.md"
+printf '# Readme\n\n## See it work\n\n[demo](samples/demo/README.md)\n\n## Other\n' > "$sm/README.md"
+printf '# Samples\n\nIntro.\n\n## Where the library comes from\n\nHere.\n\n## For maintainers\n\nNot shown.\n' > "$sm/samples/README.md"
+printf '# Changelog\n\n## [Unreleased]\n\n## [0.3.0] - 2027-01-02\n\n### Fixed\n\n- `one` of "io.kuicksilver:kuicksilver-bom:0.1.0"\n\n## [0.2.0] - 2026-10-18\n\n- two\n' > "$sm/CHANGELOG.md"
+smmsg="$("${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$sm/docs/guide" --out "$tmp/smout" 2>&1; "${site[@]}" index "$tmp/smout" 2>&1; "${site[@]}" check "$tmp/smout" 2>&1 >/dev/null || echo "check failed")"
+smmsg="$smmsg$(python3 -I - "$tmp/smout/0.3.0" 2>&1 <<'PY' || echo "check failed"
+import os, sys
+d = sys.argv[1]; r = lambda n: open(os.path.join(d, "guide", n + ".html"), encoding="utf-8").read()
+def has(page, *want):
+    for w in want: assert w in r(page), (page, w)
+has("install", '<h1 id="install">', '<a href="modules.html">modules</a>', '<a href="stability.html">status</a>', '<h2 id="modules">',
+    'This has a page of its own: <a href="modules.html">Modules</a>', '<h2 id="next">', '[x](../CHANGELOG.md) &lt;!-- kept --&gt;')
+assert "One artifact" not in r("install") and "licence" not in r("install")
+has("modules", '<h1 id="which-module">Which module</h1>', "One artifact, <code>[a](b.md)</code>")
+has("samples", '<h1 id="samples">Samples</h1>', 'blob/v0.3.0/samples/demo/README.md', '<h2 id="where-the-library-comes-from">')
+assert "Not shown" not in r("samples")
+has("stability", 'href="install.html#gradle"', '<a href="samples.html">try</a>', '<a href="samples.html">samples</a>')
+has("changelog", '<a href="changelog-0-3-0.html">0.3.0 (2027-01-02)</a>', '<a href="changelog-0-2-0.html">', 'aria-current="true">Changelog</a>')
+assert not os.path.exists(os.path.join(d, "guide", "changelog-unreleased.html"))
+has("changelog-0-3-0", '>0.3.0 (2027-01-02)</h1>', 'aria-current="true">Changelog</a>', "kuicksilver-bom:0.1.0")
+has("index", '<span id="before"></span>', '<dt><a href="install.html">Install</a></dt><dd>How to add it.</dd>')
+assert "changelog-0-3-0.html" not in r("tls") and ">Changelog</a>" in r("tls")
+s = open(os.path.join(d, "search-index.js"), encoding="utf-8").read()
+for w in ('"Install"', '"Which module"', '"Samples"', '"Status and stability"', '"Changelog"'): assert w in s, w
+PY
+)"
+case "$smmsg" in *"check failed"*|*Error*) fail "site map" "$smmsg" ;; *) pass "site map: install, modules, samples, status and changelog are pages made from their documents, linked to each other, in the header and in the search" ;; esac
 # a split page: an overview and parts on the site, one Markdown file; every old anchor still lands
 sp="$tmp/split"; mkdir -p "$sp/docs/guide"; cp "$repo/docs/guide/"*.md "$sp/docs/guide/"
 printf '%s\n' '[[group]]' 'title = "All"' 'pages = ["quic", "tls", "notes"]' '[[split]]' 'page = "quic"' \
