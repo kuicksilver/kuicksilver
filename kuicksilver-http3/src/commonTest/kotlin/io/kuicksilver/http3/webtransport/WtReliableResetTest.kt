@@ -76,6 +76,19 @@ private fun smallWindow(
         flowControl { maxConnectionWindow = connection }
     }
 
+/**
+ * Waits until [n] streams wait for [server]'s application. The server read their headers by then and reads no more of them,
+ * so what is written after this takes the peer's credit and gives none back until the application accepts the stream. A
+ * header that arrives together with what follows it is read with it, which gives the credit of both back.
+ */
+private suspend fun awaitUnaccepted(
+    server: io.kuicksilver.http3.WebTransportSession,
+    n: Int,
+) = awaitCondition("$n streams waiting for an accept") {
+    val s = server as WtSessionImpl
+    kotlinx.coroutines.withContext(s.dispatcherForTest) { s.waitingForTest } == n
+}
+
 /** The bytes [s] delivers before its reset, and the reset's application code. */
 private suspend fun prefixAndReset(s: WebTransportReceiveStream): Pair<ByteArray, Long?> {
     var got = ByteArray(0)
@@ -425,6 +438,7 @@ class WtReliableResetTest {
             ).useScoped { p ->
                 val (client, server) = sessions(p)
                 val out = client.openUni() as WtStreamImpl
+                awaitUnaccepted(server, 1)
                 out.output.writeFully(pattern(16_384))
                 out.output.flush()
                 awaitCondition("the stream's credit used up") { out.st.sentToConnection() == 1000L }
@@ -434,14 +448,14 @@ class WtReliableResetTest {
 
     /**
      * Another stream of the connection takes the connection's credit between the pump's look at it and its write, so the
-     * write itself waits with 100 of its bytes gone. A reset whose offset lies within them goes at once; one beyond them
+     * write itself waits with a part of its bytes gone. A reset whose offset lies within them goes at once; one beyond them
      * goes once the bytes up to its offset are with the peer. Neither waits for the credit of the whole write, with or
      * without WebTransport flow control.
      */
     @Test fun negative_aReliableResetDoesNotWaitForTheRestOfAWriteThatLostItsCredit() =
         h3Test {
             for (flowControl in listOf(true, false)) {
-                for (offset in listOf(50L, 100L, 300L)) {
+                for (beyond in listOf(-50L, 0L, 200L)) {
                     val sizes = SentReliableSizes()
                     H3Pair
                         .open(
@@ -459,20 +473,26 @@ class WtReliableResetTest {
                                     }
                                 }
                             val out = client.openUni() as WtStreamImpl
+                            awaitUnaccepted(server, 3)
                             var first = true
                             out.beforeWriteForTest = {
                                 if (first) {
                                     others[0].output.writeFully(ByteArray(2_600))
+                                    // some 100 bytes are left for the pump: fewer when the connection's own streams take some
                                     others[1].output.writeFully(ByteArray((others[1].sendCredit() - 100).toInt()))
                                 }
                                 first = false
                             }
                             out.output.writeFully(pattern(16_384))
                             out.output.flush()
-                            awaitCondition("the write waiting with 100 bytes sent") { out.st.sentToConnection() == 3L + 100 }
-                            assertEquals(0L, out.st.sendCredit())
+                            awaitCondition("the write waiting with a part of it sent") {
+                                out.pumpedForTest > 0 && out.st.sendCredit() == 0L
+                            }
+                            val sent = out.pumpedForTest
+                            assertTrue(sent in 51..100, "$sent bytes of the write sent")
+                            val offset = sent + beyond
                             out.reset(5, reliableOffset = offset)
-                            if (offset > 100) {
+                            if (beyond > 0) {
                                 assertEquals(emptyList(), sizes.sizes)
                                 // credit for a part of the write comes back: more than the offset needs, less than the write
                                 val read = withTimeout(5.seconds) { server.acceptUni() }
