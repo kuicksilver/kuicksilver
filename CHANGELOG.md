@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor engines: a WebSocket's output is ended by one coroutine at a time. The end of a session whose job was cancelled
+  is carried out like any other, whatever the engine's own Pongs are doing, and the engines end the transport only once
+  the coroutine that writes Pongs is over.
 - Ktor engines, WebSocket compression with an extension other than `PerMessageDeflate` (Ktor's
   `WebSocketDeflateExtension` on the JVM and Android, or an application's own): sessions that send both binary and text
   messages work with context takeover. The engine inflates what such an extension compressed on the side, to check that

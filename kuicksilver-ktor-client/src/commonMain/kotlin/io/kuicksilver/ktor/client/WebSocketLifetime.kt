@@ -400,13 +400,15 @@ internal class WebSocketLifetime(
      * Waits for the transport end the frame guard [guard] holds for Pongs after the session's own Close (RFC 6455 section
      * 5.5.2: Pings are answered until the server's Close). Until the engine is closed that is the guard's own wait; once it
      * was ([hurry]) the wait is bounded as every wait after this side's own end ([serverWithin], [discardsUnread] as
-     * there), and when that bound passes first the held end is ended now, in order, as at its close wait.
+     * there), and when that bound passes first the held end is ended now, in order, as at its close wait. Held or not, no
+     * Pong is written beside the engine's own end of the transport once this returned.
      */
     suspend fun awaitHeldOutputEnd(
         guard: io.ktor.utils.io.ByteWriteChannel?,
         discardsUnread: Boolean,
     ) {
-        if (guard == null || !guard.holdsWebSocketOutputEnd) return
+        if (guard == null) return
+        if (!guard.holdsWebSocketOutputEnd) return guard.awaitWebSocketOutputEnd()
         serverWithin(kotlin.time.Duration.INFINITE, afterOwnEnd = true, discardsUnread = discardsUnread) {
             guard.awaitWebSocketOutputEnd()
         }
@@ -423,7 +425,10 @@ internal class WebSocketLifetime(
                 track?.sessions?.heldEndForTest?.invoke(left)
                 guard.awaitWebSocketOutputEnd()
             }
-            if (guard.holdsWebSocketOutputEnd) guard.abandonWebSocketOutputHold()
+            if (guard.holdsWebSocketOutputEnd) {
+                guard.abandonWebSocketOutputHold()
+                guard.awaitWebSocketOutputEnd() // at once: the hold is over, and with it the Pongs
+            }
         }
     }
 

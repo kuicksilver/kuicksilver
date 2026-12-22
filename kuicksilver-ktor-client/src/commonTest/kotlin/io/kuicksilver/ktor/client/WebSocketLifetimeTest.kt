@@ -2,9 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client
 
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.writeFully
 import io.ktor.websocket.Frame
 import io.ktor.websocket.WebSocketSession
 import io.ktor.websocket.readReason
+import io.kuicksilver.ktor.network.WebSocketPongs
+import io.kuicksilver.ktor.network.guardWebSocketInput
+import io.kuicksilver.ktor.network.guardWebSocketOutput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
@@ -12,6 +18,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -603,4 +610,49 @@ class WebSocketLifetimeTest {
             assertFalse(held.endRequested, "a Close that never left was taken as ended in order")
             assertEquals(1, waits.load(), "the held end waited for the delivery again")
         }
+
+    /**
+     * The engine ends the transport after a session that left no held end while a Pong waits for room (its writer gone
+     * without an end): the Pong's write is over when [WebSocketLifetime.awaitHeldOutputEnd] returned, so nothing writes to
+     * the output beside the engine's own end.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun negative_noPongIsWrittenBesideTheEnginesEnd() =
+        kotlinx.coroutines.test.runTest {
+            val server = ByteChannel()
+            val output = TakesNothing(ByteChannel())
+            val pongs = WebSocketPongs()
+            val job = Job()
+            guardWebSocketInput(server, 0, false, peerMasks = false, context = coroutineContext + job, pongs = pongs)
+            val guard = guardWebSocketOutput(output, masking = false, pongs = pongs)
+            server.writeFully(byteArrayOf(0x89.toByte(), 1, 1)) // a Ping
+            server.flush()
+            testScheduler.runCurrent()
+            assertTrue(output.waiting, "the Pong waits for room")
+            val s = Setup()
+            s.lifetime.awaitHeldOutputEnd(guard, discardsUnread = false)
+            assertFalse(output.waiting, "the Pong's write is over")
+            s.release.complete(Unit)
+            s.call.complete()
+            job.cancel()
+            server.flushAndClose()
+        }
+
+    /** An output whose flush waits for good: what was written stays written, and a Pong's flush keeps the guard's lock. */
+    private class TakesNothing(
+        private val wire: ByteChannel,
+    ) : ByteWriteChannel by wire {
+        var waiting = false
+
+        override suspend fun flush() {
+            wire.flush()
+            waiting = true
+            try {
+                awaitCancellation()
+            } finally {
+                waiting = false
+            }
+        }
+    }
 }

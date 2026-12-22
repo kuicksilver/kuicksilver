@@ -24,6 +24,10 @@
 3.6 negative_aCancelledStreamEndsWithInternalError
 3.20 negative_aCancelledTcpReadLoopFailsTheReadSide
 3.6 negative_aCancelledTlsRelayFailsTheReadSide
+3.20.1 negative_aCancelledWritersEndDoesNotWaitForTheLock
+3.20.1 negative_aCancelledWritersEndOnAFullOutputStopsThePongs
+3.20.1 negative_aCancelledWritersEndResetsBehindACutPong
+3.20.1 negative_aCancelledWritersEndStopsThePongs
 3.5 negative_aCandidateWithoutADeadlineValidatesAgain
 3.6 negative_aCertificateTheJdkDoesNotParseIsBadEncoding
 3.6 negative_aChainIsNotReusedWhenTheVerifierThrows
@@ -894,6 +898,8 @@
 3.25 negative_noHttpsRecordLookupForALocalhostName
 3.2 negative_noListenerKeepsNothing
 3.20.1 negative_noPongAfterThePeersClose
+3.20.1 negative_noPongIsWrittenBesideTheEnginesEnd
+3.20.1 negative_noPongOnceTheEngineEndsTheTransport
 3.25 negative_noRecordsThroughACnameLastNoLongerThanTheCname
 3.8 negative_noReplayGetsThroughAGrowth
 3.20 negative_noRequestRunsAfterAFailedHandler

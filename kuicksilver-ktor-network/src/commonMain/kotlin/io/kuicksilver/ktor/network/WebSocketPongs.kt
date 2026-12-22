@@ -10,7 +10,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -185,20 +187,47 @@ public class WebSocketPongs(
     /** Writes the waiting Pongs while the output is idle, until [stop]; runs in [scope] (the input guard's). */
     internal fun start(scope: CoroutineScope) {
         this.scope = scope
-        scope.launch {
-            for (w in wake) {
-                try {
-                    lock.withLock { output?.sendWaiting(this@WebSocketPongs, flush = true) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // the output failed (a reset transport): its writer sees the failure; nothing more is sent from here
-                    lock.withLock { dropWaiting() }
-                    wake.close()
-                    return@launch
+        writeWhileIdle()
+    }
+
+    /** The coroutine that writes Pongs while the output is idle ([start]); it holds [lock] while it writes. */
+    @kotlin.concurrent.Volatile private var idleWriter: Job? = null
+
+    private fun writeWhileIdle() {
+        idleWriter =
+            scope?.launch {
+                for (w in wake) {
+                    try {
+                        lock.withLock { output?.sendWaiting(this@WebSocketPongs, flush = true) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // the output failed (a reset transport): its writer sees the failure; nothing more is sent from here
+                        lock.withLock { dropWaiting() }
+                        wake.close()
+                        return@launch
+                    }
                 }
             }
-        }
+    }
+
+    /**
+     * Ends the coroutine that writes Pongs while the output is idle and returns once it is over, also when the caller is
+     * cancelled: a write under way is finished, one that waits for room is cut there. It waits for nothing else, so this
+     * takes no time to speak of. From then on Pongs go out only with what the output's own writer writes.
+     */
+    internal suspend fun stopIdleWriter() {
+        val writer = idleWriter ?: return
+        withContext(NonCancellable) { writer.cancelAndJoin() }
+    }
+
+    /** Whether [stopIdleWriter] ended the coroutine that writes Pongs while the output is idle. */
+    internal val idleWriterStopped: Boolean get() = idleWriter?.isCancelled == true
+
+    /** Pongs are written while the output is idle again, after [stopIdleWriter]; the ones that wait go out now. */
+    internal fun restartIdleWriter() {
+        writeWhileIdle()
+        wake.trySend(Unit)
     }
 
     internal fun stop() {

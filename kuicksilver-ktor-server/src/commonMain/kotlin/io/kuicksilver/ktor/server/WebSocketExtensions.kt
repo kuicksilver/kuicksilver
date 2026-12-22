@@ -237,23 +237,23 @@ private const val WEBSOCKET_VERSION = "13"
  * 5.5.2), over HTTP/1.1, HTTP/2 and HTTP/3. A stop of the server ([stopping]: KuicksilverApplicationEngine.stopping)
  * ends the hold at once, in order, as it ends the wait for the client's end after it; that in-order end gets
  * [WEBSOCKET_STOP_HOLD_BOUND] at most (a client that reads nothing does not keep the stop), after which the hold is given
- * up and the engine ends the transport itself.
+ * up and the engine ends the transport itself. Held or not, no Pong is written beside that end once this returns: the
+ * engine moves the output's buffer, which a write on another thread must not touch meanwhile.
  */
 internal suspend fun awaitWebSocketHeldEnd(
     out: ByteWriteChannel?,
     stopping: kotlinx.coroutines.Job?,
 ) {
-    if (out == null || !out.holdsWebSocketOutputEnd) return
-    if (stopping == null) {
-        out.awaitWebSocketOutputEnd()
-        return
+    if (out == null) return
+    if (stopping != null && out.holdsWebSocketOutputEnd) {
+        io.kuicksilver.tls.completedWithinUnless(stopping, kotlin.time.Duration.INFINITE) { out.awaitWebSocketOutputEnd() }
+        if (out.holdsWebSocketOutputEnd) {
+            out.endWebSocketOutputHold()
+            kotlinx.coroutines.withTimeoutOrNull(WEBSOCKET_STOP_HOLD_BOUND) { out.awaitWebSocketOutputEnd() }
+            if (out.holdsWebSocketOutputEnd) out.abandonWebSocketOutputHold()
+        }
     }
-    io.kuicksilver.tls.completedWithinUnless(stopping, kotlin.time.Duration.INFINITE) { out.awaitWebSocketOutputEnd() }
-    if (out.holdsWebSocketOutputEnd) {
-        out.endWebSocketOutputHold()
-        kotlinx.coroutines.withTimeoutOrNull(WEBSOCKET_STOP_HOLD_BOUND) { out.awaitWebSocketOutputEnd() }
-        if (out.holdsWebSocketOutputEnd) out.abandonWebSocketOutputHold()
-    }
+    out.awaitWebSocketOutputEnd()
 }
 
 /**

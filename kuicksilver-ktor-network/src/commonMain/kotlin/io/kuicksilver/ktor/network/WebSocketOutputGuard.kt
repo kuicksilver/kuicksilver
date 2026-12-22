@@ -127,7 +127,8 @@ public fun ByteWriteChannel.isWebSocketFrameCut(): Boolean =
  * Waits until this channel, made by [guardWebSocketOutput], has ended the transport end it held for the engine's Pongs
  * after this side's Close ([WebSocketPongs]): at once when it holds none, as for any other channel. An engine calls it
  * before it stops the input guard and ends the transport itself after the session, so that a Pong the peer is owed
- * before its Close still goes out and none is written while the engine ends the transport. The wait ends with the peer's
+ * before its Close still goes out and none is written while the engine ends the transport: the coroutine that writes them
+ * beside the session is over when this returns, also when nothing was held. The wait ends with the peer's
  * Close or the end of its input, or after the close wait of the [WebSocketPongs] (twice that at most, when the end itself
  * must wait for the output); the held end is marked ended however its coroutine ends. A cancelled caller returns without
  * waiting (the engine then resets the transport anyway).
@@ -137,8 +138,9 @@ public suspend fun ByteWriteChannel.awaitWebSocketOutputEnd() {
     val guard = this as? OutputGuard ?: return
     try {
         guard.awaitHeldEnd()
+        guard.endPongs()
     } catch (_: kotlinx.coroutines.CancellationException) {
-        // the caller was cancelled: it resets the transport
+        // the caller was cancelled: it resets the transport, or ends the hold (whose end still sends the waiting Pongs)
     }
 }
 
@@ -314,8 +316,43 @@ private class OutputGuard(
         }
     }
 
+    /**
+     * Takes the lock of [pongs] for the end of the channel, also in a cancelled writer (Ktor's calls [flushAndClose] in a
+     * `finally`), whose wait for a taken lock throws: the end is decided whatever the writer's job is. The lock's holder is
+     * then the coroutine that writes Pongs: that one is ended, its write under way finished or, if it waits for room, cut.
+     * False when the lock is still taken after that (not by this writer: a channel has one).
+     */
+    private suspend fun lockForEnd(pongs: WebSocketPongs): Boolean {
+        try {
+            pongs.lock.lock()
+            return true
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            pongs.stopIdleWriter()
+            return pongs.lock.tryLock()
+        }
+    }
+
     override suspend fun flushAndClose() {
-        if (!locked { closeLocked() }) return
+        val held =
+            when {
+                pongs == null -> {
+                    closeLocked()
+                }
+
+                lockForEnd(pongs) -> {
+                    try {
+                        closeLocked()
+                    } finally {
+                        pongs.lock.unlock()
+                    }
+                }
+
+                else -> {
+                    giveUp()
+                    false
+                }
+            }
+        if (!held) return
         // the writer is done (its Close written) and the end is held: a transport that counts on its end learns it now, not
         // when the held end goes. Outside the lock, so the Pongs are not held behind a transport that takes its time to
         // deliver (HTTP/2: until the stream took the Close); only a held end that ends while this wait is on waits for it
@@ -329,12 +366,29 @@ private class OutputGuard(
         }
     }
 
+    /**
+     * The end of the channel without the lock: whoever holds it may be inside a write, so [output] is reset, which touches
+     * no buffer, and no Pong goes out any more. Nothing when the end is held: it goes its own way.
+     */
+    private fun giveUp() {
+        if (holding) return
+        abandoned = true
+        output.cancel(WebSocketFrameCutException())
+        heldEnded.complete(Unit)
+        holdDecided.complete(false)
+    }
+
+    /** No Pong is written once this returns, but by the session's own writer: the engine ends the transport ([awaitWebSocketOutputEnd]). */
+    suspend fun endPongs() {
+        pongs?.stopIdleWriter()
+    }
+
     /** Ends the writer's channel; true when the transport end is now held for Pongs ([holding]). */
     private suspend fun closeLocked(): Boolean {
         try {
             if (failure != null) return false // the output was cancelled
             if (holding || closed) return false // ended already: the held end goes its own way
-            process()
+            if (!controlInFlight) process() // a Pong cut in its write ([lockForEnd]): nothing may follow it
             if (frameCutOnOutput) {
                 // the writer ended its channel in order inside a frame (Ktor's does so when it is cancelled): a clean end
                 // after a cut frame would present a truncated stream as whole (RFC 6455 section 7.1.1), so it is reset
@@ -351,6 +405,7 @@ private class OutputGuard(
                 output.flush()
                 if (pongs.holdEnd(this)) {
                     holding = true
+                    if (pongs.idleWriterStopped) pongs.restartIdleWriter() // by [lockForEnd]
                     return true
                 }
             }
@@ -360,7 +415,13 @@ private class OutputGuard(
             return false
         } finally {
             sideInflater?.close()
-            if (!holding) heldEnded.complete(Unit) // nothing held: a wait for the held end is over at once
+            if (!holding) {
+                // also when the end failed or was cancelled part-way (an output that takes nothing more, in a cancelled
+                // writer): the writer is over, so no Pong goes out any more. Nothing held: a wait for the held end is over
+                closed = true
+                pongs?.dropWaiting()
+                heldEnded.complete(Unit)
+            }
             holdDecided.complete(holding)
         }
     }

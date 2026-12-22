@@ -501,7 +501,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ### <a id="s3-20-1"></a>3.20.1 WebSocket handshake and framing (RFC 6455 §4.1, §4.2, §5, §7.4, §8.1, §10.4; RFC 7692 §6.1)
 
-<details><summary>63 controls in 16 test classes</summary>
+<details><summary>69 controls in 18 test classes</summary>
 
 - `ClientWebSocketCloseOrderTest`: `negative_bytesAfterThePlainServersCloseAreDropped`, `negative_bytesAfterTheTlsServersCloseAreDropped`, `negative_h2BytesAfterTheServersCloseAreDropped`, `negative_h3BytesAfterTheServersCloseAreDropped`
 - `ClientWebSocketHandshakeTest`: `negative_connectionWithoutUpgradeTokenFailsTheHandshake`, `negative_frameOverTheLimitClosesWith1009`, `negative_missingAcceptFailsTheHandshake`, `negative_missingConnectionFailsTheHandshake`, `negative_missingUpgradeFailsTheHandshake`, `negative_otherUpgradeFailsTheHandshake`, `negative_subprotocolWhenNoneOfferedFailsTheHandshake`, `negative_twoAcceptsFailTheHandshake`, `negative_twoExtensionsFieldsFailTheHandshake`, `negative_twoSubprotocolsFailTheHandshake`, `negative_unicodeSpaceAroundTheAcceptFailsTheHandshake`, `negative_unicodeSpaceAroundTheSubprotocolFailsTheHandshake`, `negative_unicodeSpaceAroundUpgradeFailsTheHandshake`
@@ -515,9 +515,11 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerWebSocketH2Test`: `negative_h2FailedUpgradeResetsWithCancel`, `negative_newMessagesAfterTheClientsCloseAreDiscarded`
 - `ServerWebSocketH3Test`: `negative_plainRouteAnswering2xxIsNoWebSocket`
 - `ServerWebSocketHandshakeTest`: `negative_frameOverTheLimitClosesWith1009`, `negative_invalidUtf8ClosesWith1007`, `negative_keyNotSixteenBytesGets400`, `negative_messageOverTheConfiguredLimitClosesWith1009`, `negative_missingVersionGets400`, `negative_missingVersionGets400H3`, `negative_otherVersionGets400H3`, `negative_twoKeysGet400`, `negative_twoVersionFieldsGet400`, `negative_unicodeSpaceAroundTheKeyGets400`, `negative_unicodeSpaceAroundTheVersionGets426`
+- `WebSocketHeldEndTest`: `negative_noPongIsWrittenBesideTheEnginesEnd`
 - `WebSocketInputRulesTest`: `negative_closeReasonNotUtf8ClosesWith1007`, `negative_closeWithAOneByteBodyClosesWith1002`, `negative_continuationOutsideAMessageClosesWith1002`, `negative_controlFrameOver125BytesClosesWith1002`, `negative_fragmentedControlFrameClosesWith1002`, `negative_fragmentedMessageOverTheLimitClosesWith1009`, `negative_invalidUtf8FailsBeforeTheFrameIsComplete`, `negative_invalidUtf8TextClosesWith1007`, `negative_nonMinimalLengthClosesWith1002`, `negative_overlongSurrogateAndOutOfRangeSequencesClose1007`, `negative_textEndingInsideACharacterClosesWith1007`
+- `WebSocketLifetimeTest`: `negative_noPongIsWrittenBesideTheEnginesEnd`
 - `WebSocketOutputGuardTest`: `negative_aCloseCutInsideItsHeaderIsNotAtAFrameBoundary`, `negative_aFrameCutInsideItsTailIsNotAtAFrameBoundary`, `negative_aWriterThatEndsInsideAFrameResetsTheOutput`, `negative_dataFramesAfterTheOwnCloseAreDiscarded`, `negative_serverFramesAreNeverMasked`
-- `WebSocketPongsTest`: `negative_noPongAfterThePeersClose`, `negative_onlyTheNewestOfTooManyPingsIsAnsweredAndTheOthersAreLeftToTheSession`, `negative_theHeldEndIsOverWithinTwoCloseWaitsWhenTheLockStaysTaken`, `negative_theHeldTransportEndsAtTheCloseWait`
+- `WebSocketPongsTest`: `negative_aCancelledWritersEndDoesNotWaitForTheLock`, `negative_aCancelledWritersEndOnAFullOutputStopsThePongs`, `negative_aCancelledWritersEndResetsBehindACutPong`, `negative_aCancelledWritersEndStopsThePongs`, `negative_noPongAfterThePeersClose`, `negative_noPongOnceTheEngineEndsTheTransport`, `negative_onlyTheNewestOfTooManyPingsIsAnsweredAndTheOthersAreLeftToTheSession`, `negative_theHeldEndIsOverWithinTwoCloseWaitsWhenTheLockStaysTaken`, `negative_theHeldTransportEndsAtTheCloseWait`
 - `WebSocketTransportEndTest`: `negative_aWriterThatEndedInsideAFrameIsReset`, `negative_framesStillQueuedWhenTheCloseWaitCutTheSessionAreReset`
 
 </details>

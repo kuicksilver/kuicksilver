@@ -18,6 +18,7 @@ import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -52,6 +53,7 @@ class WebSocketPongsTest {
         val input: ByteReadChannel,
         val session: io.ktor.utils.io.ByteWriteChannel,
         val wire: ByteChannel,
+        val pongs: WebSocketPongs,
     )
 
     private fun TestScope.connection(
@@ -63,7 +65,7 @@ class WebSocketPongsTest {
         val pongs = WebSocketPongs()
         val input = guardWebSocketInput(peer, 0, untilClose, peerMasks = !masking, context = coroutineContext, pongs = pongs)
         val session = guardWebSocketOutput(wire, masking, pongs = pongs)
-        return Connection(peer, input, session, wire)
+        return Connection(peer, input, session, wire, pongs)
     }
 
     /** One frame from [channel], which stays open: its first byte, key and unmasked payload. */
@@ -562,6 +564,202 @@ class WebSocketPongsTest {
             assertEquals((0 until count - 1).map { "p$it" } + "", rest.map { if (it.b0 == 0x88) "" else it.payload.decodeToString() })
             c.peer.flushAndClose()
         }
+
+    /**
+     * Ktor's writer ends its channel in a `finally`, also when the session was cancelled: here while the coroutine that
+     * writes Pongs has the guard's lock and its flush waits for room. The end still happens, as without that Pong: it is
+     * decided (no hold), the output ends in order behind the whole Pong, and no other follows.
+     */
+    @Test
+    fun negative_aCancelledWritersEndStopsThePongs() =
+        runTest {
+            val c = connection(masking = false)
+            val size = (1 shl 20) - 20 - 10 // the frame, its 10-byte header included, is 1 MiB less 20 bytes
+            c.session.writeFully(header(0x82, size.toLong()) + ByteArray(size))
+            c.session.flush()
+            c.peerSends(frame(0x89, ByteArray(40) { 'p'.code.toByte() }, mask))
+            advanceUntilIdle() // the Pong waits for room, under the lock
+            endedByACancelledWriter(c.session)
+            assertTrue(!c.session.awaitWebSocketOutputHold(), "the end is decided: nothing is held")
+            c.peerSends(frame(0x89, "late".encodeToByteArray(), mask))
+            advanceUntilIdle()
+            assertTrue(!c.session.isWebSocketFrameCut())
+            assertEquals(listOf(0x82, 0x8A), frames(c.wire).map { it.b0 }, "the whole Pong is the last frame")
+            assertEquals(0L, currentTime, "no wait")
+            c.peer.flushAndClose()
+        }
+
+    /** The same while the Pong is inside its write: it is cut there, and the output is reset, never ended in order. */
+    @Test
+    fun negative_aCancelledWritersEndResetsBehindACutPong() =
+        runTest {
+            val peer = ByteChannel()
+            val wire = ByteChannel()
+            val pongs = WebSocketPongs()
+            val output = FlushGate(wire, autoFlush = true)
+            guardWebSocketInput(peer, 0, false, peerMasks = true, context = coroutineContext, pongs = pongs)
+            val session = guardWebSocketOutput(output, masking = false, pongs = pongs)
+            output.closed = true
+            peer.writeFully(frame(0x89, "a".encodeToByteArray(), mask))
+            peer.flush()
+            runCurrent()
+            assertTrue(output.waiting, "inside the write of the Pong")
+            session.writeFully(frame(0x82, bytes(1))) // staged behind it
+            endedByACancelledWriter(session) { output.closed = false }
+            assertTrue(!session.awaitWebSocketOutputHold())
+            assertTrue(session.isWebSocketFrameCut(), "the engine resets the transport")
+            assertNotNull(wire.closedCause, "reset, not ended in order")
+            peer.flushAndClose()
+        }
+
+    /** The same with the lock taken by something else for good: the end is decided at once, and no Pong follows. */
+    @Test
+    fun negative_aCancelledWritersEndDoesNotWaitForTheLock() =
+        runTest {
+            val c = connection(masking = false)
+            advanceUntilIdle()
+            c.pongs.lock.lock()
+            endedByACancelledWriter(c.session)
+            assertTrue(!c.session.awaitWebSocketOutputHold())
+            c.pongs.lock.unlock()
+            c.peerSends(frame(0x89, "late".encodeToByteArray(), mask))
+            advanceUntilIdle()
+            assertTrue(c.wire.isClosedForWrite, "nothing is written any more")
+            assertEquals(0L, currentTime)
+            c.peer.flushAndClose()
+        }
+
+    /**
+     * A writer cancelled after its Close, while a whole Pong waits to be flushed: the transport end is held for Pongs as
+     * after any Close, the Pings that follow are answered, and it ends at the peer's Close.
+     */
+    @Test
+    fun aCancelledWritersEndAfterItsCloseIsStillHeldForPongs() =
+        runTest {
+            val peer = ByteChannel()
+            val wire = ByteChannel()
+            val pongs = WebSocketPongs()
+            val output = FlushGate(wire)
+            guardWebSocketInput(peer, 0, false, peerMasks = true, context = coroutineContext, pongs = pongs)
+            val session = guardWebSocketOutput(output, masking = false, pongs = pongs)
+            session.writeFully(close(1000))
+            session.flush()
+            assertEquals(0x88, oneFrame(wire).b0)
+            output.closed = true
+            peer.writeFully(frame(0x89, "a".encodeToByteArray(), mask))
+            peer.flush()
+            runCurrent()
+            assertTrue(output.waiting, "the Pong is written and its flush waits, under the lock")
+            endedByACancelledWriter(session) { output.closed = false }
+            assertTrue(session.awaitWebSocketOutputHold(), "held for Pongs")
+            assertEquals("a", oneFrame(wire).payload.decodeToString())
+            peer.writeFully(frame(0x89, "b".encodeToByteArray(), mask))
+            peer.flush()
+            runCurrent()
+            assertEquals("b", oneFrame(wire).payload.decodeToString(), "Pongs go on while the end is held")
+            peer.writeFully(close(1000, mask = mask))
+            peer.flush()
+            advanceUntilIdle()
+            session.awaitWebSocketOutputEnd()
+            assertTrue(wire.isClosedForWrite && wire.closedCause == null, "ended in order at the peer's Close")
+            assertEquals(0L, currentTime)
+            peer.flushAndClose()
+        }
+
+    /** A cancelled writer whose Close still waits for room: its end is over (no hold), and no Pong is written after it. */
+    @Test
+    fun negative_aCancelledWritersEndOnAFullOutputStopsThePongs() =
+        runTest {
+            val peer = ByteChannel()
+            val wire = ByteChannel()
+            val pongs = WebSocketPongs()
+            val output = FlushGate(wire)
+            guardWebSocketInput(peer, 0, false, peerMasks = true, context = coroutineContext, pongs = pongs)
+            val session = guardWebSocketOutput(output, masking = false, pongs = pongs)
+            session.writeFully(close(1000))
+            session.flush()
+            assertEquals(0x88, oneFrame(wire).b0)
+            output.closed = true // the output takes no more: the flush before the hold waits, and is cancelled
+            endedByACancelledWriter(session)
+            assertTrue(!session.awaitWebSocketOutputHold())
+            output.closed = false
+            peer.writeFully(frame(0x89, "late".encodeToByteArray(), mask))
+            peer.flush()
+            advanceUntilIdle()
+            assertEquals(0, wire.availableForRead, "no Pong after the writer's end")
+            wire.flushAndClose()
+            peer.flushAndClose()
+        }
+
+    /**
+     * An engine ends the transport after a session whose writer never ended its channel (an application's own upgrade):
+     * once [awaitWebSocketOutputEnd] returned, no Pong is written beside that end, not even one that waited for room.
+     */
+    @Test
+    fun negative_noPongOnceTheEngineEndsTheTransport() =
+        runTest {
+            val peer = ByteChannel()
+            val wire = ByteChannel()
+            val pongs = WebSocketPongs()
+            val output = FlushGate(wire)
+            guardWebSocketInput(peer, 0, false, peerMasks = true, context = coroutineContext, pongs = pongs)
+            val session = guardWebSocketOutput(output, masking = false, pongs = pongs)
+            output.closed = true
+            peer.writeFully(frame(0x89, "a".encodeToByteArray(), mask))
+            peer.flush()
+            runCurrent()
+            assertTrue(output.waiting)
+            session.awaitWebSocketOutputEnd()
+            assertTrue(!output.waiting, "the Pongs' coroutine is over, not only told to stop")
+            output.closed = false
+            peer.writeFully(frame(0x89, "b".encodeToByteArray(), mask))
+            peer.flush()
+            advanceUntilIdle()
+            wire.flushAndClose()
+            assertEquals(listOf("a"), frames(wire).map { it.payload.decodeToString() }, "only what was written before")
+            peer.flushAndClose()
+        }
+
+    /** Runs [session]'s end as Ktor's writer does when its job was cancelled: `flushAndClose()` in a `finally`. */
+    private suspend fun TestScope.endedByACancelledWriter(
+        session: io.ktor.utils.io.ByteWriteChannel,
+        beforeTheEnd: () -> Unit = {},
+    ) {
+        val writer =
+            launch {
+                try {
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    beforeTheEnd()
+                    session.flushAndClose()
+                }
+            }
+        runCurrent()
+        writer.cancel()
+        runCurrent()
+        assertTrue(writer.isCompleted, "the writer's end does not wait")
+    }
+
+    /** [wire], whose flush waits while [closed] (an output that takes nothing for now); what was written stays written. */
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
+    private class FlushGate(
+        private val wire: ByteChannel,
+        override val autoFlush: Boolean = false,
+    ) : io.ktor.utils.io.ByteWriteChannel by wire {
+        var closed = false
+        var waiting = false
+
+        override suspend fun flush() {
+            wire.flush()
+            if (!closed) return
+            waiting = true
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                waiting = false
+            }
+        }
+    }
 
     /**
      * A Pong whose write fails (the transport reset while it waited for room) is no uncaught exception: the coroutine that
