@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server, `EngineMain`: `kuicksilver.tls.clientAuth` without `kuicksilver.tls.certificateChain` and `privateKey`
+  fails the start, as every other `kuicksilver.tls` key does. It was not read, so a port served with Ktor's `-sslPort`
+  asked for no client certificate although the key said `required`; there, set `ktor.security.ssl.trustStore`.
 - Ktor server: a connector with an `identity` of its own (`tlsConnector { tls { identity } }`) starts next to an engine
   whose `tls { }` has `pemFiles` and `reloadInterval`. The interval the connector's block inherits asks for no `pemFiles`
   there: it serves the block's own `clientCaFile` and `ocspStaplingFile`. Such a start failed with "watches the files of".
