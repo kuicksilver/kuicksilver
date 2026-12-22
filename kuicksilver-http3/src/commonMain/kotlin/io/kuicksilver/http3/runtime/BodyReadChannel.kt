@@ -28,6 +28,9 @@ internal class BodyReadChannel(
     private val onFailureSeen: () -> Unit = {},
     private val onCancel: () -> Unit = {},
 ) : ByteReadChannel {
+    /** Tests: the body's pump waits for its reader. */
+    internal val pumpWaitsForTest: Boolean get() = runCatching { !(inner as BodyChannel).hasRoom() }.getOrDefault(false)
+
     override val closedCause: Throwable? get() = inner.closedCause?.also { onFailureSeen() }
 
     // in this order: a failure that lands between the two reads is then seen as a failure, never as a clean end

@@ -3,7 +3,9 @@
 package io.kuicksilver.http3.runtime
 
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.cancel
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readFully
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.H3Pair
@@ -25,6 +27,7 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.inputTakenForTest
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.receivedAll
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -54,10 +57,12 @@ import kotlin.time.Duration.Companion.seconds
 class UnreadBodyTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    /** The request's pump waits for the body's reader. */
-    private fun waits(r: ServerRequestImpl): Boolean = runCatching { !r.bodyChannel.hasRoom() }.getOrDefault(false)
+    /** The pump of [body] waits for its reader. */
+    private fun waits(body: ByteReadChannel): Boolean = (body as BodyReadChannel).pumpWaitsForTest
 
-    private suspend fun awaitWaiting(r: ServerRequestImpl) = awaitCondition("the pump waiting for the body's reader") { waits(r) }
+    private suspend fun awaitWaiting(body: ByteReadChannel) = awaitCondition("the pump waiting for the body's reader") { waits(body) }
+
+    private suspend fun awaitWaiting(r: ServerRequestImpl) = awaitWaiting(r.body)
 
     /** Writes [size] bytes of DATA on [st] in the background, as the peer's credit lets them go; failures are the peer's reaction. */
     private fun CoroutineScope.upload(
@@ -95,10 +100,10 @@ class UnreadBodyTest {
                     }
                 val writers = streams.map { upload(raw, it, 2 * 1024 * 1024) }
                 // the client sent all that its credit allows; each pump whose body got enough of it waits
-                awaitCondition("a pump waiting for its reader") { requests.any { waits(it) } }
+                awaitCondition("a pump waiting for its reader") { requests.any { waits(it.body) } }
 
                 fun taken() = requests.map { it.stream.inputTakenForTest }
-                for (n in taken()) assertTrue(n <= HELD, "$n bytes of an unread body left the transport")
+                for (n in taken()) assertTrue(n <= UNREAD, "$n bytes of an unread body left the transport")
                 // read, the bodies go on far beyond the window: the credit follows their readers
                 val readers = requests.map { r -> launch { runCatching { r.body.readAllBytes() } } }
                 awaitCondition("the bodies going on as they are read") { taken().sum() > 4 * 1024 * 1024 }
@@ -106,6 +111,47 @@ class UnreadBodyTest {
                 readers.forEach { it.join() }
                 writers.forEach { it.join() }
             }
+        }
+
+    /**
+     * A reader that reads a little of a body and pauses, again and again: what left the transport ahead of it stays within
+     * its own bound, whatever the size of the DATA frames and of the reads.
+     */
+    @Test fun negative_aBodyReadInPartHoldsABoundedAmountAheadOfItsReader() =
+        withRawUpload { raw, st, r, _ ->
+            val frame = 81_000 // no multiple of a chunk: the pump's last one before it waits is not full
+            val writer =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    runCatching {
+                        while (true) {
+                            st.output.writeFully(raw.data(ByteArray(frame)))
+                            st.output.flush()
+                        }
+                    }
+                }
+            var read = 0L
+
+            fun ahead(): Long {
+                val taken = r.stream.inputTakenForTest
+                // the frame headers of what was taken (5 bytes each) and the request's own HEADERS are no body
+                val framing = 5 * (taken / frame + 1) + 64
+                assertTrue(taken - read <= AHEAD + framing, "${taken - read} bytes ahead of the reader left the transport")
+                return taken - read
+            }
+            val buf = ByteArray(100_000)
+            awaitWaiting(r)
+            read += r.body.readAvailable(buf, 0, 1)
+            // the reader took all that waited (64 KiB at least), and as much came again
+            awaitWaiting(r)
+            assertTrue(ahead() >= 128 * 1024 - 1, "only ${ahead()} bytes ahead of the reader")
+            for (size in listOf(1, 5000, 16_384, 1, 70_000, 100_000, 1, 1, 30_000)) {
+                awaitWaiting(r)
+                ahead()
+                read += withTimeout(5.seconds) { r.body.readAvailable(buf, 0, size) }
+                ahead()
+            }
+            r.reset(Http3ErrorCode.REQUEST_CANCELLED)
+            withTimeout(5.seconds) { writer.join() }
         }
 
     /** A request whose body waits for its reader, on a connection with the dynamic table, and the client's call that sent it. */
@@ -325,6 +371,88 @@ class UnreadBodyTest {
             }
         }
 
+    /**
+     * A POST that came whole, its FIN included, and whose body waits for its reader: no reset of the client's follows our
+     * end of the exchange (RFC 9000 section 3.2, "Data Recvd": nothing is left to stop), so [end] itself ends the pump and
+     * the body, which fails with our code.
+     */
+    private fun afterAWholeRequest(end: suspend CoroutineScope.(r: ServerRequestImpl) -> Unit) =
+        withRawUpload { raw, st, r, server ->
+            st.output.writeFully(raw.data(ByteArray(WHOLE)))
+            st.output.flushAndClose()
+            awaitCondition("the whole request at the server") { r.stream.receivedAll }
+            awaitWaiting(r)
+            end(r)
+            awaitNoEndedDrainer(server.session)
+            awaitCondition("the request leaving the session's books") {
+                withContext(server.session.dispatcher) { server.session.activeServerRequests.isEmpty() }
+            }
+            val e = assertFailsWith<Http3Exception.Protocol> { withTimeout(5.seconds) { r.body.readAllBytes() } }
+            assertEquals(Http3ErrorCode.REQUEST_CANCELLED to Initiator.Local, e.h3Code to e.initiator)
+        }
+
+    @Test fun negative_aResetEndsAWholeRequestsPump() = afterAWholeRequest { it.reset(Http3ErrorCode.REQUEST_CANCELLED) }
+
+    @Test fun negative_aFailedResponseEndsAWholeRequestsPump() =
+        afterAWholeRequest {
+            val w = it.respond(200)
+            w.output.writeFully(ByteArray(10))
+            w.output.flush()
+            w.output.cancel(IOException("the content failed"))
+        }
+
+    @Test fun negative_aRefusedResponseEndsAWholeRequestsPump() =
+        afterAWholeRequest { r ->
+            assertFailsWith<IllegalArgumentException> { r.respond(200, Http3Headers.of("connection" to "close")) }
+        }
+
+    /**
+     * A tunnel whose peer sent its whole direction, FIN included: `stopSending` ends the pump that waits for the input's
+     * reader and the input with it, on either side, and our own direction goes on.
+     */
+    private fun afterAWholeTunnelInput(stopsOnServer: Boolean) =
+        h3Test {
+            H3Pair.open(serverSettings = http3Settings { enableConnectProtocol = true }).useScoped { p ->
+                val server =
+                    async {
+                        val r = p.server.acceptRequest() as ServerRequestImpl
+                        r to r.acceptConnect()
+                    }
+                var ofClient: QuicStream? = null
+                p.client.session.afterRequestHeadersForTest = { ofClient = it }
+                val c = p.client.connect(http3Request("CONNECT", "server.test", "/chat"), "websocket")
+                val (r, s) = withTimeout(5.seconds) { server.await() }
+                val (near, far) = if (stopsOnServer) s to c else c to s
+                val stream = if (stopsOnServer) r.stream else ofClient!!
+                far.output.writeFully(ByteArray(WHOLE))
+                far.output.flushAndClose()
+                awaitCondition("the whole input") { stream.receivedAll }
+                awaitWaiting(near.input)
+                near.stopSending(Http3ErrorCode.CONNECT_ERROR)
+                assertTrue(near.input.closedCause != null, "the input goes on with what waited for its reader")
+                if (stopsOnServer) awaitNoEndedDrainer(p.server.session)
+                val e = assertFailsWith<Http3Exception.Protocol> { withTimeout(5.seconds) { near.input.readAllBytes() } }
+                assertEquals(Http3ErrorCode.CONNECT_ERROR to Initiator.Local, e.h3Code to e.initiator)
+                near.output.writeFully("still".encodeToByteArray())
+                near.output.flushAndClose()
+                assertContentEquals("still".encodeToByteArray(), withTimeout(5.seconds) { far.input.readAllBytes() })
+                // the client counts the tunnel until its pumps ended, the server until both directions did
+                awaitCondition("the end of the tunnel at the client") {
+                    withContext(p.client.session.dispatcher) { p.client.session.openExchanges } == 0
+                }
+                awaitCondition("the end of the tunnel at the server") {
+                    withContext(p.server.session.dispatcher) {
+                        p.server.session.activeServerRequests
+                            .isEmpty()
+                    }
+                }
+            }
+        }
+
+    @Test fun negative_aServersStopEndsAWholeTunnelInputsPump() = afterAWholeTunnelInput(stopsOnServer = true)
+
+    @Test fun negative_aClientsStopEndsAWholeTunnelInputsPump() = afterAWholeTunnelInput(stopsOnServer = false)
+
     /** The client's side: a response nobody reads whose server resets it leaves no pump. */
     @Test fun negative_aResetResponseEndsAPumpThatWaitsForItsReader() =
         h3Test {
@@ -347,7 +475,7 @@ class UnreadBodyTest {
                     writer.join()
                 }
                 val resp = withTimeout(5.seconds) { p.client.request(get("/")) } as ResponseImpl
-                awaitCondition("the client's pump waiting for its reader") { resp.bodyWaitsForTest }
+                awaitWaiting(resp.body)
                 goOn.complete(Unit)
                 withTimeout(5.seconds) { resp.pump.join() }
                 val e = assertFailsWith<Http3Exception.Protocol> { withTimeout(5.seconds) { resp.body.readAllBytes() } }
@@ -356,7 +484,18 @@ class UnreadBodyTest {
         }
 
     private companion object {
-        /** What the HTTP/3 layer may hold of one unread body: the body's limit and a chunk, and what the stream's input took ahead. */
-        const val HELD = BodyChannel.LIMIT + CHUNK + 64 * 1024 + 64
+        /*
+         * The documented bounds (docs/guide/quic.md, docs/spec/threat-model.md 3.1), as numbers of their own: a limit
+         * that changes in the code has to change here and there.
+         */
+
+        /** What HTTP/3 takes of a body nobody reads: 144 KiB, and the frame headers among them. */
+        const val UNREAD = 144 * 1024 + 64
+
+        /** What it takes ahead of a body's reader: 224 KiB. */
+        const val AHEAD = 224 * 1024
+
+        /** A body that fits into the stream's window and is more than HTTP/3 takes of it. */
+        const val WHOLE = 320 * 1024
     }
 }

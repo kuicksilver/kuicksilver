@@ -50,10 +50,17 @@ class BodyChannelTest {
                 body.put(chunk, chunk.size)
                 put += chunk.size
             }
-            assertEquals(BodyChannel.LIMIT, put)
-            // one byte read: what waited is the reader's now, and there is room again
+            assertEquals(64L * 1024, put) // the documented limit, not the constant: see UnreadBodyTest
+            // one byte read: what waited is the reader's now, and there is room again, for as much once more
             assertEquals(1, body.readAvailable(ByteArray(1), 0, 1))
-            assertTrue(body.hasRoom())
+            while (body.hasRoom()) {
+                body.put(chunk, chunk.size)
+                put += chunk.size
+            }
+            assertEquals(128L * 1024, put)
+            // a reader with bytes of its own takes no more until it read them
+            assertEquals(1000, body.readAvailable(ByteArray(1000), 0, 1000))
+            assertFalse(body.hasRoom())
         }
 
     /** A read of more bytes at once than the body may hold is not a deadlock: the reader takes what waits as it waits. */

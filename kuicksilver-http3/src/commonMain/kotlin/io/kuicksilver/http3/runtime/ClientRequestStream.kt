@@ -703,8 +703,6 @@ internal class ResponseImpl(
     internal var datagramChannel: kotlinx.coroutines.channels.Channel<ByteArray>? = null
     private val bodyChannel = BodyChannel()
 
-    /** Tests: the pump waits for the body's reader. */
-    internal val bodyWaitsForTest: Boolean get() = runCatching { !bodyChannel.hasRoom() }.getOrDefault(false)
     override val body: ByteReadChannel =
         BodyReadChannel(bodyChannel) {
             // the application wants no more of the response: stop the server now, not at its next DATA
