@@ -591,7 +591,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>105 controls in 28 test classes</summary>
+<details><summary>106 controls in 28 test classes</summary>
 
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`
@@ -599,7 +599,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `FloodTest`: `negative_ourGoAwayKeepsTheControlBound`, `negative_settingsFloodWithQueuedDataBounded`
 - `FlowControlTest`: `negative_clientDroppedRequestDataReturnsConnectionWindow`, `negative_droppedDataReturnsConnectionWindow`, `negative_initialWindowChangeOverflowingAHalfClosedLocalStreamIsFlowControlError`, `negative_windowOverflowIsFlowControlError`, `negative_windowOverflowOnAHalfClosedLocalStreamIsFlowControlError`, `negative_windowUpdateOfZero`
 - `FrameCodecTest`: `negative_dataOnStreamZero`, `negative_largeDeclaredFrameIsBufferedAsItArrives`, `negative_pingLengthNotEightIsFrameSizeError`, `negative_settingsLengthNotMultipleOfSixIsFrameSizeError`, `negative_streamIdOnConnectionFrameIsProtocolError`, `negative_windowUpdateLengthNotFour`
-- `GoAwayTest`: `negative_goAwayLastStreamIdOfTheWrongParityIsProtocolError`, `negative_goAwayRaisingTheLastStreamIdIsProtocolError`, `negative_newStreamAfterGoAwayRefused`
+- `GoAwayTest`: `negative_goAwayLastStreamIdOfTheWrongParityIsProtocolError`, `negative_goAwayRaisingTheLastStreamIdIsProtocolError`, `negative_newStreamAfterGoAwayRefused`, `negative_ourGoAwayAfterThePeersStaysWithinTheControlQueue`
 - `H2ExtendedConnectTest`: `negative_protocolOnlyWithConnect`
 - `H2FailedMessageEndTest`: `negative_aBodyReadAfterItsStreamWasReleasedIsNotComplete`, `negative_aReaderThatTookTheContentStillFindsTheFailure`, `negative_aRequestPastItsLengthFailsTheHandlersReadWithTrailersBehindIt`, `negative_contentPastItsLengthFailsTheBodyWithTrailersBehindIt`, `negative_trailersDispatchedAfterTheSenderFailedDoNotEndTheBody`
 - `H2InteropTest`: `negative_tls12RenegotiationIsAProtocolError`

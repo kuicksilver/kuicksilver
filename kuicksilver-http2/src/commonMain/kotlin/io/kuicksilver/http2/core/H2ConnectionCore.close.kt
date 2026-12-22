@@ -166,11 +166,17 @@ internal fun H2ConnectionCore.connectionError(
     report(code, byPeer = false, message)
 }
 
-/** After a GOAWAY either way, the connection is over once no stream is left. */
+/**
+ * After a GOAWAY either way, the connection is over once no stream is left. When only the peer sent one, ours goes out
+ * first, behind everything written so far, with the last stream we took (section 6.8: "a receiver of a GOAWAY that has no
+ * more use for the connection SHOULD still send a GOAWAY frame before terminating the connection").
+ */
 internal fun H2ConnectionCore.maybeFinished() {
     if (closed || streams.isNotEmpty()) return
     val drainingOut = goAwaySentLastId >= 0 && goAwaySentLastId != H2.MAX_STREAM_ID
     if (goAwayReceived || drainingOut) {
+        if (!drainingOut) sendGoAway(lastPeerStreamId, Http2ErrorCode.NO_ERROR, ByteArray(0))
+        if (closed) return // the control queue was full: ENHANCE_YOUR_CALM went out instead
         closed = true
         // no stream is left, so whatever these still name is stale (a stream's credit or field block queued before it
         // ended or was reset): nothing of a stream is written after the end, as for a connection error

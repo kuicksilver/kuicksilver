@@ -155,13 +155,16 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FlowControlTest.twoSh
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FlowControlTest.windowUpdateOnlyAfterConsumed
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FlowControlTest.windowUpdatesOnClosedStreamsAreFree
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.FlowControlTest.zeroWindowSenderBlocksWithoutBuffering
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.GoAwayTest.aConnectionEndedByThePeersGoAwayAnswersWithOurs
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.GoAwayTest.goAwayWithAnErrorClosesAtOnce
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.GoAwayTest.gracefulGoAwayFinishesWithoutAPingAnswer
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.GoAwayTest.negative_goAwayLastStreamIdOfTheWrongParityIsProtocolError
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.GoAwayTest.negative_goAwayRaisingTheLastStreamIdIsProtocolError
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.GoAwayTest.negative_newStreamAfterGoAwayRefused
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.GoAwayTest.negative_ourGoAwayAfterThePeersStaysWithinTheControlQueue
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.GoAwayTest.repeatedGracefulGoAwayKeepsTheTwoSteps
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.GoAwayTest.streamsAboveLastIdReportedUnprocessed
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.GoAwayTest.thePeersGoAwayDuringOursStillGetsTheRealLastStream
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.GoAwayTest.twoPhaseGoAwayFromServer
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.GoAwayTest.unprocessedStreamsAreReportedInTheOrderTheyWereOpened
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.LivenessTest.aFinishedConnectionStillWritesItsGoAway

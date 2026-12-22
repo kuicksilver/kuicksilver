@@ -985,6 +985,7 @@
 3.6 negative_otherIssuer
 3.20.1 negative_otherUpgradeFailsTheHandshake
 3.20.1 negative_otherVersionGets400H3
+3.23 negative_ourGoAwayAfterThePeersStaysWithinTheControlQueue
 3.23 negative_ourGoAwayKeepsTheControlBound
 3.25 negative_outOfZoneRecordsAreNotCachedBeyondTheResolution
 3.20.1 negative_overlongSurrogateAndOutOfRangeSequencesClose1007
