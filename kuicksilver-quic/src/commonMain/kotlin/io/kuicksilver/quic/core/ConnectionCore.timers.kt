@@ -34,6 +34,13 @@ internal fun ConnectionCore.pto(): Duration {
 }
 
 /**
+ * A write was refused at a flow-control limit since the last send: its report (RFC 9000 sections 19.12, 19.13) or the repeat
+ * timer it needs ([armBlockedRepeat]) waits for one, so whoever goes on to wait for credit flushes first.
+ */
+internal val ConnectionCore.blockedReportOwed: Boolean
+    get() = streams.blockedAgain || streams.blockedEpoch != timers.blockedEpochSeen
+
+/**
  * After a send: a newly reported flow-control limit (re)starts the fast schedule of [onBlockedRepeatTimer]; a writer held up
  * at a limit reported before resumes the schedule where it stopped ([resumeBlockedRepeat]).
  */

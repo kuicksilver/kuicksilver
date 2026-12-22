@@ -1622,7 +1622,8 @@ internal class StreamManager(
         private set
 
     /** Data was held up again at a limit already reported: the core's repeat timer may have stopped since. */
-    private var blockedAgain = false
+    var blockedAgain: Boolean = false
+        private set
 
     /** [blockedAgain], cleared. */
     fun takeBlockedAgain(): Boolean = blockedAgain.also { blockedAgain = false }

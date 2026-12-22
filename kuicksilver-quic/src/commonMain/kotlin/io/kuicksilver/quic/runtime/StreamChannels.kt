@@ -8,6 +8,7 @@ import io.ktor.utils.io.ClosedWriteChannelException
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.core.blockedReportOwed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -260,10 +261,11 @@ internal class StreamOutput(
             if (w > 0) {
                 unsent = true
             } else {
-                // only a flush that sends what was handed over since the last one: a flush that sends nothing would only spin.
+                // only a flush that sends what was handed over since the last one, or the report that this writer is blocked,
+                // which a quiet connection sends for nobody else: a flush that sends nothing would only spin.
                 // The core registered this writer for what held it back (buffer room, the stream's or the connection's credit)
                 // and wakes it with StreamWritable when that comes, or the output's close does
-                if (unsent) {
+                if (unsent || stream.conn.core.blockedReportOwed) {
                     stream.loop.flush(stream.conn.core)
                     unsent = false
                 }

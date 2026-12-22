@@ -182,6 +182,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a write that finds no flow-control credit on a quiet connection sends its `STREAM_DATA_BLOCKED` or `DATA_BLOCKED`
+  at once (RFC 9000 sections 19.12 and 19.13); the frame waited for the next packet, and its repeats with it.
 - QUIC: a sender blocked by the peer's flow control repeats its `DATA_BLOCKED` / `STREAM_DATA_BLOCKED` as long as it is
   blocked (RFC 9000 section 4.1), also when the writer the limit was first reported for gave up and another one waits at
   the same limit, and when the block began before the handshake was confirmed. The repeats stopped for good then, so a

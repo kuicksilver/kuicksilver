@@ -6666,6 +6666,12 @@
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/stream/BlockedFramesTest.kt"
        ]
+      },
+      {
+       "name": "BlockedReportSendTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/BlockedReportSendTest.kt"
+       ]
       }
      ],
      "verify": [],
