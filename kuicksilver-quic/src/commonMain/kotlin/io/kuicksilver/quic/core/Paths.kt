@@ -175,15 +175,16 @@ internal class Path(
 
     /**
      * The poll (`PacketBuilder`'s count) that could not send this path's owed PATH_RESPONSEs: it found no peer connection ID it may use
-     * there (RFC 9000 section 9.5), no anti-amplification budget (under 64 bytes, section 8.1), or built nothing. They stay queued,
-     * and that poll goes on to the other paths; the next one tries again ([Paths.nextProbe]).
+     * there (RFC 9000 section 9.5), no anti-amplification budget (under 64 bytes, section 8.1), no room in the window past the bound of
+     * path frames (`holdsPathFrames`, a pending PATH_CHALLENGE then waits too), or built nothing. They stay queued, and that poll goes
+     * on to the other paths; the next one tries again ([Paths.nextProbe]).
      */
     var responsesHeldInPoll: Long = -1L
 
     /**
      * The same for the responses owed on this path from another local address than its own (stray, [Paths.nextStrayPath]): held when
-     * no peer ID no path used is left, or no room to retire it after, when the budget is under 64 bytes, or when their datagram built
-     * nothing. Kept apart from [responsesHeldInPoll], so a stray that waits never holds
+     * no peer ID no path used is left, or no room to retire it after, when the budget is under 64 bytes, when the window is full past
+     * the bound of path frames, or when their datagram built nothing. Kept apart from [responsesHeldInPoll], so a stray that waits never holds
      * the path's own responses, which leave with the path's own ID.
      */
     var strayResponsesHeldInPoll: Long = -1L
@@ -421,9 +422,11 @@ internal class Paths(
      * reached when that is not its path's own (a server on a wildcard socket with several addresses), null for the path's: the response
      * "MUST be sent on the network path where the PATH_CHALLENGE was received", so such a one leaves from that address. Every poll
      * sends what it may; a response that cannot leave yet (no peer connection ID it may use there, section 9.5, or no room to retire
-     * a stray's; no anti-amplification budget left, section 8.1) stays queued until it can, or until its path goes. Past
+     * a stray's; no anti-amplification budget left, section 8.1; the congestion window full with `QuicLimits.pathFramePackets` packets
+     * of path frames unacknowledged, section 8.2.2) stays queued until it can, or until its path goes. Past
      * [FREE_RESPONSES] waiting each challenge costs a glitch token, and at [MAX_RESPONSES] the connection closes
-     * (ConnectionCore.onPathChallenge), so a flood ends the connection rather than going unanswered or growing memory.
+     * (ConnectionCore.onPathChallenge): a flood ends the connection rather than going unanswered, and neither the responses that wait nor
+     * the packets of those sent grow without bound.
      */
     var responseData = LongArray(4)
     var responsePath = arrayOfNulls<Path>(4)
@@ -726,24 +729,22 @@ internal class Paths(
     /**
      * The next path owed a probe datagram of its own; the active path comes first when its PATH_CHALLENGE is pending, so the first
      * datagram on a rebound path is the probe and not a coalesced flight or a PMTU probe (RFC 9000 section 9.1). A path whose responses
-     * were held in poll [held] ([Path.responsesHeldInPoll]: no peer ID, no budget, or nothing built) is owed nothing more in that poll. With [skipActive]
-     * (the active path waits for a peer ID) the active path is owed nothing.
+     * were held in poll [held] ([Path.responsesHeldInPoll]: no peer ID, no budget, no window, or nothing built) is owed nothing more in
+     * that poll. With [skipActive] (the active path waits for a peer ID) the active path is owed nothing.
      */
     fun nextProbe(
         held: Long = -1L,
         skipActive: Boolean = false,
     ): Path? {
-        if (active.challengePending && !skipActive) return active
+        if (active.challengePending && !skipActive && !active.heldIn(held)) return active
         for (i in 0 until all.size) {
             val p = all[i]
-            if (p !== active &&
-                (p.challengePending || (hasResponseFor(p) && (held < 0 || p.responsesHeldInPoll != held)))
-            ) {
-                return p
-            }
+            if (p !== active && (p.challengePending || hasResponseFor(p)) && !p.heldIn(held)) return p
         }
         return null
     }
+
+    private fun Path.heldIn(poll: Long): Boolean = poll >= 0 && responsesHeldInPoll == poll
 
     internal companion object {
         /** Responses that may wait at once before each further PATH_CHALLENGE costs a glitch token. */

@@ -59,16 +59,19 @@ internal fun ConnectionCore.zeroRttPacketsSentForTest(): Int {
  * The first disagreement between the sent history and what loss detection and the congestion controllers count, or null:
  * `bytesInFlight` is the size of the in-flight packets of every space, each controller counts exactly the in-flight packets
  * it was charged with (a path's controller with none counts 0), and each space's ack-eliciting count is its ack-eliciting
- * packets. RFC 9002 section 6.4: packets whose keys or space were discarded (a rejected 0-RTT included) leave all of them.
+ * packets, and each controller's count of path frame packets is its stored packets with one. RFC 9002 section 6.4: packets whose
+ * keys or space were discarded (a rejected 0-RTT included) leave all of them.
  */
 internal fun ConnectionCore.recoveryViolationForTest(): String? {
     var total = 0L
     val perCc = HashMap<CongestionController, Long>()
+    val pathFrames = HashMap<CongestionController, Int>()
     for (space in SpaceId.entries) {
         val sp = loss.space(space)
         var eliciting = 0
         for (p in sp.sent) {
             if (p.ackEliciting) eliciting++
+            if (p.frames.isPathFrame) p.cc?.let { pathFrames[it] = (pathFrames[it] ?: 0) + 1 }
             if (!p.inFlight) continue
             total += p.size
             p.cc?.let { perCc[it] = (perCc[it] ?: 0L) + p.size }
@@ -78,6 +81,11 @@ internal fun ConnectionCore.recoveryViolationForTest(): String? {
         }
     }
     if (total != loss.bytesInFlight) return "bytesInFlight ${loss.bytesInFlight}, the in-flight packets hold $total"
+    for (cc in pathFrames.keys + paths.all.map { it.cc }) {
+        val counted = loss.pathFramePackets(cc)
+        val held = pathFrames[cc] ?: 0
+        if (counted != held) return "$counted path frame packets counted for a controller, $held in the history"
+    }
     for ((cc, bytes) in perCc) {
         if (cc.bytesInFlight != bytes) return "a congestion controller counts ${cc.bytesInFlight} bytes in flight, its packets hold $bytes"
     }

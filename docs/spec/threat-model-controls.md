@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>95 controls in 41 test classes</summary>
+<details><summary>101 controls in 42 test classes</summary>
 
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
@@ -55,6 +55,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `MigrationBudgetTest`: `negative_aDownloadUnderAMigrationStormIsNotStarved`, `negative_aValidationWaitingForAPeerIdCostsFiveGlitchTokens`
 - `NativeLeakTest`: `negative_aTicketOfAnotherVersionIsClosed`, `negative_clientConstructionFailsAfterTheSession`, `negative_clientConstructionFailsInTheResetToken`, `negative_compatibleUpgradeLostDuringTheHandshake`, `negative_compatibleVersionUpgrade`, `negative_endedRightAfterAKeyUpdate`, `negative_handshakeFailure`, `negative_keyUpdates`, `negative_missingTransportParameters`, `negative_nextKeysFailToDerive`, `negative_peerLostAfterTheHandshake`, `negative_peerLostDuringTheHandshake`, `negative_resetTokensFromKeys`, `negative_retry`, `negative_serverConstructionFailsAfterTheSession`, `negative_statelessReset`, `negative_unexpectedKeysFromTheTlsStack`, `negative_unexpectedTicketsAreClosed`, `negative_versionNegotiationRestart`, `negative_versionNegotiationWithoutACommonVersion`, `negative_zeroRttKeysDroppedOnTheirTimer`, `negative_zeroRttRejected`
 - `PacketNumberSpaceTest`: `negative_adjacentInsertsInAnyOrderDoNotExhaustTheRanges`
+- `PathFrameBoundTest`: `negative_slowUnacknowledgedPathResponsesStayBounded`, `negative_unacknowledgedPathChallengesStayBounded`, `negative_unacknowledgedPathResponsesOnOtherPathsStayBounded`, `negative_unacknowledgedPathResponsesStayBounded`, `negative_unacknowledgedPathResponsesStayBoundedAcrossRebindings`, `negative_unacknowledgedPathResponsesStayBoundedWithoutGlitchProtection`
 - `PathGapsTest`: `negative_validRetirementCostsNoGlitchToken`
 - `PathTest`: `negative_heldResponsesCostNoQueueScansPerDatagram`, `negative_owedPathResponsesGoWhenTheConnectionCloses`, `negative_responsesHeldForBudgetCostNoQueueScansPerDatagram`, `negative_spoofedInitialFromNewAddressDoesNotSpinTimers`, `negative_strayPathResponseTakesNoIdWithAFullRetirementBacklog`
 - `QuicSniTest`: `negative_aHotSetOfAnswersSurvivesManyOthers`, `negative_answersNeverEvictTheBaseConfigurationsContexts`, `negative_selectionsThatAreNeverAppliedLeakNoContext`, `negative_theAnswerCacheIsBounded`

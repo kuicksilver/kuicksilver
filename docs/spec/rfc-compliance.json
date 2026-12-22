@@ -3195,13 +3195,17 @@
      "section": "s9-1-path-challenge-outside-the-congestion-window",
      "clause": "§9.1, §9.4",
      "level": "MUST NOT",
-     "req": "Probes of the active path go out whatever the congestion window, and packets sent on the old path never feed the congestion control or RTT estimate of the new one.",
+     "req": "Probes of the active path go out whatever the congestion window, up to a bounded number of unacknowledged ones, and packets sent on the old path never feed the congestion control or RTT estimate of the new one.",
      "status": "done",
      "since": "0.2.0",
      "code": [
       {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt",
        "symbol": "resetForNewIp"
+      },
+      {
+       "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.paths.kt",
+       "symbol": "holdsPathFrames"
       },
       {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/Paths.kt",
@@ -3221,6 +3225,12 @@
        "name": "PathBoundTest.*",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathBoundTest.kt"
+       ]
+      },
+      {
+       "name": "PathFrameBoundTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathFrameBoundTest.kt"
        ]
       },
       {
