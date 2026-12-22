@@ -662,7 +662,7 @@ if "${site[@]}" check "$rat" --baseline "$tmp/base.properties" >/dev/null 2>&1; 
 # the RFC section (tools/docs/rfc_blocks.py): pages from a compliance JSON, a static status filter, links at the ref
 cat > "$tmp/rfc.json" <<'EOF'
 {"schema": 1, "levels": [], "statuses": ["done", "partial", "open", "n-a"], "unmigrated": [{"file": "docs/spec/rfc/9001.md", "rfc": "RFC 9001", "title": "RFC 9001 — TLS"}],
- "notes": [{"file": "docs/spec/rfc/1.md", "rfc": "RFC 1", "title": "RFC 1 — Test", "counts": {"done": 1, "partial": 1, "open": 0, "n-a": 0},
+ "notes": [{"file": "docs/spec/rfc/1.md", "rfc": "RFC 1", "title": "RFC 1 — Test `x_1`", "counts": {"done": 1, "partial": 1, "open": 0, "n-a": 0},
   "sections": [{"anchor": "s1", "heading": "§1 — one", "status": "🔶", "since": "0.3.0", "summary": "One."}],
   "requirements": [
    {"id": "r-1-a", "section": "s1", "clause": "§1", "level": "MUST", "req": "It decodes <script>alert(1)</script> `frames`.", "status": "done", "since": "0.3.0",
@@ -705,7 +705,7 @@ grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilve
   || fail "rfc links and details"
 grep -q '&lt;script&gt;alert(1)&lt;/script&gt; <code>frames</code>' "$rp/1.html" && ! grep -q '<script>alert' "$rp/1.html" \
   && pass "attack: a requirement's text is escaped, its code spans kept" || fail "rfc escaping"
-grep -q '<a href="1.html">RFC 1 — Test</a>' "$rp/index.html" && grep -q 'blob/v0.3.0/docs/spec/rfc/9001.md' "$rp/index.html" \
+grep -q '<a href="1.html">RFC 1 — Test <code>x_1</code></a>' "$rp/index.html" && grep -q '<h1>RFC 1 — Test <code>x_1</code></h1>' "$rp/1.html" && grep -q 'blob/v0.3.0/docs/spec/rfc/9001.md' "$rp/index.html" \
   && grep -q '<div class="rfc-bar" role="img" aria-label="1 done, 1 partial, 0 open, 0 not applicable" [^>]*><span class="b-done" style="width:50.0%"></span><span class="b-partial" style="width:50.0%"></span></div>' "$rp/index.html" \
   && grep -q '<table class="rfc-index sortable" data-filtered="rfc-index">' "$rp/index.html" && grep -q 'id="f-open"' "$rp/index.html" \
   && cmp -s "$tmp/rfc.json" "$rp/rfc-compliance.json" \
