@@ -142,6 +142,10 @@ static inline int ksl_udp_down(const ksl_udp *u) {
 #ifdef KSL_TEST
 /* called by ksl_udp_recv once the receiver is counted in in_recv (tests: a receiver that takes long to leave) */
 extern void (*ksl_test_udp_recv_entered)(void);
+#ifdef __APPLE__
+/* the interfaces read_ifs sees instead of getifaddrs' (tests: an address form this host does not have) */
+extern struct ifaddrs *ksl_test_udp_ifs;
+#endif
 #endif
 
 void ksl_udp_push_ptb(ksl_udp *u, const uint8_t *quote, uint32_t len, const uint8_t dst[KSL_UDP_ADDR_LEN],

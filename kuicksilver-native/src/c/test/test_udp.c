@@ -1067,6 +1067,83 @@ static void udp_pktinfo_cases(void) {
             ksl_udp_close(c2);
     }
 }
+#ifdef __APPLE__
+extern struct ifaddrs *ksl_test_udp_ifs; /* the interfaces ksl_udp_recv.c sees instead of the host's */
+void ksl_udp_age_ifs_for_test(ksl_udp *, int64_t ms);
+/* one interface address of a pretended getifaddrs list: up, with a broadcast address (0: none), in host order */
+struct fake_if {
+    struct ifaddrs i;
+    struct sockaddr_in addr, broad;
+};
+static void fake_if(struct fake_if *f, uint32_t addr, uint32_t broad, struct fake_if *next) {
+    memset(f, 0, sizeof *f);
+    f->addr.sin_family = f->broad.sin_family = AF_INET;
+    f->addr.sin_addr.s_addr = htonl(addr);
+    f->broad.sin_addr.s_addr = htonl(broad);
+    f->i.ifa_name = (char *)"en9";
+    f->i.ifa_flags = IFF_UP | (broad ? IFF_BROADCAST : 0);
+    f->i.ifa_addr = (struct sockaddr *)&f->addr;
+    f->i.ifa_dstaddr = broad ? (struct sockaddr *)&f->broad : NULL; /* ifa_broadaddr */
+    f->i.ifa_next = next ? &next->i : NULL;
+}
+/* Which IPv4 destinations a wildcard socket on Darwin answers from: the interfaces are pretended (KSL_TEST), the datagram to
+   127.0.0.1 is real */
+static void udp_pktinfo_interface_cases(void) {
+    const uint32_t lo = INADDR_LOOPBACK, other = 0xc0000207; /* 192.0.2.7 */
+    struct fake_if f[2];
+    static const uint8_t zero[KSL_UDP_ADDR_LEN];
+    for (int k = 0; k < 4; k++) {
+        uint8_t any4[KSL_UDP_ADDR_LEN] = {4}, lw[KSL_UDP_ADDR_LEN], lc[KSL_UDP_ADDR_LEN], to[KSL_UDP_ADDR_LEN];
+        uint8_t from[KSL_UDP_ADDR_LEN], dst[KSL_UDP_ADDR_LEN], seen[KSL_UDP_ADDR_LEN];
+        size_t n = 0;
+        ksl_udp *w = ksl_udp_open(any4, KSL_UDP_PKTINFO, NULL, NULL, 0), *c = open_lo(0, lc);
+        CHECK(w && c, "sockets for the interface cases");
+        if (w && c) {
+            ksl_udp_get(w, KSL_UDP_GET_LOCAL, lw, KSL_UDP_ADDR_LEN, &n);
+            v4(to, port_of(lw));
+            fake_if(&f[1], k == 1 ? lo : other, k == 1 ? lo : other, NULL);
+            fake_if(&f[0], k == 0 || k == 3 ? lo : other, k == 3 ? 0 : lo, &f[1]);
+            ksl_test_udp_ifs = &f[0].i;
+            if (k == 0) {
+                /* udp_pktinfo_alias_with_a_32_bit_netmask: its broadcast address is the address itself */
+                CHECK(recv_dst(c, w, to, from, dst) && same_ip(dst, to) && port_of(dst) == port_of(lw),
+                      "udp_pktinfo_alias_with_a_32_bit_netmask: the address reported");
+                CHECK(reply_from(w, c, from, dst, 1, 100, seen) == 1 && same_ip(seen, to),
+                      "udp_pktinfo_alias_with_a_32_bit_netmask: the reply leaves from it");
+            } else if (k == 1) {
+                /* another interface, read first, calls our address its broadcast address */
+                CHECK(recv_dst(c, w, to, from, dst) && same_ip(dst, to),
+                      "udp_pktinfo_own_address_wins_over_a_broadcast_address");
+            } else if (k == 2) {
+                /* a broadcast address no interface has as its own stays unknown, after a reread too; an address added later is
+                   known from the next read on, though it was a broadcast address before */
+                CHECK(recv_dst(c, w, to, from, dst) && !memcmp(dst, zero, sizeof zero),
+                      "negative_udp_pktinfo_broadcast_address_unknown");
+                ksl_udp_age_ifs_for_test(w, 2000);
+                CHECK(recv_dst(c, w, to, from, dst) && !memcmp(dst, zero, sizeof zero),
+                      "negative_udp_pktinfo_broadcast_address_unknown: a second later");
+                fake_if(&f[1], lo, lo, NULL);
+                ksl_udp_age_ifs_for_test(w, 11000);
+                CHECK(recv_dst(c, w, to, from, dst) && same_ip(dst, to),
+                      "an alias added later is known after the reread");
+            } else {
+                /* unseen, then added within the kept table's life: the reread a second later finds it */
+                fake_if(&f[0], other, 0, NULL);
+                CHECK(recv_dst(c, w, to, from, dst) && !memcmp(dst, zero, sizeof zero), "an unseen address is unknown");
+                fake_if(&f[0], lo, lo, NULL);
+                ksl_udp_age_ifs_for_test(w, 2000);
+                CHECK(recv_dst(c, w, to, from, dst) && same_ip(dst, to),
+                      "udp_pktinfo_alias_with_a_32_bit_netmask: found by the reread");
+            }
+            ksl_test_udp_ifs = NULL;
+        }
+        if (w)
+            ksl_udp_close(w);
+        if (c)
+            ksl_udp_close(c);
+    }
+}
+#endif
 #endif
 #if defined(__linux__) || defined(__APPLE__)
 /* ksl_udp_sender: send-only clones of one socket, each with its own tx scratch, so several threads send on one port */
@@ -3476,6 +3553,9 @@ void run_udp(void) {
 #endif
         CHECK(flow_label_cases() == 0, "udp_ipv6_flow_label: IPV6_AUTOFLOWLABEL on for IPv6 sockets");
         udp_pktinfo_cases();
+#ifdef __APPLE__
+        udp_pktinfo_interface_cases();
+#endif
         udp_sender_cases();
         udp_close_waits_for_a_slow_receiver();
         udp_waits_are_counted_before_the_wait();

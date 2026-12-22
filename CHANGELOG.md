@@ -203,6 +203,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `VerifyReason.BadEncoding` under every trust, before a platform or application verifier is asked; the JDK and
   Android verifiers read only the certificate at the start and verified that prefix. In a handshake OpenSSL already
   refuses a certificate with bytes after it with `decode_error` (50).
+- macOS, a server on `0.0.0.0` or `::`: it answers from an address added as an alias with a `255.255.255.255` netmask (the
+  usual form for a further address of the same subnet). The address was taken for a broadcast address, so replies left from
+  the interface's main address and a client of the alias dropped them (RFC 9000 section 9).
 - Android: `KslLoader.availability()` answers `NoLibraryForPlatform` when the APK has no `libksl.so` for the device's
   ABI. Current Android versions report that with the dynamic linker's text, which was taken for `LoadFailed`.
 - Native layer, `ksl_udp`: a send on a sender clone after its socket's shutdown now fails with `EPIPE` on Linux, Android

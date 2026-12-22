@@ -1052,6 +1052,11 @@ void ksl_udp_fail_next_gso_for_test(ksl_udp *u, int err) {
 void ksl_udp_fail_next_send_for_test(ksl_udp *u, int err) {
     u->fail_next_send = err;
 }
+#ifdef __APPLE__
+void ksl_udp_age_ifs_for_test(ksl_udp *u, int64_t ms) {
+    u->ifs_at -= ms * 1000000;
+}
+#endif
 void ksl_udp_set_err_for_test(ksl_udp *u, int e, const char *what) {
     set_err(u, e, what);
 }

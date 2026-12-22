@@ -6,6 +6,9 @@
 
 #ifdef KSL_TEST
 void (*ksl_test_udp_recv_entered)(void) = NULL;
+#ifdef __APPLE__
+struct ifaddrs *ksl_test_udp_ifs = NULL;
+#endif
 #endif
 
 #ifdef KSL_UDP_ACCEL
@@ -138,9 +141,11 @@ static int pktinfo_dst(const struct cmsghdr *c, uint8_t dst[KSL_UDP_ADDR_LEN], i
 }
 #ifdef __APPLE__
 /* Darwin fills no ipi_spec_dst on receive. The interfaces' IPv4 addresses and broadcast addresses are read (getifaddrs) at most once a
-   second and kept for 10 s: a destination among the addresses is one to answer from, one among the broadcast addresses is not, and an
-   unseen one rereads the interfaces if a second has passed, else is unknown until then. So the receive thread reads the interfaces at
-   most once a second whatever arrives (a flood of broadcasts, datagrams to many addresses), and a known address costs a table scan */
+   second and kept for 10 s: a destination among the addresses is one to answer from, whatever interface calls it its broadcast address
+   (an alias with a 255.255.255.255 netmask, or the upper one of a /31, has its own address there); one among the broadcast addresses
+   alone is not, and an unseen one rereads the interfaces if a second has passed, else is unknown until then. So the receive thread
+   reads the interfaces at most once a second whatever arrives (a flood of broadcasts, datagrams to many addresses), and a known
+   address costs a table scan */
 static int find4(uint8_t (*t)[4], int n, const uint8_t a[4]) {
     for (int k = 0; k < n; k++)
         if (!memcmp(t[k], a, 4))
@@ -151,7 +156,12 @@ static void read_ifs(ksl_udp *u, int64_t now) {
     u->ifs_at = now;
     u->if_n_addr = u->if_n_bcast = 0;
     struct ifaddrs *ifs = NULL, *i;
-    if (getifaddrs(&ifs) != 0)
+#ifdef KSL_TEST
+    if (ksl_test_udp_ifs)
+        ifs = ksl_test_udp_ifs;
+    else
+#endif
+        if (getifaddrs(&ifs) != 0)
         return; /* unreadable: every destination unknown until the next look */
     for (i = ifs; i; i = i->ifa_next) {
         if (!(i->ifa_flags & IFF_UP) || !i->ifa_addr || i->ifa_addr->sa_family != AF_INET)
@@ -162,7 +172,15 @@ static void read_ifs(ksl_udp *u, int64_t now) {
             u->if_n_bcast < 16)
             memcpy(u->if_bcast[u->if_n_bcast++], &((struct sockaddr_in *)i->ifa_broadaddr)->sin_addr, 4);
     }
+#ifdef KSL_TEST
+    if (ifs == ksl_test_udp_ifs)
+        return;
+#endif
     freeifaddrs(ifs);
+}
+/* 1 an address of this host, 0 a broadcast address only, -1 neither, by the table as it is */
+static int if_kind(ksl_udp *u, const uint8_t a[4]) {
+    return find4(u->if_addr, u->if_n_addr, a) ? 1 : find4(u->if_bcast, u->if_n_bcast, a) ? 0 : -1;
 }
 static int v4_unicast(ksl_udp *u, const uint8_t a[4]) {
     int64_t now = now_ns(), age = now - u->ifs_at;
@@ -170,14 +188,13 @@ static int v4_unicast(ksl_udp *u, const uint8_t a[4]) {
         read_ifs(u, now);
         age = 0;
     }
-    if (find4(u->if_bcast, u->if_n_bcast, a))
-        return 0;
-    if (find4(u->if_addr, u->if_n_addr, a))
-        return 1;
+    int kind = if_kind(u, a);
+    if (kind >= 0)
+        return kind;
     if (age < (int64_t)1000000000)
         return 0; /* unseen, and the interfaces were read within the second: unknown */
     read_ifs(u, now);
-    return !find4(u->if_bcast, u->if_n_bcast, a) && find4(u->if_addr, u->if_n_addr, a);
+    return if_kind(u, a) == 1;
 }
 #endif
 /* the destination as reported: unknown (all zero) when it is no address to answer from — multicast, limited or subnet-directed broadcast
