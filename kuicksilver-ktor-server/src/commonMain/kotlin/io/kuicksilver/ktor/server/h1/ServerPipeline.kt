@@ -60,6 +60,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
@@ -73,6 +74,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
@@ -311,7 +313,7 @@ internal var responseMovedForTest: (suspend () -> Unit)? = null
 @kotlin.concurrent.Volatile
 internal var responseFlushedForTest: (suspend (ByteWriteChannel) -> Unit)? = null
 
-/** Test hook: runs once the writer took the next response off its channel, still inside the idle timeout; it gets the
+/** Test hook: runs once the writer took the next response off its channel, before it writes any of it; it gets the
  * connection's output. */
 @kotlin.concurrent.Volatile
 internal var pipelineResponseTakenForTest: (suspend (ByteWriteChannel) -> Unit)? = null
@@ -548,8 +550,9 @@ internal class MalformedRequestBody(
  * requests with safe methods may then run in parallel, a request with an unsafe method runs alone, after the handlers
  * before it and before those after it (RFC 9112 section 9.3.2).
  *
- * [timeout] closes an idle connection, both directions: no response handed to the writer for that long ends the
- * pipeline. [sendTimeout] (the longer of [timeout] and [MIN_SEND_STALL_TIMEOUT] by default) ends it when the client's
+ * [timeout] closes an idle connection, both directions: one that has had no response to write and no handler running for
+ * that long. A handler that works on after its response (or still reads its request) keeps the connection from being idle.
+ * [sendTimeout] (the longer of [timeout] and [MIN_SEND_STALL_TIMEOUT] by default) ends it when the client's
  * socket took nothing of a response for that long (a client that stopped reading). A request body that sends no byte
  * for [timeout] fails the handler's read with [RequestBodyTimeout] (after `100 Continue` when the request asked for it,
  * see [H1RequestScope.continueSent]); the response then goes out as 408 and the connection ends after it.
@@ -612,12 +615,14 @@ internal fun CoroutineScope.startH1Pipeline(
         val bodyTimedOut = Job()
         // responses handed to the writer and not yet written: the deadline of the next request head starts at zero
         val unwritten = MutableStateFlow(0)
+        // handlers that have not ended yet: the connection is not idle while there is one
+        val activeHandlers = ActiveHandlers()
         val pipelineJob = coroutineContext.job
         // completed when the writer stopped at a response that failed before any of its bytes went out: it closed the output
         // cleanly after the responses before it, so the connection ends without reading or processing any further request
         val writerStopped = Job()
         val writerJob =
-            startPipelineWriter(actorChannel, timeout, sendTimeout, connection, unwritten, writerStopped) { why ->
+            startPipelineWriter(actorChannel, timeout, sendTimeout, connection, unwritten, activeHandlers, writerStopped) { why ->
                 pipelineJob.cancel(CancellationException(why))
             }
         connection.writer = writerJob
@@ -832,6 +837,7 @@ internal fun CoroutineScope.startH1Pipeline(
                 // set when the pipeline stopped the handler over a malformed body ([MalformedBodyStop]): the response is then the
                 // pipeline's to end, so the handler leaves it open
                 var responseLeftToPipeline = false
+                activeHandlers.started()
                 val handlerJob =
                     launch(requestContext, start = CoroutineStart.UNDISPATCHED) {
                         val handlerScope =
@@ -882,6 +888,7 @@ internal fun CoroutineScope.startH1Pipeline(
                         }
                     }
 
+                handlerJob.invokeOnCompletion { activeHandlers.ended() }
                 handlers.removeAll { it.isCompleted }
                 handlers += handlerJob
 
@@ -1136,13 +1143,14 @@ private fun CoroutineScope.startPipelineWriter(
     sendTimeout: Duration,
     connection: H1Connection,
     unwritten: MutableStateFlow<Int>,
+    activeHandlers: ActiveHandlers,
     stopped: CompletableJob,
     onEnd: (String) -> Unit,
 ): Job =
     launch(context = PipelineWriterName, start = CoroutineStart.UNDISPATCHED) {
         var failure: Throwable? = null
         try {
-            pipelineWriterLoop(actorChannel, timeout, sendTimeout, connection, unwritten, stopped, onEnd)
+            pipelineWriterLoop(actorChannel, timeout, sendTimeout, connection, unwritten, activeHandlers, stopped, onEnd)
         } catch (cause: Throwable) {
             failure = cause
         } finally {
@@ -1518,18 +1526,18 @@ private suspend fun pipelineWriterLoop(
     sendTimeout: Duration,
     connection: H1Connection,
     unwritten: MutableStateFlow<Int>,
+    activeHandlers: ActiveHandlers,
     stopped: CompletableJob,
     onEnd: (String) -> Unit,
 ) {
     while (true) {
-        // completedWithin: a response taken off the channel as the idle timeout fires is written, never dropped (its
-        // request was read and handled; dropped, its channel was neither written nor cancelled)
-        val next = completedWithin(timeout) { channel.receiveCatching().also { pipelineResponseTakenForTest?.invoke(connection.output) } }
+        val next = channel.receiveUnlessIdle(timeout, activeHandlers)
         if (next == null) {
             // idle: the reader is waiting for a head that does not come, so the whole connection ends, not only this side
             onEnd("HTTP/1.1 connection idle for $timeout")
             break
         }
+        pipelineResponseTakenForTest?.invoke(connection.output)
         val child = next.getOrNull() ?: break
         try {
             child.copyToClient(connection.output, sendTimeout)
@@ -1549,6 +1557,54 @@ private suspend fun pipelineWriterLoop(
         } finally {
             unwritten.update { it - 1 }
         }
+    }
+}
+
+/** The handlers of a connection that have not ended, for the writer's idle timeout. */
+private class ActiveHandlers {
+    private val count = MutableStateFlow(0)
+    private val ends = Channel<Unit>(Channel.CONFLATED)
+
+    /** No handler is running. */
+    val none: Boolean get() = count.value <= 0
+
+    /** Gets an element once a handler ended (one for several at once): [none] is then to be looked at again. */
+    val onEnded: ReceiveChannel<Unit> get() = ends
+
+    fun started() = count.update { it + 1 }
+
+    fun ended() {
+        count.update { it - 1 }
+        ends.trySend(Unit)
+    }
+}
+
+/**
+ * The next response, or null when the connection was idle for [timeout]: the time counts from this call, with every earlier
+ * response written, and from the end of the last of [activeHandlers]. No handler starts during the wait: its response is
+ * queued before it. A response that comes as the timeout fires is either taken here or left in the channel (a select
+ * takes one or the other), never taken and dropped.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+private suspend fun ReceiveChannel<ByteReadChannel>.receiveUnlessIdle(
+    timeout: Duration,
+    activeHandlers: ActiveHandlers,
+): ChannelResult<ByteReadChannel>? {
+    while (true) {
+        var handlerEnded = false
+        val taken =
+            select<ChannelResult<ByteReadChannel>?> {
+                onReceiveCatching { it }
+                if (activeHandlers.none) {
+                    onTimeout(timeout) { null }
+                } else {
+                    activeHandlers.onEnded.onReceive {
+                        handlerEnded = true
+                        null
+                    }
+                }
+            }
+        if (!handlerEnded) return taken
     }
 }
 

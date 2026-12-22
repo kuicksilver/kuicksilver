@@ -45,7 +45,6 @@ import kotlin.time.TimeSource
 class H1PipelineDeadlineRaceTest {
     @AfterTest fun reset() {
         headParsedForTest = null
-        pipelineResponseTakenForTest = null
         responseFlushedForTest = null
     }
 
@@ -139,16 +138,6 @@ class H1PipelineDeadlineRaceTest {
             raced(200.milliseconds) { d ->
                 answer(idle = 30.seconds, header = d, send = 30.seconds) { toServer, _ ->
                     Race(toServer).also { headParsedForTest = it.hook }
-                }
-            }
-        assertEquals(ok + "abcd", got)
-    }
-
-    @Test fun negative_aResponseTakenAsTheIdleTimeoutFiresIsWritten() {
-        val got =
-            raced(200.milliseconds) { d ->
-                answer(idle = d, header = 30.seconds, send = 30.seconds) { _, fromServer ->
-                    Race(fromServer).also { pipelineResponseTakenForTest = it.hook }
                 }
             }
         assertEquals(ok + "abcd", got)

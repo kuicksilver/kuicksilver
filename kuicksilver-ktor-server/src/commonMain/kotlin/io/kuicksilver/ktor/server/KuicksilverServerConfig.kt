@@ -1014,7 +1014,8 @@ public class ServerWebSocketsConfig internal constructor() {
 public class TcpLimitsConfig internal constructor() {
     /**
      * How long a TCP connection stays open without a request, on HTTP/1.1 and HTTP/2 alike; 45 s by default. An HTTP/1.1
-     * connection is then closed, both directions; an HTTP/2 one gets GOAWAY first. On a keep-alive connection the engine's
+     * connection is then closed, both directions; an HTTP/2 one gets GOAWAY first. An HTTP/1.1 connection whose handler
+     * still runs, also after its response, is not idle: the time counts from the handler's end. On a keep-alive connection the engine's
      * `requestHeaderTimeout` also runs from the end of the last response, so the smaller of the two closes an idle
      * HTTP/1.1 connection. A response the client reads nothing of (its socket takes nothing) ends the connection after the
      * longer of this and 5 minutes: the engine sees a client's reading progress about 1 MiB at a time (the buffer in front

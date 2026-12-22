@@ -104,7 +104,7 @@ server.start(wait = true)
   finished the TLS handshake) is closed without a response. Over HTTP/2 and HTTP/3 the same deadline bounds each
   request head (`maxHeaderBlockTime` of `http2 { settings { } }` and `http3 { settings { } }`, 10 s by default): an
   HTTP/3 head that misses it is reset with `H3_REQUEST_REJECTED`. `tcp { idleTimeout }` (45 s) closes a connection
-  without requests in both directions, and a request body that sends no byte for that long gets `408 Request Timeout`
+  without requests in both directions (one whose handler still works after its response is not idle), and a request body that sends no byte for that long gets `408 Request Timeout`
   and ends the connection, unless the application or StatusPages answers the failed read itself (a slow but moving
   upload is read in full; after `Expect: 100-continue` the wait starts once `100 Continue` is sent). `Expect:
   100-continue` with content gets `100 Continue` at once, as the handler starts (RFC 9110 §10.1.1), unless the head
