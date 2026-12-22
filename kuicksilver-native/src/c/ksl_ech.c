@@ -238,6 +238,23 @@ int ksl_ech_config_list_check(const uint8_t *list, size_t len, uint8_t *out, siz
     return r;
 }
 
+#if KSL_HAS_ECH
+/* Cuts a list check_list accepted (n bytes) to its longest prefix of whole ECHConfigs that OpenSSL reads: it refuses a list of
+   OSSL_ECH_MAX_ECHCONFIG_LEN bytes or more. The first entry always fits (check_list keeps none that does not alone), and OpenSSL
+   offers the first one it can use, so what is left out changes nothing. The new length, with the list's own length set to it. */
+static size_t offered_prefix(uint8_t *list, size_t n) {
+    size_t end = 2;
+    while (end < n) {
+        size_t entry = 4 + (((size_t)list[end + 2] << 8) | list[end + 3]);
+        if (end + entry >= OSSL_ECH_MAX_ECHCONFIG_LEN)
+            break;
+        end += entry;
+    }
+    list[0] = (uint8_t)((end - 2) >> 8);
+    list[1] = (uint8_t)(end - 2);
+    return end;
+}
+#endif
 int ksl_ech_set_config_list(ksl_ssl *s, const uint8_t *data, size_t len) {
 #if KSL_HAS_ECH
     if (s->owner->role != KSL_CLIENT) {
@@ -281,7 +298,7 @@ int ksl_ech_set_config_list(ksl_ssl *s, const uint8_t *data, size_t len) {
                                                     : "ksl: the ECHConfigList does not parse");
         return KSL_ERROR;
     }
-    r = SSL_set1_ech_config_list(s->ssl, checked, n);
+    r = SSL_set1_ech_config_list(s->ssl, checked, offered_prefix(checked, n));
     free(checked);
     if (r != 1) {
         ksl_ssl_set_error(s, KSL_E_BAD_ARG, "ksl: OpenSSL refused the ECHConfigList");

@@ -1196,6 +1196,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - UDP on Linux and Apple: opening `::` on an explicit port that an IPv4 socket holds fails with the bind error
   (`KSL_E_BIND`), as on Windows and as documented. It opened an IPv6-only socket instead, with nothing to tell: a Ktor
   server on its default host started normally and answered no HTTP/3 over IPv4.
+- TLS: an `ECHConfigList` of 1500 bytes or more is offered, from an HTTPS record, from `ech { configList }` or as the
+  retry after a rejection (RFC 9849 section 6.1.6). OpenSSL reads no longer list, so every connection with one failed with
+  `TlsException.Config` before it sent a ClientHello; it now gets as many whole configurations, in the list's order, as it
+  reads.
 
 ### Security
 
