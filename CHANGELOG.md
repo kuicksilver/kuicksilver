@@ -807,7 +807,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - WebTransport: the flow-control capsules that wait for a session's CONNECT stream are one of each type, the latest, so
   what a session holds for them is bounded.
 - WebTransport: a stream whose opening waits for the peer's QUIC credit now ends with its session
-  (draft-ietf-webtrans-http3 section 6), not with the connection.
+  (draft-ietf-webtrans-http3 section 6).
 - WebTransport, `reset(code, reliableOffset)` on a session without WebTransport flow control: an offset inside a chunk
   whose write waited for the peer's QUIC credit now goes at once when its bytes were already sent, the reset waits for
   no credit beyond its offset, and a reset or session end that takes over keeps the bytes sent.

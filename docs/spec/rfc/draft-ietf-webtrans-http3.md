@@ -142,7 +142,7 @@ Original row: draft-ietf-webtrans-http3-16 §4.4, §4.5, §4.7, §6 (session); d
 - datagrams by the session's quarter stream ID, `TooLarge` reports the payload limit
 - the Capsule Protocol on the CONNECT stream (`WT_CLOSE_SESSION` terminal, ≤ 4 + 1024 bytes; `WT_DRAIN_SESSION` empty; the flow-control capsules read with flow control on, [flow-control row](#s5-flow-control), and skipped without it; other types skipped)
 - the session's streams are reset and stopped with `WT_SESSION_GONE`, one whose header still waits for the peer's QUIC
-  credit too (reset with what was sent of it: its opening ends with the session, not with the connection;
+  credit too (reset with what was sent of it: its opening ends with the session;
   `webtransport.WebTransportCloseTest.negative_aStreamWhoseHeaderWaitsForCreditEndsWithTheSession`,
   `.negative_aStreamWhoseHeaderWentInPartEndsWithTheSession`); a header the transport takes without waiting still goes
   whole before the reset (`.aHeaderTheTransportTakesGoesWholeAsTheSessionEnds`)
