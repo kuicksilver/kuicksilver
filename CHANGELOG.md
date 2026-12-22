@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: the HEADERS frames of a server's exchange go out whole and one after another. A caller of
+  `sendInformational` cancelled while the client gave no credit could leave the frame without its payload, which the
+  final response then supplied: the client closed the connection with an error. The interim response is now written to
+  its end whatever becomes of the caller, and the final response, or the 431 for trailers above the limit, waits for it.
 - HTTP/3: `CapsuleStream.close()` throws the write's error when a queued capsule could not be handed to the transport, as
   it documents: it waits for the stream's writer. Before, a stream the peer had stopped while nothing was being written
   took the last capsules and `close()` returned as if they had gone out.

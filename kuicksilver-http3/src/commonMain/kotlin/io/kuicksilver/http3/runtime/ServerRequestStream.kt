@@ -61,6 +61,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.decrementAndFetch
@@ -393,7 +395,13 @@ private suspend fun H3Session.handleArmedRequestStream(
             abandoned = req,
         ) { f ->
             // the 431 claims the response on this dispatcher first: an application's respond() meanwhile finds it taken
-            if (f.error is Http3Exception.FieldSectionTooLarge && req.claimResponseFor431()) reject431(st, f.code) else abort(st, f.code)
+            if (f.error is Http3Exception.FieldSectionTooLarge &&
+                req.claimResponseFor431()
+            ) {
+                reject431(st, f.code, req.headersTurn)
+            } else {
+                abort(st, f.code)
+            }
             req.done()
         }
         // the client reset its request (other than with H3_NO_ERROR after a complete early response): it abandoned it
@@ -454,17 +462,21 @@ private suspend fun H3Session.reject425(st: QuicStream) {
 
 /**
  * 431 and STOP_SENDING (RFC 9114 section 4.2.2; quic-go CVE-2025-64702): H3_EXCESSIVE_LOAD, or [stopCode]
- * QPACK_DECOMPRESSION_FAILED for a value longer than we decode, the stream error RFC 9204 section 7.4 requires.
+ * QPACK_DECOMPRESSION_FAILED for a value longer than we decode, the stream error RFC 9204 section 7.4 requires. [turn]:
+ * the request's [ServerRequestImpl.headersTurn] when the application has it.
  */
 private suspend fun H3Session.reject431(
     st: QuicStream,
     stopCode: Long = Http3ErrorCode.EXCESSIVE_LOAD,
+    turn: Mutex = Mutex(),
 ) {
     runCatching {
         st.stopSending(stopCode)
-        writeHeadersFrame(st, PseudoHeaders.buildResponse(431, Http3Headers.Empty))
-        afterReject431HeadersForTest?.invoke(st)
-        st.output.flushAndClose()
+        turn.withLock {
+            writeHeadersFrame(st, PseudoHeaders.buildResponse(431, Http3Headers.Empty))
+            afterReject431HeadersForTest?.invoke(st)
+            st.output.flushAndClose()
+        }
     }
     runCatching { cancelSections(st) }
 }
@@ -524,6 +536,14 @@ internal class ServerRequestImpl(
     @Volatile var responseStarted: Boolean = false
         private set
     private var finished = false
+
+    /**
+     * Held while a HEADERS frame of this exchange is written (interim responses, the final one, the runtime's 431): a
+     * write may wait for the client's credit in the middle of a frame, and another frame may only follow it (RFC 9114
+     * section 7.1). Taken in the session's own steps, never cut by a caller's cancellation; a reset of the stream fails
+     * the write that waits, which gives it back.
+     */
+    val headersTurn = Mutex()
 
     /** The runtime answered 431 itself (request trailers above our limit, RFC 9114 section 4.2.2). */
     private var answered431 = false
@@ -921,18 +941,18 @@ internal class ServerRequestImpl(
         headers: Http3Headers,
     ) {
         require(status in 100..199 && status != 101) { "interim status must be 1xx other than 101" }
-        withContext(session.dispatcher) {
-            checkNotAnswered431()
-            check(!responseStarted) { "the final response was already sent" }
-            writeHeaders(status, headers)
-            try {
-                st.output.flush()
-            } catch (
-                e: CancellationException,
-            ) {
-                throw e
-            } catch (e: Throwable) {
-                throw session.map(e) // a client that stopped or reset the stream meanwhile: an Http3Exception, as from writeHeaders
+        // a step of the session's: the caller can be cancelled while the write waits for the client's credit, and a frame cut
+        // after its header would take the start of the next one as its payload
+        session.step {
+            headersTurn.withLock {
+                checkNotAnswered431()
+                check(!responseStarted) { "the final response was already sent" }
+                writeHeaders(status, headers)
+                try {
+                    st.output.flush()
+                } catch (e: Throwable) {
+                    throw session.map(e) // a client that stopped or reset the stream meanwhile: an Http3Exception, as from writeHeaders
+                }
             }
         }
     }
@@ -992,15 +1012,17 @@ internal class ServerRequestImpl(
                     serverPriority = it
                     st.priority = it
                 }
-                writeHeaders(status, headers)
-                session.afterResponseHeadersForTest?.invoke(st)
-                try {
-                    st.output.flush()
-                } catch (e: Throwable) {
-                    // every write already handed the HEADERS frame to the transport: a client that stopped the stream once it
-                    // had the response (one abandoning a rejected CONNECT) ends the body, which the writer reports, not the
-                    // response
-                    if (!stoppedByPeer(e)) throw session.map(e)
+                headersTurn.withLock {
+                    writeHeaders(status, headers)
+                    session.afterResponseHeadersForTest?.invoke(st)
+                    try {
+                        st.output.flush()
+                    } catch (e: Throwable) {
+                        // every write already handed the HEADERS frame to the transport: a client that stopped the stream once
+                        // it had the response (one abandoning a rejected CONNECT) ends the body, which the writer reports, not
+                        // the response
+                        if (!stoppedByPeer(e)) throw session.map(e)
+                    }
                 }
                 // HEAD, 204 and 304 carry no content (RFC 9110 sections 9.3.2, 15.3.5, 15.4.5): what the application writes is
                 // dropped
