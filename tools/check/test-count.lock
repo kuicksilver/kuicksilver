@@ -2942,8 +2942,10 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_unsupportedOnlyPacAnswerFailsClosed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_unsupportedProxySchemeFailsClosed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_webTransportRefusedThroughResolvedProxy
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_windowsPacCallAfterAWaitIsNoOverrunWhenItsLookupGivesUp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_windowsPacCallThatHangsIsBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_windowsPacOverrunIsUncountedBeforeTheCallEnds
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_windowsPacWaitForASlotEndsWithAnOverrunAndACancellation
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_wpadNotFoundIsInfoNotWarn
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_wpadScriptOnWindowsGetsTheOriginOnly
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.noProxyMatchesOnDomainBoundary
@@ -2960,6 +2962,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.uppercaseHttpProxyIgnored
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.userinfoDecodedToCredentials
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.webSocketAnswersAreKeptPerResource
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.windowsPacLookupsOverTheLimitWaitForASlot
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.windowsPacSendsCredentialsOnlyWhenAsked
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.windowsRemembersThatWpadFoundNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.windowsRunsPacBeforeTheFixedProxy

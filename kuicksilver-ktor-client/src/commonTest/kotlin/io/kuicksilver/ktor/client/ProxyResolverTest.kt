@@ -38,6 +38,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** The built-in proxy resolvers' parsing (environment, Windows strings, CFNetwork answers) and the engine's use of them. */
@@ -695,6 +696,109 @@ class ProxyResolverTest {
                 // the late calls end on their own, their answers dropped; then calls run again
                 bounded.unfinished.first { it == 0 }
                 assertEquals(WinPacAnswer.Direct, bounded.run { WinPacAnswer.Direct })
+            }
+        }
+
+    /**
+     * Windows: a lookup that finds every call slot taken by calls still inside their bound waits for one: a healthy
+     * script answers every lookup of a burst, however many hosts it has.
+     */
+    @Test fun windowsPacLookupsOverTheLimitWaitForASlot() =
+        runBlocking<Unit> {
+            withTimeout(30.seconds) {
+                val bounded = BoundedPac(timeoutMillis = 20_000)
+                val gate = CompletableDeferred<Unit>()
+                val running = AtomicInt(0)
+                val most = AtomicInt(0)
+                val script = {
+                    val n = running.incrementAndFetch()
+                    while (true) {
+                        val m = most.load()
+                        if (n <= m || most.compareAndSet(m, n)) break
+                    }
+                    runBlocking { gate.await() }
+                    running.addAndFetch(-1)
+                    WinPacAnswer.Direct
+                }
+                val held = (1..BoundedPac.MAX_IN_FLIGHT).map { async(Dispatchers.Default) { bounded.run(script) } }
+                bounded.unfinished.first { it == BoundedPac.MAX_IN_FLIGHT }
+                // unconfined: each has asked for a slot when launch returns
+                val waiting = (1..12).map { async(Dispatchers.Unconfined) { bounded.run(script) } }
+                assertTrue(waiting.none { it.isCompleted }, "a lookup did not wait: ${waiting.map { it.isCompleted }}")
+                gate.complete(Unit)
+                assertTrue((held + waiting).awaitAll().all { it == WinPacAnswer.Direct })
+                assertTrue(most.load() <= BoundedPac.MAX_IN_FLIGHT, "${most.load()} calls at once")
+                bounded.unfinished.first { it == 0 }
+            }
+        }
+
+    /**
+     * Windows: a wait for a slot counts against the lookup's bound, and a call that so got only the rest of it is not one
+     * that overran when its lookup gives up: other lookups still run theirs.
+     */
+    @Test fun negative_windowsPacCallAfterAWaitIsNoOverrunWhenItsLookupGivesUp() =
+        runBlocking<Unit> {
+            withTimeout(30.seconds) {
+                val time = kotlin.time.TestTimeSource()
+                val bounded = BoundedPac(timeoutMillis = 25_000, time)
+                val gate = CompletableDeferred<Unit>()
+                val late = CompletableDeferred<Unit>()
+
+                fun held(until: CompletableDeferred<Unit>) =
+                    {
+                        runBlocking { until.await() }
+                        WinPacAnswer.Direct
+                    }
+                val first = (1..BoundedPac.MAX_IN_FLIGHT).map { async(Dispatchers.Default) { bounded.run(held(gate)) } }
+                bounded.unfinished.first { it == BoundedPac.MAX_IN_FLIGHT }
+                val waiter = async(Dispatchers.Unconfined) { bounded.run(held(late)) }
+                time += 24_900.milliseconds // the wait took nearly the whole bound
+                gate.complete(Unit)
+                assertTrue(first.awaitAll().all { it == WinPacAnswer.Direct })
+                assertEquals(WinPacAnswer.Failed, waiter.await(), "what is left of the bound is all it gets")
+                bounded.unfinished.first { it == 1 }
+                assertEquals(WinPacAnswer.Direct, bounded.run { WinPacAnswer.Direct }, "its call has not overrun")
+                late.complete(Unit)
+                bounded.unfinished.first { it == 0 }
+            }
+        }
+
+    /** Windows: a lookup that waits for a slot is told at once of a call that overran, and one cancelled takes no slot. */
+    @Test fun negative_windowsPacWaitForASlotEndsWithAnOverrunAndACancellation() =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val bounded = BoundedPac(timeoutMillis = 20_000)
+                val gate = CompletableDeferred<Unit>()
+                val held =
+                    (1..BoundedPac.MAX_IN_FLIGHT).map {
+                        async(Dispatchers.Default) {
+                            bounded.run {
+                                runBlocking { gate.await() }
+                                WinPacAnswer.Direct
+                            }
+                        }
+                    }
+                bounded.unfinished.first { it == BoundedPac.MAX_IN_FLIGHT }
+                var ran = false
+                val gone =
+                    async(Dispatchers.Unconfined) {
+                        bounded.run {
+                            ran = true
+                            WinPacAnswer.Direct
+                        }
+                    }
+                gone.cancel()
+                gone.join()
+                // one lookup's call overruns: whoever waits for a slot is told at once, not at its own bound
+                val waiter = async(Dispatchers.Unconfined) { bounded.run { WinPacAnswer.Direct } }
+                held.first().cancel() // its call goes on past the lookup: counted as one that overran
+                assertEquals(WinPacAnswer.Failed, waiter.await())
+                gate.complete(Unit)
+                held.drop(1).forEach { assertEquals(WinPacAnswer.Direct, it.await()) }
+                bounded.unfinished.first { it == 0 }
+                assertFalse(ran, "the cancelled lookup's call ran")
+                // no slot was lost
+                repeat(2 * BoundedPac.MAX_IN_FLIGHT) { assertEquals(WinPacAnswer.Direct, bounded.run { WinPacAnswer.Direct }) }
             }
         }
 

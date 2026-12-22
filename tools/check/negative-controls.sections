@@ -1411,7 +1411,9 @@
 3.23 negative_windowUpdateAboveMaximumCountsQueuedData
 3.23 negative_windowUpdateLengthNotFour
 3.23 negative_windowUpdateOfZero
+3.20.3 negative_windowsPacCallAfterAWaitIsNoOverrunWhenItsLookupGivesUp
 3.20.3 negative_windowsPacCallThatHangsIsBounded
+3.20.3 negative_windowsPacWaitForASlotEndsWithAnOverrunAndACancellation
 3.16 negative_withPmtudOffAFallBackProbesOnlyUpToTheStartAgain
 3.24 negative_withoutAPlatformPrefixDiscoveryRuns
 3.16 negative_withoutDfTheStartStaysAt1200

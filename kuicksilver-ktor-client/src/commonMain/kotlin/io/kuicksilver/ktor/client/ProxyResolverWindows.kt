@@ -5,18 +5,21 @@
 package io.kuicksilver.ktor.client
 
 import io.ktor.http.Url
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
-import kotlin.concurrent.atomics.decrementAndFetch
-import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.time.TimeSource
 
 /** What one WinHTTP PAC call (`WinHttpGetProxyForUrl`) gave, as [runWinPac] tells its outcomes apart. */
 internal sealed interface WinPacCall {
@@ -152,46 +155,55 @@ internal fun runWinPac(
  * Runs a blocking PAC evaluation within [timeoutMillis]: WinHTTP's `WinHttpGetProxyForUrl` cannot be cancelled, and
  * its own timeouts bound only the script's download, not detection nor the script's run. Each call runs on a thread of
  * [Dispatchers.IO]; when it has not answered in time the lookup gives [WinPacAnswer.Failed] at once, and the call is
- * left to end on its thread with its answer dropped. At most [MAX_IN_FLIGHT] calls run at once, and none starts while
- * a call that overran still runs (those lookups give [WinPacAnswer.Failed] at once): the counts are taken atomically
+ * left to end on its thread with its answer dropped. At most [MAX_IN_FLIGHT] calls run at once: a lookup that finds that
+ * many waits for one to end, within the same [timeoutMillis]. None starts while a call that overran still runs (those
+ * lookups, and the ones waiting, give [WinPacAnswer.Failed] at once). A call overran once it ran for [timeoutMillis], so
+ * one that started late, after a wait, does not count as such when its lookup gives up. The counts are taken atomically
  * before a call starts, so a script that hangs holds at most [MAX_IN_FLIGHT] threads, however many lookups race.
  */
 internal class BoundedPac(
     private val timeoutMillis: Long,
+    private val time: TimeSource = TimeSource.Monotonic,
     /** Test hook: runs once a call answered, still inside its bound. */
     private val answeredForTest: (suspend () -> Unit)? = null,
 ) {
-    /** Calls started and not ended, and of those the ones that overran their bound. */
-    private val inFlight = MutableStateFlow(0)
-    private val overran = AtomicInt(0)
+    /** The calls started and not ended ([unfinished]), and of those the ones that [overran] their bound. */
+    private data class Calls(
+        val unfinished: Int,
+        val overran: Int,
+    )
+
+    private val calls = MutableStateFlow(Calls(0, 0))
 
     /** Calls that have not ended yet (tests). */
-    internal val unfinished: StateFlow<Int> get() = inFlight
+    internal val unfinished: Flow<Int> get() = calls.map { it.unfinished }
 
     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     suspend fun run(block: () -> WinPacAnswer): WinPacAnswer {
-        while (true) {
-            if (overran.load() > 0) return WinPacAnswer.Failed
-            val n = inFlight.value
-            if (n >= MAX_IN_FLIGHT) return WinPacAnswer.Failed
-            if (inFlight.compareAndSet(n, n + 1)) break
-        }
-        // a call that overran may have been counted between the check and the increment: check again, now counted
-        if (overran.load() > 0) {
-            inFlight.update { it - 1 }
-            return WinPacAnswer.Failed
-        }
-        // RUNNING until the call ends (ENDED) or its lookup gives up first (OVERRAN): exactly one of the two counts it
+        // how long the lookup waited for its slot
+        val waited =
+            when (trySlot()) {
+                true -> 0L
+                false -> return WinPacAnswer.Failed
+                null -> waitForSlot() ?: return WinPacAnswer.Failed
+            }
+        // RUNNING until the call ends (ENDED) or it is counted as one that overran first (OVERRAN)
         val state = AtomicInt(RUNNING)
         val call = GlobalScope.async(Dispatchers.IO) { block() }
         call.invokeOnCompletion {
-            // overran first: once no call is unfinished, none that overran is counted any more
-            if (!state.compareAndSet(RUNNING, ENDED)) overran.decrementAndFetch()
-            inFlight.update { it - 1 }
+            val late = !state.compareAndSet(RUNNING, ENDED)
+            calls.update { Calls(it.unfinished - 1, if (late) it.overran - 1 else it.overran) }
+        }
+
+        fun countAsOverran() {
+            if (call.isCompleted) return
+            // counted before the state says so, so the end's decrement never comes first
+            calls.update { it.copy(overran = it.overran + 1) }
+            if (!state.compareAndSet(RUNNING, OVERRAN)) calls.update { it.copy(overran = it.overran - 1) }
         }
         var answered = false
         try {
-            withTimeoutOrNull(timeoutMillis) {
+            withTimeoutOrNull(timeoutMillis - waited) {
                 call.await()
                 answeredForTest?.invoke()
             }
@@ -201,13 +213,55 @@ internal class BoundedPac(
             answered = answer != null
             return answer ?: WinPacAnswer.Failed
         } finally {
-            if (!answered && !call.isCompleted) {
-                // counted before the state says so, so the end's decrement never comes first
-                overran.incrementAndFetch()
-                if (!state.compareAndSet(RUNNING, OVERRAN)) overran.decrementAndFetch()
+            if (!answered) {
+                if (waited == 0L) {
+                    countAsOverran()
+                } else {
+                    // it started that much later than its lookup: what it has left of its own bound
+                    GlobalScope.launch {
+                        withTimeoutOrNull(waited) { call.join() }
+                        countAsOverran()
+                    }
+                }
             }
         }
     }
+
+    /** Counts one more call; false when none may start (one that overran runs), null when [MAX_IN_FLIGHT] run. */
+    private fun trySlot(): Boolean? {
+        while (true) {
+            val c = calls.value
+            when {
+                c.overran > 0 -> return false
+                c.unfinished >= MAX_IN_FLIGHT -> return null
+                calls.compareAndSet(c, c.copy(unfinished = c.unfinished + 1)) -> return true
+            }
+        }
+    }
+
+    /** Waits for a slot: how long that took (at least 1 ms), or null when none came within [timeoutMillis] or may be had. */
+    private suspend fun waitForSlot(): Long? {
+        val asked = time.markNow()
+        var slot: Boolean? = null
+        try {
+            withTimeoutOrNull(timeoutMillis) {
+                while (slot == null) {
+                    calls.first { it.overran > 0 || it.unfinished < MAX_IN_FLIGHT }
+                    slot = trySlot()
+                }
+            }
+        } catch (e: CancellationException) {
+            if (slot == true) giveSlotBack() // cancelled as it got the slot
+            throw e
+        }
+        val millis = asked.elapsedNow().inWholeMilliseconds.coerceAtLeast(1)
+        if (slot != true) return null
+        if (millis < timeoutMillis) return millis
+        giveSlotBack()
+        return null
+    }
+
+    private fun giveSlotBack() = calls.update { it.copy(unfinished = it.unfinished - 1) }
 
     internal companion object {
         const val MAX_IN_FLIGHT: Int = 4
