@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -138,7 +139,9 @@ public class TlsConnection private constructor(
 
     /**
      * Plaintext from the peer. Closed cleanly after `close_notify`; closed with a [TlsException] on any other end, with a
-     * [CancellationException] when the connection's job was cancelled (also before its reader pump first ran). A cancel of
+     * [CancellationException] when the connection's job was cancelled (also before its reader pump first ran). When this
+     * side's writes failed (the transport's, or [output] cancelled with a cause), what the peer sent before is read first
+     * all the same, then that failure. A cancel of
      * it without a cause ends it with an IOException, never cleanly: only `close_notify` is a clean end.
      */
     public val input: ByteReadChannel get() = inputView
@@ -600,6 +603,28 @@ public class TlsConnection private constructor(
     private fun failureOf(e: Throwable): TlsException =
         e as? TlsException ?: TlsException.Protocol(null, e.message ?: "transport failure", e)
 
+    /** What ended this side's writes ([writesFailed]); the reader pump ends [input] with it. */
+    @Volatile private var writeFailure: TlsException? = null
+
+    /** The job the reader pump waits for the transport's input under: [writesFailed] cancels it, which ends that wait alone. */
+    private val transportWait = Job(scope.coroutineContext[Job])
+
+    /**
+     * The writer or the drainer pump failed: the connection is over. The application's writer gets the failure at once: with
+     * nobody draining the output any more, a writer of a long body would wait on a full buffer for good, holding its
+     * connection. [input] is the reader pump's to end, as at any other failure: what the peer sent before it (an early
+     * answer to that body) is the application's first, then the failure.
+     */
+    private fun writesFailed(e: Throwable) {
+        val failure = failureOf(e)
+        if (writeFailure == null) writeFailure = failure
+        outputChannel.cancel(failure)
+        transportWait.cancel()
+    }
+
+    /** The ciphertext the transport holds now; none of a failed one's, whose cause ktor's readBuffer throws. */
+    private fun transportHolds(): Int = runCatching { transportIn.availableForRead }.getOrDefault(0)
+
     private suspend fun feed(
         buf: ByteArray,
         n: Int,
@@ -705,10 +730,8 @@ public class TlsConnection private constructor(
             while (drainRequests.receiveCatching().isSuccess) drainToTransport()
         } catch (e: Throwable) {
             if (cancelledItself(e)) throw e
-            val failure = failureOf(e)
-            drained.close(failure)
-            inputChannel.cancel(failure)
-            outputChannel.cancel(failure)
+            writesFailed(e) // before the reader pump sees [drained] closed: it ends the input with that failure
+            drained.close()
         }
     }
 
@@ -729,6 +752,24 @@ public class TlsConnection private constructor(
         var recordsInPass = 0
         var dataReadsInPass = 0
         var firstPass = true
+        var readsLeft = READ_AFTER_WRITE_FAILURE
+
+        /**
+         * Waits until the transport has input, ended or failed. Once this side's writes failed it waits no more: what the
+         * transport already holds is read, up to a bound (the peer may never stop sending), then the write's failure ends
+         * the input.
+         */
+        suspend fun awaitTransport() {
+            if (writeFailure == null && transportHolds() == 0) {
+                try {
+                    withContext(transportWait) { transportIn.awaitContent() }
+                } catch (e: Throwable) {
+                    if (cancelledItself(e)) throw e
+                    // else the writes failed (below), or the transport did: the read that follows reports it
+                }
+            }
+            writeFailure?.let { if (readsLeft <= 0 || transportHolds() == 0) throw it }
+        }
 
         // a ticket that preceded these bytes is cached before the application sees them: a client that reads one response
         // and closes would otherwise cancel this pump first
@@ -754,7 +795,7 @@ public class TlsConnection private constructor(
             have = 0
         }
 
-        /** Reads every record ksl can decrypt now; false when the input ended (close_notify, or the drainer failed). */
+        /** Reads every record ksl can decrypt now; false when the input ended (close_notify). */
         suspend fun decryptAvailable(): Boolean {
             while (true) {
                 if (plain.size - have < MAX_PLAINTEXT_RECORD) deliver()
@@ -804,8 +845,8 @@ public class TlsConnection private constructor(
                         // fed are read once the drainer made room, not when the transport brings more input
                         drained.tryReceive()
                         drainRequests.trySend(Unit)
-                        // closed when the drainer failed, which ended the input with its failure
-                        if (drained.receiveCatching().isClosed) return false
+                        // closed when the drainer failed: no room comes any more, and nothing more can be read
+                        if (drained.receiveCatching().isClosed) throw checkNotNull(writeFailure)
                     }
 
                     r == -KslConst.EOF -> {
@@ -844,6 +885,7 @@ public class TlsConnection private constructor(
                 recordsInPass = 0
                 dataReadsInPass = 0
                 deliver()
+                awaitTransport()
                 var n = transportIn.readAvailable(cipher, 0, cipher.size)
                 if (n < 0) {
                     // a failed transport (a reset) answers -1 too: its failure stays the cause
@@ -864,6 +906,7 @@ public class TlsConnection private constructor(
                     if (cancelledItself(e)) throw e
                     // else reported by the next pass's first read
                 }
+                if (writeFailure != null) readsLeft -= n
                 var off = 0
                 while (off < n) {
                     // a record's worth at a time: ksl's pair takes some 17 KiB, and the JNI layer copies all it is offered
@@ -982,11 +1025,7 @@ public class TlsConnection private constructor(
             e: Throwable,
         ) {
             if (cancelledItself(e)) throw e
-            val failure = failureOf(e)
-            inputChannel.cancel(failure)
-            // the application's writer too: with nobody draining the output channel any more, a writer of a long body would
-            // wait on a full buffer forever, holding its connection (a peer gone mid-response; found by the soak)
-            outputChannel.cancel(failure)
+            writesFailed(e)
         }
     }
 
@@ -1239,7 +1278,9 @@ public class TlsConnection private constructor(
         // the reader pump ends on the peer's close_notify; never read the input channel here (its consumer may be mid-read)
         val awaitPeer: suspend () -> Unit = {
             val reader = readerJob
-            if (reader != null && stopAwaitingPeer?.isCompleted != true) {
+            // after a failed write no close_notify went out, and the peer owes none: the reader pump may only wait for the
+            // application now
+            if (reader != null && writeFailure == null && stopAwaitingPeer?.isCompleted != true) {
                 if (stopAwaitingPeer == null) {
                     reader.join()
                 } else {
@@ -1445,6 +1486,12 @@ public class TlsConnection private constructor(
          * TLS socket reads out after a fatal alert and as the Ktor server reads of a request body its handler left unread.
          */
         internal const val INPUT_DROP_LIMIT: Long = 256 * 1024
+
+        /**
+         * The most ciphertext the reader pump still takes from the transport once this side's writes failed: 2 MiB, more
+         * than a ktor channel holds when its writer flushes (1 MiB).
+         */
+        internal const val READ_AFTER_WRITE_FAILURE: Int = 2 * 1024 * 1024
 
         /** Ciphertext the reader pump takes from the transport, and plaintext it gathers, per pass. */
         internal const val READ_CHUNK: Int = 64 * 1024

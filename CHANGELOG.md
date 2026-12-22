@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS over TCP: what the peer sent before this side's writes failed stays readable: `TlsConnection.input` delivers it, then
+  the failure. A server that answers early and closes under a request body still being written (413, 401) had its answer
+  dropped with the first failed write.
 - TLS over TCP: a transport or an output that fails with a `CancellationException` of someone else (the socket's owner was
   cancelled, the application cut its stream with one) fails the connection as any other failure does: `input` and
   `output` of a `TlsConnection` end with a `TlsException`, and so does a handshake. Such a cancellation ended the pump

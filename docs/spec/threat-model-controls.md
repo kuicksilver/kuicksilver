@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>105 controls in 43 test classes</summary>
+<details><summary>108 controls in 44 test classes</summary>
 
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
@@ -71,6 +71,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `StreamStateTest`: `negative_repeatedResetRaisesOneEvent`, `negative_theRecordOfRetiredFinalSizesIsBounded`
 - `TlsIncompleteMessageTest`: `negative_aShutdownOverAHeldWriteIsBounded`, `negative_aWriteAfterTheTransportEndedOnAnIncompleteMessageFails`, `negative_aWriteHeldAsTheTransportEndsFails`, `negative_aWriteWaitsForTheRestOfAMessageWithoutRetrying`, `negative_anAlertInsideTheMessageEndsAHeldWrite`, `negative_everyFurtherPieceIsOneMoreTryAtMost`
 - `TlsShutdownReleasesTest`: `negative_aFailedAfterSentReleasesTheSession`, `negative_aShutdownCancelledWhileItDrainsReleasesTheSession`, `negative_aShutdownCancelledWhileItWaitsForThePeerReleasesTheSession`, `negative_aShutdownInACancelledCoroutineReleasesTheSession`
+- `TlsWriteFailureTest`: `negative_aFailedWriteEndsAnIdleInput`, `negative_aShutdownAfterAFailedWriteDoesNotWaitForTheApplication`, `negative_whatIsReadAfterAFailedWriteIsBounded`
 - `WtTurnsTest`: `negative_costOverTheQuantumIsRefused`
 
 </details>
@@ -120,7 +121,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>155 controls in 51 test classes</summary>
+<details><summary>157 controls in 51 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -164,7 +165,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `TlsConnectionTest`: `negative_aCancelledJobFailsTheInputWithACauseEveryRuntimeKeeps`, `negative_aFailedServerOutputSendsInternalError`, `negative_aJobCancelledBeforeTheReaderPumpRanFailsTheChannelsWithTheCancellation`
 - `TlsDeliveringReadTest`: `negative_aReadAfterTheAbortGetsTheDeliveredBytesThenTheLocalClose`, `negative_aSecondReadChannelIsRefused`, `negative_anAbortUnderABusyRelayDeliversThenThrows`, `negative_connectionInputAfterTheFailureThrows`, `negative_copyToAfterTheFailureThrows`, `negative_copyToLimitAfterTheFailureThrows`, `negative_copyToLimitWaitingAtTheFailureThrows`, `negative_copyToWaitingAtTheFailureThrows`, `negative_discardAfterTheFailureThrows`, `negative_discardWaitingAtTheFailureThrows`, `negative_ktorsOpenReadChannelOnATlsSocketIsRefused`, `negative_peekAfterTheFailureThrows`, `negative_peekWaitingAtTheFailureThrows`, `negative_readAvailableAfterTheFailureThrows`, `negative_readAvailableWaitingAtTheFailureThrows`, `negative_readBlockAfterTheFailureThrows`, `negative_readBlockWaitingAtTheFailureThrows`, `negative_readBufferAfterTheFailureThrows`, `negative_readBufferWaitingAtTheFailureThrows`, `negative_readLineAfterTheFailureThrows`, `negative_readLineWaitingAtTheFailureThrows`, `negative_readRemainingAfterTheFailureThrows`, `negative_readRemainingWaitingAtTheFailureThrows`
 - `TlsFailedStreamTest`: `negative_aCancelledStreamEndsWithInternalError`, `negative_aStreamFailingAsTheCloseBeginsEndsWithInternalError`
-- `TlsWriteFailureTest`: `negative_aCancelledTransportInputFailsTheInputWithATlsException`, `negative_aCancelledTransportOutputFailsTheOutput`, `negative_aCancelledTransportOutputMetByTheDrainerFailsBothChannels`, `negative_aTransportCancelledDuringTheHandshakeIsATlsFailure`, `negative_anOutputCancelledWithACancellationFailsTheConnection`
+- `TlsWriteFailureTest`: `negative_aCancelledTransportInputFailsTheInputWithATlsException`, `negative_aCancelledTransportOutputFailsTheOutput`, `negative_aCancelledTransportOutputMetByTheDrainerFailsBothChannels`, `negative_aTransportCancelledDuringTheHandshakeIsATlsFailure`, `negative_anOutputCancelledWithACancellationFailsTheConnection`, `negative_plaintextReceivedBeforeAFailedDrainIsDelivered`, `negative_plaintextReceivedBeforeAFailedWriteIsDelivered`
 - `TofuCommitTest`: `negative_tcpStoreThatFailsFailsTheConnection`
 - `TofuRuntimeTest`: `negative_aConnectionClosedAtOncePinsItsKeyAndAnotherKeyIsRefused`, `negative_aStoreThatFailsFailsTheConnection`, `negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout`
 - `TrailingBytesVerifyTest`: `negative_aLongerThanMinimalOuterLengthIsRefused`, `negative_applicationVerifierIsNotAskedAboutBytesAfterACertificate`, `negative_platformTrustRefusesBytesAfterACertificate`
