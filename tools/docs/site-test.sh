@@ -449,6 +449,16 @@ vneg misspelt 's/kuicksilver-bom:99.0.0/kuicksilver-bom:99.0.0.RC/' "installs io
 vneg swift 's/from: <span class="tok-s">"99.0.0"/from: <span class="tok-s">"98.0.0"/' "installs the Swift package 98.0.0"
 vneg download 's/download\/v99.0.0/download\/v98.0.0/' "names the download of 98.0.0"
 vneg unpublished 's/Back to/99.0.0, will be on <b>Maven<\/b> Central. Back to/' "says that 99.0.0 is not published"
+# every way our own files have said it, in a Markdown file too: the release's name marked up, a line break inside
+printf '%s\n' "$load" '
+said = lambda text, name="0.3.0", block=m.MD_FENCE: m.version_problems(text, name, name, block) != []
+for bad in ("0.3.0 is in preparation: until it is on Maven Central, use `0.3.0-rc1`.", "describe **0.3.0**, the\nrelease in preparation:", "`0.3.0` is still in preparation",
+            "**Until 0.3.0 is on Maven\nCentral**, build it", "> 0.3.0, the release\n> in preparation.", "0.3.0 is not yet on Maven Central", "0.3.0, will be on Maven Central"):
+    assert said(bad), bad
+for good in ("0.4.0 is in preparation", "0.3.0 is on Maven Central", "0.3.0-rc1 is in preparation", "10.3.0 is in preparation", "`0.3.0-rc1` until 0.3.0.1 is out", "0.3.0. In preparation: 0.4.0"):
+    assert not said(good), good
+assert not said("0.3.0 is in preparation", "dev") and not said("0.3.0 is in preparation", "0.3.0-rc1") and said("<p><b>0.3.0</b> is in\npreparation</p>", block=None)' | py_site \
+  && pass "version: every wording that calls the pages' own release unpublished is found, in HTML and in Markdown; another version's is not" || fail "version_problems wordings"
 # a page an older generator published, with the wrong version: `index` alone repairs it
 cp -R "$tmp/ver" "$tmp/verold"; sed -i.bak 's/bom:99.0.0/bom:98.0.0/' "$tmp/verold/99.0.0/guide/tls.html"; rm "$tmp/verold/99.0.0/guide/tls.html.bak"
 "${site[@]}" index "$tmp/verold" 2>/dev/null; diff -r "$tmp/ver" "$tmp/verold" > /dev/null \
@@ -483,10 +493,33 @@ read = lambda d: open(os.path.join(site, d, "guide/tls.html")).read()
 assert "Return to" in read("99.0.0") and "Return to" in read("latest") and "Back to" in read("dev")
 before = read("99.0.0"); m.landing(site); assert read("99.0.0") == before' | py_site "$tmp" "$tmp/ver" 2>/dev/null \
   && pass "corrections: applied to that version's page and its latest/ copy, once; negative_correctionNotApplied fails the check" || fail "corrections"
-# the repository's own words: the prerelease its documents call published is the one the site tells to install
-bad=""; for f in README.md docs/install.md docs/guide/quickstart.md; do
+# a page as a pattern: every page it matches is corrected and checked, HTML and Markdown and the llms files; a correction
+# whose text no page has is named, one of a page the version lacks is not
+printf '%s\n' "$load" '
+import contextlib, io, json, shutil
+tmp, src = sys.argv[1:]; site = os.path.join(tmp, "corrsite2"); shutil.copytree(src, site)
+m.CORRECTIONS_FILE = os.path.join(tmp, "corr2.json"); at = lambda *p: os.path.join(site, "99.0.0", *p); read = lambda *p: open(at(*p), encoding="utf-8").read()
+open(at("llms-full.txt"), "w").write("an old claim\n"); open(at("guide", "other.md"), "w").write("Back to it\n")
+fix = lambda page, find, new: {"version": "99.0.0", "page": page, "find": find, "replace": new, "why": "test"}
+def index(*fixes):
+    json.dump(fixes, open(m.CORRECTIONS_FILE, "w")); err = io.StringIO()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err): m.landing(site); return err.getvalue()
+good = [fix("guide/*.md", "Back to", "Return to"), fix("llms-full.txt", "old claim", "true one"), fix("guide/t*.html", "Back to", "Return to"), fix("guide/gone.html", "x", "y")]
+json.dump(good, open(m.CORRECTIONS_FILE, "w")); found = io.StringIO()
+with contextlib.redirect_stdout(found), contextlib.redirect_stderr(io.StringIO()): assert m.check(site) == 1
+for page in ("guide/tls.md", "guide/other.md", "guide/tls.html", "llms-full.txt"): assert f"99.0.0/{page}: a correction of corrections.json is not applied" in found.getvalue(), found.getvalue()
+assert index(*good) == "", "first run"; assert index(*good) == "", "second run"
+assert "Return to" in read("guide", "tls.md") and "Return to" in read("guide", "other.md") and "true one" in read("llms-full.txt") and "Return to" in read("guide", "tls.html")
+assert index(fix("guide/tls.html", "no such text", "its new text"), fix("guide/*.md", "nor this", "its new text"), fix("llms-full.txt", "nor that", "its new text")).splitlines() == [
+    f"site.py: 99.0.0/{p}: a correction of corrections.json finds nothing" for p in ("guide/tls.html", "guide/*.md", "llms-full.txt")]' | py_site "$tmp" "$tmp/ver" \
+  && pass "corrections: a pattern of pages, Markdown copies and llms files; negative_correctionFindsNothing is named" || fail "corrections of Markdown, by pattern"
+# the repository's own words: the prerelease its documents call published is the one the site tells to install; while that
+# one is a prerelease of the version in preparation they name it, and with a final release published they need not
+line="$(python3 -I tools/release/version.py default)"; line="${line%-SNAPSHOT}"
+bad=""; for f in README.md docs/install.md docs/guide/quickstart.md llms-small.txt; do
   named="$(tr '\n' ' ' < "$f" | sed 's/> //g' | grep -oE '\*\*[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)[0-9]+\*\*,([a-z ]*,)? is on Maven +Central' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+-[a-z]+[0-9]+' | sort -u)"
-  if grep -q 'release in preparation' "$f" && [ "$named" != "$pubv" ] || [ -n "$named" ] && [ "$named" != "$pubv" ]; then bad="$bad $f:${named:-none}"; fi
+  want=; if tr '\n' ' ' < "$f" | sed 's/> //g' | grep -q 'in preparation'; then case "$pubv" in "$line"-*) want="$pubv" ;; esac; fi
+  if [ "$named" != "$want" ] && [ "$named" != "$pubv" ]; then bad="$bad $f:${named:-none}"; fi
 done
 [ -z "$bad" ] && pass "version: README, install page and quickstart call $pubv published, as tools/docs/published-version does" || fail "published version in the documents" "$bad, the file has $pubv"
 
@@ -696,6 +729,7 @@ agentneg() { # <name> <file> <sed expression> <expected>
 agentneg mdDeadLink 0.3.0/guide/quic.md 's/(tls\.md#/(gone.md#/' 'gone.md#trust-on-first-use'
 agentneg mdDeadAnchor 0.3.0/guide/quic.md 's/(tls\.md#[a-z-]*/(tls.md#gone/' 'tls.md#gone (no anchor #gone)'
 agentneg mdAway 0.3.0/guide/quic.md 's|(tls\.md#|(https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/docs/guide/tls.md#|' 'https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/docs/guide/tls.md#trust-on-first-use: this version has the page'
+agentneg mdDeadOwnAnchor 0.3.0/guide/quic.md 's/(#limits-and-pipes)/(#gone)/' '#gone (no anchor #gone)'
 agentneg mdVersion 0.3.0/guide/index.md 's/kuicksilver-bom:0.3.0/kuicksilver-bom:0.2.0/' 'installs'
 agentneg llmsDeadLink llms.txt 's|latest/guide/quic\.md|latest/guide/gone.md|' 'https://kuicksilver.github.io/kuicksilver/latest/guide/gone.md'
 agentneg llmsVersion llms-small.txt 's/kuicksilver-bom:0.3.0/kuicksilver-bom:0.2.0/' 'installs'

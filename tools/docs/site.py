@@ -45,6 +45,8 @@ The pages need no script: the search box, the copy buttons and the collapsing of
 small script inside each page (SCRIPT below), which loads nothing from another site.
 """
 import argparse
+import fnmatch
+import glob
 import html
 import json
 import os
@@ -573,16 +575,19 @@ def version_problems(text, name, version, block=None):
                   if (m.group(3) or m.group(6)) != version]
     found += [f"names the download of {m.group(2)}, not of {version}" for m in DOWNLOAD.finditer(text) if m.group(2) != version]
     if kind_of(name) in ("final", "prerelease"):
-        plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", re.sub(r"<(script|style)\b.*?</\1>", "", text, flags=re.S)))
-        if re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\d),? (?:will be (?:published )?on Maven|is not (?:yet )?(?:on Maven|published)"
-                     r"|is the release in preparation)", plain):
+        plain = re.sub(r"<[^>]+>", "", re.sub(r"<(script|style)\b.*?</\1>", "", text, flags=re.S))
+        plain = re.sub(r"\s+", " ", re.sub(r"[*`]|^> ?", "", plain, flags=re.M))   # Markdown's marks
+        own = rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\d)"
+        if re.search(rf"{own},? (?:will be (?:published )?on Maven|is not (?:yet )?(?:on Maven|published)"
+                     rf"|(?:is )?(?:still )?(?:the release )?in preparation)|\buntil {own} is (?:out|published|on Maven)", plain, re.I):
             found.append(f"says that {name} is not published")
     return found
 
 
 def corrections():
     """tools/docs/corrections.json: [{version, page, find, replace, why}], texts of published pages that became untrue
-    after their tag, which never changes. `index` puts `replace` for `find` (HTML as the page has it)."""
+    after their tag, which never changes. `index` puts `replace` for `find` (HTML as the page has it; page may be a
+    pattern, guide/changelog*.html)."""
     try:
         with open(CORRECTIONS_FILE, encoding="utf-8") as f:
             data = json.load(f)
@@ -1860,6 +1865,14 @@ def refresh(out, entries):
         refresh_api(base, d)
         install = install_version(d, entries)
         fixes = [c for c in corrections() if c["version"] == d]
+        seen = {}   # correction -> whether a page it is for has its text, corrected before or now
+
+        def correct(rel, text):
+            for i, c in enumerate(fixes):
+                if fnmatch.fnmatchcase(rel, c["page"]):
+                    seen[i] = seen.get(i, False) or c["find"] in text or c["replace"] in text
+                    text = text.replace(c["find"], c["replace"])
+            return text
         has_start = os.path.isfile(os.path.join(base, QUICKSTART))
         has_verify = os.path.isfile(os.path.join(base, "verify", "index.html"))
         has_changes = os.path.isfile(os.path.join(base, CHANGELOG))
@@ -1921,11 +1934,7 @@ def refresh(out, entries):
                 text = SLINK.sub(slink, GLINK.sub(glink, VLINK.sub(vlink, REGION.sub(region, text))))
                 if rel.startswith("guide/"):
                     text = text if rel.startswith(f"guide/{HISTORY}") else write_versions(text, install)
-                    for c in (c for c in fixes if c["page"] == rel):
-                        if c["find"] in text:
-                            text = text.replace(c["find"], c["replace"])
-                        elif c["replace"] not in text:
-                            print(f"site.py: {d}/{rel}: a correction of corrections.json finds nothing", file=sys.stderr)
+                    text = correct(rel, text)
                 write_if_changed(path, text)
         copies = [os.path.join(base, "guide", f) for f in sorted(os.listdir(os.path.join(base, "guide")))
                   if f.endswith(".md")] if os.path.isdir(os.path.join(base, "guide")) else []
@@ -1934,12 +1943,9 @@ def refresh(out, entries):
             with open(path, encoding="utf-8") as f:
                 text = f.read()
             text = text if rel.startswith(f"guide/{HISTORY}") else write_versions(text, install, MD_FENCE)
-            for c in (c for c in fixes if c["page"] == rel):
-                if c["find"] in text:
-                    text = text.replace(c["find"], c["replace"])
-                elif c["replace"] not in text:
-                    print(f"site.py: {d}/{rel}: a correction of corrections.json finds nothing", file=sys.stderr)
-            write_if_changed(path, text)
+            write_if_changed(path, correct(rel, text))
+        for i in (i for i, found in seen.items() if not found):
+            print(f"site.py: {d}/{fixes[i]['page']}: a correction of corrections.json finds nothing", file=sys.stderr)
         if marked:
             write_if_changed(os.path.join(base, SEARCH_INDEX), search_index(base))
 
@@ -2264,9 +2270,9 @@ def check(out, version=None, baseline=None, undocumented=None, sources=None):
     names = {e["dir"]: e["dir"] for e in entries} | {"latest": latest}
     install = {n: install_version(e, entries) for n, e in names.items()}
     for c in corrections():
-        path = os.path.join(out, c["version"], c["page"])
-        if os.path.isfile(path) and c["find"] in open(path, encoding="utf-8", errors="replace").read():
-            broken.append((f'{c["version"]}/{c["page"]}', "a correction of corrections.json is not applied (site.py index)"))
+        for path in sorted(glob.glob(os.path.join(glob.escape(os.path.join(out, c["version"])), c["page"]))):
+            if c["find"] in open(path, encoding="utf-8", errors="replace").read():
+                broken.append((os.path.relpath(path, out).replace(os.sep, "/"), "a correction of corrections.json is not applied (site.py index)"))
     for d, _, files in os.walk(out):
         for f in sorted(files):
             if not f.endswith(".html"):
