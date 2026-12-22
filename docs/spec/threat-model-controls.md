@@ -122,7 +122,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>169 controls in 52 test classes</summary>
+<details><summary>170 controls in 53 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -133,6 +133,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ClientHostPinsTest`: `negative_aMismatchFailsOnEveryProtocolNamingTheHostAndTheChain`, `negative_aRedirectMeetsTheNewHostsPins`, `negative_aResumedConnectionIsHeldToThePins`, `negative_aTunnelCarriesTheOriginsPinsAndTheProxyHopItsOwn`, `negative_anAltSvcAlternativeMeetsTheOriginsPins`, `negative_anHttpsRecordTargetMeetsTheOriginsPins`, `negative_coalescingNeedsEqualPins`, `negative_h2CoalescesOnlyHostsWithEqualPins`, `negative_h3CoalescesOnlyHostsWithEqualPins`, `negative_noSpellingOfAPinnedHostEscapesThePins`, `negative_pinsNeverReplaceTheTrust`, `negative_pinsOnTofuOrCustomAreRefused`, `negative_pinsWithAPinnedTrustAreRefused`, `negative_proxyPinsWithAPinnedProxyTrustAreRefused`, `negative_theScopeIsLeafByDefault`, `negative_zeroRttIsHeldToThePins`
 - `ClientTls12JdkServerTest`: `negative_pinsHoldOverTls12`
 - `ClientTls12KslServerTest`: `negative_pinsHoldOverTls12`
+- `EngineMainTest`: `negative_clientAuthKeyWithoutTheIdentityFilesRefused`
 - `H1CloseNotifyRuleTest`: `negative_aResponseRecordTheClientCannotDecryptEndsWithItsAlertAndAFin`, `negative_aWebSocketCloseThatCannotSendCloseNotifyResetsTheConnection`, `negative_anOrderlyClosePastItsBoundResetsTheConnection`
 - `HandshakeTest`: `negative_serverDefersOneRttUntilFinished`
 - `HostMatchTest`: `negative_commonNameIsNeverUsed`, `negative_dnsNameSpellingAnAddressIsNoIpId`, `negative_ipv4WithLeadingZerosIsNoAddress`, `negative_namesAndAddressesTheLeafDoesNotCarry`, `negative_partialWildcardMatchesNothing`

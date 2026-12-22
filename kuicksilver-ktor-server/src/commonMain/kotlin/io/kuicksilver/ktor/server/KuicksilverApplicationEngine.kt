@@ -4,6 +4,7 @@
 
 package io.kuicksilver.ktor.server
 
+import io.ktor.events.EventDefinition
 import io.ktor.events.Events
 import io.ktor.events.raiseCatching
 import io.ktor.network.sockets.InetSocketAddress
@@ -340,14 +341,15 @@ public class KuicksilverApplicationEngine(
         /**
          * The endpoint settings of every HTTP/3 listener beyond the server and admission the engine adds: the
          * `http3 { endpoint { } }` block, its connection ID length `expert { connectionIdLength }`, or the load balancer's.
-         * Throws IllegalArgumentException for an explicit length next to a load balancer, which dictates it.
+         * A new builder per call: what the engine adds for one listener, its TLS above all, never reaches another's. Throws
+         * IllegalArgumentException for an explicit length next to a load balancer, which dictates it.
          */
         @OptIn(ExperimentalKuicksilverApi::class)
         internal fun endpointBase(): QuicEndpointConfig.Builder {
             refuseDerivedEndpoint()
             val e = http3.endpoint
             val lb = e.loadBalancer
-            return e.endpointBuilder.also {
+            return e.endpointBuilder.build().toBuilder().also {
                 it.loops = e.loops
                 it.maxConnections = e.maxConnections
                 it.maxConnectionsPerIp = e.maxConnectionsPerIp
@@ -711,10 +713,17 @@ public class KuicksilverApplicationEngine(
             .check(*KTOR_ARTIFACTS.toTypedArray()) // docs/guide/ktor.md, "Supported Ktor versions"
         serverJob.start()
         startupJob.await()
-        monitor.raiseCatching(ServerReady, environment, environment.log) // the application's subscribers
+        raiseGuarded(ServerReady)
         if (wait) serverJob.join()
         return this
     }
+
+    /**
+     * Raises [event] to the application's subscribers. What one of them throws is logged and goes no further: a start still
+     * returns, and a stop still waits for the calls in flight (and no exception leaves the server's coroutine uncaught).
+     */
+    private fun raiseGuarded(event: EventDefinition<ApplicationEnvironment>) =
+        logGuarded { monitor.raiseCatching(event, environment, environment.log) }
 
     /** Starts the server and blocks until it listens; with [wait] true it also blocks until it stops. */
     override fun start(wait: Boolean): ApplicationEngine = runBlocking { startSuspend(wait) }
@@ -910,7 +919,6 @@ public class KuicksilverApplicationEngine(
             }
         }
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun initServerJob(): Job {
         val stopRequest = stopRequest
         val startupJob = startupJob
@@ -980,14 +988,16 @@ public class KuicksilverApplicationEngine(
                     resolvedConnectorsDeferred.complete(resolved)
                 } catch (cause: Throwable) {
                     servers.forEach { it.rootJob.cancel() }
+                    // their sockets are released before the start throws, so that another one can bind the ports: a connector
+                    // still binding notices the cancellation only afterwards, and closes what it bound itself ([startTcp])
+                    withContext(NonCancellable) {
+                        withTimeoutOrNull(RELEASE_WAIT) { servers.forEach { it.rootJob.join() } }
+                            ?: logGuarded { log.warn("a connector of the failed start was not released within $RELEASE_WAIT") }
+                    }
                     // connectors that never started are no part of the probe's count
                     servers.forEach { tcpConnectionsForProbe -= it.connections }
                     servers.forEach { tcpLimitsForProbe -= it.limits }
                     servers.forEach { tcpSelectorsForTest -= it.selector }
-                    // an endpoint bound next to its TCP socket but not yet serving (another connector failed) is closed here
-                    servers.forEach { srv ->
-                        runCatching { srv.h3Endpoint.getCompleted() }.getOrNull()?.let { e -> if (h3.none { it.endpoint === e }) e.close() }
-                    }
                     h3.forEach {
                         it.acceptJob.cancel()
                         it.connections.cancel()
@@ -1023,7 +1033,7 @@ public class KuicksilverApplicationEngine(
                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                     for (c in l.live()) launch { runCatching { stopGoAway(c) } }
                 }
-                withContext(userDispatcher) { monitor.raise(ApplicationStopPreparing, environment) }
+                withContext(userDispatcher) { raiseGuarded(ApplicationStopPreparing) }
                 servers.map { it.rootJob }.joinAll()
                 h3.forEach { l ->
                     l.acceptJob.join()

@@ -4105,6 +4105,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeaders
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeadersTest.ownHostFieldKeptAndNoneWithoutAuthority
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeadersTest.splitCookiesJoinedTheSameOnEveryPath
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerClientCaReloadTest.tcpAndQuicVerifyAgainstTheReloadedBundleKeepOpenConnections
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.aConnectorsIdentityReplacesTheEnginesWatchedFiles
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.aConnectorsTlsOverridesTheEnginesAndInheritsTheRest
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.aNullValueIsNoSource
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.anOwnLoggerTakesTheEnginesLines
@@ -4112,11 +4113,13 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMa
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.connectorAndProxyOptionsReachTheListener
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.defaultConnectors
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.defaults
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.everyHttp3ListenerHasAnEndpointConfigurationOfItsOwn
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.extendedConnectFollowsWhatNeedsIt
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.http2BlockReachesTheConnections
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.http3AdvertisingOptionsReachTheConfiguration
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.http3BlocksReachTheListeners
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.http3IdleTimeoutReachesTheConfiguration
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_aConnectorsOwnReloadIntervalNextToItsIdentityIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_aDerivedOptionFailsTheStart
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_aTlsConnectorWithoutAnIdentityFailsTheStart
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_clientAuthWithoutTrustIsRefused
@@ -4544,6 +4547,13 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAl
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.negative_anH3OnlyNameIsRefusedOverTcpWithNoApplicationProtocol
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.negative_h3IsNeverSelectedOverTcp
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.theConnectorsTcpConfigurationsTakeHttp11ForAClientWithoutAlpn
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.everyConnectorsHttp3PortHasItsOwnTls
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.negative_aFailedStartReleasesTheEndpointOfAConnectorThatIsBound
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.negative_aFailedStartReleasesTheEndpointOfAConnectorThatIsStillBinding
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.negative_aStopDuringTheStartReleasesTheEndpointThatWasBeingBound
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.negative_aSubscriberThatThrowsKeepsTheGracePeriodOfCallsInFlight
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.negative_aTlsConfigurationQuicRefusesFailsTheStartBeforeItsPortIsBound
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.theHttp3ListenerIsRegisteredBeforeItsAcceptLoopRuns
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.aFailedTlsHandshakeIsLoggedAtDebug
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.certificateKeyTypeIsRead
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.h2OverTls12WhenHttp2On
@@ -4917,6 +4927,7 @@ kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.EngineMainTest.ht
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.EngineMainTest.keyExchangeGroupsKeySetsTheServersGroups
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.EngineMainTest.keyExchangeGroupsKeyTakesASeparatedString
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.EngineMainTest.ktorSslKeysOnJvm
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.EngineMainTest.negative_clientAuthKeyWithoutTheIdentityFilesRefused
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.EngineMainTest.negative_clientCaKeyCombinationsRefused
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.EngineMainTest.negative_clientCaKeysWithSslPortRefused
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.EngineMainTest.negative_combinedPemRefusedAtStartupWithReloadInterval
@@ -4984,6 +4995,7 @@ kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerDefaultAlpn
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerDefaultAlpnJvmTest.defaultTlsConnectorNegotiatesH2
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerH2JdkClientTest.jdkClientOverH2
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerH2JdkClientTest.oversizedFieldSectionGets431WithDate
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerPemFilesJvmTest.aConnectorsOwnIdentityNextToTheEnginesWatchedFiles
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerPemFilesJvmTest.negative_aCombinedPemIsRefusedWithReloadInterval
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerPemFilesJvmTest.renewedFilesAreServedWithoutRestart
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerTls12JdkClientTest.jdkTls12ClientOverH2

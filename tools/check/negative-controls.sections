@@ -466,6 +466,7 @@
 3.17 negative_cleanlyEndedStreamsGiveCreditBackUnread
 3.14 negative_clearAmongAlternativesInvalidatesThemAll
 3.18 negative_clearRemovesEveryOriginOnDisk
+3.6 negative_clientAuthKeyWithoutTheIdentityFilesRefused
 3.6 negative_clientAuthOnlyLeafIsNoServer
 3.6 negative_clientAuthWithoutTrustIsRefused
 3.9 negative_clientChosenVersionMismatchesInitial

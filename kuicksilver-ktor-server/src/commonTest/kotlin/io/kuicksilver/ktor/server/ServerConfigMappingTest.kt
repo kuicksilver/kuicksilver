@@ -11,6 +11,7 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.QuicLbConfig
+import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.tls.CipherSuites
 import io.kuicksilver.tls.ClientAuth
 import io.kuicksilver.tls.KeyExchangeGroups
@@ -515,6 +516,121 @@ class ServerConfigMappingTest {
         assertSame(base, inherited.tls, "no block of its own: the engine's TLS itself")
         (engineId as AutoCloseable).close()
         (ownId as AutoCloseable).close()
+    }
+
+    /** The engine's TLS as resolved from `tls { pemFiles(...); reloadInterval = 1.hours }`. */
+    private fun watchedEngineTls(): ResolvedServerTls {
+        val id = ServerFixtures.identity()
+        return ResolvedServerTls(
+            identity = id,
+            clientAuth = ClientAuth.None,
+            trust = null,
+            cipherSuites = CipherSuites.Default,
+            sniSelector = null,
+            ocspStapling = null,
+            versions = TlsVersions.Tls13,
+            keyExchangeGroups = KeyExchangeGroups.Default,
+            echKeys = null,
+            sessionTickets = SessionTicketConfig.Default,
+            keylog = null,
+            reloadInterval = 1.hours,
+            identityFiles = "chain.pem" to "key.pem",
+            ownedIdentity = id,
+        )
+    }
+
+    private fun connectorTls(
+        base: ResolvedServerTls,
+        vararg blocks: ServerTlsConfig.() -> Unit,
+    ) = KuicksilverTlsConnector
+        .Builder()
+        .apply { blocks.forEach { tls(it) } }
+        .build()
+        .resolved(base)
+        .tls
+
+    /**
+     * An identity of the connector's own replaces the engine's also when that one is read from files and watched: the
+     * inherited interval is there for files the block names itself, and asks for none. The engine keeps watching its own.
+     */
+    @Test fun aConnectorsIdentityReplacesTheEnginesWatchedFiles() {
+        val base = watchedEngineTls()
+        val ownId = ServerFixtures.identity()
+        val own = connectorTls(base, { identity = ownId })
+        assertSame(ownId, own.identity)
+        assertNull(own.identityFiles, "nothing to watch for it")
+        assertNull(own.reloadableIdentity)
+        assertEquals(false, own.inheritedIdentityFiles)
+        assertEquals(1.hours, own.reloadInterval, "the engine's, for the block's own clientCaFile and ocspStaplingFile")
+        assertSame(ownId, connectorTls(base, { cipherSuites = CipherSuites.Default }, { identity = ownId }).identity, "a second block")
+        assertNull(connectorTls(base, { reloadInterval = null }, { identity = ownId }).reloadInterval, "turned off")
+        // the files' identity stays the engine's to watch, with an interval of the block's own too
+        for (inherits in listOf(connectorTls(base, { clientAuth = ClientAuth.None }), connectorTls(base, { reloadInterval = 1.minutes }))) {
+            assertSame(base.identity, inherits.identity)
+            assertEquals(true, inherits.inheritedIdentityFiles)
+            assertNull(inherits.identityFiles)
+        }
+        (ownId as AutoCloseable).close()
+        base.closeOnStop!!.close()
+    }
+
+    /** An interval the connector's block sets itself still needs files of its own next to an identity that has none. */
+    @Test fun negative_aConnectorsOwnReloadIntervalNextToItsIdentityIsRefused() {
+        val base = watchedEngineTls()
+        val ownId = ServerFixtures.identity()
+        val blocks =
+            listOf<ServerTlsConfig.() -> Unit>(
+                {
+                    identity = ownId
+                    reloadInterval = 1.hours // the engine's value, but set here
+                },
+                {
+                    reloadInterval = 1.minutes
+                    identity = ownId
+                },
+            )
+        for (block in blocks) {
+            val e = assertFailsWith<IllegalArgumentException> { connectorTls(base, block) }
+            assertTrue(e.message!!.startsWith("tlsConnector { tls { reloadInterval } watches the files of"), e.message)
+        }
+        (ownId as AutoCloseable).close()
+        base.closeOnStop!!.close()
+    }
+
+    /** What the engine adds for one listener (its TLS above all) stays that listener's: the next one starts from the user's options. */
+    @Test fun everyHttp3ListenerHasAnEndpointConfigurationOfItsOwn() {
+        val c =
+            config {
+                http3 {
+                    endpoint {
+                        maxConnections = 77
+                        expert {
+                            initialAdmissionQueue = 9
+                            rejectInitialFromReflectivePorts = false
+                            statelessPerAddressPerSecond = 3
+                            statelessTotalPerSecond = 33
+                        }
+                    }
+                }
+            }
+        val first = c.endpointBase()
+        val second = c.endpointBase()
+        val id = ServerFixtures.identity()
+        first.server = QuicServerConfig.Builder(testConnector { tls { identity = id } }.tlsConfig(listOf("h3"))).build()
+        first.maxConnections = 1
+        first.expert.initialAdmissionQueue = 1
+        first.observability.logger = KuicksilverLogger.None
+        for (other in listOf(second, c.endpointBase())) {
+            assertNotSame(first, other)
+            assertNull(other.server, "the first listener's TLS")
+            assertSame(KuicksilverLogger.Default, other.observability.logger)
+            assertEquals(77, other.maxConnections)
+            assertEquals(9, other.expert.initialAdmissionQueue)
+            assertEquals(false, other.expert.rejectInitialFromReflectivePorts)
+            assertEquals(3, other.expert.statelessPerAddressPerSecond)
+            assertEquals(33, other.expert.statelessTotalPerSecond)
+        }
+        (id as AutoCloseable).close()
     }
 
     @Test fun connectorAndProxyOptionsReachTheListener() {

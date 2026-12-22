@@ -1440,6 +1440,46 @@ class EngineMainTest {
         }
 
     /**
+     * `kuicksilver.tls.clientAuth` without the identity files is refused, as every `kuicksilver.tls` key is: with Ktor's own
+     * `-sslPort`, or on a cleartext port, no port would ask for the client certificates it names.
+     */
+    @Test fun negative_clientAuthKeyWithoutTheIdentityFilesRefused() {
+        val cert = CertificateFactory.getInstance("X.509").generateCertificate(TestCerts.server.inputStream())
+        val pk = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(TestCerts.serverKey))
+        val ksFile = File(dir, "client-auth-server.p12")
+        KeyStore.getInstance("PKCS12").apply {
+            load(null, null)
+            setKeyEntry("mykey", pk, "pw".toCharArray(), arrayOf(cert))
+            ksFile.outputStream().use { store(it, "pw".toCharArray()) }
+        }
+        val plain =
+            arrayOf(
+                "-host=127.0.0.1",
+                "-port=0",
+                "-P:ktor.application.modules.size=1",
+                "-P:ktor.application.modules.0=$module",
+            )
+        val ssl =
+            plain +
+                arrayOf(
+                    "-sslPort=0",
+                    "-sslKeyStore=${ksFile.path}",
+                    "-P:ktor.security.ssl.keyStorePassword=pw",
+                    "-P:ktor.security.ssl.privateKeyPassword=pw",
+                )
+        for (args in listOf(plain, ssl)) {
+            EngineMain.createServer(args).engine // the rest of the configuration is accepted
+            for (value in listOf("required", "optional", "none", "sometimes")) {
+                val e =
+                    assertFailsWith<IllegalArgumentException>(value) {
+                        EngineMain.createServer(args + "-P:kuicksilver.tls.clientAuth=$value").engine
+                    }
+                assertEquals("kuicksilver.tls.clientAuth needs kuicksilver.tls.certificateChain and privateKey", e.message)
+            }
+        }
+    }
+
+    /**
      * Ktor's sslConnector (`-sslPort`) takes client certificates from its own trustStore: EngineMain's client CA keys would not
      * apply to it, so the start is refused instead of serving that port without them.
      */

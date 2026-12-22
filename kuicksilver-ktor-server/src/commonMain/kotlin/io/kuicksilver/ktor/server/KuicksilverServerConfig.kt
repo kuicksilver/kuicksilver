@@ -119,8 +119,10 @@ public class ServerTlsConfig internal constructor() {
      * reads a second apart agree and the key matches it; a failure keeps what is in use, is logged, and is retried after 1 s,
      * then twice as long each time up to this interval. New handshakes get the new certificate, running connections keep
      * theirs (docs/guide/engine-tls.md, "Certificate rotation"). It needs [pemFiles]: the start fails without them (call
-     * `TlsIdentity.Reloadable.reload` yourself for an identity of your own). With it a chain file that also holds the
-     * private key is refused, as the watcher would refuse it. At least 1 second.
+     * `TlsIdentity.Reloadable.reload` yourself for an identity of your own). A connector's block that sets no interval has
+     * the engine's, which asks for no [pemFiles] there: next to an [identity] of the connector's own it serves the block's
+     * [clientCaFile] and [ocspStaplingFile]. With it a chain file that also holds the private key is refused, as the watcher
+     * would refuse it. At least 1 second.
      *
      * @throws IllegalArgumentException when set below 1 second.
      */
@@ -128,7 +130,11 @@ public class ServerTlsConfig internal constructor() {
         set(value) {
             require(value == null || value >= 1.seconds) { "tls { reloadInterval } must be at least 1 second, or null" }
             field = value
+            inheritedReloadInterval = false
         }
+
+    /** Whether [reloadInterval] is the engine's ([inherit]), not one this block set. */
+    private var inheritedReloadInterval = false
 
     /**
      * Ask for ([ClientAuth.Optional]) or require ([ClientAuth.Required]) a client certificate; [ClientAuth.None] by default.
@@ -324,6 +330,7 @@ public class ServerTlsConfig internal constructor() {
         clientTrustValue = base.trust
         ocspValue = base.ocspStapling
         reloadInterval = base.reloadInterval
+        inheritedReloadInterval = true
         clientAuth = base.clientAuth
         versions = base.versions
         cipherSuites = base.cipherSuites
@@ -343,7 +350,8 @@ public class ServerTlsConfig internal constructor() {
         val reload = reloadInterval
         val files = identityFiles
         val inheritedFiles = inheritedIdentityFiles && identitySource == Source.None
-        require(reload == null || files != null || inheritedFiles) {
+        // the engine's interval came with the engine's files: next to an identity of the connector's own there are none to ask for
+        require(reload == null || files != null || inheritedFiles || inheritedReloadInterval) {
             "$where { reloadInterval } watches the files of $where { pemFiles(...) }: set them, or call " +
                 "TlsIdentity.Reloadable.reload yourself for an identity of your own"
         }

@@ -325,7 +325,7 @@ public object EngineMain {
         val chain = k.value("kuicksilver.tls.certificateChain")
         val key = k.value("kuicksilver.tls.privateKey")
         require((chain == null) == (key == null)) { "kuicksilver.tls.certificateChain and kuicksilver.tls.privateKey go together" }
-        for (needs in listOf("reloadInterval", "clientCa", "versions", "keyExchangeGroups", "ocspStapling", "echKeys")) {
+        for (needs in listOf("reloadInterval", "clientAuth", "clientCa", "versions", "keyExchangeGroups", "ocspStapling", "echKeys")) {
             require(chain != null || config.propertyOrNull("kuicksilver.tls.$needs") == null) {
                 "kuicksilver.tls.$needs needs kuicksilver.tls.certificateChain and privateKey"
             }

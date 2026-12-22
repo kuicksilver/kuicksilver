@@ -143,11 +143,11 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
             try {
                 return bindTcp(selector, l.config.host, port) to endpoint
             } catch (e: CancellationException) {
-                releaseFailedPair(endpoint)
+                releaseUnserved(endpoint)
                 throw e
             } catch (e: Throwable) {
                 // released before the next attempt and before the start returns: its UDP port is free again then
-                releaseFailedPair(endpoint)
+                releaseUnserved(endpoint)
                 if (!mayBeTaken(e)) throw e
                 log.debug("TCP port $port is taken ($e); trying another TCP + UDP pair")
                 last = e
@@ -199,18 +199,18 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
 }
 
 /**
- * Closes the HTTP/3 endpoint of a pair that failed and waits until its UDP socket is released, also when cancelled, for at
- * most [RELEASE_WAIT]: a release that hangs must not hold the start; it is logged and the start goes on.
+ * Closes the HTTP/3 [endpoint] of a pair, or of a start, that failed and waits until its UDP socket is released, also when
+ * cancelled, for at most [RELEASE_WAIT]: a release that hangs must not hold the start; it is logged and the start goes on.
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-private suspend fun KuicksilverApplicationEngine.releaseFailedPair(endpoint: Http3Endpoint) =
+private suspend fun KuicksilverApplicationEngine.releaseUnserved(endpoint: Http3Endpoint) =
     withContext(NonCancellable) {
         withTimeoutOrNull(RELEASE_WAIT) { endpoint.closeAndJoin() }
-            ?: log.warn("the HTTP/3 endpoint on UDP ${endpoint.localAddress.port} was not released within $RELEASE_WAIT")
+            ?: logGuarded { log.warn("the HTTP/3 endpoint on UDP ${endpoint.localAddress.port} was not released within $RELEASE_WAIT") }
     }
 
-/** How long [releaseFailedPair] waits for a failed pair's endpoint. */
-private val RELEASE_WAIT: Duration = 5.seconds
+/** How long a start waits for sockets it gives up to be released: those of a failed pair, or of its connectors when it fails. */
+internal val RELEASE_WAIT: Duration = 5.seconds
 
 /**
  * Whether [e], from binding one side of an ephemeral TCP + UDP pair, may come from a port that is in use, so that another
@@ -229,9 +229,9 @@ internal fun KuicksilverApplicationEngine.startTcp(
     l: KuicksilverApplicationEngine.Listener,
     h3Ready: Job,
 ): TcpServer {
-    val h3 = l.tls?.let { http3Binder(it) }
-    // before anything is registered or launched: a TLS configuration the TLS layer refuses fails the start with nothing to undo
+    // before anything is registered or launched: a TLS configuration that TLS or QUIC refuses fails the start with nothing to undo
     val tlsConfig = l.tls?.let { tcpTlsConfig(it) }
+    val h3 = l.tls?.let { http3Binder(it) }
     val h3Endpoint = CompletableDeferred<Http3Endpoint?>()
     with(scope) {
         val socket = CompletableDeferred<ServerSocket>()
@@ -278,7 +278,13 @@ internal fun KuicksilverApplicationEngine.startTcp(
                 h3Endpoint.complete(endpoint)
                 server.use {
                     socket.complete(server)
-                    h3Ready.join()
+                    try {
+                        h3Ready.join()
+                    } finally {
+                        // until every connector is up the endpoint is this job's: a start that failed or was stopped meanwhile
+                        // (also while the bind ran, which does not notice a cancellation) leaves its UDP port bound otherwise
+                        if (endpoint != null && !h3Ready.isCompleted) releaseUnserved(endpoint)
+                    }
                     val port = (server.localAddress as? InetSocketAddress)?.port ?: l.config.port
                     // the last resort, as for HTTP/3 connections: a failure that still reaches a connection's coroutine
                     // is logged, not left to the thread's uncaught exception handler (a crash on Android, an abort on Native)
@@ -669,7 +675,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
  * Runs [line], a log line of the accept loop's last resort: what the application's logger throws is dropped (a virtual
  * machine error excepted), so a failing logger cannot carry the failure being reported out of the loop after all.
  */
-private inline fun logGuarded(line: () -> Unit) {
+internal inline fun logGuarded(line: () -> Unit) {
     try {
         line()
     } catch (e: Throwable) {

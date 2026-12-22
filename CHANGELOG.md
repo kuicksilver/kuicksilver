@@ -194,6 +194,24 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   that met it and left the channels open, so a writer of a long body waited for good.
 - TLS over TCP: `TlsConnection.shutdown()` releases the native session also when its caller is cancelled while it runs, or
   was cancelled before (`finally { tls.shutdown() }`); the connection stayed open then, and its native session with it.
+- Ktor server: an exception from a subscriber of `ApplicationStopPreparing` is logged, and the calls in flight keep their
+  grace period. It ended the graceful stop at once, cut them, and left the server's coroutine uncaught, which ends a
+  Kotlin/Native process.
+- Ktor server: a start that fails, or that is stopped before it is done, has closed the TCP socket and the HTTP/3 endpoint
+  of every connector when it returns, those that were still binding included. A UDP port could stay bound for the life of
+  the process, and the next start in it failed with "address already in use".
+- Ktor server: the HTTP/3 accept loop starts once its listener is registered, so a client that finished its handshake
+  while the server was still starting is served whatever the threads' timing.
+- Ktor server: with several TLS connectors, the HTTP/3 side of each always has its own connector's TLS (identity, client
+  certificate policy and trust, `sniSelector`, ECH keys). The connectors bind at the same time and shared one endpoint
+  configuration while they did, so one could start HTTP/3 with another's. The configuration is now made per connector
+  before any of its ports is bound, and one that QUIC refuses fails the start there.
+- Ktor server, `EngineMain`: `kuicksilver.tls.clientAuth` without `kuicksilver.tls.certificateChain` and `privateKey`
+  fails the start, as every other `kuicksilver.tls` key does. It was not read, so a port served with Ktor's `-sslPort`
+  asked for no client certificate although the key said `required`; there, set `ktor.security.ssl.trustStore`.
+- Ktor server: a connector with an `identity` of its own (`tlsConnector { tls { identity } }`) starts next to an engine
+  whose `tls { }` has `pemFiles` and `reloadInterval`. The interval the connector's block inherits asks for no `pemFiles`
+  there: it serves the block's own `clientCaFile` and `ocspStaplingFile`. Such a start failed with "watches the files of".
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and

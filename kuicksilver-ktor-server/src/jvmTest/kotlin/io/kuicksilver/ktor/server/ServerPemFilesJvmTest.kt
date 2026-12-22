@@ -114,6 +114,66 @@ class ServerPemFilesJvmTest {
             probe.close()
         }
 
+    /**
+     * A connector with an identity of its own next to an engine whose files are watched: it starts and serves that identity,
+     * and the client CA file its block names is watched at the engine's interval.
+     */
+    @Test fun aConnectorsOwnIdentityNextToTheEnginesWatchedFiles() =
+        serverTest {
+            val chain = pem("engine-chain.pem", TestCerts.toPem("CERTIFICATE", TestCerts.serverViaIntermediate))
+            val key = pem("engine-key.pem", TestCerts.toPem("PRIVATE KEY", TestCerts.serverViaIntermediateKey))
+            val ca = pem("connector-ca.pem", TestCerts.toPem("CERTIFICATE", TestCerts.testCa))
+            val server =
+                kuicksilverServer(null, configure = {
+                    tls {
+                        pemFiles(chain.path, key.path)
+                        reloadInterval = 1.hours
+                    }
+                    tlsConnector {
+                        host = "127.0.0.1"
+                        port = 0
+                        tls {
+                            identity = ServerFixtures.identity()
+                            clientCaFile(ca.path)
+                            clientAuth = ClientAuth.Optional
+                            settleForTest = Duration.ZERO
+                        }
+                    }
+                    http3 { enabled = false }
+                }) {}
+            ca.writeText(TestCerts.toPem("CERTIFICATE", TestCerts.otherCa)) // renewed after the configuration read it
+            server.startSuspend(false)
+            try {
+                val connector =
+                    server.engine
+                        .resolvedConnectors()
+                        .single() as KuicksilverTlsConnector
+                val trust = assertIs<TrustConfig.ReloadableCa>(connector.tls.trust)
+                val applied =
+                    withTimeoutOrNull(20.seconds) {
+                        while (trust.current.roots != listOf(Certificate(TestCerts.otherCa))) yield()
+                        true
+                    }
+                assertTrue(applied == true, "the watcher did not apply the connector's CA file within 20 s")
+                val selector = SelectorManager(Dispatchers.IO)
+                try {
+                    val socket =
+                        io.kuicksilver.ktor.network
+                            .connectTcp(selector, InetSocketAddress("127.0.0.1", connector.port))
+                            .tls(ServerFixtures.clientTls())
+                    try {
+                        assertEquals(Certificate(TestCerts.server), socket.peerCertificates[0], "the connector's own leaf")
+                    } finally {
+                        socket.close()
+                    }
+                } finally {
+                    selector.close()
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
     @Test fun negative_aCombinedPemIsRefusedWithReloadInterval() =
         serverTest {
             val keyText = TestCerts.toPem("PRIVATE KEY", TestCerts.serverKey)
