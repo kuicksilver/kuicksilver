@@ -1112,8 +1112,8 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   CRLF, version 2 at most `maxHeaderSize` (4096 by default, 232..65551), refused from its 16 fixed bytes before its body
   is read; within `headerTimeout` (5 s by default, at least 3 s as section 2 asks, cut to what is left of
   `requestHeaderTimeout` counted from accept, which must be at least 3 s on such a connector or the engine does not
-  start); every field checked as the spec defines it (no leading zeros in version 1 numbers, no zone IDs and no dotted tail in
-  TCP6, valid family and transport nibbles, a PROXY header only with the combinations section 2.2 lists and an address
+  start); every field checked as the spec defines it (no leading zeros in version 1 numbers, no zone IDs in
+  TCP6 and a dotted tail only in an IPv4-mapped address, checked as an IPv4 one, valid family and transport nibbles, a PROXY header only with the combinations section 2.2 lists and an address
   block at least its family's size, a LOCAL header (a health check) accepted with any length, every TLV inside the block, the
   `PP2_TYPE_SSL` sub-TLVs inside it, a unique ID of at most 128 bytes, a `PP2_TYPE_CRC32C` of 4 bytes, once, verified).
   Any other byte sequence, a late header and a connection that ends inside one are closed with a reset and reported

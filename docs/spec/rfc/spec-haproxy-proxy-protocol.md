@@ -53,13 +53,16 @@ Status: ✅ since 0.3.0 (experimental) · [summary](../rfc-compliance.md#http)
 bytes refused at the 107th byte); `decode` checks the whole line again: `UNKNOWN` followed by CRLF or a space (anything
 after it ignored, a NUL or a lone CR included), else `TCP4 `/`TCP6 ` and exactly four fields. IPv4: four decimal numbers
 0..255 without leading zeros. IPv6: hexadecimal groups separated by colons, at most one `::`, 128 bits; groups of 1 to 4
-digits are taken (what `inet_ntop` writes, which senders use), and a dotted IPv4 tail, brackets and a zone ID are refused
-(they are no hexadecimal groups, and a dotted tail would let IPv4's leading zeros in). Ports without leading zeros, as
+digits are taken (what `inet_ntop` writes, which senders use), and brackets and a zone ID are refused (they are no
+hexadecimal groups). An IPv4-mapped address may end in a dotted IPv4 address, since `inet_ntop` writes it so
+(`::ffff:192.0.2.1`) and a proxy with one dual-stack listener sends it for every IPv4 client (0.3.0; before, those
+connections were refused, and only version 2 or separate listeners helped); the tail is held to the IPv4 rules above, no
+leading zeros, and a dotted tail in any other address is refused. nghttpx takes them too (`inet_pton`). Ports without leading zeros, as
 nghttpx's `parse_proxy_line_port` (`refs/peers/nghttp2/src/shrpx_client_handler.cc:1228-1253`). Addresses are reported
 in canonical text (RFC 5952; `ipLiteralOf`). `readProxyHeader` takes a header split over any number of reads (the
 recommended tolerance) and never reads past its CRLF. A malformed line closes the connection with a reset.
 
-**Tests.** `ProxyProtocolCodecTest.v1Tcp4`, `.v1Tcp6IsReportedInCanonicalText`, `.v1UnknownIgnoresWhatFollows`,
+**Tests.** `ProxyProtocolCodecTest.v1Tcp4`, `.v1Tcp6IsReportedInCanonicalText`, `.v1Ipv4MappedAddressesAreTakenAsInetNtopWritesThem`, `.v1UnknownIgnoresWhatFollows`,
 `.v1LongestLineIsTaken`, `.negative_v1WithoutCrlfWithin107BytesIsRefused`, `.negative_v1LineEndsOtherThanCrlfAreRefused`,
 `.negative_v1MalformedFieldsAreRefused`, `.negative_readerRefusesAV1LineWithoutCrlfWithoutWaitingForMore`,
 `.readerTakesAHeaderSplitIntoSingleBytesAndLeavesWhatFollows`, `ServerProxyProtocolTest.v1OriginIsTheClientAndLocalStaysTheProxy`,

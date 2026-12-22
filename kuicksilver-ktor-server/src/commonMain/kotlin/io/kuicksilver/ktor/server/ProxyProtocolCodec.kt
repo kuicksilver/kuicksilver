@@ -195,18 +195,30 @@ internal object ProxyProtocolCodec {
      * Section 2.1: "IPv6 addresses must be indicated as series of sets of 4 hexadecimal digits (upper or lower case) delimited
      * by colons between each other, with the acceptance of one double colon sequence to replace the largest acceptable range
      * of consecutive zeroes. The total number of decoded bits must exactly be 128." Groups of 1 to 4 digits are taken (what
-     * `inet_ntop` writes, which senders use); a dotted IPv4 tail, brackets and a zone ID are not hexadecimal groups.
+     * `inet_ntop` writes, which senders use); brackets and a zone ID are not hexadecimal groups. `inet_ntop` writes one kind
+     * of address with a dotted IPv4 tail, the IPv4-mapped one (`::ffff:192.0.2.1`), which is what a proxy with one
+     * dual-stack socket has for its IPv4 clients: such a tail is taken there, as [v1Ipv4] takes an address (no leading
+     * zeros), and nowhere else.
      */
     private fun v1Ipv6(s: String): ByteArray {
-        if (':' !in s ||
-            s.any { it == '[' || it == ']' || it == '%' || it == '.' }
-        ) {
+        if (':' !in s || s.any { it == '[' || it == ']' || it == '%' }) {
             throw ProxyProtocolException("not an IPv6 address in the PROXY line")
         }
-        val b = parseIpLiteral(s)
-        if (b == null || b.size != 16) throw ProxyProtocolException("not an IPv6 address in the PROXY line")
+        val dotted = '.' in s
+        val hex = if (dotted) s.substringBeforeLast(':') + ':' + hexGroups(v1Ipv4(s.substringAfterLast(':'))) else s
+        val b = parseIpLiteral(hex)
+        if (b == null || b.size != 16 || (dotted && !isIpv4Mapped(b))) {
+            throw ProxyProtocolException("not an IPv6 address in the PROXY line")
+        }
         return b
     }
+
+    /** The two hexadecimal groups of an IPv6 address whose last 4 octets are [ipv4]. */
+    private fun hexGroups(ipv4: ByteArray): String = ipv4.toHexString().let { it.take(4) + ':' + it.drop(4) }
+
+    /** `::ffff:0:0/96` (RFC 4291 section 2.5.5.2). */
+    private fun isIpv4Mapped(b: ByteArray): Boolean =
+        (0 until 10).all { b[it] == 0.toByte() } && b[10] == (-1).toByte() && b[11] == (-1).toByte()
 
     /** A decimal port 0..65535 without leading zeros (as nghttpx's `parse_proxy_line_port`). */
     private fun v1Port(s: String): Int {

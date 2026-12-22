@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server engine, PROXY protocol version 1: an IPv4-mapped address in a `TCP6` line is taken as `inet_ntop` writes it
+  (`::ffff:192.0.2.1`), which is what a proxy with one dual-stack listener sends for its IPv4 clients; their connections were
+  refused, while the same address in version 2 was not. The IPv4 part takes no leading zeros, and other addresses with a
+  dotted part are still refused.
 - Ktor server engine, HTTP/1.1: a response with `OutgoingContent.NoContent` that declares a `Content-Length` above 0 is refused
   like any content that does not match its length (RFC 9110 section 8.6): the connection ends after the responses before it.
   It went out with that length and no content, so the client waited, or read the next response as this one's content. HEAD
