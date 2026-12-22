@@ -229,9 +229,9 @@ internal fun KuicksilverApplicationEngine.startTcp(
     l: KuicksilverApplicationEngine.Listener,
     h3Ready: Job,
 ): TcpServer {
-    val h3 = l.tls?.let { http3Binder(it) }
-    // before anything is registered or launched: a TLS configuration the TLS layer refuses fails the start with nothing to undo
+    // before anything is registered or launched: a TLS configuration that TLS or QUIC refuses fails the start with nothing to undo
     val tlsConfig = l.tls?.let { tcpTlsConfig(it) }
+    val h3 = l.tls?.let { http3Binder(it) }
     val h3Endpoint = CompletableDeferred<Http3Endpoint?>()
     with(scope) {
         val socket = CompletableDeferred<ServerSocket>()

@@ -11,6 +11,7 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.QuicLbConfig
+import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.tls.CipherSuites
 import io.kuicksilver.tls.ClientAuth
 import io.kuicksilver.tls.KeyExchangeGroups
@@ -594,6 +595,42 @@ class ServerConfigMappingTest {
         }
         (ownId as AutoCloseable).close()
         base.closeOnStop!!.close()
+    }
+
+    /** What the engine adds for one listener (its TLS above all) stays that listener's: the next one starts from the user's options. */
+    @Test fun everyHttp3ListenerHasAnEndpointConfigurationOfItsOwn() {
+        val c =
+            config {
+                http3 {
+                    endpoint {
+                        maxConnections = 77
+                        expert {
+                            initialAdmissionQueue = 9
+                            rejectInitialFromReflectivePorts = false
+                            statelessPerAddressPerSecond = 3
+                            statelessTotalPerSecond = 33
+                        }
+                    }
+                }
+            }
+        val first = c.endpointBase()
+        val second = c.endpointBase()
+        val id = ServerFixtures.identity()
+        first.server = QuicServerConfig.Builder(testConnector { tls { identity = id } }.tlsConfig(listOf("h3"))).build()
+        first.maxConnections = 1
+        first.expert.initialAdmissionQueue = 1
+        first.observability.logger = KuicksilverLogger.None
+        for (other in listOf(second, c.endpointBase())) {
+            assertNotSame(first, other)
+            assertNull(other.server, "the first listener's TLS")
+            assertSame(KuicksilverLogger.Default, other.observability.logger)
+            assertEquals(77, other.maxConnections)
+            assertEquals(9, other.expert.initialAdmissionQueue)
+            assertEquals(false, other.expert.rejectInitialFromReflectivePorts)
+            assertEquals(3, other.expert.statelessPerAddressPerSecond)
+            assertEquals(33, other.expert.statelessTotalPerSecond)
+        }
+        (id as AutoCloseable).close()
     }
 
     @Test fun connectorAndProxyOptionsReachTheListener() {

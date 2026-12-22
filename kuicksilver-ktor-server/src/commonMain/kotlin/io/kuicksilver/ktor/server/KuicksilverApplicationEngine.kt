@@ -340,14 +340,15 @@ public class KuicksilverApplicationEngine(
         /**
          * The endpoint settings of every HTTP/3 listener beyond the server and admission the engine adds: the
          * `http3 { endpoint { } }` block, its connection ID length `expert { connectionIdLength }`, or the load balancer's.
-         * Throws IllegalArgumentException for an explicit length next to a load balancer, which dictates it.
+         * A new builder per call: what the engine adds for one listener, its TLS above all, never reaches another's. Throws
+         * IllegalArgumentException for an explicit length next to a load balancer, which dictates it.
          */
         @OptIn(ExperimentalKuicksilverApi::class)
         internal fun endpointBase(): QuicEndpointConfig.Builder {
             refuseDerivedEndpoint()
             val e = http3.endpoint
             val lb = e.loadBalancer
-            return e.endpointBuilder.also {
+            return e.endpointBuilder.build().toBuilder().also {
                 it.loops = e.loops
                 it.maxConnections = e.maxConnections
                 it.maxConnectionsPerIp = e.maxConnectionsPerIp

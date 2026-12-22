@@ -4113,6 +4113,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMa
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.connectorAndProxyOptionsReachTheListener
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.defaultConnectors
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.defaults
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.everyHttp3ListenerHasAnEndpointConfigurationOfItsOwn
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.extendedConnectFollowsWhatNeedsIt
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.http2BlockReachesTheConnections
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.http3AdvertisingOptionsReachTheConfiguration
@@ -4546,6 +4547,8 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAl
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.negative_anH3OnlyNameIsRefusedOverTcpWithNoApplicationProtocol
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.negative_h3IsNeverSelectedOverTcp
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniTcpAlpnTest.theConnectorsTcpConfigurationsTakeHttp11ForAClientWithoutAlpn
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.everyConnectorsHttp3PortHasItsOwnTls
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.negative_aTlsConfigurationQuicRefusesFailsTheStartBeforeItsPortIsBound
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.aFailedTlsHandshakeIsLoggedAtDebug
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.certificateKeyTypeIsRead
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerTls12Test.h2OverTls12WhenHttp2On

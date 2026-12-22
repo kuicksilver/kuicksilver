@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: with several TLS connectors, the HTTP/3 side of each always has its own connector's TLS (identity, client
+  certificate policy and trust, `sniSelector`, ECH keys). The connectors bind at the same time and shared one endpoint
+  configuration while they did, so one could start HTTP/3 with another's. The configuration is now made per connector
+  before any of its ports is bound, and one that QUIC refuses fails the start there.
 - Ktor server, `EngineMain`: `kuicksilver.tls.clientAuth` without `kuicksilver.tls.certificateChain` and `privateKey`
   fails the start, as every other `kuicksilver.tls` key does. It was not read, so a port served with Ktor's `-sslPort`
   asked for no client certificate although the key said `required`; there, set `ktor.security.ssl.trustStore`.
