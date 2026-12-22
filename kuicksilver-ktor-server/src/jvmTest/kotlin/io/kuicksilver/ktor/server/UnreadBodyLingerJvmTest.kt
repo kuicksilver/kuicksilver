@@ -4,9 +4,13 @@ package io.kuicksilver.ktor.server
 
 import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.receiveChannel
+import io.ktor.server.request.receiveStream
 import io.ktor.server.response.respondText
+import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.cancel
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,6 +18,7 @@ import kotlinx.coroutines.withTimeout
 import java.net.Socket
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -28,7 +33,18 @@ import kotlin.time.Duration.Companion.seconds
 class UnreadBodyLingerJvmTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    @Test fun negative_clientWritingItsWholeBodyGetsTheResponse() =
+    @Test fun negative_clientWritingItsWholeBodyGetsTheResponse() = theClientGetsTheResponse { }
+
+    /** The same for a handler that reads the start of the body and closes its stream, the usual `use { }`. */
+    @Test fun negative_clientWritingABodyItsHandlerClosedGetsTheResponse() =
+        theClientGetsTheResponse {
+            withContext(Dispatchers.IO) { call.receiveStream().use { assertEquals('b'.code, it.read()) } }
+        }
+
+    /** And for one that cancels the body's channel. */
+    @Test fun clientWritingABodyItsHandlerCancelledGetsTheResponse() = theClientGetsTheResponse { call.receiveChannel().cancel() }
+
+    private fun theClientGetsTheResponse(onBody: suspend RoutingContext.() -> Unit) =
         serverTest {
             val server =
                 embeddedServer(Kuicksilver, configure = {
@@ -36,7 +52,14 @@ class UnreadBodyLingerJvmTest {
                         host = "127.0.0.1"
                         port = 0
                     }
-                }) { routing { post("/ignore") { call.respondText("ignored") } } }
+                }) {
+                    routing {
+                        post("/ignore") {
+                            onBody()
+                            call.respondText("ignored")
+                        }
+                    }
+                }
             server.startSuspend(false)
             try {
                 val port =

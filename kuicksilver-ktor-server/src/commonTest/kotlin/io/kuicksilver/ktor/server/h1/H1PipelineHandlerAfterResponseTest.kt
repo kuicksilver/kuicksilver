@@ -335,4 +335,22 @@ class H1PipelineHandlerAfterResponseTest {
             assertEquals(setOf("/post"), cancelled.keys)
             assertTrue(c.job.isCompleted)
         }
+
+    /** A refused request behind a handler that has not answered: the client's loss is still seen while the refusal waits. */
+    @Test fun negative_aHandlerBeforeARefusedRequestIsCancelledWhenTheClientIsGone() =
+        runTest {
+            val c =
+                pipeline {
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n")
+                    output.flush()
+                    endsConnection?.complete(false)
+                    awaitCancellation()
+                }
+            c.send("GET /quiet HTTP/1.1\r\nHost: s\r\n\r\nGET / HTTP/1.1\r\n\r\n")
+            runCurrent()
+            c.toServer.cancel(IOException("reset"))
+            runCurrent()
+            assertEquals(setOf("/quiet"), cancelled.keys)
+            assertTrue(c.job.isCompleted)
+        }
 }

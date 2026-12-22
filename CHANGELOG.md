@@ -169,6 +169,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server engine, HTTP/1.1: a handler that gives its request body up early (`receiveStream().use { }` that stops
+  reading, `receiveChannel().cancel()`, a copy that runs out of time in `withTimeoutOrNull`) is treated like one that leaves
+  it unread: the rest is dropped and the connection goes on, or, when more than 256 KiB are still to come, the response
+  says `Connection: close` and the close is staged, so the client gets the response. Before, the engine took it for a client
+  that had gone: the connection closed at once without announcing it, and a cancelled read ended the handler as well.
 - Ktor server engine, HTTP/1.1: whether the connection goes on after a request body the handler left unread is decided once,
   by what is still to come when the response starts (at most 256 KiB), and the response says so (RFC 9112 section 9.6).
   Unread bytes that had already arrived counted against the limit after the response, so a connection could close although
