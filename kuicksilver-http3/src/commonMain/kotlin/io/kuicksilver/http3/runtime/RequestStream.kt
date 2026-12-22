@@ -330,6 +330,38 @@ internal suspend fun H3Session.handOver(
 @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 private fun H3Session.detached(st: QuicStream): Boolean = quic.closed.isCompleted && st.receivedAll
 
+/**
+ * What failed is the application's own side of an exchange (its body's source, a callback it gave), whatever the type: such
+ * a source may be fed from another QUIC connection and fail with that connection's exception. Told apart by where it was
+ * thrown, never by its type, which would read as this stream's own transport failure.
+ */
+internal class ApplicationSideFailure(
+    val failure: Throwable,
+) : Exception(failure)
+
+/** Runs [block], the application's side of an exchange: a failure of it is thrown as [ApplicationSideFailure]. */
+internal inline fun <T> applicationSide(block: () -> T): T =
+    try {
+        block()
+    } catch (e: Throwable) {
+        throw ApplicationSideFailure(e)
+    }
+
+/**
+ * [failure] as an exchange reports it to its caller: another exchange's transport or HTTP/3 failure as an IOException with
+ * it as the cause ([what] says whose), since thrown as it is it would tell this exchange's own fate (a lost connection, a
+ * request the server did not process); any other as it is.
+ */
+internal fun ownFailure(
+    failure: Throwable,
+    what: String,
+): Throwable =
+    if (failure is Http3Exception || H3Session.transportCause(failure) != null) {
+        kotlinx.io.IOException("$what failed: ${failure.message}", failure)
+    } else {
+        failure
+    }
+
 /** A clean end of stream inside a frame: a connection error H3_FRAME_ERROR (RFC 9114 section 7.1). */
 internal suspend fun H3Session.truncated(
     st: QuicStream,

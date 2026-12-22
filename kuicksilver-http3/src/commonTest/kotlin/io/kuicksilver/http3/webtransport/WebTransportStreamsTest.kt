@@ -296,6 +296,23 @@ class WebTransportStreamsTest {
             }
         }
 
+    /** So does one cancelled with the end of another connection (a relay's source): that is no failure of this stream. */
+    @Test fun negative_outputCancelledWithAnotherConnectionsEndResetsStream() =
+        h3Test {
+            H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
+                val (client, server) = sessions(p)
+                val st = client.openBidi()
+                st.output.writeFully("x".encodeToByteArray())
+                st.output.flush()
+                val peer = withTimeout(5.seconds) { server.acceptBidi() }
+                st.output.cancel(
+                    io.kuicksilver.quic.QuicException.ConnectionLost
+                        .StatelessReset(),
+                )
+                assertEquals(0L, causeOf<WebTransportException.StreamReset> { withTimeout(5.seconds) { peer.input.readAllBytes() } }.code)
+            }
+        }
+
     /** The application cancelling its input stops the peer at once (code 0), without waiting for more data. */
     @Test fun inputCancelStopsStream() =
         h3Test {

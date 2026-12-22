@@ -1199,7 +1199,7 @@ internal class ResponseWriterImpl(
             var sent = 0L
             try {
                 while (true) {
-                    val n = channel.readAvailable(buf, 0, buf.size)
+                    val n = applicationSide { channel.readAvailable(buf, 0, buf.size) }
                     if (n < 0) break
                     if (n > 0 && !discardBody) {
                         // RFC 9114 section 4.1.2: content beyond its content-length makes the response malformed; the piece
@@ -1217,7 +1217,7 @@ internal class ResponseWriterImpl(
                     }
                 }
                 session.atResponseContentEndForTest?.invoke(st)
-                channel.closedCause?.let { throw it }
+                channel.closedCause?.let { throw ApplicationSideFailure(it) }
                 if (declaredLength != null && sent != declaredLength) throw ContentLengthMismatch(declaredLength, sent, more = false)
                 if (!finishing) {
                     request?.finalFlushStarting()
@@ -1230,16 +1230,18 @@ internal class ResponseWriterImpl(
                     }
                     request?.applicationDone()
                 }
-            } catch (e: Throwable) {
+            } catch (thrown: Throwable) {
+                val ofApplication = thrown is ApplicationSideFailure
+                val e = if (thrown is ApplicationSideFailure) thrown.failure else thrown
                 // the pump itself was cancelled (the connection is gone): nothing more goes out
                 if (e is CancellationException && !isActive) throw e
                 // the application's content failed mid-body, a channel cancelled with a CancellationException included: the
                 // response is abandoned after partial processing, "it SHOULD abort its response stream with the error code
                 // H3_REQUEST_CANCELLED" (RFC 9114 section 4.1.1); never left without a FIN or a reset
-                if (H3Session.transportCause(e) == null && channel.closedCause !is SendSideReset) {
+                if ((ofApplication || H3Session.transportCause(e) == null) && channel.closedCause !is SendSideReset) {
                     runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
                 }
-                abandoned = session.map(e)
+                abandoned = if (ofApplication) ownFailure(e, "the content's source") else session.map(e)
                 channel.cancel(keptCause(abandoned))
                 request?.done()
                 request?.applicationDone()

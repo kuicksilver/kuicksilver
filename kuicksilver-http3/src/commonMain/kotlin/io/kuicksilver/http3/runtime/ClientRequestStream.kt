@@ -476,7 +476,21 @@ private suspend fun H3Session.exchange(
                                 ),
                             )
                         }
-                        r.onInformational?.let { cb -> withContext(callbacks) { cb(status, headers) } }
+                        r.onInformational?.let { cb ->
+                            try {
+                                withContext(callbacks) { cb(status, headers) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                // the request is abandoned both ways: the response may still be on its way, and with nobody to
+                                // read it would hold the connection's window
+                                throw StreamFailure(
+                                    Http3ErrorCode.REQUEST_CANCELLED,
+                                    ownFailure(e, "the request's onInformational callback"),
+                                    byPeer = false,
+                                )
+                            }
+                        }
                         continue
                     }
                     sendFailure.getFailureOrNull()?.let { throw it } // the request was abandoned before the response came
@@ -528,12 +542,16 @@ private suspend fun H3Session.exchange(
         throw connectionError()
     } catch (e: StreamAbandoned) {
         sender?.cancel()
+        // the peer ended its direction (its Stream Cancellation is out already); ours, a tunnel's included, ends too
+        runCatching { st.stopSendingAndReset(Http3ErrorCode.REQUEST_CANCELLED) }
         throw sendFailure.failureOr(map(st.input.closedCause ?: if (noMoreInserts()) connectionError() else e))
     } catch (e: Throwable) {
         sender?.cancel()
-        // the stream was reset, or we stopped it (refused trailers), before the response HEADERS were read: a section the
-        // peer's encoder sent may be lost with it, and must not stay outstanding there (RFC 9204 section 4.4.2)
-        withContext(NonCancellable) { runCatching { cancelSections(st) } }
+        // the stream was reset, or we stopped it (refused trailers), before the response HEADERS were read: a direction still
+        // open, as a tunnel's own, ends too (RFC 9114 section 4.1.1: "Implementations SHOULD cancel requests by abruptly
+        // terminating any directions of a stream that are still open"), and a section the peer's encoder sent may be lost
+        // with it, and must not stay outstanding there (RFC 9204 section 4.4.2)
+        withContext(NonCancellable) { abort(st, Http3ErrorCode.REQUEST_CANCELLED) }
         throw sendFailure.failureOr(map(e)) // transport failures (possibly wrapped by ktor-io) become HTTP/3 exceptions
     }
 }
@@ -598,7 +616,7 @@ private suspend fun H3Session.sendBody(
         r.body?.let { body ->
             var sent = 0L
             while (true) {
-                val n = body.readAvailable(buf, 0, buf.size)
+                val n = applicationSide { body.readAvailable(buf, 0, buf.size) }
                 if (n <
                     0
                 ) {
@@ -614,10 +632,10 @@ private suspend fun H3Session.sendBody(
                     sent += n
                 }
             }
-            body.closedCause?.let { throw it }
+            body.closedCause?.let { throw ApplicationSideFailure(it) }
             if (declared != null && sent != declared) return abandon(ContentLengthMismatch(declared, sent, more = false))
         }
-        r.trailers?.let { cb -> withContext(callbacks) { cb() } }?.let { t ->
+        r.trailers?.let { cb -> applicationSide { withContext(callbacks) { cb() } } }?.let { t ->
             val refused =
                 try {
                     PseudoHeaders.requireValidTrailers(t.fields)
@@ -635,18 +653,26 @@ private suspend fun H3Session.sendBody(
             writeHeadersFrame(st, t.fields, t.neverIndexNames())
         }
         st.output.flushAndClose()
-    } catch (e: Throwable) {
+    } catch (thrown: Throwable) {
+        val ofApplication = thrown is ApplicationSideFailure
+        val e = if (thrown is ApplicationSideFailure) thrown.failure else thrown
         if (e is CancellationException && !currentCoroutineContext().isActive) {
             // the sender itself was cancelled (the response was, or the connection ended): whoever did that ends the rest
             runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
             throw e
         }
-        val q = H3Session.transportCause(e)
+        val q = if (ofApplication) null else H3Session.transportCause(e)
         if (q == null) {
             // the application's source or callback failed, not the transport. A CancellationException that is not this
             // coroutine's own (a body channel cancelled with its writer's job) is such a failure too, told as an
-            // IOException: handed on as it is, it would read as the caller's own cancellation
-            val failure = if (e is CancellationException) kotlinx.io.IOException("the request's body or trailers were cancelled", e) else e
+            // IOException: handed on as it is, it would read as the caller's own cancellation; another connection's
+            // failure (a relayed body) likewise, as this connection's own ([ownFailure])
+            val failure =
+                if (e is CancellationException) {
+                    kotlinx.io.IOException("the request's body or trailers were cancelled", e)
+                } else {
+                    ownFailure(e, "the request's body or trailers")
+                }
             if (!responseReturned()) return abandon(failure)
             runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
         }

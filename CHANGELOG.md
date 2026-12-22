@@ -169,6 +169,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: a request or response whose application side fails with an exception of another QUIC connection (a relay that
+  sends on a body it receives) is abandoned as one that fails with any other exception: the stream is reset with
+  H3_REQUEST_CANCELLED and `request` fails with an IOException that has it as the cause. Before, the exception was taken
+  for the stream's own transport failure: nothing was reset, and `request` waited for a response until the server or the
+  connection gave up. A WebTransport stream's cancelled output is reset the same way. A throwing
+  `Http3Request.onInformational` now abandons the request both ways too (RFC 9114 section 4.1.1), where its stream stayed
+  open and unread.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and

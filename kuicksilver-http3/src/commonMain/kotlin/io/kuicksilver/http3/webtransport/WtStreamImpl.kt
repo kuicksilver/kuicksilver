@@ -17,8 +17,10 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.WebTransportBidiStream
 import io.kuicksilver.http3.WebTransportException
+import io.kuicksilver.http3.runtime.ApplicationSideFailure
 import io.kuicksilver.http3.runtime.H3Session
 import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
+import io.kuicksilver.http3.runtime.applicationSide
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
@@ -27,6 +29,8 @@ import io.kuicksilver.quic.sendCredit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.io.IOException
 import kotlin.concurrent.Volatile
@@ -197,7 +201,7 @@ internal class WtStreamImpl(
                 // everything given was written: the place in the session's credit stays only if more bytes are here at once
                 credit?.idle()
                 if (room() <= 0) break // a pending reset's reliable bytes are all handed over
-                val read = outCh.readAvailable(buf, 0, buf.size)
+                val read = applicationSide { outCh.readAvailable(buf, 0, buf.size) }
                 if (read < 0) break
                 // a reset with a reliable offset may have come during any wait of this loop, with an offset at or below
                 // what was already sent: the room is asked again after each of them, and nothing goes once it is used up.
@@ -258,12 +262,16 @@ internal class WtStreamImpl(
             } else {
                 st.output.flushAndClose()
             }
-        } catch (e: CancellationException) {
-            outCh.cancel(IOException("the WebTransport stream $streamId stopped writing", e))
-            throw e
-        } catch (e: Throwable) {
-            if (H3Session.transportCause(e) == null) {
-                // the application cancelled its output while the pump waited on it: the stream is abandoned (code 0)
+        } catch (thrown: Throwable) {
+            val ofApplication = thrown is ApplicationSideFailure
+            val e = if (thrown is ApplicationSideFailure) thrown.failure else thrown
+            if (e is CancellationException && !(ofApplication && currentCoroutineContext().isActive)) {
+                outCh.cancel(IOException("the WebTransport stream $streamId stopped writing", e))
+                throw e
+            }
+            if (ofApplication || H3Session.transportCause(e) == null) {
+                // the application cancelled its output while the pump waited on it (with another connection's failure, when it
+                // relays one): the stream is abandoned (code 0)
                 abandon(WtErrorCodes.toHttp3(0))
             }
             outCh.cancel(map(e))
