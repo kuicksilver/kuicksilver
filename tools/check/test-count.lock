@@ -3257,6 +3257,10 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNoti
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNotifyRuleTest.negative_aWebSocketCloseThatCannotSendCloseNotifyResetsTheConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNotifyRuleTest.negative_anOrderlyClosePastItsBoundResetsTheConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNotifyRuleTest.negative_thePoolsCloseWaitsForTheEndOfASessionThatOwesAnAlert
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.aRepeatedLengthGoesOutOnce
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_aLengthThatIsNoNumberIsRefused
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_aRequestWithoutContentNeverDeclaresAny
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_theRequestAfterOneWithoutContentArrivesWhole
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1FailedBodyTest.aBodyThatFailsAfterACompleteResponseIsLogged
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1FailedBodyTest.aChunkedBodyEndsWithItsLastChunk
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1FailedBodyTest.aCloseDelimitedBodyIsReadToTheClose

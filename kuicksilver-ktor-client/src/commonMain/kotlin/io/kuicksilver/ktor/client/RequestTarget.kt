@@ -70,8 +70,9 @@ internal fun HttpMethod.requireToken(): String {
     return value
 }
 
-/** Fails with [IllegalArgumentException] when [request] has a method or a target no protocol can send. */
-internal fun requireSendableLine(request: HttpRequestData) {
+/** Fails with [IllegalArgumentException] when [request] has a method, a target or a Content-Length no protocol can send. */
+internal fun requireSendable(request: HttpRequestData) {
     request.method.requireToken()
     request.url.requestTarget()
+    declaredContentLength(request.headers, request.body)
 }

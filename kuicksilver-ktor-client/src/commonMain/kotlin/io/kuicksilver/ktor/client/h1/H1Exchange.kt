@@ -44,6 +44,7 @@ import io.kuicksilver.ktor.client.WEBSOCKET_CLOSE_WAIT_MILLIS
 import io.kuicksilver.ktor.client.WebSocketLifetime
 import io.kuicksilver.ktor.client.bodyLengthMismatch
 import io.kuicksilver.ktor.client.checkWebSocketUpgrade
+import io.kuicksilver.ktor.client.declaredContentLength
 import io.kuicksilver.ktor.client.explicitSocketTimeoutMillis
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
 import io.kuicksilver.ktor.client.h3.KeptRequestBody
@@ -51,7 +52,7 @@ import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
 import io.kuicksilver.ktor.client.mergeRequestFields
 import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.requestTarget
-import io.kuicksilver.ktor.client.requireSendableLine
+import io.kuicksilver.ktor.client.requireSendable
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.wireAuthority
 import io.kuicksilver.ktor.client.wireHostWithPort
@@ -98,7 +99,7 @@ internal suspend fun writeHeaders(
     proxyAuthorization: String? = null,
     webSocketKey: String? = null,
 ) {
-    requireSendableLine(request)
+    requireSendable(request)
     val builder = RequestResponseBuilder()
     val method = request.method
     val url = request.url
@@ -389,12 +390,9 @@ private fun bodyCancelled(e: kotlinx.coroutines.CancellationException): IllegalS
  */
 internal fun HttpProtocolVersion.handlesHttp11(): Boolean = name == "HTTP" && major == 1 && minor >= 1
 
-/** The Content-Length a request goes out with when it is not chunked: its own field, else its body's length. */
+/** The Content-Length a request goes out with when it is not chunked: the buffered body's, else [declaredContentLength]'s. */
 internal fun declaredContentLength(request: HttpRequestData): String? =
-    request.firstContactBody()?.size?.toString() ?: request.headers[HttpHeaders.ContentLength] ?: request.body
-        .getUnwrapped()
-        .contentLength
-        ?.toString()
+    request.firstContactBody()?.size?.toString() ?: declaredContentLength(request.headers, request.body)
 
 /**
  * Writes [body] to [channel]; returns the bytes written. With a [limit] (the Content-Length sent), at most [limit] bytes
@@ -1008,10 +1006,7 @@ internal fun chunkedTransferEncoding(request: HttpRequestData): String? {
     val codings =
         (request.headers.getAll(HttpHeaders.TransferEncoding).orEmpty() + body.headers.getAll(HttpHeaders.TransferEncoding).orEmpty())
             .filter { it.isNotBlank() }
-    if (codings.isEmpty()) {
-        val length = request.headers[HttpHeaders.ContentLength] ?: body.contentLength?.toString()
-        return if (length == null) "chunked" else null
-    }
+    if (codings.isEmpty()) return if (declaredContentLength(request) == null) "chunked" else null
     val value = codings.joinToString(", ")
     return if (transferCodingsOf(codings)?.lastOrNull()?.name == "chunked") value else "$value, chunked"
 }

@@ -9,10 +9,14 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.Url
 import io.ktor.http.content.OutgoingContent
 import io.ktor.utils.io.InternalAPI
+import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
+import io.kuicksilver.ktor.network.http1.CONTENT_LENGTH_TOO_LARGE
+import io.kuicksilver.ktor.network.http1.contentLengthOf
 
 /**
  * The fields of a request and its [body] for the wire, as Ktor's [mergeHeaders] gives them, with Content-Type and
- * Content-Length passed once each, last, under their canonical names, and the cookies joined as cookies.
+ * Content-Length ([declaredContentLength]) passed once each, last, under their canonical names, and the cookies joined as cookies.
  *
  * `mergeHeaders` leaves the application's `Content-Type` and `Content-Length` out by their exact spelling and passes its
  * own choice of each at the end (the body's, else the request's). A field name is case-insensitive (RFC 9110 section
@@ -44,7 +48,35 @@ internal fun mergeRequestFields(
         }
     }
     type?.let { block(HttpHeaders.ContentType, it) }
-    length?.let { block(HttpHeaders.ContentLength, it) }
+    length?.let { block(HttpHeaders.ContentLength, declaredContentLength(headers, body) ?: checkedContentLength(listOf(it))) }
+}
+
+/**
+ * The Content-Length a request with [headers] and [body] declares, over every protocol, or null when it has content of a
+ * length nobody named: `1*DIGIT`, and what the request carries (RFC 9110 section 8.6: "a sender MUST NOT forward a message
+ * with a Content-Length header field value that does not match the ABNF above", nor one "that is known to be incorrect").
+ *
+ * The application's own field states the length of a content that is sent (which is then held to it); a request without
+ * content has 0 whatever the application's fields say (they are another request's, copied without its content). A value
+ * that is no length, several that differ, or one above any content fail with [IllegalArgumentException].
+ */
+internal fun declaredContentLength(
+    headers: Headers,
+    body: OutgoingContent,
+): String? {
+    val content = body.unwrap()
+    if (content is OutgoingContent.NoContent) return "0"
+    val given = headers.getAll(HttpHeaders.ContentLength) ?: listOf(content.contentLength?.toString() ?: return null)
+    return checkedContentLength(given)
+}
+
+@OptIn(InternalKuicksilverApi::class)
+private fun checkedContentLength(values: List<String>): String {
+    val length = contentLengthOf(values)
+    require(length != null && length != CONTENT_LENGTH_TOO_LARGE) {
+        "the request's Content-Length is not one length (RFC 9110 section 8.6)"
+    }
+    return length.toString()
 }
 
 /** Every Cookie value of the request's [headers] and of its [body]'s, as one (Ktor passes the name once). */

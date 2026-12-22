@@ -169,6 +169,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine: a request's `Content-Length` is always the length of what it sends (RFC 9110 section 8.6). A request
+  without content whose fields name one (copied from another request) goes out with `Content-Length: 0`, or without the
+  field where the method defines no content, and its connection stays usable for the next request; the same length given
+  twice goes out once. With content, a value that is no number, several that differ, or one of 10^18 or more fail the
+  call with `IllegalArgumentException` before any connection.
 - Ktor client engine: the path and query of a request go out in the characters RFC 3986 gives them, the same over HTTP/1.1,
   HTTP/2 and HTTP/3. Ktor keeps a URL's query as it was typed; a space, `|`, `"`, `{`, `[` or a letter outside ASCII in it
   is now percent-encoded (UTF-8), and an escape that is there already stays as written. Before, such a query went out as

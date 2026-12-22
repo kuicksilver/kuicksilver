@@ -370,58 +370,6 @@ class H1IdleConnectionTest {
         override fun readFrom(): ByteReadChannel = source
     }
 
-    /** A pool with one connection on [wire], route "r", handed to [execute]; [released] lists connectionReleased's `kept`. */
-    private class Pooled(
-        val wire: Wire,
-        val selector: SelectorManager,
-    ) {
-        val released = mutableListOf<Boolean>()
-
-        /** The first connectionReleased's `kept`. */
-        val firstRelease = CompletableDeferred<Boolean>()
-        val h1 =
-            H1Pool(
-                KuicksilverEngineConfig(),
-                selector,
-                EngineEvents(
-                    object : KuicksilverEventListener() {
-                        override fun connectionReleased(
-                            request: HttpRequestData,
-                            protocol: HttpProtocolVersion,
-                            kept: Boolean,
-                        ) {
-                            released += kept
-                            firstRelease.complete(kept)
-                        }
-                    },
-                    KuicksilverLogger.None,
-                ),
-            ).also { it.cleartextPermitted = { true } }
-        val conn = H1Connection(NoSocket(wire), null, wire.fromServer, wire.toServer, "r")
-        val call = Job()
-
-        suspend fun execute(
-            data: HttpRequestData,
-            context: kotlin.coroutines.CoroutineContext,
-        ): io.ktor.client.request.HttpResponseData {
-            assertNull(h1.pool.acquire("r"))
-            h1.pool.adopt(conn)
-            return h1.execute(data, context + call, H1Pool.Opened(conn, reused = false))
-        }
-    }
-
-    private fun TestScope.pooled(block: suspend Pooled.() -> Unit) =
-        launch {
-            val selector = SelectorManager(Dispatchers.IO) // H1Pool wants one; nothing here selects on it
-            val p = Pooled(Wire(), selector)
-            try {
-                p.block()
-            } finally {
-                p.call.cancel()
-                selector.close()
-            }
-        }
-
     private fun request(
         body: OutgoingContent? = null,
         method: HttpMethod = if (body == null) HttpMethod.Get else HttpMethod.Post,
