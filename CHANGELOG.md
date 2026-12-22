@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: a connector with an `identity` of its own (`tlsConnector { tls { identity } }`) starts next to an engine
+  whose `tls { }` has `pemFiles` and `reloadInterval`. The interval the connector's block inherits asks for no `pemFiles`
+  there: it serves the block's own `clientCaFile` and `ocspStaplingFile`. Such a start failed with "watches the files of".
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and

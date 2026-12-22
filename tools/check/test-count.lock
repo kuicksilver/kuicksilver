@@ -4105,6 +4105,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeaders
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeadersTest.ownHostFieldKeptAndNoneWithoutAuthority
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeadersTest.splitCookiesJoinedTheSameOnEveryPath
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerClientCaReloadTest.tcpAndQuicVerifyAgainstTheReloadedBundleKeepOpenConnections
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.aConnectorsIdentityReplacesTheEnginesWatchedFiles
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.aConnectorsTlsOverridesTheEnginesAndInheritsTheRest
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.aNullValueIsNoSource
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.anOwnLoggerTakesTheEnginesLines
@@ -4117,6 +4118,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMa
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.http3AdvertisingOptionsReachTheConfiguration
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.http3BlocksReachTheListeners
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.http3IdleTimeoutReachesTheConfiguration
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_aConnectorsOwnReloadIntervalNextToItsIdentityIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_aDerivedOptionFailsTheStart
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_aTlsConnectorWithoutAnIdentityFailsTheStart
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_clientAuthWithoutTrustIsRefused
@@ -4984,6 +4986,7 @@ kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerDefaultAlpn
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerDefaultAlpnJvmTest.defaultTlsConnectorNegotiatesH2
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerH2JdkClientTest.jdkClientOverH2
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerH2JdkClientTest.oversizedFieldSectionGets431WithDate
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerPemFilesJvmTest.aConnectorsOwnIdentityNextToTheEnginesWatchedFiles
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerPemFilesJvmTest.negative_aCombinedPemIsRefusedWithReloadInterval
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerPemFilesJvmTest.renewedFilesAreServedWithoutRestart
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerTls12JdkClientTest.jdkTls12ClientOverH2
