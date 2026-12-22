@@ -581,7 +581,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>98 controls in 26 test classes</summary>
+<details><summary>103 controls in 27 test classes</summary>
 
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`
@@ -591,6 +591,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `FrameCodecTest`: `negative_dataOnStreamZero`, `negative_largeDeclaredFrameIsBufferedAsItArrives`, `negative_pingLengthNotEightIsFrameSizeError`, `negative_settingsLengthNotMultipleOfSixIsFrameSizeError`, `negative_streamIdOnConnectionFrameIsProtocolError`, `negative_windowUpdateLengthNotFour`
 - `GoAwayTest`: `negative_goAwayLastStreamIdOfTheWrongParityIsProtocolError`, `negative_goAwayRaisingTheLastStreamIdIsProtocolError`, `negative_newStreamAfterGoAwayRefused`
 - `H2ExtendedConnectTest`: `negative_protocolOnlyWithConnect`
+- `H2FailedMessageEndTest`: `negative_aBodyReadAfterItsStreamWasReleasedIsNotComplete`, `negative_aReaderThatTookTheContentStillFindsTheFailure`, `negative_aRequestPastItsLengthFailsTheHandlersReadWithTrailersBehindIt`, `negative_contentPastItsLengthFailsTheBodyWithTrailersBehindIt`, `negative_trailersDispatchedAfterTheSenderFailedDoNotEndTheBody`
 - `H2InteropTest`: `negative_tls12RenegotiationIsAProtocolError`
 - `H2ReceiveCreditTest`: `negative_contentIsCreditedAsItIsReadNotAsItArrives`, `negative_contentOfACancelledResponseIsNotHeld`, `negative_contentOfAResetRequestIsNotHeld`, `negative_contentOfAResetResponseIsNotHeld`
 - `H2RuntimeTest`: `negative_aMalformedResponseIsResetBeforeItsFailureWakesAnyone`, `negative_aResponseHeadAboveTheListSizeIsResetBeforeItsFailureWakesAnyone`, `negative_invalidResponseFieldsAreNeverSent`, `negative_ownTrailersRefuseHostAndContentLength`, `negative_trailersOnAReleasedStreamStartNoRequest`

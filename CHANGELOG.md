@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2, client and server: a body ends in order only when all of its content was delivered. A message that turned out
+  malformed (RFC 9113 section 8.1.1), or whose stream failed, fails the read of its body with that reason. A body read
+  after its call gave the stream back, with content still unread, fails too, and a read that waits at that moment ends.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and

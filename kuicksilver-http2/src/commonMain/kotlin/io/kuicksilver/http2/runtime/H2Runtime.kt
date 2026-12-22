@@ -88,6 +88,12 @@ internal class StreamRt(
     /** The peer's END_STREAM arrived and the message passed its checks: [chunks] hold the rest of the content. */
     var remoteEnded = false
 
+    /**
+     * Content was dropped, or will be, because the stream was released before [body] was read to its end: a read after
+     * that fails, whatever [remoteEnded] says (a body with bytes missing never ends in order).
+     */
+    var cutByRelease = false
+
     /** Our END_STREAM is queued (or our side ended otherwise: the peer stopped it after a complete response). */
     var localEnded = false
 
@@ -505,6 +511,9 @@ internal class H2Runtime(
             if (!client && e.opening) newRequest(e)
             return
         }
+        // a failed stream takes nothing more, as for its DATA ([onData]): this section was read before the stream failed and
+        // is dispatched after (a malformed message with more frames behind it, a failure on another thread)
+        if (lock.withLock { s.failure != null }) return
         if (e.tooLarge) {
             // RFC 9113 section 8.2 and the core's contract: a client fails the request; the stream is no longer wanted
             failAndReset(
@@ -558,7 +567,7 @@ internal class H2Runtime(
                 } catch (m: MalformedMessage) {
                     return malformed(s, m.reason)
                 }
-            lock.withLock { s.trailers = t }
+            lock.withLock { if (s.failure == null) s.trailers = t }
             endOfMessage(s)
         }
     }
@@ -662,10 +671,14 @@ internal class H2Runtime(
         if (e.endStream) endOfMessage(s)
     }
 
-    /** END_STREAM: RFC 9113 section 8.1.1, the content must match a content-length (not for a response without content). */
+    /**
+     * END_STREAM: RFC 9113 section 8.1.1, the content must match a content-length (not for a response without content). A
+     * stream that failed first does not end in order: its unread content was dropped with it ([failLocked]).
+     */
     private fun endOfMessage(s: StreamRt) {
         val bad =
             lock.withLock {
+                if (s.failure != null) return
                 if (!s.noContent && s.contentLength >= 0 && s.received != s.contentLength) {
                     "content of ${s.received} bytes, content-length ${s.contentLength}"
                 } else {
@@ -1540,9 +1553,11 @@ internal class H2Runtime(
             step(failures) {
                 lock.withLock {
                     streams.remove(s.id)
+                    s.cutByRelease = !s.remoteEnded || s.chunks.isNotEmpty()
                     s.chunks.clear()
                     s.chunkOffset = 0
                 }
+                s.readable.trySend(Unit) // a read still waiting for content that is dropped from now on
             }
         if (client) failures = step(failures) { unreserve() }
         failures?.let { all ->
