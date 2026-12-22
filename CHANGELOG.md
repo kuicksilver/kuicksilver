@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: an exception from a subscriber of `ApplicationStopPreparing` is logged, and the calls in flight keep their
+  grace period. It ended the graceful stop at once, cut them, and left the server's coroutine uncaught, which ends a
+  Kotlin/Native process.
 - Ktor server: a start that fails, or that is stopped before it is done, has closed the TCP socket and the HTTP/3 endpoint
   of every connector when it returns, those that were still binding included. A UDP port could stay bound for the life of
   the process, and the next start in it failed with "address already in use".

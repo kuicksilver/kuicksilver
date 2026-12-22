@@ -4,6 +4,7 @@
 
 package io.kuicksilver.ktor.server
 
+import io.ktor.events.EventDefinition
 import io.ktor.events.Events
 import io.ktor.events.raiseCatching
 import io.ktor.network.sockets.InetSocketAddress
@@ -712,10 +713,17 @@ public class KuicksilverApplicationEngine(
             .check(*KTOR_ARTIFACTS.toTypedArray()) // docs/guide/ktor.md, "Supported Ktor versions"
         serverJob.start()
         startupJob.await()
-        monitor.raiseCatching(ServerReady, environment, environment.log) // the application's subscribers
+        raiseGuarded(ServerReady)
         if (wait) serverJob.join()
         return this
     }
+
+    /**
+     * Raises [event] to the application's subscribers. What one of them throws is logged and goes no further: a start still
+     * returns, and a stop still waits for the calls in flight (and no exception leaves the server's coroutine uncaught).
+     */
+    private fun raiseGuarded(event: EventDefinition<ApplicationEnvironment>) =
+        logGuarded { monitor.raiseCatching(event, environment, environment.log) }
 
     /** Starts the server and blocks until it listens; with [wait] true it also blocks until it stops. */
     override fun start(wait: Boolean): ApplicationEngine = runBlocking { startSuspend(wait) }
@@ -1025,7 +1033,7 @@ public class KuicksilverApplicationEngine(
                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                     for (c in l.live()) launch { runCatching { stopGoAway(c) } }
                 }
-                withContext(userDispatcher) { monitor.raise(ApplicationStopPreparing, environment) }
+                withContext(userDispatcher) { raiseGuarded(ApplicationStopPreparing) }
                 servers.map { it.rootJob }.joinAll()
                 h3.forEach { l ->
                     l.acceptJob.join()

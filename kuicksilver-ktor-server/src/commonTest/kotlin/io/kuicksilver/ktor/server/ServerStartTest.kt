@@ -7,7 +7,18 @@ package io.kuicksilver.ktor.server
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.server.application.ApplicationStopPreparing
+import io.ktor.server.application.ServerReady
+import io.ktor.server.application.serverConfig
+import io.ktor.server.engine.applicationEnvironment
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
+import io.ktor.util.logging.KtorSimpleLogger
+import io.ktor.util.logging.Logger
 import io.kuicksilver.http3.Http3Endpoint
+import io.kuicksilver.http3.http3Request
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicEndpointConfig
@@ -17,6 +28,7 @@ import io.kuicksilver.tls.TrustConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -37,9 +49,10 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** What a start owns: each connector's own TLS on both its ports, and nothing left bound by one that failed. */
+/** What a start owns: each connector's own TLS on both its ports, nothing left bound by a failed start, a stop that keeps its grace period. */
 class ServerStartTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -253,5 +266,74 @@ class ServerStartTest {
                 endpoint.closeAndJoin()
                 scope.cancel()
             }
+        }
+
+    /**
+     * What a subscriber of the application throws is logged (and what the logger throws then is dropped): the start still
+     * returns, and the stop still gives the calls in flight their grace period, on every protocol.
+     */
+    @Test fun negative_aSubscriberThatThrowsKeepsTheGracePeriodOfCallsInFlight() =
+        h3ServerTest {
+            val captured = CapturedLog()
+            val failing =
+                object : Logger by KtorSimpleLogger("io.kuicksilver.test") {
+                    override fun error(
+                        message: String,
+                        cause: Throwable,
+                    ): Unit = throw IllegalStateException("logger down")
+                }
+            for (log in listOf(captured, failing)) {
+                val uncaught = MutableStateFlow(emptyList<Throwable>())
+                val inHandler = List(2) { CompletableDeferred<Unit>() }
+                val raised = CompletableDeferred<Unit>()
+                val finish = CompletableDeferred<Unit>()
+                val properties =
+                    serverConfig(applicationEnvironment { this.log = log }) {
+                        parentCoroutineContext = CoroutineExceptionHandler { _, e -> uncaught.update { it + e } }
+                        module {
+                            monitor.subscribe(ServerReady) { throw IllegalStateException("registry down at the start") }
+                            monitor.subscribe(ApplicationStopPreparing) {
+                                raised.complete(Unit)
+                                throw IllegalStateException("registry down at the stop")
+                            }
+                            routing {
+                                get("/{n}") {
+                                    inHandler[call.parameters["n"]!!.toInt()].complete(Unit)
+                                    finish.await()
+                                    call.respondText("ok")
+                                }
+                            }
+                        }
+                    }
+                val server = embeddedServer(Kuicksilver, properties) { connector(ClientAuth.None) }
+                server.startSuspend(false)
+                val port =
+                    server.engine
+                        .resolvedConnectors()
+                        .single()
+                        .port
+                val client = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+                try {
+                    coroutineScope {
+                        val h1 = async { rawHttp(port, "GET /0 HTTP/1.1\r\nHost: server.test\r\n\r\n") }
+                        val c = client.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                        val h3 = async { c.request(http3Request("GET", "server.test", "/1")).status }
+                        inHandler.forEach { it.await() }
+                        val stop = async { server.engine.stopSuspend(20_000, 30_000) }
+                        raised.await()
+                        finish.complete(Unit)
+                        assertTrue(h1.await().endsWith("ok"))
+                        assertEquals(200, h3.await())
+                        c.close()
+                        stop.await()
+                    }
+                } finally {
+                    client.close()
+                }
+                assertFalse(server.engine.stopWasForcedForTest, "the stop ended by itself")
+                assertEquals(emptyList(), uncaught.value)
+            }
+            val logged = captured.lines.filter { it.level == "ERROR" }.map { it.cause?.message }
+            assertEquals(listOf<String?>("registry down at the start", "registry down at the stop"), logged)
         }
 }
