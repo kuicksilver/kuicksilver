@@ -42,7 +42,9 @@ import kotlinx.io.readTo
  *   `Frame.Text(fin, ByteArray)` carries the application's bytes. An uncompressed message is checked as it passes; a
  *   compressed one is inflated on the side and its text checked (RFC 7692 section 6: after decompression the payload is
  *   "subject to the constraints for the original data type again"), unless this library's `PerMessageDeflate`
- *   compressed it, which checks before it compresses.
+ *   compressed it, which checks before it compresses. Compressed binary messages are inflated there too: the next text
+ *   may refer back into them (section 7.2.2). Once a message does not inflate, no later compressed text is checked: the
+ *   window is unknown from there (and the peer cannot read that message either).
  * - a message that breaks these rules is refused and nothing more is sent; the write fails with Ktor's
  *   `ProtocolViolationException`, and the peer never receives the message whole: the last piece of a checked text
  *   message (the last bytes of an uncompressed one, the last compressed piece of a compressed one) is held back until
@@ -253,7 +255,7 @@ private class OutputGuard(
     private val wireMask = ByteArray(4)
     private var dataFrame = false
     private var fin = false
-    private var inflating = false // this frame is compressed and inflated on the side
+    private var inflating = false // this frame is compressed and inflated on the side, whether or not it is text to check
     private var appendTail = false // this frame gets its 0x00 0x00 0xff 0xff back (SentCompression.PerFrame)
     private var messageCompressed = false
 
@@ -262,9 +264,12 @@ private class OutputGuard(
     private val text = Utf8Validator()
     private var checkingText = false
 
-    // side inflation of compressed text: a window kept across messages reads a sender that keeps it or not
-    private val sideInflater: MessageInflater? =
-        if (compression != SentCompression.Checked) MessageInflater(noContextTakeover = false, Long.MAX_VALUE) else null
+    // side inflation of what another implementation compressed: a window kept across messages reads a sender that keeps it
+    // or not, as long as every compressed message goes through it, a binary one too (RFC 7692 section 7.2.2: "the LZ77
+    // sliding window used to process the last compressed message"). Null when no text is to be checked, and from the first
+    // message that did not inflate on ([guardSide])
+    private var sideInflater: MessageInflater? =
+        if (checkText && compression != SentCompression.Checked) MessageInflater(noContextTakeover = false, Long.MAX_VALUE) else null
     private var inflated: ByteArray? = null
 
     private var failure: Throwable? = null
@@ -585,7 +590,7 @@ private class OutputGuard(
             inMessage = b0 and 0x80 == 0
             fin = !inMessage
             dataFrame = true
-            inflating = checkingText && messageCompressed
+            inflating = messageCompressed && sideInflater != null
             appendTail = perFrame && messageCompressed && !fin
         } else {
             dataFrame = false
@@ -594,7 +599,7 @@ private class OutputGuard(
         }
         // an empty last frame of a checked text message: the message is checked before its header goes out (a refusal here
         // comes at a frame boundary, and the message never arrives whole)
-        if (length == 0L && dataFrame && fin && checkingText) endOfMessage()
+        if (length == 0L && dataFrame && fin && (checkingText || inflating)) endOfMessage()
         start(first, length + if (appendTail) TAIL.size else 0, length)
         if (payloadLeft < 0) endOfPayload()
     }
@@ -646,7 +651,7 @@ private class OutputGuard(
         val n = minOf(payloadLeft, staged.size, chunk.size.toLong()).toInt()
         staged.readTo(chunk, 0, n)
         if (ktorMasked) unmask(chunk, n, ktorMask, position)
-        if (dataFrame && checkingText) {
+        if (dataFrame && (checkingText || inflating)) {
             try {
                 if (inflating) {
                     inflateSide(chunk, n)
@@ -694,32 +699,30 @@ private class OutputGuard(
         if (inflating && !fin && compression == SentCompression.PerFrame) endSideInflation()
     }
 
-    /** The checks of a whole text message (its side inflation ended, UTF-8 to the end), done once per message. */
+    /** The end of a whole message: its side inflation ended, a text's UTF-8 whole, done once per message. */
     private fun endOfMessage() {
         messageChecked = true
         if (inflating) endSideInflation()
-        if (!text.complete) throw notUtf8()
+        if (checkingText && !text.complete) throw notUtf8()
     }
 
     // the last frame's end-of-message checks ran before its last bytes went out
     private var messageChecked = false
 
     private fun endSideInflation() {
-        val i = sideInflater!!
-        guardSide {
+        guardSide { i ->
             i.endOfMessage()
             drainSide(i)
             i.messageDone()
         }
     }
 
-    /** [length] compressed bytes of the frame: inflated on the side and their text checked; nothing of it is kept. */
+    /** [length] compressed bytes of the frame: inflated on the side, a text's bytes checked; only the window is kept. */
     private fun inflateSide(
         bytes: ByteArray,
         length: Int,
     ) {
-        val i = sideInflater!!
-        guardSide {
+        guardSide { i ->
             i.input(bytes, 0, length)
             drainSide(i)
         }
@@ -730,15 +733,22 @@ private class OutputGuard(
         while (true) {
             val n = i.read(o, 0, o.size)
             if (n == 0) return
-            if (!text.feed(o, 0, n)) throw notUtf8()
+            if (checkingText && !text.feed(o, 0, n)) throw notUtf8()
         }
     }
 
-    /** Data the extension compressed that does not inflate is the extension's matter: such a message is not checked. */
-    private inline fun guardSide(block: () -> Unit) {
+    /**
+     * Data the extension compressed that does not inflate is the extension's matter: such a message is not checked. The
+     * inflater stopped inside it with the window unknown, so it is given up for good: a later compressed message read with
+     * it would be judged by bytes the peer does not see.
+     */
+    private inline fun guardSide(block: (MessageInflater) -> Unit) {
+        val i = sideInflater ?: return
         try {
-            block()
+            block(i)
         } catch (_: DeflateDataException) {
+            i.close()
+            sideInflater = null
             checkingText = false
             inflating = false
         }

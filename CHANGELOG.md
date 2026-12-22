@@ -169,6 +169,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor engines, WebSocket compression with an extension other than `PerMessageDeflate` (Ktor's
+  `WebSocketDeflateExtension` on the JVM and Android, or an application's own): sessions that send both binary and text
+  messages work with context takeover. The engine inflates what such an extension compressed on the side, to check that
+  text is UTF-8, and left compressed binary messages out: a text that referred back into one (RFC 7692 section 7.2.2) was
+  refused with `ProtocolViolationException`, or the next text failed and the connection was reset. A compressed message
+  that does not inflate at all still passes, and no compressed text is checked after it.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and
