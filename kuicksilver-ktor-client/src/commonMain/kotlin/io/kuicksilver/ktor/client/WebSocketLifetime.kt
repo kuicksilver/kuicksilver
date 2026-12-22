@@ -411,7 +411,15 @@ internal class WebSocketLifetime(
         discardsUnread: Boolean,
     ) {
         if (guard == null) return
-        if (!guard.holdsWebSocketOutputEnd) return guard.awaitWebSocketOutputEnd()
+        if (guard.holdsWebSocketOutputEnd) awaitHoldWithinBounds(guard, discardsUnread)
+        guard.awaitWebSocketOutputEnd() // whichever way the hold ended, and without one: the Pongs' coroutine is over too
+    }
+
+    /** Until the hold of [guard] ended, or its bounds passed and it was given up ([awaitHeldOutputEnd]). */
+    private suspend fun awaitHoldWithinBounds(
+        guard: io.ktor.utils.io.ByteWriteChannel,
+        discardsUnread: Boolean,
+    ) {
         serverWithin(kotlin.time.Duration.INFINITE, afterOwnEnd = true, discardsUnread = discardsUnread) {
             guard.awaitWebSocketOutputEnd()
         }
@@ -428,10 +436,7 @@ internal class WebSocketLifetime(
                 track?.sessions?.heldEndForTest?.invoke(left)
                 guard.awaitWebSocketOutputEnd()
             }
-            if (guard.holdsWebSocketOutputEnd) {
-                guard.abandonWebSocketOutputHold()
-                guard.awaitWebSocketOutputEnd() // at once: the hold is over, and with it the Pongs
-            }
+            if (guard.holdsWebSocketOutputEnd) guard.abandonWebSocketOutputHold()
         }
     }
 

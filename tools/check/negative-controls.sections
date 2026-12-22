@@ -906,6 +906,7 @@
 3.25 negative_noHttpsRecordLookupForALocalhostName
 3.2 negative_noListenerKeepsNothing
 3.20.1 negative_noPongAfterThePeersClose
+3.20.1 negative_noPongIsWrittenAfterAHoldThatEndedAsItsWaitWasCut
 3.20.1 negative_noPongIsWrittenBesideTheEnginesEnd
 3.20.1 negative_noPongOnceTheEngineEndsTheTransport
 3.25 negative_noRecordsThroughACnameLastNoLongerThanTheCname

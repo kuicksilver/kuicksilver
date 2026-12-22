@@ -12,6 +12,7 @@ import io.ktor.websocket.readReason
 import io.kuicksilver.ktor.network.WebSocketPongs
 import io.kuicksilver.ktor.network.guardWebSocketInput
 import io.kuicksilver.ktor.network.guardWebSocketOutput
+import io.kuicksilver.ktor.network.holdsWebSocketOutputEnd
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
@@ -35,6 +36,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -132,6 +134,8 @@ class WebSocketLifetimeTest {
         dispatcher: CoroutineDispatcher? = null,
         /** The session's own outgoing channel: unlimited as Ktor's default, or bounded as `channels { outgoing = bounded(n) }`. */
         outgoing: Channel<Frame> = Channel(Channel.UNLIMITED),
+        /** The engine's sessions, when the test needs their hooks. */
+        sessions: WebSocketSessions? = null,
     ) {
         /** The engine's in-flight job of the call: it waits for the session's end. */
         val inFlight = Job()
@@ -139,7 +143,7 @@ class WebSocketLifetimeTest {
             io.ktor.client.request.HttpRequestBuilder().build().also {
                 it.attributes.put(
                     WebSocketCallTrackKey,
-                    WebSocketCallTrack(inFlight, EngineEvents(listener, io.kuicksilver.quic.KuicksilverLogger.None)),
+                    WebSocketCallTrack(inFlight, EngineEvents(listener, io.kuicksilver.quic.KuicksilverLogger.None), sessions),
                 )
             }
         val lifetime = WebSocketLifetime(data, if (dispatcher == null) call else call + dispatcher, closeWait)
@@ -813,14 +817,63 @@ class WebSocketLifetimeTest {
             server.flushAndClose()
         }
 
-    /** An output whose flush waits for good: what was written stays written, and a Pong's flush keeps the guard's lock. */
+    /**
+     * The same after a held end that was given up elsewhere (its wait for the Pong's lock ran out, [WebSocketPongs]) while
+     * the engine's own bounded wait for it was being cut: no end is held any more then, and the Pong's write is over all the
+     * same when the wait returned. In virtual time the hold is over 700 ms after the engine's first bound (1 s, less what
+     * the test itself took) or after its own close wait, whichever comes first, so within the second bound (1 s) always.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun negative_noPongIsWrittenAfterAHoldThatEndedAsItsWaitWasCut() =
+        kotlinx.coroutines.test.runTest {
+            val server = ByteChannel()
+            val output = TakesNothing(ByteChannel(), closed = false)
+            val pongs = WebSocketPongs(closeWait = 700.milliseconds)
+            val job = Job()
+            guardWebSocketInput(server, 0, false, peerMasks = false, context = coroutineContext + job, pongs = pongs)
+            val guard = guardWebSocketOutput(output, masking = false, pongs = pongs)
+            guard.writeFully(byteArrayOf(0x88.toByte(), 2, 0x03, 0xe8.toByte())) // the session's Close
+            guard.flushAndClose()
+            assertTrue(guard.holdsWebSocketOutputEnd, "the end is held for Pongs")
+            output.closed = true
+            server.writeFully(byteArrayOf(0x89.toByte(), 1, 1)) // a Ping
+            server.flush()
+            testScheduler.runCurrent()
+            assertTrue(output.waiting, "the Pong waits for room")
+            val sessions = WebSocketSessions()
+            var heldWhenCut: Boolean? = null
+            sessions.heldEndForTest = {
+                try {
+                    awaitCancellation()
+                } finally {
+                    heldWhenCut = guard.holdsWebSocketOutputEnd
+                }
+            }
+            val s = Setup(sessions = sessions)
+            s.lifetime.hurry()
+            s.lifetime.awaitHeldOutputEnd(guard, discardsUnread = false)
+            assertEquals(false, heldWhenCut, "the hold was over before its wait was cut")
+            assertFalse(output.waiting, "the Pong's write is over")
+            s.release.complete(Unit)
+            s.call.complete()
+            job.cancel()
+            server.flushAndClose()
+        }
+
+    /**
+     * An output whose flush waits for good while [closed]: what was written stays written, and a Pong's flush keeps the
+     * guard's lock.
+     */
     private class TakesNothing(
         private val wire: ByteChannel,
+        var closed: Boolean = true,
     ) : ByteWriteChannel by wire {
         var waiting = false
 
         override suspend fun flush() {
             wire.flush()
+            if (!closed) return
             waiting = true
             try {
                 awaitCancellation()
