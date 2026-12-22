@@ -97,6 +97,16 @@ server.start(wait = true)
 - `call.request.peerCertificates` is the client certificate chain as the TLS layer validated it (empty without client
   authentication). Ktor has no equivalent. Requiring client certificates, and presenting one from the client:
   [Mutual TLS](engine-tls.md#mutual-tls-client-certificates).
+- <a id="a-client-that-goes-away"></a>A client that goes away cancels its handlers, without any setting: over HTTP/1.1
+  when the connection fails (a reset, a TLS connection cut without close_notify, a response the client stopped reading),
+  over HTTP/2 and HTTP/3 also when it resets the request's stream, which a client's timeout or a cancelled call does.
+  The handler stops at its next suspension point with a `CancellationException`, and nothing it does then reaches the
+  client. Work that has to be finished once it started, such as a write followed by a call to another service, belongs in
+  `withContext(NonCancellable) { }` or in a coroutine of a scope the application owns (`application.launch { }`). A
+  handler that has given its whole response is not cancelled by the client: it runs to its end. An HTTP/1.1 client that
+  closes in order looks like one that only finished sending (RFC 9112 §9.6), so its handler runs on, unless the
+  application installs Ktor's `HttpRequestLifecycle { cancelCallOnClose = true }`. The other Ktor engines cancel
+  less by default ([migrating](migrating-ktor-engines.md)).
 - Slow and silent clients (slowloris): a client has `requestHeaderTimeout` (30 s) to send a
   complete request head, counted from the accepted TCP connection for the first request (the TLS handshake included)
   and from the end of the previous response on a keep-alive connection; header bytes trickling in do not extend it. One
@@ -104,8 +114,8 @@ server.start(wait = true)
   finished the TLS handshake) is closed without a response. Over HTTP/2 and HTTP/3 the same deadline bounds each
   request head (`maxHeaderBlockTime` of `http2 { settings { } }` and `http3 { settings { } }`, 10 s by default): an
   HTTP/3 head that misses it is reset with `H3_REQUEST_REJECTED`. `tcp { idleTimeout }` (45 s) closes a connection
-  without requests in both directions (one whose handler still works after its response is not idle), and a request body that sends no byte for that long gets `408 Request Timeout`
-  and ends the connection, unless the application or StatusPages answers the failed read itself (a slow but moving
+  without requests in both directions (one whose handler still works after its response is not idle), and a request body
+  that sends no byte for that long gets `408 Request Timeout` and ends the connection, unless the application or StatusPages answers the failed read itself (a slow but moving
   upload is read in full; after `Expect: 100-continue` the wait starts once `100 Continue` is sent). `Expect:
   100-continue` with content gets `100 Continue` at once, as the handler starts (RFC 9110 §10.1.1), unless the head
   alone decides the final status (400, 413, 425, 431 go out without it); another expectation is answered 417 when the

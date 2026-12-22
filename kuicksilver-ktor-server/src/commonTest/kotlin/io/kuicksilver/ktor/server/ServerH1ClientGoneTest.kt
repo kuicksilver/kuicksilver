@@ -34,7 +34,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.atomics.update
 import kotlin.test.AfterTest
@@ -659,6 +661,39 @@ class ServerH1ClientGoneTest {
                         }
                     }
                 }
+            }
+        }
+
+    /** What the guide says of work that has to be finished: under `NonCancellable` it is, and the handler stops after it. */
+    @Test fun workUnderNonCancellableIsFinishedAfterTheClientIsGone() =
+        serverTest {
+            val watched = CompletableDeferred<Unit>()
+            io.kuicksilver.ktor.server.h1.inputEndedForTest = { failed -> if (failed) watched.complete(Unit) }
+            val started = CompletableDeferred<Unit>()
+            val finished = CompletableDeferred<Unit>()
+            val stopped = CompletableDeferred<Unit>()
+            server(tls = false, Ended(), {
+                routing {
+                    post("/work") {
+                        try {
+                            withContext(NonCancellable) {
+                                started.complete(Unit)
+                                watched.await()
+                                finished.complete(Unit)
+                            }
+                            awaitCancellation()
+                        } finally {
+                            stopped.complete(Unit)
+                        }
+                    }
+                }
+            }) { port ->
+                val c = Conn.open(port, tls = false)
+                c.send("POST /work HTTP/1.1\r\nHost: server.test\r\nContent-Length: 0\r\n\r\n")
+                withTimeout(10.seconds) { started.await() }
+                c.reset()
+                withTimeout(10.seconds) { finished.await() }
+                withTimeout(10.seconds) { stopped.await() }
             }
         }
 
