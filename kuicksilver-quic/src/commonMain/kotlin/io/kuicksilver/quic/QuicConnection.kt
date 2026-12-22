@@ -102,7 +102,7 @@ public interface QuicConnection : AutoCloseable {
      * Kuicksilver server permits three new client addresses at once while the old path carries traffic, a fourth once it has been
      * quiet for a PTO, then one per second): the validation then times out ([PathFailureReason.ValidationTimeout]), the connection
      * stays where it was, and the move retried succeeds within one to two seconds.
-     * A call cancelled before the switch (a
+     * A connection that ends meanwhile throws its [QuicException.ConnectionLost]. A call cancelled before the switch (a
      * `withTimeout` shorter than the validation) closes the path and [newIo] too; once the connection switched, the call returns.
      */
     public suspend fun migrate(newIo: DatagramIo): PathEvent.Changed

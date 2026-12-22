@@ -190,6 +190,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: a frame that finds no room in the packet (a DATAGRAM larger than the anti-amplification budget of an address not
   validated yet) no longer lets several packets with nothing but an ACK leave in its place: one at most for each
   ack-eliciting packet received (RFC 9000 section 13.2.1), and the budget stays for what fits.
+- QUIC: `QuicPath.probe()` and `switchTo()` on a connection that ended throw its `ConnectionLost`, as every other call
+  does, and a probe or a `migrate` waiting when the connection ends fails with that reason at once. A probe started after
+  the end never returned, `switchTo()` returned as if the connection had moved, and a waiting `migrate` reported a
+  validation timeout, after the closing period.
 - QUIC: a cancelled `migrate`, `rebind` or `addPath` (a `withTimeout` shorter than the path validation) leaves neither
   the new path nor its socket behind. Three such calls used up the connection's four paths, and every later migration
   failed with "at most 4 paths". Once the connection switched, a cancelled `migrate` returns the change and `rebind`

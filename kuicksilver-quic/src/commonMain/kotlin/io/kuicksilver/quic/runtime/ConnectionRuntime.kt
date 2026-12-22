@@ -430,6 +430,11 @@ internal class ConnectionRuntime(
             withContext(loop.dispatcher) { if (core.path.id != p.id) closePath(p) }
         }
 
+    /** Throws the reason of a connection that ended: nothing completes what starts to wait on it after that. Loop dispatcher only. */
+    internal suspend fun throwIfEnded() {
+        if (finished) throw closedDeferred.await()
+    }
+
     override suspend fun migrate(newIo: DatagramIo): PathEvent.Changed {
         val p = adoptPath(newIo)
         // until the connection moved, every way out leaves it where it was and closes the path and newIo: a failed validation, no
@@ -1263,11 +1268,12 @@ internal class ConnectionRuntime(
             for (s in streams.values) s.connectionLost(reason)
             for (d in awaitingResetAck.values) d.complete(Unit)
             resetAckWaits = null
+            for (p in pathList) p.validation.completeExceptionally(reason) // nothing if it completed
             if (core.state == ConnectionState.Closed) releasePaths()
             datagramDrainer.load()?.cancel()
             sendQueue.close()
             datagramSignal.close()
-            // every waiter (open, flush, keyUpdate, addPath, sendDatagram) wakes with the connection's own reason
+            // every other waiter (open, flush, keyUpdate, addPath, sendDatagram) wakes with the connection's own reason
             for (t in tickers) t.close(reason)
         } finally {
             loop.observer.closed(this, reason, handshakeDone)
@@ -1281,7 +1287,6 @@ internal class ConnectionRuntime(
                 it.close()
                 loop.forgetDefunct(it) // a lost path socket is not remembered past its connection
             }
-            if (!p.validation.isCompleted) p.validation.complete(false)
         }
     }
 
