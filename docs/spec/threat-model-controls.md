@@ -445,7 +445,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>172 controls in 51 test classes</summary>
+<details><summary>173 controls in 51 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
@@ -472,7 +472,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H1PipelineUpgradeOfferTest`: `negative_anEmptyConnectionFieldIsAccepted`, `negative_anEmptyConnectionFieldIsAcceptedWithBareLf`, `negative_anUpgradedInputFailsWithTheConnection`, `negative_anUpgradedInputFailsWithTheKeptCauseWhenThePipelineIsCancelled`, `negative_everyOrderOfReadingTheBodyOfAnUpgradeOfferEnds`, `negative_theBodyOfAnUpgradeOfferEndsAtOnce`, `negative_upgradeOffersFollowTheListRules`, `negative_upgradeResponsesFollowSection7_8`
 - `H1RequestFuzzTest`: `negative_thePassReadsOnPastAnUpgradeField`, `negative_thePassReadsTheBodyOfAConnect`, `negative_transferEncodingFaultsAreTheOnesChecked`
 - `H1RequestHeadCheckTest`: `negative_bareLfInTheHeadGets400ByDefault`, `negative_controlCharactersAndUnicodeSpacesInTheRequestLineAreRejected`, `negative_controlCharactersInAFieldValueAreRejected`, `negative_fieldNameMustBeAToken`, `negative_invalidRequestTargetGets400`, `negative_malformedVersionIsRejected`, `negative_methodMustBeAToken`, `negative_redirectOnlyForAnOtherwiseValidHead`, `negative_requestLineSeparatorsMustBeOneSp`, `negative_unicodeSpaceBeforeAFramingValueIsRejected`, `negative_unsupportedMajorVersionGets505`
-- `H1ResponseHeadTest`: `negative_connectHeadCutBeforeTheEmptyLineFails`, `negative_endlessInterimResponsesToTheConnectFail`, `negative_fieldNameMustBeAToken`, `negative_foldRightAfterTheStatusLineFails`, `negative_headCutBeforeTheEmptyLineFails`, `negative_nulInFieldValueFails`, `negative_statusCodeNotThreeDigitsFails`, `negative_unicodeSpaceBeforeAFramingValueIsInvalid`
+- `H1ResponseHeadTest`: `negative_connectHeadCutBeforeTheEmptyLineFails`, `negative_endlessInterimResponsesToTheConnectFail`, `negative_fieldNameMustBeAToken`, `negative_foldRightAfterTheStatusLineFails`, `negative_headCutBeforeTheEmptyLineFails`, `negative_nulInFieldValueFails`, `negative_statusCodeNotThreeDigitsFails`, `negative_theFieldLinesOfAHeadAreBounded`, `negative_unicodeSpaceBeforeAFramingValueIsInvalid`
 - `H3AuthorityTest`: `negative_hostFieldDropsUserinfo`
 - `JobCancellationCauseTest`: `negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH1`, `negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH3`, `negative_aCancelledCallsBodyFailsInAnotherReaderH1`, `negative_aCancelledCallsBodyFailsInAnotherReaderH3`, `negative_aChunkedUploadCutByAJobCancellationGetsNoLastChunk`, `negative_aChunkedUploadCutByAJobCancellationKeepsItsCauseAgainstTheEncodersCancellation`, `negative_anUploadCutByAJobCancellationIsNotCompleteH1`, `negative_anUploadCutByAJobCancellationIsResetH3`
 - `ProxyBasicCredentialsTest`: `negative_colonInUserIdOrControlCharactersAreRefusedForBasic`
@@ -565,7 +565,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-22"></a>3.22 HTTP/1.1 server resource exhaustion (slowloris on both sides, oversized heads) and accept failures
 
-<details><summary>24 controls in 12 test classes</summary>
+<details><summary>23 controls in 11 test classes</summary>
 
 - `BodyReadChannelTest`: `negative_aFailureBetweenTheReadsIsNoEnd`
 - `FailedContentTest`: `negative_aCancelledCallEndsTheCopyWithItsCancellation`, `negative_aFailureBetweenTheReadsIsNoEnd`
@@ -574,7 +574,6 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H1PipelineFailedResponseTest`: `negative_aResponseCutAfterItsFirstBytesEndsTheConnectionWithItsFailure`
 - `H1PipelineHeadLimitTest`: `negative_longFieldLineGets400`, `negative_longMethodGets501`, `negative_longRequestTargetGets414`
 - `H1PipelineQueuedRefusalTest`: `negative_anOversizedHeadBehindAFullQueueGets431`
-- `H1ResponseHeadTest`: `negative_theFieldLinesOfAHeadAreBounded`
 - `HeadMethodScanTest`: `negative_eachByteIsInspectedOnce`
 - `Http3HeaderDeadlineTest`: `negative_aLongerFieldSectionDeadlineIsCutToTheRequestHeadDeadline`
 - `SafeRedirectTest`: `negative_dotSegmentRemovalIsLinear`

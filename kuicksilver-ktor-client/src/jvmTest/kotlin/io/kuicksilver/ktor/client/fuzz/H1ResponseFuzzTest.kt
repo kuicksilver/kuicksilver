@@ -260,7 +260,7 @@ class H1ResponseFuzzTest {
         for (text in head.fields.values.flatten() + head.reason) {
             assertTrue(text.none { (it < ' ' && it != '\t') || it == '\u007F' }, "a control character in \"$text\"")
         }
-        for (value in head.fields.values.flatten()) assertEquals(value.trim(' ', '\t'), value)
+        for (value in head.fields.values.flatten()) assertEquals(value.trim(' ', '\t'), value, "whitespace around a value")
     }
 
     private companion object {

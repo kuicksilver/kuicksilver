@@ -10,8 +10,8 @@ index 604028de7..69c23f6b7 100644
  import io.kuicksilver.ktor.client.h1.AfterResponse
  import io.kuicksilver.ktor.client.h1.HeadLimitedInput
  import io.kuicksilver.ktor.client.h1.ResponseFraming
-@@ -30,7 +31,9 @@ import io.kuicksilver.ktor.client.h1.readResponseHeadBytes
- import io.kuicksilver.ktor.client.h1.responseFields
+@@ -28,7 +29,9 @@ import io.kuicksilver.ktor.client.h1.readResponse
+ import io.kuicksilver.ktor.client.h1.readResponseHead
  import kotlinx.coroutines.CompletableDeferred
  import kotlinx.coroutines.Job
 +import kotlinx.coroutines.launch

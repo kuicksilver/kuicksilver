@@ -25,7 +25,7 @@ the `HttpRequestLifecycle` plugin's close notification does not fire over HTTP/1
 
 | What | Where | Why | Risk |
 |---|---|---|---|
-| `writeHeaders`, `writeBody`, `readResponse`, `startTunnel` of `utils.kt` | `ktor-client-cio`, `internal` | vendored as `h1/H1Exchange.kt` (keep-alive release hook added, Unix sockets removed) | upstream fixes must be merged by hand on Ktor upgrades |
+| `writeHeaders`, `writeBody`, `readResponse`, `startTunnel` of `utils.kt` | `ktor-client-cio`, `internal` | vendored as `h1/H1Exchange.kt` (keep-alive release hook added, Unix sockets removed, the response head read by our own `h1/ResponseHead.kt` instead of `parseResponse`) | upstream fixes must be merged by hand on Ktor upgrades |
 | `WEBSOCKETS_KEY` | `ktor-client-core`, `@InternalAPI` | the WebSocket plugin's channel configuration for the session of a 101 | renamed or moved |
 | `ResponseAdapterAttributeKey`, `ResponseAdapter` | `ktor-client-core`, `@InternalAPI` | SSE bodies (the plugin installs an adapter the engine must call) | without it SSE does not work |
 | `engines.append(...)` with `@EagerInitialization` | `ktor-client-core` (Native), `@InternalAPI` | engine registration for `HttpClient()` on Kotlin/Native | API change breaks default-engine lookup on Native only |
