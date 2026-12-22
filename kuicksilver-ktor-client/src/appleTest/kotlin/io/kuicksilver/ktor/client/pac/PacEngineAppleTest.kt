@@ -27,6 +27,7 @@ import io.kuicksilver.testing.sentinel.LeakSentinel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
@@ -34,6 +35,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import platform.Foundation.NSTemporaryDirectory
@@ -349,6 +351,77 @@ class PacEngineAppleTest {
         }
 
     private fun answering(proxy: String) = "function FindProxyForURL(url, host) { return 'PROXY $proxy:1'; }"
+
+    /**
+     * A download that hangs until the lookup's whole time is over is remembered as a failure: the next lookups in that
+     * minute do not wait for it again, neither for a PAC URL nor for any of WPAD's candidates.
+     */
+    @Test fun negative_aLookupsHangingDownloadIsRemembered() =
+        runBlocking {
+            // a download that takes a while to stop, as an HTTP exchange does: the lookup itself remembers the failure
+            val stopped = CompletableDeferred<Unit>()
+            PacScripts.downloadForTest = {
+                try {
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) { stopped.await() }
+                }
+            }
+            try {
+                val url = "http://hang.test/p.pac"
+                assertEquals("Failed", evaluated(auto(url), timeoutMillis = 200))
+                assertEquals(false, PacScripts.cachedForTest(url))
+                assertEquals("Failed", evaluated(auto(url), timeoutMillis = 200))
+                assertEquals(1, PacScripts.downloads)
+                val candidates = listOf("http://wpad.a.test/wpad.dat", "http://wpad/wpad.dat")
+                assertEquals("NoWpad", evaluated(auto(wpad = true), timeoutMillis = 200, candidates))
+                for (c in candidates) assertEquals(false, PacScripts.cachedForTest(c), c)
+                assertEquals("NoWpad", evaluated(auto(wpad = true), timeoutMillis = 200, candidates))
+                assertEquals(3, PacScripts.downloads)
+            } finally {
+                stopped.complete(Unit)
+            }
+        }
+
+    /**
+     * An answer that is no script (a captive portal's page, a script that does not load) is a failed download: it is asked
+     * for again after a minute, and WPAD goes on with its next candidate.
+     */
+    @Test fun negative_anAnswerThatIsNoScriptIsAFailedDownload() =
+        runBlocking {
+            var now = 0L
+            PacScripts.nowForTest = { now }
+            val url = "http://cfg.test/p.pac"
+            val throwing = "noSuchFunction(); ${answering("p.test")}"
+            for (body in listOf("<html>login</html>", "", "{}", "function FindProxyForURL( {", throwing)) {
+                PacScripts.clearForTest()
+                PacScripts.downloadForTest = { body }
+                assertEquals("Failed", evaluated(auto(url)), body)
+                PacScripts.downloadForTest = { answering("p.test") }
+                now += PacScripts.FAILURE_TTL_MILLIS - 1
+                assertEquals("Failed", evaluated(auto(url)), body)
+                assertEquals(1, PacScripts.downloads, body)
+                now += 1
+                assertEquals("p.test", evaluated(auto(url)), body)
+
+                val candidates = listOf("http://wpad.a.test/wpad.dat", "http://wpad.b.test/wpad.dat")
+                PacScripts.downloadForTest = { if ("wpad.a" in it) body else answering("b.test") }
+                assertEquals("b.test", evaluated(auto(wpad = true), wpadUrls = candidates), body)
+                assertEquals(false, PacScripts.cachedForTest(candidates[0]), body)
+                assertEquals("Failed", evaluated(auto(wpad = true), wpadUrls = listOf("http://wpad.a.test/x")), "no other candidate")
+            }
+        }
+
+    /** A script that loads and then fails for one URL stays the script: other URLs still get its answers. */
+    @Test fun aScriptThatFailsForOneUrlIsKept() =
+        runBlocking {
+            val script = "function FindProxyForURL(url, host) { if (host == 'bad.test') throw 1; return 'PROXY p.test:1'; }"
+            PacScripts.downloadForTest = { script }
+            val url = "http://cfg.test/p.pac"
+            assertEquals("Failed", evaluated(auto(url), host = "bad.test"))
+            assertEquals("p.test", evaluated(auto(url)))
+            assertEquals(1, PacScripts.downloads)
+        }
 
     /**
      * A network change forgets the last network's scripts and failures, what a script's top-level code kept, and does not

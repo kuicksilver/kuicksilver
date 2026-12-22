@@ -56,7 +56,7 @@ internal const val PAC_MAX_SCRIPT_BYTES: Int = 1 shl 20
 /**
  * PAC scripts by source, downloaded by the engine itself and kept: a script for [SCRIPT_TTL_MILLIS] (one WPAD's discovery
  * found for [DISCOVERED_TTL_MILLIS], as the same URL means another host on another network), a failed or timed-out
- * download for [FAILURE_TTL_MILLIS] (so a missing or hanging script costs
+ * download, or an answer that is no script ([notAScript]), for [FAILURE_TTL_MILLIS] (so a missing or hanging script costs
  * one attempt a minute, not one per request). A network change the engine sees forgets them all. Lookups of a URL whose
  * download is under way wait for that download (one per URL at a time). `http:` and `https:` URLs are fetched directly, never through a proxy (as browsers fetch them), with the engine's TLS and the
  * platform's trust, redirects followed, and the body read only up to [PAC_MAX_SCRIPT_BYTES] (a larger Content-Length is
@@ -216,6 +216,12 @@ internal object PacScripts {
         cache[url] = Entry(script, now())
         if (cache.size > 64) cache.remove(cache.keys.first())
     }
+
+    /** [body], what [url] answered, does not load as a script: a failed download, asked for again as soon as any other. */
+    suspend fun notAScript(
+        url: String,
+        body: String,
+    ) = lock.withLock { if (cache[url]?.script == body) record(url, null) }
 
     /** A network change: the scripts and failures kept go, and downloads under way are neither joined nor kept. */
     suspend fun onNetworkChanged() =

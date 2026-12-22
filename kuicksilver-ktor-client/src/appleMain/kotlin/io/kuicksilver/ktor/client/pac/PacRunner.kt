@@ -131,9 +131,9 @@ internal object PacRunner {
     val abandonedThreads: StateFlow<Int> get() = abandonedCount
 
     /**
-     * `FindProxyForURL([url], [host])` of [script] (cached under [key]), or null when the script cannot be loaded, throws,
-     * answers no string, or runs longer than [limitMillis] once it started. The wait for its turn is bounded by the
-     * caller (a cancellation then gives up the queued run).
+     * `FindProxyForURL([url], [host])` of [script] (cached under [key]), or null when the script throws, answers no string,
+     * or runs longer than [limitMillis] once it started; [PacNotAScriptException] when it does not load as a script. The
+     * wait for its turn is bounded by the caller (a cancellation then gives up the queued run).
      */
     suspend fun findProxy(
         key: String,
@@ -185,6 +185,7 @@ internal object PacRunner {
             answer =
                 io.kuicksilver.ktor.client
                     .keptWithin(limitMillis.milliseconds) { call.await() }
+            (answer?.exceptionOrNull() as? PacNotAScriptException)?.let { throw it }
             return answer?.getOrNull()
         } finally {
             if (answer == null) {

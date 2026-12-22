@@ -52,9 +52,14 @@ import platform.JavaScriptCore.kJSPropertyAttributeReadOnly
 internal const val PAC_MAX_ANSWER_CHARS: Int = 64 * 1024
 
 /** A PAC script that cannot be loaded or run: its syntax, a throw, no `FindProxyForURL`, an answer that is no string. */
-internal class PacScriptException(
+internal open class PacScriptException(
     message: String,
 ) : Exception(message)
+
+/** The text does not load as a PAC script: a syntax error, a throw of its top-level code, no `FindProxyForURL`. */
+internal class PacNotAScriptException(
+    message: String,
+) : PacScriptException(message)
 
 /**
  * A PAC script's text made ready for JavaScriptCore: its size checked against [PAC_MAX_SCRIPT_BYTES] (a script given
@@ -99,9 +104,13 @@ internal class PacContext(
         try {
             for ((name, fn) in NATIVES) define(name, fn)
             evaluate(PAC_UTILS_JS, "pac-utils.js")
-            evaluate(source.text, "proxy.pac")
+            try {
+                evaluate(source.text, "proxy.pac")
+            } catch (e: PacScriptException) {
+                throw PacNotAScriptException(e.message.orEmpty())
+            }
             if (function("FindProxyForURLEx") == null && function("FindProxyForURL") == null) {
-                throw PacScriptException("the script defines no FindProxyForURL")
+                throw PacNotAScriptException("the script defines no FindProxyForURL")
             }
         } catch (e: Throwable) {
             JSGlobalContextRelease(ctx)

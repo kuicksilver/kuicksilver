@@ -551,7 +551,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   file only up to it. Scripts are fetched directly (never through a proxy) with the engine's TLS and the platform trust,
   one download per URL at a time; scripts are cached 30 min, those WPAD found 5 min, failures and timed-out downloads
   1 min (a lookup cancelled for another reason records nothing and does not disturb the others waiting for the
-  download). A network change the engine
+  download), and so is an answer that does not load as a script (a captive portal's page). A network change the engine
   sees forgets them all, with the contexts of the scripts, so one network's script does not route another's requests.
   WPAD runs only when the system settings say "auto discover": a DHCP option 252 URL only if `http` or `https` (never `file`), then
   `wpad.<domain>` for each configured DNS search domain exactly (the engine never walks up to a parent domain, so
@@ -602,7 +602,8 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   `.negative_plainHttpPacUrlGetsTheOriginEvenWhenNamed`, `.negative_slowPreparationIsNotARunaway`,
   `.negative_aCallerGoneDuringPreparationLeavesNoRun`, `.negative_aNulDoesNotEndTheScript`, `.negative_aNulInTheAnswerFailsTheRun`,
   `.negative_aNulInADnsNameResolvesNothing`,
-  `.negative_aNetworkChangeForgetsTheLastNetworksScripts` (macOS);
+  `.negative_aNetworkChangeForgetsTheLastNetworksScripts`, `.negative_aLookupsHangingDownloadIsRemembered`,
+  `.negative_anAnswerThatIsNoScriptIsAFailedDownload` (macOS);
   `ProxyResolverTest.negative_unsupportedOnlyPacAnswerFailsClosed`, `.negative_pacTargetOfASecureUrlIsItsOriginOnly`,
   `.negative_wpadScriptOnWindowsGetsTheOriginOnly`, `.negative_plainHttpPacUrlOnWindowsGetsTheOriginOnly`, `.negative_remoteFilePacUrlGetsTheOriginOnly`, `.pacHostIsLowerCase`.
 
