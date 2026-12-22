@@ -755,7 +755,7 @@ internal fun pacTarget(
     val authority = uriHost(pacHost(url)) + port
     val resource =
         if (webSocket && (!secure || fullWebSocketUrl)) {
-            url.encodedPathAndQuery.let { if (it.startsWith('/')) it else "/$it" }
+            url.requestTarget()
         } else {
             "/"
         }

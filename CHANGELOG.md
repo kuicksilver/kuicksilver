@@ -169,6 +169,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine: the path and query of a request go out in the characters RFC 3986 gives them, the same over HTTP/1.1,
+  HTTP/2 and HTTP/3. Ktor keeps a URL's query as it was typed; a space, `|`, `"`, `{`, `[` or a letter outside ASCII in it
+  is now percent-encoded (UTF-8), and an escape that is there already stays as written. Before, such a query went out as
+  typed (a strict server answers 400 or a redirect), or HTTP/2 and HTTP/3 refused it. A control character in the path or query, or a method that is no token, fails
+  the call with `IllegalArgumentException` before any connection. A WebSocket's URL reaches a PAC script or the JVM's
+  `ProxySelector` the same way: the selector lost the path of a URL with such a query.
 - Ktor client engine: the cookies of a request always go out joined with "; ", over HTTP/1.1, HTTP/2 and HTTP/3. Several
   values given under a name spelled another way than `Cookie` (`cookie`, as copied from an HTTP/2 or HTTP/3 request), or
   one in the request and one in its content's headers, were joined with a comma, which RFC 9113 section 8.2.3 says a

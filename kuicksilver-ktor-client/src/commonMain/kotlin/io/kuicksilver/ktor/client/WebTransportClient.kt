@@ -7,7 +7,6 @@ package io.kuicksilver.ktor.client
 import io.ktor.client.HttpClient
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
-import io.ktor.http.fullPath
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.WebTransportSession
@@ -106,7 +105,7 @@ public suspend fun HttpClient.webTransport(
         )
     }
     val authority = url.wireAuthority() // an IPv6 literal in brackets, without its zone (wireHost)
-    val request = http3Request("CONNECT", authority, url.fullPath.ifEmpty { "/" }) { this.headers = headers }
+    val request = http3Request("CONNECT", authority, url.requestTarget()) { this.headers = headers }
     // through the origin's HTTPS records when they are looked up, as a request (RFC 9848 section 5.3)
     return engine.webTransportSession(url, request, protocols)
 }

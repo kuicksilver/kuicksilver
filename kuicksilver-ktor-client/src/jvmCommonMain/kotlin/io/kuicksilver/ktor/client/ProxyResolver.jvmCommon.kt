@@ -24,7 +24,7 @@ internal fun selectorUri(url: Url): URI {
     val host = socketHost(url.host)
     val scheme = if (url.protocol.isSecure()) "https" else "http"
     if (url.protocol.name == "ws" || url.protocol.name == "wss") {
-        runCatching { URI("$scheme://${uriHost(host)}:${url.port}${url.encodedPathAndQuery.ifEmpty { "/" }}") }
+        runCatching { URI("$scheme://${uriHost(host)}:${url.port}${url.requestTarget()}") }
             .getOrNull()
             ?.let { return it }
     }

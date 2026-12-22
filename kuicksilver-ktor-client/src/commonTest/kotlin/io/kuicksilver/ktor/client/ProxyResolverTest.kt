@@ -751,6 +751,7 @@ class ProxyResolverTest {
     @Test fun pacTargetOfAWebSocketCarriesItsResourceName() {
         assertEquals("ws://h.test/", pacTarget(Url("ws://h.test")))
         assertEquals("ws://h.test/chat?room=1", pacTarget(Url("ws://u:p@h.test:80/chat?room=1#frag")))
+        assertEquals("ws://h.test/chat?room=a%7Cb%20c", pacTarget(Url("ws://h.test/chat?room=a|b c"))) // as the handshake's target
         assertEquals("ws://[::1]:8080/a", pacTarget(Url("ws://[::1]:8080/a")))
         assertEquals("wss://h.test:8443/chat?room=1", pacTarget(Url("wss://h.test:8443/chat?room=1"), fullWebSocketUrl = true))
         assertEquals("wss://h.test/", pacTarget(Url("wss://h.test"), fullWebSocketUrl = true))

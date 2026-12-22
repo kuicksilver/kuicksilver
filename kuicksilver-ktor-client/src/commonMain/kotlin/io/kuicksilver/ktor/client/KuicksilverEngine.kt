@@ -782,6 +782,8 @@ internal class KuicksilverEngine(
         // connection (which could drop our TLS Finished still queued in front of the socket)
         if (takesOverTheConnection(data.body)) throw UnsupportedContentTypeException(data.body)
         val url = data.url
+        // a method or a target no request line and no `:method` and `:path` can hold: before any connection as well
+        requireSendableLine(data)
         // a host that platforms read differently goes nowhere, directly or through a proxy: no rule (no_proxy, loopback)
         // may judge one address while a proxy reaches another
         requireOneReading(url.host)

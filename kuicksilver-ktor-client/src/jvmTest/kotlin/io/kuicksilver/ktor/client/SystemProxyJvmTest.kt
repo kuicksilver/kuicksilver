@@ -68,6 +68,8 @@ class SystemProxyJvmTest {
      */
     @Test fun selectorGetsAWebSocketsResourceName() {
         assertEquals(URI("http://h.test:8080/chat?room=1"), selectorUri(io.ktor.http.Url("ws://h.test:8080/chat?room=1")))
+        // as the handshake's target: java.net.URI takes no `|` or space, and the path must not be lost with it
+        assertEquals(URI("https://h.test:443/chat?room=a%7Cb%20c"), selectorUri(io.ktor.http.Url("wss://h.test/chat?room=a|b c")))
         assertEquals(URI("https://h.test:443/a%20b/c?x=%2F"), selectorUri(io.ktor.http.Url("wss://h.test/a%20b/c?x=%2F")))
         assertEquals(URI("https://[2001:db8::1]:8443/"), selectorUri(io.ktor.http.Url("wss://[2001:db8::1]:8443")))
         assertEquals(URI("https://h.test:443/"), selectorUri(io.ktor.http.Url("https://h.test/private/path?token=1")))

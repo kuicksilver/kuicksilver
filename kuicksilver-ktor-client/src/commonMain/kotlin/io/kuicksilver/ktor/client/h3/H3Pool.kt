@@ -16,7 +16,6 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
-import io.ktor.http.fullPath
 import io.ktor.http.takeFrom
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.util.AttributeKey
@@ -88,6 +87,7 @@ import io.kuicksilver.ktor.client.originKeyOf
 import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.priorityUpdater
 import io.kuicksilver.ktor.client.proxyTlsConfigFor
+import io.kuicksilver.ktor.client.requestTarget
 import io.kuicksilver.ktor.client.resumedServerCidChange
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.statusRepeatOf
@@ -4031,8 +4031,8 @@ internal class H3Pool(
         /** `:authority` (HTTP/2, HTTP/3): [wireAuthority], so without an IPv6 zone. */
         fun io.ktor.http.Url.authority(): String = wireAuthority()
 
-        /** `:path`: an http(s) URI without a path is sent as "/" (RFC 9114 section 4.3.1), also before a query (`?a=1` -> `/?a=1`). */
-        fun io.ktor.http.Url.h3Path(): String = fullPath.let { if (it.startsWith('/')) it else "/$it" }
+        /** `:path` (HTTP/2, HTTP/3): [requestTarget], "/" for a URI without a path (RFC 9114 section 4.3.1). */
+        fun io.ktor.http.Url.h3Path(): String = requestTarget()
 
         fun OutgoingContent.unwrap(): OutgoingContent = if (this is OutgoingContent.ContentWrapper) delegate().unwrap() else this
 

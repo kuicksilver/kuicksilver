@@ -445,7 +445,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>165 controls in 49 test classes</summary>
+<details><summary>169 controls in 50 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
@@ -480,6 +480,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ReadLoopCancellationTest`: `negative_aCancelledTcpReadLoopFailsTheReadSide`
 - `ReadSideFailureTest`: `negative_aResetTheReadGetsKeepsTheBytesReceivedBefore`, `negative_anAbortSendsNoFinAheadOfItsReset`
 - `RequestFieldsTest`: `negative_aLowerCaseContentLengthIsSentOnce`, `negative_aLowerCaseContentLengthNeverComesWithTransferEncoding`, `negative_anApplicationsHostFieldIsNotSent`, `negative_hostFieldDiffersComparesTheAuthorityThatIsSent`, `negative_teGoesOutOnlyAsTrailers`, `negative_teOverHttp1ComesWithItsConnectionOption`
+- `RequestTargetTest`: `negative_aControlCharacterInTheTargetIsRefused`, `negative_aTargetHoldsOnlyUriCharacters`, `negative_aTargetSetAsEncodedHoldsOnlyUriCharacters`, `negative_anUnsendableRequestFailsBeforeAConnection`
 - `SendFailuresTest`: `negative_anEndReadDuringAFailingSendGetsItsFailure`
 - `ServerH1BodyTest`: `negative_aCutBufferedWithTheHeadCancelsTheHandlerBeforeItRuns`, `negative_aCutUploadFailsTheHandlersReadAvailable`
 - `ServerH1ClientGoneTest`: `negative_aTlsTruncationCancelsAnUnansweredHandler`
