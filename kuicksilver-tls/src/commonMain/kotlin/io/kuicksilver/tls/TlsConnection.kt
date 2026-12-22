@@ -718,8 +718,23 @@ public class TlsConnection private constructor(
     /** Times the reader pump woke the drainer after a pass of records (tests: not after passes of application data). */
     @Volatile internal var drainWakeupsForTest: Int = 0
 
-    /** Signalled by the reader pump when what it fed may have produced ciphertext (handshake messages, alerts, key updates). */
-    private val drainRequests = Channel<Unit>(Channel.CONFLATED)
+    /** Numbered by the reader pump, which alone asks, when what it fed may have produced ciphertext (handshake messages, alerts, key updates). */
+    private val drainRequests = Channel<Int>(Channel.CONFLATED)
+
+    /** The number of the last drain asked for ([askDrain]); the drainer has done it once [drainsDone] says the same. */
+    @Volatile private var drainsAsked = 0
+
+    @Volatile private var drainsDone = 0
+
+    /** The drainer has done all the reader pump asked for so far (tests: once a byte was read, the passes before it have asked). */
+    internal val drainerIdleForTest: Boolean get() = drainsDone == drainsAsked
+
+    /** Asks the [drainerPump] for a drain; the reader pump's alone. */
+    private fun askDrain() {
+        val n = drainsAsked + 1
+        drainsAsked = n
+        drainRequests.trySend(n)
+    }
 
     /**
      * The writer pump's write waits for the peer: part of a post-handshake message arrived (RFC 9846 section 5.1 lets it be
@@ -737,7 +752,10 @@ public class TlsConnection private constructor(
     /** Drains for the reader pump, so that the reader pump never waits on the transport. */
     private suspend fun drainerPump() {
         try {
-            while (drainRequests.receiveCatching().isSuccess) drainToTransport()
+            for (n in drainRequests) {
+                drainToTransport()
+                drainsDone = n
+            }
         } catch (e: Throwable) {
             if (cancelledItself(e)) throw e
             writesFailed(e) // before the reader pump sees [drained] closed: it ends the input with that failure
@@ -854,7 +872,7 @@ public class TlsConnection private constructor(
                         // ksl must write first (a handshake message under way) and its pair is full: the records already
                         // fed are read once the drainer made room, not when the transport brings more input
                         drained.tryReceive()
-                        drainRequests.trySend(Unit)
+                        askDrain()
                         // closed when the drainer failed: no room comes any more, and nothing more can be read
                         if (drained.receiveCatching().isClosed) throw checkNotNull(writeFailure)
                     }
@@ -862,7 +880,7 @@ public class TlsConnection private constructor(
                     r == -KslConst.EOF -> {
                         inputProgress.close() // before anything that may wait for the application
                         deliver()
-                        drainRequests.trySend(Unit)
+                        askDrain()
                         try {
                             inputChannel.flushAndClose()
                         } catch (e: Throwable) {
@@ -889,7 +907,7 @@ public class TlsConnection private constructor(
                 // framing could not be followed
                 if (firstPass || framing.lost || recordsInPass > dataReadsInPass) {
                     drainWakeupsForTest++
-                    drainRequests.trySend(Unit)
+                    askDrain()
                 }
                 firstPass = false
                 recordsInPass = 0
@@ -960,7 +978,7 @@ public class TlsConnection private constructor(
         if (renegotiation || protocolVersion != TlsVersion.Tls12) return
         if (lock.withLock { Ksl.sslGet(s(), KslConst.GET_RENEGOTIATION)[0].toInt() } == 0) return
         renegotiation = true
-        drainRequests.trySend(Unit)
+        askDrain()
         if (negotiatedAlpn == HTTP2_ALPN) {
             inputEndedUnread = true // before the failure reaches the application, whose close reads it
             throw TlsException.Protocol(
@@ -1111,7 +1129,7 @@ public class TlsConnection private constructor(
             peerAlerted = true
         } else {
             alertPending = true
-            drainRequests.trySend(Unit)
+            askDrain()
         }
     }
 

@@ -5,9 +5,12 @@
 package io.kuicksilver.tls
 
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
+import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -23,15 +26,18 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlinx.io.Buffer
 import kotlinx.io.IOException
+import kotlinx.io.Source
+import kotlin.concurrent.Volatile
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -57,10 +63,15 @@ class TlsWriteFailureTest {
             val c = withTimeout(20.seconds) { cd.await() }
             val s = withTimeout(20.seconds) { sd.await() }
             try {
-                // the server's tickets are behind us: from here on the client's drainer is asked only by what a test sends
+                // a byte each way: what came before it (the server's tickets) was read, and its drain asked for, first
                 s.output.writeFully(byteArrayOf(1))
-                s.output.flush()
                 withTimeout(10.seconds) { c.input.readExactly(1) }
+                c.output.writeFully(byteArrayOf(1))
+                withTimeout(10.seconds) { s.input.readExactly(1) }
+                // and once the drainers and the writers have done that, no pump writes to a transport before a test makes it
+                withTimeout(10.seconds) {
+                    for (t in listOf(c, s)) while (!t.drainerIdleForTest || t.plaintextSent < 1) yield()
+                }
                 block(c, s)
             } finally {
                 c.close()
@@ -77,6 +88,12 @@ class TlsWriteFailureTest {
     }
 
     private fun Throwable.hasCause(marker: Throwable) = generateSequence(this) { it.cause }.any { it.message == marker.message }
+
+    /** The writer pump of [c] meets a failed transport: with a byte, whose own write may fail with it. */
+    private suspend fun failWrite(c: TlsConnection) {
+        runCatching { c.output.writeFully(byteArrayOf(1)) }
+        withTimeout(10.seconds) { while (!c.output.isClosedForWrite) yield() }
+    }
 
     private val ownerCancelled = CancellationException("the transport's owner was cancelled (marker)")
 
@@ -211,8 +228,7 @@ class TlsWriteFailureTest {
             s.output.flush()
             assertTrue(withTimeout(10.seconds) { c.input.awaitContent(early.size) })
             pair.clientOut.cancel(broken)
-            c.output.writeFully(byteArrayOf(1))
-            withTimeout(10.seconds) { while (!c.output.isClosedForWrite) yield() }
+            failWrite(c)
             assertContentEquals(early, withTimeout(10.seconds) { c.input.readExactly(early.size) })
             assertTrue(tlsFailureOf { c.input.awaitContent() }.hasCause(broken))
             assertEquals(false, c.input.isClosedForRead, "a failed session never looks complete")
@@ -246,8 +262,7 @@ class TlsWriteFailureTest {
             s.output.flushAndClose()
             withTimeout(20.seconds) { while (!s.closeNotifySent) yield() }
             pair.clientOut.cancel(broken)
-            c.output.writeFully(byteArrayOf(1))
-            withTimeout(10.seconds) { while (!c.output.isClosedForWrite) yield() }
+            failWrite(c)
             assertContentEquals(answer, withTimeout(20.seconds) { c.input.readExactly(answer.size) })
             assertEquals(-1, withTimeout(10.seconds) { c.input.readAvailable(ByteArray(1), 0, 1) })
             assertNull(c.input.closedCause, "the peer ended its stream")
@@ -260,42 +275,67 @@ class TlsWriteFailureTest {
         withPair(pair) { c, _ ->
             val waiting = async(start = CoroutineStart.UNDISPATCHED) { runCatching { c.input.awaitContent() } }
             pair.clientOut.cancel(broken)
-            c.output.writeFully(byteArrayOf(1))
+            failWrite(c)
             assertTrue(assertIs<Throwable>(withTimeout(10.seconds) { waiting.await() }.exceptionOrNull()).hasCause(broken))
         }
     }
 
+    /** The client's transport input: what the server writes, until [loaded] takes its place, more than any transport holds. */
+    @OptIn(InternalAPI::class)
+    private class LoadedPair : ChannelPair() {
+        @Volatile var loaded: Buffer? = null
+
+        override val clientIn: ByteReadChannel =
+            super.clientIn.let { inner ->
+                object : ByteReadChannel by inner {
+                    override val readBuffer: Source get() = loaded ?: inner.readBuffer
+
+                    override suspend fun awaitContent(min: Int): Boolean = loaded != null || inner.awaitContent(min)
+                }
+            }
+    }
+
     /** A peer that never stops sending does not keep the input of a failed connection open: what is read on is bounded. */
     @Test fun negative_whatIsReadAfterAFailedWriteIsBounded() {
-        val pair = ChannelPair()
+        val pair = LoadedPair()
         withPair(pair) { c, s ->
-            val sender =
-                launch(Dispatchers.Default) {
-                    runCatching {
-                        while (true) s.output.writeFully(ByteArray(64 * 1024))
+            val records = Buffer()
+            s.withSslForTest { ssl ->
+                val plain = ByteArray(TlsConnection.MAX_PLAINTEXT_RECORD)
+                val cipher = ByteArray(TlsConnection.FEED_CHUNK)
+                repeat(4 * TlsConnection.READ_AFTER_WRITE_FAILURE / plain.size) {
+                    check(Ksl.tcpWrite(ssl, plain, 0, plain.size) == plain.size)
+                    while (true) {
+                        val n = Ksl.tcpDrain(ssl, cipher, 0, cipher.size)
+                        if (n <= 0) break
+                        records.write(cipher, 0, n)
                     }
                 }
+            }
+            pair.loaded = records
+            pair.serverOut.writeFully(byteArrayOf(0)) // wakes the reader pump; the byte itself is never read
             assertTrue(withTimeout(10.seconds) { c.input.awaitContent(1) })
-            c.output.cancel(broken)
+            pair.clientOut.cancel(broken)
+            failWrite(c)
+            // the reader pump has read as much as the input takes by now, and reads on as the test reads
             var got = 0L
             val e =
                 assertFails {
                     withTimeout(60.seconds) {
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            val n = c.input.readAvailable(buf, 0, buf.size)
-                            if (n < 0) throw checkNotNull(c.input.closedCause) { "a failed connection's input ended cleanly" }
-                            got += n
-                            check(got < 64L shl 20) { "the input went on for $got bytes" }
-                        }
+                        while (true) got += c.input.readExactly(1024).size
                     }
                 }
             assertTrue(e.hasCause(broken), "after $got bytes: $e")
-            sender.cancel()
+            // the bound, what the input holds (a ktor channel's 1 MiB and one write of the pump) and the pass under way
+            val most = TlsConnection.READ_AFTER_WRITE_FAILURE + (1 shl 20) + 3 * TlsConnection.READ_CHUNK
+            assertTrue(got in TlsConnection.READ_AFTER_WRITE_FAILURE / 2..most, "$got bytes were read on")
         }
     }
 
-    /** The owner closes a connection whose input was failed and not read: the close ends it as any other. */
+    /**
+     * The owner closes a connection whose input was failed and not read: the session goes. Whether the input still gives what
+     * it held depends on what came first, its end or the close, as at any other end; it never reads as complete.
+     */
     @Test fun aCloseAfterAFailedWriteReleasesTheSession() {
         val pair = ChannelPair()
         withPair(pair) { c, s ->
@@ -303,11 +343,11 @@ class TlsWriteFailureTest {
             s.output.flush()
             assertTrue(withTimeout(10.seconds) { c.input.awaitContent(1) })
             pair.clientOut.cancel(broken)
-            c.output.writeFully(byteArrayOf(1))
-            withTimeout(10.seconds) { while (!c.output.isClosedForWrite) yield() }
+            failWrite(c)
             c.close()
             withTimeout(10.seconds) { while (!c.nativeFreedForTest) yield() }
-            assertFailsWith<Exception> { c.input.readExactly(1) }
+            assertFails { withTimeout(10.seconds) { c.input.readExactly((3 shl 19) + 1) } }
+            assertNotNull(c.input.closedCause)
         }
     }
 
@@ -319,8 +359,7 @@ class TlsWriteFailureTest {
             s.output.flush()
             assertTrue(withTimeout(10.seconds) { c.input.awaitContent(1) })
             pair.clientOut.cancel(broken)
-            c.output.writeFully(byteArrayOf(1))
-            withTimeout(10.seconds) { while (!c.output.isClosedForWrite) yield() }
+            failWrite(c)
             runTest {
                 // virtual time: it moves only if the shutdown waits on its bound
                 c.shutdown(drainTimeout = null)

@@ -128,14 +128,24 @@ class TlsRefusalAlertTest {
     @Test fun negative_aServerRefusedByATls13ClientReadsNoCleanEnd(): Unit =
         runBlocking {
             val pair = ChannelPair()
-            val (cd, sd) = connect(TcpFixtures.client { trust = notPinned }, TcpFixtures.server(), pair, caches.new())
-            assertPinMismatch(cd)
-            assertIs<TlsException.Verify>(
-                generateSequence(pair.clientOut.closedCause) { it.cause }.firstOrNull { it is TlsException },
-                "the transport's owner is told to reset it",
-            )
-            val s = withTimeout(10.seconds) { sd.await() }
+            // the refusal drops what the transport still holds: it waits until the server has read the client's Finished
+            val serverDone = CompletableDeferred<Unit>()
+            TlsConnection.handshakeLoopEndedForTest = { c -> if (c.transportInForTest === pair.clientIn) serverDone.await() }
+            val s =
+                try {
+                    val (cd, sd) = connect(TcpFixtures.client { trust = notPinned }, TcpFixtures.server(), pair, caches.new())
+                    withTimeout(10.seconds) { sd.await() }.also {
+                        serverDone.complete(Unit)
+                        assertPinMismatch(cd)
+                    }
+                } finally {
+                    TlsConnection.handshakeLoopEndedForTest = null
+                }
             try {
+                assertIs<TlsException.Verify>(
+                    generateSequence(pair.clientOut.closedCause) { it.cause }.firstOrNull { it is TlsException },
+                    "the transport's owner is told to reset it",
+                )
                 val e = assertFails { withTimeout(10.seconds) { s.input.awaitContent() } }
                 assertIs<TlsException.Protocol>(generateSequence(e) { it.cause }.firstOrNull { it is TlsException }, "$e")
                 assertNotNull(s.input.closedCause)

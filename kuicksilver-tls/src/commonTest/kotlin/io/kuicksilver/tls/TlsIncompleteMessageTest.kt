@@ -189,8 +189,11 @@ class TlsIncompleteMessageTest {
             assertEquals(false, side.server.closeNotifySent)
         }
 
-    /** The application's stream fails under a held write: no alert can leave either, and the owner is told so in time. */
-    @Test fun aHeldWriteEndsWithTheOutputCancelled() =
+    /**
+     * The application's stream fails under a held write: no alert can leave either, and [TlsConnection.abortOutput] says so
+     * within its bound. The held write does not see the failure; the owner's close ends it.
+     */
+    @Test fun anAbortedOutputUnderAHeldWriteIsReportedInTimeAndEndsWithTheClose() =
         withIncompleteMessage { side ->
             side.server.output.writeFully(byteArrayOf(1))
             awaitHeldWrite(side.server)
