@@ -1107,6 +1107,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   its HTTP/2 preface within the endpoint's budget (RFC 9113 section 3.4) is left for the next endpoint, then the origin,
   for an idempotent request whose body can be sent again, once per call (RFC 9110 section 9.2.2). Before, the call
   failed with a connect timeout; a TCP connection set up as an endpoint's budget ran out met this on a loaded host.
+- Ktor client: an HTTP/2 connection whose TCP and TLS setup used up the connect timeout, so that the wait for the server's
+  preface ended before the request got its stream, is a setup that timed out: the call fails with its connect timeout
+  after one connection, and with `network { httpsRecords }` the next endpoint is tried, for any method and without
+  counting a repeat, since nothing was sent (RFC 9113 section 8.7). Before, the pool repeated the request up to twice on
+  new connections with a connect timeout each, then failed with SETTINGS_TIMEOUT (or an `IOException` about a server that
+  took no request); at an endpoint of the records that repeat had nothing left of the endpoint's budget, so it emitted a
+  `retry` and failed the call without trying the endpoints after it.
 - Ktor client: an HTTP/2 connection that does not send its SETTINGS preface in time fails the call with the call's
   own connect timeout in its message, not the value the connection was opened with by an earlier call.
 - Ktor client: a WebSocket through an HTTPS record's endpoint that it can reach over QUIC alone (`H3Only`, or a

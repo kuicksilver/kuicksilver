@@ -707,9 +707,10 @@ internal class H1Pool(
 
     /**
      * Test hook: gets the deadline of a new HTTP/2 connection's wait for the server's preface (what TCP, the proxy and TLS
-     * left of the connect timeout): a test reads the budget the step got instead of timing it.
+     * left of the connect timeout), and returns the wait to use: a test reads the budget the step got instead of timing it,
+     * or ends the wait itself (a long one here, then [H2ClientConnection.endPrefaceWaitForTest]).
      */
-    internal var prefaceTimeoutForTest: ((Duration) -> Unit)? = null
+    internal var prefaceTimeoutForTest: ((Duration) -> Duration)? = null
 
     /** Test hook: told the bound of each health PING ([healthTimeoutMillis]). */
     internal var healthTimeoutForTest: ((Long) -> Unit)? = null
@@ -1410,6 +1411,11 @@ internal class H1Pool(
                                     // after the first stream (RFC 9113 section 8.7). Read before the shutdown below, whose own
                                     // end ("GOAWAY and no streams left") is no reason, and only a loss with a cause: a refusal
                                     // ended by the protocol stays a refusal
+                                    // The preface wait that ended by now (what TCP and TLS left of the connect timeout may be 1 ms)
+                                    // is the connect timeout, as when it ends after the request got its stream (H2Exchange)
+                                    if (c.client.serverPrefaceMissed) {
+                                        throw data.connectTimeoutException(config, c.client.closeCause)
+                                    }
                                     val lost =
                                         (c.client.closeCause as? io.kuicksilver.http2.runtime.Http2Exception.ConnectionClosed)
                                             ?.takeIf { it.cause != null }
@@ -1807,6 +1813,17 @@ internal class H1Pool(
                             "the server did not process the HTTP/2 request and its streamed body was already consumed",
                             e.cause,
                         )
+                    }
+                    // the connection this call set up spent the connect timeout: its preface wait (what TCP and TLS left, 1 ms
+                    // at least) ended before the request got its stream. The setup timed out (RFC 9113 section 3.4), so it is
+                    // not repeated here, where a repeat would get another connect timeout or, at an endpoint of the records,
+                    // nothing of the spent budget: the call's connect timeout, or the next endpoint, as nothing was sent
+                    // (H2NotProcessedKey). On a pooled connection the wait was another call's: repeated below
+                    if (!obtained.reused && h2c.client.serverPrefaceMissed) {
+                        @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                        diagnostics?.connectionWide(h2c.client.closeCause)
+                        data.attributes.put(io.kuicksilver.ktor.client.H2NotProcessedKey, Unit)
+                        throw data.connectTimeoutException(config, e.cause)
                     }
                     // a connection that never worked (the server's SETTINGS never came) because the server refused this
                     // client in the handshake is not repeated: a new connection meets the same refusal after a full
@@ -2610,7 +2627,7 @@ internal class H1Pool(
                                     prefaceTimeout =
                                         (data.baseConnectTimeoutMillis(config).milliseconds - connectStarted.elapsedNow())
                                             .coerceAtLeast(1.milliseconds)
-                                            .also { prefaceTimeoutForTest?.invoke(it) },
+                                            .let { prefaceTimeoutForTest?.invoke(it) ?: it },
                                     // RFC 7838 section 4: one on a request stream is for this connection's origin; one on
                                     // stream 0 only when its Origin is that origin. Never through a proxy. One on a request
                                     // stream of a connection that carries other origins too (coalescing) may be for one of
