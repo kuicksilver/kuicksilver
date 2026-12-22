@@ -1373,6 +1373,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   and it no longer turns an `http://` request into a redirect to `https://` (section 9.5).
 - Kotlin/Native: a host name with a NUL character is not looked up, as on the JVM; cipher and group lists, a name to verify
   and an HKDF label with one are refused.
+- Linux: an HTTPS-record lookup keeps its time limit over TCP as well (a truncated answer asked again, or `options use-vc`
+  in resolv.conf), so it always gives its place among the lookups running at once back.
 
 ## [0.3.0-rc1] - 2026-12-09
 
