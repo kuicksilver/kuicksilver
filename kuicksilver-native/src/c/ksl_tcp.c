@@ -37,10 +37,12 @@ int ksl_tcp_drain(ksl_ssl *s, uint8_t *out, size_t cap, size_t *written) {
 }
 static int map_error(ksl_ssl *s, int r) {
     switch (SSL_get_error(s->ssl, r)) {
-    case SSL_ERROR_WANT_READ:
-    case SSL_ERROR_WANT_WRITE:
+    case SSL_ERROR_WANT_READ: /* the peer's bytes first */
         ERR_clear_error();
         return KSL_WANT_READ;
+    case SSL_ERROR_WANT_WRITE: /* room in the pair first */
+        ERR_clear_error();
+        return KSL_WANT_WRITE;
     case SSL_ERROR_ZERO_RETURN:
         ERR_clear_error();
         return KSL_EOF;
@@ -129,9 +131,12 @@ static void drop_pending_write(ksl_ssl *s) {
 /* One record per call. A write the transport has no room for stays pending inside OpenSSL: as a record already built, or still as
    plaintext behind a handshake message under way (a queued KeyUpdate, a NewSessionTicket), which OpenSSL writes first and then
    reports the write as wanting to write too. ksl keeps a copy of the caller's bytes (pending_write) so that ksl_tcp_abort can
-   complete that write ahead of its alert; the bytes then go out, as the caller asked. The caller retries a KSL_WANT_READ with the same
-   bytes and length, from any buffer (SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER); a retry with another length (OpenSSL allows a longer one)
-   replaces the copy, so the abort completes what OpenSSL holds now, never an older write it would refuse with SSL_R_BAD_LENGTH. */
+   complete that write ahead of its alert; the bytes then go out, as the caller asked. The caller drains after a KSL_WANT_WRITE and
+   retries with the same bytes and length, from any buffer (SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER); a retry with another length
+   (OpenSSL allows a longer one) replaces the copy, so the abort completes what OpenSSL holds now, never an older write it would
+   refuse with SSL_R_BAD_LENGTH. KSL_WANT_READ is the other wait: a handshake message of the peer (a KeyUpdate, a NewSessionTicket)
+   has arrived only in part, "fragmented across several records" (RFC 9846 section 5.1), and OpenSSL writes nothing before its rest.
+   Nothing the caller drains changes that, only ciphertext it feeds. */
 int ksl_tcp_write(ksl_ssl *s, const uint8_t *plaintext, size_t len, size_t *consumed) {
     if (!tcp_only(s))
         return KSL_ERROR;
@@ -303,12 +308,8 @@ int ksl_tcp_shutdown(ksl_ssl *s) {
         return KSL_OK; /* both close_notify alerts exchanged */
     if (r == 0)
         return KSL_WANT_READ; /* ours sent, waiting for the peer's */
-    /* close_notify found no room in the pair: not sent yet, unlike the two answers above (map_error would call it KSL_WANT_READ).
-       OpenSSL keeps it pending, and the next call writes it once the pair was drained, without reading */
-    if (SSL_get_error(s->ssl, r) == SSL_ERROR_WANT_WRITE) {
-        ERR_clear_error();
-        return KSL_WANT_WRITE;
-    }
+    /* KSL_WANT_WRITE: close_notify found no room in the pair: not sent yet, unlike the two answers above. OpenSSL keeps it pending,
+       and the next call writes it once the pair was drained, without reading */
     return map_error(s, r);
 }
 

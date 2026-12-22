@@ -2059,7 +2059,7 @@ static void test_abort_after_pending_messages(void) {
     s = ksl_ssl_new(sc, KSL_MODE_TCP);
     CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.3 handshake");
     CHECK(ksl_tcp_write(s, big, sizeof big, &n) == KSL_OK && n == sizeof big, "one record fills the pair");
-    CHECK(ksl_tcp_write(s, big, sizeof big, &n) == KSL_WANT_READ && n == 0, "the next one is pending");
+    CHECK(ksl_tcp_write(s, big, sizeof big, &n) == KSL_WANT_WRITE && n == 0, "the next one is pending");
     CHECK(ksl_tcp_abort(s) == KSL_ERROR && last_code(s, NULL) == KSL_E_NOT_SUPPORTED && last_message_has(s, "pending"),
           "negative: no room for the pending record: no alert, and the error names the cause");
     ksl_ssl_free(c);
@@ -2067,7 +2067,7 @@ static void test_abort_after_pending_messages(void) {
     c = tcp_client(cc, "server.test");
     s = ksl_ssl_new(sc, KSL_MODE_TCP);
     CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.3 handshake");
-    CHECK(ksl_tcp_write(s, big, sizeof big, &n) == KSL_OK && ksl_tcp_write(s, big, sizeof big, &n) == KSL_WANT_READ,
+    CHECK(ksl_tcp_write(s, big, sizeof big, &n) == KSL_OK && ksl_tcp_write(s, big, sizeof big, &n) == KSL_WANT_WRITE,
           "a pending record");
     uint8_t held[17 * 1024];
     size_t held_n = 0, k2;
@@ -2094,7 +2094,7 @@ static void test_abort_after_pending_messages(void) {
     CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.3 handshake");
     CHECK(ksl_tcp_write(s, big, sizeof big, &n) == KSL_OK && ksl_ssl_key_update(s, 0) == KSL_OK,
           "a record fills the pair, a KeyUpdate is queued");
-    CHECK(ksl_tcp_write(s, big, sizeof big, &n) == KSL_WANT_READ && n == 0,
+    CHECK(ksl_tcp_write(s, big, sizeof big, &n) == KSL_WANT_WRITE && n == 0,
           "the next write waits behind the KeyUpdate");
     held_n = 0;
     while (held_n < sizeof held && ksl_tcp_drain(s, held + held_n, sizeof held - held_n, &k2) == KSL_OK && k2)
@@ -2116,8 +2116,8 @@ static void test_abort_after_pending_messages(void) {
     int w;
     while ((w = ksl_tcp_write(s, big, 100, &n)) == KSL_OK && accepted < (1u << 20))
         accepted += n; /* 100-byte records until the pair is full */
-    CHECK(w == KSL_WANT_READ && accepted > 0 && s->pending_write_len == 100, "a 100-byte write is pending");
-    CHECK(ksl_tcp_write(s, big, 200, &n) == KSL_WANT_READ && s->pending_write_len == 200,
+    CHECK(w == KSL_WANT_WRITE && accepted > 0 && s->pending_write_len == 100, "a 100-byte write is pending");
+    CHECK(ksl_tcp_write(s, big, 200, &n) == KSL_WANT_WRITE && s->pending_write_len == 200,
           "its retry with 200 bytes, still no room, replaces the copy");
     held_n = 0;
     while (held_n < sizeof held && ksl_tcp_drain(s, held + held_n, sizeof held - held_n, &k2) == KSL_OK && k2)
@@ -2137,7 +2137,7 @@ static void test_abort_after_pending_messages(void) {
     CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.3 handshake");
     uint8_t *copy = malloc(sizeof big);
     memcpy(copy, big, sizeof big);
-    CHECK(ksl_tcp_write(s, big, sizeof big, &n) == KSL_OK && ksl_tcp_write(s, big, sizeof big, &n) == KSL_WANT_READ,
+    CHECK(ksl_tcp_write(s, big, sizeof big, &n) == KSL_OK && ksl_tcp_write(s, big, sizeof big, &n) == KSL_WANT_WRITE,
           "a pending record");
     shuttle(s, c);
     CHECK(ksl_tcp_write(s, copy, sizeof big, &n) == KSL_OK && n == sizeof big, "its retry from a copy completes it");
@@ -2696,7 +2696,7 @@ static void test_read_waiting_for_room_says_so(void) {
     CHECK(room > overhead + 5 && ksl_tcp_write(c, big, room - overhead - 5, &n) == KSL_OK,
           "setup: a record that leaves 5 bytes");
     uint8_t b = 9;
-    CHECK(ksl_ssl_key_update(c, 0) == KSL_OK && ksl_tcp_write(c, &b, 1, &n) == KSL_WANT_READ,
+    CHECK(ksl_ssl_key_update(c, 0) == KSL_OK && ksl_tcp_write(c, &b, 1, &n) == KSL_WANT_WRITE,
           "the KeyUpdate ahead of the next write finds no room");
     CHECK(ksl_tcp_write(s, &b, 1, &n) == KSL_OK && shuttle(s, c) > 0, "the server sends a byte");
     int rc = ksl_tcp_read(c, r, sizeof r, &n);
@@ -3027,6 +3027,50 @@ static ksl_ctx *mtls_server(const uint8_t *keys, const char *crl) {
     sc->auth_timeout = INT64_MAX / 4;
     sc->leaf_not_after = INT64_MAX / 4;
     return sc;
+}
+static void test_write_waiting_for_the_peer_says_so(void) {
+    SECTION("tcp_write_waiting_for_the_peer_says_so");
+    /* RFC 9846 section 5.1: "Handshake messages MAY be coalesced into a single TLSPlaintext record or fragmented across several
+       records". While a post-handshake message has arrived only in part OpenSSL writes nothing before its rest: the write answers
+       KSL_WANT_READ, and KSL_WANT_WRITE only when the pair has no room, so the caller waits for the peer in the first case and
+       drains in the second. The message is a NewSessionTicket longer than the server's records (512 bytes): it carries the
+       client's certificate. */
+    uint8_t keys[80] = {7}, b = 9;
+    size_t n;
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = mtls_server(keys, NULL);
+    blob ch = chain_of(1, "client");
+    size_t kl;
+    uint8_t *k = key_of("client", &kl);
+    CHECK(ksl_ctx_set_identity(cc, ch.buf, ch.len, k, kl) == KSL_OK, "client identity");
+    free(ch.buf);
+    free(k);
+    ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+    CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK && echo_bytes(c, s, 100), "TLS 1.3 handshake with a client certificate");
+    CHECK(SSL_set_max_send_fragment(ksl_ssl_raw_for_test(s), 512) == 1 && ksl_ssl_new_session_ticket(s) == KSL_OK &&
+              ksl_tcp_write(s, &b, 1, &n) == KSL_OK,
+          "a NewSessionTicket in records of 512 bytes, then a byte");
+    uint8_t wire[8192], r[64];
+    size_t len = 0, used;
+    while (len < sizeof wire && ksl_tcp_drain(s, wire + len, sizeof wire - len, &n) == KSL_OK && n)
+        len += n;
+    size_t first = 5 + ((size_t)wire[3] << 8 | wire[4]);
+    CHECK(len > first, "setup: the message takes more than one record");
+    CHECK(ksl_tcp_feed(c, wire, first, &used) == KSL_OK && used == first &&
+              ksl_tcp_read(c, r, sizeof r, &n) == KSL_WANT_READ,
+          "the client read the first record");
+    CHECK(ksl_tcp_write(c, &b, 1, &n) == KSL_WANT_READ && n == 0,
+          "negative: the write waits for the peer, not for room");
+    CHECK(ksl_tcp_drain(c, r, sizeof r, &n) == KSL_OK && n == 0, "nothing was written");
+    CHECK(ksl_tcp_feed(c, wire + first, len - first, &used) == KSL_OK && used == len - first &&
+              ksl_tcp_write(c, &b, 1, &n) == KSL_OK && n == 1,
+          "with the rest of the message the write goes out");
+    CHECK(shuttle(c, s) > 0 && ksl_tcp_read(s, r, sizeof r, &n) == KSL_OK && n == 1 && r[0] == 9,
+          "and the server reads it");
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
+    ksl_ctx_free(cc);
+    ksl_ctx_free(sc);
+    END();
 }
 static void test_resumption_bounded_by_the_client_certificate(void) {
     SECTION("tcp_resumption_bounded_by_the_client_leaf_and_the_crls");
@@ -3524,6 +3568,7 @@ void run_tcp(void) {
     test_keylog_bounded();
     test_key_update_epoch_is_bounded();
     test_read_waiting_for_room_says_so();
+    test_write_waiting_for_the_peer_says_so();
     test_shutdown_without_room_says_so();
     test_client_keeps_every_ticket();
     test_default_versions_and_tls12_profile();

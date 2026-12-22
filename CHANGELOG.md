@@ -977,6 +977,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- TLS over TCP: a write that has to wait for the rest of a handshake message the peer sent in several records (RFC 9846
+  section 5.1) waits for it without doing any work meanwhile, goes out once it came, and fails with the connection when
+  the peer's side ends before it.
 - Release privacy scan (`tools/check/build-paths.py`): it now also reads UTF-16 LE and BE strings, the members of gzip,
   bzip2, xz, tar and static archives and what those containers hold outside their members (a zip's comment and extra
   fields, gzip and pax headers), and the base64 payload of the provenance bundle, and fails on an e-mail address off an

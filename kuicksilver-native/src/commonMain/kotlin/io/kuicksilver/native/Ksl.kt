@@ -309,6 +309,12 @@ public expect object Ksl {
         capacity: Int,
     ): Int
 
+    /**
+     * `ksl_tcp_write`: the plaintext bytes taken (one record's worth at most), or a negated [KslConst] code with none taken:
+     * `-WANT_WRITE`, the session's pair is full (drain with [tcpDrain], then retry); `-WANT_READ`, a handshake message of the
+     * peer has arrived only in part (retry once more ciphertext was fed and read; nothing drained changes that). A retry has
+     * the same bytes and length.
+     */
     public fun tcpWrite(
         ssl: Long,
         data: ByteArray,

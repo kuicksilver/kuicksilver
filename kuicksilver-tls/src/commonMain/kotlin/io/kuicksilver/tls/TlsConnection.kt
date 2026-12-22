@@ -83,6 +83,12 @@ public class TlsConnection private constructor(
     /** Tests: asked before each of the reader pump's feeds; true makes it as if ksl refused the ciphertext. */
     @Volatile internal var refuseFeedForTest: (() -> Boolean)? = null
 
+    /** Tests: the writer pump's tries of a write so far. */
+    @Volatile internal var writesTriedForTest: Int = 0
+
+    /** Tests: the writer pump waits for the peer to send more of a handshake message ([writeAwaitsPeer]). */
+    internal val writeAwaitsPeerForTest: Boolean get() = writeAwaitsPeer
+
     /** Whether the record framing was lost (tests). */
     internal val framingLostForTest: Boolean get() = framing.lost
 
@@ -665,6 +671,16 @@ public class TlsConnection private constructor(
     /** Signalled by the reader pump when what it fed may have produced ciphertext (handshake messages, alerts, key updates). */
     private val drainRequests = Channel<Unit>(Channel.CONFLATED)
 
+    /**
+     * The writer pump's write waits for the peer: part of a post-handshake message arrived (RFC 9846 section 5.1 lets it be
+     * "fragmented across several records"), and OpenSSL writes nothing before its rest. Set and cleared under [lock], so the
+     * read that takes the rest always finds it set; [inputProgress] then wakes the writer.
+     */
+    @Volatile private var writeAwaitsPeer = false
+
+    /** Signalled by the reader pump after a read when a write waits for one ([writeAwaitsPeer]); closed once it reads no more. */
+    private val inputProgress = Channel<Unit>(Channel.CONFLATED)
+
     /** Signalled after each drain: a reader pump whose read must write first waits for room here, not for transport input. */
     private val drained = Channel<Unit>(Channel.CONFLATED)
 
@@ -732,7 +748,17 @@ public class TlsConnection private constructor(
                     try {
                         // at most one record per call (SSL_read): offering more only makes the JNI layer copy and wipe more
                         // a read may have taken the peer's KeyUpdate and written ours in answer: their secrets go to the sink now
-                        lock.withLock { Ksl.tcpRead(s(), plain, have, MAX_PLAINTEXT_RECORD).also { deliverKeylog() } }
+                        lock.withLock {
+                            try {
+                                Ksl.tcpRead(s(), plain, have, MAX_PLAINTEXT_RECORD).also { deliverKeylog() }
+                            } finally {
+                                // here, not once the plaintext is handed over: that may wait for the application
+                                if (writeAwaitsPeer) {
+                                    writeAwaitsPeer = false
+                                    inputProgress.trySend(Unit)
+                                }
+                            }
+                        }
                     } catch (
                         e: KslException.Internal,
                     ) {
@@ -769,6 +795,7 @@ public class TlsConnection private constructor(
                     }
 
                     r == -KslConst.EOF -> {
+                        inputProgress.close() // before anything that may wait for the application
                         deliver()
                         drainRequests.trySend(Unit)
                         try {
@@ -848,9 +875,12 @@ public class TlsConnection private constructor(
         } catch (
             e: Throwable,
         ) {
+            inputProgress.close() // a write that waits for the peer fails now, whether or not the application reads
             // the plaintext decrypted before the failure (a truncation: the transport ended without close_notify) is still
             // the application's; it gets the failure once it has read that, never a clean end
             inputView.failAfterBuffered(e as? TlsException ?: TlsException.Protocol(null, e.message ?: "transport failure", e))
+        } finally {
+            inputProgress.close()
         }
     }
 
@@ -902,10 +932,16 @@ public class TlsConnection private constructor(
                     // ksl takes one record per call: offering more only makes the JNI layer copy bytes it does not take (32
                     // times what it takes with a 512-byte max_fragment_length)
                     val ask = minOf(n - off, recordBytes)
+                    writesTriedForTest++
                     val w =
                         try {
                             // a write carries a pending KeyUpdate (ours, or the one due at the record limit)
-                            lock.withLock { Ksl.tcpWrite(s(), buf, off, ask).also { deliverKeylog() } }
+                            lock.withLock {
+                                Ksl.tcpWrite(s(), buf, off, ask).also {
+                                    deliverKeylog()
+                                    if (it == -KslConst.WANT_READ) writeAwaitsPeer = true
+                                }
+                            }
                         } catch (
                             e: KslException.Internal,
                         ) {
@@ -915,10 +951,17 @@ public class TlsConnection private constructor(
                     if (w > 0) {
                         if (w < ask) recordBytes = w // a whole record was less than offered: that is the session's record size
                         off += w
+                    } else if (w != -KslConst.WANT_WRITE && w != -KslConst.WANT_READ) {
+                        // nothing makes this write go through: the peer ended the session, or an answer ksl does not document
+                        throw TlsException.Protocol(null, "the TLS session takes no more data", null)
                     }
-                    drainToTransport()
+                    drainToTransport() // WANT_WRITE: the room the next try needs
                     // the records of these bytes are in the transport now (the drain above wrote and flushed them)
                     if (w > 0) plainSent += w
+                    // tried again after each read of the peer's records, never meanwhile; none comes once the reader pump ended
+                    if (w == -KslConst.WANT_READ && inputProgress.receiveCatching().isClosed) {
+                        throw TlsException.Protocol(null, "the peer's handshake message ended incomplete, and no data can follow it", null)
+                    }
                 }
             }
         } catch (

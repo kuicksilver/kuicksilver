@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>95 controls in 41 test classes</summary>
+<details><summary>101 controls in 42 test classes</summary>
 
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
@@ -69,6 +69,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerWebSocketCloseOrderTest`: `negative_h3ClientWithoutFinIsStoppedWithNoErrorAfterTheCloseWait`
 - `StreamManagerGapsTest`: `negative_closingOurStreamGrantsThePeerNoStreams`
 - `StreamStateTest`: `negative_repeatedResetRaisesOneEvent`, `negative_theRecordOfRetiredFinalSizesIsBounded`
+- `TlsIncompleteMessageTest`: `negative_aShutdownOverAHeldWriteIsBounded`, `negative_aWriteAfterTheTransportEndedOnAnIncompleteMessageFails`, `negative_aWriteHeldAsTheTransportEndsFails`, `negative_aWriteWaitsForTheRestOfAMessageWithoutRetrying`, `negative_anAlertInsideTheMessageEndsAHeldWrite`, `negative_everyFurtherPieceIsOneMoreTryAtMost`
 - `WtTurnsTest`: `negative_costOverTheQuantumIsRefused`
 
 </details>

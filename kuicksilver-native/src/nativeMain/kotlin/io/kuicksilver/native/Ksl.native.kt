@@ -473,6 +473,7 @@ public actual object Ksl {
         when (rc) {
             KSL_OK -> n.toInt()
             KSL_WANT_READ -> -KslConst.WANT_READ
+            KSL_WANT_WRITE -> -KslConst.WANT_WRITE
             KSL_EOF -> -KslConst.EOF
             else -> throw sslError(ssl)
         }

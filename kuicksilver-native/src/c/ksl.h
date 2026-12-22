@@ -56,7 +56,7 @@ extern "C" {
 #define KSL_WANT_VERIFY 2
 #define KSL_WANT_SNI 3
 #define KSL_EOF 4
-/* ksl_tcp_shutdown only: close_notify found no room in the pair; drain it, then call again (ABI 7, additive) */
+/* ksl_tcp_shutdown and ksl_tcp_write: what the call writes found no room in the pair; drain it, then call again (ABI 7, additive) */
 #define KSL_WANT_WRITE 5
 #define KSL_ERROR (-1)
 
@@ -517,8 +517,9 @@ int ksl_quic_peek_event(ksl_ssl *, ksl_event *out); /* same without consuming */
 /* --- TLS over TCP through memory --- */
 int ksl_tcp_feed(ksl_ssl *, const uint8_t *ciphertext, size_t len, size_t *consumed);
 int ksl_tcp_drain(ksl_ssl *, uint8_t *out, size_t cap, size_t *written);
-/* Takes at most one record's worth (16 KiB, or the negotiated max_fragment_length) per call (ABI 7); KSL_WANT_READ when the pair has no
-   room: drain it and retry with the same bytes and the same length, from this or another buffer */
+/* Takes at most one record's worth (16 KiB, or the negotiated max_fragment_length) per call (ABI 7). KSL_WANT_WRITE when the pair has
+   no room: drain it and retry. KSL_WANT_READ when a handshake message of the peer has arrived only in part: a retry succeeds only
+   once its rest was fed. Either retry has the same bytes and the same length, from this or another buffer */
 int ksl_tcp_write(ksl_ssl *, const uint8_t *plaintext, size_t len, size_t *consumed);
 /* KSL_EOF after close_notify; KSL_OK with *read 0 when the read must write first and the pair has no room, or when it refused the
    peer's renegotiation attempt (KSL_GET_RENEGOTIATION; ABI 7): drain, then read again (records already fed may wait behind it, not
@@ -532,7 +533,7 @@ int ksl_tcp_shutdown(ksl_ssl *);
    with KSL_E_NOT_SUPPORTED: no alert can be sent (a TLS 1.3 client, a TLS 1.2 server, a session not established, a TLS 1.2 client whose
    last received record arrived only in part); the error message names the cause. A session that failed already answers KSL_ERROR and
    keeps the error that ended it.
-   A record write left pending (KSL_WANT_READ) and a KeyUpdate under way go out ahead of the alert, so drain the pair before the call;
+   A record write left pending (KSL_WANT_WRITE) and a KeyUpdate under way go out ahead of the alert, so drain the pair before the call;
    when it has no room for them, no alert follows and the error message says so. The session is failed either way: it takes no more
    data and never sends close_notify. Additive in ABI 7. */
 int ksl_tcp_abort(ksl_ssl *);

@@ -522,7 +522,7 @@ static jint j_tcp_drain(JNIEnv *e, jclass c, jlong h, jbyteArray a, jint off, ji
     return r == KSL_OK ? (jint)n : -1;
 }
 static jint map_rw(int r, size_t n) {
-    return r == KSL_OK ? (jint)n : r == KSL_WANT_READ ? -2 : r == KSL_EOF ? -3 : -1;
+    return r == KSL_OK ? (jint)n : r == KSL_WANT_READ ? -2 : r == KSL_EOF ? -3 : r == KSL_WANT_WRITE ? -4 : -1;
 }
 static jint j_tcp_write(JNIEnv *e, jclass c, jlong h, jbyteArray a, jint off, jint len) {
     (void)c;

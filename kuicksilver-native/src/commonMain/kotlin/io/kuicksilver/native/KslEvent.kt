@@ -13,7 +13,7 @@ public object KslConst {
     public const val WANT_SNI: Int = 3
     public const val EOF: Int = 4
 
-    /** ksl_tcp_shutdown: close_notify found no room; drain, then call again. */
+    /** ksl_tcp_shutdown, ksl_tcp_write: what the call writes found no room; drain, then call again. */
     public const val WANT_WRITE: Int = 5
     public const val ERROR: Int = -1
 
