@@ -7,6 +7,7 @@ package io.kuicksilver.ktor.server
 import io.ktor.events.EventDefinition
 import io.ktor.events.Events
 import io.ktor.events.raiseCatching
+import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationEnvironment
@@ -194,6 +195,9 @@ public class KuicksilverApplicationEngine(
 
         /** Tests: whether this host can bind IPv6 (false: the IPv4-only fallback of a host-less connector); null asks the system. */
         internal var ipv6BindableForTest: Boolean? = null
+
+        /** Tests: what a TCP connector uses in place of the selector the engine made for it. */
+        internal var tcpSelectorForTest: (SelectorManager) -> SelectorManager = { it }
 
         /** Tests shorten the HTTP/1.1 send-stall deadline with this; null keeps the engine's own. */
         internal var sendStallTimeoutForTest: Duration? = null

@@ -49,6 +49,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -62,6 +63,7 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -354,6 +356,10 @@ public actual fun ipv6Bindable(): Boolean {
     }
 }
 
+internal actual suspend fun ServerSocket.awaitReleased() {
+    if (this is NativeTcpServerSocket) released()
+}
+
 @InternalKuicksilverApi
 public actual suspend fun bindTcp(
     selector: SelectorManager,
@@ -430,14 +436,33 @@ internal class NativeTcpServerSocket(
         if (!closed.compareAndSet(expectedValue = false, newValue = true)) return
         tcpShutdown(descriptor, TCP_SHUT_RDWR)
         // the CLOSE select goes in before notifyClosed, which closes the descriptor; a closed selector closes it at once
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                selector.select(this@NativeTcpServerSocket, SelectInterest.CLOSE)
-            } catch (_: IOException) {
+        val closing =
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    selector.select(this@NativeTcpServerSocket, SelectInterest.CLOSE)
+                    closedBySelector = true
+                } catch (_: IOException) {
+                }
             }
-        }
         selector.notifyClosed(this)
+        closing.invokeOnCompletion { selectorTold.complete() }
         socketContext.complete()
+    }
+
+    /** The CLOSE select of [close] ended; with [closedBySelector], because the selector had closed the descriptor. */
+    private val selectorTold: CompletableJob = Job()
+
+    @Volatile private var closedBySelector = false
+
+    /**
+     * Suspends until the descriptor of this closed listener is closed ([socketContext] waits for the accepted connections
+     * too). A selector that closes, or whose scope was cancelled (a server's hard stop), still closes the descriptor, but does
+     * not say when: the system is asked then, until the descriptor is none or another socket's.
+     */
+    internal suspend fun released() {
+        selectorTold.join()
+        if (closedBySelector) return
+        while (runCatching { tcpAddressOf(descriptor, peer = false).toInet() }.getOrNull() == localAddress) delay(1.milliseconds)
     }
 }
 

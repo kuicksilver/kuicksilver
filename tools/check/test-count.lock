@@ -3752,6 +3752,9 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionP
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionPolicyTest.runtimeKtorIsSupported
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionPolicyTest.sameMinorPasses
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionPolicyTest.unknownVersionPasses
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ListenerReleaseTest.thePortOfAListenerThatAcceptedBindsAgainWhileTheConnectionStaysOpen
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ListenerReleaseTest.thePortOfAListenerThatNeverAcceptedBindsAgain
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ListenerReleaseTest.theWaitEndsWhateverBecameOfTheListenerAndItsSelector
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.RateLimitedLogTest.firstAtOnceThenOncePerIntervalWithTheCountLeftOut
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.RateLimitedLogTest.negative_aFrozenClockLogsOnce
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.RateLimitedLogTest.negative_theFirstLineAtTimeZeroCounts
@@ -4043,6 +4046,7 @@ kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPoli
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.propertyTurnsTheCheckOff
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.readsTheJarManifest
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.LocalhostResolutionJvmTest.negative_localhostHasNoIpv6AnswerOnAnIpv4OnlyJdk
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.NioListenerReleaseTest.negative_theWaitDoesNotEndBeforeTheSelectionThatReleasesTheListener
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancellationTest.negative_aCancelledTcpReadLoopFailsTheReadSide
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancellationTest.negative_aCancelledTlsRelayFailsTheReadSide
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReleaseCoalescingTest.negative_manyClosesRunOneRoundAtATime
@@ -4124,6 +4128,7 @@ kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.NativeAttach
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.NativeAttachCloseTest.negative_anAbortInsideAttachForReadingStillClosesTheDescriptor
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.NativeAttachCloseTest.negative_anAbortInsideAttachForWritingStillClosesTheDescriptor
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.NativeCloseOrderTest.closeEndsTheReadLoopOnlyAfterTheWriteLoopDrained
+kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.NativeListenerReleaseTest.negative_theWaitDoesNotEndWhileTheSelectorStillHoldsTheDescriptor
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpNoDelayTest.openedAndAcceptedSocketsHaveNoDelay
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpReceiveBufferTest.connectTcpSetsTheReceiveBuffer
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.aClientSendingAfterTheServersCloseStillReadsTheResponse
@@ -5284,6 +5289,8 @@ kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h2.H2PrefaceDrain
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h2.H2PrefaceDrainRaceTest.negative_aWholeHttp11RequestAsTheStopWinsTheCheckIsAnsweredOverH2cWithHttp11
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h2.H2PrefaceDrainRaceTest.negative_aWholePrefaceAsTheStopWinsTheCheckIsHttp2OverH2cWithHttp11
 kuicksilver-ktor-server/src/nativeTest	io.kuicksilver.ktor.server.NativeServerH3Test.h3ServedAndAdvertisedOnNative
+kuicksilver-ktor-server/src/nativeTest	io.kuicksilver.ktor.server.NativeStartReleaseTest.negative_aFailedStartHasReleasedEveryListenerWhenItThrows
+kuicksilver-ktor-server/src/nativeTest	io.kuicksilver.ktor.server.NativeStartReleaseTest.negative_aStopHasReleasedTheListenerWhenItReturns
 kuicksilver-native/src/commonTest	io.kuicksilver.config.RateLimitTest.equalityIsByValue
 kuicksilver-native/src/commonTest	io.kuicksilver.config.RateLimitTest.smallestValuesAreOne
 kuicksilver-native/src/commonTest	io.kuicksilver.config.RateLimitTest.zeroOrNegativeBurstIsRefusedWithItsName

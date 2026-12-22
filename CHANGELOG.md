@@ -1199,6 +1199,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   answers the failure of its own read at that moment. Now and then such an answer was cut before its first byte went out,
   and the client got a closed connection without a response. A response that began before the body broke is cut as before,
   and one that was whole stays.
+- Ktor server: a start that fails, and a stop, return once the TCP ports of the connectors are free, as they did for the
+  HTTP/3 ports. The listening socket is closed on its selector's thread, so a server started again on the same port at
+  once could fail with "Address already in use", mostly on Kotlin/Native. The wait is at most 5 s, then it is logged.
 
 ### Security
 
