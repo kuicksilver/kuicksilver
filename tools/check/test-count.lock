@@ -2991,6 +2991,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.seededIpv4IsUsedAndIpv6StillLookedUp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.seededIpv6AloneIsUsedOnADns64Network
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.hostFieldDiffersComparesAuthorities
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aCopiedContentLengthDoesNotReplaceTheContents
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseContentLengthIsSentOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseContentLengthNeverComesWithTransferEncoding
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseContentTypeIsSentOnce
@@ -3266,6 +3267,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNoti
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNotifyRuleTest.negative_anOrderlyClosePastItsBoundResetsTheConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CloseNotifyRuleTest.negative_thePoolsCloseWaitsForTheEndOfASessionThatOwesAnAlert
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.aRepeatedLengthGoesOutOnce
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_aKnownLengthIsTheOneDeclared
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_aLengthInTheContentsFieldsFramesIt
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_aLengthThatIsNoNumberIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_aRequestWithoutContentNeverDeclaresAny
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_theRequestAfterOneWithoutContentArrivesWhole

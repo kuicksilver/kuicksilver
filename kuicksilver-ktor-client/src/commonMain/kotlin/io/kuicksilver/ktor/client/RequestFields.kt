@@ -23,7 +23,7 @@ import io.kuicksilver.ktor.network.http1.contentLengthOf
  * 5.1), and one spelled otherwise, as in the lower-case fields a gateway copies from an HTTP/2 request, came through as
  * well: a second field line of a field that allows one (RFC 9110 section 5.3: "a sender MUST NOT generate multiple field
  * lines with the same name in a message [...] unless that field's definition allows multiple field line values to be
- * recombined as a comma-separated list"). The last value passed for either name is Ktor's choice; it alone goes on.
+ * recombined as a comma-separated list"). The last type passed is Ktor's choice; it alone goes on.
  *
  * It also joins the values of a field with a comma, those of Cookie with "; " in that spelling only. The Cookie field "does
  * not use a COMMA (",") as a separator" (RFC 9113 section 8.2.3), and the lines an HTTP/2 or HTTP/3 request carries it in
@@ -38,17 +38,17 @@ internal fun mergeRequestFields(
     block: (name: String, value: String) -> Unit,
 ) {
     var type: String? = null
-    var length: String? = null
+    var hasLength = false
     mergeHeaders(headers, body) { name, value ->
         when {
             name.equals(HttpHeaders.ContentType, ignoreCase = true) -> type = value
-            name.equals(HttpHeaders.ContentLength, ignoreCase = true) -> length = value
+            name.equals(HttpHeaders.ContentLength, ignoreCase = true) -> hasLength = true
             name.equals(HttpHeaders.Cookie, ignoreCase = true) -> block(name, cookiesOf(headers, body))
             else -> block(name, value)
         }
     }
     type?.let { block(HttpHeaders.ContentType, it) }
-    length?.let { block(HttpHeaders.ContentLength, declaredContentLength(headers, body) ?: checkedContentLength(listOf(it))) }
+    if (hasLength) declaredContentLength(headers, body)?.let { block(HttpHeaders.ContentLength, it) }
 }
 
 /**
@@ -56,9 +56,11 @@ internal fun mergeRequestFields(
  * length nobody named: `1*DIGIT`, and what the request carries (RFC 9110 section 8.6: "a sender MUST NOT forward a message
  * with a Content-Length header field value that does not match the ABNF above", nor one "that is known to be incorrect").
  *
- * The application's own field states the length of a content that is sent (which is then held to it); a request without
- * content has 0 whatever the application's fields say (they are another request's, copied without its content). A value
- * that is no length, several that differ, or one above any content fail with [IllegalArgumentException].
+ * What the engine knows goes before what a field says, which may be another request's, copied without its content: a
+ * request without content has 0, one with content the length that content gives, else the size of its bytes. Only for a
+ * content of unknown length does a field state it, the content's own before the application's (the order of Ktor's
+ * [mergeHeaders]), and the content is then held to it. A value that is no length, several that differ, or one above any
+ * content fail with [IllegalArgumentException].
  */
 internal fun declaredContentLength(
     headers: Headers,
@@ -66,7 +68,13 @@ internal fun declaredContentLength(
 ): String? {
     val content = body.unwrap()
     if (content is OutgoingContent.NoContent) return "0"
-    val given = headers.getAll(HttpHeaders.ContentLength) ?: listOf(content.contentLength?.toString() ?: return null)
+    content.contentLength?.let { return checkedContentLength(listOf(it.toString())) }
+    val given =
+        body.contentLength?.let { listOf(it.toString()) } // a wrapper's own
+            ?: body.headers.getAll(HttpHeaders.ContentLength)
+            ?: headers.getAll(HttpHeaders.ContentLength)
+            ?: return null
+    if (content is OutgoingContent.ByteArrayContent) return content.bytes().size.toString()
     return checkedContentLength(given)
 }
 

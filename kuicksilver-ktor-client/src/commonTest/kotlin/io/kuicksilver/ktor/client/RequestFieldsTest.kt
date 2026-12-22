@@ -4,20 +4,29 @@ package io.kuicksilver.ktor.client
 
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.request.url
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.content.TextContent
+import io.ktor.server.request.receiveText
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readBuffer
 import io.kuicksilver.ktor.client.h1.ExpectationFailedKey
 import io.kuicksilver.ktor.client.h1.writeHeaders
 import io.kuicksilver.ktor.client.h3.H3Pool
+import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.readString
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -28,6 +37,8 @@ import kotlin.test.assertEquals
  * HTTP/2 or HTTP/3 request it received.
  */
 class RequestFieldsTest {
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+
     private fun request(
         body: Any? = null,
         method: HttpMethod = HttpMethod.Post,
@@ -99,6 +110,45 @@ class RequestFieldsTest {
                 // HTTP/2 and HTTP/3 have no transfer codings (RFC 9113 section 8.2.2, RFC 9114 section 4.2)
                 assertEquals(emptyList(), h23(r).of("transfer-encoding"))
                 assertEquals(listOf("5"), h23(r).of("content-length"))
+            }
+        }
+
+    /**
+     * A gateway copies the fields of a request it received and sends a content of its own: the server reads that content
+     * and its length over every protocol, and an HTTP/1.1 connection carries the next request (RFC 9110 section 8.6: a
+     * Content-Length "that is known to be incorrect" is not forwarded).
+     */
+    @Test fun negative_aCopiedContentLengthDoesNotReplaceTheContents() =
+        h3Test {
+            for ((protocol, discovery) in listOf(
+                HttpProtocolVersion.HTTP_1_1 to null,
+                HttpProtocolVersion.HTTP_2_0 to null,
+                HttpProtocolVersion.HTTP_3_0 to Http3Discovery.H3Only,
+            )) {
+                val plain = protocol == HttpProtocolVersion.HTTP_1_1
+                val (server, port) =
+                    testServer(plain, configure = { http2 { enabled = true } }) {
+                        routing {
+                            post("/") { call.respondText("${call.request.headers["Content-Length"]} ${call.receiveText()}") }
+                        }
+                    }
+                try {
+                    testClient(discovery).use { c ->
+                        for (given in listOf("12", "3", "0", "abc", "5")) {
+                            for (body in listOf(TextContent("hello", ContentType.Text.Plain), "hello".encodeToByteArray())) {
+                                val r =
+                                    c.post("${if (plain) "http" else "https"}://127.0.0.1:$port/") {
+                                        headers.append("content-length", given)
+                                        setBody(body)
+                                    }
+                                assertEquals(protocol, r.version)
+                                assertEquals("5 hello", r.bodyAsText(), "$protocol, $given")
+                            }
+                        }
+                    }
+                } finally {
+                    server.stopSuspend(0, 0)
+                }
             }
         }
 

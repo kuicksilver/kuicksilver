@@ -7,16 +7,22 @@ import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.setBody
 import io.ktor.client.request.url
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.content.ByteArrayContent
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.content.TextContent
+import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.readLineStrict
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.ktor.client.h3.H3Pool
+import io.kuicksilver.ktor.client.requireSendable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.readString
@@ -33,16 +39,34 @@ class H1ContentLengthTest {
     private fun request(
         lengths: List<String>,
         method: HttpMethod = HttpMethod.Post,
-        body: String? = null,
+        body: Any? = null,
         path: String = "/",
     ): HttpRequestData =
         HttpRequestBuilder()
             .apply {
                 url("http://127.0.0.1:8080$path")
                 this.method = method
-                body?.let { setBody(TextContent(it, ContentType.Text.Plain)) }
+                body?.let { setBody(if (it is String) TextContent(it, ContentType.Text.Plain) else it) }
                 for (l in lengths) headers.append(HttpHeaders.ContentLength, l)
             }.build()
+
+    /** A streamed content of "hello" that says no length itself; [fields] are its own header fields. */
+    private fun streamed(fields: Headers = Headers.Empty) =
+        object : OutgoingContent.ReadChannelContent() {
+            override val headers = fields
+
+            override fun readFrom() = ByteReadChannel("hello".encodeToByteArray())
+        }
+
+    /** Bytes that say no length themselves. */
+    private fun bytes() =
+        object : OutgoingContent.ByteArrayContent() {
+            override fun bytes() = "hello".encodeToByteArray()
+        }
+
+    private val noLengths =
+        listOf("abc", "+5", "-5", "5.0", "0x5", "5, 6", "5 5", "", " ", ",", "\u0665", "99999999999999999999").map { listOf(it) } +
+            listOf(listOf("5", "6"))
 
     /** The Content-Length lines of [r]'s head. */
     private suspend fun lengths(r: HttpRequestData): List<String> {
@@ -115,22 +139,60 @@ class H1ContentLengthTest {
 
     /**
      * RFC 9110 section 8.6: "a sender MUST NOT forward a message with a Content-Length header field value that does not
-     * match the ABNF above" (`1*DIGIT`). A request with content that declares such a length, two lengths or one no body
-     * can have fails before anything is sent.
+     * match the ABNF above" (`1*DIGIT`). When only a field says the length of the content, the request's or the content's
+     * own, one that is no such number, two lengths or one no body can have fails before anything is sent.
      */
     @Test fun negative_aLengthThatIsNoNumberIsRefused() =
         runTest {
-            val bad =
-                listOf("abc", "+5", "-5", "5.0", "0x5", "5, 6", "5 5", "", " ", ",", "\u0665", "99999999999999999999").map { listOf(it) } +
-                    listOf(listOf("5", "6"))
-            for (given in bad) {
-                val wire = ByteChannel()
-                assertFailsWith<IllegalArgumentException>("$given") {
-                    writeHeaders(request(given, body = "hello"), wire, overProxy = false)
+            for (given in noLengths) {
+                val own = Headers.build { given.forEach { append("content-length", it) } }
+                for (r in listOf(request(given, body = streamed()), request(emptyList(), body = streamed(own)))) {
+                    val wire = ByteChannel()
+                    assertFailsWith<IllegalArgumentException>("$given") { writeHeaders(r, wire, overProxy = false) }
+                    assertEquals(0, wire.availableForRead, "something was sent for $given")
+                    assertFailsWith<IllegalArgumentException>("$given, HTTP/2 and HTTP/3") { h23(r) }
+                    assertFailsWith<IllegalArgumentException>("$given, before any connection") { requireSendable(r) }
                 }
-                assertEquals(0, wire.availableForRead, "something was sent for $given")
-                assertFailsWith<IllegalArgumentException>("$given, HTTP/2 and HTTP/3") { h23(request(given, body = "hello")) }
             }
+        }
+
+    /**
+     * A content whose length is known goes out with that length, whatever the fields say (a gateway that sends another text
+     * than the one it received, next to the fields it received): the application's value would be "known to be incorrect"
+     * (section 8.6). A wrapper's content is what is sent.
+     */
+    @Test fun negative_aKnownLengthIsTheOneDeclared() =
+        runTest {
+            val wrapped =
+                object : OutgoingContent.ContentWrapper(TextContent("hello", ContentType.Text.Plain)) {
+                    override val contentLength = 12L
+
+                    override fun copy(delegate: OutgoingContent) = this
+                }
+            for (given in noLengths + listOf(listOf("12"), listOf("3"), listOf("0"), listOf("5"))) {
+                for (body in listOf("hello", ByteArrayContent("hello".encodeToByteArray()), bytes(), wrapped)) {
+                    val r = request(given, body = body)
+                    requireSendable(r)
+                    assertEquals(listOf("5"), lengths(r), "$given")
+                    assertEquals(listOf("5"), h23(r), "$given, HTTP/2 and HTTP/3")
+                }
+            }
+        }
+
+    /** A length in the content's own fields goes before the request's field, over every protocol, and frames the content. */
+    @Test fun negative_aLengthInTheContentsFieldsFramesIt() =
+        runTest {
+            val r = request(listOf("12"), body = streamed(headersOf("content-length", "5")))
+            assertEquals(listOf("5"), lengths(r))
+            assertEquals(listOf("5"), h23(r), "HTTP/2 and HTTP/3")
+            assertEquals(null, chunkedTransferEncoding(r))
+            val wire = ByteChannel()
+            writeBody(r, wire, coroutineContext)
+            wire.flushAndClose()
+            assertEquals("hello", wire.readBuffer().readString())
+            // it is held to that length, as to the request's
+            val short = request(emptyList(), body = streamed(headersOf("content-length", "6")))
+            assertFailsWith<IllegalStateException> { writeBody(short, ByteChannel(), coroutineContext) }
         }
 
     /**
@@ -140,8 +202,8 @@ class H1ContentLengthTest {
     @Test fun aRepeatedLengthGoesOutOnce() =
         runTest {
             for (given in listOf(listOf("5"), listOf("5, 5"), listOf("5", "5"), listOf(" 5\t"), listOf("005"))) {
-                assertEquals(listOf("5"), lengths(request(given, body = "hello")), "$given")
-                assertEquals(listOf("5"), h23(request(given, body = "hello")), "$given, HTTP/2 and HTTP/3")
+                assertEquals(listOf("5"), lengths(request(given, body = streamed())), "$given")
+                assertEquals(listOf("5"), h23(request(given, body = streamed())), "$given, HTTP/2 and HTTP/3")
             }
         }
 }

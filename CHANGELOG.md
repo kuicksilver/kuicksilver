@@ -190,11 +190,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   guide says and as over HTTP/2 and HTTP/3. The engine now reads the head with a parser of its own; Ktor's failed a line
   above 8 KiB (a long `Content-Security-Policy` or `Link`) with "Line exceeds limit of 8192 bytes", also in a proxy's
   answer to CONNECT. Header lines of one name spelled in different cases keep all their values, in order.
-- Ktor client engine: a request's `Content-Length` is always the length of what it sends (RFC 9110 section 8.6). A request
-  without content whose fields name one (copied from another request) goes out with `Content-Length: 0`, or without the
-  field where the method defines no content, and its connection stays usable for the next request; the same length given
-  twice goes out once. With content, a value that is no number, several that differ, or one of 10^18 or more fail the
-  call with `IllegalArgumentException` before any connection.
+- Ktor client engine: a request's `Content-Length` is the length of what it sends (RFC 9110 section 8.6), also when its
+  fields name another one (copied from another request). Bytes, a text or any content that says its length go out with
+  that length; over HTTP/1.1 the application's field was sent instead and such a call failed. A request without content
+  goes out over HTTP/1.1 with `Content-Length: 0`, or without the field where the method defines no content, and its
+  connection stays usable for the next request. A field states the length only of a content that does not say it; the
+  content is held to it, the same length given twice goes out once, and a value that is no number, several that differ,
+  or one of 10^18 or more fail the call with `IllegalArgumentException` before any connection. A `Content-Length` in the
+  content's own headers now counts over HTTP/1.1 as over HTTP/2 and HTTP/3, instead of a chunked body.
 - Ktor client engine: the path and query of a request go out in the characters RFC 3986 gives them, the same over HTTP/1.1,
   HTTP/2 and HTTP/3. Ktor keeps a URL's query as it was typed; a space, `|`, `"`, `{`, `[` or a letter outside ASCII in it
   is now percent-encoded (UTF-8), and an escape that is there already stays as written. Before, such a query went out as

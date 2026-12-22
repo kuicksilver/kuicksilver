@@ -6,17 +6,21 @@ import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.request
+import io.ktor.client.request.setBody
 import io.ktor.client.request.url
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.encodedPath
+import io.ktor.http.headersOf
 import io.ktor.server.request.uri
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.readBuffer
 import io.kuicksilver.ktor.client.h1.writeHeaders
@@ -146,6 +150,14 @@ class RequestTargetTest {
                     val url = if (d == null) "http://127.0.0.1:1" else "https://127.0.0.1:1"
                     assertFailsWith<IllegalArgumentException> { c.get("$url/s?q=a\r\nb") }
                     assertFailsWith<IllegalArgumentException> { c.request("$url/") { method = HttpMethod("GET /x") } }
+                    // a length only the content's own fields name
+                    val body =
+                        object : OutgoingContent.ReadChannelContent() {
+                            override val headers = headersOf("Content-Length", "abc")
+
+                            override fun readFrom() = ByteReadChannel("hello".encodeToByteArray())
+                        }
+                    assertFailsWith<IllegalArgumentException> { c.post("$url/") { setBody(body) } }
                 }
             }
         }
