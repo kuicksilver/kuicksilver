@@ -176,6 +176,13 @@
  },
  {
   "version": "0.3.0-rc1",
+  "page": "guide/changelog-0-3-0-rc1.html",
+  "why": "the Highlights in the list of the page's sections",
+  "find": "<ul><li class=\"h3\"><a href=\"#added\">Added</a></li>",
+  "replace": "<ul><li class=\"h3\"><a href=\"#highlights\">Highlights</a></li><li class=\"h3\"><a href=\"#added\">Added</a></li>"
+ },
+ {
+  "version": "0.3.0-rc1",
   "page": "guide/changelog-0-3-0-rc1.md",
   "why": "the entries have no summary; the Highlights of CHANGELOG.md",
   "find": "Part of [Changelog](changelog.md).\n\n### Added\n",
