@@ -1200,6 +1200,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   retry after a rejection (RFC 9849 section 6.1.6). OpenSSL reads no longer list, so every connection with one failed with
   `TlsException.Config` before it sent a ClientHello; it now gets as many whole configurations, in the list's order, as it
   reads.
+- Kotlin/Native: a client that got a Retry with a zero-length Source Connection ID derives its new Initial keys (RFC 9001
+  section 5.2) and goes on; the handshake ended there before.
+- Kotlin/Native: `exportKeyingMaterial` with an empty context in TLS 1.2 gives the value RFC 5705 section 4 defines for an
+  empty context, as on the JVM and as the peer computes it; it gave the value for no context.
 
 ### Security
 

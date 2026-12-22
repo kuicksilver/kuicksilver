@@ -5,6 +5,8 @@
 #include <limits.h>
 #include <stdint.h>
 size_t ksl_spki_der_for_test(const uint8_t *cert_der, size_t len, uint8_t *out, size_t cap);
+int ksl_hkdf_extract(int hash, const uint8_t *salt, size_t sl, const uint8_t *ikm, size_t il, uint8_t *out,
+                     size_t olen);
 int ksl_base64_equals_for_test(const uint8_t *bytes, size_t n, const char *b64, size_t b64len);
 
 static const uint8_t SHA256_ABC[32] = {0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40,
@@ -122,6 +124,25 @@ void run_crypto(void) {
         free(k1);
         free(s1);
         free(c1);
+    }
+    /* RFC 9001 section 5.2: the IKM of the Initial secret is the client's Destination Connection ID, "including zero length if the
+       server sends a Retry packet with a zero-length Source Connection ID field"; nothing may be given as a null pointer */
+    {
+        static const uint8_t salt[20] = {0x38, 0x76, 0x2c, 0xf7, 0xf5, 0x59, 0x34, 0xb3, 0x4d, 0x17,
+                                         0x9a, 0xe6, 0xa4, 0xc8, 0x0c, 0xad, 0xcc, 0xbb, 0x7f, 0x0a};
+        uint8_t a[32], b[32], none = 0;
+        CHECK(ksl_hkdf_extract(KSL_HASH_SHA256, salt, sizeof salt, &none, 0, a, 32) == KSL_OK &&
+                  ksl_hkdf_extract(KSL_HASH_SHA256, salt, sizeof salt, NULL, 0, b, 32) == KSL_OK && !memcmp(a, b, 32),
+              "hkdf_of_an_empty_key: HKDF-Extract");
+        ksl_key *w = ksl_key_initial(NULL, 0, 0, KSL_DIR_WRITE, 1), *r = ksl_key_initial(&none, 0, 1, KSL_DIR_READ, 1);
+        uint8_t hdr[5] = {0xc3, 0, 0, 0, 1}, pl[32] = {7};
+        CHECK(w && r, "hkdf_of_an_empty_key: Initial keys of a zero-length connection ID");
+        if (w && r)
+            CHECK(ksl_seal(w, 2, hdr, sizeof hdr, pl, 8, sizeof pl) == 24 &&
+                      ksl_open(r, 2, hdr, sizeof hdr, pl, 24) == 8 && pl[0] == 7,
+                  "hkdf_of_an_empty_key: the two pointers give one key");
+        ksl_key_free(w);
+        ksl_key_free(r);
     }
     free(key);
     free(cert);

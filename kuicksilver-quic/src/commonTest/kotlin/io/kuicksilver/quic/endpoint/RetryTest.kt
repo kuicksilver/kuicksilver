@@ -226,6 +226,48 @@ class RetryTest {
         }
     }
 
+    /**
+     * RFC 9001 section 5.2: the client's Destination Connection ID "could be any length up to 20 bytes, including zero length if the
+     * server sends a Retry packet with a zero-length Source Connection ID field": the Initial keys come from it all the same.
+     */
+    @Test fun retryWithAZeroLengthScidIsAnswered() {
+        val p = EndpointPair(crypto = KslQuicCrypto)
+        p.serverStalled = true // no server packet before the Retry
+        val token = ByteArray(16) { 7 }
+        var answered = 0
+        p.use { _ ->
+            val c = p.connect()
+            p.step()
+            p.filterToServer = { _, b ->
+                val v = PacketHeaderView()
+                val buf = PacketBuffer.of(b)
+                try {
+                    if (PacketHeaderCodec.parse(buf, 0, b.size, 8, v) && v.type == PacketType.Initial) {
+                        // RFC 9000 section 17.2: first byte, version, then the DCID's length; an Initial's token follows both IDs
+                        assertEquals(0, b[5].toInt(), "the Destination Connection ID is the Retry's empty SCID")
+                        assertContentEquals(token, b.copyOfRange(v.tokenOff, v.tokenOff + v.tokenLen))
+                        answered++
+                    }
+                } finally {
+                    buf.close()
+                }
+                true
+            }
+            val b = PacketBuffer.allocate(100)
+            try {
+                val n =
+                    RetryPacket.write(b, VersionProfile.V1, c.localCid, ConnectionId(ByteArray(0)), token, c.odcid, KslQuicCrypto, 0)
+                p.feed(p.client, b.toByteArray(n), p.serverAddr)
+            } finally {
+                b.close()
+            }
+            assertTrue(c.retryReceivedForTest, "the Retry is taken")
+            assertNull(p.closed(c), "and the connection goes on")
+            assertTrue(p.runUntil { answered > 0 }, "a new Initial goes out")
+            assertNull(p.closed(c))
+        }
+    }
+
     /** RFC 9369 section 4.1: "The client ignores Retry packets using other versions." */
     @Test fun negative_retryInOtherVersionIgnored() {
         for (retryVersion in listOf(VersionProfile.V2, VersionProfile.V1)) {

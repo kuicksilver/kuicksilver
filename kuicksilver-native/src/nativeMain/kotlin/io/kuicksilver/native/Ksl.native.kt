@@ -72,8 +72,15 @@ public actual object Ksl {
 
     private fun unsupported(msg: String): Nothing = throw KslException.Internal(KslConst.E_NOT_SUPPORTED, 0, msg)
 
-    private inline fun <R> ByteArray.pin(block: (CPointer<UByteVar>?, ULong) -> R): R =
-        if (isEmpty()) block(null, 0u) else usePinned { block(it.addressOf(0).reinterpret(), size.toULong()) }
+    /** What an empty array's pointer points at: no byte of it is read or written, its length is 0. */
+    private val emptyArray = ByteArray(1)
+
+    /**
+     * An empty array gives a pointer too, with length 0, as the JNI side does: to C a null pointer says the argument is absent
+     * (no exporter context, no HKDF key), and an empty value is not that. An absent argument is a Kotlin null at the call.
+     */
+    private inline fun <R> ByteArray.pin(block: (CPointer<UByteVar>, ULong) -> R): R =
+        (if (isEmpty()) emptyArray else this).usePinned { block(it.addressOf(0).reinterpret(), size.toULong()) }
 
     public actual fun abiVersion(): Int = ksl_abi_version().toInt()
 
@@ -276,13 +283,7 @@ public actual object Ksl {
         what: Int,
         data: ByteArray,
     ) {
-        if (data.isEmpty()) {
-            sslCheck(ssl, ksl_ssl_set(ssl(ssl), what, null, 0u))
-        } else {
-            data.usePinned {
-                sslCheck(ssl, ksl_ssl_set(ssl(ssl), what, it.addressOf(0).reinterpret(), data.size.toULong()))
-            }
-        }
+        data.pin { p, n -> sslCheck(ssl, ksl_ssl_set(ssl(ssl), what, p, n)) }
     }
 
     /** Zeroes native scratch that held secrets (keylog, exporter output) before the scope frees it. */
@@ -381,13 +382,13 @@ public actual object Ksl {
                     if (context ==
                         null
                     ) {
-                        ksl_ssl_export_keying_material(ssl(ssl), out, length.toULong(), lp?.reinterpret(), ln, null, 0u)
+                        ksl_ssl_export_keying_material(ssl(ssl), out, length.toULong(), lp.reinterpret(), ln, null, 0u)
                     } else {
                         context.pin {
                             cp,
                             cn,
                             ->
-                            ksl_ssl_export_keying_material(ssl(ssl), out, length.toULong(), lp?.reinterpret(), ln, cp, cn)
+                            ksl_ssl_export_keying_material(ssl(ssl), out, length.toULong(), lp.reinterpret(), ln, cp, cn)
                         }
                     }
                 }
