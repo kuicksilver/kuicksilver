@@ -124,7 +124,7 @@ def labels_for(lang):
 
 STYLE = """
 :root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
-  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+  --k: #cf222e; --s: #0a3069; --c: #59636e; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
     --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
@@ -174,7 +174,7 @@ details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; pa
 .results .sub { display: block; color: var(--muted); font-size: 90%; }
 .results p { margin: 0; padding: 8px 12px; color: var(--muted); }
 .layout { display: flex; max-width: 1440px; margin: 0 auto; }
-nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+nav.pages { flex: 0 0 250px; padding: 16px 16px 120px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
   max-height: 100vh; overflow: auto; font-size: 15px; }
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
@@ -206,7 +206,9 @@ pre code { font-size: inherit; }
 .copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
   border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
 .codeblock:hover .copy, .copy:focus { opacity: 1; }
-@media (hover: none) { .copy { opacity: 1; } }
+/* always visible on a touch screen or a narrow page: in a strip of its own above the code (.clip: HEAD_SCRIPT, so the
+   strip is there from the first paint) */
+@media (hover: none), (max-width: 760px) { .copy { opacity: 1; } .clip main pre { padding-top: 38px; } }
 .tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
 .tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
@@ -248,13 +250,19 @@ header nav.lang { display: flex; gap: 12px; font-size: 14px; }
 header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
 p.note { color: var(--muted); }
 .snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
-@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } .snapshot a { color: #79c0ff; } }
 @media (max-width: 1100px) { aside.toc { display: none; } }
 @media (max-width: 760px) { .layout { display: block; }
-  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages { position: static; max-height: none; padding-bottom: 16px; border-right: 0; border-bottom: 1px solid var(--line); }
   nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
-  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; }
+  .js:not(.ready) nav.pages details > :not(summary) { display: none; } }   /* as the script leaves it: nothing jumps */
+.js .search[hidden] { display: block !important; visibility: hidden; }   /* its place, until the script shows it */
 """
+
+# In the head, before the first paint: that there is a script, and a clipboard for the copy buttons, so the style keeps
+# their places free and the page does not jump when SCRIPT, at its end, fills them.
+HEAD_SCRIPT = 'document.documentElement.className = "js" + (navigator.clipboard ? " clip" : "");'
 
 # The page's own script: an enhancement only (every page reads and navigates without it). Copy buttons on code blocks,
 # "#" links on headings that have none, the sidebar collapsed on a phone, the version menu closed by a click elsewhere or
@@ -299,6 +307,13 @@ SCRIPT = r"""
     side.open = !narrow.matches;
     var follow = function (e) { side.open = !e.matches; };
     if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.documentElement.classList.add("ready");
+  // the sidebar scrolls by itself: the current page's entry into view, when it is below or above what is visible
+  var nav = d.querySelector("nav.pages"), here = nav && nav.querySelector("[aria-current]");
+  if (here && nav.scrollHeight > nav.clientHeight) {
+    var at = here.getBoundingClientRect(), top = nav.getBoundingClientRect().top;
+    if (at.top < top || at.bottom > window.innerHeight) nav.scrollTop += at.top - top - window.innerHeight / 3;
   }
   d.addEventListener("click", function (e) {
     each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
@@ -691,7 +706,7 @@ def document(title, header_html, body, *, lang="en", head="", style=None, banner
     return (
         f'<!DOCTYPE html>\n<html lang="{lang}">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f"<title>{esc(title)}</title>\n{head}<style>{STYLE if style is None else style}</style>\n</head>\n"
+        f"<title>{esc(title)}</title>\n{head}<script>{HEAD_SCRIPT}</script>\n<style>{STYLE if style is None else style}</style>\n</head>\n"
         f'<body data-copy="{esc(labels["ui.copy"])}" data-copied="{esc(labels["ui.copied"])}" '
         f'data-noresults="{esc(labels["ui.noresults"])}" data-anchor="{esc(labels["ui.anchor"])}">\n'
         f'<a class="skip" href="#content">{esc(labels["nav.skip"])}</a>\n{header_html}{banner}'

@@ -184,12 +184,12 @@ for f in "$q" "$out/0.3.0/guide/index.html" "$l"; do
     && grep -q '<div class="search" id="ksl-search" role="search"' "$f" || { fail "shared header on $f"; continue; }
 done
 pass "shared header (skip link, site nav with GitHub, search box) on guide, guide index and landing"
-[ "$(grep -c '<script' "$q")" = 1 ] && [ "$(grep -c '</script>' "$q")" = 1 ] && ! grep -q '<script src' "$q" \
+[ "$(grep -c '<script' "$q")" = 2 ] && [ "$(grep -c '</script>' "$q")" = 2 ] && ! grep -q '<script src' "$q" \
   && "$py" -I -B -c '
 import importlib.util
 spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-assert "</script" not in m.SCRIPT.lower() and "<!--" not in m.SCRIPT and "http" not in m.SCRIPT
-' && pass "one inline script per page, nothing loaded by URL, no end tag, comment or URL inside it" || fail "page script"
+for s in (m.SCRIPT, m.HEAD_SCRIPT): assert "</script" not in s.lower() and "<!--" not in s and "http" not in s
+' && pass "two inline scripts per page (one before the first paint), nothing loaded by URL, no end tag, comment or URL inside it" || fail "page script"
 grep -qF 'if (s && (!sections || (every(t) && !named)))' "$q" \
   && pass "search: a page is listed once (its section hit, not the page too, when a section heading has every term)" || fail "search page once"
 "$py" -I -B -c '
@@ -436,6 +436,20 @@ grep -q '<table class="cards">' "$g/tls.html" && grep -q '<td data-label="Defaul
   && grep -q '<td data-label="What x does?">text</td>' "$g/tls.html" && grep -q '<td data-label="Default:"></td>' "$g/tls.html" \
   && ! grep -q '<table class="cards">' "$g/quic.html" && grep -q '@container (max-width: 720px)' "$g/tls.html" && grep -q 'table.cards td:empty { display: none; }' "$g/tls.html" \
   && pass "a guide table of three columns or more names each cell's column, for the row cards of a narrow page; one of two stays a table" || fail "table cards" "$(grep '<t[dr]' "$g/tls.html")"
+printf '%s\n' "$load" '
+import re
+S, J = m.STYLE, m.SCRIPT
+def lum(h): v = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]; v = [x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4 for x in v]; return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]
+def ratio(a, b): a, b = sorted((lum(a), lum(b)), reverse=True); return (a + .05) / (b + .05)
+light, dark = [dict(re.findall(r"--([a-z]+): (#[0-9a-f]{6})", b)) for b in re.findall(r":root \{(.*?)\}", S, re.S)[:2]]
+for t in (light, dark):
+    for k in "kscnapvt": assert ratio(t[k], t["code"]) >= 4.5, (k, t[k], ratio(t[k], t["code"]))
+bg = re.search(r"\.snapshot \{ background: (#3b2e00)", S).group(1); link = re.search(r"\.snapshot a \{ color: (#[0-9a-f]{6}); \} \}", S).group(1)
+assert ratio(link, bg) >= 4.5 and ratio(link, dark["code"]) >= 4.5
+assert ".clip main pre { padding-top: 38px; }" in S and "clip" in m.HEAD_SCRIPT and ".js .search[hidden] { display: block !important; visibility: hidden; }" in S
+assert ".js:not(.ready) nav.pages details > :not(summary) { display: none; }" in S and "classList.add(\"ready\")" in J and "nav.scrollTop +=" in J
+' | py_site \
+  && pass "style: contrast of code and of the snapshot banner is 4.5 or more; the copy buttons, the search and the phone's page list keep their place from the first paint" || fail "style and script rules"
 
 # negative controls
 neg="$tmp/neg"; cp -R "$out" "$neg"

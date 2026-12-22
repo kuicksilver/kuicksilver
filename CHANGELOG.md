@@ -172,6 +172,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Documentation site: the install snippets of every page name a version that is on Maven Central: a release's pages that
   release, the development snapshot's the newest one (`tools/docs/published-version`), and the site's check fails on
   another; the published 0.3.0-rc1 pages are corrected too.
+- Documentation site, on a phone: option tables show each option as a card with its default and description, the Copy
+  button no longer covers the code, and the page does not jump while it loads.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and
