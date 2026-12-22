@@ -8,6 +8,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.LeakRegistry
+import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
@@ -537,51 +538,57 @@ internal class StreamRuntime(
         done.complete(Unit)
     }
 
-    override fun reset(code: Long) {
-        outChannel?.closeWith(QuicException.StreamError.Reset(id, code, Initiator.Local))
+    /**
+     * Ends a half of this stream, or both, for the application: [ends] its channels and hands [frames] to the core. The
+     * hand-over is queued on the loop before the channels show the end, so whatever a reader or a writer does because of it
+     * (HTTP/3 abandons a response whose write failed, with a code of its own) comes after it. The core takes the first end
+     * of a half and drops a later one (RFC 9000 section 3.1: a reset stream is in "Reset Sent" and leaves it only for "Reset
+     * Recvd"), so the peer gets the code the half was ended with. The loop ends the channels too, ahead of the core: a
+     * write that meets the reset there fails with its code. Any thread; returns at once.
+     */
+    internal inline fun abort(
+        crossinline ends: () -> Unit,
+        crossinline frames: (ConnectionCore) -> Unit,
+    ) {
         loop.scope.launch {
             if (!live()) return@launch
-            conn.core.resetStream(id, code)
+            ends()
+            frames(conn.core)
             loop.flush(conn.core)
         }
+        ends()
     }
+
+    private fun endInput(code: Long) {
+        inChannel?.closeWith(QuicException.StreamError.Stopped(id, code, Initiator.Local))
+    }
+
+    private fun endOutput(code: Long) {
+        outChannel?.closeWith(QuicException.StreamError.Reset(id, code, Initiator.Local))
+    }
+
+    override fun reset(code: Long): Unit = abort({ endOutput(code) }) { it.resetStream(id, code) }
 
     override fun resetAt(
         code: Long,
         reliableSize: Long,
-    ) {
-        outChannel?.closeWith(QuicException.StreamError.Reset(id, code, Initiator.Local))
-        loop.scope.launch {
-            if (!live()) return@launch
-            conn.core.resetStreamAt(id, code, reliableSize)
-            loop.flush(conn.core)
-        }
-    }
+    ): Unit = abort({ endOutput(code) }) { it.resetStreamAt(id, code, reliableSize) }
 
-    override fun stopSending(code: Long) {
-        inChannel?.closeWith(QuicException.StreamError.Stopped(id, code, Initiator.Local))
-        loop.scope.launch {
-            if (!live()) return@launch
-            conn.core.stopSending(id, code)
-            loop.flush(conn.core)
-        }
-    }
+    override fun stopSending(code: Long): Unit = abort({ endInput(code) }) { it.stopSending(id, code) }
 
     /**
      * [stopSending] and [reset] with [code] as one step: both channels end as they do there, and the loop hands the
      * STOP_SENDING and the RESET_STREAM to the core in one turn with one flush after them, so a single packet carries
      * both (each of the two calls is a turn of its own with its own flush, which sends its frame alone).
      */
-    internal fun stopSendingAndReset(code: Long) {
-        inChannel?.closeWith(QuicException.StreamError.Stopped(id, code, Initiator.Local))
-        outChannel?.closeWith(QuicException.StreamError.Reset(id, code, Initiator.Local))
-        loop.scope.launch {
-            if (!live()) return@launch
-            conn.core.stopSending(id, code)
-            conn.core.resetStream(id, code)
-            loop.flush(conn.core)
+    internal fun stopSendingAndReset(code: Long): Unit =
+        abort({
+            endInput(code)
+            endOutput(code)
+        }) {
+            it.stopSending(id, code)
+            it.resetStream(id, code)
         }
-    }
 
     internal companion object {
         const val HANDED_OUT = 0

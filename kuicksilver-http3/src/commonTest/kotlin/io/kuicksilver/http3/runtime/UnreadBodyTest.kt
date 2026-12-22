@@ -19,6 +19,7 @@ import io.kuicksilver.http3.frame.SettingsId
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.http3Settings
+import io.kuicksilver.http3.message.PseudoHeaders
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
@@ -480,6 +481,41 @@ class UnreadBodyTest {
                 withTimeout(5.seconds) { resp.pump.join() }
                 val e = assertFailsWith<Http3Exception.Protocol> { withTimeout(5.seconds) { resp.body.readAllBytes() } }
                 assertEquals(Http3ErrorCode.INTERNAL_ERROR, e.h3Code)
+            }
+        }
+
+    /**
+     * The application's reset names the code for the request's body as well, also when the response's pump, whose write that
+     * same reset failed, abandons the exchange before the call returned. The stream here abandons it from inside the call.
+     */
+    @Test fun negative_aResetKeepsItsCodeForTheRequestsBody() =
+        h3Test {
+            QuicPair.open().useScoped { q ->
+                val (c, s) = q.connect()
+                val session = Http3Connection.server(s).session
+                val real = c.openBidi()
+                var request: ServerRequestImpl? = null
+                val codes = ArrayList<Long>()
+                val st =
+                    object : QuicStream by real {
+                        override fun stopSending(code: Long) {
+                            codes += code
+                            real.stopSending(code)
+                            if (codes.size == 1) request!!.abandon()
+                        }
+
+                        override fun reset(code: Long) {
+                            codes += code
+                            real.reset(code)
+                        }
+                    }
+                val r = ServerRequestImpl(session, st, PseudoHeaders.parseRequest(POST, connectProtocolEnabled = false))
+                request = r
+                withContext(session.dispatcher) { r.reset(Http3ErrorCode.INTERNAL_ERROR) }
+                assertEquals(setOf(Http3ErrorCode.INTERNAL_ERROR), codes.toSet())
+                val e = assertFailsWith<Http3Exception.Protocol> { withTimeout(5.seconds) { r.body.readAllBytes() } }
+                assertEquals(Http3ErrorCode.INTERNAL_ERROR to Initiator.Local, e.h3Code to e.initiator)
+                c.close()
             }
         }
 

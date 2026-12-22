@@ -770,12 +770,15 @@ internal class ServerRequestImpl(
      * aborts reading on the receiving parts of streams"; H3_REQUEST_CANCELLED: "When a server abandons a response after
      * partial processing, it SHOULD abort its response stream with" it), and the request's body with it ([endBody]). On a
      * connection that is gone nothing is sent, and what of the body had arrived stays readable, as in [connectionEnded].
-     * Every abnormal end goes through here. Session dispatcher only: [done] changes the session's maps and counters.
+     * Every abnormal end goes through here. An application's [reset] keeps its code: a write that failed because of it ends
+     * here too, on another thread, perhaps before that call returned. Session dispatcher only: [done] changes the session's
+     * maps and counters.
      */
     fun abandon(code: Long = Http3ErrorCode.REQUEST_CANCELLED) {
         if (!session.quic.closed.isCompleted) {
-            runCatching { st.stopSendingAndReset(code) }
-            endBody(code)
+            val ends = applicationsReset ?: code
+            runCatching { st.stopSendingAndReset(ends) }
+            endBody(ends)
         }
         done()
     }
@@ -1160,8 +1163,8 @@ internal class ServerRequestImpl(
         }
     }
 
-    /** The application reset the request ([reset]). */
-    @Volatile private var resetByApplication = false
+    /** The code the application reset the request with ([reset]); null: it did not. */
+    @Volatile private var applicationsReset: Long? = null
 
     /**
      * An engine's handler is over, whether or not it ran: a request it never answered nor reset is reset with [code] here,
@@ -1169,11 +1172,11 @@ internal class ServerRequestImpl(
      * Any thread.
      */
     fun resetIfUnanswered(code: Long) {
-        if (!responseStarted && !resetByApplication) reset(code)
+        if (!responseStarted && applicationsReset == null) reset(code)
     }
 
     override fun reset(code: Long) {
-        resetByApplication = true
+        if (applicationsReset == null) applicationsReset = code
         st.stopSendingAndReset(code) // both directions, in one packet
         endBody(code)
         // on the session's dispatcher, in afterEnd: a launch into the session's scope after the connection ended never runs,

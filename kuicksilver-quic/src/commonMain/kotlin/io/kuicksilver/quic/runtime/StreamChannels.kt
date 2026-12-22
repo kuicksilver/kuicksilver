@@ -165,12 +165,8 @@ internal class StreamInput(
         ) {
             return
         }
-        closeWith(cause ?: IOException("stream input cancelled"))
-        stream.loop.scope.launch {
-            if (!stream.live()) return@launch
-            stream.conn.core.stopSending(stream.id, stream.conn.defaultCode())
-            stream.loop.flush(stream.conn.core)
-        }
+        val end = cause ?: IOException("stream input cancelled")
+        stream.abort({ closeWith(end) }) { it.stopSending(stream.id, stream.conn.defaultCode()) }
     }
 
     /** Fails the input with [cause] once what it holds was read, unless the peer's FIN was already taken. */
@@ -331,12 +327,8 @@ internal class StreamOutput(
 
     override fun cancel(cause: Throwable?) {
         if (isClosedForWrite) return
-        closeWith(cause ?: IOException("stream output cancelled"))
-        stream.loop.scope.launch {
-            if (!stream.live()) return@launch
-            stream.conn.core.resetStream(stream.id, stream.conn.defaultCode())
-            stream.loop.flush(stream.conn.core)
-        }
+        val end = cause ?: IOException("stream output cancelled")
+        stream.abort({ closeWith(end) }) { it.resetStream(stream.id, stream.conn.defaultCode()) }
     }
 
     fun closeWith(cause: Throwable) {

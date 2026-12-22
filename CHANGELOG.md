@@ -1188,6 +1188,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   meanwhile (a handler that has not answered yet, a streamed response gone quiet, the connection's last request); such a
   handler used to run until the server stopped. A client's half-close after a complete request (a FIN, or close_notify
   over TLS) does not: RFC 9112 section 9.6 says it does not mean the client lost interest in the response.
+- QUIC: a stream's half ends with the code of the call that ended it. A coroutine that met the end of the stream because
+  of a `reset` or a `stopSending` and ended the stream itself could reach the connection first, and the peer got that
+  code. HTTP/3: a request reset by the server's application carries the application's code also when a response was being
+  written then; now and then it was `H3_REQUEST_CANCELLED`, which for a client means that nothing failed on the server.
 
 ### Security
 
