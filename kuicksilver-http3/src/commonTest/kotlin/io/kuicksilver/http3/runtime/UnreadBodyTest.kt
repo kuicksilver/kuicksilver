@@ -84,27 +84,26 @@ class UnreadBodyTest {
                 val raw = RawPeer(c)
                 raw.openControl()
                 val requests = ArrayList<ServerRequestImpl>()
-                val writers =
+                // every request first: once the bodies fill the connection's window, no HEADERS would get through either
+                val streams =
                     List(4) {
                         val st = c.openBidi()
                         st.output.writeFully(raw.headers(st.id, POST))
                         st.output.flush()
                         requests += withTimeout(5.seconds) { server.acceptRequest() } as ServerRequestImpl
-                        upload(raw, st, 2 * 1024 * 1024)
+                        st
                     }
-                // the first streams fill the connection's window; each pump that got its bytes waits
-                awaitCondition("the pumps waiting for their readers") { requests.count { waits(it) } >= 3 }
-                for (r in requests) {
-                    val taken = r.stream.inputTakenForTest
-                    assertTrue(taken <= HELD, "$taken bytes of an unread body left the transport")
-                }
-                // read, a body goes on: the credit follows the reader
-                val first = requests.first { waits(it) }
-                val before = first.stream.inputTakenForTest
-                val reader = launch { runCatching { first.body.readAllBytes() } }
-                awaitCondition("the body going on as it is read") { first.stream.inputTakenForTest > before + HELD }
+                val writers = streams.map { upload(raw, it, 2 * 1024 * 1024) }
+                // the client sent all that its credit allows; each pump whose body got enough of it waits
+                awaitCondition("a pump waiting for its reader") { requests.any { waits(it) } }
+
+                fun taken() = requests.map { it.stream.inputTakenForTest }
+                for (n in taken()) assertTrue(n <= HELD, "$n bytes of an unread body left the transport")
+                // read, the bodies go on far beyond the window: the credit follows their readers
+                val readers = requests.map { r -> launch { runCatching { r.body.readAllBytes() } } }
+                awaitCondition("the bodies going on as they are read") { taken().sum() > 4 * 1024 * 1024 }
                 c.close()
-                reader.join()
+                readers.forEach { it.join() }
                 writers.forEach { it.join() }
             }
         }
