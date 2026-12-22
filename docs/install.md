@@ -5,28 +5,14 @@ SPDX-License-Identifier: Apache-2.0
 
 # Install
 
-How to add Kuicksilver to a JVM, Android, Kotlin Multiplatform, Swift or Kotlin/Native project, which module to pick,
-and which Ktor versions it works with. The [README](../README.md) has the three-line version.
-
-## Versions
-
-**0.3.0-rc1**, a release candidate, is on Maven Central: to try 0.3.0 now, use `0.3.0-rc1` as the BOM version below
-(and `exact: "0.3.0-rc1"` for the Swift package). The code of `main` after it:
-[building from a checkout](#building-from-a-checkout).
-
-0.2.0 and 0.2.1 are withdrawn (their Kotlin/Native artifacts contain a local build path; their removal from Maven
-Central has been requested): use 0.3.0. The guides, the API reference and the snippets here describe **0.3.0**, the
-release in preparation: every guide says "version `0.3.0-rc1` or newer", and features the guides mark as 0.3.0 (the HTTP/3
-kill switch and `Http3Advertising`, certificate reload, the QUIC connection limits of the server engine, HTTP/2,
-WebTransport, among others; see the [CHANGELOG](../CHANGELOG.md)) are not in 0.2.1.
+How to add Kuicksilver to a JVM, Android, Kotlin Multiplatform or Kotlin/Native project. Which artifact you need is under
+[Modules](#modules), which version under [Versions](#versions).
 
 ## Gradle
 
-Each block pins every Kuicksilver module with the bill of materials (`kuicksilver-bom`) and every Ktor module with
-Ktor's (Kuicksilver needs Ktor 3.6.x, [below](#supported-ktor-versions)). A module brings the modules it is built on;
-the native library (OpenSSL, version pinned in `gradle/openssl.toml`, and `ksl`) comes with `kuicksilver-native`, nothing needs to be installed on the
-system. The imports of every snippet are at the top of each guide (for example
-[Ktor engines: Imports](guide/ktor.md#imports)).
+Nothing has to be installed on the system: OpenSSL is inside the library. Each block takes the versions of all Kuicksilver
+modules from `kuicksilver-bom` and those of Ktor from Ktor's own; Kuicksilver needs [Ktor
+3.6.x](#supported-ktor-versions).
 
 A JVM server (JVM 17 or newer; Kotlin 2.3 or newer):
 
@@ -38,7 +24,7 @@ plugins {
 }
 repositories { mavenCentral() }
 dependencies {
-    implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
+    implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
     implementation(platform("io.ktor:ktor-bom:3.6.1"))
     implementation("io.kuicksilver:kuicksilver-ktor-server")
     implementation("io.ktor:ktor-server-core")
@@ -47,21 +33,21 @@ dependencies {
 application { mainClass.set("com.example.MainKt") }
 ```
 
-An Android app with the Ktor client (`minSdk` 24; the AAR carries the native libraries for arm64-v8a, armeabi-v7a and
-x86_64, the `INTERNET` and `ACCESS_NETWORK_STATE` permissions and its R8 rules). Size: the native library is the bulk of
-what Kuicksilver adds; for arm64-v8a, `libksl.so` must stay under 3,550,000 bytes, which the release gate's Android size
-step checks (`tools/check/size.sh`), and an app split per ABI ships one such library; the `kuicksilver-native` AAR with
-its three ABIs was about 3.6 MB in the last measured release ([Why Kuicksilver](why-kuicksilver.md)):
+An Android app with the Ktor client (`minSdk` 24):
 
 ```kotlin
 // app/build.gradle.kts
 dependencies {
-    implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
+    implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
     implementation(platform("io.ktor:ktor-bom:3.6.1"))
     implementation("io.kuicksilver:kuicksilver-ktor-client")
     implementation("io.ktor:ktor-client-core")
 }
 ```
+
+The AAR brings the native libraries for arm64-v8a, armeabi-v7a and x86_64, the `INTERNET` and `ACCESS_NETWORK_STATE`
+permissions and its R8 rules. The native library is most of what it adds to an app: under 3,550,000 bytes for arm64-v8a
+([Android guide](guide/android.md)).
 
 Kotlin Multiplatform with iOS (Kotlin 2.4.x for Kotlin/Native; one static framework for all the app's Kotlin code,
 [iOS guide](guide/ios.md)):
@@ -73,7 +59,7 @@ kotlin {
         it.binaries.framework { baseName = "Shared"; isStatic = true }
     }
     sourceSets.commonMain.dependencies {
-        implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
+        implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
         implementation(project.dependencies.platform("io.ktor:ktor-bom:3.6.1"))
         implementation("io.kuicksilver:kuicksilver-ktor-client")   // or kuicksilver-http3, kuicksilver-quic
     }
@@ -90,11 +76,36 @@ repositories { mavenCentral() }
 kotlin {
     linuxX64 { binaries.executable { entryPoint = "com.example.main" } }
     sourceSets.commonMain.dependencies {
-        implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
+        implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
         implementation("io.kuicksilver:kuicksilver-quic")
     }
 }
 ```
+
+## Versions
+
+**0.3.0-rc1**, a release candidate, is on Maven Central; the blocks above name it. These pages describe 0.3.0, the release
+in preparation: what it adds to the candidate is in the [CHANGELOG](../CHANGELOG.md#unreleased), and until its release a
+[build from a checkout](#building-from-a-checkout) has it.
+
+0.2.0 and 0.2.1 were removed from Maven Central, because their Kotlin/Native artifacts contained a local build path. What
+to change when you come from them: [migrating from 0.2.x](guide/configuration.md#migrating-from-02x).
+
+## Modules
+
+An app that uses Ktor needs `kuicksilver-ktor-client` for its client, `kuicksilver-ktor-server` for its server, or both. A
+protocol of your own over QUIC needs `kuicksilver-quic`. The other modules come along: each brings the ones it is built on.
+
+| Artifact (`io.kuicksilver:`) | What it is | Guide |
+|---|---|---|
+| `kuicksilver-ktor-client` | `HttpClient(Kuicksilver)`: HTTP/3, and HTTP/2 or HTTP/1.1 over TLS, Alt-Svc discovery, racing, fallback | [Ktor client](guide/client.md) |
+| `kuicksilver-ktor-server` | `embeddedServer(Kuicksilver)`: HTTP/1.1 and HTTP/2 over TLS on TCP and HTTP/3 on UDP, same port | [Ktor server](guide/server.md) |
+| `kuicksilver-quic` | QUIC transport: streams, datagrams, migration, coroutine API and sans-IO core | [QUIC](guide/quic.md) |
+| `kuicksilver-http3` | HTTP/3 and QPACK over `kuicksilver-quic`, without Ktor | [HTTP/3](guide/http3.md) |
+| `kuicksilver-tls` | TLS configuration, trust (platform, private CA, SPKI pins, TOFU), TLS over any byte channel | [TLS](guide/tls.md) |
+| `kuicksilver-ktor-network` | `Socket.tls()` / `Socket.tlsServer()` for ktor-network sockets | [TLS](guide/tls.md) |
+| `kuicksilver-http2` | HTTP/2 and HPACK, which the Ktor engines use (experimental) | [architecture](architecture.md) |
+| `kuicksilver-native` | OpenSSL and the native code around it, with its JNI and cinterop bindings | [architecture](architecture.md) |
 
 ## Swift only
 
@@ -106,23 +117,6 @@ GitHub release) exists, but its API is the Objective-C header Kotlin/Native gene
 it stands ([iOS guide, Swift only](guide/ios.md#swift-only-kuicksilverxcframework-and-swiftpm) says why). An app that
 needs only an HTTP client can use Ktor's Darwin engine on `URLSession` instead
 ([iOS guide: Do you need Kuicksilver on iOS?](guide/ios.md#do-you-need-kuicksilver-on-ios)).
-
-## Modules
-
-| Artifact (`io.kuicksilver:`) | What it is | Guide |
-|---|---|---|
-| `kuicksilver-native` | the `ksl` C shim with OpenSSL inside (version pinned in `gradle/openssl.toml`), its JNI and cinterop bindings, the native loader | [architecture](architecture.md) |
-| `kuicksilver-tls` | TLS configuration, trust (platform, private CA, SPKI pins, TOFU), TLS over any byte channel | [TLS](guide/tls.md) |
-| `kuicksilver-ktor-network` | `Socket.tls()` / `Socket.tlsServer()` for ktor-network sockets | [TLS](guide/tls.md) |
-| `kuicksilver-quic` | QUIC transport: streams, datagrams, migration, coroutine API and sans-IO core | [QUIC](guide/quic.md) |
-| `kuicksilver-http3` | HTTP/3 and QPACK over `kuicksilver-quic` | [HTTP/3](guide/http3.md) |
-| `kuicksilver-http2` | HTTP/2 and HPACK: a sans-IO core over any byte stream and its coroutine runtime (experimental, for the engines) | [architecture](architecture.md) |
-| `kuicksilver-ktor-client` | `HttpClient(Kuicksilver)`: HTTP/3, and HTTP/2 or HTTP/1.1 over TLS, Alt-Svc discovery, racing, fallback | [Ktor client](guide/client.md) |
-| `kuicksilver-ktor-server` | `embeddedServer(Kuicksilver)`: HTTP/1.1 and HTTP/2 over TLS on TCP and HTTP/3 on UDP, same port | [Ktor server](guide/server.md) |
-
-Each module depends only on the layer directly below it (ADR-0005). `kuicksilver-testing` (network simulator and
-in-memory UDP), `kuicksilver-bench`, `kuicksilver-interop`, `kuicksilver-soak`, `kuicksilver-engine-interop` and the
-Dokka plugin `kuicksilver-dokka` live in this repository but are not published.
 
 ## Supported Ktor versions
 
