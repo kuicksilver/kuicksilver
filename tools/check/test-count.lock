@@ -7424,6 +7424,7 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.realUdpServer
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.realUdpStartsAtTheConfiguredSizeAccelerated
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.receiveNowTakesDatagramsOnTheCallingThread
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.refusedSocketFallsBackToPortable
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.takingUnreachableReportsLeavesTheReceiversPeersAlone
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.wildcardBindReachesBothFamilies
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.wildcardServerHandshakesOnTheSecondAddress
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.wildcardSocketReportsTheDestinationAndRepliesFromIt

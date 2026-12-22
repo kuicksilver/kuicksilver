@@ -138,7 +138,8 @@ internal class KslDatagramIo private constructor(
         return Slots(b, 0).also { tx = it }
     }
 
-    // peers seen on receive (and the destinations of Packet Too Big messages): 64 entries of 20 bytes, round-robin replacement; the same bytes answer the same instance
+    // peers seen on receive (and the destinations of Packet Too Big messages, taken between two receives): 64 entries of 20 bytes,
+    // round-robin replacement; the same bytes answer the same instance. The receiver's only: no lock guards it
     private val peerKeys = ByteArray(PEERS * KslUdpSocket.ADDR_LEN)
     private val peers = arrayOfNulls<InetSocketAddress>(PEERS)
     private var peerNext = 0
@@ -317,9 +318,13 @@ internal class KslDatagramIo private constructor(
     private val unreachQuote = ByteArray(KslUdpSocket.PTB_QUOTE)
     private val unreachInfo = IntArray(2)
 
+    /** Tests: the reports in place of the socket's (only Linux and Android queue any). */
+    internal var unreachableForTest: ((dst: ByteArray, quote: ByteArray, info: IntArray) -> Boolean)? = null
+
     override fun takeUnreachable(): Unreachable? {
-        if (!socket.takeUnreachable(unreachDst, unreachQuote, unreachInfo)) return null
-        val to = peerOf(unreachDst, 0)
+        if (!(unreachableForTest ?: socket::takeUnreachable)(unreachDst, unreachQuote, unreachInfo)) return null
+        // never through peerOf: its cache is the receiver's, and a report may be taken while another thread receives
+        val to = inetOf(unreachDst, 0)
         return Unreachable(to, unreachInfo[1] == KslUdpSocket.UNREACH_PORT, unreachQuote.copyOf(unreachInfo[0]))
     }
 

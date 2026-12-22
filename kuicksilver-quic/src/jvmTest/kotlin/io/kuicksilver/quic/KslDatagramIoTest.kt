@@ -69,6 +69,54 @@ class KslDatagramIoTest {
     /** Whether this host's accelerated socket marks and reads ECN (a throwaway socket's grant). */
     private fun hostEcn(): Boolean = assertNotNull(KslDatagramIo.open(lo)).let { io -> ecnExpected(io).also { io.close() } }
 
+    /**
+     * An ICMP unreachable is taken on its watcher's thread while another receives, so it leaves the receiver's caches alone:
+     * however many reports are taken, the peers seen on receive keep their instances, and each report names its own
+     * destination.
+     */
+    @Test fun takingUnreachableReportsLeavesTheReceiversPeersAlone() =
+        runBlocking {
+            assumeTrue(ready())
+            val io = assertNotNull(KslDatagramIo.open(lo))
+            val peer = assertNotNull(KslDatagramIo.open(lo))
+            PacketBatch(1, 64).use { out ->
+                PacketBatch(1, 64).use { batch ->
+                    suspend fun received(): InetSocketAddress? {
+                        out.count = 0
+                        out.setLength(0, 1)
+                        out.setAddress(0, io.localAddress)
+                        out.setEcn(0, Ecn.NotEct)
+                        assertEquals(1, peer.trySend(out))
+                        batch.count = 0
+                        withTimeout(10.seconds) { io.receive(batch) }
+                        return batch.address(0)
+                    }
+                    try {
+                        val first = received()
+                        assertEquals(peer.localAddress, first)
+                        var n = 0
+                        io.unreachableForTest = { dst, quote, info ->
+                            KslUdpSocket.encodeAddress(byteArrayOf(192.toByte(), 0, 2, (n % 250).toByte()), 1000 + n).copyInto(dst)
+                            quote[0] = n.toByte()
+                            info[0] = 1
+                            info[1] = KslUdpSocket.UNREACH_PORT
+                            n++ < 200
+                        }
+                        val reports = generateSequence { io.takeUnreachable() }.toList()
+                        assertEquals(200, reports.size)
+                        for ((i, r) in reports.withIndex()) {
+                            assertEquals(InetSocketAddress("192.0.2.${i % 250}", 1000 + i), r.destination)
+                            assertContentEquals(byteArrayOf(i.toByte()), r.quote)
+                        }
+                        assertSame(first, received(), "the receiver's peer was replaced by a report's destination")
+                    } finally {
+                        io.close()
+                        peer.close()
+                    }
+                }
+            }
+        }
+
     private fun ready(): Boolean {
         KslLoader.ensureLoaded()
         return KslUdpSocket.supported
