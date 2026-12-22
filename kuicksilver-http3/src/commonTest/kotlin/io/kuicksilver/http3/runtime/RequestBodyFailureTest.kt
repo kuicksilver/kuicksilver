@@ -6,14 +6,20 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.H3Pair
+import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3ServerRequest
+import io.kuicksilver.http3.QuicPair
+import io.kuicksilver.http3.frame.FrameHeaders
+import io.kuicksilver.http3.frame.FrameType
+import io.kuicksilver.http3.frame.SettingsId
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.http3Settings
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.useScoped
+import io.kuicksilver.http3.webtransport.resetCode
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.awaitSendStopped
@@ -21,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
@@ -28,6 +35,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -211,6 +219,44 @@ class RequestBodyFailureTest {
                 assertEquals(Http3ErrorCode.REQUEST_CANCELLED to Http3ErrorCode.REQUEST_CANCELLED, withTimeout(15.seconds) { seen.await() })
             }
         }
+
+    /**
+     * The server ends only its own direction of an Extended CONNECT before any response: ours, which has no end of its own
+     * yet, is reset (section 4.1.1), so no half of the stream stays open.
+     */
+    @Test fun negative_aConnectWhoseServerResetItsSideResetsItsOwnToo() = afterTheServersReset(emptyList()) {}
+
+    /** The same while the response HEADERS wait for a dynamic-table entry (RFC 9204 section 2.1.2). */
+    @Test fun negative_aConnectResetWhileItsResponseIsBlockedResetsItsOwnSideToo() =
+        // one entry of our table of 4096 bytes is needed (section 4.5.1.1: 1 mod 256, plus 1), and none was sent
+        afterTheServersReset(FrameHeaders.frame(FrameType.HEADERS, byteArrayOf(2, 0, 0x80.toByte())).toList()) { client ->
+            awaitCondition("the response blocked on the table") {
+                withContext(client.dispatcher) { client.qpack.blockedStreamsForTest } == 1
+            }
+        }
+
+    /** A hand-driven server answers a CONNECT with [answer], then, [once] the client is there, resets its direction only. */
+    private fun afterTheServersReset(
+        answer: List<Byte>,
+        once: suspend (H3Session) -> Unit,
+    ) = h3Test {
+        QuicPair.open().useScoped { q ->
+            val (c, s) = q.connect()
+            val client = Http3Connection.client(c, http3Settings { qpack { enableDynamicTable() } })
+            RawPeer(s).openControl(listOf(SettingsId.ENABLE_CONNECT_PROTOCOL to 1L))
+            val call = async { runCatching { client.connect(http3Request("CONNECT", "server.test", "/chat"), "websocket") } }
+            val st = withTimeout(5.seconds) { s.acceptBidi() }
+            if (answer.isNotEmpty()) {
+                st.output.writeFully(answer.toByteArray())
+                st.output.flush()
+            }
+            once(client.session)
+            st.reset(Http3ErrorCode.INTERNAL_ERROR) // no STOP_SENDING: the client's direction is still the client's
+            val failure = withTimeout(5.seconds) { call.await() }.exceptionOrNull()
+            assertEquals(Http3ErrorCode.INTERNAL_ERROR, assertIs<Http3Exception.Protocol>(failure).h3Code)
+            assertEquals(Http3ErrorCode.REQUEST_CANCELLED, resetCode(st))
+        }
+    }
 
     /**
      * A failure the callback brings from another exchange is not this request's: told as it came, a caller would read
