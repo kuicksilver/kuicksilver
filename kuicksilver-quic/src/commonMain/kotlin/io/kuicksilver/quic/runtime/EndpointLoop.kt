@@ -12,7 +12,6 @@ import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionCreated
 import io.kuicksilver.quic.DatagramIo
-import io.kuicksilver.quic.DfFamilyRestricted
 import io.kuicksilver.quic.Ecn
 import io.kuicksilver.quic.EndpointCore
 import io.kuicksilver.quic.EndpointStats
@@ -133,7 +132,7 @@ internal class EndpointLoop private constructor(
         var o: PacketBatch? = null
         try {
             c = EndpointCore(config, KslRandom.newSource(), index, tokens, lb, group?.slots)
-            c.noDfFamily = (io as? DfFamilyRestricted)?.noDfFamily
+            c.noDfFamily = io.noDontFragmentFamily
             core = c
             i = PacketBatch(16, SLOT_SIZE, allocate)
             inBatch = i

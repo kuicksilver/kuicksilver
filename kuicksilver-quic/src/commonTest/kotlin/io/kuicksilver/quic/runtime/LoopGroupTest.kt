@@ -1248,6 +1248,7 @@ private class NoDfV4(
 ) : DatagramIo by inner,
     io.kuicksilver.quic.DfFamilyRestricted {
     override val noDfFamily: io.kuicksilver.quic.IpFamily? = io.kuicksilver.quic.IpFamily.V4
+    override val noDontFragmentFamily: io.kuicksilver.quic.IpFamily? get() = noDfFamily
 
     override fun takeDfRefusals(): List<InetSocketAddress> = emptyList()
 }

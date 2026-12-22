@@ -5536,6 +5536,13 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ConveniencesTest.incomin
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ConveniencesTest.incomingStreamsPropagatesCallerCancellation
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ConveniencesTest.incomingStreamsYieldsPeerStreamsInOrder
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ConveniencesTest.streamDirectionFromId
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.CustomSocketWithoutDfTest.negative_aClientSendsNothingToTheFamily
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.CustomSocketWithoutDfTest.negative_aPathOnSuchASocketClosesAlone
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.CustomSocketWithoutDfTest.negative_aServerOfTwoLoopsTakesNoConnectionFromTheFamily
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.CustomSocketWithoutDfTest.negative_aServerTakesNoConnectionFromTheFamily
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.CustomSocketWithoutDfTest.negative_anEndpointOfTwoLoopsSendsNothingToTheFamily
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.CustomSocketWithoutDfTest.onlyTheSlotsOfTheFamilyLeaveABatch
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.CustomSocketWithoutDfTest.theOtherFamilyIsServed
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.aPeerLimitOfOneIsSupportThatNothingFits
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.aPeerLimitOfTwoIsSupportForEmptyDatagrams
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.aSmallPeerLimitSendsSmallDatagrams

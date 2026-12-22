@@ -97,15 +97,17 @@ private inline fun EndpointLoop.sendOrLoseWith(
     send: (full: Boolean) -> Int,
 ) {
     var counted = 0
+    var withoutDf = emptyList<io.ktor.network.sockets.InetSocketAddress>()
     val lost =
         if (isDefunct(target)) {
             batch.count // a lost socket is not written again: its paths wait for a move to a new one
         } else {
             try {
+                withoutDf = skipSlotsWithoutDf(target, batch, copy)
                 // a socket that already refused part of a batch in this flush (after its one wait for room) is not waited on
                 // again: the flush holds flushLock, so each wait would stall ACKs and timers of every other connection
                 val full = isFullThisFlush(target)
-                val sent = send(full).coerceIn(0, batch.count)
+                val sent = if (batch.count == 0) 0 else send(full).coerceIn(0, batch.count)
                 // a datagram of this batch the kernel refused as too large: a DPLPMTUD hint (RFC 8899 section 4.6). Taken after
                 // every batch, stateless ones (rt null) too, so a refusal is never charged to the next connection's batch
                 if (target is NonSuspendingSend) {
@@ -149,29 +151,69 @@ private inline fun EndpointLoop.sendOrLoseWith(
                 // slots the socket skipped for want of DF towards their family (no QUIC without DF): not sent, and their path
                 // fails (it closes, or the connection ends, so their packets leave loss and congestion state with it). Taken
                 // even when the send threw part-way through the batch: they are this batch's, never the next one's
-                val skipped = takeDfRefusals(target, rt)
-                if (skipped > 0) {
-                    observer.datagramsSkippedNoDf += skipped
-                    observer.datagramsSent -= minOf(skipped, counted)
+                val refused = (target as? DfFamilyRestricted)?.takeDfRefusals().orEmpty()
+                if (refused.isNotEmpty()) {
+                    reportWithoutDf(refused, target, rt)
+                    observer.datagramsSkippedNoDf += refused.size
+                    observer.datagramsSent -= minOf(refused.size, counted) // the socket answered for them as if sent
+                }
+                if (withoutDf.isNotEmpty()) {
+                    reportWithoutDf(withoutDf, target, rt)
+                    observer.datagramsSkippedNoDf += withoutDf.size
                 }
             }
         }
     if (lost > 0) lose(lost, rt)
 }
 
-/** The destinations [target] skipped for want of DF in its latest send, reported to [rt]; returns how many. */
-private fun takeDfRefusals(
+/** The destinations [refused] by [target] for want of DF in its latest send, or kept from it, reported to [rt]. */
+private fun reportWithoutDf(
+    refused: List<io.ktor.network.sockets.InetSocketAddress>,
     target: DatagramIo,
     rt: ConnectionRuntime?,
-): Int {
-    if (target !is DfFamilyRestricted) return 0
-    val refused = target.takeDfRefusals()
+) {
     for (to in refused) {
         val family = ipFamilyOf(to)
         val e = QuicException.DontFragmentUnavailable(family, "this socket has no DF for ${family?.label ?: to}")
         rt?.onDontFragmentUnavailable(e, target, to)
     }
-    return refused.size
+}
+
+/**
+ * Takes the slots of [batch] for the family [target] has no DF for ([DatagramIo.noDontFragmentFamily]) out of it, before the
+ * send: an application's own socket only names the family (RFC 9000 section 14: "UDP datagrams MUST NOT be fragmented at the
+ * IP layer"). Not for a socket of the library, which skips and reports them itself ([DfFamilyRestricted]). The other slots
+ * keep their order. Returns the destinations of those taken out.
+ */
+internal fun skipSlotsWithoutDf(
+    target: DatagramIo,
+    batch: PacketBatch,
+    scratch: ByteArray,
+): List<io.ktor.network.sockets.InetSocketAddress> {
+    val family = target.noDontFragmentFamily ?: return emptyList()
+    if ((target as? DfFamilyRestricted)?.noDfFamily != null) return emptyList()
+    val skipped = ArrayList<io.ktor.network.sockets.InetSocketAddress>()
+    var kept = 0
+    for (i in 0 until batch.count) {
+        val to = batch.address(i)
+        if (to != null && ipFamilyOf(to) == family) {
+            skipped += to
+            continue
+        }
+        if (kept != i) {
+            val n = batch.length(i)
+            batch.buffer(i).copyTo(scratch, 0, 0, n)
+            batch.buffer(kept).copyFrom(scratch, 0, 0, n)
+            batch.setLength(kept, n)
+            if (to != null) batch.setAddress(kept, to)
+            batch.setLocalAddress(kept, batch.localAddress(i))
+            batch.setEcn(kept, batch.ecn(i))
+            batch.setPath(kept, batch.path(i))
+        }
+        kept++
+    }
+    batch.count = kept
+    return skipped
 }
 
 /**

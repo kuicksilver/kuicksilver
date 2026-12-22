@@ -182,6 +182,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: an endpoint on an application's own `DatagramIo` honours that socket's `noDontFragmentFamily`: nothing is sent to
+  the family without Don't Fragment (RFC 9000 section 14), a connection to it fails with
+  `QuicException.DontFragmentUnavailable`, its client Initials are dropped, and `QuicEndpoint.noDontFragmentFamily` names
+  it. Only the library's own sockets were asked before.
 - QUIC: a write that finds no flow-control credit on a quiet connection sends its `STREAM_DATA_BLOCKED` or `DATA_BLOCKED`
   at once (RFC 9000 sections 19.12 and 19.13); the frame waited for the next packet, and its repeats with it.
 - QUIC: a sender blocked by the peer's flow control repeats its `DATA_BLOCKED` / `STREAM_DATA_BLOCKED` as long as it is

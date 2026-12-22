@@ -5540,6 +5540,12 @@
        ]
       },
       {
+       "name": "CustomSocketWithoutDfTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/CustomSocketWithoutDfTest.kt"
+       ]
+      },
+      {
        "name": "udp_df_do_fallback",
        "files": [
         "kuicksilver-native/src/c/test/test_udp.c"
