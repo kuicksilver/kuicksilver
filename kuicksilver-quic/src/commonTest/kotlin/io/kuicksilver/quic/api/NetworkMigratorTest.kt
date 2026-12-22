@@ -26,6 +26,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +49,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** [NetworkMigrator] over the in-memory network: network `n` is the local address 10.0.n.1 (all platforms). */
 @OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
@@ -552,10 +554,13 @@ class NetworkMigratorTest {
                     assertEquals(PathFailureReason.NoSpareConnectionId, assertIs<PathValidationException>(f.cause).reason)
                     // the migrator went on to its wait before this coroutine ran again (one thread)
                     val loop = p.client as EndpointLoop
-                    val ended = launch(loop.dispatcher) { end(loop, c) }
+                    // no child of this scope, which would wait for an end that hangs
+                    val ended = CoroutineScope(loop.dispatcher).async { end(loop, c) }
                     // this thread is the migrator's: held until the end is complete, so the wait fails before the migrator can
-                    // hear of the end in any other way
-                    while (!ended.isCompleted) { /* hold it */ }
+                    // hear of the end in any other way. withTimeout cannot interrupt a held thread, so the hold has a bound of its own
+                    val giveUp = TimeSource.Monotonic.markNow() + 30.seconds
+                    while (!ended.isCompleted) assertTrue(giveUp.hasNotPassedNow(), "the connection ended")
+                    ended.await()
                     job.join()
                     assertTrue(caller.isActive, "the caller's scope survives the end of the connection")
                     assertTrue(events.tryReceive().isFailure, "nothing to report for a dead connection")
