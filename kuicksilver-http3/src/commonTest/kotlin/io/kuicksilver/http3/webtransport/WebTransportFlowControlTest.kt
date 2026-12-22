@@ -450,7 +450,7 @@ class WebTransportFlowControlTest {
                 val turns =
                     p.client.session.wtFairness
                         .opening(false)
-                p.client.awaitFlow(session) { it.openedForTest(false).first == 2L && turns.grantsForTest.size == 3 }
+                p.client.awaitFlow(session) { it.openedForTest(false).first == 2L && turns.grantsForTest == 3L }
                 next.cancelAndJoin()
                 p.client.awaitFlow(session) { it.openedForTest(false).first == 1L }
                 first.output.writeFully("x".encodeToByteArray())

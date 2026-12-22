@@ -60,8 +60,9 @@ internal class WtFairQueue(
     private val sessions = HashMap<Any, Session>()
     private var busy = false
 
-    /** Grants handed out so far, by session key (a test hook). */
-    val grantsForTest = ArrayList<Any>()
+    /** Turns granted so far (a test hook): a count, as the queue keeps nothing of a session once it had its turn. */
+    var grantsForTest = 0L
+        private set
 
     /** Nobody holds or waits for a turn (a test hook). */
     val idleForTest: Boolean get() = !busy && sessions.isEmpty() && ring.isEmpty()
@@ -93,7 +94,7 @@ internal class WtFairQueue(
             }
             throw e
         }
-        grantsForTest += key
+        grantsForTest++
         try {
             return block()
         } finally {
