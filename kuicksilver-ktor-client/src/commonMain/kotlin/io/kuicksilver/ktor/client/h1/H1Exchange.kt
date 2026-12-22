@@ -23,7 +23,6 @@ import io.ktor.http.cio.RequestResponseBuilder
 import io.ktor.http.cio.encodeChunked
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.isSecure
-import io.ktor.http.supportsRequestBody
 import io.ktor.util.AttributeKey
 import io.ktor.util.date.GMTDate
 import io.ktor.utils.io.ByteChannel
@@ -45,12 +44,15 @@ import io.kuicksilver.ktor.client.checkWebSocketUpgrade
 import io.kuicksilver.ktor.client.declaredContentLength
 import io.kuicksilver.ktor.client.explicitSocketTimeoutMillis
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
+import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.h3.KeptRequestBody
 import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
 import io.kuicksilver.ktor.client.mergeRequestFields
+import io.kuicksilver.ktor.client.omitsContentLength
 import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.requestTarget
 import io.kuicksilver.ktor.client.requireSendable
+import io.kuicksilver.ktor.client.sentContent
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.wireAuthority
 import io.kuicksilver.ktor.client.wireHostWithPort
@@ -103,9 +105,9 @@ internal suspend fun writeHeaders(
     val url = request.url
     val headers = request.headers
     val body = request.body
-    val contentBody = body.getUnwrapped()
+    val contentBody = request.sentContent()
 
-    val contentLength = declaredContentLength(request)
+    val contentLength = framingLength(request)
     val hasContent = contentBody !is OutgoingContent.NoContent
     val transferEncoding = if (hasContent) chunkedTransferEncoding(request) else null
     val expected = headers[HttpHeaders.Expect]
@@ -127,7 +129,7 @@ internal suspend fun writeHeaders(
 
         // never Content-Length with Transfer-Encoding (RFC 9112 section 6.2)
         if (contentLength != null && transferEncoding == null) {
-            if (method.supportsRequestBody || hasContent) builder.headerLine(HttpHeaders.ContentLength, contentLength)
+            if (!omitsContentLength(request)) builder.headerLine(HttpHeaders.ContentLength, contentLength)
         }
 
         val ownPriority = request.priority // HttpRequestBuilder.priority replaces a raw field: one signal
@@ -138,7 +140,7 @@ internal suspend fun writeHeaders(
         // field": the Connection line is written after the fields, with the option added when a TE field went out
         var connection: String? = null
         var sendsTe = false
-        mergeRequestFields(headers, body) { key, value ->
+        mergeRequestFields(request) { key, value ->
             // the engine's own lines (above and below), whatever case the application spelled the name in (RFC 9110
             // section 5.1): one line each, and never Content-Length next to Transfer-Encoding (RFC 9112 section 6.2)
             if (key.equals(HttpHeaders.ContentLength, true) || key.equals(HttpHeaders.Expect, true)) return@mergeRequestFields
@@ -180,7 +182,7 @@ internal suspend fun writeHeaders(
 
 /** Whether the request goes out with its Expect field: only with a body, which then waits for the server's answer. */
 internal fun expectsContinue(request: HttpRequestData): Boolean =
-    request.headers[HttpHeaders.Expect] != null && request.body.getUnwrapped() !is OutgoingContent.NoContent &&
+    request.headers[HttpHeaders.Expect] != null && request.body.unwrap() !is OutgoingContent.NoContent &&
         !request.attributes.contains(ExpectationFailedKey)
 
 /** Set on a request answered with 417 to its `Expect: 100-continue`: it is sent again without the field. */
@@ -198,7 +200,7 @@ internal suspend fun writeBody(
     output: ByteWriteChannel,
     callContext: CoroutineContext,
 ) {
-    val body = request.body.getUnwrapped()
+    val body = request.sentContent()
     if (body is OutgoingContent.NoContent) return
     // defence in depth: KuicksilverEngine.route refuses such a body before any connection
     if (body is OutgoingContent.ProtocolUpgrade) throw UnsupportedContentTypeException(body)
@@ -212,7 +214,7 @@ internal suspend fun writeBody(
         // octets as the body): a body that gives fewer bytes leaves the server waiting for the rest or reading the next
         // request's bytes as them, one that gives more puts its excess where the next request goes. Neither is sent as
         // complete: the request fails (an IllegalStateException, never retried) and the connection is closed
-        val declared = declaredContentLength(request)?.toLongOrNull()
+        val declared = framingLength(request)?.toLongOrNull()
         val written = processOutgoingContent(body, output, declared, request.attributes.getOrNull(KeptRequestBodyKey))
         output.flush()
         if (declared != null && written < declared) throw bodyLengthMismatch(longer = false, declared)
@@ -238,9 +240,6 @@ internal suspend fun writeBody(
     encoder.job.join()
     output.flush()
 }
-
-private fun OutgoingContent.getUnwrapped(): OutgoingContent =
-    if (this is OutgoingContent.ContentWrapper) delegate().getUnwrapped() else this
 
 /**
  * The most bytes of a request body of unknown length that are buffered to frame it by Content-Length for a server not
@@ -284,7 +283,7 @@ internal suspend fun prepareFirstContact(
     request: HttpRequestData,
     withinMillis: Long,
 ) {
-    val body = request.body.getUnwrapped()
+    val body = request.sentContent()
     if (body is OutgoingContent.NoContent || body is OutgoingContent.ProtocolUpgrade) return // no body to frame
     val te = chunkedTransferEncoding(request) ?: return
     val server = "${request.url.protocol.name}://${request.url.host}:${request.url.port}"
@@ -321,7 +320,7 @@ internal suspend fun prepareFirstContact(
 
 /** Whether [request] would go out with Transfer-Encoding: it has content that its Content-Length does not frame. */
 internal fun needsTransferEncoding(request: HttpRequestData): Boolean {
-    val body = request.body.getUnwrapped()
+    val body = request.sentContent()
     if (body is OutgoingContent.NoContent || body is OutgoingContent.ProtocolUpgrade) return false
     return chunkedTransferEncoding(request) != null
 }
@@ -388,8 +387,8 @@ private fun bodyCancelled(e: kotlinx.coroutines.CancellationException): IllegalS
 internal fun HttpProtocolVersion.handlesHttp11(): Boolean = name == "HTTP" && major == 1 && minor >= 1
 
 /** The Content-Length a request goes out with when it is not chunked: the buffered body's, else [declaredContentLength]'s. */
-internal fun declaredContentLength(request: HttpRequestData): String? =
-    request.firstContactBody()?.size?.toString() ?: declaredContentLength(request.headers, request.body)
+internal fun framingLength(request: HttpRequestData): String? =
+    request.firstContactBody()?.size?.toString() ?: declaredContentLength(request)
 
 /**
  * Writes [body] to [channel]; returns the bytes written. With a [limit] (the Content-Length sent), at most [limit] bytes
@@ -997,11 +996,11 @@ internal fun Map<String, List<String>>.valuesOf(name: String): List<String> =
  */
 internal fun chunkedTransferEncoding(request: HttpRequestData): String? {
     if (request.firstContactBody() != null) return null
-    val body = request.body.getUnwrapped()
+    val body = request.sentContent()
     val codings =
         (request.headers.getAll(HttpHeaders.TransferEncoding).orEmpty() + body.headers.getAll(HttpHeaders.TransferEncoding).orEmpty())
             .filter { it.isNotBlank() }
-    if (codings.isEmpty()) return if (declaredContentLength(request) == null) "chunked" else null
+    if (codings.isEmpty()) return if (framingLength(request) == null) "chunked" else null
     val value = codings.joinToString(", ")
     return if (transferCodingsOf(codings)?.lastOrNull()?.name == "chunked") value else "$value, chunked"
 }

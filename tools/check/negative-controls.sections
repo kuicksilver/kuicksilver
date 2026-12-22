@@ -421,6 +421,7 @@
 3.20 negative_bytesBeforeATruncationAreReadableThenItFails
 3.23 negative_bytesNotMatchingTheirLengthSendNoData
 3.20 negative_bytesThatDoNotMatchADeclaredLengthAreNotSent
+3.20 negative_bytesThatSayNoLengthAreMadeOnceAndMeasured
 3.6 negative_caReissuedOnTheSameKeyVoidsTickets
 3.6a negative_cache_after_until
 3.6a negative_cache_other_response
@@ -941,6 +942,7 @@
 3.2 negative_oneConnectionCannotPushOutTheOthers
 3.20.1 negative_oneServerPongPerPing
 3.5 negative_onlyAFailedPathIsValidatedAgainAfterItsStandby
+3.20 negative_onlyAMethodWithContentDeclaresNone
 3.17 negative_onlyAsManyStalledStreamsAsCriticalTypesAreMissingAreSpared
 3.17 negative_onlyDigitsAreALength
 3.20.1 negative_onlyTheNewestOfTooManyPingsIsAnsweredAndTheOthersAreLeftToTheSession

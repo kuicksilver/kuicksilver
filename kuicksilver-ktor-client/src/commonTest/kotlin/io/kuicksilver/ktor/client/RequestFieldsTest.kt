@@ -2,10 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client
 
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.post
+import io.ktor.client.request.request
 import io.ktor.client.request.setBody
+import io.ktor.client.request.takeFrom
 import io.ktor.client.request.url
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -13,13 +18,17 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.content.TextContent
+import io.ktor.server.application.install
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
-import io.ktor.server.routing.post
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readBuffer
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import io.ktor.websocket.send
 import io.kuicksilver.ktor.client.h1.ExpectationFailedKey
 import io.kuicksilver.ktor.client.h1.writeHeaders
 import io.kuicksilver.ktor.client.h3.H3Pool
@@ -29,6 +38,8 @@ import kotlinx.io.readString
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import io.ktor.server.websocket.WebSockets as ServerWebSockets
+import io.ktor.server.websocket.webSocket as serverWebSocket
 
 /**
  * The request fields the engine sends, for the same request over HTTP/1.1 (the head [writeHeaders] writes) and over
@@ -73,7 +84,7 @@ class RequestFieldsTest {
     }
 
     /** The regular fields of [r] over HTTP/2 and HTTP/3. */
-    private fun h23(r: HttpRequestData): List<Pair<String, String>> = H3Pool.headersOf(r, r.body).fields
+    private fun h23(r: HttpRequestData): List<Pair<String, String>> = H3Pool.headersOf(r).fields
 
     private fun List<Pair<String, String>>.of(name: String) = filter { it.first == name }.map { it.second }
 
@@ -119,6 +130,96 @@ class RequestFieldsTest {
      * Content-Length "that is known to be incorrect" is not forwarded).
      */
     @Test fun negative_aCopiedContentLengthDoesNotReplaceTheContents() =
+        overEveryProtocol { c, url, protocol ->
+            for (given in listOf("12", "3", "0", "abc", "5")) {
+                for (body in listOf(TextContent("hello", ContentType.Text.Plain), "hello".encodeToByteArray())) {
+                    val r =
+                        c.post(url) {
+                            headers.append("content-length", given)
+                            setBody(body)
+                        }
+                    assertEquals(protocol, r.version)
+                    assertEquals("5 hello", r.bodyAsText(), "$protocol, $given")
+                }
+            }
+        }
+
+    /**
+     * RFC 9110 section 8.6: "A user agent SHOULD NOT send a Content-Length header field when the request message does not
+     * contain content and the method semantics do not anticipate such data." The server sees none in a GET, a HEAD, a DELETE
+     * or a WebSocket's handshake (over HTTP/2 and HTTP/3 a CONNECT, whatever method the application named), and 0 in a POST
+     * without content, over every protocol and whatever the application's fields say.
+     */
+    @Test fun negative_onlyAMethodWithContentDeclaresNone() =
+        overEveryProtocol { c, url, protocol ->
+            for (given in listOf(null, "0", "12")) {
+                for ((method, seen) in listOf("GET" to "none", "HEAD" to "none", "DELETE" to "none", "POST" to "0")) {
+                    val r =
+                        c.request(url) {
+                            this.method = HttpMethod(method)
+                            given?.let { headers.append("content-length", it) }
+                        }
+                    assertEquals(protocol, r.version)
+                    assertEquals(seen, r.headers["X-Length"], "$protocol, $method, $given")
+                }
+                val methods = if (protocol == HttpProtocolVersion.HTTP_1_1) listOf("GET") else listOf("GET", "POST")
+                for (method in methods) {
+                    c.webSocket({
+                        url(url.replaceFirst("http", "ws") + "ws")
+                        this.method = HttpMethod(method)
+                        given?.let { headers.append("content-length", it) }
+                    }) {
+                        assertEquals(protocol, call.response.version)
+                        assertEquals("none", (incoming.receive() as Frame.Text).readText(), "$protocol, WebSocket, $given")
+                    }
+                }
+            }
+        }
+
+    /** Bytes that do not say their length: [made] counts how often they were asked for, each time one more of them. */
+    private class CountedBytes : OutgoingContent.ByteArrayContent() {
+        var made = 0
+
+        override fun bytes() = "hello".encodeToByteArray() + ByteArray(made++) { '!'.code.toByte() }
+    }
+
+    /**
+     * RFC 9110 section 8.6: "A user agent SHOULD send Content-Length in a request when the method defines a meaning for
+     * enclosed content and it is not sending Transfer-Encoding." Bytes have a length even when their content does not say
+     * it. They are asked for once in a call, and what was measured is what is sent; a call sent again asks for them anew.
+     */
+    @Test fun negative_bytesThatSayNoLengthAreMadeOnceAndMeasured() =
+        overEveryProtocol { c, url, protocol ->
+            for (given in listOf(null, "12", "5")) {
+                val content = CountedBytes()
+                val r =
+                    c.post(url) {
+                        given?.let { headers.append("content-length", it) }
+                        setBody(content)
+                    }
+                assertEquals(protocol, r.version)
+                assertEquals("5 hello", r.bodyAsText(), "$protocol, $given")
+                assertEquals(1, content.made, "$protocol, $given")
+            }
+            val content = CountedBytes()
+            val wrapped =
+                object : OutgoingContent.ContentWrapper(content) {
+                    override fun copy(delegate: OutgoingContent) = this
+                }
+            val first = c.post(url) { setBody(wrapped) }
+            assertEquals("5 hello", first.bodyAsText(), "$protocol")
+            // made from the first call's request, with the attributes it had in the engine
+            val again = c.request(HttpRequestBuilder().takeFrom(first.call.request))
+            assertEquals("6 hello!", again.bodyAsText(), "$protocol, sent again")
+            assertEquals(2, content.made, "$protocol, sent again")
+        }
+
+    /**
+     * [block] with a client whose requests go over each protocol, and the URL of a server that answers a POST with the
+     * Content-Length it got and the content, any request with that length in X-Length, and a WebSocket at `ws` with it as
+     * its first frame.
+     */
+    private fun overEveryProtocol(block: suspend (HttpClient, String, HttpProtocolVersion) -> Unit) =
         h3Test {
             for ((protocol, discovery) in listOf(
                 HttpProtocolVersion.HTTP_1_1 to null,
@@ -128,23 +229,21 @@ class RequestFieldsTest {
                 val plain = protocol == HttpProtocolVersion.HTTP_1_1
                 val (server, port) =
                     testServer(plain, configure = { http2 { enabled = true } }) {
+                        install(ServerWebSockets)
                         routing {
-                            post("/") { call.respondText("${call.request.headers["Content-Length"]} ${call.receiveText()}") }
+                            route("/") {
+                                handle {
+                                    val length = call.request.headers["Content-Length"]
+                                    call.response.headers.append("X-Length", length ?: "none")
+                                    call.respondText("$length ${call.receiveText()}")
+                                }
+                            }
+                            serverWebSocket("/ws") { send(Frame.Text(call.request.headers["Content-Length"] ?: "none")) }
                         }
                     }
                 try {
-                    testClient(discovery).use { c ->
-                        for (given in listOf("12", "3", "0", "abc", "5")) {
-                            for (body in listOf(TextContent("hello", ContentType.Text.Plain), "hello".encodeToByteArray())) {
-                                val r =
-                                    c.post("${if (plain) "http" else "https"}://127.0.0.1:$port/") {
-                                        headers.append("content-length", given)
-                                        setBody(body)
-                                    }
-                                assertEquals(protocol, r.version)
-                                assertEquals("5 hello", r.bodyAsText(), "$protocol, $given")
-                            }
-                        }
+                    testClient(discovery, block = { install(WebSockets) }).use { c ->
+                        block(c, "${if (plain) "http" else "https"}://127.0.0.1:$port/", protocol)
                     }
                 } finally {
                     server.stopSuspend(0, 0)

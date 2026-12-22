@@ -60,7 +60,6 @@ import io.kuicksilver.ktor.client.h2.H2RefusedRoutes
 import io.kuicksilver.ktor.client.h2.h2Exchange
 import io.kuicksilver.ktor.client.h2.h2WebSocket
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
-import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.isSetupTimeout
 import io.kuicksilver.ktor.client.mayCoalesce
 import io.kuicksilver.ktor.client.newRequestDns
@@ -68,6 +67,7 @@ import io.kuicksilver.ktor.client.newWebSocketKey
 import io.kuicksilver.ktor.client.platformCleartextPermitted
 import io.kuicksilver.ktor.client.proxyTlsConfigFor
 import io.kuicksilver.ktor.client.requestTimeoutMillis
+import io.kuicksilver.ktor.client.sentContent
 import io.kuicksilver.ktor.client.socketHost
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.statusRepeatOf
@@ -2919,14 +2919,13 @@ private fun HttpRequestData.hasBodyInMemory(): Boolean = firstContactBody() != n
 /**
  * Whether the request's body goes out in a coroutine of its own while the response is read. RFC 9112 section 9.5: "A client
  * sending a message body SHOULD monitor the network connection for an error response while it is transmitting the
- * request." A streamed body always; bytes in memory when they are more than [INLINE_BODY_LIMIT], or of a length their
- * content does not say. Smaller ones, which a connection's buffers take at once, are written before the response is
- * looked at.
+ * request." A streamed body always; bytes in memory when they are more than [INLINE_BODY_LIMIT]. Smaller ones, which a
+ * connection's buffers take at once, are written before the response is looked at.
  */
 private fun HttpRequestData.sendsBodyConcurrently(): Boolean {
     firstContactBody()?.let { return it.size > INLINE_BODY_LIMIT }
     if (body.isStreamed()) return true
-    val content = body.unwrap()
+    val content = sentContent()
     if (content is OutgoingContent.NoContent) return false
     return (content.contentLength ?: Long.MAX_VALUE) > INLINE_BODY_LIMIT
 }

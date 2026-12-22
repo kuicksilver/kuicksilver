@@ -74,5 +74,5 @@ internal fun HttpMethod.requireToken(): String {
 internal fun requireSendable(request: HttpRequestData) {
     request.method.requireToken()
     request.url.requestTarget()
-    declaredContentLength(request.headers, request.body)
+    declaredContentLength(request)
 }

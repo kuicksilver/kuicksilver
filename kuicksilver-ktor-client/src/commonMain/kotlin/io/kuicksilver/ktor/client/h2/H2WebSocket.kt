@@ -31,7 +31,6 @@ import io.kuicksilver.ktor.client.h3.H3Pool
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.authority
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.h3Path
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.headersOf
-import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.socketTimeoutException
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
@@ -95,10 +94,10 @@ internal suspend fun h2WebSocket(
     val requestTime = GMTDate()
     val url = data.url
     // RFC 8441 section 5: "Implementations using this extended CONNECT to bootstrap WebSockets do not do the processing of
-    // the Sec-WebSocket-Key and Sec-WebSocket-Accept header fields", as RFC 9220 (WS_HOP_BY_HOP); `connection`, `upgrade`
+    // the Sec-WebSocket-Key and Sec-WebSocket-Accept header fields", as RFC 9220 (NOT_IN_WS_CONNECT); `connection`, `upgrade`
     // and `host` ("MUST NOT be included in the CONNECT request") are connection-specific and never sent ([headersOf])
     val fields =
-        headersOf(data, data.body.unwrap()).fields.filter { it.first !in H3Pool.WS_HOP_BY_HOP } +
+        headersOf(data).fields.filter { it.first !in H3Pool.NOT_IN_WS_CONNECT } +
             listOfNotNull(
                 data.priority
                     ?.let {

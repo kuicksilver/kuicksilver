@@ -52,9 +52,9 @@ import io.kuicksilver.ktor.client.h3.H3Pool.Companion.bodyChannel
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.h3Path
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.headersOf
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
-import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
 import io.kuicksilver.ktor.client.priority
+import io.kuicksilver.ktor.client.sentContent
 import io.kuicksilver.ktor.client.socketTimeoutException
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.statusRepeatOf
@@ -187,7 +187,7 @@ private fun localPriority(data: HttpRequestData): StreamPriority =
  * priority as the end-to-end `priority` field (RFC 9218 section 5; the core adds the RFC 7540 signal of section 2.1.1).
  */
 private fun h2Fields(data: HttpRequestData): List<Pair<String, String>> {
-    val fields = headersOf(data, data.body.unwrap()).fields
+    val fields = headersOf(data).fields
     val p = data.priority?.let { PriorityField.format(it) } ?: return fields
     return fields + ("priority" to p)
 }
@@ -218,7 +218,7 @@ internal suspend fun h2Exchange(
 ): HttpResponseData {
     val requestTime = GMTDate()
     val url = data.url
-    val body = data.body.unwrap()
+    val body = data.sentContent()
     // defence in depth: KuicksilverEngine.route refuses such a body before any connection; HTTP/2 has no Upgrade (RFC 9113
     // section 8.6), so never open a stream that would go out as a request without its body
     if (body is OutgoingContent.ProtocolUpgrade) {

@@ -29,7 +29,6 @@ import kotlinx.io.readString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 
 /**
  * The Content-Length an HTTP/1.1 request goes out with when the application set the field itself (a gateway that copies the
@@ -84,25 +83,34 @@ class H1ContentLengthTest {
     /** The content-length [r] has over HTTP/2 and HTTP/3. */
     private fun h23(r: HttpRequestData): List<String> =
         H3Pool
-            .headersOf(r, r.body)
+            .headersOf(r)
             .fields
             .filter { it.first == "content-length" }
             .map { it.second }
 
     /**
      * RFC 9110 section 8.6: "a sender MUST NOT forward a message with a Content-Length header field value that is known to
-     * be incorrect". A request without content says 0 where the method defines content ("a user agent normally sends
-     * Content-Length in a POST request even when the value is 0"), and nothing where it does not.
+     * be incorrect". Over every protocol a request without content says 0 where the method defines content ("a user agent
+     * normally sends Content-Length in a POST request even when the value is 0"), and nothing where it does not ("A user
+     * agent SHOULD NOT send a Content-Length header field when the request message does not contain content and the method
+     * semantics do not anticipate such data"): content in a GET, HEAD or DELETE "has no generally defined semantics"
+     * (sections 9.3.1, 9.3.2, 9.3.5), a CONNECT has none (section 9.3.6), nor may a TRACE (section 9.3.8), and OPTIONS
+     * defines no use for it (section 9.3.7).
      */
     @Test fun negative_aRequestWithoutContentNeverDeclaresAny() =
         runTest {
             for (given in listOf(listOf("12"), listOf("abc"), listOf(""), listOf("0"), emptyList())) {
-                for (m in listOf(HttpMethod.Post, HttpMethod.Put, HttpMethod.Delete, HttpMethod.Patch)) {
-                    assertEquals(listOf("0"), lengths(request(given, m)), "${m.value}, $given")
+                for (m in listOf("POST", "PUT", "PATCH", "PROPFIND")) {
+                    assertEquals(listOf("0"), lengths(request(given, HttpMethod(m))), "$m, $given")
+                    assertEquals(listOf("0"), h23(request(given, HttpMethod(m))), "HTTP/2 and HTTP/3, $m, $given")
                 }
-                for (m in listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Options)) {
-                    assertEquals(emptyList(), lengths(request(given, m)), "${m.value}, $given")
-                    assertTrue(h23(request(given, m)).all { it == "0" }, "HTTP/2 and HTTP/3, ${m.value}, $given")
+                for (m in listOf("GET", "HEAD", "OPTIONS", "DELETE", "TRACE", "CONNECT")) {
+                    assertEquals(emptyList(), lengths(request(given, HttpMethod(m))), "$m, $given")
+                    assertEquals(emptyList(), h23(request(given, HttpMethod(m))), "HTTP/2 and HTTP/3, $m, $given")
+                    // the same method with content says its length
+                    val r = request(given, HttpMethod(m), body = "hello")
+                    assertEquals(listOf("5"), lengths(r), "$m with content, $given")
+                    assertEquals(listOf("5"), h23(r), "HTTP/2 and HTTP/3, $m with content, $given")
                 }
             }
         }
