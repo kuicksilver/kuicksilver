@@ -182,6 +182,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2, both engines: where the peer's connection-level flow-control window limits the sending, the window it gives
+  back goes to the streams in the order of RFC 9218 section 10, as over HTTP/3: the most urgent first, incremental ones
+  in turn, a tunnel with its share. A stream that waits behind others there is not taken for one the peer holds up.
 - HTTP/2, both engines: an incremental response (or request body, or tunnel) that starts takes its turn behind those of
   its urgency already being sent, not ahead of them all (RFC 9218 section 10, "sharing bandwidth among them"). A long
   response no longer waits while short ones keep coming.

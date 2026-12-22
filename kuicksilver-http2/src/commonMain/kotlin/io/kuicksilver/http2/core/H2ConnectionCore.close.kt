@@ -18,7 +18,15 @@ internal fun H2ConnectionCore.remoteEnded(s: H2Stream) {
 
 internal fun H2ConnectionCore.localEnded(s: H2Stream) {
     s.state = if (s.state == StreamState.HALF_CLOSED_REMOTE) StreamState.CLOSED else StreamState.HALF_CLOSED_LOCAL
+    writerDone(s)
     if (s.state == StreamState.CLOSED) closeStream(s, weReset = false, flush = true)
+}
+
+/** The writer of [s] hands over nothing more: what was set aside for it, and its turn if it was on the way, go to the next. */
+private fun H2ConnectionCore.writerDone(s: H2Stream) {
+    forgetWriter(s)
+    if (s.out.firstOrNull() !is OutItem.Data) dataReady.remove(s)
+    wakeBlocked()
 }
 
 /**
@@ -36,9 +44,7 @@ internal fun H2ConnectionCore.closeStream(
         dropQueued(s)
         dropUnconsumed(s) // a reset stream's content will not be read
     }
-    s.wantsWindow = false
-    writers.remove(s)
-    blockedOnConnection.remove(s)
+    writerDone(s)
     uncount(s)
     rememberClosed(s.id, weReset)
     if (s.out.isEmpty() && s.released) removeStream(s)
@@ -175,6 +181,8 @@ internal fun H2ConnectionCore.connectionError(
     creditReady.clear()
     headerReady.clear()
     dataReady.clear()
+    grants.clear()
+    granted = 0
     val debug = message.encodeToByteArray()
     sendGoAway(lastPeerStreamId, code, debug.copyOf(minOf(debug.size, 256)))
     closed = true
@@ -210,6 +218,8 @@ internal fun H2ConnectionCore.maybeFinished() {
         creditReady.clear()
         headerReady.clear()
         dataReady.clear()
+        grants.clear()
+        granted = 0
         report(Http2ErrorCode.NO_ERROR, byPeer = goAwayReceived && !drainingOut, "GOAWAY and no streams left")
     }
 }

@@ -61,7 +61,11 @@ internal sealed interface H2Event {
     /** The peer's SETTINGS were applied (its limits may have changed). */
     data object SettingsChanged : H2Event
 
-    /** [streamId] can take data again after [H2ConnectionCore.sendData] accepted less than it was offered. */
+    /**
+     * [streamId] can take data again after [H2ConnectionCore.sendData] accepted less than it was offered. Where the connection
+     * window is short it comes in the order the streams send, and the driver offers the next bytes at once: the window is
+     * kept for them for [H2ConnectionCore.REFILL_GRACE_NANOS].
+     */
     class WindowAvailable(
         val streamId: Int,
     ) : H2Event

@@ -39,7 +39,8 @@ internal enum class Role { CLIENT, SERVER }
  * - Flow control (sections 5.2, 6.9): WINDOW_UPDATE goes out only when the driver reports with [consumed] that the
  *   application read the data, so what a connection holds stays within the connection window, and the memory behind it in
  *   proportion ([ContentQueue]: a DATA frame may be one byte long); [sendData] takes at most one frame's worth within both
- *   windows and never buffers beyond it.
+ *   windows and never buffers beyond it. Connection window the peer gives back goes to the waiting writers in the order
+ *   their DATA goes, below ([wakeBlocked]).
  * - Floods (section 10.5, threat model 3.23): field blocks are bounded in bytes, CONTINUATION frames and time before
  *   decoding; queued control frames, empty DATA frames, glitches and (on a server) the client's stream resets are bounded
  *   per connection; the driver never has more streams of the peer's than our SETTINGS_MAX_CONCURRENT_STREAMS, one the
@@ -134,7 +135,17 @@ internal class H2ConnectionCore(
     /** [poll] stopped for a writer's next frame ([H2Stream.refillBy]) until this time; -1 when it did not. */
     private var refillWaitUntil = -1L
     internal val writers = LinkedHashSet<H2Stream>() // streams waiting for window
-    internal val blockedOnConnection = LinkedHashSet<H2Stream>() // ... of which only the connection window holds back
+
+    /**
+     * Connection window set aside for the writers told of it ([H2Event.WindowAvailable]) and not back yet, and their streams in
+     * the order they were told: window that arrives goes to the streams in the [DataScheduler]'s order, not to whichever
+     * writer is the first to come ([wakeBlocked]).
+     */
+    internal var granted = 0L
+    internal val grants = LinkedHashSet<H2Stream>()
+
+    /** When [poll] last took DATA of any stream: the peer gives window ([sendMovedAt]). */
+    private var dataMovedAt = Long.MIN_VALUE
 
     /** Streams whose queued DATA frame lost its stream window to a smaller SETTINGS_INITIAL_WINDOW_SIZE and waits for it. */
     internal val stalled = LinkedHashSet<H2Stream>()
@@ -517,15 +528,19 @@ internal class H2ConnectionCore(
         val s = streams[streamId] ?: throw IllegalStateException("stream $streamId is closed")
         check(canSend(s)) { "stream $streamId cannot send" }
         if (s.dataQueued) {
-            want(s)
+            want(s, len)
             return 0
         }
-        val n = minOf(len.toLong(), connSendWindow, s.sendWindow, H2.MIN_MAX_FRAME_SIZE.toLong()).toInt().coerceAtLeast(0)
+        // what is set aside for other writers that were told of it is theirs
+        val connection = connSendWindow - granted + s.grant
+        val n = minOf(len.toLong(), connection, s.sendWindow, H2.MIN_MAX_FRAME_SIZE.toLong()).toInt().coerceAtLeast(0)
+        ungrant(s)
         if (n == 0 && len > 0) {
             // no window: the writer hands nothing over now, so the less urgent streams' frames must not wait for it
             s.refillBy = -1
-            want(s)
-            tryWake(s) // file it as blocked on its own or on the connection window
+            dataReady.remove(s)
+            want(s, len)
+            tryWake(s)
             return 0
         }
         val end = endStream && n == len
@@ -534,8 +549,9 @@ internal class H2ConnectionCore(
         queuedDataBytes += n
         enqueue(s, OutItem.Data(FrameEncoder.data(streamId, buf, off, n, end), n))
         s.dataQueued = true
-        if (n < len) want(s)
+        if (n < len) want(s, len - n)
         if (end) localEnded(s)
+        tryWake(s) // it waits for its frame now, if at all; what was set aside and not needed goes on
         return n
     }
 
@@ -561,10 +577,14 @@ internal class H2ConnectionCore(
      * When the sending of [streamId]'s DATA last moved, the peer holding nothing back (on the clock of [poll];
      * [Long.MIN_VALUE] before that and for a stream that is gone): [poll] took a DATA frame of it, or it had one that both
      * windows allow and [poll] was asked for more, so the transport took what was handed out before, the frames of the
-     * streams that go first ([DataScheduler]) among it. A driver bounds the wait for a peer from here on: time a stream
-     * waits for its turn on a connection that moves is no stall of the peer's.
+     * streams that go first ([DataScheduler]) among it; or it waited for connection window, and DATA of the streams that get
+     * it first was written. A driver bounds the wait for a peer from here on: time a stream waits for its turn on a
+     * connection that moves is no stall of the peer's.
      */
-    fun sendMovedAt(streamId: Int): Long = streams[streamId]?.movedAt ?: Long.MIN_VALUE
+    fun sendMovedAt(streamId: Int): Long {
+        val s = streams[streamId] ?: return Long.MIN_VALUE
+        return if (s.awaitsConnection) maxOf(s.movedAt, dataMovedAt) else s.movedAt
+    }
 
     /** Whether frames of [streamId] still wait in the queue for [poll] (its END_STREAM among them, after [endStream]). */
     fun hasQueued(streamId: Int): Boolean = streams[streamId]?.out?.isNotEmpty() == true
@@ -789,6 +809,7 @@ internal class H2ConnectionCore(
         if (inBlock) at(deadlineAfter(blockStartedAt, settings.maxHeaderBlockTime.inWholeNanoseconds))
         if (gracefulPing >= 0) at(gracefulDeadline)
         if (refillWaitUntil >= 0) at(refillWaitUntil)
+        if (dataReady.anyWaiting) grants.firstOrNull()?.let { at(it.grantUntil) }
         return t
     }
 
@@ -798,6 +819,7 @@ internal class H2ConnectionCore(
         // the moment a writer had to hand over its next frame is over: the streams behind it go on. A look at what to write
         // ends the wait as well, but only when it comes as far as the DATA, and a driver's timer does not wait for its writer
         if (refillWaitUntil in 0..now) nextData(now)
+        wakeBlocked() // likewise for the window set aside for a writer that did not come
         if (!peerSettingsSeen && peerPrefaceDeadline >= 0 && now >= peerPrefaceDeadline) {
             peerPrefaceMissed = true
             return connectionError(Http2ErrorCode.SETTINGS_TIMEOUT, "no connection preface (SETTINGS) from the peer in time")
@@ -912,17 +934,19 @@ internal class H2ConnectionCore(
                     dataReady.remove(s)
                     stalled += s
                     releaseConnectionCharge(head)
+                    wakeBlocked()
                     continue
                 }
                 refillWaitUntil = -1
                 return s
             }
-            if (s.out.isEmpty() && now < s.refillBy && canSend(s)) {
+            if (now < s.refillBy && canSend(s)) { // only its field block, which goes first, may be queued
                 refillWaitUntil = s.refillBy
                 return null
             }
             s.refillBy = -1
             dataReady.remove(s)
+            wakeBlocked() // the turn of a stream that waits for connection window may have come
         }
         refillWaitUntil = -1
         return null
@@ -969,6 +993,7 @@ internal class H2ConnectionCore(
         val s = streams[streamId] ?: return
         s.urgency = urgency
         s.incremental = incremental
+        wakeBlocked() // the order changed
     }
 
     /** The next whole frame (or field block) to write; field lists are HPACK-encoded here, in wire order (section 4.3.1). */
@@ -1017,6 +1042,7 @@ internal class H2ConnectionCore(
 
                 is OutItem.Data -> {
                     s.movedAt = now
+                    if (item.length > 0) dataMovedAt = now
                     if (item.charged) {
                         queuedDataBytes -= item.length
                         dataWritten += item.length
@@ -1037,9 +1063,10 @@ internal class H2ConnectionCore(
         }
         if (frame[3].toInt() == 0x0 && s.out.none { it is OutItem.Data }) {
             s.dataQueued = false
-            tryWake(s)
+            file(s)
         }
         schedule(s)
+        wakeBlocked() // the turn moved on, whether the stream has more queued or not
         if (s.stopPeerAfterFlush && s.out.isEmpty()) {
             s.stopPeerAfterFlush = false
             // the client ended its side meanwhile, or the reset of [release] (section 8.1) goes out now, after the response
@@ -1103,7 +1130,7 @@ internal class H2ConnectionCore(
         queuedDataBytes -= item.length
         connSendWindow += item.length
         unstall(takeConnection = true) // DATA waiting for the connection window first, then the writers
-        for (w in blockedOnConnection.toList()) tryWake(w)
+        wakeBlocked()
     }
 
     /**
@@ -1168,7 +1195,7 @@ internal class H2ConnectionCore(
     /**
      * A window grew: [stalled] streams whose DATA can be written again go back to the DATA scheduler, most urgent first.
      * When the connection window grew ([takeConnection]), a frame both windows now cover whole takes its connection window
-     * back at once, so a writer told of the window afterwards ([tryWake], called after this) cannot take it from the frame
+     * back at once, so a writer told of the window afterwards ([wakeBlocked], called after this) cannot take it from the frame
      * that waited for it. A stream window or a SETTINGS leaves the connection window to [poll].
      */
     internal fun unstall(takeConnection: Boolean = false) {
@@ -1237,44 +1264,95 @@ internal class H2ConnectionCore(
         s.dataQueued = false
         stalled.remove(s)
         uncount(s)
-        if (refund == 0L) return
-        queuedDataBytes -= refund
-        connSendWindow += refund
-        unstall(takeConnection = true) // DATA waiting for the connection window first, then the writers
-        for (w in blockedOnConnection.toList()) tryWake(w)
+        if (refund > 0) {
+            queuedDataBytes -= refund
+            connSendWindow += refund
+            unstall(takeConnection = true) // DATA waiting for the connection window first, then the writers
+        }
+        wakeBlocked()
     }
 
-    private fun want(s: H2Stream) {
+    private fun want(
+        s: H2Stream,
+        n: Int,
+    ) {
         s.wantsWindow = true
+        s.wanted = n
         writers.add(s)
     }
 
-    /** Reports [H2Event.WindowAvailable] for [s] if it waits for window and has some now; otherwise files where it waits. */
+    /**
+     * Files where the writer of [s] waits, if it does: for its queued frame or its stream window (nothing to do until those
+     * change), or for connection window, in the [DataScheduler].
+     */
+    internal fun file(s: H2Stream) {
+        if (s.wantsWindow && !canSend(s)) forgetWriter(s)
+        if (s.wantsWindow && !s.dataQueued && s.sendWindow > 0) {
+            dataReady.await(s)
+        } else {
+            turnOver(s)
+        }
+    }
+
+    /** [s] no longer waits for connection window; until now it waited for its turn ([sendMovedAt]). */
+    private fun turnOver(s: H2Stream) {
+        if (!s.awaitsConnection) return
+        s.movedAt = maxOf(s.movedAt, dataMovedAt)
+        dataReady.unawait(s)
+    }
+
+    /** Reports [H2Event.WindowAvailable] for [s] when it waits for window and its turn has come ([wakeBlocked]). */
     internal fun tryWake(s: H2Stream) {
-        if (!s.wantsWindow) return
-        if (!canSend(s)) {
-            s.wantsWindow = false
-            writers.remove(s)
-            blockedOnConnection.remove(s)
-            return
-        }
-        if (s.dataQueued || s.sendWindow <= 0) {
-            blockedOnConnection.remove(s)
-            return
-        }
-        if (connSendWindow <= 0) {
-            blockedOnConnection.add(s)
-            return
-        }
+        file(s)
+        wakeBlocked()
+    }
+
+    /** The writer of [s] waits for nothing any more, and the connection window set aside for it is free. */
+    internal fun forgetWriter(s: H2Stream) {
         s.wantsWindow = false
         writers.remove(s)
-        blockedOnConnection.remove(s)
-        // the writer holds its next bytes: the less urgent streams wait a moment for them (see nextData)
-        if (s.out.isEmpty()) {
-            s.refillBy = lastNow + REFILL_GRACE_NANOS
+        dataReady.unawait(s)
+        ungrant(s)
+    }
+
+    private fun ungrant(s: H2Stream) {
+        if (s.grant == 0L) return
+        granted -= s.grant
+        s.grant = 0
+        grants.remove(s)
+    }
+
+    /**
+     * Tells the writers that wait for connection window of what is free of it ([H2Event.WindowAvailable]), in the order their
+     * DATA goes (RFC 9218 section 10): the next one once no stream ahead of it has a frame queued or its writer on the way
+     * with one, so that window the peer gives back in small amounts goes to the stream that would be sending. While more than
+     * [TELL_AHEAD] is free a few others are told as well ([TOLD_AHEAD]), so that their frames are there when their turn comes.
+     *
+     * What a writer can use for one frame is set aside until it comes ([sendData]): one that just has something new does not
+     * take it first. A writer that does not come within [REFILL_GRACE_NANOS] loses it to those that wait. So none waits while
+     * window is free and nothing goes before it: whoever gives window back, files a writer or takes a stream out of the
+     * [DataScheduler] calls this.
+     */
+    internal fun wakeBlocked() {
+        if (closed || !dataReady.anyWaiting) return
+        while (true) ungrant(grants.firstOrNull()?.takeIf { it.grantUntil <= lastNow } ?: break)
+        while (connSendWindow > granted) {
+            val ahead = connSendWindow - granted > TELL_AHEAD && dataReady.size < TOLD_AHEAD
+            val s = dataReady.nextWaiting(ahead) ?: return
+            file(s) // a smaller SETTINGS_INITIAL_WINDOW_SIZE may have taken its stream window meanwhile
+            if (!s.awaitsConnection) continue
+            s.grant = minOf(connSendWindow - granted, s.sendWindow, s.wanted.toLong(), H2.MIN_MAX_FRAME_SIZE.toLong())
+            s.grantUntil = lastNow + REFILL_GRACE_NANOS
+            granted += s.grant
+            grants += s
+            s.wantsWindow = false
+            writers.remove(s)
+            // the writer holds its next bytes: the less urgent streams wait a moment for them (see nextData)
+            s.refillBy = s.grantUntil
             dataReady.add(s)
+            turnOver(s)
+            emit(H2Event.WindowAvailable(s.id))
         }
-        emit(H2Event.WindowAvailable(s.id))
     }
 
     internal fun report(
@@ -1310,6 +1388,14 @@ internal class H2ConnectionCore(
          * next frame: the writer holds those bytes already, so it needs only a thread's turn.
          */
         const val REFILL_GRACE_NANOS = 2_000_000L
+
+        /**
+         * Connection window above which writers are told of it before their turn ([wakeBlocked]), as long as fewer than
+         * [TOLD_AHEAD] streams have a frame queued or on the way: as many as the transport takes in one write. A peer that
+         * gives back less than that at a time is one whose window limits the sending, and there it all goes in order.
+         */
+        const val TELL_AHEAD = 262_144L
+        const val TOLD_AHEAD = 4
         private val EMPTY = ByteArray(0)
     }
 }

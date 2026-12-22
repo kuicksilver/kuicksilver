@@ -385,10 +385,9 @@ internal fun H2ConnectionCore.onSettings(
                         throw H2ConnectionError(Http2ErrorCode.FLOW_CONTROL_ERROR, "stream ${s.id} window above 2^31 - 1")
                     }
                 }
-                if (delta > 0) {
-                    for (s in writers.toList()) tryWake(s)
-                    unstall()
-                }
+                for (s in writers.toList()) file(s)
+                if (delta > 0) unstall()
+                wakeBlocked()
             }
 
             SettingId.MAX_FRAME_SIZE -> {
@@ -550,7 +549,7 @@ internal fun H2ConnectionCore.onWindowUpdate(
             throw H2ConnectionError(Http2ErrorCode.FLOW_CONTROL_ERROR, "connection window above 2^31 - 1")
         }
         unstall(takeConnection = true) // DATA waiting for the connection window first, then the writers
-        for (s in blockedOnConnection.toList()) tryWake(s)
+        wakeBlocked()
         return
     }
     val s = streams[id]

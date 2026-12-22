@@ -426,15 +426,22 @@ class PriorityEdgeTest {
         }
         peer.read()
         val big = ByteArray(1 shl 20)
-        assertEquals(frame, peer.core.sendData(3, big, 0, frame, endStream = false)) // the window: 65 535 - 16 384
-        assertEquals(frame, peer.core.sendData(1, big, 0, 4 * frame, endStream = false))
-        assertEquals(listOf(1), peer.read().filterIsInstance<Frame.Data>().map { it.streamId }) // stream 3 waits for 1's next
-        assertEquals(listOf(1), peer.events().filterIsInstance<H2Event.WindowAvailable>().map { it.streamId })
-        assertEquals(frame, peer.core.sendData(5, big, 0, frame, endStream = false))
+        for (id in listOf(3, 5, 1)) assertEquals(frame, peer.core.sendData(id, big, 0, frame, endStream = false))
         assertEquals(65_535 - 3 * frame, peer.core.sendData(7, big, 0, frame, endStream = false)) // the window is empty now
         assertEquals(0, peer.core.sendData(1, big, 0, 3 * frame, endStream = false))
-        // no time passed: the urgent writer has nothing to hand over, so the queued frames go
-        assertEquals(listOf(3, 5, 7), peer.read().filterIsInstance<Frame.Data>().map { it.streamId })
+        // no time passed: the urgent stream goes first and then waits for window, and the queued frames go
+        assertEquals(listOf(1, 3, 5, 7), peer.read().filterIsInstance<Frame.Data>().map { it.streamId })
+        assertEquals(emptyList(), peer.events())
+        // a stream told of window it can no longer use (its own closed) holds nobody up either
+        peer.send(FrameEncoder.windowUpdate(0, 2 * frame))
+        assertEquals(listOf(1), peer.events().filterIsInstance<H2Event.WindowAvailable>().map { it.streamId })
+        assertEquals(frame, peer.core.sendData(3, big, 0, frame, endStream = false)) // the part not set aside for stream 1
+        assertEquals(0, peer.read().filterIsInstance<Frame.Data>().size, "stream 3 waits for 1's next")
+        peer.core.streams
+            .getValue(1)
+            .sendWindow = 0
+        assertEquals(0, peer.core.sendData(1, big, 0, frame, endStream = false))
+        assertEquals(listOf(3), peer.read().filterIsInstance<Frame.Data>().map { it.streamId })
     }
 
     /** RFC 9218 section 10.1: one frame in 16 for a tunnel whatever its urgency, the most urgent one included. */

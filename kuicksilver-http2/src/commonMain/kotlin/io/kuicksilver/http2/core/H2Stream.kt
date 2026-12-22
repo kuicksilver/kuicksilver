@@ -92,6 +92,16 @@ internal class H2Stream(
     /** [H2ConnectionCore.sendData] accepted less than offered: report [H2Event.WindowAvailable] when it can take more. */
     var wantsWindow = false
 
+    /** How many bytes its writer still held then. */
+    var wanted = 0
+
+    /** In the core's [DataScheduler] among those that only the connection window holds back. */
+    var awaitsConnection = false
+
+    /** Connection window set aside for its writer, which was told of it, until [grantUntil] ([H2ConnectionCore.wakeBlocked]). */
+    var grant = 0L
+    var grantUntil = 0L
+
     /** Stream credit (WINDOW_UPDATE increment) waiting to be written; dropped when the stream closes (section 6.4). */
     var pendingCredit = 0L
 
