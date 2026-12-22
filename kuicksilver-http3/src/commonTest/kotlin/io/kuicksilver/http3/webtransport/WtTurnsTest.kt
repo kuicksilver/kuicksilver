@@ -6,6 +6,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -139,6 +141,49 @@ class WtTurnsTest {
             // and the queue still works
             ask(q, "B", "B2").join()
             assertEquals(listOf("A1", "C1", "B2"), order)
+        }
+
+    /**
+     * What a stream still wants to send may shrink while it waits ([WtSendTurns.run]): for its turn, and for the
+     * transport's credit. The turn then hands over no more than it wants at that moment, and nothing at all, with nothing
+     * counted in the session's share, once it wants nothing.
+     */
+    @Test fun negative_aStreamThatWantsLessAfterItsWaitWritesNoMore() =
+        runBlocking {
+            for (left in listOf(3L, 0L, -5L)) {
+                for (waitsForTransport in listOf(false, true)) {
+                    val q = WtFairQueue(10)
+                    val share = WtSendShare(100, 10, MutableStateFlow(1))
+                    val turns = WtSendTurns("A", { 3 }, q, share)
+                    var wanted = 10L
+                    var room = if (waitsForTransport) 0L else 100L
+                    val credit = CompletableDeferred<Long>()
+                    val release = CompletableDeferred<Unit>()
+                    val holder = ask(q, "B", hold = release)
+                    val blocks = ArrayList<Int>()
+                    val written =
+                        async(start = CoroutineStart.UNDISPATCHED) {
+                            turns.run(WtSendShare.Account(0), 10, { wanted }, { room }, { credit.await() }) { blocks += it }
+                        }
+                    if (waitsForTransport) {
+                        release.complete(Unit)
+                        while (!q.idleForTest) yield() // it had its turn, and waits for the transport outside it
+                        wanted = left
+                        room = 100
+                        credit.complete(100)
+                    } else {
+                        wanted = left
+                        release.complete(Unit)
+                    }
+                    val expected = maxOf(0L, left).toInt()
+                    val case = "$left left, waits for the transport: $waitsForTransport"
+                    assertEquals(expected, written.await(), case)
+                    assertEquals(if (expected == 0) emptyList() else listOf(expected), blocks, case)
+                    assertEquals(expected.toLong(), share.held.value, case)
+                    holder.join()
+                    assertTrue(q.idleForTest, case)
+                }
+            }
         }
 
     /**

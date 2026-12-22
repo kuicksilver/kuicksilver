@@ -193,8 +193,9 @@ public interface WebTransportSendStream {
      * wait indefinitely for the peer's flow-control credit; the offset is never cut on a deadline, as that would break the
      * reliability asked for. A later [reset] (one argument), or the session's end, takes over at once: it resets with the
      * bytes already sent kept (Reliable Size = header + bytes sent). The call closes [output], so cancelling [output]
-     * afterwards does nothing: a later [reset] or the session's end is the way to take over. A [reliableOffset] beyond the
-     * bytes written and flushed before the call is cut to them; 0 is [reset].
+     * afterwards does nothing: a later [reset] or the session's end is the way to take over. A later call with an offset
+     * takes over from one that still waits, with its own code and offset. A [reliableOffset] beyond the bytes written and
+     * flushed before the call is cut to them; 0 is [reset].
      *
      * Throws IllegalArgumentException for a negative [reliableOffset], and IllegalStateException, without resetting, for
      * an offset above 0 on a session without RESET_STREAM_AT (draft-02, which browsers speak: the transport must not send

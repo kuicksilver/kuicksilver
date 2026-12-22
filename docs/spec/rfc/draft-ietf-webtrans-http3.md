@@ -215,10 +215,14 @@ unless the peer advertised support using the reset_stream_at transport parameter
   reset comes are dropped and the application's code goes unchanged (§4.4 "The error code from a WebTransport stream
   reset MUST be delivered unchanged"; on a session without WebTransport flow control the pump computed a negative
   length there, failed, and reset the stream with code 0); when credit comes after a reset that had to wait, the pump
-  sends up to the offset and no further; the same holds with and without WebTransport flow control and inside a chunk
-  whose write waits with a part of it sent (the bytes the transport took are counted, not the writes that returned), and
-  a reset whose write lost its credit to another stream of the connection goes once the peer acknowledged the bytes up
-  to the offset
+  sends up to the offset and no further, as it asks for the offset again after every wait; the same holds with and without
+  WebTransport flow control and inside a chunk of which a part is sent (the bytes the transport took are counted, not the
+  writes that returned)
+- a write that lost its credit to another stream of the connection between the pump's look at it and the write waits in
+  the transport: a reset that comes then goes once the peer acknowledged the bytes up to the offset, and of that one
+  write bytes beyond the offset may be sent; the Reliable Size is the header plus the offset all the same
+- a later `reset(code, reliableOffset)` takes over from one still waiting with its own code and offset, lower or higher;
+  the bytes between the two offsets are delivered in their place
 - a session without RESET_STREAM_AT (draft-02; the connection's `reset_stream_at` is not on both sides): an offset above
   0 is IllegalStateException and resets nothing, as RESET_STREAM would not keep the bytes and RESET_STREAM_AT must not go
 - receiving: a stream the peer reset reads the bytes the transport delivered before the reset (the reliable prefix of a
@@ -229,7 +233,7 @@ unless the peer advertised support using the reset_stream_at transport parameter
 
 **Tests that pin it.**
 
-- `webtransport.WtReliableResetTest.*` (`theReliablePrefixReachesThePeerThroughLoss`, `negative_anOffsetBeyondTheWrittenBytesIsCutToThem`, `negative_aNegativeOffsetIsRefused`, `negative_aReliableOffsetWithoutResetStreamAtIsRefused`, `aReliableResetAfterTheFinStillGoes`, `negative_aLaterResetTakesOverAReliableResetWaitingForCredit`, `negative_aReliableResetBelowTheBytesSentKeepsItsCodeWithOutputStillBuffered`, `negative_aReliableResetWhoseBytesWereSentDoesNotWaitForCredit`, `negative_aReliableResetWaitingForCreditSendsNothingBeyondItsOffset`, `negative_aReliableResetInsideAPartlySentChunkDoesNotWaitForCredit`, `negative_aReliableResetWaitingForQuicCreditSendsNothingBeyondItsOffset`, `negative_aLaterResetKeepsTheBytesSentOfAnUnfinishedChunk`, `negative_aReliableResetDoesNotWaitForTheRestOfAWriteThatLostItsCredit`, `negative_aReliableResetLeavesTheWritersBufferAlone`, `negative_aReliableResetBesideAWriterDeliversAnUnbrokenPrefix`), `webtransport.WtInputTest.aPeerResetFailsTheReadsAfterTheDeliveredBytes`, `.negative_aChunkDeliveredAsTheResetLandsIsReadFirst`
+- `webtransport.WtReliableResetTest.*` (`theReliablePrefixReachesThePeerThroughLoss`, `negative_anOffsetBeyondTheWrittenBytesIsCutToThem`, `negative_aNegativeOffsetIsRefused`, `negative_aReliableOffsetWithoutResetStreamAtIsRefused`, `aReliableResetAfterTheFinStillGoes`, `negative_aLaterResetTakesOverAReliableResetWaitingForCredit`, `negative_aReliableResetBelowTheBytesSentKeepsItsCodeWithOutputStillBuffered`, `negative_aReliableResetWhoseBytesWereSentDoesNotWaitForCredit`, `negative_aReliableResetWaitingForCreditSendsNothingBeyondItsOffset`, `negative_aReliableResetInsideAPartlySentChunkDoesNotWaitForCredit`, `negative_aReliableResetWaitingForQuicCreditSendsNothingBeyondItsOffset`, `negative_aReliableResetWhileThePumpWaitsForCreditStopsInsideTheNextGrant`, `negative_aLaterReliableResetTakesOverWithItsOwnOffset`, `negative_aLaterReliableResetLowersTheOffsetWhileThePumpWaitsForCredit`, `negative_aLaterReliableResetRaisesTheOffsetOfAChunkTakenUnderTheFirst`, `negative_aLaterResetKeepsTheBytesSentOfAnUnfinishedChunk`, `negative_aReliableResetDoesNotWaitForTheRestOfAWriteThatLostItsCredit`, `negative_aReliableResetLeavesTheWritersBufferAlone`, `negative_aReliableResetBesideAWriterDeliversAnUnbrokenPrefix`), `webtransport.WtTurnsTest.negative_aStreamThatWantsLessAfterItsWaitWritesNoMore`, `webtransport.WtInputTest.aPeerResetFailsTheReadsAfterTheDeliveredBytes`, `.negative_aChunkDeliveredAsTheResetLandsIsReadFirst`
 
 **Open items.** None.
 

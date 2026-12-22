@@ -385,6 +385,56 @@ class WtReliableResetTest {
             assertEquals(listOf(3L + 5_000), sizes.sizes.distinct())
         }
 
+    /**
+     * The offset lies within the next grant of credit, and the pump is known to wait for it when the reset comes: what it
+     * may write is asked after that wait, so the grant (1000 bytes) is used up to the offset and no further.
+     */
+    @Test fun negative_aReliableResetWhileThePumpWaitsForCreditStopsInsideTheNextGrant() =
+        withAndWithoutFlowControl { flowControl ->
+            partlySentChunk(flowControl) { client, server, out, sizes ->
+                assertEquals(flowControl, (client as WtSessionImpl).flow != null)
+                out.reset(5, reliableOffset = 1_100)
+                val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+                assertEquals(5L, code)
+                assertContentEquals(pattern(1_100), got)
+                assertEquals(1_100L, out.pumpedForTest, "bytes handed to the transport")
+                awaitCondition("the RESET_STREAM_AT") { sizes.sizes.isNotEmpty() }
+                assertEquals(listOf(3L + 1_100), sizes.sizes.distinct())
+            }
+        }
+
+    /** The same when a later reset lowers the offset during that wait: the last one asked for counts. */
+    @Test fun negative_aLaterReliableResetLowersTheOffsetWhileThePumpWaitsForCredit() =
+        withAndWithoutFlowControl { flowControl ->
+            partlySentChunk(flowControl) { _, server, out, sizes ->
+                out.reset(5, reliableOffset = 1_900)
+                out.reset(9, reliableOffset = 1_100)
+                val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+                assertEquals(9L, code)
+                assertContentEquals(pattern(1_100), got)
+                assertEquals(1_100L, out.pumpedForTest, "bytes handed to the transport")
+                awaitCondition("the RESET_STREAM_AT") { sizes.sizes.isNotEmpty() }
+                assertEquals(listOf(3L + 1_100), sizes.sizes.distinct())
+            }
+        }
+
+    /**
+     * A later reset raises the offset after the pump took a chunk under the first one's: the bytes between the two offsets
+     * were flushed before either call, so they are delivered, in their place.
+     */
+    @Test fun negative_aLaterReliableResetRaisesTheOffsetOfAChunkTakenUnderTheFirst() =
+        withAndWithoutFlowControl { flowControl ->
+            val reset: (WtStreamImpl) -> Unit = { it.reset(5, reliableOffset = 2_000) }
+            partlySentChunk(flowControl, written = 30_000, beforeThePump = reset) { _, server, out, sizes ->
+                out.reset(9, reliableOffset = 20_000)
+                val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+                assertEquals(9L, code)
+                assertContentEquals(pattern(20_000), got)
+                awaitCondition("the RESET_STREAM_AT") { sizes.sizes.isNotEmpty() }
+                assertEquals(listOf(3L + 20_000), sizes.sizes.distinct())
+            }
+        }
+
     /** A later plain reset takes over the waiting one at once and keeps the bytes sent, those of the unfinished chunk too. */
     @Test fun negative_aLaterResetKeepsTheBytesSentOfAnUnfinishedChunk() =
         partlySentChunk { _, server, out, sizes ->
@@ -419,8 +469,17 @@ class WtReliableResetTest {
             awaitCondition("the output pump ending") { out.outputEndedForTest }
         }
 
-    /** A session without WebTransport flow control whose client wrote 16 KiB on a stream the server grants 1000 bytes of. */
+    private fun withAndWithoutFlowControl(test: (Boolean) -> Unit) = listOf(true, false).forEach(test)
+
+    /**
+     * A session with or without WebTransport flow control whose client wrote [written] bytes on a stream the server grants
+     * 1000 bytes of; [beforeThePump] runs after the write and before the output pump took any of it. [block] runs once the
+     * 1000 bytes are sent and the pump, with the rest of its chunk in hand, waits for the peer's credit.
+     */
     private fun partlySentChunk(
+        flowControl: Boolean = false,
+        written: Int = 16_384,
+        beforeThePump: (WtStreamImpl) -> Unit = {},
         block: suspend kotlinx.coroutines.CoroutineScope.(
             io.kuicksilver.http3.WebTransportSession,
             io.kuicksilver.http3.WebTransportSession,
@@ -432,16 +491,22 @@ class WtReliableResetTest {
         H3Pair
             .open(
                 clientSettings = wtOn,
-                serverSettings = wtLimits(bidi = 0, uni = 0, data = 0),
+                serverSettings = if (flowControl) wtOn else wtLimits(bidi = 0, uni = 0, data = 0),
                 serverQuic = smallWindow(stream = 1000),
                 clientQlog = sizes,
             ).useScoped { p ->
                 val (client, server) = sessions(p)
                 val out = client.openUni() as WtStreamImpl
                 awaitUnaccepted(server, 1)
-                out.output.writeFully(pattern(16_384))
-                out.output.flush()
-                awaitCondition("the stream's credit used up") { out.st.sentToConnection() == 1000L }
+                val waiting = CompletableDeferred<Unit>()
+                out.beforeCreditWaitForTest = { if (out.st.sentToConnection() == 1000L) waiting.complete(Unit) }
+                // the pump runs on the session's dispatcher too, so it takes nothing before this block is done
+                kotlinx.coroutines.withContext((client as WtSessionImpl).dispatcherForTest) {
+                    out.output.writeFully(pattern(written))
+                    out.output.flush()
+                    beforeThePump(out)
+                }
+                withTimeout(5.seconds) { waiting.await() }
                 block(client, server, out, sizes)
             }
     }

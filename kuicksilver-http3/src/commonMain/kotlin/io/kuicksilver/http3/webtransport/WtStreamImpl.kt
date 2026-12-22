@@ -113,8 +113,11 @@ internal class WtStreamImpl(
     /** [pumped] (a test hook). */
     internal val pumpedForTest: Long get() = pumped
 
-    /** Test hook: runs before each write of body bytes to the transport, once the room for it was asked. */
+    /** Test hook: runs before each write of body bytes to the transport, once the credit and the room for it were asked. */
     internal var beforeWriteForTest: (suspend () -> Unit)? = null
+
+    /** Test hook: runs before each wait of the output pump for the peer's QUIC credit, once the pump chose what to write. */
+    internal var beforeCreditWaitForTest: (() -> Unit)? = null
 
     /** Test hook: the output pump ended (the FIN went, or a reset). */
     internal val outputEndedForTest: Boolean get() = outPump?.isCompleted ?: true
@@ -204,40 +207,30 @@ internal class WtStreamImpl(
     private suspend fun pumpOut() {
         val buf = ByteArray(CHUNK)
         try {
-            while (true) {
+            chunks@ while (true) {
                 // everything given was written: the place in the session's credit stays only if more bytes are here at once
                 credit?.idle()
                 if (room() <= 0) break // a pending reset's reliable bytes are all handed over
                 val read = outCh.readAvailable(buf, 0, buf.size)
                 if (read < 0) break
-                // a reset with a reliable offset may have come during any wait of this loop, with an offset at or below
-                // what was already sent: the room is asked again after each of them, and nothing goes once it is used up.
-                // Taken as it stood before the wait, a room below zero became a negative length, the write threw, and the
-                // stream was reset with code 0 in place of the application's (section 4.4: the code "MUST be delivered
-                // unchanged")
-                val r = room()
-                if (r <= 0) break
-                val n = minOf(read.toLong(), r).toInt()
+                // a reset with a reliable offset may come during any wait of this loop, at or below what was already sent,
+                // and a later one may move the offset either way. So the room is asked before every write, and a chunk is
+                // never cut to it: the pump goes on to the next chunk only once this one went whole, else it ends
                 var off = 0
-                while (off < n) {
-                    val want = minOf((n - off).toLong(), room()).toInt()
-                    if (want <= 0) break
-                    var k = want
-                    if (credit != null) {
+                var taken = 0 // of the session's credit, for bytes not written yet
+                while (off < read) {
+                    val want = minOf((read - off).toLong(), room()).toInt()
+                    if (want <= 0) break@chunks
+                    if (credit != null && taken == 0) {
                         // counted before the write: a reset that cuts the write short is settled by the final size
-                        k = credit.take(want)
+                        taken = credit.take(want)
                         // the sending half is over (reset, or stopped by the peer): its own failure tells why
-                        if (k == 0) throw st.output.closedCause ?: IOException("WebTransport stream $streamId: sending ended")
-                        outCounted += k
+                        if (taken == 0) throw st.output.closedCause ?: IOException("WebTransport stream $streamId: sending ended")
+                        outCounted += taken
                     }
-                    var sent = 0
-                    while (sent < k) {
-                        // what a reset that came meanwhile still lets through; credit taken for more stays unsent
-                        val left = minOf((k - sent).toLong(), room()).toInt()
-                        if (left <= 0) break
-                        sent += write(buf, off + sent, left)
-                    }
-                    off += k
+                    val wrote = write(buf, off, if (credit != null) minOf(want, taken) else want)
+                    off += wrote
+                    if (credit != null) taken -= wrote
                 }
                 st.output.flush()
             }
@@ -266,11 +259,13 @@ internal class WtStreamImpl(
 
     /**
      * Writes up to [max] bytes of [buf] from [from] on and returns how many. The transport gets only what it takes at once
-     * (the peer's QUIC credit for the stream and the connection), and the pump waits for that room before the write, not in
-     * it: a reset with a reliable offset that comes meanwhile is then met before anything beyond its offset goes, with or
-     * without the session's flow control. With it, in turn with the connection's other sessions (section 8), and a stream
-     * the peer stopped reading waits outside the turn, never holding it ([WtSendTurns.run]). Flushed before the next wait
-     * for credit, as the peer's WT_MAX_DATA follows what it received.
+     * (the peer's QUIC credit for the stream and the connection), and the pump waits for that credit before the write, not in
+     * it. What a pending reset lets through ([room]) is asked after the wait, so a reset with a reliable offset that came
+     * meanwhile is met before anything beyond its offset goes, with or without the session's flow control; 0 when it lets
+     * nothing more through. Only a write already begun when the reset comes may go beyond the offset, by at most itself.
+     * With the session's flow control, in turn with the connection's other sessions (section 8), and a stream the peer
+     * stopped reading waits outside the turn, never holding it ([WtSendTurns.run]). Flushed before the next wait for
+     * credit, as the peer's WT_MAX_DATA follows what it received.
      */
     private suspend fun write(
         buf: ByteArray,
@@ -279,14 +274,24 @@ internal class WtStreamImpl(
     ): Int {
         val wrote =
             if (turns != null && account != null) {
-                turns.run(account, max.toLong(), { st.sendCredit() }, { st.awaitSendCredit() }) { m -> writeNow(buf, from, m) }
+                turns.run(account, max.toLong(), { room() }, { st.sendCredit() }, { awaitCredit() }) { m ->
+                    writeNow(buf, from, m)
+                }
             } else {
-                val room = minOf(max.toLong(), st.awaitSendCredit()).toInt()
-                // no room at all: the stream takes no more writes, and this one fails with the reason
-                (if (room > 0) room else max).also { writeNow(buf, from, it) }
+                val credit = awaitCredit()
+                val left = minOf(max.toLong(), room())
+                if (left <= 0) return 0
+                // no credit at all: the stream takes no more writes, and this one fails with the reason
+                (if (credit > 0) minOf(left, credit) else left).toInt().also { writeNow(buf, from, it) }
             }
         written += wrote
         return wrote
+    }
+
+    /** The peer's QUIC credit for this stream, once there is some; 0 when the stream takes no more writes. */
+    private suspend fun awaitCredit(): Long {
+        beforeCreditWaitForTest?.invoke()
+        return st.awaitSendCredit()
     }
 
     private suspend fun writeNow(

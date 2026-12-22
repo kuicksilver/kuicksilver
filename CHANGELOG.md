@@ -810,8 +810,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   (draft-ietf-webtrans-http3 section 6), not with the connection.
 - WebTransport, `reset(code, reliableOffset)` on a session without WebTransport flow control: an offset inside a chunk
   whose write waited for the peer's QUIC credit now goes at once when its bytes were already sent, the reset waits for
-  no credit beyond its offset and sends nothing beyond it, and a reset or session end that takes over keeps the bytes
-  sent.
+  no credit beyond its offset, and a reset or session end that takes over keeps the bytes sent.
+- WebTransport, `reset(code, reliableOffset)` while the stream waits for the peer's QUIC credit: the credit that comes is
+  used up to the offset and no further, with and without WebTransport flow control. Only a write the transport had
+  already begun when the reset came can go beyond the offset, and the Reliable Size is exact then too.
+- WebTransport: a second `reset(code, reliableOffset)` with a higher offset than one still waiting delivers every flushed
+  byte up to its own offset, in place. Up to 16 KiB between the two offsets could be left out, with later bytes in their
+  place.
 - WebTransport, `reset(code, reliableOffset)` from another coroutine than the stream's writer no longer moves the
   writer's buffer under it, which could fail the writer with an unrelated exception or damage the bytes to keep. The
   offset covers the bytes written and flushed before the call: flush first what the peer must get.
