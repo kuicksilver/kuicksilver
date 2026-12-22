@@ -336,13 +336,16 @@ class RequestBodyFailureTest {
     @Test fun negative_aResponseThatFailsWithAnotherConnectionsEndIsReset() =
         h3Test {
             H3Pair.open().useScoped { p ->
+                val answered = CompletableDeferred<Unit>()
                 launch {
                     val w = p.server.acceptRequest().respond(200)
                     w.output.writeFully("some".encodeToByteArray())
                     w.output.flush()
+                    answered.await() // the response head is in: the reset fails the body, not the request
                     w.output.cancel(QuicException.ConnectionLost.StatelessReset())
                 }
                 val resp = withTimeout(5.seconds) { p.client.request(get("/")) }
+                answered.complete(Unit)
                 val e = withTimeoutOrNull(5.seconds) { runCatching { resp.body.readAllBytes() }.exceptionOrNull() }
                 val code =
                     generateSequence(e) { it.cause }
@@ -350,6 +353,24 @@ class RequestBodyFailureTest {
                         .firstOrNull()
                         ?.h3Code
                 assertEquals(Http3ErrorCode.REQUEST_CANCELLED, code, "the response's end: $e")
+            }
+        }
+
+    /** The same for what a server sends in a tunnel, where a client's stop alone would leave the other direction open. */
+    @Test fun negative_aTunnelWhoseOutputFailsWithAnotherConnectionsEndIsReset() =
+        h3Test {
+            H3Pair.open(serverSettings = http3Settings { enableConnectProtocol = true }).useScoped { p ->
+                val server = async { p.server.acceptRequest().acceptConnect() }
+                val request = http3Request("CONNECT", "server.test", "/chat")
+                val tunnel = withTimeout(5.seconds) { p.client.connect(request, "echo") }
+                withTimeout(5.seconds) { server.await() }.output.cancel(QuicException.ConnectionLost.StatelessReset())
+                val e = withTimeoutOrNull(5.seconds) { runCatching { tunnel.input.readAllBytes() }.exceptionOrNull() }
+                val code =
+                    generateSequence(e) { it.cause }
+                        .filterIsInstance<Http3Exception.Protocol>()
+                        .firstOrNull()
+                        ?.h3Code
+                assertEquals(Http3ErrorCode.REQUEST_CANCELLED, code, "the tunnel's end: $e")
             }
         }
 
