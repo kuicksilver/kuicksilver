@@ -108,7 +108,7 @@ internal object JvmLoader {
                 }
 
                 else -> {
-                    checkLibc(JvmNativeNames.os, File("/lib"))
+                    checkLibc(JvmNativeNames.os, File("/lib"), File("/proc/self/maps"))
                     extractAndLoad(props, classLoader)
                 }
             }
@@ -118,17 +118,29 @@ internal object JvmLoader {
     }
 
     /**
-     * The bundled Linux libraries are built against glibc (manylinux2014) and cannot load under musl, whose dynamic loader
-     * ([libDir]`/ld-musl-*.so.1`) is how a musl system (Alpine) is told apart: [KslException.NativeLoad] of kind
-     * [NativeUnavailableReason.NoLibraryForPlatform] before anything is extracted, rather than a link error with a hint that
-     * cannot help.
+     * The bundled Linux libraries are built against glibc (manylinux2014) and cannot load under musl (Alpine):
+     * [KslException.NativeLoad] of kind [NativeUnavailableReason.NoLibraryForPlatform] before anything is extracted, rather
+     * than a link error with a hint that cannot help. Without musl's dynamic loader ([libDir]`/ld-musl-*.so.1`) the system is
+     * no musl one. With it, it may still be a glibc distribution with its musl package installed, so the libc this process has
+     * mapped decides ([maps], `/proc/self/maps`); where that cannot be read, a glibc loader installed as well lets the load go on.
      */
     internal fun checkLibc(
         os: String,
         libDir: File,
+        maps: File,
     ) {
         if (os != "linux") return
         val musl = libDir.listFiles { f -> f.name.startsWith("ld-musl-") && f.name.endsWith(".so.1") }?.firstOrNull() ?: return
+        val mapped = runCatching { maps.readLines() }.getOrNull()
+        val glibc =
+            if (mapped != null) {
+                mapped.any { GLIBC_MAPPED.containsMatchIn(it) } && mapped.none { "/ld-musl-" in it }
+            } else {
+                listOf(libDir, File(libDir.path + "64")).any { d ->
+                    d.listFiles { f -> f.name.startsWith("ld-linux") && ".so." in f.name }?.isNotEmpty() == true
+                }
+            }
+        if (glibc) return
         throw KslException.NativeLoad(
             os,
             JvmNativeNames.classifier,
@@ -138,6 +150,9 @@ internal object JvmLoader {
             NativeUnavailableReason.NoLibraryForPlatform,
         )
     }
+
+    /** A line of `/proc/self/maps` that maps glibc's libc or its dynamic loader (up to 2.33 named by version too). */
+    private val GLIBC_MAPPED = Regex("""/(libc\.so\.6|libc-2\.\d+\.so|ld-linux[^/]*\.so\.\d+|ld-2\.\d+\.so)( \(deleted\))?$""")
 
     /**
      * The reason of a [KslException.NativeLoad] for a failed `System.load`: the linker's [message], with the noexec hint

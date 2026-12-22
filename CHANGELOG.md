@@ -1206,6 +1206,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   empty context, as on the JVM and as the peer computes it; it gave the value for no context.
 - Linux: a DNS lookup whose resolver state cannot be set up (no file descriptor left) no longer closes descriptor 0 of the
   process, which can be a socket or a file of the application.
+- JVM on Linux: the library loads on a glibc system that has its distribution's `musl` package installed. The loader took
+  the presence of musl's dynamic loader for a musl system; it now looks at the C library the process runs on.
 
 ### Security
 
