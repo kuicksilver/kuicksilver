@@ -2011,18 +2011,14 @@ private suspend fun settleUnreadBody(
     reader: Deferred<BodyOutcome>,
     requestBody: ByteChannel,
 ): BodyOutcome {
-    if (body.endsConnectionAtResponse()) {
-        // joined: the reader must be off the input before anything else reads it (ByteChannel has one reader)
-        reader.cancelAndJoin()
-        requestBody.cancel(IOException("The handler ended before reading the request body"))
-        return BodyOutcome.Abandoned
-    }
-    try {
-        requestBody.discard()
-    } catch (_: IOException) {
-        // the body failed (a timeout, broken framing, a client that is gone): the reader has the outcome
-    }
-    return reader.await()
+    val dropped = !body.endsConnectionAtResponse()
+    // joined: the reader must be off the input before anything else reads it (ByteChannel has one reader)
+    if (!dropped) reader.cancelAndJoin()
+    // the body is nobody's any more: the reader drops what still comes ([HandlerBody]). Read from here instead, the rest was
+    // shared with whatever the handler left behind (a copy in another scope), whose end of the body, or read of it, failed
+    // this read and the connection with it
+    requestBody.cancel(IOException("The handler ended before reading the request body"))
+    return if (dropped) reader.await() else BodyOutcome.Abandoned
 }
 
 /**

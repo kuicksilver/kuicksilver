@@ -4872,6 +4872,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineU
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUnreadBodyTest.negative_aLargeBodyGivenUpIsAnnouncedAndStaged
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUnreadBodyTest.negative_aMalformedBodyGivenUpEndsTheConnection
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUnreadBodyTest.negative_aTimedOutCopyOfTheBodyLeavesTheHandlerItsAnswer
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUnreadBodyTest.negative_whatOutlivesTheHandlerDoesNotHoldTheRestOfItsBody
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUnreadBodyTest.theCapIsOnTheBytesStillToCome
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUnreadBodyTest.theStopEndsABodyGivenUp
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.h1.H1PipelineUpgradeOfferTest.anUpgradeNotTakenEndsTheUpgradedInputAndServesTheNextRequest

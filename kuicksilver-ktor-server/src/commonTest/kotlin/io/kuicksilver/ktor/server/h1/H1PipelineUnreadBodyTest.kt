@@ -5,9 +5,11 @@
 package io.kuicksilver.ktor.server.h1
 
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.discard
+import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.readByte
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.ktor.server.failureIsNoEnd
@@ -22,6 +24,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlin.test.AfterTest
@@ -387,6 +390,50 @@ class H1PipelineUnreadBodyTest {
                 assertTrue(more.isCompleted, "the rest is read, also before a close")
                 assertTrue(c.job.isActive)
                 c.job.cancel()
+            }
+        }
+
+    /**
+     * Something the handler left behind (a copy in a scope of the application's) that still has the body when the handler has
+     * ended: whether it lets go of it, with a cancellation or a failure, or reads on, the small rest is read and dropped and
+     * the next request is served.
+     */
+    @Test fun negative_whatOutlivesTheHandlerDoesNotHoldTheRestOfItsBody() =
+        runTest {
+            val leftBehind =
+                listOf<suspend (ByteReadChannel) -> Unit>(
+                    {
+                        delay(1.seconds)
+                        it.cancel(CancellationException("late"))
+                    },
+                    {
+                        delay(1.seconds)
+                        it.cancel(IOException("late"))
+                    },
+                    {
+                        delay(1.seconds)
+                        it.readBuffer()
+                    },
+                    { it.readBuffer() },
+                    { withTimeout(1.seconds) { it.copyTo(ByteChannel(autoFlush = true)) } },
+                )
+            for ((i, work) in leftBehind.withIndex()) {
+                answered.clear()
+                outcomes.clear()
+                val c =
+                    pipeline {
+                        val body = input
+                        backgroundScope.launch { runCatching { work(body) } }
+                    }
+                c.send(post(10) + "ab")
+                advanceTimeBy(2.seconds)
+                c.send("cdefghij$next")
+                runCurrent()
+                assertEquals(listOf("/up close=false", "/next close=false"), answered, "case $i: $failure ${c.job}")
+                assertEquals(listOf("Complete"), outcomes, "case $i")
+                assertTrue(c.job.isActive, "case $i")
+                c.job.cancel()
+                runCurrent()
             }
         }
 
