@@ -518,8 +518,9 @@ per network namespace: for a server in a container, read them inside it (or with
 
 On Linux and Android the accelerated socket sends runs of equal-sized datagrams with one `sendmsg` and `UDP_SEGMENT`
 (GSO), and receives coalesced datagrams with `UDP_GRO`. It probes both when the socket opens, and turns GSO off by itself
-if the kernel or the driver fails a send with it. Darwin has neither (one datagram per call). Windows uses USO and URO
-where the system grants them. Nothing needs to be set, but older kernels lack the options: UDP GSO arrived in Linux 4.18
+if the kernel or the driver refuses GSO on a send. A batched send that fails for another reason (a firewall rule, an
+interface that is down for a moment) goes out datagram by datagram, and the next one uses GSO again. Darwin has neither
+(one datagram per call). Windows uses USO and URO where the system grants them, with the same rule for USO. Nothing needs to be set, but older kernels lack the options: UDP GSO arrived in Linux 4.18
 and UDP GRO in 5.0. The engine does not log whether they were granted; `DatagramIo.open(...).capabilities`
 (`gsoMaxSegments`, `gro`) shows it for a socket you open yourself on the same host
 ([QUIC: Binding an endpoint and connecting](quic.md#binding-an-endpoint-and-connecting)).

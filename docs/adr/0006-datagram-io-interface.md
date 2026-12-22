@@ -109,18 +109,30 @@ Every send error falls into one of four classes, on every platform (POSIX codes 
    (`EINVAL` caused by the destination, `EAFNOSUPPORT`, `EADDRNOTAVAIL`, `EDESTADDRREQ`: port 0, link-local IPv6, a family the
    socket cannot reach) and transient ones (`EMSGSIZE`, `EPERM` after one retry, `EACCES`, `ENETUNREACH`, `EHOSTUNREACH`,
    `ENETDOWN`, `EHOSTDOWN`, `ENOMEM`, `ECONNREFUSED`). `EMSGSIZE` counts as sent: PMTUD learns from the loss. The `EPERM`
-   retry budget is restored after a successful send. On Windows the same set with Winsock codes (`WSAEMSGSIZE`,
+   retry budget is restored after a successful send. With `IP_RECVERR` (Linux, Android) an errno an ICMP message can set
+   (below) belongs to another datagram: the send goes once more, and one that meets such an errno again loses its slot. On Windows the same set with Winsock codes (`WSAEMSGSIZE`,
    `WSAEACCES`, `WSAENETUNREACH`, `WSAEHOSTUNREACH`, `WSAENOBUFS`, `WSAECONNRESET`, `WSAENETRESET`, `WSAECONNREFUSED`,
    `WSAENETDOWN`), without the `EPERM` retry.
 3. **Feature fallback** — the kernel refuses a feature, which is switched off for the socket and withdrawn from the
-   grant: `EIO`/`ENOTSUP` on a GSO send (the segments then go one by one); `EINVAL` on GSO only if the first segment then
+   grant: `EIO`/`ENOTSUP` on a GSO send (the segments then go one by one; with `IP_RECVERR`, `ENOTSUP`, which is
+   `EOPNOTSUPP` on Linux, is an ICMP message's errno and withdraws nothing); `EINVAL` on GSO only if the first segment then
    goes out alone; `EINVAL` on a single send with a mark only if the same datagram without the `IP_TOS` cmsg goes out. A
    repeated single send always decides between the feature and the destination, so a forged Initial from port 0 can
    neither switch ECN or GSO off nor abort a batch. `EINVAL`/`EMSGSIZE` on a run whose segment exceeds 1200 bytes (a
-   narrow link) resends the run one by one and keeps GSO. On Windows, `WSAEOPNOTSUPP`/`WSAENOPROTOOPT` on a USO send, or a
+   narrow link) resends the run one by one and keeps GSO, and so does every error that says nothing about GSO (`EPERM`
+   again, `EACCES`, `ENETDOWN`, `ENOMEM`, ...). On Windows, `WSAEOPNOTSUPP`/`WSAENOPROTOOPT` on a USO send, or a
    `WSAEINVAL` the single-datagram probe pins on the USO cmsg, switch USO off; any other error resends that run one by one
    and keeps USO for the next run.
 4. **Socket error** — anything else is `KSL_ERROR` and fails the endpoint's send, not the process.
+
+Queued ICMP errors (Linux and Android, `IP_RECVERR`): the kernel sets the errno of an ICMP message on the socket and the
+next receive or send reports it once. One table (`icmp_errno`, `ksl_udp_internal.h`) holds every errno the kernel's ICMP
+and ICMPv6 conversions give: `ECONNREFUSED`, `EHOSTUNREACH`, `ENETUNREACH`, `EMSGSIZE`, `EHOSTDOWN`, `EACCES` (ICMPv6
+administratively prohibited, policy failed, reject route), `EPROTO` (parameter problem), `ENOPROTOOPT`, `EOPNOTSUPP` and
+`ENONET` (ICMPv4 unreachable codes 2, 5 and 8). The receive drains the error queue and goes on. Where no error
+queue can be read (Apple has none; a policy, an LSM, may refuse that read as every other `recvmsg`), such an errno is passed
+over once: the same call meeting an error again at its next read takes it for the socket's own and fails with it, so a lasting
+`EACCES` is a socket error on every platform, not a call that turns until its deadline.
 
 Receive errors on Windows: `WSAENETDOWN`/`WSAENOBUFS` are a slice without data (`KSL_WANT_READ`), `WSAECONNRESET` is skipped
 and `SIO_UDP_CONNRESET`/`SIO_UDP_NETRESET` are off (an ICMP unreachable must not fail the next receive); `WSAEMSGSIZE`/
@@ -242,7 +254,7 @@ unspecified address): `ksl_udp_recv_dst` reports each datagram's destination (`I
 `ksl_udp_send_src` sends a slot from a named source (`IP_PKTINFO` with `ipi_spec_dst` for IPv4, also on a dual-stack socket,
 `IPV6_PKTINFO` for IPv6; `IN_PKTINFO` / `IN6_PKTINFO` through `WSASendMsg`). No interface index travels: the 20-byte address
 has no room for it, and with index 0 the kernel routes from the named source. Slots with different sources never share a GSO
-run. Multicast, broadcast (subnet-directed: Linux `ipi_spec_dst`, Darwin a check against the interface addresses, read at most once a second and limited to the first 16 IPv4 addresses, so a datagram to a later one is answered from the route's choice, Windows `MSG_BCAST`) and IPv6
+run. Multicast, broadcast (subnet-directed: Linux `ipi_spec_dst`, Darwin a check against the interface addresses, read at most once a second and limited to the first 16 IPv4 addresses, so a datagram to a later one is answered from the route's choice; an interface's own address counts as one even where it is also a broadcast address, as for an alias with a /32 netmask, Windows `MSG_BCAST`) and IPv6
 link-local destinations are reported as unknown. `KslDatagramIo` carries the address as `PacketBatch.localAddress`; the core fixes
 it per server path when the path is made (as quinn-proto and quic-go) and names it on every datagram of that path ([RFC 9000 details](../spec/rfc/9000.md#s9-local-address-of-a-server-path)). The portable sockets (NIO,
 ktor-network) have no such call: on a multi-address host a server there binds the address clients use. Tests: `test_udp.c`

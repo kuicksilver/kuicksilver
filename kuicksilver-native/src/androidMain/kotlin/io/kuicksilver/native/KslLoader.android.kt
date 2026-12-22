@@ -31,8 +31,7 @@ public actual object KslLoader {
         try {
             System.loadLibrary("ksl")
         } catch (e: UnsatisfiedLinkError) {
-            // `couldn't find "libksl.so"`: the APK carries no library for this CPU ABI (an ABI split, an unsupported ABI)
-            val missing = e.message?.contains("couldn't find") == true
+            val missing = isMissingAndroidLibrary(e.message)
             throw KslException.NativeLoad(
                 "android",
                 abi,

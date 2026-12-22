@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -93,6 +94,37 @@ class KslAvailabilityTest {
             assertTrue(a.detail.contains("sha256"), a.detail)
         }
         assertTrue(workDir.listFiles()!!.none { it.name == lib.name }, "a tampered library is never installed")
+    }
+
+    /**
+     * Android's loadLibrary names the missing file in one of two texts: the runtime's own (`Runtime.loadLibrary0`, a class loader
+     * other than PathClassLoader and DelegateLastClassLoader, or an older Android), or, for the normal class loader, the linker's.
+     */
+    @Test fun aMissingLibraryOnAndroidIsRecognizedInBothTexts() {
+        assertTrue(isMissingAndroidLibrary("dlopen failed: library \"libksl.so\" not found"))
+        assertTrue(
+            isMissingAndroidLibrary(
+                "dalvik.system.PathClassLoader[DexPathList[[zip file \"/data/app/x/base.apk\"],nativeLibraryDirectories=" +
+                    "[/data/app/x/lib/x86, /system/lib]]] couldn't find \"libksl.so\"",
+            ),
+        )
+    }
+
+    /** A library that is there and does not load is a broken installation, whatever file its error names. */
+    @Test fun negative_otherAndroidLinkErrorsAreNoMissingLibrary() {
+        val others =
+            listOf(
+                null,
+                "",
+                "dlopen failed: library \"libfoo.so\" not found: needed by /data/app/x/lib/arm64/libksl.so in namespace clns-4",
+                "dlopen failed: \"/data/app/x/lib/arm64/libksl.so\" has bad ELF magic: 00000000",
+                "dlopen failed: \"/data/app/x/lib/arm64/libksl.so\" is 32-bit instead of 64-bit",
+                "dlopen failed: cannot locate symbol \"foo\" referenced by \"/data/app/x/lib/arm64/libksl.so\"...",
+                "dlopen failed: library \"/data/local/libksl.so\" needed or dlopened by \"/apex/libnativeloader.so\" is not " +
+                    "accessible for the namespace \"clns-4\"",
+                "PathClassLoader couldn't find \"libother.so\"",
+            )
+        for (text in others) assertFalse(isMissingAndroidLibrary(text), text)
     }
 
     @Test fun failuresAreClassified() {

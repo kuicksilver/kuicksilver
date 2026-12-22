@@ -90,18 +90,29 @@ static int send_one(ksl_udp *u, const uint8_t *buf, uint32_t len, const uint8_t 
         m.msg_control = NULL;
     KSL_COUNT(u->sends);
 #ifdef KSL_TEST
-    if (u->fail_next_gso && gso_size) {
-        int e = u->fail_next_gso;
-        u->fail_next_gso = 0;
-        *errnum = e;
+    if (u->fail_gso_times && gso_size) {
+        u->fail_gso_times--;
+        *errnum = u->fail_next_gso;
         return -1;
     }
-    if (u->fail_next_send && !gso_size) {
-        int e = u->fail_next_send;
-        u->fail_next_send = 0;
-        *errnum = e;
+    if (u->fail_send_times && !gso_size) {
+        u->fail_send_times--;
+        *errnum = u->fail_next_send;
         return -1;
     }
+#ifndef __linux__ /* ksl_udp_as_linux_for_test: what the kernel does with UDP_SEGMENT, one datagram per segment */
+    if (gso_size) {
+        for (uint32_t off = 0; off < len; off += gso_size) {
+            iov.iov_base = (void *)(buf + off);
+            iov.iov_len = len - off < gso_size ? len - off : gso_size;
+            if (sendmsg(u->fd4 >= 0 && addr[0] == 4 ? u->fd4 : u->fd, &m, 0) < 0) {
+                *errnum = errno;
+                return -1;
+            }
+        }
+        return 0;
+    }
+#endif
 #endif
     /* a split socket (KSL_UDP_SPLIT): IPv4 through its AF_INET descriptor, IPv6 through the IPV6_V6ONLY one */
     ssize_t r = sendmsg(u->fd4 >= 0 && addr[0] == 4 ? u->fd4 : u->fd, &m, 0);
@@ -133,8 +144,7 @@ static int backpressure(int e) {
    datagram really cannot make (larger than the MTU the kernel knows) answers EMSGSIZE again on the retry. That retry costs one more
    system call per genuine local EMSGSIZE (rare: DPLPMTUD probes above the kernel's MTU), on purpose: it is what tells the two apart */
 static int pending_icmp(const ksl_udp *u, int e) {
-    return u->recverr &&
-           (e == ECONNREFUSED || e == EHOSTUNREACH || e == ENETUNREACH || e == EHOSTDOWN || e == EMSGSIZE);
+    return u->recverr && icmp_errno(e);
 }
 static void count_emsgsize(ksl_udp *u, uint32_t len) {
     __atomic_add_fetch(&u->emsgsize, 1, __ATOMIC_RELAXED);
@@ -169,12 +179,13 @@ int ksl_udp_send_src(ksl_udp *u, uint8_t *const *bufs, const uint32_t *lens, con
     int icmp_retried = 0;
     int gso_probe =
         0; /* a GSO send failed with EINVAL: the first datagram of that run, sent alone, tells GSO's fault from the destination's */
+    uint32_t solo_to = 0; /* the slots before this one go one by one: a run whose GSO send met a transient error */
     while (i < n) {
         /* a run of equal-size datagrams to one address with one mark leaves in a single sendmsg when GSO is on */
         uint32_t run = 1;
         /* a run starts only with two equal lengths: a larger first datagram (a PMTU probe) would set gso_size for every segment behind it,
            which a narrower link answers with EINVAL; the last segment of a run may be shorter (kernel rule) */
-        if (u->gso_on && !gso_probe && i + 1 < n && lens[i + 1] == lens[i])
+        if (u->gso_on && !gso_probe && i >= solo_to && i + 1 < n && lens[i + 1] == lens[i])
             while (i + run < n && run < u->gso_max && lens[i + run] <= lens[i] &&
                    !memcmp(addrs + (i + run) * KSL_UDP_ADDR_LEN, addrs + i * KSL_UDP_ADDR_LEN, KSL_UDP_ADDR_LEN) &&
                    ecn[i + run] == ecn[i] &&
@@ -218,13 +229,13 @@ int ksl_udp_send_src(ksl_udp *u, uint8_t *const *bufs, const uint32_t *lens, con
                 } else if (e == EINVAL)
                     gso_probe = 1; /* GSO, the TOS cmsg or the destination: decided by the single send below */
                 else if (e == EIO || e == ENOTSUP || e == EOPNOTSUPP)
-                    gso_off(u);
-                else if (e == EPERM && !u->eperm_retried) {
+                    gso_off(
+                        u); /* GSO itself refused (with IP_RECVERR, EOPNOTSUPP is taken for an ICMP message's above) */
+                else if (e == EPERM && !u->eperm_retried)
                     u->eperm_retried = 1;
-                } else {
-                    set_err(u, e, "sendmsg(gso)");
-                    gso_off(u);
-                }
+                else /* the destination, the interface or memory (EPERM again, EACCES, ENETDOWN, ENOMEM, ...) says nothing about GSO:
+                        this run goes one by one, GSO stays for the next, as ksl_udp_win.c */
+                    solo_to = i + run;
             }
             /* fall through: the segments go one by one */
         }
@@ -274,7 +285,9 @@ int ksl_udp_send_src(ksl_udp *u, uint8_t *const *bufs, const uint32_t *lens, con
            the same way, so a forged ICMP's sk_err never counts */
         if (e == EMSGSIZE)
             count_emsgsize(u, lens[i]);
-        if (slot_lost(e)) {
+        /* met twice, an errno an ICMP message can set is still no error of the socket: a second message came in between, or the
+           destination is refused (EACCES) */
+        if (slot_lost(e) || pending_icmp(u, e)) {
             i++;
             (*sent)++;
             icmp_retried = 0;

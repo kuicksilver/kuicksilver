@@ -203,6 +203,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `VerifyReason.BadEncoding` under every trust, before a platform or application verifier is asked; the JDK and
   Android verifiers read only the certificate at the start and verified that prefix. In a handshake OpenSSL already
   refuses a certificate with bytes after it with `decode_error` (50).
+- Linux and Android, the accelerated socket: an ICMP error the system reports is a dropped datagram for the receive and
+  one more try for the send, whatever its type. A receive the system refuses for good (`EACCES` from a security policy)
+  still ends the endpoint with that error, on macOS and iOS too, where a lasting unreachable error was read
+  again and again until the receive's timeout.
+- Linux and Android, the accelerated socket: UDP GSO stays on when a batched send meets an error that says nothing about
+  it (a local firewall rule for one destination, an interface that is down for a moment, memory running out); that batch
+  goes out datagram by datagram and the next one uses GSO again, as on Windows.
+- macOS, a server on `0.0.0.0` or `::`: it answers from an address added as an alias with a `255.255.255.255` netmask (the
+  usual form for a further address of the same subnet). The address was taken for a broadcast address, so replies left from
+  the interface's main address and a client of the alias dropped them (RFC 9000 section 9).
+- Android: `KslLoader.availability()` answers `NoLibraryForPlatform` when the APK has no `libksl.so` for the device's
+  ABI. Current Android versions report that with the dynamic linker's text, which was taken for `LoadFailed`.
 - Native layer, `ksl_udp`: a send on a sender clone after its socket's shutdown now fails with `EPIPE` on Linux, Android
   and Apple (what those systems give a send on a socket shut down), as it fails with `WSAESHUTDOWN` on Windows; it was
   `ESHUTDOWN`, which the POSIX socket-lost classifiers do not count, so the same condition was `PathEvent.SocketLost` on

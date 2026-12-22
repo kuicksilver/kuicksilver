@@ -6,9 +6,33 @@
 
 #ifdef KSL_TEST
 void (*ksl_test_udp_recv_entered)(void) = NULL;
+#ifdef __APPLE__
+struct ifaddrs *ksl_test_udp_ifs = NULL;
+#endif
 #endif
 
 #ifdef KSL_UDP_ACCEL
+/* recvmsg on one of u's descriptors */
+static ssize_t recv_msg(ksl_udp *u, int fd, struct msghdr *m, int flags) {
+#ifdef KSL_TEST
+    int e = u->recv_refused;
+#ifdef __linux__
+    if (!(flags & MSG_ERRQUEUE))
+#endif
+    {
+        if (!e && (u->fail_recv_mask & 1))
+            e = u->fail_next_recv;
+        u->fail_recv_mask >>= 1;
+    }
+    if (e) {
+        errno = e;
+        return -1;
+    }
+#else
+    (void)u;
+#endif
+    return recvmsg(fd, m, flags);
+}
 static uint32_t hand_out(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uint32_t *lens, uint8_t *addrs,
                          uint8_t *dsts, uint8_t *ecnv, uint32_t n, uint32_t from) {
     uint32_t filled = from;
@@ -30,16 +54,13 @@ static uint32_t hand_out(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps,
     }
     return filled;
 }
-/* An error the kernel queued for this socket rather than a fault of it: an ICMP message about a datagram we sent (port or host
-   unreachable, Packet Too Big; with IP_RECVERR it also sets sk_err, which recvmsg reports once) */
-static int icmp_errno(int e) {
-    return e == ECONNREFUSED || e == EHOSTUNREACH || e == ENETUNREACH || e == EMSGSIZE || e == EHOSTDOWN;
-}
 #ifdef __linux__
 /* Reads at most ERRQUEUE_BATCH messages of the error queue (MSG_ERRQUEUE never blocks). Packet Too Big from an ICMP or ICMPv6 sender
    goes to the ring with the quoted start of our datagram and its destination; every other entry (port unreachable, our own local
-   EMSGSIZE, other ICMP) is only taken off the queue. Without this a queued error kept POLLERR raised and the receive loop spinning. */
-static void drain_errqueue(ksl_udp *u, int fd) {
+   EMSGSIZE, other ICMP) is only taken off the queue. Without this a queued error kept POLLERR raised and the receive loop spinning.
+   0 when the queue was read (empty or not), else the errno that refused the read: it never reports sk_err, so a refusal is the
+   socket's own (a policy, a bad descriptor) */
+static int drain_errqueue(ksl_udp *u, int fd) {
     for (int i = 0; i < ERRQUEUE_BATCH; i++) {
         uint8_t data[KSL_UDP_PTB_QUOTE];
         struct sockaddr_storage ss;
@@ -54,13 +75,13 @@ static void drain_errqueue(ksl_udp *u, int fd) {
         m.msg_iovlen = 1;
         m.msg_control = cbuf;
         m.msg_controllen = sizeof cbuf;
-        ssize_t r = recvmsg(fd, &m, MSG_ERRQUEUE | MSG_DONTWAIT);
+        ssize_t r = recv_msg(u, fd, &m, MSG_ERRQUEUE | MSG_DONTWAIT);
         KSL_COUNT(u->errqueue_reads);
         if (r < 0) {
             if (errno == EINTR)
                 continue;
-            return;
-        } /* EAGAIN: the queue is empty */
+            return errno == EAGAIN || errno == EWOULDBLOCK ? 0 : errno; /* EAGAIN: the queue is empty */
+        }
         for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
             if (!((c->cmsg_level == IPPROTO_IP && c->cmsg_type == IP_RECVERR) ||
                   (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_RECVERR)))
@@ -92,12 +113,14 @@ static void drain_errqueue(ksl_udp *u, int fd) {
             ksl_udp_push_ptb(u, data, (uint32_t)r < sizeof data ? (uint32_t)r : (uint32_t)sizeof data, dst, ee.ee_info);
         }
     }
+    return 0;
 }
 #else
-static void drain_errqueue(ksl_udp *u, int fd) {
+static int drain_errqueue(ksl_udp *u, int fd) {
     (void)u;
     (void)fd;
-} /* Apple: no error queue; an unconnected socket gets no ICMP */
+    return ENOTSUP;
+} /* Apple: no error queue to read; an unconnected socket gets no ICMP */
 #endif
 /* nanoseconds since an arbitrary fixed point, never going back */
 static int64_t now_ns(void) {
@@ -138,9 +161,11 @@ static int pktinfo_dst(const struct cmsghdr *c, uint8_t dst[KSL_UDP_ADDR_LEN], i
 }
 #ifdef __APPLE__
 /* Darwin fills no ipi_spec_dst on receive. The interfaces' IPv4 addresses and broadcast addresses are read (getifaddrs) at most once a
-   second and kept for 10 s: a destination among the addresses is one to answer from, one among the broadcast addresses is not, and an
-   unseen one rereads the interfaces if a second has passed, else is unknown until then. So the receive thread reads the interfaces at
-   most once a second whatever arrives (a flood of broadcasts, datagrams to many addresses), and a known address costs a table scan */
+   second and kept for 10 s: a destination among the addresses is one to answer from, whatever interface calls it its broadcast address
+   (an alias with a 255.255.255.255 netmask, or the upper one of a /31, has its own address there); one among the broadcast addresses
+   alone is not, and an unseen one rereads the interfaces if a second has passed, else is unknown until then. So the receive thread
+   reads the interfaces at most once a second whatever arrives (a flood of broadcasts, datagrams to many addresses), and a known
+   address costs a table scan */
 static int find4(uint8_t (*t)[4], int n, const uint8_t a[4]) {
     for (int k = 0; k < n; k++)
         if (!memcmp(t[k], a, 4))
@@ -151,7 +176,12 @@ static void read_ifs(ksl_udp *u, int64_t now) {
     u->ifs_at = now;
     u->if_n_addr = u->if_n_bcast = 0;
     struct ifaddrs *ifs = NULL, *i;
-    if (getifaddrs(&ifs) != 0)
+#ifdef KSL_TEST
+    if (ksl_test_udp_ifs)
+        ifs = ksl_test_udp_ifs;
+    else
+#endif
+        if (getifaddrs(&ifs) != 0)
         return; /* unreadable: every destination unknown until the next look */
     for (i = ifs; i; i = i->ifa_next) {
         if (!(i->ifa_flags & IFF_UP) || !i->ifa_addr || i->ifa_addr->sa_family != AF_INET)
@@ -162,7 +192,15 @@ static void read_ifs(ksl_udp *u, int64_t now) {
             u->if_n_bcast < 16)
             memcpy(u->if_bcast[u->if_n_bcast++], &((struct sockaddr_in *)i->ifa_broadaddr)->sin_addr, 4);
     }
+#ifdef KSL_TEST
+    if (ifs == ksl_test_udp_ifs)
+        return;
+#endif
     freeifaddrs(ifs);
+}
+/* 1 an address of this host, 0 a broadcast address only, -1 neither, by the table as it is */
+static int if_kind(ksl_udp *u, const uint8_t a[4]) {
+    return find4(u->if_addr, u->if_n_addr, a) ? 1 : find4(u->if_bcast, u->if_n_bcast, a) ? 0 : -1;
 }
 static int v4_unicast(ksl_udp *u, const uint8_t a[4]) {
     int64_t now = now_ns(), age = now - u->ifs_at;
@@ -170,14 +208,13 @@ static int v4_unicast(ksl_udp *u, const uint8_t a[4]) {
         read_ifs(u, now);
         age = 0;
     }
-    if (find4(u->if_bcast, u->if_n_bcast, a))
-        return 0;
-    if (find4(u->if_addr, u->if_n_addr, a))
-        return 1;
+    int kind = if_kind(u, a);
+    if (kind >= 0)
+        return kind;
     if (age < (int64_t)1000000000)
         return 0; /* unseen, and the interfaces were read within the second: unknown */
     read_ifs(u, now);
-    return !find4(u->if_bcast, u->if_n_bcast, a) && find4(u->if_addr, u->if_n_addr, a);
+    return if_kind(u, a) == 1;
 }
 #endif
 /* the destination as reported: unknown (all zero) when it is no address to answer from — multicast, limited or subnet-directed broadcast
@@ -239,7 +276,7 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
 #endif
     uint32_t filled = hand_out(u, bufs, caps, lens, addrs, dsts, ecnv, n, 0);
     int rc = KSL_OK;
-    uint32_t dropped = 0;
+    uint32_t dropped = 0, refused = 0; /* refused: reads in a row that answered an errno other than "empty" */
     /* the timeout is one deadline for the whole call, as in ksl_udp_win.c: a datagram dropped below does not restart the wait, else
        a trickle of empty datagrams (any off-path sender, spoofed or not) keeps the call from ever answering KSL_WANT_READ */
     const int64_t deadline = timeout_ms > 0 ? now_ns() + (int64_t)timeout_ms * 1000000 : 0;
@@ -282,10 +319,11 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
         m.msg_iovlen = 1;
         m.msg_control = cbuf;
         m.msg_controllen = sizeof cb.b;
-        ssize_t r = recvmsg(fds[cur], &m, MSG_DONTWAIT);
+        ssize_t r = recv_msg(u, fds[cur], &m, MSG_DONTWAIT);
         KSL_COUNT(u->recvs);
         if (r < 0 && errno == EINTR)
             continue;
+        refused = r < 0 && errno != EAGAIN && errno != EWOULDBLOCK ? refused + 1 : 0;
         if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             empty |= 1 << cur;
             if (nfd == 2 && !(empty & (1 << (cur ^ 1)))) {
@@ -339,14 +377,16 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
                 cur ^= 1;
             continue;
         }
-        /* an ICMP error about an earlier datagram (sk_err), not a broken socket: drain the queue it came with and go on */
-        if (r < 0 && icmp_errno(errno)) {
-            drain_errqueue(u, fds[cur]);
-            dropped++;
-            continue;
-        }
         if (r < 0) {
-            set_err(u, errno, "recvmsg");
+            int e = errno;
+            /* an ICMP error about an earlier datagram (sk_err, which recvmsg reports once), not a broken socket: drain the queue it
+               came with and go on. Without a queue to read (Apple, or a policy that refuses that read too) only an error that is gone
+               at the next read is passed over; one that stays is the socket's own (EACCES), and the call must not turn on it */
+            if (icmp_errno(e) && (drain_errqueue(u, fds[cur]) == 0 || refused == 1)) {
+                dropped++;
+                continue;
+            }
+            set_err(u, e, "recvmsg");
             rc = filled ? KSL_OK : KSL_ERROR;
             break;
         }

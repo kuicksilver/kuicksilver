@@ -44,6 +44,16 @@ internal inline fun attemptLoad(load: () -> Unit): NativeAvailability =
         unavailable(e)
     }
 
+/**
+ * Whether the text of a `System.loadLibrary("ksl")` failure on Android says the APK carries no libksl.so for this CPU ABI (an
+ * ABI split, an unsupported ABI). `Runtime.loadLibrary0` hands a name its class loader does not find to the linker when that
+ * loader is a PathClassLoader or DelegateLastClassLoader (an app's normal one, on current Android), so the text is the
+ * linker's; with another loader, or on an older Android, it is the runtime's own. Both name the file: a missing library that
+ * libksl.so needs is named there instead, and is a broken installation.
+ */
+internal fun isMissingAndroidLibrary(message: String?): Boolean =
+    message != null && ("library \"libksl.so\" not found" in message || "couldn't find \"libksl.so\"" in message)
+
 /** Classifies a load failure: the kind a [KslException.NativeLoad] was thrown with, [KslException.AbiMismatch], else [NativeUnavailableReason.LoadFailed]. */
 internal fun unavailable(failure: Throwable): NativeAvailability.Unavailable {
     val reason =

@@ -348,7 +348,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-16"></a>3.16 PMTUD and ICMP (RFC 8899 §8)
 
-<details><summary>58 controls in 10 test classes</summary>
+<details><summary>61 controls in 10 test classes</summary>
 
 - `PathGapsTest`: `negative_packetTooBigQuoteValidation`
 - `PathMtuRefusedTest`: `negative_aRefusalAtOrBelow1200EndsTheClientConnection`, `negative_aRefusalForTheMappedSpellingOfThePeerEndsTheConnection`, `negative_aRefusalOnAProbedPathClosesThatPathOnly`, `negative_aRefusalOnTheServersSocketEndsThatConnectionOnly`, `negative_aRefusedStatelessSendDoesNotEndTheNextConnection`, `negative_aSkippedSlotIsTakenEvenWhenTheSendThrows`
@@ -358,7 +358,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `PmtudStartTest`: `negative_aClientStartThePathCannotCarryFallsBackTo1200DuringTheHandshake`, `negative_aMoveToANarrowerRouteFallsBackAndANewAddressStartsAt1200`, `negative_aServerStartAboveTheClientsLimitIsClampedFromItsFirstDatagram`, `negative_aServerStartTheClientsPathCannotCarryFallsBackTo1200`, `negative_aSlowFirstAnswerIsNoBlackHole`, `negative_aStartAboveThePeersLimitComesDownWhenItsParametersArrive`, `negative_aStartThatStopsPassingLaterFallsBackTo1200`, `negative_anAckInOneSpaceDoesNotResetAnotherSpacesBlackHoleVerdict`, `negative_bothEndsStartingAboveTheLinkStillHandshakeWithinTheTimeout`, `negative_randomStartsAndLinksNeverBreakTheConnection`, `negative_withPmtudOffAFallBackProbesOnlyUpToTheStartAgain`, `negative_withoutDfTheStartStaysAt1200`
 - `PmtudTest`: `negative_aLateAckOfAProbeSentBeforeABlackHoleVerdictRaisesNothing`, `negative_losingDfDropsTheMtuTo1200`
 - `test_icmp.c`: `negative_icmpBufferTooSmall`, `negative_icmpFamiliesDiffer`, `negative_icmpIpv4MtuBelow68`, `negative_icmpIpv6MtuBelow1280`, `negative_icmpMtuNotBelowTheDatagram`, `negative_icmpNoBuffer`, `negative_icmpNoPayload`, `negative_icmpPayloadAboveUdpLimit`, `negative_icmpUnknownFamily`
-- `test_udp.c`: `negative_udp_df_fallback_halves_carried`, `negative_udp_df_fallback_split_asked`, `negative_udp_df_fallback_split_explicit_port_held`, `negative_udp_df_fallback_split_joins_no_reuse_group`, `negative_udp_df_fallback_transient`, `negative_udp_df_fallback_v4_only`, `negative_udp_df_fallback_v6_only`, `negative_udp_fd_df_probe_mapped`
+- `test_udp.c`: `negative_udp_df_fallback_halves_carried`, `negative_udp_df_fallback_split_asked`, `negative_udp_df_fallback_split_explicit_port_held`, `negative_udp_df_fallback_split_joins_no_reuse_group`, `negative_udp_df_fallback_transient`, `negative_udp_df_fallback_v4_only`, `negative_udp_df_fallback_v6_only`, `negative_udp_fd_df_probe_mapped`, `negative_udp_gso_refused_itself_is_withdrawn`, `negative_udp_recv_own_error_fails`, `negative_udp_recv_refused_for_good_fails`
 - `test_udp_win.c`: `negative_udp_win_df_fallback_socket_resources`, `negative_udp_win_df_fallback_transient`
 
 </details>
