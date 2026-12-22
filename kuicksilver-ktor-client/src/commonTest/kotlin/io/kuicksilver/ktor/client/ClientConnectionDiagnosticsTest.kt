@@ -9,7 +9,9 @@ import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.get
+import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
@@ -51,7 +53,9 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.concurrent.atomics.update
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -989,14 +993,16 @@ class ClientConnectionDiagnosticsTest {
         }
 
     /**
-     * The peer closes the HTTP/3 connection with H3_REQUEST_REJECTED (a RequestNotProcessed, which no type list of
-     * connection errors named) while another call reads its body on it: the waiting call, out of repeats, throws its own
-     * copy with its diagnostics; the body's failure, the connection's one instance, carries none.
+     * The peer closes the HTTP/3 connection with H3_REQUEST_REJECTED while one call waits for its answer and another reads
+     * its body on it. The code of a close says nothing about a request (RFC 9114 section 8: a code "in an unexpected
+     * context" is H3_NO_ERROR), so the waiting call, a POST its handler already has, is not sent again: it throws its own
+     * copy of the failure with its diagnostics. The body's failure, the connection's one instance, carries none.
      */
     @Test fun aRequestRejectedCloseCarriesNoOtherCallsDiagnostics() =
         h3Test {
             coroutineScope {
-                val onThird = CompletableDeferred<Unit>()
+                val held = CompletableDeferred<Unit>()
+                val posts = AtomicInt(0)
                 val streaming = CompletableDeferred<Unit>()
                 val closeNow = CompletableDeferred<Unit>()
                 val tls =
@@ -1018,10 +1024,8 @@ class ClientConnectionDiagnosticsTest {
                     )
                 val server =
                     launch {
-                        var n = 0
                         while (true) {
                             val conn = ep.accept()
-                            val index = ++n
                             launch {
                                 runCatching {
                                     while (true) {
@@ -1034,10 +1038,9 @@ class ClientConnectionDiagnosticsTest {
                                                     w.output.flush()
                                                     streaming.complete(Unit)
                                                     awaitCancellation()
-                                                } else if (index < 3) {
-                                                    conn.quic.close(0x10B, "rejected") // H3_REQUEST_REJECTED: the call repeats
                                                 } else {
-                                                    onThird.complete(Unit)
+                                                    posts.incrementAndFetch()
+                                                    held.complete(Unit)
                                                     closeNow.await()
                                                     conn.quic.close(0x10B, "rejected")
                                                 }
@@ -1051,8 +1054,9 @@ class ClientConnectionDiagnosticsTest {
                 val port = ep.localAddress.port
                 try {
                     testClient(Http3Discovery.H3Only).use { c ->
-                        val waiting = async { runCatching { c.get("https://127.0.0.1:$port/hold") }.exceptionOrNull() }
-                        withTimeout(20.seconds) { onThird.await() } // its third connection, the last repeat
+                        val waiting =
+                            async { runCatching { c.post("https://127.0.0.1:$port/hold") { setBody("once") } }.exceptionOrNull() }
+                        withTimeout(20.seconds) { held.await() }
                         val aFailed = CompletableDeferred<Unit>()
                         val bodyRead = CompletableDeferred<Unit>() // the other call read the first bytes of its body
                         val body =
@@ -1080,9 +1084,10 @@ class ClientConnectionDiagnosticsTest {
                         closeNow.complete(Unit)
                         val aErr = assertNotNull(withTimeout(10.seconds) { waiting.await() })
                         val dA = assertNotNull(aErr.kuicksilverDiagnostics, "its own failure carries its diagnostics: $aErr")
-                        assertEquals(3, dA.attempts)
+                        assertEquals(1, dA.attempts)
+                        assertEquals(1, posts.load(), "the POST reached the server's application once")
                         val closed = conn.closed.await()
-                        assertIs<io.kuicksilver.http3.Http3Exception.RequestNotProcessed>(closed, "the session's end: $closed")
+                        assertIs<io.kuicksilver.http3.Http3Exception.Protocol>(closed, "the session's end: $closed")
                         assertConnectionWideUntouched(dA, aErr, closed, conn.quic.closed.await())
                         aFailed.complete(Unit)
                         val bErr = assertNotNull(withTimeout(10.seconds) { body.await() })

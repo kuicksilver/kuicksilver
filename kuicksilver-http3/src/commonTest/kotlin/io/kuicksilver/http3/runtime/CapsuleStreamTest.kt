@@ -31,6 +31,8 @@ import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.DatagramUnsupportedReason
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.quicConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -484,8 +486,8 @@ class CapsuleStreamTest {
      *
      * The bound is the sum of fixed limits: the capsule queue (32 x 60 KB), the HTTP/3 writer's channel (about 2 MiB of
      * ktor buffering, plus one batch of the queue), `QuicConfig.maxSendBuffer` (4 MiB), and on the peer its stream
-     * window (512 KiB, at most `maxStreamWindow` = 6 MiB once tuned) plus its HTTP/3 layer's body channel (about 2 MiB):
-     * under 19 MB, measured 8.7 to 9.7 MB on the JVM and macOS, with and without CPU load. The sender offers 30 MB, so
+     * window (512 KiB, at most `maxStreamWindow` = 6 MiB once tuned) plus what its HTTP/3 layer holds unread (144 KiB):
+     * under 17 MB, measured below 10 MB on the JVM and macOS, with and without CPU load. The sender offers 30 MB, so
      * on a bounded build it cannot finish, whatever the timing. It starts UNDISPATCHED: a send queue that never
      * suspends would let every send return before `launch` does, and the test fails then. The reset follows an event
      * (the queue is full, which needs nothing from the peer), and the deadlines below only guard liveness.
@@ -497,7 +499,7 @@ class CapsuleStreamTest {
                 val c = p.client.connect(connectReq(), "test-capsules").useCapsuleProtocol(known)
                 val size = 60_000 + 4L // value plus the type and length varints
                 val offered = 500 * size // 30 MB
-                val bound = 20L shl 20 // 20 MiB, above the 19 MB sum of the limits
+                val bound = 20L shl 20 // 20 MiB, above the sum of the limits
                 val accepted = MutableStateFlow(0L)
                 var outcome: Result<Unit>? = null
                 val sender =
@@ -519,6 +521,71 @@ class CapsuleStreamTest {
                 assertTrue(outcome!!.isFailure, "the sender finished all $offered bytes though the peer read nothing")
                 assertTrue(accepted.value <= bound, "${accepted.value} bytes accepted, above the bound of $bound")
                 assertFails("close() succeeded after the reset") { withTimeout(10.seconds) { c.close() } }
+            }
+        }
+
+    /**
+     * `close()` reports a queue that could not be written also when the peer stopped the stream while nothing was being
+     * written: its STOP_SENDING meets the stream only at the next write, after the capsule left the queue.
+     */
+    @Test fun negative_closeFailsWhenAQueuedCapsuleCouldNotBeWritten() =
+        h3Test {
+            H3Pair.open(serverSettings = connectOn).useScoped { p ->
+                launch {
+                    p.server
+                        .acceptRequest()
+                        .acceptConnect()
+                        .stopSending(Http3ErrorCode.CONNECT_ERROR)
+                }
+                val c = p.client.connect(connectReq(), "test-capsules").useCapsuleProtocol(known)
+                awaitOutputStopped((c.stream as Http3StreamImpl).quicStream)
+                val e =
+                    assertFailsWith<Throwable>("close() returned though the capsule was not written") {
+                        withTimeout(5.seconds) {
+                            c.send(Capsule(WT_TYPE, ByteArray(1)))
+                            c.close()
+                        }
+                    }
+                assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "$e")
+                // asked again, the same answer
+                assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(assertFailsWith<Throwable> { withTimeout(5.seconds) { c.close() } }))
+            }
+        }
+
+    /** The other order: the capsule went out before the stop, so nothing of the queue was lost and `close()` succeeds. */
+    @Test fun closeSucceedsWhenTheStopCameAfterTheLastCapsule() =
+        h3Test {
+            H3Pair.open(serverSettings = connectOn).useScoped { p ->
+                launch {
+                    val s =
+                        p.server
+                            .acceptRequest()
+                            .acceptConnect()
+                            .useCapsuleProtocol(known)
+                    s.capsules.first()
+                    s.stream.stopSending(Http3ErrorCode.CONNECT_ERROR)
+                }
+                val c = p.client.connect(connectReq(), "test-capsules").useCapsuleProtocol(known)
+                c.send(Capsule(WT_TYPE, ByteArray(1)))
+                awaitOutputStopped((c.stream as Http3StreamImpl).quicStream)
+                withTimeout(5.seconds) { c.close() }
+            }
+        }
+
+    /** A connection lost with the queue unwritten: `close()` ends with the connection's error, it does not wait. */
+    @Test fun negative_closeFailsWhenTheConnectionIsLostWithTheQueueUnwritten() =
+        h3Test {
+            val little = quicConfig { flowControl { maxSendBuffer = 64 * 1024 } }
+            H3Pair.open(serverSettings = connectOn, clientQuic = little).useScoped { p ->
+                launch { p.server.acceptRequest().acceptConnect() } // reads nothing
+                val c = p.client.connect(connectReq(), "test-capsules").useCapsuleProtocol(known)
+                // above what the peer's stream window and our send buffer take, so the last of it waits for credit
+                repeat(15) { c.send(Capsule(WT_TYPE, ByteArray(60_000))) }
+                val closing = async(start = CoroutineStart.UNDISPATCHED) { runCatching { c.close() } }
+                assertTrue(closing.isActive, "close() returned with the queue unwritten")
+                p.client.close()
+                val e = withTimeout(5.seconds) { closing.await() }.exceptionOrNull()
+                assertTrue(e != null && e !is CancellationException, "close() ended with $e though the capsules were not written")
             }
         }
 

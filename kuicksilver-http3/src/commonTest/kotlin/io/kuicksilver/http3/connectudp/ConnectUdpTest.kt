@@ -10,6 +10,7 @@
 package io.kuicksilver.http3.connectudp
 
 import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.http3.Capsule
@@ -32,9 +33,12 @@ import io.kuicksilver.http3.connectUdp
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.http3Settings
+import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.awaitCondition
+import io.kuicksilver.http3.runtime.awaitOutputStopped
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.useScoped
+import io.kuicksilver.http3.webtransport.readHeaders
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.IpFamily
@@ -624,6 +628,42 @@ class ConnectUdpTest {
                 val s = rawConnect(p, "/.well-known/masque/udp/192.0.2.50/5000/", capsuleField = false)
                 s.reset(Http3ErrorCode.REQUEST_CANCELLED)
                 withTimeout(5.seconds) { rig.socketsClosed.receive() }
+            }
+        }
+
+    /**
+     * RFC 9297 section 3.2: a request that rules capsules out is malformed whether or not it announces them, since a
+     * CONNECT-UDP stream always carries them: refused before a socket is opened, never answered 200.
+     */
+    @Test fun negative_aRequestThatRulesOutCapsulesIsRefusedBeforeAnySocket() =
+        h3Test {
+            val rig =
+                rig { f ->
+                    UdpProxyConfig(targetFilter = UdpTargetFilter.AllowAll, requireCapsuleProtocolField = false, socketFactory = f)
+                }
+            rig.use { r ->
+                for (field in listOf("content-type" to "text/plain", "content-length" to "5")) {
+                    val st =
+                        r.pair.client.quic
+                            .openBidi()
+                    st.output.writeFully(
+                        RawPeer(r.pair.client.quic).headers(
+                            st.id,
+                            listOf(
+                                ":method" to "CONNECT",
+                                ":protocol" to ConnectUdp.PROTOCOL,
+                                ":scheme" to "https",
+                                ":authority" to "server.test",
+                                ":path" to "/.well-known/masque/udp/192.0.2.50/5000/",
+                                field,
+                            ),
+                        ),
+                    )
+                    st.output.flush()
+                    assertEquals("400", readHeaders(st)[":status"], "$field")
+                    assertEquals(Http3ErrorCode.MESSAGE_ERROR, awaitOutputStopped(st), "$field")
+                }
+                assertEquals(0, rig.socketsOpened.load())
             }
         }
 

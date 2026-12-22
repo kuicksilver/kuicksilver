@@ -332,6 +332,45 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   a plain HTTP proxy it is the URI with an empty path. It went out as `/`, which asks about that one resource;
   `https://host/` still does. A `webTransport` URL with a query and no path (`https://host?a=1`) opens `/?a=1`; it was
   refused as malformed.
+- HTTP/3: a datagram for a request without datagram semantics that arrives after the peer's direction of the stream was
+  reset or stopped is dropped (RFC 9297 section 2.1), and the response in progress goes out whole.
+- HTTP/3: the header rules of the Capsule Protocol (RFC 9297 section 3.2) are checked before anything is answered or
+  sent. `UdpProxy.serve` refuses a request with `content-length` or `content-type` with 400 before it opens a socket, also
+  with `requireCapsuleProtocolField = false`; `acceptWebTransport` and the client's `webTransport` throw
+  `IllegalArgumentException` for such headers of our own, with nothing sent. The peer saw a 200, or a CONNECT, and then a
+  reset.
+- `Http3Endpoint.shutdown(grace)` sends GOAWAY on every live connection, as the guides say (RFC 9114 section 5.2), so
+  clients stop sending requests, finish the running ones and leave before the grace ends. The application had to call
+  `Http3Connection.goAway()` on each connection itself; doing so still works.
+- HTTP/3: a client stream that is given up before its request was written carries `H3_REQUEST_CANCELLED`, and a
+  connection on which HTTP/3 did not start (a cancelled `Http3Endpoint.connect` too) closes with `H3_NO_ERROR`. Both
+  carried QUIC's default code 0, which HTTP/3 does not define.
+- HTTP/3 client: `H3_REQUEST_REJECTED` means "not processed" (`Http3Exception.RequestNotProcessed`) on a request's stream
+  only. The requests of a connection the server closes with that code fail as on any closed connection
+  (`Http3Exception.Protocol`, `H3_NO_ERROR`, RFC 9114 section 8), and the Ktor client repeats none because of it.
+- HTTP/3: a peer's unidirectional streams of unknown types count against the limit on useless work (`glitchProtection`),
+  as unknown frames do (RFC 9114 section 10.5). The first 8 of reserved (GREASE) types on a connection are free.
+- HTTP/3: the memory unread message bodies hold is bounded by the connection's receive window plus, per stream, at most
+  144 KiB of a body the application does not read and 224 KiB ahead of one it reads (more only when one read waits for
+  more bytes at once). The window's credit goes back as the
+  application reads.
+- HTTP/3: an exchange that ends early leaves nothing behind: the request's body fails with the code the stream was ended
+  with, and its reader inside the library ends, also when the application had stopped reading the body.
+  `Http3ServerRequest.awaitAbandoned` returns on a client's reset in that state too.
+- HTTP/3 server: a response that fails midway ends both directions of its stream (`H3_REQUEST_CANCELLED`, RFC 9114
+  section 4.1.1), so the client stops uploading.
+- HTTP/3: the HEADERS frames of a server's exchange go out whole and one after another, in the order they were asked for.
+  An interim response is written to its end whatever becomes of the caller of `sendInformational`, and the final response,
+  or the 431 for trailers above the limit, waits for it.
+- HTTP/3: `CapsuleStream.close()` throws the write's error when a queued capsule could not be handed to the transport, as
+  it documents: it waits for the stream's writer.
+- HTTP/3: a request or response whose application side fails with an exception of another QUIC connection (a relay that
+  sends on a body it receives) is abandoned as one that fails with any other exception: the stream is reset with
+  H3_REQUEST_CANCELLED and `request` fails with an IOException that has it as the cause. Before, the exception was taken
+  for the stream's own transport failure: nothing was reset, and `request` waited for a response until the server or the
+  connection gave up. A WebTransport stream's cancelled output is reset the same way. A throwing
+  `Http3Request.onInformational` now abandons the request both ways too (RFC 9114 section 4.1.1), where its stream stayed
+  open and unread.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and

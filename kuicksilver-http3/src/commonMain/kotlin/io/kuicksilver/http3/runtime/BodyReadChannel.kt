@@ -10,9 +10,9 @@ import io.kuicksilver.io.keptCause
 import kotlinx.io.Source
 
 /**
- * The application's side of a body the pump writes into a ktor-io `ByteChannel`. Only the message's end (FIN after its
+ * The application's side of a body the pump writes into a [BodyChannel]. Only the message's end (FIN after its
  * DATA, the trailers decoded) closes that channel cleanly; a reset, a lost connection or a failed request cancels it with
- * the cause. ktor-io reports both as "closed for read" and lets `readAvailable` answer -1 for either, which an application
+ * the cause. That channel, as ktor-io's own, reports both as "closed for read" and lets `readAvailable` answer -1 for either, which an application
  * cannot tell from a complete body (0.2.0 release gate: a truncated download passed as complete). Here a body with a cause
  * is not at its end: `readBuffer` throws it, as does `awaitContent`, so `readAvailable` and every other ktor-io read fails
  * with the cause, the way `QuicStream.input` does. [closedCause] still tells why.
@@ -28,6 +28,9 @@ internal class BodyReadChannel(
     private val onFailureSeen: () -> Unit = {},
     private val onCancel: () -> Unit = {},
 ) : ByteReadChannel {
+    /** Tests: the body's pump waits for its reader. */
+    internal val pumpWaitsForTest: Boolean get() = runCatching { !(inner as BodyChannel).hasRoom() }.getOrDefault(false)
+
     override val closedCause: Throwable? get() = inner.closedCause?.also { onFailureSeen() }
 
     // in this order: a failure that lands between the two reads is then seen as a failure, never as a clean end

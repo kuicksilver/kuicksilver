@@ -15,6 +15,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -92,6 +93,76 @@ class UniStreamResetTest {
             }
         }
 
+    /**
+     * RFC 9114 section 10.5, of "unknown stream types" among others: "Implementations SHOULD track the use of these features
+     * and set limits on their use." The peer opens a stream of a type from [type], again and again, on a glitch budget cut to
+     * [TOKENS] that does not refill. Returns how many streams the server discarded before it closed with
+     * H3_EXCESSIVE_LOAD, or [most] when it did not.
+     */
+    private suspend fun discardedBeforeTheClose(
+        most: Int,
+        type: (Int) -> Long,
+    ): Int =
+        QuicPair.open().use { q ->
+            val (c, s) = q.connect()
+            val server = Http3Connection.server(s)
+            val session = server.session
+            withContext(session.dispatcher) {
+                session.glitchClock = { 0L }
+                repeat(BURST - TOKENS) { session.glitch("spent by the test") }
+            }
+            RawPeer(c).openControl()
+            var n = 0
+            while (n < most && !server.closed.isCompleted) {
+                peerMayHaveClosed {
+                    val u = c.openUni()
+                    u.output.writeFully(VarInt.encode(type(n)))
+                    u.output.flush() // our stop of it resets it
+                }
+                n++
+                coroutineScope {
+                    val discarded = async { session.discardedUniStreams.first { it >= n } }
+                    select {
+                        discarded.onAwait {}
+                        server.closed.onAwait {}
+                    }
+                    discarded.cancel()
+                }
+                withContext(session.dispatcher) {} // the reader that discarded it has also counted it
+            }
+            if (n < most) assertEquals(Http3ErrorCode.EXCESSIVE_LOAD, assertIs<Http3Exception.Protocol>(server.closed.await()).h3Code)
+            server.close()
+            n
+        }
+
+    @Test fun negative_streamsOfUnknownTypesHaveALimit() =
+        h3Test {
+            assertEquals(
+                TOKENS + 1,
+                discardedBeforeTheClose(TOKENS * 3) { 0x4242L },
+            )
+        }
+
+    /** Without WebTransport its stream type is an unknown one. */
+    @Test fun negative_webTransportStreamsHaveALimitWithoutWebTransport() =
+        h3Test { assertEquals(TOKENS + 1, discardedBeforeTheClose(TOKENS * 3) { StreamType.WT_UNI }) }
+
+    /** Reserved types are there to be ignored (section 6.2.3): the first ones cost nothing, a flood of them has the limit. */
+    @Test fun negative_streamsOfReservedTypesHaveALimitAfterTheFirst() =
+        h3Test {
+            assertEquals(
+                RequestFrames.FREE_USELESS_FRAMES + TOKENS + 1,
+                discardedBeforeTheClose(TOKENS * 6) { 0x21L + 0x1fL * it },
+            )
+        }
+
+    /** A peer that greases is not a flood: its few reserved streams leave the whole budget. */
+    @Test fun aFewReservedStreamsCostNothing() =
+        h3Test {
+            val few = RequestFrames.FREE_USELESS_FRAMES
+            assertEquals(few, discardedBeforeTheClose(few) { 0x21L + 0x1fL * it })
+        }
+
     /** A critical stream reset after its type is still H3_CLOSED_CRITICAL_STREAM (section 6.2.1). */
     @Test fun criticalStreamResetIsClosedCriticalStream() =
         h3Test {
@@ -113,4 +184,12 @@ class UniStreamResetTest {
                 }
             }
         }
+
+    private companion object {
+        /** `GlitchLimiter`'s burst. */
+        const val BURST = 1000
+
+        /** What a test leaves of it. */
+        const val TOKENS = 5
+    }
 }

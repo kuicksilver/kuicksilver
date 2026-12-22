@@ -41,7 +41,11 @@ public object Http3ErrorCode {
     /** H3_MISSING_SETTINGS: the control stream did not start with SETTINGS (RFC 9114 section 6.2.1). */
     public const val MISSING_SETTINGS: Long = 0x10a
 
-    /** H3_REQUEST_REJECTED: the server did not process the request; read as [Http3Exception.RequestNotProcessed], safe to retry. */
+    /**
+     * H3_REQUEST_REJECTED: the server did not process the request. On a request's stream it is read as
+     * [Http3Exception.RequestNotProcessed], safe to retry; as the code of a connection close it names no request and is
+     * read as H3_NO_ERROR (RFC 9114 section 8).
+     */
     public const val REQUEST_REJECTED: Long = 0x10b
 
     /** H3_REQUEST_CANCELLED: the request or its response is no longer needed; sent when a client call is cancelled. */

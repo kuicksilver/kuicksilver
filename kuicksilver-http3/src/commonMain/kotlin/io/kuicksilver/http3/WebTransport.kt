@@ -307,7 +307,9 @@ public suspend fun awaitWebTransportExchangeEnd(session: WebTransportSession) {
  * `sec-webtransport-http3-draft02: 1`. [protocols] are offered in `WT-Available-Protocols` (printable ASCII each); a
  * `WT-Protocol` answer that names another protocol closes the session with WT_ALPN_ERROR and throws
  * [WebTransportException.Alpn], one that is no valid Structured Field String is ignored ([WebTransportSession.protocol]
- * is null). A non-2xx answer throws [Http3Exception.ConnectRejected]
+ * is null). A [request] with `content-length`, `content-type` or `transfer-encoding`, which rule the session's capsules out
+ * (RFC 9297 section 3.2), throws IllegalArgumentException before anything is sent. A non-2xx answer throws
+ * [Http3Exception.ConnectRejected]
  * (redirects are not followed, section 3.2). Several sessions share the connection when both sides declared WebTransport
  * flow control (section 5.1), up to `Http3Settings.webTransportMaxSessions`; one more, or a second without flow control,
  * throws [WebTransportException.ConnectionFull] before anything is sent, and a server that refuses one more (its limit,
@@ -336,7 +338,7 @@ public suspend fun Http3Connection.webTransport(
  * `SETTINGS_H3_DATAGRAM=1`, the request is malformed (section 3.1): it is answered with 400 and
  * [Http3Exception.Settings] is thrown. A request with `content-length`, `content-type` or `transfer-encoding` cannot carry the session's
  * capsules (RFC 9297 section 3.2): it is answered with 400 and [Http3Exception.MessageError] is thrown.
- * Then answers 200 with [headers], `WT-Protocol` when [protocol] is set (it must be one of
+ * Then answers 200 with [headers] (none of those fields either: IllegalArgumentException with nothing sent), `WT-Protocol` when [protocol] is set (it must be one of
  * [Http3ServerRequest.availableProtocols], IllegalArgumentException otherwise) and, for a draft-02 client, the
  * `sec-webtransport-http3-draft: draft02` field it requires. Streams the client opened for the session before this are
  * delivered to it. To refuse a session, answer with [Http3ServerRequest.respond] instead (a 4xx).

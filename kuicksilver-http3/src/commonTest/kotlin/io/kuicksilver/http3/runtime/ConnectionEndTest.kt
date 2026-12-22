@@ -228,10 +228,8 @@ class ConnectionEndTest {
                 st.output.writeFully(raw.headers(st.id, POST))
                 st.output.flush()
                 val req = withTimeout(5.seconds) { server.acceptRequest() } as ServerRequestImpl
-                // more than the body channel takes before its writer waits: the pump waits for the handler to read
                 val chunk = ByteArray(16 * 1024) { (it * 7).toByte() }
-                val chunks = 80
-                repeat(chunks) { st.output.writeFully(raw.data(chunk)) }
+                repeat(CHUNKS) { st.output.writeFully(raw.data(chunk)) }
                 st.output.flushAndClose()
                 withTimeout(5.seconds) { req.stream.awaitReceivedAllForTest() } // the FIN is in
                 c.close(Http3ErrorCode.NO_ERROR, "")
@@ -239,7 +237,7 @@ class ConnectionEndTest {
                 // the session's end and its (zero) grace ran before these
                 repeat(2) { withContext(session.dispatcher) {} }
                 val body = runCatching { withTimeout(5.seconds) { req.body.readAllBytes() } }
-                assertEquals(chunks * chunk.size, body.getOrNull()?.size, "body read: $body")
+                assertEquals(CHUNKS * chunk.size, body.getOrNull()?.size, "body read: $body")
             }
         }
 
@@ -262,8 +260,7 @@ class ConnectionEndTest {
                 st.output.flush()
                 val req = withTimeout(5.seconds) { server.acceptRequest() } as ServerRequestImpl
                 val chunk = ByteArray(16 * 1024) { (it * 7).toByte() }
-                val chunks = 80 // more than the body channel takes before its writer waits for the handler
-                repeat(chunks) { st.output.writeFully(raw.data(chunk)) }
+                repeat(CHUNKS) { st.output.writeFully(raw.data(chunk)) }
                 st.output.flushAndClose()
                 withTimeout(5.seconds) { req.stream.awaitReceivedAllForTest() }
                 c.close(Http3ErrorCode.NO_ERROR, "")
@@ -273,7 +270,7 @@ class ConnectionEndTest {
                         .join()
                 }
                 val body = withTimeout(5.seconds) { req.body.readAllBytes() }
-                assertEquals(chunks * chunk.size, body.size)
+                assertEquals(CHUNKS * chunk.size, body.size)
             }
         }
 
@@ -313,13 +310,12 @@ class ConnectionEndTest {
                 st.output.flush()
                 val req = withTimeout(5.seconds) { server.acceptRequest() } as ServerRequestImpl
                 val chunk = ByteArray(16 * 1024) { (it * 7).toByte() }
-                val chunks = 80 // more than the body channel takes before its writer waits for the handler
                 // the bytes the server's endpoint took from its socket, counted as it takes them
                 val toServer = MutableStateFlow(0L)
                 q.net.taken = { _, to, bytes -> if (to == q.server.localAddress) toServer.update { it + bytes.size } }
-                repeat(chunks - 1) { st.output.writeFully(raw.data(chunk)) }
+                repeat(CHUNKS - 1) { st.output.writeFully(raw.data(chunk)) }
                 st.output.flush()
-                withTimeout(5.seconds) { toServer.first { it >= (chunks - 1).toLong() * chunk.size } }
+                withTimeout(5.seconds) { toServer.first { it >= (CHUNKS - 1).toLong() * chunk.size } }
                 // the last chunk and the FIN stay in the network until the session decided on its close
                 val held = ArrayList<Triple<InetSocketAddress, InetSocketAddress, ByteArray>>()
                 val heldOne = CompletableDeferred<Unit>()
@@ -343,7 +339,7 @@ class ConnectionEndTest {
                         .join()
                 }
                 val body = withTimeout(5.seconds) { req.body.readAllBytes() }
-                assertEquals(chunks * chunk.size, body.size)
+                assertEquals(CHUNKS * chunk.size, body.size)
             }
         }
 
@@ -364,8 +360,7 @@ class ConnectionEndTest {
                 st.output.flush()
                 val r = withTimeout(5.seconds) { response.await() } as ResponseImpl
                 val chunk = ByteArray(16 * 1024) { (it * 7).toByte() }
-                val chunks = 80
-                repeat(chunks) { st.output.writeFully(raw.data(chunk)) }
+                repeat(CHUNKS) { st.output.writeFully(raw.data(chunk)) }
                 st.output.flushAndClose()
                 withTimeout(5.seconds) { r.stream.awaitReceivedAllForTest() }
                 s.close(Http3ErrorCode.NO_ERROR, "")
@@ -376,7 +371,7 @@ class ConnectionEndTest {
                         .join()
                 }
                 val body = withTimeout(5.seconds) { r.body.readAllBytes() }
-                assertEquals(chunks * chunk.size, body.size)
+                assertEquals(CHUNKS * chunk.size, body.size)
             }
         }
 
@@ -418,10 +413,7 @@ class ConnectionEndTest {
                 st.output.writeFully(raw.headers(st.id, listOf(":status" to "200")))
                 st.output.flush()
                 val r = withTimeout(5.seconds) { response.await() } as ResponseImpl
-                // the bytes the client's endpoint took from its socket, counted as it takes them
-                val toClient = MutableStateFlow(0L)
-                q.net.taken = { _, to, bytes -> if (to == q.client.localAddress) toClient.update { it + bytes.size } }
-                // more than the body channel holds before its writer waits: the pump waits on a reader that never comes. In
+                // more than the body holds before its pump waits: the pump waits on a reader that never comes. In
                 // the background: a write takes no byte beyond the client's credit, so the flush waits for it (RFC 9000
                 // section 4.1), and the connection's end below ends it
                 val chunk = ByteArray(16 * 1024)
@@ -432,9 +424,7 @@ class ConnectionEndTest {
                             st.output.flush()
                         }
                     }
-                // beyond the stream window: the server could send that much only after the client gave credit for what its
-                // pump read into the body channel, which now waits for room
-                withTimeout(5.seconds) { toClient.first { it >= 1_200_000 } }
+                awaitCondition("the client's pump waiting for room") { (r.body as BodyReadChannel).pumpWaitsForTest }
                 s.close(Http3ErrorCode.NO_ERROR, "")
                 withTimeout(5.seconds) { client.closed.await() }
                 withTimeout(H3Session.DRAIN_GRACE + 2.seconds) { r.pump.join() }
@@ -878,5 +868,10 @@ class ConnectionEndTest {
                 }
             }
         }.let { e -> assertTrue(e !is TimeoutCancellationException, "the application's body write hung (the body was never cancelled)") }
+    }
+
+    private companion object {
+        /** 16 KiB DATA frames of a body that comes whole into the stream's window and that its pump cannot hand over unread. */
+        const val CHUNKS = 28
     }
 }

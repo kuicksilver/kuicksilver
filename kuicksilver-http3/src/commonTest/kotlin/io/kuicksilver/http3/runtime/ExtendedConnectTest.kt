@@ -26,7 +26,9 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.DatagramUnsupportedReason
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.receiveAborted
 import io.kuicksilver.quic.receivedAll
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -706,7 +708,7 @@ class H3DatagramTest {
     /**
      * A request that came whole (every byte and the FIN received, RFC 9000 "Data Recvd") is not aborted for a datagram while
      * its body still waits to be read (review 2026-10-28 h3.md H3R-6): its receive side is over, so section 2.1 drops the
-     * datagram, as for a request read to its end. Here a POST body larger than the body channel holds (1 MiB), which no handler reads.
+     * datagram, as for a request read to its end. Here a POST body larger than the body holds for a reader, which no handler reads.
      */
     @Test fun datagramForAWholeUnreadPostIsDropped() =
         h3Test {
@@ -718,7 +720,7 @@ class H3DatagramTest {
                 withTimeout(5.seconds) { server.peerSettings.filterNotNull().first() }
                 val st = c.openBidi()
                 val post = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/")
-                st.output.writeFully(raw.headers(st.id, post) + raw.data(ByteArray(1280 * 1024)))
+                st.output.writeFully(raw.headers(st.id, post) + raw.data(ByteArray(448 * 1024)))
                 st.output.flushAndClose()
                 val req = withTimeout(5.seconds) { server.acceptRequest() }
                 awaitCondition("all of the POST arriving at the server") {
@@ -745,6 +747,52 @@ class H3DatagramTest {
                 assertTrue(answer.isNotEmpty(), "the response arrived, the stream was not reset")
                 assertFalse(server.closed.isCompleted)
             }
+        }
+
+    /**
+     * A POST on a hand-driven client whose direction [end]s short of its FIN while the handler still has to answer; then a
+     * datagram for its stream arrives. "If a datagram is received after the corresponding stream's receive side is closed,
+     * the received datagrams MUST be silently dropped" (RFC 9297 section 2.1): the response goes out whole.
+     */
+    private fun datagramAfterTheRequestsEnd(end: suspend (st: QuicStream, req: ServerRequestImpl) -> Unit) =
+        h3Test {
+            QuicPair.open().useScoped { q ->
+                val (c, s) = q.connect()
+                val server = Http3Connection.server(s, connectOn)
+                val raw = RawPeer(c)
+                raw.openControl(listOf(SettingsId.H3_DATAGRAM to 1L))
+                withTimeout(5.seconds) { server.peerSettings.filterNotNull().first() }
+                val st = c.openBidi()
+                val post = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/")
+                st.output.writeFully(raw.headers(st.id, post) + raw.data(ByteArray(100)))
+                st.output.flush()
+                val req = withTimeout(5.seconds) { server.acceptRequest() } as ServerRequestImpl
+                end(st, req)
+                val seen = withContext(server.session.dispatcher) { server.session.datagrams.receivedCount }
+                c.sendDatagram(VarInt.encode(st.id / 4) + byteArrayOf(1))
+                awaitCondition("the server receiving the datagram") {
+                    withContext(server.session.dispatcher) { server.session.datagrams.receivedCount } != seen
+                }
+                val body = ByteArray(1000) { it.toByte() }
+                val w = req.respond(200)
+                w.output.writeFully(body)
+                w.finish()
+                val answer = withTimeout(5.seconds) { st.input.readAllBytes() }
+                assertContentEquals(body, answer.copyOfRange(answer.size - body.size, answer.size))
+                assertFalse(server.closed.isCompleted)
+            }
+        }
+
+    @Test fun negative_datagramAfterTheClientsResetOfItsHalfIsDropped() =
+        datagramAfterTheRequestsEnd { st, req ->
+            st.reset(Http3ErrorCode.NO_ERROR) // the client needs no more of its request sent, and still wants the answer
+            withTimeout(5.seconds) { req.stream.receiveAborted!!.await() }
+        }
+
+    @Test fun negative_datagramAfterTheServerStoppedReadingTheRequestIsDropped() =
+        datagramAfterTheRequestsEnd { _, req ->
+            req.body.cancel(null)
+            awaitCondition("the request's direction stopped") { req.stream.input.closedCause != null }
         }
 
     /** The client's mirror: a datagram on a GET's stream before its response ends aborts the request with H3_DATAGRAM_ERROR. */

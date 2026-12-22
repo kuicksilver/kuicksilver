@@ -38,6 +38,17 @@ internal object CapsuleRules {
         return null
     }
 
+    /**
+     * [violation] of a message of ours that will carry capsules whether or not it says so (a WebTransport session's CONNECT
+     * or 2xx): IllegalArgumentException. Called before anything of the message is sent.
+     */
+    fun requireOwn(
+        headers: Http3Headers,
+        status: Int?,
+    ) {
+        violation(headers, status)?.let { throw IllegalArgumentException("our own message: $it") }
+    }
+
     /** Type, length and value, each varint the shortest encoding. */
     fun encode(
         type: Long,

@@ -8,6 +8,7 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http3.runtime.fail
+import io.kuicksilver.native.SpinLock
 import io.kuicksilver.quic.EndpointStats
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicClientConfig
@@ -22,7 +23,9 @@ import io.kuicksilver.quic.closeWith
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.TlsConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration
 
 /**
@@ -40,6 +43,31 @@ public class Http3Endpoint private constructor(
     private val endpoint: QuicEndpoint,
     private val serverSettings: Http3Settings,
 ) : AutoCloseable {
+    /** Guards [live] and [stopping]; held for a set operation or a copy, never over a call into a connection. */
+    private val lock = SpinLock()
+
+    /** The connections this endpoint made or accepted, until each is closed: whom [shutdown] sends GOAWAY. */
+    private val live = HashSet<Http3Connection>()
+
+    /** [shutdown] was called: a connection that starts from here on gets its GOAWAY at once. */
+    private var stopping = false
+
+    /** Test hook: the connections [shutdown] would tell. */
+    internal val connectionsForTest: Int get() = lock.withLock { live.size }
+
+    /** [c] is one of this endpoint's connections from now until it is closed. */
+    private fun track(c: Http3Connection): Http3Connection {
+        val told = lock.withLock { stopping.also { live += c } }
+        c.closed.invokeOnCompletion { lock.withLock { live -= c } } // at once when it closed meanwhile
+        if (told) tell(c)
+        return c
+    }
+
+    /** GOAWAY on [c], in its own scope: whatever becomes of the caller, and no longer than the connection. */
+    private fun tell(c: Http3Connection) {
+        c.session.scope.launch { runCatching { c.goAway() } }
+    }
+
     /** The bound UDP address, with the real port when [bind] was given port 0. */
     public val localAddress: InetSocketAddress get() = endpoint.localAddress
 
@@ -72,7 +100,9 @@ public class Http3Endpoint private constructor(
      * and the other client options, such as `tokenStore` (address-validation tokens, RFC 9000 section 8.1.3). The TLS
      * configuration must offer ALPN `h3`, and the transport settings must allow at least 3 unidirectional streams
      * (IllegalArgumentException otherwise); with WebTransport on `reset_stream_at` is turned on. The
-     * connection is opened as `QuicEndpoint.connect` opens it with this configuration; [connectEarly] is the 0-RTT form.
+     * connection is opened as `QuicEndpoint.connect` opens it with this configuration, except that
+     * `QuicConfig.defaultStreamErrorCode`, when left at 0, becomes H3_REQUEST_CANCELLED (RFC 9114 section 4.1.1);
+     * [connectEarly] is the 0-RTT form.
      */
     public suspend fun connect(
         remote: InetSocketAddress,
@@ -82,12 +112,12 @@ public class Http3Endpoint private constructor(
         require(H3 in config.tls.alpn) { "the TLS configuration must offer ALPN \"h3\"" }
         val quic = config.quic
         requireCriticalStreams(quic)
-        val c = endpoint.connect(remote, config.toBuilder().apply { this.quic = quic.forWebTransport(settings) }.build())
+        val c = endpoint.connect(remote, config.toBuilder().apply { this.quic = quic.forHttp3Client(settings) }.build())
         return try {
             requireH3(c)
-            Http3Connection.client(c, settings.withTransport(quic))
+            track(Http3Connection.client(c, settings.withTransport(quic)))
         } catch (e: Throwable) {
-            c.close()
+            closeUnstarted(c)
             throw e
         }
     }
@@ -138,10 +168,10 @@ public class Http3Endpoint private constructor(
         require(config.earlyData != EarlyDataState.Disabled) {
             "connectEarly needs a QuicClientConfig with earlyData Allowed or Required"
         }
-        val c = endpoint.connectEarly(remote, config.toBuilder().apply { this.quic = quic.forWebTransport(settings) }.build())
+        val c = endpoint.connectEarly(remote, config.toBuilder().apply { this.quic = quic.forHttp3Client(settings) }.build())
         return try {
             if (c.isHandshakeComplete) requireH3(c)
-            Http3Connection.client(earlyTransportForTest?.invoke(c) ?: c, settings.withTransport(quic)).also { h ->
+            track(Http3Connection.client(earlyTransportForTest?.invoke(c) ?: c, settings.withTransport(quic))).also { h ->
                 // 0-RTT: the protocol is settled by the handshake (a resumed session offers its own, a rejected 0-RTT may end elsewhere)
                 if (!c.isHandshakeComplete) {
                     h.session.scope.launch {
@@ -155,7 +185,7 @@ public class Http3Endpoint private constructor(
                 }
             }
         } catch (e: Throwable) {
-            c.close()
+            closeUnstarted(c)
             throw e
         }
     }
@@ -197,15 +227,21 @@ public class Http3Endpoint private constructor(
                 continue
             }
             try {
-                return Http3Connection.server(c, serverSettings)
-            } catch (
-                e: CancellationException,
-            ) {
-                throw e
-            } catch (_: Throwable) {
-                c.close()
+                return track(Http3Connection.server(c, serverSettings))
+            } catch (e: Throwable) {
+                closeUnstarted(c) // nobody else has it, also when it is this call that was cancelled
+                if (e is CancellationException) throw e
             }
         }
+    }
+
+    /**
+     * Closes [c], on which HTTP/3 did not start, with H3_NO_ERROR (RFC 9114 section 8.1): QUIC's own `close()` sends code 0,
+     * which is no HTTP/3 code. No effect on a connection the failed start closed with its error. Runs to its end also for a
+     * caller that was cancelled.
+     */
+    private suspend fun closeUnstarted(c: QuicConnection) {
+        withContext(NonCancellable) { runCatching { c.close(Http3ErrorCode.NO_ERROR, "") } }
     }
 
     /**
@@ -231,16 +267,26 @@ public class Http3Endpoint private constructor(
     public val stats: EndpointStats get() = endpoint.stats
 
     /**
-     * Graceful shutdown of the QUIC endpoint (`QuicEndpoint.shutdown`): new clients are refused at once, live connections
-     * get [grace] to finish, then the rest close with [code] (H3_NO_ERROR by default). Send GOAWAY on every live connection
-     * ([Http3Connection.goAway]) first or meanwhile, so clients stop sending new requests and finish the ones in flight.
+     * Graceful shutdown (RFC 9114 section 5.2: "Servers SHOULD send a GOAWAY frame when the closing of a connection is known
+     * in advance"): every live connection of this endpoint gets GOAWAY ([Http3Connection.goAway]), and so does one that a
+     * concurrent [accept] still returns, so clients send no new requests and finish the ones in flight, and a client's
+     * connections issue no more. Meanwhile the QUIC endpoint shuts down (`QuicEndpoint.shutdown`): new clients are refused
+     * at once, live connections get [grace] to finish, then the rest close with [code] (H3_NO_ERROR by default).
+     * [Http3Connection.goAway] called by the application too changes nothing.
      */
     @ExperimentalKuicksilverApi
     public suspend fun shutdown(
         grace: Duration,
         code: Long = Http3ErrorCode.NO_ERROR,
         reason: String = "shutdown",
-    ): Unit = endpoint.shutdown(grace, code, reason)
+    ) {
+        lock
+            .withLock {
+                stopping = true
+                live.toList()
+            }.forEach { tell(it) }
+        endpoint.shutdown(grace, code, reason)
+    }
 
     /** The ALPN token and the factory. */
     public companion object {
@@ -290,17 +336,7 @@ public class Http3Endpoint private constructor(
         @OptIn(ExperimentalKuicksilverApi::class)
         internal fun QuicEndpointConfig.forHttp3Server(settings: Http3Settings): QuicEndpointConfig {
             val s = server ?: return this
-            val quic =
-                s.quic.forWebTransport(settings).let { q ->
-                    if (q.defaultStreamErrorCode == 0L) {
-                        q
-                            .toBuilder()
-                            .apply { expert { cancelErrorCode = Http3ErrorCode.REQUEST_REJECTED } }
-                            .build()
-                    } else {
-                        q
-                    }
-                }
+            val quic = s.quic.forWebTransport(settings).orCancelCode(Http3ErrorCode.REQUEST_REJECTED)
             if (!s.acceptEarlyData && quic === s.quic) return this
             return toBuilder()
                 .apply {
@@ -319,6 +355,19 @@ public class Http3Endpoint private constructor(
                             }.build()
                 }.build()
         }
+
+        /**
+         * The client side: WebTransport's needs, and H3_REQUEST_CANCELLED for a request stream the QUIC layer gives up by
+         * itself (its open cancelled as the stream was handed back): "Client SHOULD use the error code H3_REQUEST_CANCELLED
+         * to cancel requests" (RFC 9114 section 4.1.1).
+         */
+        internal fun QuicConfig.forHttp3Client(settings: Http3Settings): QuicConfig =
+            forWebTransport(settings).orCancelCode(Http3ErrorCode.REQUEST_CANCELLED)
+
+        /** [code] as the `expert { cancelErrorCode }` when none was set (0, which is no HTTP/3 code). */
+        @OptIn(ExperimentalKuicksilverApi::class)
+        private fun QuicConfig.orCancelCode(code: Long): QuicConfig =
+            if (defaultStreamErrorCode == 0L) toBuilder().apply { expert { cancelErrorCode = code } }.build() else this
 
         /**
          * draft-ietf-webtrans-http3-17 section 3.1: "both the client and the server enable the extension by sending an empty

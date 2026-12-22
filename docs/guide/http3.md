@@ -111,7 +111,7 @@ Failures surface as `Http3Exception`:
 |---|---|
 | `Http3Exception.Protocol(h3Code, initiator, streamId)` | an HTTP/3 error code closed the connection (`streamId == null`) or reset a stream; unknown codes read as `H3_NO_ERROR` |
 | `Http3Exception.Qpack(code)` | a QPACK error (0x200-0x202) |
-| `Http3Exception.RequestNotProcessed(retrySafe)` | the server did not process the request (`GOAWAY`, `H3_REQUEST_REJECTED`); safe to retry on a new connection. `neverSent` (*experimental*): nothing of it left this client, after a known `GOAWAY`, or an Extended CONNECT or WebTransport session on a connection that ended, or ended before the server's SETTINGS came |
+| `Http3Exception.RequestNotProcessed(retrySafe)` | the server did not process the request (`GOAWAY`, its stream reset with `H3_REQUEST_REJECTED`); safe to retry on a new connection. `neverSent` (*experimental*): nothing of it left this client, after a known `GOAWAY`, or an Extended CONNECT or WebTransport session on a connection that ended, or ended before the server's SETTINGS came |
 | `Http3Exception.MessageError(streamId, reason)` | the peer's message on this stream was malformed |
 | `Http3Exception.FieldSectionTooLarge(streamId, limit)` | headers or trailers above `maxFieldSectionSize` once decoded, or above the peer's limit when sending (`streamId` -1: no stream was opened) |
 | `Http3Exception.Settings(message)` | an operation needs a setting the peer did not send (Extended CONNECT) |
@@ -257,11 +257,14 @@ again on a new connection (the Ktor engine does that by itself). Once the reques
 `goAway()` sends GOAWAY(0) and stops issuing requests. `goAway()` may be called from any thread; it runs on the connection's own dispatcher.
 
 `Http3Endpoint.close()` ends every connection at once, without GOAWAY, with `H3_NO_ERROR` (a QUIC endpoint's `close()`
-sends application code 0, which HTTP/3 does not define); `Http3Endpoint.shutdown(grace)` is the graceful way.
+sends application code 0, which HTTP/3 does not define); `Http3Endpoint.shutdown(grace)` is the graceful way: it sends
+GOAWAY on every live connection, also on one that `accept()` returns meanwhile, refuses new clients, and closes what is
+left at the end of the grace.
 
 A peer that keeps sending frames nobody needs (unknown frames on the control stream or on a request stream; reserved
 GREASE frames and empty DATA frames beyond the first 8 of a stream, the control stream included;
-unidirectional streams that end or are reset before their type, PRIORITY_UPDATE floods) spends tokens of a glitch bucket (1000 tokens, 33 per second); an empty bucket closes the
+unidirectional streams that end or are reset before their type or are of an unknown type, the first 8 of reserved GREASE
+types apart; PRIORITY_UPDATE floods) spends tokens of a glitch bucket (1000 tokens, 33 per second); an empty bucket closes the
 connection with `H3_EXCESSIVE_LOAD`. `http3Settings { expert { glitchProtection = false } }` (delicate) turns this off.
 
 ## qlog

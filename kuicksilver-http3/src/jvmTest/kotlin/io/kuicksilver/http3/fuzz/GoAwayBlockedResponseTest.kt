@@ -17,6 +17,7 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -46,7 +47,9 @@ import kotlin.time.Duration.Companion.seconds
 class GoAwayBlockedResponseTest {
     private val scheduler = TestCoroutineScheduler()
     private val dispatcher = StandardTestDispatcher(scheduler)
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+
+    // a request's failure is its Outcome's: left uncaught, it fails the next `runTest` of the JVM, whichever that is
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, _ -> })
     private val net = MemNet(scope, bidiLimit = 4, uniLimit = 100)
     private lateinit var client: Http3Connection
     private lateinit var server: Http3Connection

@@ -59,7 +59,8 @@ public class Http3Request private constructor(
 
     /**
      * Called for each interim (1xx) response before the final one, 103 Early Hints included. It runs on the dispatcher of
-     * the coroutine that called `request` (not the connection's); the final response waits for it to return.
+     * the coroutine that called `request` (not the connection's); the final response waits for it to return. An exception
+     * it throws fails the request, which is cancelled.
      */
     public val onInformational: (suspend (status: Int, headers: Http3Headers) -> Unit)? = b.onInformational
 

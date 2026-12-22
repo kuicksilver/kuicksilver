@@ -4,6 +4,7 @@ package io.kuicksilver.http3
 
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.http3.Http3Endpoint.Companion.forHttp3Client
 import io.kuicksilver.http3.Http3Endpoint.Companion.forHttp3Server
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.NullCryptoProvider
@@ -61,6 +62,15 @@ class Http3ServerQuicConfigTest {
         val s = endpoint(null, early = true).forHttp3Server(Http3Settings.Default).server!!
         assertTrue(s.acceptEarlyData)
         assertEquals(Http3ErrorCode.REQUEST_REJECTED, s.quic.defaultStreamErrorCode)
+    }
+
+    /** The client's side: a stream given up before a request was written on it is a cancelled one. */
+    @Test fun aClientsAbandonedStreamIsCancelledUnlessACodeWasSet() {
+        val q = quicConfig { maxBidiStreams = 7 }.forHttp3Client(Http3Settings.Default)
+        assertEquals(Http3ErrorCode.REQUEST_CANCELLED, q.defaultStreamErrorCode)
+        assertEquals(7L, q.maxBidiStreams, "the rest of the configuration is kept")
+        val own = quicConfig { expert { cancelErrorCode = Http3ErrorCode.INTERNAL_ERROR } }
+        assertEquals(Http3ErrorCode.INTERNAL_ERROR, own.forHttp3Client(Http3Settings.Default).defaultStreamErrorCode)
     }
 
     @Test fun aClientOnlyEndpointIsUnchanged() {
