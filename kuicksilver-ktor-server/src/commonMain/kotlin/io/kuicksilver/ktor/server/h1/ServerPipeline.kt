@@ -1791,7 +1791,7 @@ private sealed interface BodyOutcome {
 /**
  * A request body as the pipeline reads it, for what happens when the handler leaves it unread. Go's net/http reads at
  * most 256 KiB of such a body (`maxPostHandlerReadBytes`) and otherwise closes the connection after the response; so
- * does this, and a request that asked for `100 Continue` and was answered without it is not waited for at all (RFC 9110
+ * does this, counting what is still to come from the client (bytes that have arrived cost nothing to drop), and a request that asked for `100 Continue` and was answered without it is not waited for at all (RFC 9110
  * section 10.1.1: the client may never send the body).
  */
 private class RequestBody(
@@ -1803,10 +1803,15 @@ private class RequestBody(
     @kotlin.concurrent.Volatile
     var complete: Boolean = false
 
+    private enum class Rest { DRAINED, ENDS_CONNECTION }
+
+    /** What happens to the rest of the body if the handler leaves it; null until decided, once ([endsConnectionAtResponse]). */
+    private val rest =
+        kotlin.concurrent.atomics
+            .AtomicReference<Rest?>(null)
+
     /** Decided: the connection ends after this response (it said `Connection: close`). */
-    @kotlin.concurrent.Volatile
-    var endsConnection: Boolean = false
-        private set
+    val endsConnection: Boolean get() = rest.load() == Rest.ENDS_CONNECTION
 
     /** Bytes of the body that may still come: null when not known (chunked). */
     private fun remaining(): Long? = if (framing.chunked) null else (framing.contentLength - input.bodyBytesArrived).coerceAtLeast(0)
@@ -1819,24 +1824,23 @@ private class RequestBody(
      * echo) unless the handler opted into full duplex; there is no such opt-in here, so a chunked body the handler has
      * not read by its response ends the connection.
      */
-    fun notWorthReading(): Boolean =
+    private fun notWorthReading(): Boolean =
         !complete && (continueSent?.isCompleted == false || (remaining() ?: Long.MAX_VALUE) > MAX_UNREAD_BODY_BYTES)
 
     /** No `100 Continue` went out for a request that asked for it: the client holds the body back, nothing to drain. */
     val continueWithheld: Boolean get() = continueSent?.isCompleted == false
 
-    /** At the response head: true (and decided) when the connection is to end after it, which the head then says. */
+    /**
+     * At the response head, or once the handler ended without one: true when the connection is to end after the response,
+     * which the head then says (RFC 9112 section 9.6). The first call decides for good: what the head said is what happens.
+     */
     fun endsConnectionAtResponse(): Boolean {
-        if (!endsConnection && notWorthReading()) endsConnection = true
+        if (rest.load() == null) rest.compareAndSet(null, if (notWorthReading()) Rest.ENDS_CONNECTION else Rest.DRAINED)
         return endsConnection
-    }
-
-    fun abandon() {
-        endsConnection = true
     }
 }
 
-/** The most of a body the handler left unread that the pipeline reads (and drops) to keep the connection. */
+/** The most of an unread body still to come at the response that the pipeline reads (and drops) to keep the connection. */
 internal const val MAX_UNREAD_BODY_BYTES: Long = 256 * 1024
 
 /** Reads [body] into [requestBody] for the handler; never throws but for a cancellation. */
@@ -1875,27 +1879,24 @@ private suspend fun readRequestBody(
 
 /**
  * The handler has ended while its body was still being read: a rest that is not worth reading ends the connection (the
- * reader is stopped); a small one is read and dropped, up to [MAX_UNREAD_BODY_BYTES], so the next request can follow.
+ * reader is stopped); a small one ([RequestBody.endsConnectionAtResponse], decided by the response's head) is read and
+ * dropped to its end, so the next request can follow.
  */
 private suspend fun settleUnreadBody(
     body: RequestBody,
     reader: Deferred<BodyOutcome>,
     requestBody: ByteChannel,
 ): BodyOutcome {
-    if (body.endsConnection || body.notWorthReading()) {
-        body.abandon()
+    if (body.endsConnectionAtResponse()) {
         // joined: the reader must be off the input before anything else reads it (ByteChannel has one reader)
         reader.cancelAndJoin()
         requestBody.cancel(IOException("The handler ended before reading the request body"))
         return BodyOutcome.Abandoned
     }
-    requestBody.discard(MAX_UNREAD_BODY_BYTES + 1) // a body of exactly the cap is drained in full
-    if (!requestBody.isClosedForRead) {
-        // more than the cap after all (the Content-Length rest was larger than the count of bytes that had arrived said)
-        body.abandon()
-        reader.cancelAndJoin()
-        requestBody.cancel(IOException("The request body the handler left unread is larger than $MAX_UNREAD_BODY_BYTES bytes"))
-        return BodyOutcome.Abandoned
+    try {
+        requestBody.discard()
+    } catch (_: IOException) {
+        // the body failed (a timeout, broken framing, a client that is gone): the reader has the outcome
     }
     return reader.await()
 }

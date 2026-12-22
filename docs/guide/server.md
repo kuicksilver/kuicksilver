@@ -109,7 +109,8 @@ server.start(wait = true)
   upload is read in full; after `Expect: 100-continue` the wait starts once `100 Continue` is sent). `Expect:
   100-continue` with content gets `100 Continue` at once, as the handler starts (RFC 9110 §10.1.1), unless the head
   alone decides the final status (400, 413, 425, 431 go out without it); another expectation is answered 417 when the
-  handler reads the body. A body the handler leaves unread is dropped up to 256 KiB; a larger rest, a chunked one still
+  handler reads the body. A body the handler leaves unread is dropped when at most
+  256 KiB of it are still to come at the response; a larger rest, a chunked one still
   incomplete when the response starts, or a request answered without the `100 Continue` it asked for, ends the
   connection after a response that says `Connection: close`. One whose client stopped reading its response (the socket
   took nothing) is closed after the longer of that and 5 minutes: the engine sees progress about 1 MiB at a time, and 5 minutes serve

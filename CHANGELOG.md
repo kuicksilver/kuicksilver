@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server engine, HTTP/1.1: whether the connection goes on after a request body the handler left unread is decided once,
+  by what is still to come when the response starts (at most 256 KiB), and the response says so (RFC 9112 section 9.6).
+  Unread bytes that had already arrived counted against the limit after the response, so a connection could close although
+  its response had not said `Connection: close`.
 - Ktor server engine, HTTP/1.1: every response the pipeline has queued ends with its connection, one whose request had no
   handler yet included, so a connection's socket and its place in the limits are released as soon as its last handler ends.
 - Ktor server engine, HTTP/1.1: a handler that has given its whole response is no longer cancelled when the client then goes
