@@ -440,6 +440,11 @@ for l in ru zh; do
   grep -q '<a href="../dev/index.html"' "$out/$l/index.html" && grep -q '<a href="../0.4.0-rc1/index.html"' "$out/$l/index.html" \
     && grep -q 'data-index="../latest/search-index.js" data-root="../latest/"' "$out/$l/index.html" && pass "landing $l: version menu and search" || fail "landing $l: version menu and search"
 done
+nf="$out/404.html"
+grep -q '<h1>Page not found</h1>' "$nf" && grep -q 'href="/kuicksilver/latest/guide/index.html"' "$nf" && ! grep -oE '(href|src|data-index|data-root)="[^"]*"' "$nf" | grep -vE '="(/kuicksilver/|https://github.com/|#content)' | grep -q . \
+  && pass "404.html: every address from the site's path (it is shown at any depth)" || fail "404.html" "$(grep -oE '(href|src|data-[a-z]+)="[^"]*"' "$nf" | head -20)"
+cp -R "$out" "$tmp/neg404"; printf '<html><body><a href="/kuicksilver/gone/index.html">x</a></body></html>\n' > "$tmp/neg404/404.html"
+if "${site[@]}" check "$tmp/neg404" >/dev/null 2>&1; then fail "negative_404Link: check passed"; else pass "negative_404Link: a broken link from the site's path fails the check"; fi
 # a page the other version lacks: the page it is a part of, else its section's index, and the menu says so
 sp="$tmp/miss"; mkdir -p "$sp/docs/guide"; cp "$repo/docs/guide/"* "$sp/docs/guide/"
 printf '%s\n' '[[split]]' 'page = "quic"' 'parts = [{ name = "quic-more", title = "More", from = "content-1" }]' >> "$sp/docs/guide/nav.toml"

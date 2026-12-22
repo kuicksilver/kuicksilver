@@ -1692,6 +1692,26 @@ def translated_landing(fragment, guide, version, has_page=lambda name: True):
                           f'{highlight(html.unescape(m.group(2)), m.group(1)) or m.group(2)}</code></pre>', body)
 
 
+SITE_PATH = "/kuicksilver/"   # where GitHub Pages serves the site: 404.html is shown at any depth, so its links start here
+
+
+def not_found(out, entries, latest):
+    """404.html, which GitHub Pages shows for an address the site does not have: where to go on, in the site's look."""
+    guide = f"{SITE_PATH}latest/guide/index.html"
+    body = ("<h1>Page not found</h1>\n<p>This address is not on the site. The page may have moved, or exist in another "
+            "version of the documentation only.</p>\n<ul>"
+            f'<li><a href="{guide}">The guide of the newest version</a></li>'
+            f'<li><a href="{SITE_PATH}latest/api/index.html">Its API reference</a></li>'
+            f'<li><a href="{SITE_PATH}index.html#versions">All versions</a></li>'
+            f'<li><a href="{SITE_PATH}index.html">The start page</a></li></ul>\n'
+            f'<p lang="ru">Такой страницы нет. <a href="{SITE_PATH}ru/index.html">На главную</a></p>\n'
+            f'<p lang="zh-CN">找不到该页面。<a href="{SITE_PATH}zh/index.html">返回首页</a></p>\n')
+    top = header(SITE_PATH, f"{SITE_PATH}latest/", None, switcher=switcher(out, entries, latest, base=SITE_PATH),
+                 verify=os.path.isfile(os.path.join(out, latest, "verify", "index.html")),
+                 search=os.path.isfile(os.path.join(out, latest, SEARCH_INDEX)))
+    return document("Page not found - Kuicksilver", top, body, head=NOINDEX, main_class="landing")
+
+
 def landing(out):
     entries, latest = site_versions(out)
     refresh(out, entries)
@@ -1786,6 +1806,7 @@ def landing(out):
         if os.path.isfile(os.path.join(SOURCE_ROOT, name)):
             with open(os.path.join(SOURCE_ROOT, name), encoding="utf-8") as f:   # main's text: the version of dev's pages
                 write(os.path.join(out, name), write_versions(f.read(), install_version(DEV, entries), FENCE))
+    write(os.path.join(out, "404.html"), not_found(out, entries, latest))
     write(os.path.join(out, ".nojekyll"), "")
     return latest
 
@@ -1903,7 +1924,8 @@ def check(out, version=None, baseline=None, undocumented=None, sources=None):
                     continue
                 target, _, frag = url.partition("#")
                 target = unquote(target.partition("?")[0])
-                dest = path if not target else os.path.normpath(os.path.join(d, target))
+                base, target = (out, target[len(SITE_PATH):] or ".") if target.startswith(SITE_PATH) else (d, target)
+                dest = path if not target else os.path.normpath(os.path.join(base, target))
                 if os.path.isdir(dest):
                     dest = os.path.join(dest, "index.html")
                 if not os.path.isfile(dest):
