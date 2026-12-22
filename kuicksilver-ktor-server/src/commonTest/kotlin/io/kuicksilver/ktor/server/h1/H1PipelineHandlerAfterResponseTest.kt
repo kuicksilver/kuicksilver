@@ -96,6 +96,41 @@ class H1PipelineHandlerAfterResponseTest {
 
     private val post = "POST /post HTTP/1.1\r\nHost: s\r\nContent-Length: 0\r\n\r\n"
 
+    /**
+     * An unsafe request waits for the safe handler before it, its response queued already, when the client is gone: the
+     * queued response ends with the connection, so the pipeline ends as soon as the running handler does.
+     */
+    @Test fun negative_aQueuedResponseWithoutAHandlerEndsWithTheConnection() =
+        runTest {
+            val c =
+                pipeline { target ->
+                    respondInFull()
+                    if (target == "/get") delay(1.minutes)
+                }
+            c.send("GET /get HTTP/1.1\r\nHost: s\r\n\r\n$post")
+            runCurrent()
+            c.toServer.cancel(IOException("reset"))
+            advanceTimeBy(1.minutes + 1.milliseconds)
+            assertTrue(c.job.isCompleted, "the connection is held by a response that has no handler")
+            assertEquals(listOf("/get"), finished, "the queued request is not processed")
+        }
+
+    /** The same when the server's stop cancels the pipeline while the request waits. */
+    @Test fun aQueuedResponseWithoutAHandlerEndsWithTheStop() =
+        runTest {
+            val c =
+                pipeline {
+                    respondInFull()
+                    awaitCancellation()
+                }
+            c.send("GET /get HTTP/1.1\r\nHost: s\r\n\r\n$post")
+            runCurrent()
+            c.job.cancel()
+            runCurrent()
+            assertTrue(c.job.isCompleted)
+            assertEquals(setOf("/get"), cancelled.keys)
+        }
+
     /** A handler that works on for longer than the idle timeout: the connection is not idle, and the handler ends its work. */
     @Test fun negative_aConnectionWithARunningHandlerIsNotIdle() =
         runTest {

@@ -911,7 +911,15 @@ private fun CoroutineScope.serveH1Requests(
 
                 if (!safe) {
                     // an unsafe request runs alone: after the handlers before it (its response waits for theirs anyway)
-                    watchingInput { for (earlier in running) earlier.join() }
+                    try {
+                        watchingInput { for (earlier in running) earlier.join() }
+                    } catch (cause: Throwable) {
+                        // the connection is over before this request has a handler: nobody else ends its response, which the
+                        // writer has already (or takes before it can end)
+                        request.release()
+                        response.cancel(keptCause(cause))
+                        throw cause
+                    }
                     if (responseFailed.isCompleted) {
                         request.release()
                         response.cancel(IOException("not processed: an earlier response failed"))

@@ -169,6 +169,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server engine, HTTP/1.1: every response the pipeline has queued ends with its connection, one whose request had no
+  handler yet included, so a connection's socket and its place in the limits are released as soon as its last handler ends.
 - Ktor server engine, HTTP/1.1: a handler that has given its whole response is no longer cancelled when the client then goes
   away, or stops reading a later response, as over HTTP/2 and HTTP/3; its call ends without a cause in `requestEnded`. The
   output of a connection that closes also ends right after its last response, not after what the handler does then.
