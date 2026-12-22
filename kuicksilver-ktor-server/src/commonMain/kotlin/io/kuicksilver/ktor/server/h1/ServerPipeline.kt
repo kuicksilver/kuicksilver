@@ -1042,13 +1042,16 @@ private fun CoroutineScope.serveH1Requests(
                     // a handler that failed before any response started (its error response failed too) completes it
                     // exceptionally: no upgrade, and no answer to this request, so the connection ends after the
                     // responses before it. Rethrown, the failure reset the connection and lost them
+                    // Nobody reads the input until the handler has decided, so it is watched
                     val up =
-                        try {
-                            upgraded.await() // suspend a pipeline until we know if the upgrade performed?
-                        } catch (c: CancellationException) {
-                            throw c
-                        } catch (_: Throwable) {
-                            null
+                        watchingInput {
+                            try {
+                                upgraded.await()
+                            } catch (c: CancellationException) {
+                                throw c
+                            } catch (_: Throwable) {
+                                null
+                            }
                         }
                     if (up == true) {
                         inputTaken = true

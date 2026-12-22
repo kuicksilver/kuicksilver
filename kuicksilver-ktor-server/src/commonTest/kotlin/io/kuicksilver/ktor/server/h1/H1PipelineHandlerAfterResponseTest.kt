@@ -433,4 +433,17 @@ class H1PipelineHandlerAfterResponseTest {
             assertEquals(listOf("/quiet"), finished)
             assertTrue(c.job.isCompleted)
         }
+
+    /** A client that goes away before an upgrade it offered is decided ends the handler, as for any other request. */
+    @Test
+    fun negative_aHandlerThatHasNotDecidedAnUpgradeIsCancelledWhenTheClientIsGone() =
+        runTest {
+            val c = pipeline { awaitCancellation() }
+            c.send("GET /ws HTTP/1.1\r\nHost: s\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n")
+            runCurrent()
+            c.toServer.cancel(IOException("reset"))
+            runCurrent()
+            assertEquals(setOf("/ws"), cancelled.keys)
+            assertTrue(c.job.isCompleted)
+        }
 }

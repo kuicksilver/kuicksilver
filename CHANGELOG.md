@@ -169,6 +169,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server engine: an HTTP/1.1 handler that has not decided yet on the upgrade its client offered is cancelled when the
+  client is gone, as every other handler that has not answered.
 - Ktor server engine: Ktor's `HttpRequestLifecycle` plugin works over HTTP/1.1: with `cancelCallOnClose = true` a call is
   cancelled when its client closes the connection in order while the handler has not answered yet, as with the CIO and
   Netty engines. The option had no effect there. Without the plugin nothing changes: such a close may be a half-close
