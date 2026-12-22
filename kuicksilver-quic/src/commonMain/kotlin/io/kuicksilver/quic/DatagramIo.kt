@@ -64,7 +64,8 @@ public interface DatagramIo : AutoCloseable {
      * Sends the slots of [batch] in order; returns how many left. A result below `batch.count` means the socket refused the
      * rest (a full send buffer): the endpoint counts them in [ConnectionStats.datagramsDroppedSocket] and loss recovery repairs them.
      * A send that throws is counted as losing the whole batch, so an implementation that can should return the slots it sent
-     * before a failure instead of throwing.
+     * before a failure instead of throwing. A send that waits holds up every connection of its endpoint loop and is not
+     * cancelled with the application call it runs for, so such a wait should be short (the portable JVM socket's is 5 ms).
      */
     public suspend fun send(batch: PacketBatch): Int
 

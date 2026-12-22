@@ -182,6 +182,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a cancelled application call (a write under `withTimeout`, a cancelled request) on a socket whose send waits for
+  room (the portable JVM and Android socket, an application's own `DatagramIo`) no longer cuts short the send round it
+  runs for every connection of its endpoint loop: another connection could be left without its timers, so neither a loss
+  probe nor the idle timeout ran for it until its next packet or call. The bytes such a call had already handed over
+  are sent too.
 - QUIC: what a connection's send queue keeps for datagram groups is bounded by the datagrams that wait in it.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
