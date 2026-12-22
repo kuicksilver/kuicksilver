@@ -187,6 +187,33 @@ class H1ContentLengthTest {
             }
         }
 
+    /**
+     * A wrapper that says the length of a streamed content, which does not say it itself: that length goes before the
+     * content's fields and the request's, and the content is held to it.
+     */
+    @Test fun negative_aWrappersLengthGoesBeforeAField() =
+        runTest {
+            fun wrapped(length: Long) =
+                object : OutgoingContent.ContentWrapper(streamed(headersOf("content-length", "7"))) {
+                    override val contentLength = length
+
+                    override fun copy(delegate: OutgoingContent) = this
+                }
+            for (given in listOf(listOf("12"), listOf("abc"), emptyList())) {
+                val r = request(given, body = wrapped(5))
+                requireSendable(r)
+                assertEquals(listOf("5"), lengths(r), "$given")
+                assertEquals(listOf("5"), h23(r), "$given, HTTP/2 and HTTP/3")
+                val wire = ByteChannel()
+                writeBody(r, wire, coroutineContext)
+                wire.flushAndClose()
+                assertEquals("hello", wire.readBuffer().readString())
+            }
+            assertFailsWith<IllegalStateException> {
+                writeBody(request(listOf("5"), body = wrapped(6)), ByteChannel(), coroutineContext)
+            }
+        }
+
     /** A length in the content's own fields goes before the request's field, over every protocol, and frames the content. */
     @Test fun negative_aLengthInTheContentsFieldsFramesIt() =
         runTest {
