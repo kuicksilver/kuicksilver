@@ -982,6 +982,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   cancelled. `HttpsRecordSource.ProtectedSystem` takes such an exception from its check as "not protected", as any other.
 - Ktor client, JVM: a request to a host such as `my_service` (an underscore, a label that ends with `-`) works with the
   default `ProxyResolvers.System`; it failed with `URISyntaxException`.
+- Ktor client: on an IPv6-only network with NAT64, IPv4 addresses are synthesized also when the host gave itself a
+  link-local IPv4 address with a default route (RFC 8305 section 7).
 
 ### Security
 
