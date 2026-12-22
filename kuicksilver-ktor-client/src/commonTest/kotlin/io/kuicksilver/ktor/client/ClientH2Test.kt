@@ -1260,7 +1260,7 @@ class ClientH2Test {
             }) { port ->
                 testClient(engine = { connectTimeout = 2.seconds }).use { c ->
                     val waits = mutableListOf<kotlin.time.Duration>()
-                    engine(c).h1.prefaceTimeoutForTest = { waits += it }
+                    engine(c).h1.prefaceTimeoutForTest = { it.also { wait -> waits += wait } }
                     val started =
                         kotlin.time.TimeSource.Monotonic
                             .markNow()
@@ -1320,7 +1320,7 @@ class ClientH2Test {
             }) { port ->
                 testClient(engine = { connectTimeout = 8.seconds }).use { c ->
                     val waits = mutableListOf<kotlin.time.Duration>()
-                    engine(c).h1.prefaceTimeoutForTest = { waits += it }
+                    engine(c).h1.prefaceTimeoutForTest = { it.also { wait -> waits += wait } }
                     kotlinx.coroutines.coroutineScope {
                         // the slow TLS step: the server takes the connection 3 s late (a stand-in for a slow handshake)
                         launch {

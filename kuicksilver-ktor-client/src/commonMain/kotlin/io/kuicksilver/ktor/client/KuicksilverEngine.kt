@@ -2079,6 +2079,9 @@ internal class KuicksilverEngine(
                     try {
                         attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority, proxy)
                     } catch (e: io.ktor.client.network.sockets.ConnectTimeoutException) {
+                        // the HTTP/2 preface wait ended before the request got its stream: never sent, so a failed setup
+                        // like any other (HS), whatever the method and at no cost to the call's one repeat
+                        if (data.attributes.contains(H2NotProcessedKey)) throw EndpointUnreachable(e)
                         throw prefaceMissed(data, d, e) ?: e
                     } catch (e: io.kuicksilver.http2.runtime.Http2Exception) {
                         // RR over HTTP/2: the server did not process the request (RFC 9113 section 8.7), so the next

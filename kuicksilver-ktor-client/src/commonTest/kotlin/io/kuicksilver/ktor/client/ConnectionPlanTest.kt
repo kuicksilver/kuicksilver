@@ -17,6 +17,7 @@ import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.copyAndClose
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.ktor.websocket.readText
@@ -80,8 +81,8 @@ class ConnectionPlanTest {
         StreamedPut,
 
         /**
-         * [StreamedPut] with `Expect: 100-continue`, whose channel gives its first byte only after 5 s: under a connect timeout
-         * shorter than the 1 s wait for 100 Continue, its body has not started when the connection's preface wait ends.
+         * [StreamedPut] with `Expect: 100-continue`, whose channel gives its first byte only after 5 s: its row waits for the
+         * answer without the 1 s bound, so its body has not started when the connection's preface wait ends.
          */
         LateStreamedPut,
     }
@@ -162,7 +163,12 @@ class ConnectionPlanTest {
         /** The origin's server behind a relay that [blockedRelay] names: a row's `before` may block it between two calls. */
         LiveRelayed,
 
-        /** A TLS server over TCP that negotiates h2 and then never sends its HTTP/2 preface (RFC 9113 section 3.4). */
+        /**
+         * A TLS server over TCP that negotiates h2 and then never sends its HTTP/2 preface (RFC 9113 section 3.4). The client's
+         * wait for it ends once this server has the whole request (its head alone for [Call.LateStreamedPut]), not at a
+         * deadline that a slow host's TCP and TLS setup may spend before the request goes out ([Row.missedBeforeStream] is
+         * that order).
+         */
         NoH2Preface,
 
         /** An HTTP/2 endpoint (TCP only) that refuses every stream with REFUSED_STREAM: not processed (RFC 9113 section 8.7). */
@@ -328,6 +334,13 @@ class ConnectionPlanTest {
         val retries: Int = 0,
         /** How many HTTP/3 connections the pool holds after the calls (null: not checked). */
         val quicConnections: Int? = null,
+        /** How many requests the [Ep.NoH2Preface] servers got, over all the calls (null: not checked). */
+        val unanswered: Int? = null,
+        /**
+         * The connections over TCP, counted from 1 as the requests obtain them, whose wait for the server's HTTP/2 preface
+         * ends before the request gets its stream there: the order of a setup that spent the connect timeout.
+         */
+        val missedBeforeStream: Set<Int> = emptySet(),
         val engine: KuicksilverEngineConfig.(port: Int) -> Unit = {},
     )
 
@@ -621,16 +634,18 @@ class ConnectionPlanTest {
                 )
             },
             // an endpoint whose TCP connection came up but whose HTTP/2 preface never came within the attempt's budget was not
-            // set up (RFC 9113 section 3.4): the next endpoint, for a request that may go again (RFC 9110 section 9.2.2)
+            // set up (RFC 9113 section 3.4): the next endpoint, for a request that may go again (RFC 9110 section 9.2.2). The miss
+            // follows the request's arrival at the server (Ep.NoH2Preface), so the connect timeout only bounds the setups
             Row(
                 "PM Auto, a TCP endpoint that never sends its HTTP/2 preface, then the next endpoint (race-repeat flake of B1 Auto and A7)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
                 listOf(Outcome.Served(null, viaRecord = true)),
-                connectTimeout = 1500.milliseconds,
+                connectTimeout = 20.seconds,
                 attempts = 2,
                 // the repeat says so (rv-plat12 m-F pm_event)
                 retryEvents = 1,
+                unanswered = 1,
             ),
             // rv-plat12 m-F: the PM repeat is the call's one repeat of a request that went out (claimSentRepeat)
             Row(
@@ -642,9 +657,10 @@ class ConnectionPlanTest {
                     Endpoint("ep.test", Ep.Live),
                 ),
                 listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class)),
-                connectTimeout = 1500.milliseconds,
+                connectTimeout = 20.seconds,
                 // the crash took the GET; the preface miss went no further
                 sends = 1,
+                unanswered = 1,
             ),
             Row(
                 "PM Auto, two endpoints that never send their HTTP/2 preface: one repeat, then the call fails (rv-plat12 m-F pm_put)",
@@ -655,9 +671,10 @@ class ConnectionPlanTest {
                     Endpoint("ep.test", Ep.Live),
                 ),
                 listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class)),
-                connectTimeout = 1500.milliseconds,
+                connectTimeout = 20.seconds,
                 sends = 0,
                 retryEvents = 1,
+                unanswered = 2,
             ),
             Row(
                 "PM Auto, a streamed PUT and a TCP endpoint that never sends its HTTP/2 preface: its body cannot go again, the call fails (rv-plat12 m-F pm_replay)",
@@ -665,8 +682,10 @@ class ConnectionPlanTest {
                 listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
                 listOf(Outcome.Fails(Throwable::class)),
                 call = Call.StreamedPut,
-                connectTimeout = 1500.milliseconds,
+                connectTimeout = 20.seconds,
                 sends = 0,
+                retryEvents = 0,
+                unanswered = 1,
             ),
             Row(
                 "PM Auto, a streamed PUT whose body has not started and a TCP endpoint that never sends its HTTP/2 preface: the body cannot go again, the call fails as the preface miss (rv-plat12 m-F pm_replay)",
@@ -674,8 +693,96 @@ class ConnectionPlanTest {
                 listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
                 listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class)),
                 call = Call.LateStreamedPut,
-                connectTimeout = 800.milliseconds,
+                connectTimeout = 20.seconds,
+                before = { engine, _ -> engine.h1.h2.continueWaitForTest = { it.awaitAnswer(20_000) } },
                 sends = 0,
+                retryEvents = 0,
+                unanswered = 1,
+            ),
+            // the preface wait ended before the request got its stream (TCP and TLS spent the connect timeout): nothing was sent, so
+            // it is a failed setup (HS): the next endpoint for any request, with no repeat counted and the call's one repeat kept
+            Row(
+                "HS Auto, a GET whose HTTP/2 preface wait ended before its stream: the next endpoint, no repeat",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                connectTimeout = 20.seconds,
+                attempts = 1,
+                sends = 1,
+                retryEvents = 0,
+                unanswered = 0,
+                missedBeforeStream = setOf(1),
+            ),
+            Row(
+                "HS Auto, a POST whose HTTP/2 preface wait ended before its stream: never sent, the next endpoint too",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                call = Call.Post,
+                connectTimeout = 20.seconds,
+                sends = 1,
+                retryEvents = 0,
+                unanswered = 0,
+                missedBeforeStream = setOf(1),
+            ),
+            Row(
+                "HS Auto, a streamed PUT whose HTTP/2 preface wait ended before its stream: its body was not touched, the next endpoint",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                call = Call.StreamedPut,
+                connectTimeout = 20.seconds,
+                sends = 1,
+                retryEvents = 0,
+                unanswered = 0,
+                missedBeforeStream = setOf(1),
+            ),
+            Row(
+                "PM Auto, a preface missed after the request, then one missed before its stream: one repeat, then the next endpoint",
+                Http3Discovery.Auto,
+                listOf(
+                    Endpoint("nopreface1.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false),
+                    Endpoint("nopreface2.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false),
+                    Endpoint("ep.test", Ep.Live),
+                ),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                connectTimeout = 20.seconds,
+                attempts = 2,
+                sends = 1,
+                retryEvents = 1,
+                unanswered = 1,
+                missedBeforeStream = setOf(2),
+            ),
+            Row(
+                "PM Auto, a preface missed before the stream between two missed after the request: still one repeat, the call fails",
+                Http3Discovery.Auto,
+                listOf(
+                    Endpoint("nopreface1.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false),
+                    Endpoint("nopreface2.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false),
+                    Endpoint("nopreface3.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false),
+                    Endpoint("ep.test", Ep.Live),
+                ),
+                listOf(Outcome.Fails(io.ktor.client.network.sockets.ConnectTimeoutException::class)),
+                connectTimeout = 20.seconds,
+                sends = 0,
+                retryEvents = 1,
+                unanswered = 2,
+                missedBeforeStream = setOf(2),
+            ),
+            Row(
+                "LC Auto, a QUIC-only endpoint that takes the GET and crashes, then a preface missed before the stream: the repeat still goes to the next endpoint",
+                Http3Discovery.Auto,
+                listOf(
+                    Endpoint("crash.test", Ep.Crashes),
+                    Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false),
+                    Endpoint("ep.test", Ep.Live),
+                ),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                connectTimeout = 20.seconds,
+                sends = 2,
+                retryEvents = 1,
+                unanswered = 0,
+                missedBeforeStream = setOf(1),
             ),
             Row(
                 "LC Auto, an HTTP/2 endpoint that resets the GET with HTTP_1_1_REQUIRED: the call's one repeat, over HTTP/1.1 (rv-plat12 MAJOR-1, m1_h2)",
@@ -734,8 +841,10 @@ class ConnectionPlanTest {
                 listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
                 listOf(Outcome.Fails(io.kuicksilver.http2.runtime.Http2Exception::class)),
                 call = Call.Post,
-                connectTimeout = 1500.milliseconds,
+                connectTimeout = 20.seconds,
                 sends = 0,
+                retryEvents = 0,
+                unanswered = 1,
             ),
             Row(
                 "H2 H3Only, the origin's own name as endpoint fails once: no mark on the origin's key (rv-plat10 MAJOR-C)",
@@ -1738,6 +1847,11 @@ class ConnectionPlanTest {
         val keys = if (row.ech && !row.serverWithoutEch) EchServerKeys(listOf(EchKey(EchTestKeys.A))) else null
         // every request a server took: the origin's, and the endpoints' that take one and drop it
         val sends = AtomicInt(0)
+        // the requests the servers without a preface got, and the client's HTTP/2 connections, in order
+        val unanswered = AtomicInt(0)
+        val h2Started =
+            kotlin.concurrent.atomics
+                .AtomicReference(emptyList<io.kuicksilver.http2.runtime.H2ClientConnection>())
         val kindsOfCalls = row.sequence ?: listOf(row.call)
         val (origin, port) =
             echServer(
@@ -1951,7 +2065,13 @@ class ConnectionPlanTest {
                             val listening = kotlinx.coroutines.CompletableDeferred<Int>()
                             serving.launch {
                                 tlsWithSilentUdp(listOf("h2"), silentUdp = false, handler = { _, _, input, _ ->
-                                    runCatching { input.readBuffer() }
+                                    runCatching {
+                                        awaitH2Request(input, whole = row.call != Call.LateStreamedPut)
+                                        unanswered.incrementAndFetch()
+                                        // the request was sent after its connection started: that one is in the list by now
+                                        h2Started.load().forEach { it.endPrefaceWaitForTest() }
+                                        input.readBuffer()
+                                    }
                                 }) { p ->
                                     listening.complete(p)
                                     kotlinx.coroutines.awaitCancellation()
@@ -2227,6 +2347,21 @@ class ConnectionPlanTest {
                             conn.tls?.let { tls -> echSeen.update { it + tls.echStatus } }
                         }
                     }
+                    if (row.endpoints.any { it.ep == Ep.NoH2Preface }) {
+                        val h1 = (c.engine as KuicksilverEngine).h1
+                        val obtained = AtomicInt(0)
+                        // the event ends the wait (Ep.NoH2Preface), never the clock
+                        h1.prefaceTimeoutForTest = { 1.minutes }
+                        h1.afterH2StartForTest = { client, _ -> h2Started.update { it + client } }
+                        h1.obtainedForTest = {
+                            if (obtained.incrementAndFetch() in row.missedBeforeStream) {
+                                val client = h2Started.load().last()
+                                client.endPrefaceWaitForTest()
+                                client.awaitClosed()
+                                assertTrue(client.serverPrefaceMissed, "the preface wait ended: ${client.closeCause}")
+                            }
+                        }
+                    }
                     val results =
                         if (row.parallel) {
                             coroutineScope {
@@ -2278,6 +2413,7 @@ class ConnectionPlanTest {
                         assertEquals(want, level, "the level of $name's mark")
                     }
                     row.sends?.let { assertEquals(it, sends.load(), "the times a server took the request") }
+                    row.unanswered?.let { assertEquals(it, unanswered.load(), "the requests the servers without a preface got") }
                     row.queries?.let { assertEquals(it, queries.load(), "the lookups of the origin's HTTPS records") }
                     row.anyQueries?.let { assertEquals(it, anyQueries.load(), "the HTTPS record lookups of any name") }
                     row.ownLookups?.let { assertEquals(it, allLookups.load(), "the client's own address lookups") }
@@ -2305,6 +2441,23 @@ class ConnectionPlanTest {
             serving.coroutineContext[Job]?.cancel()
             for (x in extras) runCatching { x() }
             origin.stopSuspend(0, 0)
+        }
+    }
+
+    /** Reads the client's preface and its frames up to the end of the first request ([whole]) or of its HEADERS frame. */
+    private suspend fun awaitH2Request(
+        input: io.ktor.utils.io.ByteReadChannel,
+        whole: Boolean,
+    ) {
+        input.readByteArray(24) // the client preface (RFC 9113 section 3.4)
+        while (true) {
+            val head = input.readByteArray(9) // length (24 bits), type, flags, stream (section 4.1)
+            val length = head.take(3).fold(0) { n, b -> (n shl 8) or (b.toInt() and 0xff) }
+            input.readByteArray(length)
+            val type = head[3].toInt()
+            val endStream = head[4].toInt() and 1 != 0
+            if (type == 1 && !whole) return
+            if ((type == 0 || type == 1) && endStream) return // DATA or HEADERS with END_STREAM
         }
     }
 

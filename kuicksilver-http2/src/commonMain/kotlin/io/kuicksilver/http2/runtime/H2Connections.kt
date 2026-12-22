@@ -50,6 +50,12 @@ public class H2ClientConnection private constructor(
             rt.writerPassForTest = value
         }
 
+    /**
+     * Test hook: the wait for the server's preface (`prefaceTimeout` of [start]) ends now, as its deadline does; nothing
+     * once the preface arrived. A test orders the miss after an event (the request seen by the server) instead of timing it.
+     */
+    public fun endPrefaceWaitForTest(): Unit = rt.expectPeerPrefaceWithin(0)
+
     /** The error code of the server's GOAWAY, once one arrived (HTTP_1_1_REQUIRED asks for HTTP/1.1, RFC 9113 section 7). */
     public val goAwayCode: Http2ErrorCode? get() = rt.goAwayCode
 
