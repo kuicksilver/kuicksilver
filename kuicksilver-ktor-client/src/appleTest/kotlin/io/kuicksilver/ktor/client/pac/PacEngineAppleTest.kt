@@ -23,7 +23,6 @@ import io.kuicksilver.ktor.client.applePacTarget
 import io.kuicksilver.ktor.client.pickCfProxyWithPac
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.native.KslLoader
-import io.kuicksilver.testing.sentinel.LeakSentinel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -33,6 +32,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -60,11 +60,6 @@ import kotlin.time.TimeSource
 /** The engine's own PAC engine on Apple platforms: scripts from files and plain-http URLs, the URI the script gets, limits. */
 @OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 class PacEngineAppleTest {
-    /** The scripts' download client lives for the process, made by whichever test downloads first: no test's leak. */
-    @BeforeTest fun keepThePacClientForTheProcess() {
-        LeakSentinel.shared { PacScripts.clientForTest }
-    }
-
     /** What the scripts' native calls get: blocking ones wait for [release]. */
     private class FakeHost : PacHost {
         val release = CompletableDeferred<Unit>()
@@ -484,6 +479,48 @@ class PacEngineAppleTest {
             address = "b"
             AppleSystemProxyResolver.onNetworkChanged()
             assertEquals("b", evaluated(top))
+        }
+
+    /**
+     * Each download has a connection of its own, closed with it, also when the server would keep it open: a connection
+     * of the last network leads to that network's server, so a download after a change never goes over one. Nor does the
+     * next download when the engine saw no change.
+     */
+    @Test fun negative_aDownloadNeverUsesTheConnectionOfAnEarlierOne() =
+        keepAliveServer({ n -> answering("conn$n.test") }) { url, ended ->
+            var now = 0L
+            PacScripts.nowForTest = { now }
+
+            suspend fun ask() = evaluated(auto(wpad = true), wpadUrls = listOf(url))
+            assertEquals("conn1.test", ask())
+            assertEquals("conn1.test", ask(), "kept on the same network")
+            AppleSystemProxyResolver.onNetworkChanged()
+            assertEquals("conn2.test", ask())
+            now += PacScripts.DISCOVERED_TTL_MILLIS
+            assertEquals("conn3.test", ask())
+            assertEquals(3, PacScripts.downloads)
+            ended.first { it == 3 } // no connection stays open
+        }
+
+    /**
+     * A network change while a download waits on the last network's connection: the next lookup gets the script over a new
+     * one, and the old connection closes once its lookup is given up.
+     */
+    @Test fun negative_aNetworkChangeDuringADownloadLeavesItsConnectionBehind() =
+        CompletableDeferred<Unit>().let { asked ->
+            keepAliveServer({ n -> if (n == 1) null.also { asked.complete(Unit) } else answering("conn$n.test") }) { url, ended ->
+                coroutineScope {
+                    // its lookup has time enough to be still waiting when it is cancelled
+                    val old = async(Dispatchers.Default) { evaluated(auto(wpad = true), 60_000, listOf(url)) }
+                    asked.await()
+                    AppleSystemProxyResolver.onNetworkChanged()
+                    assertEquals("conn2.test", evaluated(auto(wpad = true), wpadUrls = listOf(url)))
+                    assertTrue(old.isActive, "the old lookup still waits for its server")
+                    old.cancelAndJoin()
+                    ended.first { it == 2 }
+                    assertEquals(true, PacScripts.cachedForTest(url), "the new network's script is kept")
+                }
+            }
         }
 
     /** A script WPAD found is asked for again after 5 minutes, as detection on Windows; the settings' own URL after 30. */
@@ -1101,6 +1138,48 @@ class PacEngineAppleTest {
                 assertEquals(2, PacScripts.downloads)
             }
         }
+
+    /**
+     * A server that keeps its connections open and answers each request with [script] of the connection's number (from 1;
+     * null: never), at the URL given to [block] with the count of the connections the client closed.
+     */
+    private fun keepAliveServer(
+        script: (Int) -> String?,
+        block: suspend (String, StateFlow<Int>) -> Unit,
+    ) = runBlocking {
+        val selector = SelectorManager(Dispatchers.IO)
+        val listener = bindTcp(selector, "127.0.0.1", 0)
+        val ended = MutableStateFlow(0)
+        val server =
+            launch(Dispatchers.IO) {
+                var connections = 0
+                while (true) {
+                    val s = listener.accept()
+                    val n = ++connections
+                    launch {
+                        s.use {
+                            val input = s.openReadChannel()
+                            val output = s.openWriteChannel(autoFlush = true)
+                            runCatching {
+                                while (input.readLine(LineEnding.Lenient) != null) {
+                                    while (input.readLine(LineEnding.Lenient)?.isNotEmpty() == true) continue
+                                    val body = script(n) ?: continue
+                                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n$body")
+                                }
+                            }
+                        }
+                        ended.update { it + 1 }
+                    }
+                }
+            }
+        try {
+            withTimeout(60.seconds) { block("http://127.0.0.1:${(listener.localAddress as InetSocketAddress).port}/wpad.dat", ended) }
+        } finally {
+            server.cancelAndJoin()
+            listener.close()
+            selector.close()
+        }
+    }
 
     /** Serves [body] with [status] to [connections] connections, one request each, recording the request lines. */
     private suspend fun servePac(

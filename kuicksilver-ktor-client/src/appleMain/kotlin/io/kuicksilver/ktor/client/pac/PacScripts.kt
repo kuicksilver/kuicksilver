@@ -59,7 +59,7 @@ internal const val PAC_MAX_SCRIPT_BYTES: Int = 1 shl 20
  * download, or an answer that is no script ([notAScript]), for [FAILURE_TTL_MILLIS] (so a missing or hanging script costs
  * one attempt a minute, not one per request). A network change the engine sees forgets them all. Lookups of a URL whose
  * download is under way wait for that download (one per URL at a time). `http:` and `https:` URLs are fetched directly, never through a proxy (as browsers fetch them), with the engine's TLS and the
- * platform's trust, redirects followed, and the body read only up to [PAC_MAX_SCRIPT_BYTES] (a larger Content-Length is
+ * platform's trust, each download over connections of its own ([client]), redirects followed, and the body read only up to [PAC_MAX_SCRIPT_BYTES] (a larger Content-Length is
  * refused before the body); `file:` URLs are read from the file system unless discovered; anything else, or a
  * larger script, is a failure.
  */
@@ -117,10 +117,11 @@ internal object PacScripts {
     /** Downloads started (tests). */
     val downloads: Int get() = downloadCount.load()
 
-    /** The client that downloads every script, made on first use and kept for the process (tests). */
-    internal val clientForTest: HttpClient get() = client
-
-    private val client by lazy {
+    /**
+     * The client of one download, closed with it: a connection kept open, HTTP/1.1 or HTTP/2, would lead the next download
+     * to the server of the network it was made on, whatever the script's host is on the network of that download.
+     */
+    private fun client(): HttpClient =
         HttpClient(Kuicksilver) {
             expectSuccess = false
             followRedirects = true
@@ -130,7 +131,6 @@ internal object PacScripts {
                 connectTimeout = (PAC_TIMEOUT_MILLIS / 1000).seconds
             }
         }
-    }
 
     /**
      * The script at [url], from the cache or downloaded within [timeoutMillis]; null when it cannot be had. Lookups of a
@@ -250,12 +250,14 @@ internal object PacScripts {
 
             "http", "https" -> {
                 try {
-                    client.prepareGet(u).execute { r ->
-                        if (r.status.value != 200) return@execute null
-                        // a declared length above the cap is refused before the body is read
-                        if ((r.contentLength() ?: 0L) > PAC_MAX_SCRIPT_BYTES) return@execute null
-                        val bytes = r.bodyAsChannel().readBuffer(PAC_MAX_SCRIPT_BYTES + 1L).readByteArray()
-                        if (bytes.size > PAC_MAX_SCRIPT_BYTES) null else bytes.decodeToString()
+                    client().use { client ->
+                        client.prepareGet(u).execute { r ->
+                            if (r.status.value != 200) return@execute null
+                            // a declared length above the cap is refused before the body is read
+                            if ((r.contentLength() ?: 0L) > PAC_MAX_SCRIPT_BYTES) return@execute null
+                            val bytes = r.bodyAsChannel().readBuffer(PAC_MAX_SCRIPT_BYTES + 1L).readByteArray()
+                            if (bytes.size > PAC_MAX_SCRIPT_BYTES) null else bytes.decodeToString()
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e

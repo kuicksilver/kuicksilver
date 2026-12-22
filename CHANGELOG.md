@@ -979,7 +979,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Chrome, and other scripts run meanwhile.
 - Ktor client, macOS and iOS: a network change the engine sees (`network { networkId }`, `http3 { migration }`) forgets
   the PAC scripts of the last network and the downloads that failed there; a script WPAD found is kept for 5 minutes
-  instead of 30 in any case.
+  instead of 30 in any case. Each download of a script has a connection of its own, so none is asked of the last
+  network's server over a connection that stayed open.
 - Ktor client, macOS and iOS: a PAC or WPAD download that hangs for the lookup's whole 5 seconds is remembered as failed
   for a minute, as documented, so the following requests do not wait for it again; and an answer that is no script (a
   captive portal's page) counts as a failed download instead of being kept for 30 minutes, WPAD going on with its next

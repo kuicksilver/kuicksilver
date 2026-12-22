@@ -554,7 +554,8 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   one download per URL at a time; scripts are cached 30 min, those WPAD found 5 min, failures and timed-out downloads
   1 min (a lookup cancelled for another reason records nothing and does not disturb the others waiting for the
   download), and so is an answer that does not load as a script (a captive portal's page). A network change the engine
-  sees forgets them all, with the contexts of the scripts, so one network's script does not route another's requests.
+  sees forgets them all, with the contexts of the scripts, and each download has connections of its own, closed with it
+  (one kept open would lead to the last network's server), so one network's script does not route another's requests.
   WPAD runs only when the system settings say "auto discover": a DHCP option 252 URL only if `http` or `https` (never `file`), then
   `wpad.<domain>` for each configured DNS search domain exactly (the engine never walks up to a parent domain, so
   `corp.example.co.uk` never leads to `wpad.co.uk`; but a search domain from DHCP or the settings is used as given, so
@@ -604,6 +605,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   `.negative_plainHttpPacUrlGetsTheOriginEvenWhenNamed`, `.negative_slowPreparationIsNotARunaway`,
   `.negative_aCallerGoneDuringPreparationLeavesNoRun`, `.negative_aNulDoesNotEndTheScript`, `.negative_aNulInTheAnswerFailsTheRun`,
   `.negative_aNulInADnsNameResolvesNothing`, `.negative_aNetworkChangeForgetsTheLastNetworksScripts`,
+  `.negative_aDownloadNeverUsesTheConnectionOfAnEarlierOne`, `.negative_aNetworkChangeDuringADownloadLeavesItsConnectionBehind`,
   `.negative_aLookupsHangingDownloadIsRemembered`, `.negative_anAnswerThatIsNoScriptIsAFailedDownload`,
   `.negative_interruptedRunsShareTheLimitsOfOneLookup`, `.negative_aLookupCancelledDuringItsDnsWaitLeavesNothing`,
   `.negative_aScriptThatCatchesTheDnsInterruptionGetsTheAnswer` (macOS);
