@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: a start that fails, or that is stopped before it is done, has closed the TCP socket and the HTTP/3 endpoint
+  of every connector when it returns, those that were still binding included. A UDP port could stay bound for the life of
+  the process, and the next start in it failed with "address already in use".
 - Ktor server: the HTTP/3 accept loop starts once its listener is registered, so a client that finished its handshake
   while the server was still starting is served whatever the threads' timing.
 - Ktor server: with several TLS connectors, the HTTP/3 side of each always has its own connector's TLS (identity, client

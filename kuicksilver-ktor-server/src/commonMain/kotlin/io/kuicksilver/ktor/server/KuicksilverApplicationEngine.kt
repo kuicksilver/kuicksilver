@@ -911,7 +911,6 @@ public class KuicksilverApplicationEngine(
             }
         }
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun initServerJob(): Job {
         val stopRequest = stopRequest
         val startupJob = startupJob
@@ -981,14 +980,16 @@ public class KuicksilverApplicationEngine(
                     resolvedConnectorsDeferred.complete(resolved)
                 } catch (cause: Throwable) {
                     servers.forEach { it.rootJob.cancel() }
+                    // their sockets are released before the start throws, so that another one can bind the ports: a connector
+                    // still binding notices the cancellation only afterwards, and closes what it bound itself ([startTcp])
+                    withContext(NonCancellable) {
+                        withTimeoutOrNull(RELEASE_WAIT) { servers.forEach { it.rootJob.join() } }
+                            ?: logGuarded { log.warn("a connector of the failed start was not released within $RELEASE_WAIT") }
+                    }
                     // connectors that never started are no part of the probe's count
                     servers.forEach { tcpConnectionsForProbe -= it.connections }
                     servers.forEach { tcpLimitsForProbe -= it.limits }
                     servers.forEach { tcpSelectorsForTest -= it.selector }
-                    // an endpoint bound next to its TCP socket but not yet serving (another connector failed) is closed here
-                    servers.forEach { srv ->
-                        runCatching { srv.h3Endpoint.getCompleted() }.getOrNull()?.let { e -> if (h3.none { it.endpoint === e }) e.close() }
-                    }
                     h3.forEach {
                         it.acceptJob.cancel()
                         it.connections.cancel()
