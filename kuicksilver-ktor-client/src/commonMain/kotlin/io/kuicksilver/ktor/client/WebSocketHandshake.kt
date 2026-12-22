@@ -85,6 +85,7 @@ internal fun checkWebSocketUpgrade(
  * 101, or of the 2xx of RFC 9220, where RFC 8441 section 5 keeps both "as defined in RFC 6455"). Fails the handshake
  * with [WebSocketException] (RFC 6455 section 4.1: the client fails the connection), before a session is opened, when
  * the answer has more than one of either field (section 11.3: they MUST NOT appear more than once in a response), an
+ * extensions field outside its grammar (section 9.1: "MUST immediately _Fail the WebSocket Connection_"), an
  * extension the request did not offer (step 5), or a subprotocol the request did not offer (step 6), more than one
  * included; also for an answer to `PerMessageDeflate`'s offer that RFC 7692 section 7 makes the client fail, and one that
  * accepts two installed extensions claiming the same RSV bit (section 5: a PMCE and another user of RSV1). The
@@ -103,8 +104,11 @@ internal fun webSocketAfterHandshake(
         )
     }
     checkSubprotocol(request, responseProtocols)
-    val offered = webSocketExtensionNames(request.allHeaders(HttpHeaders.SecWebSocketExtensions))
-    val accepted = webSocketExtensionNames(responseExtensions)
+    // a malformed field of the application's own offers nothing
+    val offered = webSocketExtensionNames(request.allHeaders(HttpHeaders.SecWebSocketExtensions)).orEmpty()
+    val accepted =
+        webSocketExtensionNames(responseExtensions)
+            ?: handshakeFailure("the response's Sec-WebSocket-Extensions is malformed (RFC 6455 section 9.1)")
     val unoffered = accepted.filter { it !in offered }
     if (unoffered.isNotEmpty()) {
         handshakeFailure(

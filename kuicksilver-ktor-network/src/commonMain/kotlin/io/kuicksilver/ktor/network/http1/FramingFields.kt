@@ -112,7 +112,7 @@ public const val CONTENT_LENGTH_TOO_LARGE: Long = Long.MAX_VALUE
 private fun isOws(c: Char) = c == ' ' || c == '\t'
 
 /** tchar (RFC 9110 section 5.6.2). */
-private fun isTchar(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "!#$%&'*+-.^_`|~"
+internal fun isTchar(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "!#$%&'*+-.^_`|~"
 
 /** obs-text (RFC 9110 section 5.5): a byte above 0x7F, here a decoded character above U+007F. */
 private fun isObsText(c: Char) = c.code >= 0x80

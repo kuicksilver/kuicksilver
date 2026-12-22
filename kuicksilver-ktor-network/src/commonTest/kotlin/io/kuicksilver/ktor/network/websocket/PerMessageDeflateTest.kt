@@ -336,7 +336,40 @@ class PerMessageDeflateTest {
         assertFailsWith<ProtocolViolationException> { c.clientNegotiation(parseWebSocketExtensions("permessage-deflate")) }
     }
 
+    /**
+     * An answer that does not match the ABNF of RFC 6455 section 9.1 fails the connection, whichever extension reads it: an
+     * empty parameter, a Unicode space (no OWS) or a comma, a semicolon or nothing inside a quoted-string, which must be a
+     * token once unescaped.
+     */
+    @Test fun negative_anAnswerOutsideTheGrammarFails() {
+        for (response in listOf(
+            "permessage-deflate;",
+            "permessage-deflate; ; server_no_context_takeover",
+            "permessage-deflate;\u00a0server_no_context_takeover",
+            "permessage-deflate; server_max_window_bits=\"10",
+            "permessage-deflate; server_max_window_bits=\"\"",
+            "x; a=\"b, permessage-deflate, c\"",
+            "",
+        )) {
+            assertFailsWith<ProtocolViolationException>("'$response'") { PerMessageDeflate.install {}.clientInflate(listOf(response)) }
+            assertFailsWith<ProtocolViolationException>("'$response'") {
+                negotiatedWebSocketInflate(listOf(response), client = true, maxMessageSize = 1)
+            }
+        }
+        val inflate = PerMessageDeflate.install {}.clientInflate(listOf(" , permessage-deflate ;\tserver_max_window_bits = \"1\\0\" ,"))
+        assertEquals(false, inflate?.noContextTakeover, "OWS, empty list elements and a quoted value are in the grammar")
+    }
+
     // ---- the server side
+
+    /** An empty parameter is no parameter of RFC 6455 section 9.1: such an offer is declined, such an answer refused. */
+    @Test fun negative_anEmptyParameterIsInvalid() {
+        assertEquals(emptyList(), serverAnswer("permessage-deflate;"))
+        assertEquals(emptyList(), serverAnswer("permessage-deflate; ; server_no_context_takeover"))
+        assertFailsWith<ProtocolViolationException> {
+            PerMessageDeflate.install {}.clientNegotiation(parseWebSocketExtensions("permessage-deflate;"))
+        }
+    }
 
     private fun serverAnswer(
         offer: String,

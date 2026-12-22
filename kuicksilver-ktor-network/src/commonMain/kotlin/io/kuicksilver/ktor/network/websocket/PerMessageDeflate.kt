@@ -12,11 +12,11 @@ import io.ktor.websocket.ProtocolViolationException
 import io.ktor.websocket.WebSocketExtension
 import io.ktor.websocket.WebSocketExtensionFactory
 import io.ktor.websocket.WebSocketExtensionHeader
-import io.ktor.websocket.parseWebSocketExtensions
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.ktor.network.SentCompression
 import io.kuicksilver.ktor.network.Utf8Validator
+import io.kuicksilver.ktor.network.parseWebSocketExtensionList
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
 import kotlin.concurrent.atomics.AtomicInt
@@ -319,7 +319,7 @@ public class PerMessageDeflate internal constructor(
      */
     @InternalKuicksilverApi
     public fun clientInflate(responseValues: List<String>): WebSocketInflate? =
-        clientAgreement(responseValues.flatMap { parseWebSocketExtensions(it) })?.let {
+        clientAgreement(answeredExtensions(responseValues))?.let {
             WebSocketInflate(it.inboundNoContextTakeover, config.maxInflatedMessageSize)
         }
 
@@ -396,10 +396,7 @@ public fun negotiatedWebSocketInflate(
     client: Boolean,
     maxMessageSize: Long,
 ): WebSocketInflate? {
-    val accepted =
-        responseValues
-            .flatMap { parseWebSocketExtensions(it) }
-            .filter { it.name.trimOws().equals(PERMESSAGE_DEFLATE, ignoreCase = true) }
+    val accepted = answeredExtensions(responseValues).filter { it.name.trimOws().equals(PERMESSAGE_DEFLATE, ignoreCase = true) }
     if (accepted.isEmpty()) return null
     if (accepted.size >
         1
@@ -411,6 +408,12 @@ public fun negotiatedWebSocketInflate(
             ?: throw ProtocolViolationException("Invalid permessage-deflate response: an unknown, repeated or malformed parameter")
     return WebSocketInflate(if (client) p.serverNoContextTakeover else p.clientNoContextTakeover, maxMessageSize)
 }
+
+/** The extensions of an answer; one outside the grammar fails with [ProtocolViolationException] (RFC 6455 section 9.1). */
+@InternalKuicksilverApi
+private fun answeredExtensions(responseValues: List<String>): List<WebSocketExtensionHeader> =
+    parseWebSocketExtensionList(responseValues)
+        ?: throw ProtocolViolationException("a Sec-WebSocket-Extensions value outside the grammar of RFC 6455 section 9.1")
 
 /**
  * Whether [extension] is Ktor's own `WebSocketDeflateExtension` (JVM and Android only; a final class, so an `is` check
@@ -497,7 +500,7 @@ private class DeflateParameters(
 
 /**
  * The parameters of [element] (an offer, or a [response]), or null when one is unknown, repeated or has an invalid value
- * (RFC 7692 sections 5.1 and 7.1): the `*_no_context_takeover` ones take no value; `server_max_window_bits` takes one,
+ * (RFC 7692 sections 5.1 and 7.1), an empty one included (RFC 6455 section 9.1): the `*_no_context_takeover` ones take no value; `server_max_window_bits` takes one,
  * `client_max_window_bits` may go without in an offer; a value (also as a quoted-string) is 8 to 15 without leading zeros.
  */
 private fun parseParameters(
@@ -510,7 +513,6 @@ private fun parseParameters(
     var clientMaxWindowBits: Int? = null
     val seen = HashSet<String>()
     for (parameter in element.parameters) {
-        if (parameter.trimOws().isEmpty()) continue
         val eq = parameter.indexOf('=')
         val name = (if (eq < 0) parameter else parameter.substring(0, eq)).trimOws().lowercase()
         val value = if (eq < 0) null else unquote(parameter.substring(eq + 1).trimOws()) ?: return null

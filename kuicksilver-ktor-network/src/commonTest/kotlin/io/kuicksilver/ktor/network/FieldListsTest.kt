@@ -5,6 +5,7 @@ package io.kuicksilver.ktor.network
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The list rules of RFC 9110 section 5.6.1 as [fieldListElements] and [connectionOptions] apply them. */
@@ -28,16 +29,52 @@ class FieldListsTest {
 
     /**
      * The names of `Sec-WebSocket-Extensions` (RFC 6455 section 9.1) lose SP and HTAB around them, never another Unicode
-     * space (RFC 9110 section 5.6.3): "\u00a0permessage-deflate" is not the name "permessage-deflate". Before, Kotlin's
-     * `trim()` made it one.
+     * space (RFC 9110 section 5.6.3): "\u00a0permessage-deflate" is not the name "permessage-deflate" but no token, so the
+     * whole value is malformed.
      */
     @Test fun negative_webSocketExtensionNamesTrimOwsOnly() {
         assertEquals(
             listOf("permessage-deflate", "x-a"),
             webSocketExtensionNames(listOf(" permessage-deflate ;\tclient_max_window_bits,\tX-A ")),
         )
-        assertEquals(listOf("\u00a0permessage-deflate"), webSocketExtensionNames(listOf("\u00a0permessage-deflate")))
-        assertEquals(listOf("x-a\u2003"), webSocketExtensionNames(listOf("x-a\u2003; p=1")))
+        assertNull(webSocketExtensionNames(listOf("\u00a0permessage-deflate")))
+        assertNull(webSocketExtensionNames(listOf("x-a\u2003; p=1")))
+    }
+
+    /**
+     * The grammar of RFC 6455 section 9.1 with the list and LWS rules of RFC 2616: fields combine into one list, empty list
+     * elements are skipped, a quoted value is unescaped, and what is left is what the peer wrote.
+     */
+    @Test fun webSocketExtensionListsAreReadAsTheirGrammarSays() {
+        fun read(vararg values: String) =
+            parseWebSocketExtensionList(values.toList())?.map { (listOf(it.name) + it.parameters).joinToString(";") }
+
+        assertEquals(emptyList(), read(), "no field")
+        assertEquals(listOf("foo", "bar;baz=2"), read("foo", "bar; baz=2"))
+        assertEquals(read("foo", "bar; baz=2"), read("foo, bar; baz=2"), "split fields are the same list (section 9.1)")
+        assertEquals(
+            listOf("mux;max-channels=4;flow-control", "deflate-stream"),
+            read("mux; max-channels=4; flow-control,\t deflate-stream"),
+        )
+        assertEquals(listOf("x", "y"), read(",, x ,\t,", "", "y,"))
+        assertEquals(listOf("x;a=15;b"), read("x ;a\t= \"1\\5\" ; b"))
+        assertEquals(listOf("Foo;Bar=Baz"), read("Foo;Bar=Baz"), "the case is kept")
+    }
+
+    /** What the grammar has no place for makes the whole value malformed, wherever in the fields it stands. */
+    @Test fun negative_aWebSocketExtensionListOutsideTheGrammarIsMalformed() {
+        val outside =
+            """||,|x;|x;;a|x; ;a|;a|x;a,;|x y|x;a b|x;a=|x;=1|x;a=1=2|x;a="1|x;a=1"|x;a=""|x;a="1,2"|x;a="1;2"|x;a="1 2"|x;a="1"2|""" +
+                """x;a="1\|x;a="1\"|x=1|"x"|x;"a"|x/y"""
+        for (value in outside.split('|') + listOf(" ", "x\u00a0", "x;\u2003a", "\u00e9", "x\u0000")) {
+            assertNull(parseWebSocketExtensionList(listOf(value)), "'$value'")
+            if (value.any { it != ',' && it != ' ' }) {
+                assertNull(
+                    parseWebSocketExtensionList(listOf("ok", value)),
+                    "'$value' in a second field",
+                )
+            }
+        }
     }
 
     /** Random lists of tokens with empty elements and OWS mixed in read back as their tokens, whatever the split. */

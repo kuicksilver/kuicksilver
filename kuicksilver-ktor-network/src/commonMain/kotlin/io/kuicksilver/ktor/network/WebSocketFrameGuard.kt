@@ -53,59 +53,6 @@ public const val WS_RSV3: Int = 0x10
 public const val WS_RSV_ALL: Int = WS_RSV1 or WS_RSV2 or WS_RSV3
 
 /**
- * The extension names of `Sec-WebSocket-Extensions` field values (RFC 6455 section 9.1: a comma-separated list of
- * `name; param; param=value`), lower-cased, in order; a comma inside a quoted parameter value does not split the list.
- */
-@InternalKuicksilverApi
-public fun webSocketExtensionNames(values: List<String>): List<String> {
-    val names = ArrayList<String>()
-    for (value in values) {
-        var quoted = false
-        var escaped = false
-        var inName = true
-        val name = StringBuilder()
-
-        fun end() {
-            val n = name.toString().trim(' ', '\t').lowercase()
-            if (n.isNotEmpty()) names += n
-            name.clear()
-            inName = true
-        }
-        for (c in value) {
-            when {
-                escaped -> {
-                    escaped = false
-                }
-
-                quoted && c == '\\' -> {
-                    escaped = true
-                }
-
-                c == '"' -> {
-                    quoted = !quoted
-                }
-
-                quoted -> {}
-
-                c == ',' -> {
-                    end()
-                }
-
-                c == ';' -> {
-                    inName = false
-                }
-
-                inName -> {
-                    name.append(c)
-                }
-            }
-        }
-        end()
-    }
-    return names
-}
-
-/**
  * The RSV bits a peer's frames may set after a handshake in which [offered] extensions were requested and [accepted]
  * ones answered ([webSocketExtensionNames]); an extension counts only when it is in both. `permessage-deflate` (RFC 7692)
  * gives RSV1. Another extension gives the bits its factory declares when one of the [installed] Ktor extensions answers

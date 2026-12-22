@@ -25,6 +25,7 @@ import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.network.tls
+import io.kuicksilver.ktor.network.websocket.PerMessageDeflate
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -85,6 +86,48 @@ class ServerWebSocketHandshakeTest {
     @Test fun negative_missingVersionGets400() = refused("400", key)
 
     @Test fun negative_twoVersionFieldsGet400() = refused("400", "$key$version$version")
+
+    /**
+     * RFC 6455 section 9.1: a `Sec-WebSocket-Extensions` outside its grammar fails the handshake, also when only the second
+     * field is, while an offer the server cannot use is declined (`ServerDeflateTest.invalidOfferDeclined`).
+     */
+    @Test fun negative_malformedExtensionsGet400() = refused("400", "$key${version}Sec-WebSocket-Extensions: permessage-deflate;\r\n")
+
+    @Test fun negative_malformedExtensionsInASecondFieldGet400() =
+        refused(
+            "400",
+            "$key${version}Sec-WebSocket-Extensions: permessage-deflate\r\nSec-WebSocket-Extensions: x; a=\"b, c\"\r\n",
+        )
+
+    @Test fun negative_malformedExtensionsGet400H3() =
+        h3Refused(Http3Headers.of("sec-websocket-version" to "13", "sec-websocket-extensions" to "permessage-deflate;"))
+
+    /**
+     * RFC 6455 sections 11.3.2 and 11.3.4: a list field split over several is "logically the same as a single" one. The
+     * extension and the subprotocol the server can use stand in the second fields.
+     */
+    @Test fun offersInASecondFieldAreRead() =
+        serverTest {
+            val (server, port) =
+                tlsServer {
+                    install(WebSockets) { extensions { install(PerMessageDeflate) } }
+                    routing { webSocket("/ws", protocol = "chat") { for (frame in incoming) if (frame is Frame.Text) send(frame) } }
+                }
+            try {
+                val fields =
+                    "$key${version}Sec-WebSocket-Extensions: x-other\r\nSec-WebSocket-Protocol: superchat\r\n" +
+                        "Sec-WebSocket-Extensions: permessage-deflate\r\nSec-WebSocket-Protocol: chat\r\n"
+                h1(port, fields = fields) { _, r ->
+                    assertEquals("HTTP/1.1 101 Switching Protocols", r.readLine(LineEnding.Lenient))
+                    val head = mutableListOf<String>()
+                    while (true) head += r.readLine(LineEnding.Lenient)?.takeIf { it.isNotEmpty() } ?: break
+                    assertTrue("Sec-WebSocket-Extensions: permessage-deflate" in head.map { it.trimEnd() }, "$head")
+                    assertTrue("Sec-WebSocket-Protocol: chat" in head, "$head")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
 
     /**
      * RFC 6455 section 4.2.2, /version/: a version the server does not understand gets "an appropriate HTTP error code

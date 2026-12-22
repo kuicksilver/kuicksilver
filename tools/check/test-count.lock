@@ -2695,6 +2695,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebSocke
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebSocketHandshakeTest.negative_connectionWithoutUpgradeTokenFailsTheHandshake
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebSocketHandshakeTest.negative_eachConnectionGetsANewKey
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebSocketHandshakeTest.negative_frameOverTheLimitClosesWith1009
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebSocketHandshakeTest.negative_malformedExtensionsFailTheHandshake
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebSocketHandshakeTest.negative_missingAcceptFailsTheHandshake
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebSocketHandshakeTest.negative_missingConnectionFailsTheHandshake
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebSocketHandshakeTest.negative_missingUpgradeFailsTheHandshake
@@ -3564,10 +3565,12 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CloseWhileWr
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CloseWhileWritingTest.negative_closeWhileAWriteWaitsForRoomEndsItAsClosed
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CloseWhileWritingTest.tlsCloseSendsEverythingQueuedBeforeCloseNotify
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.EngineSelectorTest.socketClosedWhileTheSelectorIsIdleIsReleased
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.negative_aWebSocketExtensionListOutsideTheGrammarIsMalformed
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.negative_elementsSurviveEmptyElementsOwsAndLineSplits
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.negative_emptyListsHaveNoElements
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.negative_webSocketExtensionNamesTrimOwsOnly
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.randomListsReadBackAsTheirTokens
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.webSocketExtensionListsAreReadAsTheirGrammarSays
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.aFirstWaitsTheResolutionDelayForAaaa
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.aaaaFirstStartsIpv6AtOnceWithoutWaitingForA
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.brokenIpv6FallsBackToIpv4AfterTheAttemptDelay
@@ -3872,6 +3875,8 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.Pe
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.PerMessageDeflateTest.fragmentedSendSetsRsv1OnFirstFrameOnly
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.PerMessageDeflateTest.messageAtTheLimitPasses
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.PerMessageDeflateTest.messagesBelowMinSizeAreSentUncompressed
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.PerMessageDeflateTest.negative_anAnswerOutsideTheGrammarFails
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.PerMessageDeflateTest.negative_anEmptyParameterIsInvalid
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.PerMessageDeflateTest.negative_compressedTextThatIsNotUtf8IsRefused
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.PerMessageDeflateTest.negative_corruptDeflateStreamFails
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.websocket.PerMessageDeflateTest.negative_dataAfterFinalBlockFails
@@ -4118,6 +4123,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeaders
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeadersTest.negative_webSocketUpgradeHostDropsUserinfo
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeadersTest.ownHostFieldKeptAndNoneWithoutAuthority
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeadersTest.splitCookiesJoinedTheSameOnEveryPath
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeadersTest.splitWebSocketListsAreJoinedForAnUpgrade
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerClientCaReloadTest.tcpAndQuicVerifyAgainstTheReloadedBundleKeepOpenConnections
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.aConnectorsTlsOverridesTheEnginesAndInheritsTheRest
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.aNullValueIsNoSource
@@ -4644,6 +4650,9 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocke
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.negative_frameOverTheLimitClosesWith1009
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.negative_invalidUtf8ClosesWith1007
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.negative_keyNotSixteenBytesGets400
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.negative_malformedExtensionsGet400
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.negative_malformedExtensionsGet400H3
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.negative_malformedExtensionsInASecondFieldGet400
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.negative_messageOverTheConfiguredLimitClosesWith1009
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.negative_missingKeyGets400
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.negative_missingVersionGets400
@@ -4657,6 +4666,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocke
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.negative_unicodeSpaceAroundTheKeyGets400
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.negative_unicodeSpaceAroundTheVersionGets426
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.negative_unreadableOwnAnswerClosesWith1011
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.offersInASecondFieldAreRead
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.owsAroundTheKeyAndVersionIsAccepted
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketHandshakeTest.validHandshakeIsUpgraded
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerWebSocketLargeEchoTest.messagesOf64KiBTo16MiBAreEchoedOneConnectionEach
