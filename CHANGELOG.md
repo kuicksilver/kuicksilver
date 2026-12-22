@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- `Http3Endpoint.shutdown(grace)` sends GOAWAY on every live connection, as the guides say (RFC 9114 section 5.2), so
+  clients stop sending requests, finish the running ones and leave before the grace ends. The application had to call
+  `Http3Connection.goAway()` on each connection itself; doing so still works.
 - HTTP/3: a client stream that is given up before its request was written carries `H3_REQUEST_CANCELLED`, and a
   connection on which HTTP/3 did not start (a cancelled `Http3Endpoint.connect` too) closes with `H3_NO_ERROR`. Both
   carried QUIC's default code 0, which HTTP/3 does not define.

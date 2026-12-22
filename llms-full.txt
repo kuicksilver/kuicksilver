@@ -10252,7 +10252,9 @@ again on a new connection (the Ktor engine does that by itself). Once the reques
 `goAway()` sends GOAWAY(0) and stops issuing requests. `goAway()` may be called from any thread; it runs on the connection's own dispatcher.
 
 `Http3Endpoint.close()` ends every connection at once, without GOAWAY, with `H3_NO_ERROR` (a QUIC endpoint's `close()`
-sends application code 0, which HTTP/3 does not define); `Http3Endpoint.shutdown(grace)` is the graceful way.
+sends application code 0, which HTTP/3 does not define); `Http3Endpoint.shutdown(grace)` is the graceful way: it sends
+GOAWAY on every live connection, also on one that `accept()` returns meanwhile, refuses new clients, and closes what is
+left at the end of the grace.
 
 A peer that keeps sending frames nobody needs (unknown frames on the control stream or on a request stream; reserved
 GREASE frames and empty DATA frames beyond the first 8 of a stream, the control stream included;

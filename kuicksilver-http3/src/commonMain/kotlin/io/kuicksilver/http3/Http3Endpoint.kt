@@ -8,6 +8,7 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http3.runtime.fail
+import io.kuicksilver.native.SpinLock
 import io.kuicksilver.quic.EndpointStats
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicClientConfig
@@ -42,6 +43,31 @@ public class Http3Endpoint private constructor(
     private val endpoint: QuicEndpoint,
     private val serverSettings: Http3Settings,
 ) : AutoCloseable {
+    /** Guards [live] and [stopping]; held for a set operation or a copy, never over a call into a connection. */
+    private val lock = SpinLock()
+
+    /** The connections this endpoint made or accepted, until each is closed: whom [shutdown] sends GOAWAY. */
+    private val live = HashSet<Http3Connection>()
+
+    /** [shutdown] was called: a connection that starts from here on gets its GOAWAY at once. */
+    private var stopping = false
+
+    /** Test hook: the connections [shutdown] would tell. */
+    internal val connectionsForTest: Int get() = lock.withLock { live.size }
+
+    /** [c] is one of this endpoint's connections from now until it is closed. */
+    private fun track(c: Http3Connection): Http3Connection {
+        val told = lock.withLock { stopping.also { live += c } }
+        c.closed.invokeOnCompletion { lock.withLock { live -= c } } // at once when it closed meanwhile
+        if (told) tell(c)
+        return c
+    }
+
+    /** GOAWAY on [c], in its own scope: whatever becomes of the caller, and no longer than the connection. */
+    private fun tell(c: Http3Connection) {
+        c.session.scope.launch { runCatching { c.goAway() } }
+    }
+
     /** The bound UDP address, with the real port when [bind] was given port 0. */
     public val localAddress: InetSocketAddress get() = endpoint.localAddress
 
@@ -89,7 +115,7 @@ public class Http3Endpoint private constructor(
         val c = endpoint.connect(remote, config.toBuilder().apply { this.quic = quic.forHttp3Client(settings) }.build())
         return try {
             requireH3(c)
-            Http3Connection.client(c, settings.withTransport(quic))
+            track(Http3Connection.client(c, settings.withTransport(quic)))
         } catch (e: Throwable) {
             closeUnstarted(c)
             throw e
@@ -145,7 +171,7 @@ public class Http3Endpoint private constructor(
         val c = endpoint.connectEarly(remote, config.toBuilder().apply { this.quic = quic.forHttp3Client(settings) }.build())
         return try {
             if (c.isHandshakeComplete) requireH3(c)
-            Http3Connection.client(earlyTransportForTest?.invoke(c) ?: c, settings.withTransport(quic)).also { h ->
+            track(Http3Connection.client(earlyTransportForTest?.invoke(c) ?: c, settings.withTransport(quic))).also { h ->
                 // 0-RTT: the protocol is settled by the handshake (a resumed session offers its own, a rejected 0-RTT may end elsewhere)
                 if (!c.isHandshakeComplete) {
                     h.session.scope.launch {
@@ -201,7 +227,7 @@ public class Http3Endpoint private constructor(
                 continue
             }
             try {
-                return Http3Connection.server(c, serverSettings)
+                return track(Http3Connection.server(c, serverSettings))
             } catch (e: Throwable) {
                 closeUnstarted(c) // nobody else has it, also when it is this call that was cancelled
                 if (e is CancellationException) throw e
@@ -241,16 +267,26 @@ public class Http3Endpoint private constructor(
     public val stats: EndpointStats get() = endpoint.stats
 
     /**
-     * Graceful shutdown of the QUIC endpoint (`QuicEndpoint.shutdown`): new clients are refused at once, live connections
-     * get [grace] to finish, then the rest close with [code] (H3_NO_ERROR by default). Send GOAWAY on every live connection
-     * ([Http3Connection.goAway]) first or meanwhile, so clients stop sending new requests and finish the ones in flight.
+     * Graceful shutdown (RFC 9114 section 5.2: "Servers SHOULD send a GOAWAY frame when the closing of a connection is known
+     * in advance"): every live connection of this endpoint gets GOAWAY ([Http3Connection.goAway]), and so does one that a
+     * concurrent [accept] still returns, so clients send no new requests and finish the ones in flight, and a client's
+     * connections issue no more. Meanwhile the QUIC endpoint shuts down (`QuicEndpoint.shutdown`): new clients are refused
+     * at once, live connections get [grace] to finish, then the rest close with [code] (H3_NO_ERROR by default).
+     * [Http3Connection.goAway] called by the application too changes nothing.
      */
     @ExperimentalKuicksilverApi
     public suspend fun shutdown(
         grace: Duration,
         code: Long = Http3ErrorCode.NO_ERROR,
         reason: String = "shutdown",
-    ): Unit = endpoint.shutdown(grace, code, reason)
+    ) {
+        lock
+            .withLock {
+                stopping = true
+                live.toList()
+            }.forEach { tell(it) }
+        endpoint.shutdown(grace, code, reason)
+    }
 
     /** The ALPN token and the factory. */
     public companion object {
