@@ -145,7 +145,9 @@ review, 2026-10-13). On Linux and Apple a wildcard (`0.0.0.0` or `::`) opens one
 `IPV6_V6ONLY = 0`: an IPv4 destination leaves as `::ffff:a.b.c.d`, a v4-mapped source is reported as IPv4 (family 4), and a
 `0.0.0.0` request still reports `0.0.0.0` as its local address. A specific address keeps its own family, and IPv6 ones stay
 `IPV6_V6ONLY`. When the dual-stack socket cannot be made (no IPv6 in the kernel, `::` taken), `0.0.0.0` falls back to an
-`AF_INET` socket. Before this, the Ktor client's endpoint on `0.0.0.0:0` could not reach an IPv6 h3 server (the slot was
+`AF_INET` socket; a `::` request whose port is taken on either side fails (`KSL_E_BIND`), since `::` alone with
+`IPV6_V6ONLY` would bind beside the IPv4 holder and never see IPv4 traffic (`udp_v6_wildcard_port_held_on_ipv4_refused`).
+Before this, the Ktor client's endpoint on `0.0.0.0:0` could not reach an IPv6 h3 server (the slot was
 lost, the handshake timed out) and a Ktor server on the default host answered HTTP/3 over IPv4 only while its TCP
 listener took IPv6.
 

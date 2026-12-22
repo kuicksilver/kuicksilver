@@ -1193,6 +1193,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   while such a message is queued, so the session failed, the peer got no `close_notify` and the transport was reset after
   a complete exchange. While a handshake message of the peer has arrived only in part, a close waits for its rest within
   the bound of `shutdown()` and then sends `close_notify` too.
+- UDP on Linux and Apple: opening `::` on an explicit port that an IPv4 socket holds fails with the bind error
+  (`KSL_E_BIND`), as on Windows and as documented. It opened an IPv6-only socket instead, with nothing to tell: a Ktor
+  server on its default host started normally and answered no HTTP/3 over IPv4.
 
 ### Security
 

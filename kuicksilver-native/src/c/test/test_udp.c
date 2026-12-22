@@ -3472,6 +3472,57 @@ void run_udp(void) {
             if (f >= 0)
                 close(f);
         }
+        /* udp_v6_wildcard_port_held_on_ipv4_refused: :: carries IPv4 too, so an explicit port an IPv4 socket holds, on 0.0.0.0 or on
+           127.0.0.1, is refused for :: as well: an IPv6-only socket in its place would never see the IPv4 datagrams for P. The
+           other way round 0.0.0.0 keeps its fallback: with only the IPv6 side of the port taken it opens AF_INET */
+        for (int loopback = 0; loopback < 2; loopback++) {
+            int f = socket(AF_INET, SOCK_DGRAM, 0);
+            struct sockaddr_in a4;
+            memset(&a4, 0, sizeof a4);
+            a4.sin_family = AF_INET;
+            a4.sin_addr.s_addr = htonl(loopback ? INADDR_LOOPBACK : INADDR_ANY);
+            socklen_t l = sizeof a4;
+            CHECK(f >= 0 && bind(f, (struct sockaddr *)&a4, sizeof a4) == 0 &&
+                      getsockname(f, (struct sockaddr *)&a4, &l) == 0,
+                  "an IPv4 socket holds a port");
+            uint16_t port = ntohs(a4.sin_port);
+            uint8_t at6[KSL_UDP_ADDR_LEN] = {6, (uint8_t)(port >> 8), (uint8_t)port};
+            static const int asked[] = {0, KSL_UDP_DF, KSL_UDP_DF | KSL_UDP_REUSEPORT};
+            for (size_t i = 0; i < sizeof asked / sizeof *asked; i++) {
+                uint32_t err = 0;
+                char msg[128] = {0};
+                ksl_udp *w = ksl_udp_open(at6, asked[i], &err, msg, sizeof msg);
+                CHECK(w == NULL && err == KSL_E_BIND, ":: on a port an IPv4 socket holds is refused");
+                if (w)
+                    ksl_udp_close(w);
+            }
+            if (f >= 0)
+                close(f);
+        }
+        for (int tries = 0, opened = 0; !opened;
+             tries++) { /* another process may hold the port for IPv4: then another one */
+            int f = socket(AF_INET6, SOCK_DGRAM, 0), on = 1;
+            struct sockaddr_in6 a6;
+            memset(&a6, 0, sizeof a6);
+            a6.sin6_family = AF_INET6;
+            socklen_t l = sizeof a6;
+            if (f >= 0 && setsockopt(f, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof on) == 0 &&
+                bind(f, (struct sockaddr *)&a6, sizeof a6) == 0 && getsockname(f, (struct sockaddr *)&a6, &l) == 0) {
+                uint8_t at4[KSL_UDP_ADDR_LEN];
+                v4(at4, ntohs(a6.sin6_port));
+                memset(at4 + 3, 0, 4);
+                uint32_t err = 0;
+                char msg[128] = {0};
+                ksl_udp *w = ksl_udp_open(at4, KSL_UDP_DF, &err, msg, sizeof msg);
+                opened = w != NULL || tries == 7;
+                CHECK(w != NULL || !opened, "0.0.0.0 on a port only an IPv6 socket holds opens AF_INET");
+                if (w)
+                    ksl_udp_close(w);
+            } else
+                opened = 1; /* no IPv6 here */
+            if (f >= 0)
+                close(f);
+        }
         /* udp_wildcard_without_ipv6_falls_back: socket(AF_INET6) fails (a host without IPv6): 0.0.0.0 opens AF_INET as before, :: fails */
         {
             ksl_udp_no_ipv6_for_test(1);
