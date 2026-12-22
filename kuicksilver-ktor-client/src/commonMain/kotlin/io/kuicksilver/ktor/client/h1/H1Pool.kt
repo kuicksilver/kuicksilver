@@ -60,6 +60,7 @@ import io.kuicksilver.ktor.client.h2.H2RefusedRoutes
 import io.kuicksilver.ktor.client.h2.h2Exchange
 import io.kuicksilver.ktor.client.h2.h2WebSocket
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
+import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.isSetupTimeout
 import io.kuicksilver.ktor.client.mayCoalesce
 import io.kuicksilver.ktor.client.newRequestDns
@@ -1889,7 +1890,7 @@ internal class H1Pool(
             val configured = configuredHttp11(data, proxy, tunneled)
             val probeFirst = needsTransferEncoding(data) && !configured && !http11Routes.isKnown(key) && !http11Routes.wasProbed(key)
             var bodyJob: BodySender? = null
-            // the whole request went out (headers and a body written in this call); a streamed body says so itself
+            // the whole request went out (headers and a body written in this call); a body sent concurrently says so itself
             val requestOut = CompletableDeferred<Unit>()
             // nothing of an unfinished request is on the connection: before the request's head, or between a complete
             // first-contact probe and the request (prepareFirstContact may fail there)
@@ -1991,8 +1992,8 @@ internal class H1Pool(
 
                         suspend fun sendBody() {
                             bodySent = true
-                            // a streamed body is sent while the response is read (as the CIO engine): the server may answer first
-                            if (data.body.isStreamed() && data.firstContactBody() == null) {
+                            // sent while the response is read: the server may answer first
+                            if (data.sendsBodyConcurrently()) {
                                 bodyJob = sendBodyConcurrently(data, conn, output, callContext)
                             } else {
                                 writeBody(data, output, callContext)
@@ -2200,28 +2201,31 @@ internal class H1Pool(
                 // the request body's own failure is the call's (the exchange then only saw its connection closed), unless
                 // the socket timeout expired: its expiry closed the connection under the body, whose write then failed
                 // with "connection closed" as well, sooner or later than this check, and the timeout is what happened
-                if (e !is SocketTimeoutException) bodyJob?.failure?.let { throw proxyHop(proxy, tunneled, it) }
+                val failure = if (e is SocketTimeoutException) e else bodyJob?.failure ?: e
+                // a streamed body went out, or a part of it did: it is not there to send again
+                if (bodyJob != null && !data.hasBodyInMemory()) throw proxyHop(proxy, tunneled, failure)
                 // a pooled connection the server already closed: one transparent retry on a fresh connection, for an
                 // idempotent request with a replayable body only (a non-idempotent one may have been processed, RFC 9112 section 9.3.1);
                 // a socket timeout is an IOException too, but a slow server, not a closed connection: it is not repeated,
                 // nor is a WebSocket handshake the server did not answer within the connect timeout.
-                // `e !is TlsException` is intentionally not reached for a TLS failure read through the connection's channel
+                // `failure !is TlsException` is intentionally not reached for a TLS failure read through the connection's channel
                 // (it arrives wrapped): a TLS failure on a reused connection is the stale-connection case this retry is for
                 // It is the call's one repeat of a request that went out (claimSentRepeat): after another one (HTTP/3's
                 // fallback, an endpoint's repeat) the closed connection is the call's failure (RFC 9110 section 9.2.2)
                 // A connection already given back was not closed: the response came, and the failure is of its hand-over
-                if (reused && first && bodyJob == null && !hold.given &&
-                    (e is ClosedReadChannelException || e is kotlinx.io.IOException) && e !is TlsException &&
-                    e !is SocketTimeoutException && e !is io.ktor.client.network.sockets.ConnectTimeoutException &&
+                if (reused && first && !hold.given &&
+                    (failure is ClosedReadChannelException || failure is kotlinx.io.IOException) && failure !is TlsException &&
+                    failure !is SocketTimeoutException && failure !is io.ktor.client.network.sockets.ConnectTimeoutException &&
                     data.claimSentRepeat(replayable = true)
                 ) {
                     first = false
                     attempt++
                     val number = data.countRepeat(attempt)
-                    events.emit("retry") { retry(data, number, e) }
+                    bodyJob?.job?.cancel() // its connection is closed
+                    events.emit("retry") { retry(data, number, failure) }
                     continue
                 }
-                throw proxyHop(proxy, tunneled, e)
+                throw proxyHop(proxy, tunneled, failure)
             }
         }
     }
@@ -2902,13 +2906,34 @@ internal fun KuicksilverEngineConfig.poolLimits(): PoolLimits =
 
 internal fun kotlin.time.Duration.toMillisOrMax(): Long = if (isInfinite()) Long.MAX_VALUE else inWholeMilliseconds
 
-/** A body that streams (its end is not known up front): sent concurrently with reading the response. */
+/** A body that streams: it is made as it is sent. */
 private fun OutgoingContent.isStreamed(): Boolean =
     when (this) {
         is OutgoingContent.ContentWrapper -> delegate().isStreamed()
         is OutgoingContent.ReadChannelContent, is OutgoingContent.WriteChannelContent -> true
         else -> false
     }
+
+/** The request's body is bytes held in memory (the content's, or a stream buffered on first contact): there to send again. */
+private fun HttpRequestData.hasBodyInMemory(): Boolean = firstContactBody() != null || !body.isStreamed()
+
+/**
+ * Whether the request's body goes out in a coroutine of its own while the response is read. RFC 9112 section 9.5: "A client
+ * sending a message body SHOULD monitor the network connection for an error response while it is transmitting the
+ * request." A streamed body always; bytes in memory when they are more than [INLINE_BODY_LIMIT], or of a length their
+ * content does not say. Smaller ones, which a connection's buffers take at once, are written before the response is
+ * looked at.
+ */
+private fun HttpRequestData.sendsBodyConcurrently(): Boolean {
+    firstContactBody()?.let { return it.size > INLINE_BODY_LIMIT }
+    if (body.isStreamed()) return true
+    val content = body.unwrap()
+    if (content is OutgoingContent.NoContent) return false
+    return (content.contentLength ?: Long.MAX_VALUE) > INLINE_BODY_LIMIT
+}
+
+/** The largest body in memory that is written before the response is looked at ([sendsBodyConcurrently]): 64 KiB. */
+private const val INLINE_BODY_LIMIT = 65_536L
 
 /**
  * RFC 8305 section 8, the Minimum Connection Attempt Delay: "Recommended to be 100 milliseconds. MUST NOT be less than 10

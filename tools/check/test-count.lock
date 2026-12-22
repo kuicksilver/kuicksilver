@@ -3242,6 +3242,14 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.SvcbResolu
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.SvcbResolutionTest.recordsCarriedByAnEarlierAnswerAreUsedWithoutAQuery
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1AfterResponseTest.everyKindOfResponse
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1AfterResponseTest.negative_connectionListsFollowTheListRules
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ByteBodyTest.aBodyTakenWholeKeepsTheConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ByteBodyTest.aBodyThatKeepsMovingRestartsTheSocketTimeout
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ByteBodyTest.anAnswerAfterContinueIsReadWhileTheBodyGoesOut
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ByteBodyTest.anEarlyAnswerFromAServerThatStoppedReadingIsTheCalls
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ByteBodyTest.anEarlyAnswerWithConnectionCloseStopsTheUpload
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ByteBodyTest.negative_aBodyOfAnotherLengthIsNotRepeated
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ByteBodyTest.negative_aCallCancelledDuringTheUploadClosesTheConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ByteBodyTest.negative_aStaleConnectionIsReplacedForBytesOfAnySize
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.aCloseDelimitedBodyEndedByTheCloseStaysCompleteWhenItsCallEnds
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.aContentLengthBodyReadToItsEndStaysCompleteWhenItsCallEnds
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1CancelledBodyTest.negative_aBodyCancelledWithAJobsCancellationKeepsTheCause

@@ -172,6 +172,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine, HTTP/1.1: a request body of bytes or text above 64 KiB is sent while the response is read, as a
+  streamed one is (RFC 9112 section 9.5). A server that answers early (413, 401) and stops reading now gives the call its
+  answer; the call ended with a timeout or a write failure. Such a body also restarts the socket timeout as it moves, so
+  a large upload over a slow network no longer runs into it, and it is written in pieces instead of being copied whole
+  into the connection's buffer.
 - Ktor client engine, HTTP/1.1: a call that is cancelled, times out or fails right after its connection went back to the
   pool leaves that connection alone. Such a call closed it, and the idle connection was lost or the next request, which
   already used it, failed. A failure of a call's own `ResponseAdapter` on a reused connection no longer repeats the

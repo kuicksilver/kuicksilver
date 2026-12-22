@@ -203,8 +203,7 @@ internal suspend fun writeBody(
     // defence in depth: KuicksilverEngine.route refuses such a body before any connection
     if (body is OutgoingContent.ProtocolUpgrade) throw UnsupportedContentTypeException(body)
     request.firstContactBody()?.let {
-        output.writeFully(it)
-        output.flush()
+        output.writeInPieces(it)
         return
     }
 
@@ -421,7 +420,7 @@ private suspend fun processOutgoingContent(
         is OutgoingContent.ByteArrayContent -> {
             val bytes = body.bytes()
             if (limit != null && bytes.size.toLong() != limit) throw bodyLengthMismatch(bytes.size > limit, limit)
-            channel.writeFully(bytes)
+            channel.writeInPieces(bytes)
             bytes.size.toLong()
         }
 
@@ -465,7 +464,23 @@ private suspend fun processOutgoingContent(
     }
 }
 
-/** No request body is being sent, or all of it went out: a streamed one still under way or failed is not out. */
+/**
+ * Writes and flushes [bytes] a piece at a time, as a streamed body goes out: each flush waits for room, so the connection
+ * never holds a second copy of a large body, and each says that the request moves (the socket timeout measures inactivity).
+ */
+private suspend fun ByteWriteChannel.writeInPieces(bytes: ByteArray) {
+    var at = 0
+    while (at < bytes.size) {
+        val end = minOf(at + BODY_PIECE, bytes.size)
+        writeFully(bytes, at, end)
+        flush()
+        at = end
+    }
+}
+
+private const val BODY_PIECE = 65_536
+
+/** No request body is being sent, or all of it went out: a concurrent one still under way or failed is not out. */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 private fun Deferred<Boolean>?.isOut(): Boolean = this == null || (isCompleted && !isCancelled && getCompleted())
 
@@ -548,7 +563,7 @@ internal class InterimHeads(
  * `Expect: 100-continue` whose body waits) a 100 Continue sends the body; a final response before it is the answer, the
  * body is never sent and the connection, which promised one, is closed after the response.
  *
- * [requestBodySent] is the request body sent while the response is read (a streamed body), completed with whether all of
+ * [requestBodySent] is the request body sent while the response is read (a streamed or a large one), completed with whether all of
  * it went out; null when there is none. A reusable connection is given back ([AfterResponse.Reuse]) before the response's
  * body ends, so the application that sees that end, and sends its next request at once, finds it idle; only when that
  * request body is already out. One still being sent when a reusable response ends makes it
