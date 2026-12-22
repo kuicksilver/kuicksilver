@@ -172,7 +172,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and
-  the limits on the responses that wait (glitch tokens, 1024 at most) apply to them.
+  the limits on the responses that wait (glitch tokens, 1024 at most) apply to them. With more than 256 such packets
+  unacknowledged over the connection, whatever room the windows have, it closes with PROTOCOL_VIOLATION (section 21.9).
 - QUIC: a frame that finds no room in the packet (a DATAGRAM larger than the anti-amplification budget of an address not
   validated yet) no longer lets several packets with nothing but an ACK leave in its place: one at most for each
   ack-eliciting packet received (RFC 9000 section 13.2.1), and the budget stays for what fits.

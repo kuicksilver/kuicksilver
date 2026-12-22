@@ -287,6 +287,9 @@ internal class LossDetection(
     /** How many packets with a PATH_CHALLENGE or PATH_RESPONSE that [cc] counted are neither acknowledged nor lost yet. */
     fun pathFramePackets(cc: io.kuicksilver.quic.CongestionController): Int = pathFrames?.count(cc) ?: 0
 
+    /** The same over all controllers. */
+    val pathFramePackets: Int get() = pathFrames?.total ?: 0
+
     /** [p] left [sp]'s sent history, whatever took it out: the counts of what is outstanding follow. */
     private fun uncount(
         sp: PacketNumberSpace,

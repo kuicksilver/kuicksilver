@@ -86,6 +86,9 @@ internal fun ConnectionCore.recoveryViolationForTest(): String? {
         val held = pathFrames[cc] ?: 0
         if (counted != held) return "$counted path frame packets counted for a controller, $held in the history"
     }
+    if (loss.pathFramePackets != pathFrames.values.sum()) {
+        return "${loss.pathFramePackets} path frame packets counted in all, ${pathFrames.values.sum()} in the history"
+    }
     for ((cc, bytes) in perCc) {
         if (cc.bytesInFlight != bytes) return "a congestion controller counts ${cc.bytesInFlight} bytes in flight, its packets hold $bytes"
     }

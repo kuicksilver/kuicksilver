@@ -14,6 +14,10 @@ internal class PathFramePackets {
     private var counts = IntArray(2)
     private var size = 0
 
+    /** Over all controllers. */
+    var total = 0
+        private set
+
     val isEmpty: Boolean get() = size == 0
 
     fun count(cc: CongestionController?): Int {
@@ -33,12 +37,15 @@ internal class PathFramePackets {
             counts[i] = 0
         }
         counts[i]++
+        total++
     }
 
     /** One packet of [cc] left the sent history; the last one takes its controller's entry along. */
     fun remove(cc: CongestionController?) {
         val i = indexOf(cc)
-        if (i < 0 || --counts[i] > 0) return
+        if (i < 0) return
+        total--
+        if (--counts[i] > 0) return
         size--
         ccs[i] = ccs[size]
         counts[i] = counts[size]

@@ -6,12 +6,16 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.Bbr
 import io.kuicksilver.quic.CongestionController
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
+import io.kuicksilver.quic.Cubic
+import io.kuicksilver.quic.NewReno
 import io.kuicksilver.quic.PathFailureReason
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.QuicLimits
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.endpoint.EndpointPair
@@ -30,7 +34,8 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * PATH_CHALLENGE and PATH_RESPONSE leave with the congestion window full, up to a bound of unacknowledged packets per controller
  * (`QuicLimits.pathFramePackets`); past it they wait for the window as everything else does (RFC 9000 section 8.2.2: "MUST NOT delay
- * transmission of a packet containing a PATH_RESPONSE frame unless constrained by congestion control").
+ * transmission of a packet containing a PATH_RESPONSE frame unless constrained by congestion control"). Over the connection they are
+ * limited whatever the windows (`QuicLimits.pathFramePacketsPerConnection`).
  */
 @OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
 class PathFrameBoundTest {
@@ -41,6 +46,9 @@ class PathFrameBoundTest {
 
     /** The same with one controller in use, and the probes of the PTOs that back off meanwhile. */
     private val stored = perController + 24
+
+    /** `QuicLimits.pathFramePacketsPerConnection`, a window of 12000 bytes, and the probes of the PTOs meanwhile. */
+    private val storedInAll = 256 + 10 + 24
 
     private fun connected(
         serverQuic: QuicConfig = QuicConfig.Default,
@@ -104,6 +112,15 @@ class PathFrameBoundTest {
             assertNull(s.recoveryViolationForTest(), "round $k")
         }
         return most
+    }
+
+    /** The client acknowledges the one oldest packet the server stores, whatever else it received: an ACK frame of its own. */
+    private fun ConnectionCore.acknowledgeOldest(s: ConnectionCore) {
+        val sent = s.loss.space(SpaceId.Application).sent
+        if (sent.isEmpty()) return
+        val pn = sent.pnAt(sent.start)
+        testInjectFrames +=
+            3 to byteArrayOf(2, (0x80 or (pn shr 24).toInt()).toByte(), (pn shr 16).toByte(), (pn shr 8).toByte(), pn.toByte(), 0, 0, 0)
     }
 
     private fun assertProtocolViolation(
@@ -184,6 +201,99 @@ class PathFrameBoundTest {
             assertEquals(0, s.paths.responses, "none waits")
             assertTrue(other in p.serverSentLocal, "it left from the address the challenge reached")
             assertNull(p.closed(s))
+        }
+    }
+
+    /** With acknowledgements that open the window again nothing waits: the count over the connection bounds the packets kept. */
+    @Test fun negative_pathResponsesAcknowledgedOldestFirstStayBounded() {
+        for (cc in listOf<() -> CongestionController>({ Cubic() }, { NewReno() }, { Bbr() })) {
+            for (every in listOf(2, 3, 5, 10)) {
+                for (glitches in listOf(true, false)) {
+                    val (p, c, s) =
+                        connected(
+                            quicConfig {
+                                congestionController = cc
+                                expert { glitchProtection = glitches }
+                            },
+                        )
+                    p.use { _ ->
+                        p.withoutClientAcks(s)
+                        var most = 0
+                        var k = 0
+                        while (k < 20_000 && p.closed(s) == null) {
+                            if (k++ % every == 0) c.acknowledgeOldest(s) else c.testInjectPathChallenges = 1
+                            p.step()
+                            most = maxOf(most, s.storedPackets())
+                            assertNull(s.recoveryViolationForTest(), "round $k")
+                        }
+                        val run = "${cc()::class.simpleName}, an ACK every $every rounds, glitch protection $glitches"
+                        assertTrue(most <= storedInAll, "$run: $most packets stored after $k rounds")
+                        // with an ACK for each response nothing piles up
+                        if (every > 2) assertProtocolViolation(p, s)
+                    }
+                }
+            }
+        }
+    }
+
+    /** The server's own challenges, with the same acknowledgements and a client that moves between two addresses. */
+    @Test fun negative_pathChallengesAcknowledgedOldestFirstStayBounded() {
+        for (every in listOf(7, 30, 90)) {
+            val (p, c, s) = connected()
+            p.use { _ ->
+                p.withoutClientAcks(s)
+                val id = c.openStream(true)
+                var most = 0
+                var k = 0
+                while (k < 20_000 && p.closed(s) == null) {
+                    p.clientSource = if (k / 20 % 2 == 0) InetSocketAddress("10.0.0.1", 40001) else p.clientAddr
+                    if (k % 20 == 0) c.writeStream(id, ByteArray(1), 0, 1, false)
+                    if (k++ % every == 0) c.acknowledgeOldest(s)
+                    p.step()
+                    most = maxOf(most, s.storedPackets())
+                    assertNull(s.recoveryViolationForTest(), "round $k")
+                }
+                assertTrue(
+                    most <= storedInAll,
+                    "an ACK every $every rounds: $most packets stored, ${s.pathChallengesSentForTest} challenges sent",
+                )
+            }
+        }
+    }
+
+    /** The count over the connection is exact: at the limit it goes on, one packet above it closes, and only with a packet of the peer. */
+    @Test fun negative_theConnectionClosesAboveItsLimitOfPathFramePackets() {
+        val (p, c, s) = connected(quicConfig { limits = QuicLimits(pathFramePacketsPerConnection = 5) })
+        p.use { _ ->
+            p.withoutClientAcks(s)
+            p.challenge(c, s, 5)
+            assertEquals(5, s.loss.pathFramePackets)
+            repeat(3) {
+                c.testInjectFrames += 3 to byteArrayOf(1)
+                p.step()
+            }
+            assertNull(p.closed(s), "at the limit")
+            c.testInjectPathChallenges = 1
+            p.step()
+            assertNull(p.closed(s), "the sixth response left")
+            assertEquals(6, s.loss.pathFramePackets)
+            c.testInjectFrames += 3 to byteArrayOf(1)
+            p.step()
+            assertProtocolViolation(p, s)
+        }
+    }
+
+    /** A packet whose own ACK frame brings the count back under the limit closes nothing. */
+    @Test fun negative_anAcknowledgementInTheSamePacketCountsFirst() {
+        val (p, c, s) = connected(quicConfig { limits = QuicLimits(pathFramePacketsPerConnection = 5) })
+        p.use { _ ->
+            p.withoutClientAcks(s)
+            p.challenge(c, s, 6)
+            assertEquals(6, s.loss.pathFramePackets)
+            c.acknowledgeOldest(s)
+            p.step()
+            assertNull(p.closed(s))
+            assertEquals(5, s.loss.pathFramePackets)
         }
     }
 

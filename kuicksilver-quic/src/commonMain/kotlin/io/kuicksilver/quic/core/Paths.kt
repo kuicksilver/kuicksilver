@@ -425,8 +425,8 @@ internal class Paths(
      * a stray's; no anti-amplification budget left, section 8.1; the congestion window full with `QuicLimits.pathFramePackets` packets
      * of path frames unacknowledged, section 8.2.2) stays queued until it can, or until its path goes. Past
      * [FREE_RESPONSES] waiting each challenge costs a glitch token, and at [MAX_RESPONSES] the connection closes
-     * (ConnectionCore.onPathChallenge): a flood ends the connection rather than going unanswered, and neither the responses that wait nor
-     * the packets of those sent grow without bound.
+     * (ConnectionCore.onPathChallenge): a flood ends the connection rather than going unanswered. The packets of those sent have a
+     * bound of their own, `QuicLimits.pathFramePacketsPerConnection` (PacketReceiver).
      */
     var responseData = LongArray(4)
     var responsePath = arrayOfNulls<Path>(4)

@@ -640,6 +640,11 @@ internal class PacketReceiver(
                 }
             }
         }
+        // judged once the packet's own ACK frames settled what they cover
+        if (c.loss.pathFramePackets > c.config.limits.pathFramePacketsPerConnection) {
+            c.fail(TransportError.PROTOCOL_VIOLATION, 0, "${c.loss.pathFramePackets} path validation packets unacknowledged", null)
+            return true
+        }
         sp.ack.onPacketReceived(pn, ackEliciting, now, ce = datagramEcn == io.kuicksilver.quic.Ecn.Ce)
         if (type == PacketType.Handshake &&
             c.role == TlsRole.Server
