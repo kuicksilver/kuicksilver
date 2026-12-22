@@ -1511,7 +1511,7 @@ def render_rfc(src, dst, version, ref, guide_dst=None, banner=""):
     style = STYLE + rb.STYLE
 
     def wrap(title, body):
-        return document(title, header("../../", "../", "rfc", version), body, head=NOINDEX if banner else "",
+        return document(title, header("../../", "../", "guide", version), body, head=NOINDEX if banner else "",
                         banner=banner, style=style)
 
     for n in data["notes"]:

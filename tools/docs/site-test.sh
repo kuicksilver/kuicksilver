@@ -887,7 +887,8 @@ grep -q 'href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/kuicksilve
   && pass "rfc: one line per requirement with a counts chip; details on demand: code by file, tests by class (a bare name under its file's class), names that break at humps; expand all" \
   || fail "rfc links and details"
 grep -q '&lt;script&gt;alert(1)&lt;/script&gt; <code>frames</code>' "$rp/1.html" && ! grep -q '<script>alert' "$rp/1.html" \
-  && pass "attack: a requirement's text is escaped, its code spans kept" || fail "rfc escaping"
+  && grep -q '<a href="../guide/index.html" aria-current="true">Guide</a>' "$rp/1.html" && grep -q '<a href="../guide/index.html" aria-current="true">Guide</a>' "$rp/index.html" \
+  && pass "attack: a requirement's text is escaped, its code spans kept; its page marks Guide in the header, whose Reference group lists it" || fail "rfc escaping"
 grep -q '<a href="1.html">RFC 1 — Test <code>x_1</code></a>' "$rp/index.html" && grep -q '<h1>RFC 1 — Test <code>x_1</code></h1>' "$rp/1.html" && grep -q 'blob/v0.3.0/docs/spec/rfc/9001.md' "$rp/index.html" \
   && grep -q '<div class="rfc-bar" role="img" aria-label="1 done, 1 partial, 0 open, 0 not applicable" [^>]*><span class="b-done" style="width:50.0%"></span><span class="b-partial" style="width:50.0%"></span></div>' "$rp/index.html" \
   && grep -q '<table class="rfc-index sortable" data-filtered="rfc-index">' "$rp/index.html" && grep -q 'id="f-open"' "$rp/index.html" \
