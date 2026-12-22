@@ -132,7 +132,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
@@ -145,7 +144,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.update
 import kotlin.coroutines.CoroutineContext
@@ -1457,7 +1455,9 @@ internal class H3Pool(
         var made: Http3Connection? = null
         val failures = ArrayList<Throwable>()
         try {
-            withTimeout(left) {
+            // withTimeoutOrNull: only this setup's own timeout is a connect timeout. The caller's (an application's
+            // withTimeout around the session) cancels the call, and the sessions waiting for it set up another
+            withTimeoutOrNull(left) {
                 extraConnectForTest?.invoke()
                 made =
                     raceQuic(originHost, port, dns, failures) { remote ->
@@ -1476,15 +1476,16 @@ internal class H3Pool(
                         }
                     }
             }
-        } catch (e: TimeoutCancellationException) {
-            if (made == null) {
-                throw data.connectTimeoutException(config, e).withAttempts(failures)
-            }
         } catch (e: Throwable) {
             made?.let { withContext(NonCancellable) { runCatching { it.close(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR, "") } } }
             throw e
         }
-        return made ?: throw data.connectTimeoutException(config, null)
+        return made ?: throw data
+            .connectTimeoutException(
+                config,
+                io.kuicksilver.ktor.client
+                    .SetupTimedOut(data.budgetCapped()),
+            ).withAttempts(failures)
     }
 
     /**

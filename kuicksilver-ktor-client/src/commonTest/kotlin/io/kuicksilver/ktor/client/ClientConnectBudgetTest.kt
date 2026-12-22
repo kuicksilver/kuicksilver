@@ -911,6 +911,67 @@ class ClientConnectBudgetTest {
     }
 
     /**
+     * The application's own `withTimeoutOrNull` around a session that sets up an extra connection cancels that session: it
+     * returns null, as around any call, and is no connect timeout of the setup's. A session that waited for the setup
+     * loses only its opener and sets up a connection of its own, which opens. The application's timeout runs on virtual
+     * time and fires once the second session waits.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun negative_anEnclosingTimeoutOfTheOpenerIsNoConnectTimeout() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        clientTest(60.seconds) {
+            val (server, port) = echServer(null, Names(), webTransport = true)
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 10.seconds
+                    http3 { webTransport { maxSessionsPerConnection = 2 } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val held = listOf(c.webTransport("https://server.test:$port/wt"), c.webTransport("https://server.test:$port/wt"))
+                    val url = Url("https://server.test:$port/wt")
+
+                    fun request() = http3Request("CONNECT", "server.test:$port", "/wt")
+                    val extras = AtomicInt(0)
+                    val started = CompletableDeferred<Unit>()
+                    engine.h3.extraConnectForTest = {
+                        if (extras.addAndFetch(1) == 1) {
+                            started.complete(Unit)
+                            awaitCancellation()
+                        }
+                    }
+                    val time = kotlinx.coroutines.test.TestCoroutineScheduler()
+                    coroutineScope {
+                        val first =
+                            async(kotlinx.coroutines.test.UnconfinedTestDispatcher(time)) {
+                                runCatching {
+                                    kotlinx.coroutines.withTimeoutOrNull(1.seconds) {
+                                        engine.h3.webTransport(url, request(), emptyList(), 5_000)
+                                    }
+                                }
+                            }
+                        withTimeout(10.seconds) { started.await() }
+                        val waiters = engine.h3.extraWaitersForTest.load()
+                        val second = async { runCatching { engine.h3.webTransport(url, request(), emptyList(), 10_000) } }
+                        joinerWait { engine.h3.extraWaitersForTest.load() > waiters }
+                        time.advanceTimeBy(2.seconds)
+                        val ra = withTimeout(10.seconds) { first.await() }
+                        val rb = withTimeout(20.seconds) { second.await() }
+                        rb.getOrNull()?.close(0, "")
+                        assertTrue(rb.isSuccess, "B opened on a connection of its own: $rb")
+                        assertTrue(ra.isSuccess && ra.getOrNull() == null, "the application's timeout, as null: $ra")
+                    }
+                    assertEquals(2, extras.load(), "A's extra connection, then B's own")
+                    held.forEach { it.close(0, "") }
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+    }
+
+    /**
      * rv-plat14 MINOR-4 (p7): a WebTransport session that joins another session's extra connection waits no longer than
      * its own deadline. A (ct 3 s) starts an extra connection that never answers; B (ct 300 ms), 300 ms later, waits for
      * it and fails at about 300 ms, naming its 300 ms, without a setup of its own.

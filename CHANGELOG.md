@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine, WebTransport: a timeout of the application's own around `HttpClient.webTransport` (`withTimeout`,
+  `withTimeoutOrNull`) ends the session's call as a cancellation while it sets up a further connection. It was reported
+  as a `ConnectTimeoutException`, which another session waiting for the same connection failed with too; that session now
+  sets up a connection of its own.
 - Ktor client engine: an `OPTIONS` request to a URL without a path and query (`https://host`) goes out as the server-wide
   request it names, `*`, over every protocol (RFC 9112 section 3.2.4, RFC 9113 section 8.3.1, RFC 9114 section 4.3.1); to
   a plain HTTP proxy it is the URI with an empty path. It went out as `/`, which asks about that one resource;
