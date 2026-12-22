@@ -61,6 +61,9 @@ internal class DatagramSendQueue(
     ) {
         /** Arrival order (loop only): eviction drops a flow's oldest. */
         var seq = 0L
+
+        /** Its group had ended when it was still on its way to the queue (loop only): the state it makes is an ended group's. */
+        var ofEndedGroup = false
     }
 
     /** One group's admission: a bounded channel whose overflow drops (and releases) the group's own oldest command. */
@@ -203,6 +206,7 @@ internal class DatagramSendQueue(
 
     private fun addLast(c: Cmd) {
         val g = groupOf(c.group)
+        if (c.ofEndedGroup) g.ended = true
         val f = flowOf(g, c.urgency + 1)
         c.seq = nextSeq++
         f.fifo.addLast(c)
@@ -306,17 +310,15 @@ internal class DatagramSendQueue(
     }
 
     /**
-     * Loop only: [a] left the table and takes no more sends (late ones fail and go to a new admission); true when it still
-     * holds datagrams, which the drainer takes ([closing]). An empty one is garbage at once, so [closing] is bounded by the
+     * Loop only: [a] left the table and takes no more sends (late ones fail and go to a new admission); while it still
+     * holds datagrams it is kept for the drainer ([closing]). An empty one is garbage at once, so [closing] is bounded by the
      * datagrams that wait. Read after the close, [Admission.held] at 0 means empty for good; above 0 a datagram is in, or a
      * sender is about to find the channel closed and offer to a new admission: either way that sender's [signal] comes after
      * this and wakes the drainer, which empties [closing] first.
      */
-    private fun letGo(a: Admission): Boolean {
+    private fun letGo(a: Admission) {
         a.channel.close()
-        if (a.held.load() == 0) return false
-        closing.addLast(a)
-        return true
+        if (a.held.load() > 0) closing.addLast(a)
     }
 
     /**
@@ -366,12 +368,11 @@ internal class DatagramSendQueue(
             val a = closing.first()
             val r = a.channel.tryReceive()
             r.getOrNull()?.let {
-                a.held.decrementAndFetch()
+                if (a.held.decrementAndFetch() == 0) closing.removeFirst() // its last one: a closed admission takes no more
+                it.ofEndedGroup = true
                 return it
             }
             closing.removeFirst() // closed before it was put here: empty means drained for good
-            // an ended group whose admitted datagrams were all dropped on the way leaves no state
-            groups[a.group]?.let { if (it.ended && it.queuedCount == 0) groups.remove(a.group) }
         }
         val adms = table.load().admissions
         val n = adms.size + 1
@@ -466,6 +467,7 @@ internal class DatagramSendQueue(
             if (i < 0) continue
             val old = f.fifo.removeAt(i)
             if (f.fifo.isEmpty()) leaveRing(f)
+            if (g.ended) cmd.ofEndedGroup = true
             taken(g, old)
             release(old)
             return true
@@ -518,17 +520,16 @@ internal class DatagramSendQueue(
         return true
     }
 
-    /** Loop only: [group]'s stream ended; its state goes once its last datagram left (at once when none is queued). */
+    /**
+     * Loop only: [group]'s stream ended. An ended group has state only while it has datagrams queued ([taken]): those still
+     * in its admission or waiting for room make it again when they are queued, as an ended group's ([Cmd.ofEndedGroup]).
+     */
     fun endGroup(group: Long) {
-        val held = unregister(group)?.let { letGo(it) } ?: false
-        val g = groups[group]
-        if (g == null) {
-            // datagrams still in its admission: they come as an ended group, which goes once they left
-            if (held) groups[group] = Group(group).also { it.ended = true }
-            return
-        }
+        unregister(group)?.let { letGo(it) }
+        pending?.let { if (it.group == group) it.ofEndedGroup = true }
+        val g = groups[group] ?: return
         g.ended = true
-        if (g.queuedCount == 0 && !held) groups.remove(group) // else with its last datagram, still in admission or queued
+        if (g.queuedCount == 0) groups.remove(group)
     }
 
     /** Datagrams queued for [group] (a test hook, loop only). */
