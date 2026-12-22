@@ -28,7 +28,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * The buffer belongs to the reader (one coroutine at a time, as every ktor-io channel has): only [awaitContent] and the
  * reads of [readBuffer] change it. [cancel] comes from any thread, often while the reader is in the middle of a read
  * (Ktor's copier into the application's channel, while `execute {}` ends the call and the call job's completion handler
- * cancels again); it only fails the body, once, and resets the stream. The reader drops what is buffered at its next
+ * cancels again); it only fails the body, once, and tells the stream. The reader drops what is buffered at its next
  * [awaitContent]; a read already under way keeps the bytes it took.
  */
 @OptIn(InternalAPI::class)
@@ -89,8 +89,9 @@ internal class H2BodyChannel(
     }
 
     /**
-     * The application gave up the body: every read fails with [cause] from now on, and the stream is reset with CANCEL
-     * unless the peer had already sent all of it (RFC 9113 section 8.1). Idempotent and safe from any thread, against a
+     * The application gave up the body: every read fails with [cause] from now on. A client's stream is reset with CANCEL
+     * unless the server had already sent all of it (RFC 9113 section 8.1); a server's goes on, its handler may still answer
+     * (`H2Runtime.cancelRead`). Idempotent and safe from any thread, against a
      * reader in the middle of a read and against content arriving: the first cancel (or the stream's own failure) wins,
      * the others do nothing, and the buffer is never touched here.
      */
@@ -98,10 +99,10 @@ internal class H2BodyChannel(
         // read to its end: nothing is abandoned. A racy look at the buffer's size, which only the reader changes: at worst a
         // body the reader is just finishing is cancelled, and its complete stream is not reset (cancelRead)
         if (eof && buffer.exhausted()) return
-        val c = cause ?: IOException("the response body was cancelled")
+        val c = cause ?: IOException("the body was cancelled")
         if (!failure.compareAndSet(null, c)) return
         s.readable.trySend(Unit) // a reader waiting for content fails now, with c
-        s.conn.cancelRead(s, c as? CancellationException ?: CancellationException("the response body was cancelled", c))
+        s.conn.cancelRead(s, c as? CancellationException ?: CancellationException("the body was cancelled", c))
     }
 }
 

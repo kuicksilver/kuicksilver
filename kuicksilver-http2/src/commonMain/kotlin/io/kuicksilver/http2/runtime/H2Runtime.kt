@@ -89,6 +89,12 @@ internal class StreamRt(
     var remoteEnded = false
 
     /**
+     * The application gave [body] up while the stream goes on ([H2Runtime.cancelRead]): content is checked and counted as
+     * it arrives, credited to the peer and dropped.
+     */
+    var readDropped = false
+
+    /**
      * Content was dropped, or will be, because the stream was released before [body] was read to its end: a read after
      * that fails, whatever [remoteEnded] says (a body with bytes missing never ends in order).
      */
@@ -637,6 +643,7 @@ internal class H2Runtime(
         }
         var bad: String? = null
         var dropped = false
+        var unread = false
         lock.withLock {
             when {
                 s.failure != null -> {
@@ -655,7 +662,11 @@ internal class H2Runtime(
 
                 else -> {
                     s.received += e.data.size
-                    if (e.data.isNotEmpty()) s.chunks.addLast(e.data)
+                    if (s.readDropped) {
+                        unread = true
+                    } else if (e.data.isNotEmpty()) {
+                        s.chunks.addLast(e.data)
+                    }
                 }
             }
         }
@@ -667,6 +678,7 @@ internal class H2Runtime(
             withCore { consumed(s.id, e.data.size.toLong(), clock()) }
             return malformed(s, it)
         }
+        if (unread) withCore { consumed(s.id, e.data.size.toLong(), clock()) }
         s.readable.trySend(Unit)
         if (e.endStream) endOfMessage(s)
     }
@@ -1515,14 +1527,26 @@ internal class H2Runtime(
         return taken
     }
 
-    /** The application gave up the body of [s] before its end. */
+    /**
+     * The application gave up the body of [s] before its end. A client no longer wants the response: the stream is reset
+     * with CANCEL. A server's handler wants no more of the request and may still answer (RFC 9113 section 8.1: a server can
+     * send a complete response before the client sent the entire request): the stream goes on, and what the client sends
+     * of it is dropped, its window given back, so a client that finishes its request before it reads the response is not
+     * held up. [release] stops a client that still sends then, with NO_ERROR after the response. Content of a message that
+     * arrived whole is dropped too, without a reset: nobody will read it.
+     */
     fun cancelRead(
         s: StreamRt,
         cause: Throwable,
     ) {
-        val complete = lock.withLock { s.remoteEnded }
-        if (complete) return
-        abandon(s, cause)
+        if (client && !lock.withLock { s.remoteEnded }) return abandon(s, cause)
+        withCore {
+            s.readDropped = true
+            val held = s.chunks.sumOf { it.size.toLong() } - s.chunkOffset
+            s.chunks.clear()
+            s.chunkOffset = 0
+            consumed(s.id, held, clock())
+        }
     }
 
     /**

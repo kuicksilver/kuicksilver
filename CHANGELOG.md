@@ -169,6 +169,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server, HTTP/2: a handler that cancels the request body, or closes `call.receiveStream()` (`use { }`), before the
+  client ended the request still answers. The cancel only says that no more of the request is wanted: what the client
+  sends of it is dropped, the response goes out whole, and a client that still sends then is stopped with RST_STREAM
+  NO_ERROR (RFC 9113 section 8.1), as over HTTP/1.1 and HTTP/3. Before, the stream was reset with CANCEL, the handler was
+  cancelled and its response was lost.
 - HTTP/2, client and server: a body ends in order only when all of its content was delivered. A message that turned out
   malformed (RFC 9113 section 8.1.1), or whose stream failed, fails the read of its body with that reason. A body read
   after its call gave the stream back, with content still unread, fails too, and a read that waits at that moment ends.

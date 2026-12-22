@@ -237,7 +237,9 @@ public class H2ServerStream internal constructor(
 
     /**
      * The request content; reading it credits the client (flow control follows the handler's reading). Only the client's
-     * END_STREAM, after content that matched its content-length, ends it; a reset or a malformed request fails it.
+     * END_STREAM, after content that matched its content-length, ends it; a reset or a malformed request fails it. Cancelling
+     * it only says that the handler wants no more of the request: the response can still be sent (RFC 9113 section 8.1), what
+     * the client sends meanwhile is dropped, and [release] stops a client that still sends then.
      */
     public val body: ByteReadChannel get() = s.body
 

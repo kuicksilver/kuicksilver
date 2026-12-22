@@ -879,7 +879,7 @@ with the engine-level flood defences and h2spec 2.6.0 passing all 146 cases).
   `connectionServer` within 7 s, three of them with no seeds at all; the targets as they were before missed all four in
   60 s each (2.2 million executions per run).
 
-- **Negative controls by name:** 103 further controls: see [controls §3.23](threat-model-controls.md#s3-23).
+- **Negative controls by name:** 104 further controls: see [controls §3.23](threat-model-controls.md#s3-23).
 
 #### <a id="3-23-1-h2c"></a>3.23.1 h2c: HTTP/2 over cleartext TCP (RFC 9113 §3.3, §10; CWE-319)
 

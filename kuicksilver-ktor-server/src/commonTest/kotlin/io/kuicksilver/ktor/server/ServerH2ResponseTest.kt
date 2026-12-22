@@ -15,6 +15,7 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.uri
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
@@ -36,6 +37,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -347,6 +349,47 @@ class ServerH2ResponseTest {
                     }
                     assertTrue(frames.any { it.type == RawFrame.DATA && it.endStream }, "the response is complete first: $frames")
                     assertEquals(0x0L, frames.last().errorCode)
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * A handler that cancels the request body (Ktor's `receiveStream().use { }` does when its block ends) before the
+     * client ended the request goes on: its response arrives whole, and only then is the client stopped, with NO_ERROR (RFC
+     * 9113 section 8.1), as on HTTP/1.1 and HTTP/3.
+     */
+    @Test fun negative_aHandlerThatCancelsTheRequestBodyStillAnswers() =
+        serverTest {
+            val (server, port) =
+                h2TlsServer {
+                    routing {
+                        post("/") {
+                            val body = call.receiveChannel()
+                            body.readAvailable(ByteArray(1), 0, 1)
+                            body.cancel(null)
+                            yield() // a cancelled call would end here
+                            call.respondText("too large", status = HttpStatusCode.PayloadTooLarge)
+                        }
+                    }
+                }
+            try {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    raw.headers(1, post, endStream = false)
+                    raw.data(1, "a".encodeToByteArray(), endStream = false)
+                    val frames = ArrayList<RawFrame>()
+                    withTimeout(10.seconds) {
+                        while (frames.lastOrNull()?.type != RawFrame.RST_STREAM) {
+                            val f = assertNotNull(raw.readFrame(), "$frames")
+                            if (f.stream == 1) frames += f
+                        }
+                    }
+                    assertEquals(0x0L, frames.last().errorCode, "NO_ERROR: $frames")
+                    val content = frames.filter { it.type == RawFrame.DATA }
+                    assertEquals("too large", content.joinToString("") { it.payload.decodeToString() })
+                    assertTrue(content.last().endStream, "the response is complete first: $frames")
                 }
             } finally {
                 server.stop(100, 500)
