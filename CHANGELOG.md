@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS over TCP: a transport or an output that fails with a `CancellationException` of someone else (the socket's owner was
+  cancelled, the application cut its stream with one) fails the connection as any other failure does: `input` and
+  `output` of a `TlsConnection` end with a `TlsException`, and so does a handshake. Such a cancellation ended the pump
+  that met it and left the channels open, so a writer of a long body waited for good.
 - TLS over TCP: `TlsConnection.shutdown()` releases the native session also when its caller is cancelled while it runs, or
   was cancelled before (`finally { tls.shutdown() }`); the connection stayed open then, and its native session with it.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's

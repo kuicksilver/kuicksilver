@@ -32,6 +32,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -75,7 +76,8 @@ public class TlsConnection private constructor(
     /** Runs [block] with the session's ksl handle under the session lock (the native test hooks). */
     internal suspend fun <T> withSslForTest(block: (Long) -> T): T = lock.withLock { block(s()) }
 
-    private val scope = CoroutineScope(context + SupervisorJob(context[Job]) + Dispatchers.Default)
+    private val callerJob: Job? = context[Job]
+    private val scope = CoroutineScope(context + SupervisorJob(callerJob) + Dispatchers.Default)
 
     /** The record framing of everything fed to ksl, the handshake included (the reader pump counts records with it). */
     private val framing = RecordFraming()
@@ -585,6 +587,19 @@ public class TlsConnection private constructor(
     }
 
     // ---- pumps ----
+
+    /**
+     * Whether a pump that caught [e] is cancelled itself, by [close] or with the caller's job (whose cancellation may reach
+     * the transport, a job beside this one under the same parent, before it reaches the pumps). Any other
+     * [CancellationException] is what a channel failed with, the transport's owner cancelled or the application's stream cut:
+     * it ends this connection as every other failure does, or its channels would stay open with no pump behind them.
+     */
+    private suspend fun cancelledItself(e: Throwable): Boolean =
+        e is CancellationException && (!currentCoroutineContext().isActive || callerJob?.isCancelled == true)
+
+    private fun failureOf(e: Throwable): TlsException =
+        e as? TlsException ?: TlsException.Protocol(null, e.message ?: "transport failure", e)
+
     private suspend fun feed(
         buf: ByteArray,
         n: Int,
@@ -688,10 +703,9 @@ public class TlsConnection private constructor(
     private suspend fun drainerPump() {
         try {
             while (drainRequests.receiveCatching().isSuccess) drainToTransport()
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Throwable) {
-            val failure = e as? TlsException ?: TlsException.Protocol(null, e.message ?: "transport failure", e)
+            if (cancelledItself(e)) throw e
+            val failure = failureOf(e)
             drained.close(failure)
             inputChannel.cancel(failure)
             outputChannel.cancel(failure)
@@ -833,7 +847,9 @@ public class TlsConnection private constructor(
                 var n = transportIn.readAvailable(cipher, 0, cipher.size)
                 if (n < 0) {
                     // a failed transport (a reset) answers -1 too: its failure stays the cause
-                    throw TlsException.Protocol(null, "transport closed without close_notify (truncation)", transportIn.closedCause)
+                    val cause = transportIn.closedCause
+                    if (cause != null && cancelledItself(cause)) throw cause // the transport went with the caller's job, as this does
+                    throw TlsException.Protocol(null, "transport closed without close_notify (truncation)", cause)
                 }
                 // one read gives at most one buffer segment (8 KiB): what else is there already joins this pass. A transport
                 // that failed meanwhile throws its cause here even with bytes buffered (ktor's readBuffer): the bytes read so
@@ -844,10 +860,9 @@ public class TlsConnection private constructor(
                         if (more <= 0) break
                         n += more
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // reported by the next pass's first read
+                } catch (e: Throwable) {
+                    if (cancelledItself(e)) throw e
+                    // else reported by the next pass's first read
                 }
                 var off = 0
                 while (off < n) {
@@ -864,21 +879,20 @@ public class TlsConnection private constructor(
                 }
             }
         } catch (
-            e: CancellationException,
-        ) {
-            inputChannel.cancel(keptCancellation(e))
-            throw e
-        } catch (
             _: InputDropLimitReached,
         ) {
             // the application's input is already cancelled ([cancelInput]); the pump just ends, and with it [shutdown]'s wait
         } catch (
             e: Throwable,
         ) {
+            if (e is CancellationException && cancelledItself(e)) {
+                inputChannel.cancel(keptCancellation(e))
+                throw e
+            }
             inputProgress.close() // a write that waits for the peer fails now, whether or not the application reads
             // the plaintext decrypted before the failure (a truncation: the transport ended without close_notify) is still
             // the application's; it gets the failure once it has read that, never a clean end
-            inputView.failAfterBuffered(e as? TlsException ?: TlsException.Protocol(null, e.message ?: "transport failure", e))
+            inputView.failAfterBuffered(failureOf(e))
         } finally {
             inputProgress.close()
         }
@@ -965,13 +979,10 @@ public class TlsConnection private constructor(
                 }
             }
         } catch (
-            e: CancellationException,
-        ) {
-            throw e
-        } catch (
             e: Throwable,
         ) {
-            val failure = e as? TlsException ?: TlsException.Protocol(null, e.message ?: "transport failure", e)
+            if (cancelledItself(e)) throw e
+            val failure = failureOf(e)
             inputChannel.cancel(failure)
             // the application's writer too: with nobody draining the output channel any more, a writer of a long body would
             // wait on a full buffer forever, holding its connection (a peer gone mid-response; found by the soak)
@@ -1080,9 +1091,8 @@ public class TlsConnection private constructor(
         try {
             drainToTransport()
             alertSent = true
-        } catch (c: CancellationException) {
-            throw c // the writer's cancellation stays its cause
-        } catch (_: Throwable) {
+        } catch (c: Throwable) {
+            if (cancelledItself(c)) throw c // the writer's cancellation stays its cause
             // the transport failed: no alert reached it, and the ksl failure stays the writer's cause
         }
     }
@@ -1554,6 +1564,11 @@ public class TlsConnection private constructor(
                 currentCoroutineContext().ensureActive()
                 throw TlsException.Protocol(null, "connection closed during the TLS handshake (its context was cancelled)", failure)
             }
+            if (failure is CancellationException) {
+                // the caller's own stays one; the transport's (its owner was cancelled) is a failure of the handshake
+                currentCoroutineContext().ensureActive()
+                throw TlsException.Protocol(null, "the transport was cancelled during the TLS handshake", failure)
+            }
             throw failure
         }
 
@@ -1570,9 +1585,8 @@ public class TlsConnection private constructor(
                 withTimeoutOrNull(config.handshakeTimeout) {
                     try {
                         transportIn.awaitContent(1)
-                    } catch (e: CancellationException) {
-                        throw e
                     } catch (_: Throwable) {
+                        currentCoroutineContext().ensureActive() // the caller's cancellation, or the deadline
                         // a failed transport: the handshake reads it and fails the way it always did
                     }
                     true
