@@ -62,10 +62,10 @@ internal fun udpDatagram(payload: ByteArray): ByteArray = ByteArray(payload.size
 internal fun connectUdpCapsules(maxDatagram: Int): CapsuleConfig = CapsuleConfig(maxDatagramLength = maxDatagram)
 
 /**
- * Ends a tunnel's request stream: the capsules still queued, then FIN, within [bound]. True once that was done, or once the
- * stream or its connection had failed meanwhile, which leaves nothing to end. Otherwise false (the peer gave no
- * flow-control credit for the capsules): the stream is reset and stopped with `H3_CONNECT_ERROR`, which ends its writer
- * and drops what was queued.
+ * Ends a tunnel's request stream: the capsules still queued, then FIN, all of it sent within [bound]. True once that was
+ * done, or once the stream or its connection had failed meanwhile, which leaves nothing to end. Otherwise false (the peer
+ * gave no flow-control credit for the capsules): the stream is reset and stopped with `H3_CONNECT_ERROR`, which ends its
+ * writer and drops what was queued, in the stream's own buffers too.
  */
 internal suspend fun closeOrReset(
     capsules: CapsuleStream,

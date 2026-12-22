@@ -1177,6 +1177,29 @@ internal class ResponseWriterImpl(
         released.first { it >= target }
     }
 
+    /**
+     * Returns once the FIN of [output], closed by its writer, was sent for the first time, so every byte before it too: from
+     * then on nothing of the stream waits for the peer's flow-control credit. Throws why when it will not be sent (a reset, the
+     * peer's STOP_SENDING, the end of the connection). Waits for good while the peer gives no credit: the caller bounds it.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    internal suspend fun awaitFinSent() {
+        pump.join()
+        abandoned?.let { throw it }
+        val size =
+            try {
+                st.sentFinalSize?.await() ?: return // a stream that does not tell: its output's close has returned
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                throw session.map(e)
+            }
+        // a reset fixes the size too, ours at any time or the one that answers a stop; a stop after all was sent is no failure
+        val cause = st.output.closedCause ?: return
+        val allSent = size == (st.sentToConnection() ?: size)
+        if (!allSent || H3Session.transportCause(cause) is QuicException.StreamError.Reset) throw session.map(cause)
+    }
+
     /** Why the pump abandoned the response (set before it ends): [finish] reports it, also once the channel was closed. */
     @Volatile private var abandoned: Throwable? = null
 

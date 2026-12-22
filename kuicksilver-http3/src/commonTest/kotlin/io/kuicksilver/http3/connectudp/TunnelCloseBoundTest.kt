@@ -17,6 +17,7 @@ import io.kuicksilver.http3.Http3Stream
 import io.kuicksilver.http3.UdpProxyConfig
 import io.kuicksilver.http3.UdpTargetFilter
 import io.kuicksilver.http3.UdpTunnel
+import io.kuicksilver.http3.activeRequestsForTest
 import io.kuicksilver.http3.connectUdp
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.http3Settings
@@ -28,6 +29,7 @@ import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -35,22 +37,25 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
 import kotlinx.io.IOException
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /**
- * Ending a tunnel is bounded: when the peer gives no flow-control credit for the capsules still queued, the request stream
- * is reset once the close timeout ran out (RFC 9298 section 3.1: closing the socket "MUST close the request stream").
+ * Ending a tunnel is bounded: when the peer gives no flow-control credit for the capsules still queued, however few,
+ * the request stream is reset once the close timeout ran out (RFC 9298 section 3.1: closing the socket
+ * "MUST close the request stream").
  */
 class TunnelCloseBoundTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -70,17 +75,31 @@ class TunnelCloseBoundTest {
         }
     private val payload = ByteArray(60_000)
 
-    /** A tunnel whose client reads nothing, with the proxy's capsule writer waiting for credit, ended by [end]. */
-    private suspend fun stalledProxy(
+    /** One [payload] on the stream: the capsule's type and length, the Context ID, the payload. */
+    private val capsuleSize = 1 + 4 + 1 + payload.size
+
+    /**
+     * How many payloads wait for a peer that reads nothing. Its HTTP/3 layer takes a little over 1 MiB before it stops giving
+     * credit; what is left waits at the sender: less than its stream writer's channel holds (1 MiB), about as much, and more
+     * than that channel and the capsule queue together.
+     */
+    private val backlogs = listOf(24, 40, 100)
+
+    /** A tunnel with [payloads] sent by its target, whose client has read nothing, once the client or the idle timeout ended it. */
+    private suspend fun proxyTunnelEnded(
+        payloads: Int,
         idle: Boolean,
-        end: suspend (Http3Stream) -> Unit,
+        closeTimeout: Duration,
+        ended: suspend (ProxyRig, Http3Stream) -> Unit,
     ) {
         val pair = H3Pair.open(serverSettings = capsulesOnly, clientSettings = capsulesOnly, clientQuic = smallWindow)
         ProxyRig(pair) { f -> UdpProxyConfig(targetFilter = UdpTargetFilter.AllowAll, linkMtu = 65_535, socketFactory = f) }.use { r ->
-            r.serveAll()
             val impl = r.proxy.impl
-            impl.closeTimeout = 200.milliseconds
-            if (idle) impl.idleTimeoutForTest = 3.seconds
+            val clock = TestTimeSource()
+            impl.clock = clock // the tunnel is idle once this test says so
+            impl.closeTimeout = closeTimeout
+            if (idle) impl.idleTimeoutForTest = 50.milliseconds
+            r.serveAll()
             val stream =
                 pair.client.connect(
                     http3Request("CONNECT", "server.test", "/.well-known/masque/udp/192.0.2.50/5000/") {
@@ -88,50 +107,74 @@ class TunnelCloseBoundTest {
                     },
                     ConnectUdp.PROTOCOL,
                 )
-
-            suspend fun judged() {
+            repeat(payloads) {
+                // forwarded, or dropped once the capsule queue is full
                 val before = impl.fromTargets.load() + impl.clientBusy.load()
                 pair.quic.net.deliver(echoAt, r.proxySocket(1), payload)
                 withTimeout(10.seconds) { impl.changes.first { impl.fromTargets.load() + impl.clientBusy.load() > before } }
             }
-            // until the proxy takes no more of the target's payloads for the client
-            while (true) {
-                val taken = impl.fromTargets.load()
-                val moved =
-                    withTimeoutOrNull(1.seconds) {
-                        while (impl.fromTargets.load() == taken) {
-                            judged()
-                            yield()
-                        }
-                        true
-                    }
-                if (moved == null) break
-            }
-            end(stream)
-            withTimeout(20.seconds) { r.proxy.activeTunnels.first { it == 0 } }
-            val e = assertFailsWith<Throwable> { withTimeout(10.seconds) { stream.input.readAllBytes() } }
-            assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "$e")
+            if (idle) clock += 1.minutes else stream.output.flushAndClose()
+            ended(r, stream)
         }
     }
 
-    @Test fun negative_aProxyTunnelTheClientEndsIsResetWhenItsCapsulesCannotLeave() =
-        h3Test { stalledProxy(idle = false) { it.output.flushAndClose() } }
+    private suspend fun resetOnceTheTimeoutRanOut(idle: Boolean) {
+        for (n in backlogs) {
+            proxyTunnelEnded(n, idle, 200.milliseconds) { r, stream ->
+                withTimeout(10.seconds) { r.proxy.activeTunnels.first { it == 0 } }
+                // the proxy is done with the stream, not only with the tunnel, though its client has read nothing yet
+                withTimeout(10.seconds) {
+                    r.pair.server.activeRequestsForTest
+                        .first { it == 0 }
+                }
+                val e = assertFailsWith<Throwable>("$n payloads") { withTimeout(10.seconds) { stream.input.readAllBytes() } }
+                assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "$n payloads: $e")
+            }
+        }
+    }
 
-    @Test fun negative_anIdleProxyTunnelIsResetWhenItsCapsulesCannotLeave() = h3Test { stalledProxy(idle = true) { } }
+    @Test fun negative_aProxyTunnelTheClientEndsIsResetWhenItsCapsulesCannotLeave() = h3Test { resetOnceTheTimeoutRanOut(idle = false) }
+
+    @Test fun negative_anIdleProxyTunnelIsResetWhenItsCapsulesCannotLeave() = h3Test { resetOnceTheTimeoutRanOut(idle = true) }
+
+    /** Capsules that leave in time are followed by the FIN, never by a reset; the tunnel counts until then. */
+    @Test fun aBacklogTheClientReadsInTimeEndsWithAFin() =
+        h3Test {
+            for (n in listOf(24, 40)) {
+                proxyTunnelEnded(n, idle = false, closeTimeout = 1.minutes) { r, stream ->
+                    assertEquals(n * capsuleSize, withTimeout(10.seconds) { stream.input.readAllBytes() }.size)
+                    withTimeout(10.seconds) { r.proxy.activeTunnels.first { it == 0 } }
+                }
+            }
+        }
+
+    /** What the client's side takes in without its application reading has left the proxy, and so has the FIN behind it. */
+    @Test fun aBacklogTheClientHoldsEndsWithAFin() =
+        h3Test {
+            proxyTunnelEnded(5, idle = false, closeTimeout = 1.minutes) { r, stream ->
+                withTimeout(10.seconds) { r.proxy.activeTunnels.first { it == 0 } }
+                assertEquals(5 * capsuleSize, withTimeout(10.seconds) { stream.input.readAllBytes() }.size)
+            }
+        }
 
     @Test fun negative_aClientTunnelIsResetWhenItsCapsulesCannotLeave() =
         h3Test {
-            val pair = H3Pair.open(serverSettings = capsulesOnly, clientSettings = capsulesOnly, serverQuic = smallWindow)
-            pair.useScoped { p ->
-                val accepted = async { p.server.acceptRequest().acceptConnect(Http3Headers(listOf(CapsuleProtocol.Enabled))) }
-                val tunnel: UdpTunnel = p.client.connectUdp(template, "192.0.2.50", 5000, closeTimeout = 200.milliseconds)
-                val stream = accepted.await()
-                while (withTimeoutOrNull(1.seconds) { tunnel.send(payload) } != null) yield()
-                withTimeout(20.seconds) { tunnel.close() }
-                val e = assertFailsWith<Throwable> { withTimeout(10.seconds) { stream.input.readAllBytes() } }
-                assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "$e")
-                withTimeout(10.seconds) { tunnel.payloads.toList() } // the tunnel is over: its payloads end
-                tunnel.close() // again: nothing more to do
+            for (n in backlogs) {
+                val pair = H3Pair.open(serverSettings = capsulesOnly, clientSettings = capsulesOnly, serverQuic = smallWindow)
+                pair.useScoped { p ->
+                    val accepted = async { p.server.acceptRequest().acceptConnect(Http3Headers(listOf(CapsuleProtocol.Enabled))) }
+                    val tunnel: UdpTunnel = p.client.connectUdp(template, "192.0.2.50", 5000, closeTimeout = 200.milliseconds)
+                    val stream = accepted.await()
+                    // more than the queue holds: the rest of the sends fail with the close
+                    val sends = launch(start = CoroutineStart.UNDISPATCHED) { runCatching { repeat(n) { tunnel.send(payload) } } }
+                    withTimeout(10.seconds) { tunnel.close() }
+                    withTimeout(10.seconds) { p.client.activeRequestsForTest.first { it == 0 } }
+                    val e = assertFailsWith<Throwable>("$n payloads") { withTimeout(10.seconds) { stream.input.readAllBytes() } }
+                    assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "$n payloads: $e")
+                    withTimeout(10.seconds) { tunnel.payloads.toList() } // the tunnel is over: its payloads end
+                    tunnel.close() // again: nothing more to do
+                    withTimeout(10.seconds) { sends.join() }
+                }
             }
         }
 

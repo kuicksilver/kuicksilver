@@ -169,6 +169,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: `CapsuleStream.close()` returns once the FIN was sent, with every capsule before it, so the `withTimeout` and
+  `reset` its documentation asks for bound the whole end of the stream.
 - CONNECT-UDP proxy, Linux and Android: an ICMP port unreachable from the target closes the tunnel (RFC 9298 section 3.1)
   also at a high payload rate. Its quote is compared with the payloads of the last two seconds (the latest 8192 at most)
   and it is looked for after every receive.
@@ -993,8 +995,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - CONNECT-UDP proxy, Linux and Android: the source address a tunnel compares with its target (RFC 9298 section 3.1) is
   read by the receiving thread alone, from a table of addresses that ICMP reports taken on another thread do not touch.
 - CONNECT-UDP, proxy and client tunnel: a tunnel's request stream ends within the close timeout (`closeTimeout` of
-  `connectUdp`, five seconds at the proxy): capsules and a FIN that cannot leave in that time are dropped and the stream
-  is reset and stopped with `H3_CONNECT_ERROR`, as `UdpTunnel.close` documents (RFC 9298 section 3.1).
+  `connectUdp`, five seconds at the proxy): when its queued capsules and the FIN were not all sent in that time, they are
+  dropped and the stream is reset and stopped with `H3_CONNECT_ERROR`, as `UdpTunnel.close` documents (RFC 9298 section
+  3.1). A proxy's tunnel counts toward `maxTunnels` until then.
+- WebTransport: closing a session resets its CONNECT stream with `WT_SESSION_GONE` when the close capsule and the FIN were
+  not both sent within the close timeout (five seconds).
 - CONNECT-UDP proxy: `UdpTargetFilter.excluding` refuses an excluded IPv4 address also in the IPv6 forms that are
   delivered to it (NAT64 `64:ff9b::/96` and 6to4 `2002::/16`), as `PublicOnly` and `refuseOwnAddresses` judge them; an
   IPv4-mapped prefix (`::ffff:192.0.2.0/120`) given to `excluding` or `addresses` is its IPv4 prefix.

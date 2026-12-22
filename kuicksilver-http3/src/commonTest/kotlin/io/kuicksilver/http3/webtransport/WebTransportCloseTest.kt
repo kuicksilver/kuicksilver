@@ -44,6 +44,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 private fun capsule(
@@ -139,6 +140,27 @@ class WebTransportCloseTest {
                 assertEquals("", seen.reason)
                 assertNull(seen.cause)
                 r.connect.input.readAllBytes() // the server ends its side too: a clean FIN, no capsule needed
+            }
+        }
+
+    /** A close capsule the peer gives no credit for: the CONNECT stream is reset once the close timeout ran out. */
+    @Test fun negative_aCloseCapsuleThatCannotLeaveResetsTheConnectStream() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val window =
+                    H3Fixtures.quic
+                        .toBuilder()
+                        .apply {
+                            flowControl {
+                                initialStreamWindow = 1024
+                                maxStreamWindow = 1024
+                            }
+                        }.build()
+                val r = rawSession(q, window)
+                (r.server as WtSessionImpl).closeTimeout = 200.milliseconds
+                r.server.close(7, "r".repeat(1024)) // the capsule is longer than the window
+                assertEquals(1, r.server.connectResetsForTest)
+                assertEquals(Http3ErrorCode.WT_SESSION_GONE, resetCode(r.connect))
             }
         }
 

@@ -9,6 +9,7 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Capsule
 import io.kuicksilver.http3.CapsuleConfig
 import io.kuicksilver.http3.CapsuleProtocol
+import io.kuicksilver.http3.CapsuleStream
 import io.kuicksilver.http3.H3Pair
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
@@ -31,7 +32,10 @@ import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.DatagramUnsupportedReason
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,8 +53,10 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 private const val WT_TYPE = 0x2843L
@@ -519,6 +525,86 @@ class CapsuleStreamTest {
                 assertTrue(outcome!!.isFailure, "the sender finished all $offered bytes though the peer read nothing")
                 assertTrue(accepted.value <= bound, "${accepted.value} bytes accepted, above the bound of $bound")
                 assertFails("close() succeeded after the reset") { withTimeout(10.seconds) { c.close() } }
+            }
+        }
+
+    /** A capsule stream the server accepted from a raw client that has read the 200 and gives 4096 bytes of credit. */
+    private suspend fun withRawClient(block: suspend CoroutineScope.(QuicPair, QuicStream, CapsuleStream) -> Unit) {
+        QuicPair.open().useScoped { q ->
+            val window =
+                quicConfig {
+                    flowControl {
+                        initialStreamWindow = 4096
+                        maxStreamWindow = 4096
+                    }
+                }
+            val (c, s) = q.connect(window)
+            val server = Http3Connection.server(s, connectOn)
+            val raw = RawPeer(c)
+            raw.openControl()
+            val accepted =
+                async {
+                    server
+                        .acceptRequest()
+                        .acceptConnect()
+                        .useCapsuleProtocol(known)
+                }
+            val st = c.openBidi()
+            val head =
+                listOf(
+                    ":method" to "CONNECT",
+                    ":protocol" to "test-capsules",
+                    ":scheme" to "https",
+                    ":authority" to "server.test",
+                    ":path" to "/",
+                )
+            st.output.writeFully(raw.headers(st.id, head))
+            st.output.flush()
+            assertEquals("200", readHeaders(st)[":status"])
+            block(q, st, withTimeout(5.seconds) { accepted.await() })
+        }
+    }
+
+    /**
+     * close() returns once the FIN has left behind the capsules, not once a buffer took them: until the peer gives credit for a
+     * capsule longer than its window, close() waits, and the caller's bound and reset end the stream.
+     */
+    @Test fun negative_closeWaitsForTheFinToLeave() =
+        h3Test {
+            withRawClient { _, st, s ->
+                s.send(Capsule(WT_TYPE, ByteArray(5000)))
+                assertNull(withTimeoutOrNull(100.milliseconds) { s.close() }, "close() returned with its capsule unsent")
+                val closing = async(start = CoroutineStart.UNDISPATCHED) { runCatching { s.close() } }
+                s.stream.reset(Http3ErrorCode.CONNECT_ERROR)
+                assertTrue(withTimeout(5.seconds) { closing.await() }.isFailure, "the capsule was not written")
+                assertEquals(Http3ErrorCode.CONNECT_ERROR, resetCode(st))
+                assertFails("close() succeeded after the reset") { withTimeout(5.seconds) { s.close() } }
+            }
+        }
+
+    /** The peer reads, or stops the stream, or its connection goes: a close() that waits ends with each. */
+    @Test fun aWaitingCloseEndsWithTheStream() =
+        h3Test {
+            withRawClient { _, st, s ->
+                s.send(Capsule(WT_TYPE, ByteArray(5000)))
+                val closing = async(start = CoroutineStart.UNDISPATCHED) { s.close() }
+                assertTrue(withTimeout(5.seconds) { st.input.readAllBytes() }.size > 5000)
+                withTimeout(5.seconds) { closing.await() }
+                s.close() // the FIN has left: whatever follows changes nothing
+                st.stopSending(Http3ErrorCode.REQUEST_CANCELLED)
+                s.close()
+            }
+            withRawClient { _, st, s ->
+                s.send(Capsule(WT_TYPE, ByteArray(5000)))
+                val closing = async(start = CoroutineStart.UNDISPATCHED) { runCatching { s.close() } }
+                st.stopSending(Http3ErrorCode.REQUEST_CANCELLED)
+                assertEquals(Http3ErrorCode.REQUEST_CANCELLED, h3Code(withTimeout(5.seconds) { closing.await() }.exceptionOrNull()!!))
+            }
+            withRawClient { q, _, s ->
+                s.send(Capsule(WT_TYPE, ByteArray(5000)))
+                val closing = async(start = CoroutineStart.UNDISPATCHED) { runCatching { s.close() } }
+                q.close()
+                assertTrue(withTimeout(5.seconds) { closing.await() }.isFailure)
             }
         }
 

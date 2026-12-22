@@ -10383,7 +10383,8 @@ DATAGRAM frame is answered `TooLarge`, not sent as a capsule. `CapsuleProtocol.i
 
 Reading pauses while `receiveQueue` capsules (16) wait for the collector, which holds the peer back through flow control,
 so collect `capsules` even when only datagrams matter, or list no `knownTypes`. `send`, `close()` and a falling-back
-`sendDatagram` have no deadline of their own while the peer withholds flow-control credit; cancelling `close()` leaves
+`sendDatagram` have no deadline of their own while the peer withholds flow-control credit (`close()` returns once the FIN
+was sent, behind the last capsule); cancelling `close()` leaves
 the writer running in the connection, so bound them with `withTimeout` and `reset` the stream when it expires. Options:
 [configuration reference](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/configuration.md#low-level). The Capsule Protocol is only available on HTTP/3;
 HTTP/1.1 and HTTP/2 upgrades are not supported. CONNECT-UDP builds on it: [CONNECT-UDP](#connect-udp-experimental).

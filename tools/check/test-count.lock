@@ -560,6 +560,8 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.withThePrivilegeEachDropIsAnsweredWithinTheRateLimit
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ProxiedQuicTest.http3ThroughTheProxy
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ProxiedQuicTest.tunnelSocketShape
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.TunnelCloseBoundTest.aBacklogTheClientHoldsEndsWithAFin
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.TunnelCloseBoundTest.aBacklogTheClientReadsInTimeEndsWithAFin
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.TunnelCloseBoundTest.closeOrResetByOutcome
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.TunnelCloseBoundTest.negative_aClientTunnelIsResetWhenItsCapsulesCannotLeave
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.TunnelCloseBoundTest.negative_aProxyTunnelTheClientEndsIsResetWhenItsCapsulesCannotLeave
@@ -786,6 +788,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.interi
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.negative_a304ResponseCarriesNoContent
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.responseBodyOfExactlyTheDeclaredLengthIsSent
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyReadChannelTest.negative_aFailureBetweenTheReadsIsNoEnd
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.aWaitingCloseEndsWithTheStream
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.capsuleEqualityAndConfigRanges
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.capsuleProtocolFieldParsing
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.capsulesBothWays
@@ -800,6 +803,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_capsuleRequestBreakingSection32IsRefusedBeforeAny200
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_capsuleResponseBreakingSection32FailsTheConnect
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_capsuleSendsBoundedWhenPeerReadsNothing
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_closeWaitsForTheFinToLeave
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_knownCapsuleAboveLimit
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_malformedCapsuleStopsThePeersSending
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CapsuleStreamTest.negative_noCapsuleProtocolOnAClassicConnect
@@ -1224,6 +1228,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportC
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportCloseTest.drainCapsuleAndGoAwaySetDrainRequested
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportCloseTest.finWithoutCapsuleIsCodeZero
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportCloseTest.flowControlCapsulesIgnoredWhenDisabled
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportCloseTest.negative_aCloseCapsuleThatCannotLeaveResetsTheConnectStream
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportCloseTest.negative_anOpeningWaitingForStreamCreditEndsWithTheSession
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportCloseTest.negative_capsuleReadersEndWithTheLostConnectionByThemselves
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportCloseTest.negative_closeCapsuleReadAfterTheDrainGraceKeepsItsCode
