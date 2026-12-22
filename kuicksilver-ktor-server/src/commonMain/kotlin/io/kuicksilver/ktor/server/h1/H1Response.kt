@@ -206,6 +206,15 @@ internal class H1Response(
     }
 
     override suspend fun respondNoContent(content: OutgoingContent.NoContent) {
+        if (!contentDropped()) {
+            // a coding frames content too, and there is not even a last chunk: the response is empty, and says so
+            if (headersBuilder.contains(HttpHeaders.TransferEncoding)) {
+                headersBuilder.remove(HttpHeaders.TransferEncoding)
+                headersBuilder[HttpHeaders.ContentLength] = "0"
+            }
+            // as bytes in hand: a length other than 0 is not this content's, and nothing of it goes out ([refuseWrongLength])
+            declaredLength(0)
+        }
         sendResponseMessage(contentReady = true)
         output.flushAndClose()
     }
