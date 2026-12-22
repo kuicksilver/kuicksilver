@@ -169,6 +169,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine: `pool { maxConnectionLifetime }` holds for every HTTP/3 connection. An endpoint of HTTPS records
+  reached over QUIC alone (`H3Only`, or a record with `no-default-alpn`) went on using its connection past the lifetime
+  for as long as requests kept coming; and with a TCP alternative the request that replaced an expired connection set up
+  the new one without the protocol race, so on a network that had stopped carrying UDP it waited for the whole connect
+  timeout before TCP.
 - Ktor client engine, HTTP/3: every connection the pool closes gets a GOAWAY first (RFC 9114 section 3.3), an idle one, one
   past `pool { maxConnectionLifetime }`, a replaced one after its last request, and all of them when the client closes; only
   `closeHttp3Connections()` sent one. `closeHttp3Connections()` now also reaches a connection that a new one replaced and

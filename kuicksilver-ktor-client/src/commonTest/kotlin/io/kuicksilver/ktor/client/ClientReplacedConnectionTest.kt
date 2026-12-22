@@ -9,9 +9,14 @@ import io.ktor.client.request.get
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3ServerRequest
+import io.kuicksilver.ktor.client.dns.SvcbRecord
+import io.kuicksilver.ktor.client.h3.H3Target
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Initiator
@@ -236,5 +241,63 @@ class ClientReplacedConnectionTest {
             c.close()
             assertClosedByTheClient(server.connection(0).ended())
             server.assertGoAway(0)
+        }
+
+    /**
+     * `pool { maxConnectionLifetime }` holds for an endpoint of HTTPS records reached over QUIC alone, whose requests are
+     * handed the open connection directly: one past its lifetime takes no new request, it is replaced and closed.
+     */
+    @Test fun negative_aRecordsConnectionPastItsLifetimeTakesNoRequest() =
+        test(engine = {
+            pool { maxConnectionLifetime = 1.hours }
+            network {
+                httpsRecords =
+                    HttpsRecordsForTest { name ->
+                        listOf(SvcbRecord(1, "alt.test", listOf("h3"), true, null, emptyList(), emptyList(), 300, name))
+                    }
+            }
+        }) { server, c, _ ->
+            val url = "https://server.test:${server.port}/x"
+            assertEquals("0", c.text(url))
+            assertEquals("0", c.text(url), "reused within its lifetime")
+            c.pool.clock.aheadForTest = 2.hours.inWholeMilliseconds
+            assertEquals("1", c.text(url))
+            assertClosedByTheClient(server.connection(0).ended())
+        }
+
+    /**
+     * A connection past its lifetime is no established one for the protocol race either: the next request sets one up as
+     * the first did, with TCP as its way out, instead of waiting for the new QUIC handshake alone. Nor does a WebSocket
+     * count on it.
+     */
+    @Test fun negative_theRaceTakesNoConnectionPastItsLifetimeForAnEstablishedOne() =
+        h3Test {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                testClient(Http3Discovery.Auto, engine = {
+                    pool { maxConnectionLifetime = 1.hours }
+                    http3 { expert { raceHeadStart = RaceHeadStart.NoRace } }
+                }).use { c ->
+                    val target = H3Target("127.0.0.1", "127.0.0.1", port)
+
+                    suspend fun reason(): ProtocolReason? {
+                        val r = c.get("https://127.0.0.1:$port/")
+                        r.bodyAsText()
+                        return r.kuicksilverDiagnostics?.reason
+                    }
+                    reason() // learns the alternative
+                    val fresh = reason()
+                    assertEquals(ProtocolReason.ExistingConnection, reason())
+                    val first = c.pool.connectionsForTest().single()
+                    withTimeout(10.seconds) { first.peerSettings.first { it != null } }
+                    assertTrue(c.pool.canConnectProtocol(target))
+                    c.pool.clock.aheadForTest = 2.hours.inWholeMilliseconds
+                    assertFalse(c.pool.canConnectProtocol(target))
+                    assertEquals(fresh, reason())
+                    withTimeout(10.seconds) { first.closed.await() }
+                }
+            } finally {
+                server.stopSuspend(100, 500)
+            }
         }
 }

@@ -1865,6 +1865,14 @@ internal class H3Pool(
     private fun H3Entry.pastLifetime(now: Long): Boolean = now - createdAt >= maxLifetimeMillis
 
     /**
+     * This entry's connection when a new request may go on it, else null: set up, [usable], neither drained nor past `pool
+     * { maxConnectionLifetime }`. The one rule for every look at the pool that hands out a connection or says that there is
+     * one; a request that waits for a setup under way takes its connection whatever this says.
+     */
+    private fun H3Entry.takesRequests(): Http3Connection? =
+        deferred.getCompletedOrNull()?.takeIf { it.usable() && !drained && !pastLifetime(clock()) }
+
+    /**
      * Under the lock: [e] takes no new requests and finishes the ones it has ([H3Entry.retire]); it leaves the map under
      * every key it was filed under (a connection [shareSameAddress] shares is filed under several), so a retired entry is
      * never in the map and [goAwayAll] and [evictExpired] see it only in [retired].
@@ -1888,17 +1896,12 @@ internal class H3Pool(
     ): Http3Connection? {
         if (connections[t.key] !== e) return null
         val here = e.connectedTo ?: return null
-        val now = clock()
         for ((k, other) in connections) {
             // a connection of another origin filed here by coalescing is not taken on without its checks (shareSameAddress)
-            if (other === e || originOfKey(k) != t.originHost || other.origin != t.originHost || other.drained ||
-                other.pastLifetime(now)
-            ) {
-                continue
-            }
+            if (other === e || originOfKey(k) != t.originHost || other.origin != t.originHost) continue
             // a WebTransport-capable connection serves requests too, not the other way round
             if (e.webTransport && !other.webTransport) continue
-            val o = other.deferred.getCompletedOrNull()?.takeIf { it.usable() } ?: continue
+            val o = other.takesRequests() ?: continue
             val there = other.connectedTo ?: continue
             if (there.sameAs(here)) {
                 connections[t.key] = other
@@ -1988,15 +1991,11 @@ internal class H3Pool(
         wt: Boolean,
         coalesce: Boolean,
     ): ShareRound {
-        val now = clock()
-
-        fun H3Entry.shareable(): Http3Connection? = deferred.getCompletedOrNull()?.takeIf { it.usable() && !drained && !pastLifetime(now) }
-
         // a connection of another origin, filed under [t] by an earlier request: used only after this request's own checks
         val filed =
             lock.withLock {
                 connections[t.key]?.takeIf { it.origin != t.originHost }?.let { e ->
-                    if (coalesce && e.shareable() != null) return@let e
+                    if (coalesce && e.takesRequests() != null) return@let e
                     connections.remove(t.key) // left, never retired: it is its own origin's
                     null
                 }
@@ -2027,7 +2026,7 @@ internal class H3Pool(
                     return@withLock emptyList<H3Entry>() to emptyList()
                 }
                 if (existing != null && (!wt || existing.webTransport) &&
-                    (!existing.deferred.isCompleted || existing.shareable() != null)
+                    (!existing.deferred.isCompleted || existing.takesRequests() != null)
                 ) {
                     return ShareRound(true)
                 }
@@ -2035,7 +2034,7 @@ internal class H3Pool(
                     connections.entries
                         .filter { (k, e) ->
                             k != t.key && originOfKey(k) == t.originHost && e.origin == t.originHost && (!wt || e.webTransport) &&
-                                (!e.deferred.isCompleted || e.shareable() != null)
+                                (!e.deferred.isCompleted || e.takesRequests() != null)
                         }.map { it.value }
                         .distinct()
                 // another origin's: set up, its handshake complete, direct (a key of a CONNECT-UDP tunnel has a third part)
@@ -2046,7 +2045,7 @@ internal class H3Pool(
                         connections.entries
                             .filter { (k, e) ->
                                 e.origin != t.originHost && k.count { it == '|' } == 1 && e.connectedTo != null &&
-                                    e.shareable()?.quic?.isHandshakeComplete == true
+                                    e.takesRequests()?.quic?.isHandshakeComplete == true
                             }.map { it.value }
                             .distinct()
                     }
@@ -2078,7 +2077,7 @@ internal class H3Pool(
         }
         val match =
             candidates.firstOrNull { e ->
-                val remote = e.shareable()?.let { e.connectedTo }
+                val remote = e.takesRequests()?.let { e.connectedTo }
                 remote != null && addresses.any { it.sameAs(remote) }
             } ?: others.firstOrNull { e ->
                 val remote = e.connectedTo
@@ -2102,10 +2101,12 @@ internal class H3Pool(
         return lock.withLock {
             val existing = connections[t.key]
             if (existing != null && existing !== match && existing.origin != t.originHost) return@withLock ShareRound(false)
-            if (existing != null && (!wt || existing.webTransport) && (!existing.deferred.isCompleted || existing.shareable() != null)) {
+            if (existing != null && (!wt || existing.webTransport) &&
+                (!existing.deferred.isCompleted || existing.takesRequests() != null)
+            ) {
                 return@withLock ShareRound(true, existing.takeIf { it === match && it.origin != t.originHost })
             }
-            if (match.shareable() == null || connections.values.none { it === match }) return@withLock ShareRound(true)
+            if (match.takesRequests() == null || connections.values.none { it === match }) return@withLock ShareRound(true)
             // a replaced connection of [t] past its lifetime finishes its requests first, as when a new one replaces it; one of
             // another origin is that origin's and is left alone
             val old = existing?.deferred?.getCompletedOrNull()
@@ -2253,7 +2254,7 @@ internal class H3Pool(
                 // a WebTransport session needs a WebTransport-capable connection; a request takes either kind
                 val fits = existing == null || !wt || existing.webTransport
                 if (existing != null && fits &&
-                    (!existing.deferred.isCompleted || (done != null && done.usable() && !existing.pastLifetime(clock())))
+                    (!existing.deferred.isCompleted || existing.takesRequests() != null)
                 ) {
                     existing to false
                 } else {
@@ -3239,27 +3240,20 @@ internal class H3Pool(
         return next
     }
 
-    /** The open, usable connection to [t], if one exists (no connection attempt). */
+    /** The open connection to [t] that takes a new request now ([takesRequests]), if one exists (no connection attempt). */
     suspend fun existing(t: H3Target): Http3Connection? =
         lock
             .withLock { connections[t.key] }
             // another origin's connection filed here is checked per request (connectionEntry): not "existing" for [t]
             ?.takeIf { it.origin == t.originHost }
-            ?.deferred
-            ?.getCompletedOrNull()
-            ?.takeIf { it.usable() }
+            ?.takesRequests()
 
     /**
      * Whether an open connection to [t] exists that may still carry a new request (no GOAWAY from its peer, after which
-     * this client opens no new request on it, RFC 9114 section 5.2, as [usable] says) and whose peer accepts Extended
+     * this client opens no new request on it, RFC 9114 section 5.2, as [existing] says) and whose peer accepts Extended
      * CONNECT (WebSockets over HTTP/3, RFC 9220).
      */
-    suspend fun canConnectProtocol(t: H3Target): Boolean =
-        lock.withLock { connections[t.key] }?.takeIf { it.origin == t.originHost }?.deferred?.getCompletedOrNull()?.let {
-            it.usable() &&
-                it.peerSettings.value?.enableConnectProtocol == true
-        } ==
-            true
+    suspend fun canConnectProtocol(t: H3Target): Boolean = existing(t)?.peerSettings?.value?.enableConnectProtocol == true
 
     private suspend fun forget(
         t: H3Target,
