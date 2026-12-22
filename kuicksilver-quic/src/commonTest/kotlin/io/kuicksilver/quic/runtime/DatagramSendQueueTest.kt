@@ -332,6 +332,55 @@ class DatagramSendQueueTest {
         assertEquals(0, q.groupCountForTest)
     }
 
+    /** What the queue keeps for groups is bounded by the datagrams that wait in it: an ended group with none leaves nothing. */
+    @Test fun negative_endedGroupsKeepOnlyWhatWaits() {
+        val q = DatagramSendQueue(32, 1_048_576)
+        for (g in 0L until 10_000L) {
+            q.startGroup(g)
+            q.endGroup(g)
+            q.endGroup(g) // a second end is no news
+        }
+        assertEquals(0, q.closingCountForTest, "ended groups' admissions kept")
+        assertEquals(0, q.admissionCountForTest)
+        assertEquals(0, q.groupCountForTest)
+        assertFalse(q.hasPendingCommands)
+    }
+
+    /** What a group's admission holds at its end is still sent, before what the same group admits anew; then nothing is left. */
+    @Test fun anEndedGroupsAdmittedDatagramsAreStillSent() {
+        val q = DatagramSendQueue(32, 1_048_576)
+        q.startGroup(4)
+        q.offer(dg(4, 0), DatagramPolicy.DropOldest, 3, 4)
+        q.offer(dg(4, 1), DatagramPolicy.DropOldest, 3, 4)
+        q.endGroup(4)
+        assertEquals(1, q.closingCountForTest, "its admission holds two datagrams")
+        assertEquals(2, q.admittedNow())
+        q.offer(dg(4, 2), DatagramPolicy.DropOldest, 3, 4) // a late send: a new admission
+        q.endGroup(4)
+        q.startGroup(8)
+        q.endGroup(8)
+        assertEquals(2, q.closingCountForTest, "group 8 held nothing")
+        val sink = Sink(Int.MAX_VALUE)
+        assertFalse(q.drain { q.onTransmit(sink) })
+        assertEquals(listOf(4 to 0, 4 to 1, 4 to 2), sink.tags())
+        assertFalse(q.applyCommands()) // the next pass finds the last one empty
+        assertEquals(0, q.closingCountForTest)
+        assertEquals(0, q.groupCountForTest)
+        assertEquals(0, q.count.load())
+    }
+
+    /** A swept idle group (its end never reported) held nothing: its admission goes at once too. */
+    @Test fun negative_sweptGroupsLeaveNothing() {
+        val q = DatagramSendQueue(32, 1_048_576)
+        for (g in 0L..1024L) {
+            q.offer(dg(1, 0, size = 4), DatagramPolicy.DropOldest, 3, g)
+            q.drain { q.onTransmit(Sink(Int.MAX_VALUE)) }
+        }
+        assertEquals(1, q.groupCountForTest, "the sweep ran")
+        assertEquals(0, q.closingCountForTest)
+        assertTrue(q.admissionCountForTest <= 1)
+    }
+
     /**
      * One FIFO per urgency: a u=0 datagram queued behind a u=7 one does not wait for it (nor for the u=1..6 streams the u=7
      * one lets go first); order within an urgency is kept, and one transmit writes a single urgency.

@@ -664,6 +664,8 @@
 3.17 negative_encoderInstructionsForADroppedGenerationFailTheConnection
 3.17 negative_encoderNeverEvictsAnUnacknowledgedInsert
 3.5 negative_encryptedWithoutReservationRejected
+3.2 negative_endedGroupsKeepOnlyWhatWaits
+3.2 negative_endedGroupsLeaveNothingOnTheConnection
 3.2 negative_endedRightAfterAKeyUpdate
 3.17 negative_endlessInformationalIsExcessiveLoad
 3.20 negative_endlessInterimResponsesToTheConnectFail
@@ -1277,6 +1279,7 @@
 3.20.1 negative_subprotocolWhenNoneOfferedFailsTheHandshake
 3.6a negative_successful_revoked_still_fails
 3.6a negative_successful_without_bytes
+3.2 negative_sweptGroupsLeaveNothing
 3.26 negative_symbolicLinkRefused
 3.11 negative_system3_0Refused
 3.11 negative_system3_4Refused

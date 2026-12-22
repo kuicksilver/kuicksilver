@@ -5530,6 +5530,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.echoData
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.latestWinsReplacesByKey
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.maxDatagramSizeFlowTracksPathMtu
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.negative_datagramQueueCap
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.negative_endedGroupsLeaveNothingOnTheConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.queuedDatagramsAboveNewMtuDroppedAfterBlackHole
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.sendDatagramUnderRejectSuspendsUntilSpace
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.tooLargeResultAndException
@@ -7214,6 +7215,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.BatchReceiverTest.th
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.BatchReceiverTest.whileDatagramsFlowTheNextBatchIsTakenOnTheLoopThread
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.BatchReceiverTest.withoutPreciseShortWaitsOnlyWhatIsQueuedIsTaken
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.ClosingPeriodRecordTest.bothSidesOfAClosedConnectionNameTheEndOfTheirClosingPeriod
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.anEndedGroupsAdmittedDatagramsAreStillSent
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.endedGroupsLeaveNoState
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.evictionDropsTheOldestOfAllUrgencies
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.groupsOfOneUrgencyTakeTurns
@@ -7226,10 +7228,12 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.negative_aProducerRacingTheGroupsEndStallsNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.negative_anEndedGroupsLateAdmissionLeavesNoGroupBehind
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.negative_datagramQueueCap
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.negative_endedGroupsKeepOnlyWhatWaits
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.negative_evictionKeepsTheGroupsMoreUrgentDatagrams
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.negative_latestWinsReplacesAcrossUrgencies
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.negative_latestWinsReplacesOnlyWithinItsGroup
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.negative_manyGroupsNeverShareAdmission
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.negative_sweptGroupsLeaveNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.negative_urgentDatagramDoesNotWaitBehindALessUrgentOne
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.startedGroupsAreNeverSwept
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.DatagramSendQueueTest.transmitStopsAtPacketRoom

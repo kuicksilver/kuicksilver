@@ -6,6 +6,7 @@ import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Datagram
 import io.kuicksilver.quic.DatagramPolicy
@@ -14,8 +15,10 @@ import io.kuicksilver.quic.DatagramUnsupportedReason
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.core.MIN_WINDOW_DATAGRAM
+import io.kuicksilver.quic.endDatagramGroup
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.ConnectionRuntime
+import io.kuicksilver.quic.startDatagramGroup
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -42,7 +45,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** RFC 9221: the datagram API over the in-memory network (all platforms). */
-@OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
+@OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class, InternalKuicksilverApi::class)
 class DatagramApiTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -509,6 +512,24 @@ class DatagramApiTest {
                     assertEquals((0 until 33).toSet(), got.map { key(it) }.toSet(), "every datagram, the 33rd included")
                     c.close()
                     s.close()
+                }
+            }
+        }
+
+    /** What a connection's send queue keeps for datagram groups is bounded by the datagrams that wait in it. */
+    @Test fun negative_endedGroupsLeaveNothingOnTheConnection() =
+        runBlocking {
+            withTimeout(30.seconds) {
+                ApiPair.open().use { p ->
+                    val (c, s) = p.connect()
+                    val rt = s as ConnectionRuntime
+                    for (g in 0L until 500L) {
+                        s.startDatagramGroup(g * 4)
+                        s.endDatagramGroup(g * 4)
+                    }
+                    // the ends were handed to the loop before this
+                    assertEquals(listOf(0, 0, 0), withContext(rt.loopDispatcherForTest) { rt.datagramGroupsForTest })
+                    c.close()
                 }
             }
         }
