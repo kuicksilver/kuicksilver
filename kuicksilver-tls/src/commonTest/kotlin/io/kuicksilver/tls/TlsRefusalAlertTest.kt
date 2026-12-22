@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 
 package io.kuicksilver.tls
 
@@ -13,15 +13,20 @@ import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslException
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.Volatile
@@ -51,7 +56,8 @@ internal suspend fun TlsConnection.assertRefusedWith(
 /**
  * A peer whose certificate is refused once its handshake completed (a pin, a client CA reloaded meanwhile) learns that it was:
  * RFC 9846 section 6.2, "it SHOULD send an appropriate fatal alert", the alert of [VerifyReason] ([VerifyReason.alertCode]),
- * where OpenSSL can send one; elsewhere the transport fails. It never reads the refusal as the clean end of a stream.
+ * where OpenSSL can send one; elsewhere the transport fails. It never reads the refusal as the clean end of a stream, nor
+ * the end of a side that gave up once its handshake had completed.
  */
 class TlsRefusalAlertTest {
     private val caches = TestCaches()
@@ -142,10 +148,7 @@ class TlsRefusalAlertTest {
                     TlsConnection.handshakeLoopEndedForTest = null
                 }
             try {
-                assertIs<TlsException.Verify>(
-                    generateSequence(pair.clientOut.closedCause) { it.cause }.firstOrNull { it is TlsException },
-                    "the transport's owner is told to reset it",
-                )
+                assertIs<TlsException.Verify>(resetCause(pair.clientOut))
                 val e = assertFails { withTimeout(10.seconds) { s.input.awaitContent() } }
                 assertIs<TlsException.Protocol>(generateSequence(e) { it.cause }.firstOrNull { it is TlsException }, "$e")
                 assertNotNull(s.input.closedCause)
@@ -182,12 +185,87 @@ class TlsRefusalAlertTest {
                 val sd = async(Dispatchers.Default) { TlsConnection.server(pair.serverIn, out, pinningServer()) }
                 withTimeout(10.seconds) { out.waiting.await() }
                 sd.cancelAndJoin()
-                assertNotNull(pair.serverOut.closedCause, "the transport's owner is told to reset it")
+                assertIs<TlsException.Verify>(resetCause(pair.serverOut))
                 withTimeout(10.seconds) { cd.await() }.close()
             } finally {
                 TlsConnection.handshakeLoopEndedForTest = null
             }
         }
+
+    /**
+     * What the owner of a transport is told to reset it with: a [TlsException], not a cancellation, which a socket's writer
+     * takes for its own end and answers with a FIN.
+     */
+    private fun resetCause(out: ByteWriteChannel): TlsException {
+        val cause = assertNotNull(out.closedCause, "the transport ended as if the stream were complete")
+        assertTrue(cause !is CancellationException, "the transport's owner got a cancellation: $cause")
+        return assertIs(generateSequence(cause) { it.cause }.firstOrNull { it is TlsException }, "$cause")
+    }
+
+    /**
+     * A client gives up once its handshake completed for OpenSSL, before [TlsConnection.client] returned: the server's is
+     * complete too, and it reads no clean end. [giveUp] gets the job the client runs in and the connection's own parent.
+     */
+    private fun abandonedClient(
+        config: TlsConfig = TcpFixtures.client(),
+        giveUp: suspend (caller: Job, context: Job) -> Unit,
+    ): Unit =
+        runBlocking {
+            val pair = ChannelPair()
+            val context = Job()
+            val done = CompletableDeferred<Unit>()
+            val serverDone = CompletableDeferred<Unit>()
+            TlsConnection.handshakeCompletedForTest = { c ->
+                if (c.transportInForTest === pair.clientIn) {
+                    serverDone.await() // it has read the client's Finished
+                    giveUp(currentCoroutineContext().job, context)
+                }
+            }
+            try {
+                refusing.launch {
+                    runCatching { TlsConnection.client(pair.clientIn, pair.clientOut, config, context, caches.new()).close() }
+                    done.complete(Unit)
+                }
+                val s = withTimeout(10.seconds) { TlsConnection.server(pair.serverIn, pair.serverOut, TcpFixtures.server()) }
+                try {
+                    serverDone.complete(Unit)
+                    withTimeout(10.seconds) { done.await() }
+                    resetCause(pair.clientOut)
+                    val e = assertFails { withTimeout(10.seconds) { s.input.awaitContent() } }
+                    assertIs<TlsException.Protocol>(generateSequence(e) { it.cause }.firstOrNull { it is TlsException }, "$e")
+                } finally {
+                    s.close()
+                }
+            } finally {
+                TlsConnection.handshakeCompletedForTest = null
+                context.cancel()
+            }
+        }
+
+    @Test fun negative_aCallerCancelledAfterTheHandshakeFailsTheTransport() =
+        abandonedClient { caller, _ ->
+            caller.cancel()
+            awaitCancellation()
+        }
+
+    @Test fun negative_aContextCancelledAfterTheHandshakeFailsTheTransport() = abandonedClient { _, context -> context.cancel() }
+
+    @Test fun negative_aStoreThatFailsAfterTheHandshakeFailsTheTransport() =
+        abandonedClient(
+            TcpFixtures.client {
+                trust =
+                    TrustConfig.Tofu(
+                        object : TofuStore {
+                            override suspend fun get(name: String): SpkiSha256? = null
+
+                            override suspend fun put(
+                                name: String,
+                                pin: SpkiSha256,
+                            ): Unit = throw IllegalStateException("store unavailable")
+                        },
+                    )
+            },
+        ) { _, _ -> }
 
     /** A session of a raw ksl peer of TLS 1.2 (a TlsConfig cannot cap itself there); [block] gets it with its role's context. */
     private suspend fun rawTls12(
@@ -280,7 +358,7 @@ class TlsRefusalAlertTest {
                     }
                 assertEquals(null, withTimeout(10.seconds) { readToTheEnd(ssl, pair.clientIn, pair.clientOut) }, "no alert")
                 assertPinMismatch(server)
-                assertNotNull(pair.serverOut.closedCause, "the transport's owner is told to reset it")
+                assertIs<TlsException.Verify>(resetCause(pair.serverOut))
             }
         }
 }

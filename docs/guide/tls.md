@@ -512,8 +512,9 @@ without a `close()`. When the transport fails (a reset), the `TlsException.Proto
 carries the transport's failure as its cause; what the peer sent before a write failed is read first.
 
 A handshake that fails closes `transportOut` after its alert. When it refused the peer and could send no alert (the pins of a
-TLS 1.3 client over a trust OpenSSL verifies, those of a TLS 1.2 server), `transportOut` is cancelled with the failure
-instead: reset the transport then, so that the peer does not take its end for a complete stream.
+TLS 1.3 client over a trust OpenSSL verifies, those of a TLS 1.2 server), or the call was cancelled or failed otherwise
+once the handshake had completed, `transportOut` is cancelled with a `TlsException` instead: reset the transport then, so
+that the peer does not take its end for a complete stream.
 
 ## Key logging
 
