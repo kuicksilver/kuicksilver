@@ -6,6 +6,8 @@ package io.kuicksilver.ktor.server
 
 import io.ktor.network.sockets.InetSocketAddress
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableJob
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -15,6 +17,7 @@ import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -100,6 +103,45 @@ class TcpLimitsTest {
             runCurrent()
             assertEquals(listOf("a1", "b1", "a3"), h.served.map { it.first.name })
             loop.cancel()
+        }
+
+    /**
+     * A lease released after several jobs (the socket's and the connection's) goes back with the last of them, in either
+     * order, whether they end, fail or are cancelled, one that is over already included; an early release counts once.
+     */
+    @Test fun negative_aLeaseIsHeldUntilTheLastOfItsJobs() =
+        runTest {
+            val ends =
+                listOf<
+                    (
+                        CompletableJob,
+                    ) -> Unit,
+                >({ it.complete() }, { it.cancel() }, { it.completeExceptionally(IOException("cut")) })
+            for (end in ends) {
+                for (order in listOf(0 to 1, 1 to 0)) {
+                    for (before in listOf(false, true)) {
+                        val limits = TcpLimits(maxConnections = 2, maxPerIp = 1)
+
+                        suspend fun take(): TcpLease {
+                            limits.awaitSlot()
+                            return limits.lease()
+                        }
+                        val lease = take()
+                        assertTrue(limits.admit(lease, "ip-a"))
+                        val jobs = listOf(Job(), Job())
+                        if (before) end(jobs[order.first])
+                        lease.releaseAfter(jobs[0], jobs[1])
+                        if (!before) end(jobs[order.first])
+                        assertEquals(1, limits.connections, "released before the last job ended")
+                        assertFalse(limits.admit(take().also { it.release() }, "ip-a"), "the address was given back early")
+                        end(jobs[order.second])
+                        assertEquals(0, limits.connections)
+                        lease.release()
+                        assertEquals(0, limits.connections, "released twice")
+                        assertTrue(limits.admit(take(), "ip-a"), "the address was not given back")
+                    }
+                }
+            }
         }
 
     /** A client whose address is not known is not counted per address (it cannot be told apart), only by the connector limit. */

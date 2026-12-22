@@ -8,6 +8,7 @@ import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.server.application.Application
 import io.ktor.server.application.install
+import io.ktor.server.engine.connector
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
@@ -264,6 +265,43 @@ class ServerWebSocketHandshakeTest {
     /** RFC 6455 section 8.1: text that is not UTF-8 fails the connection with 1007. */
     @Test fun negative_invalidUtf8ClosesWith1007() = frameFails(1007, masked(0x81, byteArrayOf(0xC0.toByte(), 0xAF.toByte())))
 
+    /**
+     * The server's Close with 1009 or 1002 reaches a client that is still sending over a plain connector, and the connection
+     * then ends in order: the server ends its side, reads and drops what still comes, and closes (RFC 6455 section 7.1.1;
+     * RFC 9112 section 9.6). A close over unread bytes would be a reset, which can take the Close frame with it.
+     */
+    @Test fun aFailedSessionClosesInOrderUnderAClientThatIsStillSending() =
+        serverTest {
+            for ((code, frame) in listOf(1009 to maskedText("eleven char"), 1002 to masked(0x83, ByteArray(0)))) {
+                val server =
+                    kuicksilverServer(null, configure = {
+                        webSockets { maxMessageSize = 10 }
+                        connector {
+                            host = "127.0.0.1"
+                            port = 0
+                        }
+                    }) { webSocketEcho() }
+                server.startSuspend(false)
+                try {
+                    val port =
+                        server.engine
+                            .resolvedConnectors()
+                            .first()
+                            .port
+                    h1(port, tls = false) { w, r ->
+                        upgraded(r)
+                        w.writeFully(frame)
+                        w.writeFully(ByteArray(8 * 1024 * 1024))
+                        w.flush()
+                        assertEquals(code, closeCode(r))
+                        assertEquals(-1, r.readOrFail(ByteArray(16)), "$code: more than the Close")
+                    }
+                } finally {
+                    server.stop(100, 500)
+                }
+            }
+        }
+
     private fun frameFails(
         code: Int,
         frame: ByteArray,
@@ -297,14 +335,16 @@ class ServerWebSocketHandshakeTest {
         port: Int,
         extra: String = "",
         fields: String = "$key$version",
+        tls: Boolean = true,
         block: suspend (io.ktor.utils.io.ByteWriteChannel, ByteReadChannel) -> Unit,
     ) {
         val selector = SelectorManager(Dispatchers.IO)
         try {
-            val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port)).tls(ServerFixtures.clientTls())
+            val tcp = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+            val socket = if (tls) tcp.tls(ServerFixtures.clientTls()) else tcp
             try {
                 val w = socket.openWriteChannel(autoFlush = true)
-                val r = socket.openReadChannel()
+                val r = (socket as? io.kuicksilver.ktor.network.TlsSocket)?.openReadChannel() ?: socket.openReadChannel()
                 w.writeStringUtf8(
                     "GET /ws HTTP/1.1\r\nHost: server.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n$fields$extra\r\n",
                 )

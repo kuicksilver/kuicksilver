@@ -1022,7 +1022,8 @@ public class ServerWebSocketsConfig internal constructor() {
 public class TcpLimitsConfig internal constructor() {
     /**
      * How long a TCP connection stays open without a request, on HTTP/1.1 and HTTP/2 alike; 45 s by default. An HTTP/1.1
-     * connection is then closed, both directions; an HTTP/2 one gets GOAWAY first. On a keep-alive connection the engine's
+     * connection is then closed, both directions; an HTTP/2 one gets GOAWAY first. An HTTP/1.1 connection whose handler
+     * still runs, also after its response, is not idle: the time counts from the handler's end. On a keep-alive connection the engine's
      * `requestHeaderTimeout` also runs from the end of the last response, so the smaller of the two closes an idle
      * HTTP/1.1 connection. A response the client reads nothing of (its socket takes nothing) ends the connection after the
      * longer of this and 5 minutes: the engine sees a client's reading progress about 1 MiB at a time (the buffer in front
@@ -1043,7 +1044,8 @@ public class TcpLimitsConfig internal constructor() {
 
     /**
      * The most TCP connections each connector holds at once, counted from `accept` (TLS handshakes included) until the
-     * socket is released. At the limit the connector stops accepting: the OS backlog holds new clients (their connect
+     * socket is released and the connection's last handler has ended (a handler may work on after its response, also when
+     * its client is gone). At the limit the connector stops accepting: the OS backlog holds new clients (their connect
      * succeeds, nothing is read from them) until a connection closes, and the server spends no descriptor or TLS work on
      * them. When the backlog is full too (511 on the JVM, 50 on Kotlin/Native) the OS drops further connection attempts
      * (Linux by default; the client's TCP retries them) or resets them. The default does not protect a process whose
@@ -1060,7 +1062,8 @@ public class TcpLimitsConfig internal constructor() {
         }
 
     /**
-     * The most TCP connections one client address holds at once on a connector; null (the default) turns the limit off.
+     * The most TCP connections one client address holds at once on a connector, counted as for [maxConnections]; null (the
+     * default) turns the limit off.
      * Behind a reverse proxy, a load balancer, Kubernetes source NAT or any NAT every client shares one address, and an
      * HTTP/1.1 proxy opens an upstream connection per request in flight (and one per WebSocket or SSE stream): enable it
      * (256, say) only when the server faces its clients directly. A connection over it is reset right after `accept`, before

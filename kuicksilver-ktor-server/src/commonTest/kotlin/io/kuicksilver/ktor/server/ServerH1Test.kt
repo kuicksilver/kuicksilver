@@ -575,7 +575,7 @@ class ServerH1Test {
                     "the held connection failed before it was closed, not by its own handshake timeout: $failed",
                 )
                 held.close()
-                withTimeout(10.seconds) { server.engine.openTcpSockets.first { it == 0 } }
+                server.engine.awaitTcpConnections(0)
                 // every connection has ended: a handshake begun on the refused one would have reported by now
                 val failedAfter = rec.failedHandshakes.value
                 assertEquals(emptyList(), failedAfter.filter { (from, _) -> from != heldPort }, "a handshake failed for the refused client")
@@ -632,7 +632,7 @@ class ServerH1Test {
                     withTimeout(10.seconds) { server.engine.refusedPerIp.first { it == 3L } }
                     assertTrue(calls.load() > 0, "$throwIn: the logger was called")
                     held.close()
-                    withTimeout(10.seconds) { server.engine.openTcpSockets.first { it == 0 } }
+                    server.engine.awaitTcpConnections(0)
                     assertTrue(rawHttp(port, get).startsWith("HTTP/1.1 200"), "$throwIn: the listener still serves")
                 } finally {
                     selector.close()

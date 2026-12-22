@@ -114,6 +114,11 @@ embeddedServer(Kuicksilver, configure = {
   `ContentNegotiation`...). Ktor's engine contract tests run against Kuicksilver ([Ktor engines:
   Compatibility](ktor.md#compatibility)).
 - **What differs:**
+  - A handler is cancelled when its client is gone, by default and over all three protocols: CIO (and Netty over
+    HTTP/1.1 and HTTP/2) let it finish unless `HttpRequestLifecycle { cancelCallOnClose = true }` is installed. A handler
+    with side effects (a database write, then a call to another service) can stop between two of them: run such work in
+    `withContext(NonCancellable) { }` or in a scope of the application, before you migrate ([a client that goes
+    away](server.md#a-client-that-goes-away)).
   - TLS 1.3 only by default on the server: `tls { versions = TlsVersions.Tls12And13 }` for old clients.
   - Limits the other engines do not set: a 30 s deadline for a complete request head (`requestHeaderTimeout`), at
     most 256 QUIC connections per client address (`http3 { endpoint { maxConnectionsPerIp } }`, `null` behind a NAT

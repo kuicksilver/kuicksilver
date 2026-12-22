@@ -87,7 +87,9 @@ kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/ServerO
 kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/contract/HttpServerCommonTestSuite.kt	2
 kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/contract/WebSocketEngineSuite.kt	12
 kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/h1/H1PipelineBodyTimeoutTest.kt	2
+kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/h1/H1PipelineHandlerAfterResponseTest.kt	11
 kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/h1/H1PipelineTimeoutTest.kt	2
+kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/h1/H1PipelineUnreadBodyTest.kt	10
 kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/guide/server/GuideImportsTest.kt	2
 kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/GuideSamplesTest.kt	2
 kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/StopFirstRequestJvmTest.kt	1

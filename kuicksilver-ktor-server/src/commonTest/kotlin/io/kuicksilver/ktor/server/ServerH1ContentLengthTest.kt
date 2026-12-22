@@ -82,6 +82,15 @@ class ServerH1ContentLengthTest {
                 call.response.header(HttpHeaders.ContentLength, "3")
                 call.respondBytes(ByteArray(3) { 'e'.code.toByte() })
             }
+            get("/no-content-5") { call.respond(noContent(5)) }
+            get("/no-content-0") { call.respond(noContent(0)) }
+            get("/no-content-204") { call.respond(noContent(5, io.ktor.http.HttpStatusCode.NoContent)) }
+            get("/no-content-304") { call.respond(noContent(5, io.ktor.http.HttpStatusCode.NotModified)) }
+            route("/no-content-head", io.ktor.http.HttpMethod.Head) { handle { call.respond(noContent(5)) } }
+            get("/no-content-chunked") {
+                call.response.headers.append(HttpHeaders.TransferEncoding, "chunked", safeOnly = false)
+                call.respond(noContent(null))
+            }
             // a response without content keeps the length the application gave it: a HEAD says what the GET would
             route("/head-length", io.ktor.http.HttpMethod.Head) {
                 handle {
@@ -103,6 +112,15 @@ class ServerH1ContentLengthTest {
                 call.respondText("counted")
             }
         }
+    }
+
+    /** Content that says it has none, and [length] as its Content-Length. */
+    private fun noContent(
+        length: Long?,
+        of: io.ktor.http.HttpStatusCode = io.ktor.http.HttpStatusCode.OK,
+    ) = object : io.ktor.http.content.OutgoingContent.NoContent() {
+        override val contentLength = length
+        override val status = of
     }
 
     /** Everything the server sent on one connection for [request] until it ended, and the failure that ended it (a reset), if any. */
@@ -263,6 +281,41 @@ class ServerH1ContentLengthTest {
                 val (got, _) = withTimeout(20.seconds) { exchange(port, get("/bytes-short") + get("/next", close = true)) }
                 assertFalse("next" in got, "the next response followed a body shorter than its Content-Length: $got")
                 assertFalse("Content-Length: 10\r\n" in got && bodyOf(got).length in 1..9 && "next" in got, got)
+            }
+        }
+
+    /**
+     * Content that has none, with a Content-Length above 0, for a response that would have content: the client would wait
+     * for bytes that never come, or read the next response as them. No response goes out with that length (RFC 9110 section
+     * 8.6) and the connection ends after the ones before it.
+     */
+    @Test fun negative_noContentWithALengthIsNotSent() =
+        serverTest {
+            server { port ->
+                val (got, _) = withTimeout(20.seconds) { exchange(port, get("/next") + get("/no-content-5") + get("/next", close = true)) }
+                assertFalse("Content-Length: 5" in got, got)
+                assertEquals(1, Regex("HTTP/1.1 ").findAll(got).count(), "more than the response before it: $got")
+                assertTrue(got.endsWith("next"), got)
+            }
+        }
+
+    /** Where the length is right (0), or says what another response would have had (HEAD, 304), or is dropped (204), it stays valid. */
+    @Test fun noContentWithAValidLengthKeepsTheConnection() =
+        serverTest {
+            server { port ->
+                for ((path, line) in listOf("0" to "0", "204" to null, "304" to "5", "head" to "5", "chunked" to "0")) {
+                    val first = get("/no-content-$path").let { if (path == "head") it.replaceFirst("GET", "HEAD") else it }
+                    val (got, failure) = withTimeout(20.seconds) { exchange(port, first + get("/next", close = true)) }
+                    assertEquals(null, failure, "$path: $got")
+                    val fields = got.substringBefore("\r\n\r\n").lines()
+                    assertEquals(
+                        listOfNotNull(line),
+                        fields.filter { it.startsWith("Content-Length:", ignoreCase = true) }.map { it.substringAfter(": ") },
+                        "$path: $got",
+                    )
+                    assertTrue(fields.none { it.startsWith("Transfer-Encoding", ignoreCase = true) }, "$path: $got")
+                    assertTrue(bodyOf(got).startsWith("HTTP/1.1 200 ") && got.endsWith("next"), "$path: $got")
+                }
             }
         }
 }

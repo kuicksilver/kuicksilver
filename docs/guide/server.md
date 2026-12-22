@@ -97,6 +97,16 @@ server.start(wait = true)
 - `call.request.peerCertificates` is the client certificate chain as the TLS layer validated it (empty without client
   authentication). Ktor has no equivalent. Requiring client certificates, and presenting one from the client:
   [Mutual TLS](engine-tls.md#mutual-tls-client-certificates).
+- <a id="a-client-that-goes-away"></a>A client that goes away cancels its handlers, without any setting: over HTTP/1.1
+  when the connection fails (a reset, a TLS connection cut without close_notify, a response the client stopped reading),
+  over HTTP/2 and HTTP/3 also when it resets the request's stream, which a client's timeout or a cancelled call does.
+  The handler stops at its next suspension point with a `CancellationException`, and nothing it does then reaches the
+  client. Work that has to be finished once it started, such as a write followed by a call to another service, belongs in
+  `withContext(NonCancellable) { }` or in a coroutine of a scope the application owns (`application.launch { }`). A
+  handler that has given its whole response is not cancelled by the client: it runs to its end. An HTTP/1.1 client that
+  closes in order looks like one that only finished sending (RFC 9112 §9.6), so its handler runs on, unless the
+  application installs Ktor's `HttpRequestLifecycle { cancelCallOnClose = true }`. The other Ktor engines cancel
+  less by default ([migrating](migrating-ktor-engines.md)).
 - Slow and silent clients (slowloris): a client has `requestHeaderTimeout` (30 s) to send a
   complete request head, counted from the accepted TCP connection for the first request (the TLS handshake included)
   and from the end of the previous response on a keep-alive connection; header bytes trickling in do not extend it. One
@@ -104,12 +114,14 @@ server.start(wait = true)
   finished the TLS handshake) is closed without a response. Over HTTP/2 and HTTP/3 the same deadline bounds each
   request head (`maxHeaderBlockTime` of `http2 { settings { } }` and `http3 { settings { } }`, 10 s by default): an
   HTTP/3 head that misses it is reset with `H3_REQUEST_REJECTED`. `tcp { idleTimeout }` (45 s) closes a connection
-  without requests in both directions, and a request body that sends no byte for that long gets `408 Request Timeout`
-  and ends the connection, unless the application or StatusPages answers the failed read itself (a slow but moving
+  without requests in both directions (one whose handler still works after its response is not idle), and a request body
+  that sends no byte for that long gets `408 Request Timeout` and ends the connection, unless the application or StatusPages answers the failed read itself (a slow but moving
   upload is read in full; after `Expect: 100-continue` the wait starts once `100 Continue` is sent). `Expect:
   100-continue` with content gets `100 Continue` at once, as the handler starts (RFC 9110 §10.1.1), unless the head
   alone decides the final status (400, 413, 425, 431 go out without it); another expectation is answered 417 when the
-  handler reads the body. A body the handler leaves unread is dropped up to 256 KiB; a larger rest, a chunked one still
+  handler reads the body. A body the handler leaves unread, or gives up (it closes
+  `receiveStream()`, cancels `receiveChannel()`), is dropped when at most
+  256 KiB of it are still to come at the response; a larger rest, a chunked one still
   incomplete when the response starts, or a request answered without the `100 Continue` it asked for, ends the
   connection after a response that says `Connection: close`. One whose client stopped reading its response (the socket
   took nothing) is closed after the longer of that and 5 minutes: the engine sees progress about 1 MiB at a time, and 5 minutes serve
@@ -137,8 +149,10 @@ server.start(wait = true)
 
 Each TCP connector holds at most `tcp { maxConnections }` (10,000) connections at once, and, when it is set, at most
 `tcp { maxConnectionsPerIp }` (null, off, by default) from one client address, HTTP/1.1 and HTTP/2 alike. A
-connection counts from `accept` (its TLS handshake included) until its socket is released (a socket whose release hangs
-is given up after the abort wait, so for that moment the descriptors in use can briefly exceed the limit).
+connection counts from `accept` (its TLS handshake included) until its socket is released and its last handler has ended:
+a handler that works on after its response, also when its client is gone, keeps its connection's place, so the limits
+bound the handlers still running, too (a socket whose release hangs is given up after the abort wait, so for that moment
+the descriptors in use can briefly exceed the limit).
 
 - At `maxConnections` the connector stops accepting, as Go's `netutil.LimitListener`, Jetty's `ConnectionLimit` and
   nginx's `worker_connections` do: new clients wait in the OS backlog (their connect succeeds, nothing is read from

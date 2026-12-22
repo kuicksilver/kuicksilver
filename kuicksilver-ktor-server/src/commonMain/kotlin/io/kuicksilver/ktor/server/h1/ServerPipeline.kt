@@ -60,6 +60,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
@@ -73,12 +74,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlinx.io.InternalIoApi
 import kotlinx.io.Source
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -115,6 +118,12 @@ internal class H1Connection(
      */
     @kotlin.concurrent.Volatile
     var writer: Job? = null
+
+    /**
+     * Completed once the pipeline is through with [input] and [output]: every response is written, or the connection is
+     * given up. The socket can close then; only handlers that had answered in full may still run ([startH1Pipeline]).
+     */
+    val served: CompletableJob = Job()
 }
 
 /**
@@ -267,7 +276,20 @@ internal class H1RequestScope(
     val endsConnection: CompletableDeferred<Boolean>? = null,
     /** The request's header fields as the client sent them (see [requestFields]); Ktor's parsed map may differ. */
     val fields: Headers = Headers.Empty,
+    /** Where the handler leaves how to tell its call that the client closed the connection. */
+    val clientClosed: ClientClosed = ClientClosed(),
 ) : CoroutineScope
+
+/**
+ * How to tell a call that the client closed the connection, or its side of it: Ktor's request-close hook
+ * (`HttpRequestCloseHandlerKey`, what the `HttpRequestLifecycle { cancelCallOnClose }` plugin sets). The pipeline looks at
+ * it from its own coroutine.
+ */
+internal class ClientClosed {
+    /** Set by the handler once it has a call: tells it, and says whether anybody listens (yet). Never throws. */
+    @kotlin.concurrent.Volatile
+    var tell: (() -> Boolean)? = null
+}
 
 /**
  * The largest request head (request line, header section, their line ends and any empty lines before it) the server
@@ -311,7 +333,7 @@ internal var responseMovedForTest: (suspend () -> Unit)? = null
 @kotlin.concurrent.Volatile
 internal var responseFlushedForTest: (suspend (ByteWriteChannel) -> Unit)? = null
 
-/** Test hook: runs once the writer took the next response off its channel, still inside the idle timeout; it gets the
+/** Test hook: runs once the writer took the next response off its channel, before it writes any of it; it gets the
  * connection's output. */
 @kotlin.concurrent.Volatile
 internal var pipelineResponseTakenForTest: (suspend (ByteWriteChannel) -> Unit)? = null
@@ -548,8 +570,9 @@ internal class MalformedRequestBody(
  * requests with safe methods may then run in parallel, a request with an unsafe method runs alone, after the handlers
  * before it and before those after it (RFC 9112 section 9.3.2).
  *
- * [timeout] closes an idle connection, both directions: no response handed to the writer for that long ends the
- * pipeline. [sendTimeout] (the longer of [timeout] and [MIN_SEND_STALL_TIMEOUT] by default) ends it when the client's
+ * [timeout] closes an idle connection, both directions: one that has had no response to write and no handler running for
+ * that long. A handler that works on after its response (or still reads its request) keeps the connection from being idle.
+ * [sendTimeout] (the longer of [timeout] and [MIN_SEND_STALL_TIMEOUT] by default) ends it when the client's
  * socket took nothing of a response for that long (a client that stopped reading). A request body that sends no byte
  * for [timeout] fails the handler's read with [RequestBodyTimeout] (after `100 Continue` when the request asked for it,
  * see [H1RequestScope.continueSent]); the response then goes out as 408 and the connection ends after it.
@@ -575,11 +598,15 @@ internal class MalformedRequestBody(
  * [allowBareLf] (the engine's `http1 { allowBareLf }`) lets a bare LF end a line of a request head and of a trailer section (RFC
  * 9112 section 2.2 MAY); without it such a request gets 400 and the connection closes.
  *
+ * A client that goes away (its input fails) and one that stops reading (the send stall) end the connection and cancel the
+ * handlers still at work on a response, which nobody will get. A handler that has given its whole response is not
+ * cancelled, as over HTTP/2 and HTTP/3: it runs to its end, and so does the returned job, while [H1Connection.served]
+ * says that the connection itself is over. Cancelling the job (the server's hard stop) cancels every handler.
+ *
  * A request head is at most [maxHeadBytes] long, its request line at most [maxLineBytes], and it has at most
  * [maxFieldLines] field lines (the engine's `http1 { maxRequestHeadSize, maxRequestLineSize, maxFieldLines }`): 431 for the
  * first and the last, 414 (or 501, for a method that long) for the line, and the connection closes.
  */
-@OptIn(InternalAPI::class)
 internal fun CoroutineScope.startH1Pipeline(
     connection: H1Connection,
     timeout: Duration,
@@ -595,6 +622,88 @@ internal fun CoroutineScope.startH1Pipeline(
     handler: suspend H1RequestScope.(request: Request) -> Unit,
 ): Job =
     launch(PipelineName) {
+        // the handlers are this coroutine's children, not the reading's: what ends the connection cancels only those of them
+        // it concerns
+        val handlers = ArrayList<RunningHandler>()
+        val serving =
+            serveH1Requests(
+                this,
+                handlers,
+                connection,
+                timeout,
+                headerTimeout,
+                firstHeadTimeout,
+                draining,
+                maxHeadBytes,
+                sendTimeout,
+                newConnectionUntil,
+                allowBareLf,
+                maxLineBytes,
+                maxFieldLines,
+                handler,
+            )
+        // why the writer gave the connection up (idle, or a client that stopped reading), if it did
+        val givenUp =
+            try {
+                serving.await()
+                null
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                e
+            }
+        if (givenUp != null) handlers.cancelUnanswered(givenUp)
+        // a cancelled handler still ends its call (its cleanup, `requestEnded`) before the connection counts as over
+        for (h in handlers) if (!h.answered) h.job.join()
+        connection.served.complete()
+        if (givenUp != null) {
+            for (h in handlers) h.job.join()
+            throw givenUp
+        }
+    }.also { it.invokeOnCompletion { connection.served.complete() } } // also when it was cancelled before it ran
+
+/** A request's handler ([job]) and the channel of its [response]. */
+private class RunningHandler(
+    val job: Job,
+    private val response: ByteChannel,
+    private val clientClosed: ClientClosed,
+) {
+    /** Tells a call that has not answered in full that the client closed; whether it was told, or need not be. */
+    fun tellClosed(): Boolean = job.isCompleted || answered || clientClosed.tell?.invoke() == true
+
+    /**
+     * The handler has given its response in full: the channel was ended, and not with a failure. What it still does is its own,
+     * and no end of the connection takes anything from its response any more.
+     */
+    val answered: Boolean get() = response.isClosedForWrite && response.closedCause == null
+}
+
+/** Cancels the handlers still at work on a response with [cause]: nobody will get it. */
+private fun List<RunningHandler>.cancelUnanswered(cause: CancellationException) {
+    for (h in this) if (!h.answered) h.job.cancel(cause)
+}
+
+/**
+ * The connection's part of [startH1Pipeline]: reads the requests, runs their handlers in [handlerScope] (kept in
+ * [handlers], which only this coroutine touches until it ended) and writes the responses.
+ */
+@OptIn(InternalAPI::class)
+private fun CoroutineScope.serveH1Requests(
+    handlerScope: CoroutineScope,
+    handlers: ArrayList<RunningHandler>,
+    connection: H1Connection,
+    timeout: Duration,
+    headerTimeout: Duration,
+    firstHeadTimeout: Duration,
+    draining: Job?,
+    maxHeadBytes: Int,
+    sendTimeout: Duration,
+    newConnectionUntil: TimeMark?,
+    allowBareLf: Boolean,
+    maxLineBytes: Int,
+    maxFieldLines: Int,
+    handler: suspend H1RequestScope.(request: Request) -> Unit,
+): Deferred<Unit> =
+    async(start = CoroutineStart.UNDISPATCHED) {
         val actorChannel =
             Channel<ByteReadChannel>(
                 capacity = 3,
@@ -612,13 +721,15 @@ internal fun CoroutineScope.startH1Pipeline(
         val bodyTimedOut = Job()
         // responses handed to the writer and not yet written: the deadline of the next request head starts at zero
         val unwritten = MutableStateFlow(0)
-        val pipelineJob = coroutineContext.job
+        // handlers that have not ended yet: the connection is not idle while there is one
+        val activeHandlers = ActiveHandlers()
+        val servingJob = coroutineContext.job
         // completed when the writer stopped at a response that failed before any of its bytes went out: it closed the output
         // cleanly after the responses before it, so the connection ends without reading or processing any further request
         val writerStopped = Job()
         val writerJob =
-            startPipelineWriter(actorChannel, timeout, sendTimeout, connection, unwritten, writerStopped) { why ->
-                pipelineJob.cancel(CancellationException(why))
+            startPipelineWriter(actorChannel, timeout, sendTimeout, connection, unwritten, activeHandlers, writerStopped) { why ->
+                servingJob.cancel(CancellationException(why))
             }
         connection.writer = writerJob
         // what ends the wait for the next request head: the server stopping, or the writer having stopped
@@ -642,31 +753,40 @@ internal fun CoroutineScope.startH1Pipeline(
         // the input is lingered on once at most, by whichever path ends the connection first
         var lingered = false
 
-        suspend fun linger() {
-            if (lingered) return
-            lingered = true
-            inputTaken = true
-            lingerAfterRefusal(actorChannel, connection, draining, writerJob, sendTimeout)
-        }
-
         val requestContext = RequestHandlerName + Dispatchers.Unconfined
         // handlers of earlier requests that may still run: only requests with safe methods run in parallel (RFC 9112
         // section 9.3.2), so these are all safe ones
         val running = ArrayList<Job>()
-        // every handler of the connection that may still run: all of them are cancelled when the client is gone
-        val handlers = ArrayList<Job>()
         // the input ended cleanly (the client's half-close) as a watch saw it: nothing more can come, so no further watch
         var inputEnded = false
 
+        // The client closed its side in order, which alone cancels nothing (a half-close, RFC 9112 section 9.6); an
+        // application that asked for it (Ktor's HttpRequestLifecycle plugin) is told. The plugin sets its hook as its call
+        // starts, on another thread, and at its route only once routing is there: the call is looked at again until it is
+        // told or over, or this serving is
+        val tellers = ArrayList<Job>()
+
+        fun tellClosed(handler: RunningHandler) {
+            tellers +=
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    var pause = CLOSE_HOOK_FIRST_LOOK
+                    while (!handler.tellClosed()) {
+                        withTimeoutOrNull(pause) { handler.job.join() }
+                        pause = minOf(pause * 2, CLOSE_HOOK_LAST_LOOK)
+                    }
+                }
+        }
+
         fun cancelHandlers(cause: Throwable) {
-            val stop = CancellationException("the client is gone: ${cause.message}", cause)
-            for (h in handlers) h.cancel(stop)
+            handlers.cancelUnanswered(CancellationException("the client is gone: ${cause.message}", cause))
+            // after it, so that the call ends with what happened to the connection
+            for (h in handlers) h.tellClosed()
         }
 
         // Runs [block], a wait for the connection's handlers while nobody reads the input, under a watch of the input
         // (HeadLimitedInput.awaitEndUnread). An input that fails meanwhile (the client reset the connection, a TLS
         // session ended without close_notify) is a client that is gone: no response can reach it, so every handler of
-        // the connection is cancelled and the pipeline ends, as when the writer fails. An input that ends cleanly is a
+        // the connection that has not answered yet is cancelled and the serving ends, as when the writer fails. An input that ends cleanly is a
         // half-close and changes nothing (RFC 9112 section 9.6: it "does not delimit a request message, nor does it imply
         // that the client is no longer interested in a response"); bytes pipelined behind the request end the watch too
         suspend fun <T> watchingInput(block: suspend () -> T): T {
@@ -704,6 +824,7 @@ internal fun CoroutineScope.startH1Pipeline(
                             InputEnd.Clean -> {
                                 inputEnded = true
                                 inputEndedForTest?.invoke(false)
+                                for (h in handlers) tellClosed(h)
                                 work.await()
                             }
 
@@ -717,6 +838,25 @@ internal fun CoroutineScope.startH1Pipeline(
                     }
                 }
             }
+        }
+
+        suspend fun linger() {
+            if (lingered) return
+            lingered = true
+            actorChannel.close()
+            // the responses still to write go out first, for at most [sendTimeout] in all (a fixed total, not a deadline on
+            // progress) and not once the server stops ([draining]): the linger window then starts once they are on their way,
+            // not while they still queue behind the writer. Their handlers are watched meanwhile, as in every other wait
+            withTimeoutOrNull(sendTimeout) {
+                watchingInput {
+                    select {
+                        writerJob.onJoin {}
+                        if (draining != null) draining.onJoin {}
+                    }
+                }
+            }
+            inputTaken = true
+            lingerAfterRefusal(connection, draining)
         }
 
         try {
@@ -821,7 +961,15 @@ internal fun CoroutineScope.startH1Pipeline(
 
                 if (!safe) {
                     // an unsafe request runs alone: after the handlers before it (its response waits for theirs anyway)
-                    watchingInput { for (earlier in running) earlier.join() }
+                    try {
+                        watchingInput { for (earlier in running) earlier.join() }
+                    } catch (cause: Throwable) {
+                        // the connection is over before this request has a handler: nobody else ends its response, which the
+                        // writer has already (or takes before it can end)
+                        request.release()
+                        response.cancel(keptCause(cause))
+                        throw cause
+                    }
                     if (responseFailed.isCompleted) {
                         request.release()
                         response.cancel(IOException("not processed: an earlier response failed"))
@@ -832,9 +980,11 @@ internal fun CoroutineScope.startH1Pipeline(
                 // set when the pipeline stopped the handler over a malformed body ([MalformedBodyStop]): the response is then the
                 // pipeline's to end, so the handler leaves it open
                 var responseLeftToPipeline = false
+                activeHandlers.started()
+                val clientClosed = ClientClosed()
                 val handlerJob =
-                    launch(requestContext, start = CoroutineStart.UNDISPATCHED) {
-                        val handlerScope =
+                    handlerScope.launch(requestContext, start = CoroutineStart.UNDISPATCHED) {
+                        val requestScope =
                             H1RequestScope(
                                 coroutineContext,
                                 requestBody,
@@ -854,9 +1004,10 @@ internal fun CoroutineScope.startH1Pipeline(
                                 continueSent = continueSent,
                                 endsConnection = endsConnection,
                                 fields = fields,
+                                clientClosed = clientClosed,
                             )
                         try {
-                            handler(handlerScope, request)
+                            handler(requestScope, request)
                         } catch (cause: Throwable) {
                             // this request's own stop, or a failure caused by it (a detached flush throws it, [CountedOutput]; a
                             // blocking stream adapter wraps it in an IOException)
@@ -882,20 +1033,26 @@ internal fun CoroutineScope.startH1Pipeline(
                         }
                     }
 
-                handlers.removeAll { it.isCompleted }
-                handlers += handlerJob
+                handlerJob.invokeOnCompletion { activeHandlers.ended() }
+                handlers.removeAll { it.job.isCompleted }
+                val runningHandler = RunningHandler(handlerJob, response, clientClosed)
+                handlers += runningHandler
+                if (inputEnded) tellClosed(runningHandler)
 
                 if (upgraded != null) {
                     // a handler that failed before any response started (its error response failed too) completes it
                     // exceptionally: no upgrade, and no answer to this request, so the connection ends after the
                     // responses before it. Rethrown, the failure reset the connection and lost them
+                    // Nobody reads the input until the handler has decided, so it is watched
                     val up =
-                        try {
-                            upgraded.await() // suspend a pipeline until we know if the upgrade performed?
-                        } catch (c: CancellationException) {
-                            throw c
-                        } catch (_: Throwable) {
-                            null
+                        watchingInput {
+                            try {
+                                upgraded.await()
+                            } catch (c: CancellationException) {
+                                throw c
+                            } catch (_: Throwable) {
+                                null
+                            }
                         }
                     if (up == true) {
                         inputTaken = true
@@ -928,7 +1085,12 @@ internal fun CoroutineScope.startH1Pipeline(
                                 }
                             }
                         handlerJob.join()
-                        copy.cancel()
+                        copy.cancelAndJoin() // joined: the linger is the input's next reader
+                        // the output has ended with the handler: the peer may still be sending, and a close over that is a
+                        // reset, which can take the protocol's last bytes (a WebSocket's Close) with it. RFC 6455 section
+                        // 7.1.1 closes in the same two steps, and the client's own end finishes it at once. A session that was
+                        // cut is to end with a reset
+                        if (response.closedCause == null) linger()
                         break
                     }
                     upgradeInput?.close() // not upgraded, for example, 404
@@ -975,8 +1137,23 @@ internal fun CoroutineScope.startH1Pipeline(
                         }
 
                         BodyOutcome.Abandoned -> {
+                            // the handler that gave the body up may still be at work on its response, which is the last one
+                            actorChannel.close()
+                            watchingInput {
+                                select {
+                                    handlerJob.onJoin {}
+                                    writerJob.onJoin {}
+                                }
+                            }
                             // the client may still be sending the body
-                            if (body.continueWithheld) actorChannel.close() else linger()
+                            if (!body.continueWithheld) linger()
+                            break
+                        }
+
+                        // the response is whole already: there is no 400 to write and nothing to cut, and the handler works on.
+                        // The rest of the body may still be coming
+                        BodyOutcome.Malformed if runningHandler.answered -> {
+                            linger()
                             break
                         }
 
@@ -1043,9 +1220,10 @@ internal fun CoroutineScope.startH1Pipeline(
                 }
                 if (responseFailed.isCompleted) break
             }
-            // no further request is read: the handlers still running answer what was read, under the same watch (the
-            // pipeline's end would wait for them all the same, its children)
-            if (!inputEnded && !inputTaken) watchingInput { handlers.forEach { it.join() } }
+            // no further request is read: the handlers still running answer what was read, under the same watch. No response
+            // is queued any more, so the output ends (a FIN) after the last one, not after what a handler does then
+            actorChannel.close()
+            watchingInput { handlers.forEach { it.job.join() } }
         } catch (gone: IOException) {
             // the client went away: its input failed under a read or a watch, and nothing reaches it any more; or it ended its
             // side inside a request body (PeerTruncation, an incomplete message: RFC 9112 section 8), which no handler can
@@ -1057,10 +1235,17 @@ internal fun CoroutineScope.startH1Pipeline(
             drainingHandle?.dispose()
             stopReading.cancel()
             readingEnded.cancel()
+            tellers.forEach { it.cancel() }
         }
         // the writer ended the connection after a failed response (its FIN is out), or a handler failed: the client may still
         // be sending, and a close over unread input is a reset that can destroy the responses before it (RFC 9112 section 9.6)
-        if (writerStopped.isCompleted || responseFailed.isCompleted) linger()
+        if (writerStopped.isCompleted || responseFailed.isCompleted) {
+            try {
+                linger()
+            } catch (_: ClientConnectionLost) {
+                // its handlers are cancelled, and nothing is left to protect the responses from
+            }
+        }
     }
 
 /**
@@ -1068,6 +1253,10 @@ internal fun CoroutineScope.startH1Pipeline(
  * section 9.3.2); a request with any other method runs alone.
  */
 private val SAFE_METHODS = setOf("GET", "HEAD", "OPTIONS", "TRACE")
+
+/** The first and the longest pause between two looks at a call's close hook ([ClientClosed]) after the client closed. */
+private val CLOSE_HOOK_FIRST_LOOK: Duration = 1.milliseconds
+private val CLOSE_HOOK_LAST_LOOK: Duration = 512.milliseconds
 
 /**
  * How long after its acceptance a connection that has received nothing is taken for new rather than idle when the server
@@ -1136,13 +1325,14 @@ private fun CoroutineScope.startPipelineWriter(
     sendTimeout: Duration,
     connection: H1Connection,
     unwritten: MutableStateFlow<Int>,
+    activeHandlers: ActiveHandlers,
     stopped: CompletableJob,
     onEnd: (String) -> Unit,
 ): Job =
     launch(context = PipelineWriterName, start = CoroutineStart.UNDISPATCHED) {
         var failure: Throwable? = null
         try {
-            pipelineWriterLoop(actorChannel, timeout, sendTimeout, connection, unwritten, stopped, onEnd)
+            pipelineWriterLoop(actorChannel, timeout, sendTimeout, connection, unwritten, activeHandlers, stopped, onEnd)
         } catch (cause: Throwable) {
             failure = cause
         } finally {
@@ -1294,33 +1484,14 @@ private suspend fun respondClosing(
 /**
  * After a response that ends the connection while the client may still be sending (a refused head, a body not read): a
  * close over unread input makes the kernel send a reset, which can destroy that response before the client reads it
- * (RFC 9112 section 9.6: servers close in stages). Lets the writer finish (and half-close), then reads and drops the
+ * (RFC 9112 section 9.6: servers close in stages). Once the writer has finished (and half-closed), reads and drops the
  * input for up to [LINGER] (Go's closeWriteAndWait, nginx `lingering_close`), or until [draining] completes: a stopping
  * server does not wait out the linger of every refused connection.
  */
 private suspend fun lingerAfterRefusal(
-    actorChannel: Channel<ByteReadChannel>,
     connection: H1Connection,
     draining: Job?,
-    writer: Job? = null,
-    sendTimeout: Duration = Duration.ZERO,
 ) {
-    actorChannel.close()
-    // the responses still to write go out first, for at most [sendTimeout] in all (a fixed total, not a deadline on progress)
-    // and not once the server stops ([draining]): the linger window then starts once they are on their way, not while they
-    // still queue behind the writer
-    if (writer != null) {
-        withTimeoutOrNull(sendTimeout) {
-            if (draining == null) {
-                writer.join()
-            } else {
-                select {
-                    writer.onJoin {}
-                    draining.onJoin {}
-                }
-            }
-        }
-    }
     try {
         withTimeoutOrNull(LINGER) {
             if (draining == null) {
@@ -1518,18 +1689,18 @@ private suspend fun pipelineWriterLoop(
     sendTimeout: Duration,
     connection: H1Connection,
     unwritten: MutableStateFlow<Int>,
+    activeHandlers: ActiveHandlers,
     stopped: CompletableJob,
     onEnd: (String) -> Unit,
 ) {
     while (true) {
-        // completedWithin: a response taken off the channel as the idle timeout fires is written, never dropped (its
-        // request was read and handled; dropped, its channel was neither written nor cancelled)
-        val next = completedWithin(timeout) { channel.receiveCatching().also { pipelineResponseTakenForTest?.invoke(connection.output) } }
+        val next = channel.receiveUnlessIdle(timeout, activeHandlers)
         if (next == null) {
             // idle: the reader is waiting for a head that does not come, so the whole connection ends, not only this side
             onEnd("HTTP/1.1 connection idle for $timeout")
             break
         }
+        pipelineResponseTakenForTest?.invoke(connection.output)
         val child = next.getOrNull() ?: break
         try {
             child.copyToClient(connection.output, sendTimeout)
@@ -1549,6 +1720,54 @@ private suspend fun pipelineWriterLoop(
         } finally {
             unwritten.update { it - 1 }
         }
+    }
+}
+
+/** The handlers of a connection that have not ended, for the writer's idle timeout. */
+private class ActiveHandlers {
+    private val count = MutableStateFlow(0)
+    private val ends = Channel<Unit>(Channel.CONFLATED)
+
+    /** No handler is running. */
+    val none: Boolean get() = count.value <= 0
+
+    /** Gets an element once a handler ended (one for several at once): [none] is then to be looked at again. */
+    val onEnded: ReceiveChannel<Unit> get() = ends
+
+    fun started() = count.update { it + 1 }
+
+    fun ended() {
+        count.update { it - 1 }
+        ends.trySend(Unit)
+    }
+}
+
+/**
+ * The next response, or null when the connection was idle for [timeout]: the time counts from this call, with every earlier
+ * response written, and from the end of the last of [activeHandlers]. No handler starts during the wait: its response is
+ * queued before it. A response that comes as the timeout fires is either taken here or left in the channel (a select
+ * takes one or the other), never taken and dropped.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+private suspend fun ReceiveChannel<ByteReadChannel>.receiveUnlessIdle(
+    timeout: Duration,
+    activeHandlers: ActiveHandlers,
+): ChannelResult<ByteReadChannel>? {
+    while (true) {
+        var handlerEnded = false
+        val taken =
+            select<ChannelResult<ByteReadChannel>?> {
+                onReceiveCatching { it }
+                if (activeHandlers.none) {
+                    onTimeout(timeout) { null }
+                } else {
+                    activeHandlers.onEnded.onReceive {
+                        handlerEnded = true
+                        null
+                    }
+                }
+            }
+        if (!handlerEnded) return taken
     }
 }
 
@@ -1628,7 +1847,10 @@ private sealed interface BodyOutcome {
     /** The framing was broken (a bad chunk, [MalformedChunkedBodyException]); a 400 was written. */
     data object Malformed : BodyOutcome
 
-    /** The handler ended with the body unread and the connection ends instead of reading it ([settleUnreadBody]). */
+    /**
+     * The handler ended with the body unread ([settleUnreadBody]) or gave it up ([HandlerBody]), and the connection ends
+     * instead of reading it.
+     */
     data object Abandoned : BodyOutcome
 
     class ClientGone(
@@ -1641,7 +1863,7 @@ private sealed interface BodyOutcome {
 /**
  * A request body as the pipeline reads it, for what happens when the handler leaves it unread. Go's net/http reads at
  * most 256 KiB of such a body (`maxPostHandlerReadBytes`) and otherwise closes the connection after the response; so
- * does this, and a request that asked for `100 Continue` and was answered without it is not waited for at all (RFC 9110
+ * does this, counting what is still to come from the client (bytes that have arrived cost nothing to drop), and a request that asked for `100 Continue` and was answered without it is not waited for at all (RFC 9110
  * section 10.1.1: the client may never send the body).
  */
 private class RequestBody(
@@ -1653,10 +1875,15 @@ private class RequestBody(
     @kotlin.concurrent.Volatile
     var complete: Boolean = false
 
+    private enum class Rest { DRAINED, ENDS_CONNECTION }
+
+    /** What happens to the rest of the body if the handler leaves it; null until decided, once ([endsConnectionAtResponse]). */
+    private val rest =
+        kotlin.concurrent.atomics
+            .AtomicReference<Rest?>(null)
+
     /** Decided: the connection ends after this response (it said `Connection: close`). */
-    @kotlin.concurrent.Volatile
-    var endsConnection: Boolean = false
-        private set
+    val endsConnection: Boolean get() = rest.load() == Rest.ENDS_CONNECTION
 
     /** Bytes of the body that may still come: null when not known (chunked). */
     private fun remaining(): Long? = if (framing.chunked) null else (framing.contentLength - input.bodyBytesArrived).coerceAtLeast(0)
@@ -1669,27 +1896,82 @@ private class RequestBody(
      * echo) unless the handler opted into full duplex; there is no such opt-in here, so a chunked body the handler has
      * not read by its response ends the connection.
      */
-    fun notWorthReading(): Boolean =
+    private fun notWorthReading(): Boolean =
         !complete && (continueSent?.isCompleted == false || (remaining() ?: Long.MAX_VALUE) > MAX_UNREAD_BODY_BYTES)
 
     /** No `100 Continue` went out for a request that asked for it: the client holds the body back, nothing to drain. */
     val continueWithheld: Boolean get() = continueSent?.isCompleted == false
 
-    /** At the response head: true (and decided) when the connection is to end after it, which the head then says. */
+    /**
+     * At the response head, or once the handler ended without one: true when the connection is to end after the response,
+     * which the head then says (RFC 9112 section 9.6). The first call decides for good: what the head said is what happens.
+     */
     fun endsConnectionAtResponse(): Boolean {
-        if (!endsConnection && notWorthReading()) endsConnection = true
+        if (rest.load() == null) rest.compareAndSet(null, if (notWorthReading()) Rest.ENDS_CONNECTION else Rest.DRAINED)
         return endsConnection
-    }
-
-    fun abandon() {
-        endsConnection = true
     }
 }
 
-/** The most of a body the handler left unread that the pipeline reads (and drops) to keep the connection. */
+/** The most of an unread body still to come at the response that the pipeline reads (and drops) to keep the connection. */
 internal const val MAX_UNREAD_BODY_BYTES: Long = 256 * 1024
 
-/** Reads [body] into [requestBody] for the handler; never throws but for a cancellation. */
+/** Ends the read of a body its handler gave up and whose rest is not worth reading ([HandlerBody]). */
+private class BodyGivenUp : IOException("the handler gave up the request body")
+
+/**
+ * The writing side of a request body's channel ([inner]). A handler may give the body up at any time: `cancel()` of its
+ * channel, the end of a `receiveStream().use { }`, a copy that ran out of time. That ends [inner], and says nothing about
+ * the client, whose bytes keep coming: they are read on and dropped here, so the body's end is found and the connection
+ * can go on (Go's net/http reads on after a `Body.Close` alike). Once [MAX_UNREAD_BODY_BYTES] were dropped, what happens
+ * is decided as for a body left unread ([RequestBody.endsConnectionAtResponse]): a rest not worth reading ends the read
+ * with [BodyGivenUp].
+ */
+@OptIn(InternalAPI::class)
+private class HandlerBody(
+    private val inner: ByteChannel,
+    private val body: RequestBody,
+) : ByteWriteChannel {
+    private val dropped = kotlinx.io.Buffer()
+
+    /** The bytes dropped since the handler gave the body up. */
+    private var count = 0L
+
+    // given up is no end for the writer; its own end is the last thing it does
+    override val isClosedForWrite: Boolean get() = false
+
+    override val closedCause: Throwable? get() = null
+
+    override val writeBuffer: kotlinx.io.Sink
+        get() {
+            if (inner.isClosedForWrite) return dropped
+            return try {
+                inner.writeBuffer
+            } catch (e: Throwable) {
+                if (inner.isClosedForWrite) dropped else throw e // given up right now
+            }
+        }
+
+    override suspend fun flush() {
+        if (!inner.isClosedForWrite) {
+            try {
+                inner.flush()
+            } catch (e: Throwable) {
+                currentCoroutineContext().ensureActive()
+                if (!inner.isClosedForWrite) throw e
+            }
+        }
+        if (dropped.exhausted()) return
+        count += dropped.size
+        dropped.clear()
+        if (count > MAX_UNREAD_BODY_BYTES && body.endsConnectionAtResponse()) throw BodyGivenUp()
+    }
+
+    override suspend fun flushAndClose() = inner.flushAndClose()
+
+    override fun cancel(cause: Throwable?) = inner.cancel(cause)
+}
+
+/** Reads [body] into [requestBody] for the handler; never throws but for a cancellation of its own. */
 private suspend fun readRequestBody(
     body: RequestBody,
     requestBody: ByteChannel,
@@ -1697,8 +1979,10 @@ private suspend fun readRequestBody(
     try {
         bodyReadStartForTest?.invoke()
         // complete before the handler can see the end: a chunked decoder closes its output itself
-        body.framing.readBody(body.input, requestBody, body.input.allowBareLf) { body.complete = true }
+        body.framing.readBody(body.input, HandlerBody(requestBody, body), body.input.allowBareLf) { body.complete = true }
         BodyOutcome.Complete
+    } catch (_: BodyGivenUp) {
+        BodyOutcome.Abandoned
     } catch (cause: RequestBodyTimeout) {
         // the handler sees it through its read and is answered 408 (H1CallPhase); no further request on this connection,
         // and its response says so (the input completed `bodyTimedOut` before failing)
@@ -1714,7 +1998,9 @@ private suspend fun readRequestBody(
         BodyOutcome.ClientGone(cause)
     } catch (cause: CancellationException) {
         requestBody.close(ChannelReadException("Failed to read request body", cause))
-        throw cause
+        // the read was stopped; a cancellation that is not this coroutine's own is what the connection's input failed with
+        currentCoroutineContext().ensureActive()
+        BodyOutcome.ClientGone(IOException("the connection failed: ${cause.message}", cause))
     } catch (cause: Throwable) {
         // the 400 is the pipeline's to write, once the handler (the response's writer) has stopped
         requestBody.close(ChannelReadException("Failed to read request body", cause))
@@ -1725,29 +2011,22 @@ private suspend fun readRequestBody(
 
 /**
  * The handler has ended while its body was still being read: a rest that is not worth reading ends the connection (the
- * reader is stopped); a small one is read and dropped, up to [MAX_UNREAD_BODY_BYTES], so the next request can follow.
+ * reader is stopped); a small one ([RequestBody.endsConnectionAtResponse], decided by the response's head) is read and
+ * dropped to its end, so the next request can follow.
  */
 private suspend fun settleUnreadBody(
     body: RequestBody,
     reader: Deferred<BodyOutcome>,
     requestBody: ByteChannel,
 ): BodyOutcome {
-    if (body.endsConnection || body.notWorthReading()) {
-        body.abandon()
-        // joined: the reader must be off the input before anything else reads it (ByteChannel has one reader)
-        reader.cancelAndJoin()
-        requestBody.cancel(IOException("The handler ended before reading the request body"))
-        return BodyOutcome.Abandoned
-    }
-    requestBody.discard(MAX_UNREAD_BODY_BYTES + 1) // a body of exactly the cap is drained in full
-    if (!requestBody.isClosedForRead) {
-        // more than the cap after all (the Content-Length rest was larger than the count of bytes that had arrived said)
-        body.abandon()
-        reader.cancelAndJoin()
-        requestBody.cancel(IOException("The request body the handler left unread is larger than $MAX_UNREAD_BODY_BYTES bytes"))
-        return BodyOutcome.Abandoned
-    }
-    return reader.await()
+    val dropped = !body.endsConnectionAtResponse()
+    // joined: the reader must be off the input before anything else reads it (ByteChannel has one reader)
+    if (!dropped) reader.cancelAndJoin()
+    // the body is nobody's any more: the reader drops what still comes ([HandlerBody]). Read from here instead, the rest was
+    // shared with whatever the handler left behind (a copy in another scope), whose end of the body, or read of it, failed
+    // this read and the connection with it
+    requestBody.cancel(IOException("The handler ended before reading the request body"))
+    return if (dropped) reader.await() else BodyOutcome.Abandoned
 }
 
 /**

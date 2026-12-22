@@ -131,6 +131,27 @@ class ProxyProtocolCodecTest {
         refused(ascii("PROXY TCP4 192.0.2.1\r198.51.100.2 1 2\r\n"))
     }
 
+    /**
+     * `inet_ntop`, which senders format addresses with, writes an IPv4-mapped address with a dotted tail; it is what a proxy
+     * with one dual-stack listener sends for its IPv4 clients. The address is the one version 2 carries in binary and the
+     * one written in hexadecimal groups.
+     */
+    @Test fun v1Ipv4MappedAddressesAreTakenAsInetNtopWritesThem() {
+        val hex = decode(ascii("PROXY TCP6 ::ffff:c000:201 ::ffff:c633:6402 56324 443\r\n"))
+        for ((src, dst) in listOf(
+            "::ffff:192.0.2.1" to "::ffff:198.51.100.2",
+            "0:0:0:0:0:FFFF:192.0.2.1" to "::ffff:c633:6402",
+        )) {
+            val h = decode(ascii("PROXY TCP6 $src $dst 56324 443\r\n"))
+            assertEquals(ProxyFamily.Inet6, h.family)
+            assertEquals(hex.sourceAddress, h.sourceAddress)
+            assertEquals(hex.destinationAddress, h.destinationAddress)
+            assertEquals(56324, h.sourcePort)
+            assertEquals(443, h.destinationPort)
+        }
+        assertEquals("::ffff:192.0.2.1", hex.sourceAddress)
+    }
+
     @Test fun negative_v1MalformedFieldsAreRefused() {
         val bad =
             listOf(
@@ -145,10 +166,20 @@ class ProxyProtocolCodecTest {
                 "PROXY TCP4 ::1 198.51.100.2 1 2\r\n",
                 "PROXY TCP6 192.0.2.1 ::1 1 2\r\n",
                 "PROXY TCP6 ::ffff:192.0.2.1%eth0 ::1 1 2\r\n",
-                // IPv6 is "sets of 4 hexadecimal digits ... delimited by colons" (section 2.1): no dotted IPv4 tail, which
-                // would also let IPv4's leading zeros in
-                "PROXY TCP6 ::ffff:192.0.2.1 ::1 1 2\r\n",
+                // a dotted tail only in an IPv4-mapped address, as an IPv4 address is written: no leading zeros, four numbers
                 "PROXY TCP6 ::ffff:192.000.002.001 ::1 1 2\r\n",
+                "PROXY TCP6 ::ffff:192.0.2.01 ::1 1 2\r\n",
+                "PROXY TCP6 ::ffff:192.0.2.256 ::1 1 2\r\n",
+                "PROXY TCP6 ::ffff:192.0.2 ::1 1 2\r\n",
+                "PROXY TCP6 ::ffff:192.0.2.1.1 ::1 1 2\r\n",
+                "PROXY TCP6 ::ffff:192.0.2.1: ::1 1 2\r\n",
+                "PROXY TCP6 ::ffff:192.0.2.1:1 ::1 1 2\r\n",
+                "PROXY TCP6 :192.0.2.1 ::1 1 2\r\n",
+                "PROXY TCP6 ffff:192.0.2.1 ::1 1 2\r\n",
+                "PROXY TCP6 ::192.0.2.1 ::1 1 2\r\n",
+                "PROXY TCP6 64:ff9b::192.0.2.1 ::1 1 2\r\n",
+                "PROXY TCP6 0:0:0:0:0:0:ffff:192.0.2.1 ::1 1 2\r\n",
+                "PROXY TCP6 [::ffff:192.0.2.1] ::1 1 2\r\n",
                 "PROXY TCP6 [::1] ::1 1 2\r\n",
                 "PROXY TCP4 192.0.2.01 198.51.100.2 1 2\r\n",
                 "PROXY TCP4 192.0.2.256 198.51.100.2 1 2\r\n",

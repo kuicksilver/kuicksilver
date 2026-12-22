@@ -18,6 +18,7 @@ import io.ktor.network.sockets.openWriteChannel
 import io.ktor.server.engine.handleFailure
 import io.ktor.server.request.ApplicationReceivePipeline
 import io.ktor.server.response.respond
+import io.ktor.util.flattenEntries
 import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.util.pipeline.execute
 import io.ktor.utils.io.ByteReadChannel
@@ -345,13 +346,13 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 refusedPerIp.update { it + 1 } // after the event: a test that sees the count sees the event
                             },
                         ) { client, lease ->
-                            // the slot and the address count until the descriptor is released, however the connection ends
-                            // (HTTP/1.1 or HTTP/2, a refusal below, a failed handshake, a stop); aborted sockets release it at once
+                            // the lease (the slot and the address count) is held until the descriptor is released, for a client
+                            // refused below; aborted sockets release it at once. For one that is served, until its connection's
+                            // coroutine is over too: every handler of the connection runs in it, HTTP/1.1 or HTTP/2, one that has
+                            // answered and outlives the socket included, so a client that takes its answer, goes away and comes
+                            // back has no more handlers running than the limits allow it connections
                             openTcpSockets.update { it + 1 }
-                            client.socketContext.invokeOnCompletion {
-                                lease.release()
-                                openTcpSockets.update { it - 1 }
-                            }
+                            client.socketContext.invokeOnCompletion { openTcpSockets.update { it - 1 } }
                             val from = runCatching { client.remoteAddress as? InetSocketAddress }.getOrNull()
                             // the PROXY protocol: "only trusted proxies are allowed to use this protocol" (threat model 3.27); any
                             // other peer is closed before a byte is read, so no client that reaches the port can name its own address
@@ -359,6 +360,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 !proxyProtocol.trusts(from?.let { runCatching { peerAddressBytes(it) }.getOrNull() })
                             ) {
                                 client.abort()
+                                lease.releaseAfter(client.socketContext)
                                 untrustedRefusals.take()?.let {
                                     val who = from?.let { a -> peerAddressBytes(a) }?.let { b -> describeIp(b) } ?: "an unknown address"
                                     log.warn("${l.config}: ${refusalLine(who, "it is not a trusted source of the PROXY protocol", it)}")
@@ -380,6 +382,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 }
                             if (refused) {
                                 client.abort()
+                                lease.releaseAfter(client.socketContext)
                                 refusals.take()?.let {
                                     log.warn(
                                         "${l.config}: ${refusalLine(
@@ -400,7 +403,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                             client.setCloseTimeout(null) // the engine bounds the close (closeWithin), on progress
                             // a stop between accept() and here leaves the scope cancelled: the coroutine still starts and
                             // aborts the socket, which releases its slot (a plain launch never ran, nor its finally)
-                            connectionScope.launchOrElse(onCancelled = { client.abort() }) {
+                            connectionScope.launchOrElse({ client.abort() }, { lease.releaseAfter(client.socketContext, it) }) {
                                 val sock: Socket
                                 val peer: List<Certificate>
                                 val own: List<Certificate>
@@ -589,6 +592,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 }
                                 events.emit("connectionOpened") { connectionOpened(HttpProtocolVersion.HTTP_1_1, remote) }
                                 var connection: H1Connection? = null
+                                var pipeline: Job? = null
                                 try {
                                     // inside the try: a socket whose channels cannot be opened is still closed below
                                     connection =
@@ -602,27 +606,35 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                     // below), and a close out of that order fails it without the move (a cut response: a reset)
                                     val h1 = connection
                                     sock.guardWriteChannel({ h1.writer }, IOException("the connection is closing: the response was cut"))
-                                    startH1Pipeline(
-                                        connection,
-                                        timeout,
-                                        headerTimeout,
-                                        (headerTimeout - accepted.elapsedNow()).coerceAtLeast(Duration.ZERO),
-                                        draining = draining,
-                                        sendTimeout = sendTimeout,
-                                        newConnectionUntil = accepted + NEW_CONNECTION_FIRST_BYTE,
-                                        allowBareLf = @OptIn(
-                                            io.kuicksilver.annotations.DelicateKuicksilverApi::class,
-                                        ) configuration.http1.allowBareLf,
-                                        maxHeadBytes = configuration.http1.maxRequestHeadSize,
-                                        maxLineBytes = configuration.http1.maxRequestLineSize,
-                                        maxFieldLines = configuration.http1.maxFieldLines,
-                                    ) { request -> handleRequest(this, request, scheme, peer, authorityCheck, altSvc, proxy) }.join()
+                                    pipeline =
+                                        startH1Pipeline(
+                                            connection,
+                                            timeout,
+                                            headerTimeout,
+                                            (headerTimeout - accepted.elapsedNow()).coerceAtLeast(Duration.ZERO),
+                                            draining = draining,
+                                            sendTimeout = sendTimeout,
+                                            newConnectionUntil = accepted + NEW_CONNECTION_FIRST_BYTE,
+                                            allowBareLf = @OptIn(
+                                                io.kuicksilver.annotations.DelicateKuicksilverApi::class,
+                                            ) configuration.http1.allowBareLf,
+                                            maxHeadBytes = configuration.http1.maxRequestHeadSize,
+                                            maxLineBytes = configuration.http1.maxRequestLineSize,
+                                            maxFieldLines = configuration.http1.maxFieldLines,
+                                        ) { request -> handleRequest(this, request, scheme, peer, authorityCheck, altSvc, proxy) }
+                                    connection.served.join()
                                 } finally {
                                     // a client cut for not reading has had the stall deadline already: no second one for the close
                                     val stall = if (connection?.clientStoppedReading == true) Duration.ZERO else sendTimeout
                                     connection?.let { stopH1Writer(it, sendTimeout) }
                                     closeWithin(sock, { sock.abort() }, stall)
-                                    events.emit("connectionClosed") { connectionClosed(HttpProtocolVersion.HTTP_1_1, remote) }
+                                    // a handler that answered in full may outlive the socket (a client that went away): the
+                                    // connection is over, and gives its place in the limits back, once it has ended
+                                    try {
+                                        pipeline?.join()
+                                    } finally {
+                                        events.emit("connectionClosed") { connectionClosed(HttpProtocolVersion.HTTP_1_1, remote) }
+                                    }
                                 }
                             }
                         }
@@ -793,7 +805,14 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
         }
         // forwarded from early data by a gateway and not replayable: 425, it cannot be made safe by waiting (RFC 8470 section 5.1)
         if (request.headers[EARLY_DATA_FIELD] != null &&
-            request.method.value !in io.kuicksilver.http3.Http3EarlyDataPolicy.SAFE_METHODS
+            !declaredReplayable(
+                method = request.method.value,
+                scheme = targetScheme,
+                authority = absolute?.first ?: fields[HttpHeaders.Host],
+                path = absolute?.second ?: request.uri.toString(),
+                fields = fields.flattenEntries(),
+                remote = { remoteAddress?.let { InetSocketAddress(it.host, it.port) } },
+            )
         ) {
             return respondFromEngine(scope, request, HttpStatusCode.TooEarly)
         }
@@ -821,6 +840,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                     upgradeInput,
                     stopping,
                 )
+            clientClosed.tell = { call.tellClientClosed() }
             call.applyProxyHeader(proxy)
             events.emit("requestStarted") { requestStarted(HttpProtocolVersion.HTTP_1_1, call) }
             var failure: Throwable? = null
@@ -859,6 +879,15 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
         }
     }
 }
+
+/**
+ * Runs the hook Ktor's `HttpRequestLifecycle` plugin leaves in a call for the client's close (`cancelCallOnClose`: it cancels
+ * the call); whether there was one. The attributes are read while the call may still set some, as Ktor's own engines do: a
+ * read that misses the hook, or fails, is made again ([io.kuicksilver.ktor.server.h1.ClientClosed]).
+ */
+@OptIn(io.ktor.utils.io.InternalAPI::class)
+private fun io.ktor.server.application.ApplicationCall.tellClientClosed(): Boolean =
+    runCatching { attributes.getOrNull(io.ktor.server.http.HttpRequestCloseHandlerKey)?.invoke() != null }.getOrDefault(false)
 
 /**
  * Answers [request] with [status] and no content from the engine itself, the way the HTTP/2 and HTTP/3 paths answer it:
@@ -927,8 +956,8 @@ internal val ACCEPT_BACKOFF_MAX: Duration = 1.seconds
  * [limits] bound what is accepted, cheapest check first: a slot of `tcp { maxConnections }` is taken before [accept] (none free:
  * the loop waits and the OS backlog holds new clients), then right after it the client's address ([ipKeyOf]) is counted
  * against `tcp { maxConnectionsPerIp }`; a client over it goes to [refuse], which closes it, and is never served. A client
- * handed to [serve] comes with its [TcpLease], which [serve] releases when the client's socket is released; a failed or
- * cancelled accept, a refusal, and a [serve] that throws give the slot back here.
+ * handed to [serve] comes with its [TcpLease], which [serve] sees released once the client's socket is released and its
+ * connection is over ([TcpLease.releaseAfter]); a failed or cancelled accept, a refusal, and a [serve] that throws give the slot back here.
  */
 internal suspend fun <S : Any> acceptLoop(
     accept: suspend () -> S,
@@ -1008,10 +1037,12 @@ internal suspend fun <T : Any> withTimeoutOrRelease(
 /**
  * Launches [block] even when this scope is already cancelled ([CoroutineStart.ATOMIC]), and then runs [onCancelled]
  * instead of it: what the caller handed over (an accepted socket) is released either way. A plain `launch` on a cancelled
- * scope never runs its body, nor a `finally` in it.
+ * scope never runs its body, nor a `finally` in it. [onLaunched] gets the coroutine's job right after the launch, which may
+ * be over by then.
  */
 internal fun CoroutineScope.launchOrElse(
     onCancelled: () -> Unit,
+    onLaunched: (Job) -> Unit = {},
     block: suspend CoroutineScope.() -> Unit,
 ): Job =
     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
@@ -1021,7 +1052,7 @@ internal fun CoroutineScope.launchOrElse(
             return@launch
         }
         block()
-    }
+    }.also(onLaunched)
 
 /**
  * Closes [sock] gracefully (what was written is still sent, then TLS `close_notify` and FIN) for as long as the drain

@@ -100,6 +100,7 @@ internal class H1Response(
     override suspend fun respondUpgrade(upgrade: OutgoingContent.ProtocolUpgrade) {
         // the protocol this 101 switches to, as its own Upgrade field names it (the content's headers are committed)
         val isWebSocket = switchesToWebSocket(headersBuilder.getAll(HttpHeaders.Upgrade).orEmpty())
+        switching = true
         sendResponseMessage(contentReady = false)
 
         // a WebSocket's frames are checked against the extensions negotiated here (RFC 6455 section 5.2) and its limits;
@@ -205,6 +206,15 @@ internal class H1Response(
     }
 
     override suspend fun respondNoContent(content: OutgoingContent.NoContent) {
+        if (!contentDropped()) {
+            // a coding frames content too, and there is not even a last chunk: the response is empty, and says so
+            if (headersBuilder.contains(HttpHeaders.TransferEncoding)) {
+                headersBuilder.remove(HttpHeaders.TransferEncoding)
+                headersBuilder[HttpHeaders.ContentLength] = "0"
+            }
+            // as bytes in hand: a length other than 0 is not this content's, and nothing of it goes out ([refuseWrongLength])
+            declaredLength(0)
+        }
         sendResponseMessage(contentReady = true)
         output.flushAndClose()
     }
@@ -266,7 +276,9 @@ internal class H1Response(
         }
         chunkedChannel?.flushAndClose()
         chunkedJob?.join()
-        if (bodyDiscarded) output.flushAndClose()
+        // the response is whole: its channel ends here, not with the handler, which may work on after it (the pipeline then
+        // leaves it alone when the client goes away). A no-op after an encoder that failed, which ended it with its failure
+        if (bodyDiscarded || chunkedJob != null) output.flushAndClose()
     }
 
     /**
@@ -303,6 +315,7 @@ internal class H1Response(
     }
 
     private suspend fun sendResponseMessage(contentReady: Boolean) {
+        if (statusCode.value in 100..199 && !switching) replaceFinalInterim()
         if (call.request.local.method.value == "CONNECT" && statusCode.value in 200..299) refuseTunnel()
         // HTTP/3 on the same port is announced (or withdrawn with `clear`, RFC 7838 section 3) on every response that does not
         // carry its own Alt-Svc (RFC 7838)
@@ -371,6 +384,27 @@ internal class H1Response(
         } finally {
             builder.release()
         }
+    }
+
+    /** The response is the 101 of an upgrade ([respondUpgrade]), the one 1xx that ends the HTTP exchange. */
+    private var switching = false
+
+    /** The application's final 1xx was replaced by a 500 without content ([replaceFinalInterim]): its content is dropped. */
+    private var interimReplaced = false
+
+    /**
+     * A 1xx is an interim response (RFC 9110 section 15.2): sent as the final one it leaves the client waiting for the
+     * response that never comes, and the next response on the connection is taken for it. A 101 without an upgrade also
+     * promises a protocol nobody speaks. The server error goes out as 500 without content and is logged, as over HTTP/2.
+     */
+    private fun replaceFinalInterim() {
+        call.application.environment.log.warn(
+            "HTTP/1.1: the application answered ${call.request.local.uri} with $statusCode as its final response; sent 500 instead",
+        )
+        status(HttpStatusCode.InternalServerError) // the call's status too: listeners and logs see what was sent
+        headersBuilder.clear()
+        headersBuilder.append(HttpHeaders.ContentLength, "0")
+        interimReplaced = true
     }
 
     /** The application answered CONNECT with a 2xx, which [refuseTunnel] turned into a 501: its content is dropped. */
@@ -455,11 +489,13 @@ internal class H1Response(
      * 9.3.2: the server MUST NOT send content), a 1xx, a 204 or a 304 (sections 15.2, 15.3.5, 15.4.5; RFC 9112 section
      * 6.3 item 1: such a response ends with its header section). Its fields stay as they are: a HEAD response keeps the
      * Content-Length or Transfer-Encoding a GET would have had (RFC 9110 sections 8.6 and 9.3.2). Also the 501 that
-     * replaced a 2xx to CONNECT ([refuseTunnel]): the application's content is dropped, the engine writes its own.
+     * replaced a 2xx to CONNECT ([refuseTunnel]): the application's content is dropped, the engine writes its own; and the
+     * 500 that replaced a final 1xx ([replaceFinalInterim]), which has none.
      */
     private fun hasNoContent(): Boolean {
         val status = statusCode.value
-        return tunnelRefused || call.request.local.method == HttpMethod.Head || status in 100..199 || status == 204 || status == 304
+        return tunnelRefused || interimReplaced || call.request.local.method == HttpMethod.Head || status in 100..199 || status == 204 ||
+            status == 304
     }
 
     /**

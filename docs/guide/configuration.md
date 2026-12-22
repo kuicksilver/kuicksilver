@@ -496,7 +496,7 @@ UDP port open.
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
 | `enabled` | `Boolean` | `false` | 0.3.0 | experimental | 🔒 | accept 0-RTT on HTTP/3: only the requests `policy` declares replayable run before the handshake completes; not with client certificates |
-| `policy` | `Http3EarlyDataPolicy` | `WaitForHandshake()` | 0.3.0 | experimental | 🔒 | `WaitForHandshake(replayable)` (the others wait for the handshake) or `Reject425(replayable)`; `replayable` admits GET, HEAD and OPTIONS by default |
+| `policy` | `Http3EarlyDataPolicy` | `WaitForHandshake()` | 0.3.0 | experimental | 🔒 | `WaitForHandshake(replayable)` (the others wait for the handshake) or `Reject425(replayable)`; `replayable` admits GET, HEAD and OPTIONS by default. It also decides over HTTP/1.1, HTTP/2 and HTTP/3 which requests a gateway marked `Early-Data` run; the others get 425 |
 
 ### `configure { http3 { webTransport { } } }`
 
@@ -557,8 +557,8 @@ RESET_STREAM_AT and needs QUIC datagrams.
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `idleTimeout` | `Duration` | 45 s | 0.3.0 | stable | | a TCP connection without requests for this long is closed: an HTTP/1.1 one both directions, an HTTP/2 one after GOAWAY; a response the client's socket takes nothing of ends the connection after the longer of this and 5 minutes; a request body that sends no byte for this long fails the handler's read (HTTP/1.1: 408 and close). `EngineMain` sets it from `ktor.deployment.connectionIdleTimeoutSeconds`; HTTP/3 has `http3 { quic { maxIdleTimeout } }` |
-| `maxConnections` | `Int` | 10 000 | 0.3.0 | stable | 🔒 | TCP connections (TLS handshakes included) each connector holds at once; at the limit it stops accepting and the OS backlog holds new clients; keep it below `ulimit -n`; at least 1 |
+| `idleTimeout` | `Duration` | 45 s | 0.3.0 | stable | | a TCP connection without requests for this long is closed: an HTTP/1.1 one both directions, an HTTP/2 one after GOAWAY (HTTP/1.1: counted from the end of the last handler, so work a handler does after its response is not cut); a response the client's socket takes nothing of ends the connection after the longer of this and 5 minutes; a request body that sends no byte for this long fails the handler's read (HTTP/1.1: 408 and close). `EngineMain` sets it from `ktor.deployment.connectionIdleTimeoutSeconds`; HTTP/3 has `http3 { quic { maxIdleTimeout } }` |
+| `maxConnections` | `Int` | 10 000 | 0.3.0 | stable | 🔒 | TCP connections (TLS handshakes included) each connector holds at once, one whose client is gone until its last handler has ended; at the limit it stops accepting and the OS backlog holds new clients; keep it below `ulimit -n`; at least 1 |
 | `maxConnectionsPerIp` | `Int?` | `null` (off) | 0.3.0 | stable | 🔒 | TCP connections of one client address (IPv6 whole; IPv4-mapped as IPv4) on a connector; one over it is reset at accept, before TLS, and reported to `connectionRefused`; behind a proxy, load balancer, SNAT or NAT every client shares one address, so turn it on (256, say) only when the server faces clients directly; with `proxyProtocol` the address is the proxy's. Off by default, unlike QUIC's (256): the TCP handshake proves the address before any state is kept, and proxies in front of TCP are common |
 
 ### `configure { observability { } }`

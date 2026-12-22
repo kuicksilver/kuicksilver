@@ -883,7 +883,7 @@ class ServerH2Test {
                     )
                     withTimeout(10.seconds) { server.engine.refusedPerIp.first { it == 1L } }
                 }
-                withTimeout(10.seconds) { server.engine.openTcpSockets.first { it == 0 } }
+                server.engine.awaitTcpConnections(0)
                 RawH2Client.connect(port).use { raw ->
                     raw.preface()
                     raw.headers(1, RawH2Client.get())

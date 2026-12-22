@@ -226,6 +226,55 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/2, client and server: a body ends in order only when all of its content was delivered. A message that turned out
   malformed (RFC 9113 section 8.1.1), or whose stream failed, fails the read of its body with that reason. A body read
   after its call gave the stream back, with content still unread, fails too, and a read that waits at that moment ends.
+- Ktor server engine: a TCP connection keeps its place among `tcp { maxConnections }` and `tcp { maxConnectionsPerIp }` until
+  its last handler has ended, not only until its socket is released, so the limits also bound the handlers that work on
+  after their response when the client is gone, over HTTP/1.1 and HTTP/2.
+- Ktor server engine, HTTP/1.1: a small rest of a request body is dropped and the connection goes on also when something the
+  handler left behind (a copy of the body in another scope) lets go of the body, or still reads it, once the handler ended.
+- Guides: the server guide and the migration guide say that a handler is cancelled by default when its client is gone, over
+  HTTP/1.1, HTTP/2 and HTTP/3 (CIO and Netty mostly let it finish), and how to protect work that has to be finished.
+- Ktor server engine: an HTTP/1.1 handler that has not decided yet on the upgrade its client offered is cancelled when the
+  client is gone, as every other handler that has not answered.
+- Ktor server engine: Ktor's `HttpRequestLifecycle` plugin works over HTTP/1.1: with `cancelCallOnClose = true` a call is
+  cancelled when its client closes the connection in order while the handler has not answered yet, as with the CIO and
+  Netty engines. The option had no effect there. Without the plugin nothing changes: such a close may be a half-close
+  (RFC 9112 section 9.6), and the handler runs on.
+- Ktor server engine: the policy set with `http3 { earlyData { policy } }` decides over HTTP/1.1 and HTTP/2, too, which
+  requests marked `Early-Data` by a gateway (RFC 8470 section 5.1) run and which get `425 Too Early`; over TCP the method
+  alone decided (GET, HEAD, OPTIONS), whatever the policy. A policy that throws for such a request has not admitted it.
+- Ktor server engine, PROXY protocol version 1: an IPv4-mapped address in a `TCP6` line is taken as `inet_ntop` writes it
+  (`::ffff:192.0.2.1`), which is what a proxy with one dual-stack listener sends for its IPv4 clients; their connections were
+  refused, while the same address in version 2 was not. The IPv4 part takes no leading zeros, and other addresses with a
+  dotted part are still refused.
+- Ktor server engine, HTTP/1.1: a response with `OutgoingContent.NoContent` that declares a `Content-Length` above 0 is refused
+  like any content that does not match its length (RFC 9110 section 8.6): the connection ends after the responses before it.
+  It went out with that length and no content, so the client waited, or read the next response as this one's content. HEAD
+  and 304 responses keep the length they declare.
+- Ktor server engine, HTTP/1.1: a 1xx status the application gives as its final response (`call.respond` with 102, or with
+  101 outside an upgrade) goes out as `500 Internal Server Error` without content, with a warning in the application log, as
+  over HTTP/2. Sent as it was, it left the client waiting for a final response (RFC 9110 section 15.2).
+- Ktor server engine, HTTP/1.1: an upgraded connection (a WebSocket) closes in stages on every connector: after its handler
+  the server ends its side, then reads and drops what the client still sends until the client ends its side, for 2 s at
+  most, so a reset cannot take the server's last Close frame (1009, 1002) with it (RFC 6455 section 7.1.1, RFC 9112
+  section 9.6).
+- Ktor server engine, HTTP/1.1: a handler that gives its request body up early (`receiveStream().use { }` that stops
+  reading, `receiveChannel().cancel()`, a copy that runs out of time in `withTimeoutOrNull`) is treated like one that leaves
+  it unread: the rest is dropped and the connection goes on, or, when more than 256 KiB are still to come, the response
+  says `Connection: close` and the close is staged, so the client gets the response. Before, the engine took it for a client
+  that had gone: the connection closed at once without announcing it, and a cancelled read ended the handler as well.
+- Ktor server engine, HTTP/1.1: whether the connection goes on after a request body the handler left unread is decided once,
+  by what is still to come when the response starts (at most 256 KiB), and the response says so (RFC 9112 section 9.6).
+  Unread bytes that had already arrived counted against the limit after the response, so a connection could close although
+  its response had not said `Connection: close`.
+- Ktor server engine, HTTP/1.1: every response the pipeline has queued ends with its connection, one whose request had no
+  handler yet included, so a connection's socket and its place in the limits are released as soon as its last handler ends.
+- Ktor server engine, HTTP/1.1: a handler that has given its whole response is no longer cancelled when the client then goes
+  away, stops reading a later response or breaks the framing of the rest of the request's body, as over HTTP/2 and HTTP/3;
+  its call ends without a cause in `requestEnded`. The output of a connection that closes also ends right after its last
+  response, not after what the handler does then.
+- Ktor server engine, HTTP/1.1: `tcp { idleTimeout }` no longer cancels a handler that is still running after its response
+  (a job finished in the background, an upload answered at its start and still read). A connection is idle only while no
+  handler runs, so the timeout counts from the end of the last one.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and
