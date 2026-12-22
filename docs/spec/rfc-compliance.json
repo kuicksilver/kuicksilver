@@ -5108,6 +5108,12 @@
        ]
       },
       {
+       "name": "PathTest.negative_aFrameThatDoesNotFitCausesNoAckOnlyPackets",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathTest.kt"
+       ]
+      },
+      {
        "name": "ReceivePathTest.negative_reservedBitsSet",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ReceivePathTest.kt"

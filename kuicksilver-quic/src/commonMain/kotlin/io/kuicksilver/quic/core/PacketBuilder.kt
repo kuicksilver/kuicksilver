@@ -681,6 +681,7 @@ internal class PacketBuilder(
         var padToEnd = padToEnd
         var ackFrom = -1 // where this packet's ACK frame starts and ends ([stretchAck])
         var ackTo = -1
+        var ackOwed = false // it acknowledges an ack-eliciting packet for the first time
         val level = spaceLevel(space)
         val key = c.writeKeys[level] ?: return 0
         if (level == 3 && c.oneRttWriteKeyExhausted) return 0 // RFC 9001 section 6.6: "MUST stop using those keys"
@@ -843,14 +844,10 @@ internal class PacketBuilder(
                 val fit = a.rangesThatFit(now, c.config.ackDelayExponent, w.remaining)
                 if (fit > 0) {
                     ackFrom = w.pos
+                    ackOwed = a.ackElicitingPending
                     a.writeAck(w, now, c.config.ackDelayExponent, fit)
                     ackTo = w.pos
                     frames.ackLargest = a.largestReceived
-                    if (space ==
-                        SpaceId.Application
-                    ) {
-                        c.keyPhase?.onAckSent()
-                    }
                 }
             }
             // PATH_CHALLENGE / PATH_RESPONSE of the active path: outside the congestion window (RFC 9000 section 9.1), up to a bound
@@ -1117,6 +1114,13 @@ internal class PacketBuilder(
             }
         }
         val payloadBytes = w.pos - payloadStart
+        // the ACK frame was to go beside data, and none of it found room: "An endpoint MUST NOT send more than one such packet in
+        // response to receiving an ack-eliciting packet" (RFC 9000 section 13.2.1)
+        if (ackFrom >= 0 && !ackOwed && !ackEliciting && w.pos == ackTo) {
+            sp.release(p)
+            return 0
+        }
+        if (ackFrom >= 0 && space == SpaceId.Application) c.keyPhase?.onAckSent()
         // nothing to carry: no packet, unless it is the one that only fills its datagram ([fill]). Padding asked for a frame
         // that then found no room (an ACK beside a large token in a datagram the window cut short) is not sent in its place:
         // such a packet acknowledges nothing, counts against no window and would be built again by every poll

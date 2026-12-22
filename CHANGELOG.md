@@ -173,6 +173,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and
   the limits on the responses that wait (glitch tokens, 1024 at most) apply to them.
+- QUIC: a frame that finds no room in the packet (a DATAGRAM larger than the anti-amplification budget of an address not
+  validated yet) no longer lets several packets with nothing but an ACK leave in its place: one at most for each
+  ack-eliciting packet received (RFC 9000 section 13.2.1), and the budget stays for what fits.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and
