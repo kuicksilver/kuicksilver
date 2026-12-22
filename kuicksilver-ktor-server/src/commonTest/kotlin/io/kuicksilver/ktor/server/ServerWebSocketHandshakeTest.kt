@@ -93,6 +93,10 @@ class ServerWebSocketHandshakeTest {
      */
     @Test fun negative_malformedExtensionsGet400() = refused("400", "$key${version}Sec-WebSocket-Extensions: permessage-deflate;\r\n")
 
+    /** A quoted-string without its end is malformed as a whole: what stands inside it is no offer. */
+    @Test fun negative_anUnterminatedQuotedExtensionParameterGets400() =
+        refused("400", "$key${version}Sec-WebSocket-Extensions: x; a=\",permessage-deflate\r\n")
+
     @Test fun negative_malformedExtensionsInASecondFieldGet400() =
         refused(
             "400",

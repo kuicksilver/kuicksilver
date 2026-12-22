@@ -60,7 +60,7 @@ private class ExtensionListReader(
             skipOws()
             if (skip('=')) {
                 skipOws()
-                parameters += parameter + "=" + (quotedToken() ?: token() ?: return null)
+                parameters += parameter + "=" + (parameterValue() ?: return null)
             } else {
                 parameters += parameter
             }
@@ -73,9 +73,11 @@ private class ExtensionListReader(
         return if (at > from) value.substring(from, at) else null
     }
 
-    /** A quoted-string whose unescaped content is a token; else null, with nothing taken when there is no quote. */
-    private fun quotedToken(): String? {
-        if (!skip('"')) return null
+    /** `token | quoted-string`: a quote decides which, and a quoted-string that fails is never read on as a token. */
+    private fun parameterValue(): String? = if (skip('"')) restOfQuotedToken() else token()
+
+    /** The rest of a quoted-string, its opening quote read, whose unescaped content is a token; null for anything else. */
+    private fun restOfQuotedToken(): String? {
         val b = StringBuilder()
         while (at < value.length) {
             var c = value[at++]

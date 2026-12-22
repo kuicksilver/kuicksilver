@@ -347,6 +347,7 @@ class PerMessageDeflateTest {
             "permessage-deflate; ; server_no_context_takeover",
             "permessage-deflate;\u00a0server_no_context_takeover",
             "permessage-deflate; server_max_window_bits=\"10",
+            "permessage-deflate; server_max_window_bits=\" 10",
             "permessage-deflate; server_max_window_bits=\"\"",
             "x; a=\"b, permessage-deflate, c\"",
             "",

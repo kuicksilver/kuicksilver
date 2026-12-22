@@ -180,7 +180,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   under backpressure ended the connection without a Close, and after a `trySend` or a cancelled `send` of a Close that
   found no room a later one was dropped.
 - Ktor engines: a `Sec-WebSocket-Extensions` value outside the grammar of RFC 6455 section 9.1 (an empty parameter as in
-  `permessage-deflate;`, an empty field, a quoted value that is not a token) fails the WebSocket handshake: with
+  `permessage-deflate;`, an empty field, a quoted value that is not a token or does not end) fails the WebSocket handshake: with
   `WebSocketException` in the client, with 400 from the server. It was read as if it were valid. An extension that names
   such a parameter of its own no longer negotiates.
 - Ktor server engine: `Sec-WebSocket-Extensions` and `Sec-WebSocket-Protocol` split over several request fields are read

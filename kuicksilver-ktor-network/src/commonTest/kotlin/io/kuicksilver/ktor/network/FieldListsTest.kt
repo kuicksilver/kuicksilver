@@ -65,7 +65,9 @@ class FieldListsTest {
     @Test fun negative_aWebSocketExtensionListOutsideTheGrammarIsMalformed() {
         val outside =
             """||,|x;|x;;a|x; ;a|;a|x;a,;|x y|x;a b|x;a=|x;=1|x;a=1=2|x;a="1|x;a=1"|x;a=""|x;a="1,2"|x;a="1;2"|x;a="1 2"|x;a="1"2|""" +
-                """x;a="1\|x;a="1\"|x=1|"x"|x;"a"|x/y"""
+                """x;a="1\|x;a="1\"|x=1|"x"|x;"a"|x/y|""" +
+                // a quoted value that does not end, or is no token, is not read on from where it went wrong
+                """x; a="(foo|x;a="1 2|x;a=""b|x;a=" b|x; a=",y|x; a="b c, y|x;a="\ b|x;a="b" c|y; b=" 10"""
         for (value in outside.split('|') + listOf(" ", "x\u00a0", "x;\u2003a", "\u00e9", "x\u0000")) {
             assertNull(parseWebSocketExtensionList(listOf(value)), "'$value'")
             if (value.any { it != ',' && it != ' ' }) {
@@ -75,6 +77,31 @@ class FieldListsTest {
                 )
             }
         }
+    }
+
+    /** Every short value of the grammar's own characters is read or refused as the grammar, written as a pattern, says. */
+    @Test fun theExtensionReaderAcceptsTheGrammarAndNothingElse() {
+        val extension = """x+(?:[ ]*;[ ]*x+(?:[ ]*=[ ]*(?:x+|"(?:\\?x)+"))?)*"""
+        val list = Regex("""(?:[ ]*,)*[ ]*$extension(?:[ ]*,[ ]*(?:$extension)?)*[ ]*""")
+        var accepted = 0
+
+        fun check(value: String) {
+            val read = parseWebSocketExtensionList(listOf(value))
+            assertEquals(list.matches(value), read != null, "'$value'")
+            if (read != null) accepted++
+        }
+
+        fun every(
+            prefix: String,
+            length: Int,
+        ) {
+            check(prefix)
+            if (length > 0) for (c in "x,;=\"\\ ") every(prefix + c, length - 1)
+        }
+        every("", 4)
+        every("x;x=", 5)
+        every("x;x=\"", 5)
+        assertTrue(accepted > 300, "$accepted values are in the grammar")
     }
 
     /** Random lists of tokens with empty elements and OWS mixed in read back as their tokens, whatever the split. */
