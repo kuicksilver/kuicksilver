@@ -120,6 +120,35 @@ class H1ResponseHeadTest {
         }
 
     /**
+     * The field lines of a head are bounded in number as well as in bytes ([MAX_RESPONSE_FIELD_LINES]), the lines an
+     * obs-fold adds included: in the final response, an interim one and a proxy's answer to CONNECT alike. A head at the
+     * bound is read.
+     */
+    @Test fun negative_theFieldLinesOfAHeadAreBounded() =
+        runTest(timeout = 20.seconds) {
+            for (line in listOf("a:\n", "X-A: b\r\n", " x\n")) {
+                for (status in listOf("200 OK", "103 Early Hints")) {
+                    val wire = Wire()
+                    server(wire) { send -> send("HTTP/1.1 $status\nX-B: c\n" + line.repeat(MAX_LINES) + "\n") }
+                    val e = assertFailsWith<ParserException>("$status, $line") { exchange(wire, get) }
+                    assertTrue(e.message!!.contains("$MAX_LINES field lines"), e.message)
+                    assertTrue(wire.toServer.isClosedForWrite, "the connection was not closed")
+                }
+                val tunnel = ByteChannel()
+                tunnel.writeStringUtf8("HTTP/1.1 200 OK\nX-B: c\n" + line.repeat(MAX_LINES) + "\n")
+                tunnel.flush()
+                assertFailsWith<ParserException>(line) { startTunnel(Url("https://origin.test/"), null, null, ByteChannel(), tunnel) }
+            }
+            val wire = Wire()
+            server(wire) { send ->
+                send("HTTP/1.1 200 OK\nContent-Length: 0\nConnection: close\n" + "a:\n".repeat(MAX_LINES - 3) + " x\n\n")
+            }
+            val values = exchange(wire, get).headers.getAll("a")!!
+            assertEquals(MAX_LINES - 3, values.size)
+            assertEquals("x", values.last().trim())
+        }
+
+    /**
      * A server that streams interim 103 heads without end fails the request once they add up to more than
      * [MAX_INTERIM_HEAD_BYTES]: a bound by bytes, not by count, so any number of 1xx heads that a final response follows
      * is parsed (RFC 9110 section 15.2 MUST). Before, they were skipped without end, and then a sixth one failed.
@@ -462,4 +491,9 @@ class H1ResponseHeadTest {
                 }
             assertEquals(101, refused.replyCode)
         }
+
+    private companion object {
+        /** `MAX_RESPONSE_FIELD_LINES`: 64 KiB of field section at the 32 bytes HTTP/2 and HTTP/3 count per field. */
+        const val MAX_LINES = 2_048
+    }
 }

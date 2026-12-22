@@ -40,7 +40,7 @@ internal class ResponseHead(
  * an idempotent request. Lines end with LF, a CR before it included (section 2.2). The bytes are taken a line at a time (a
  * scan for LF in what is buffered) up to the head's last LF: what follows (a body, a tunnel's bytes) stays in [input].
  *
- * A head above [maxBytes] fails with [ParserException]. A line
+ * A head above [maxBytes], or one of more than [MAX_RESPONSE_FIELD_LINES] field lines, fails with [ParserException]. A line
  * has no limit of its own. The work is linear in the head's size.
  *
  * The parser is the engine's and not Ktor's `parseResponse`, which takes a head that ends before its empty line for a
@@ -109,12 +109,16 @@ private class ResponseFields {
 
     /** The values of [fields] by their name in lower case. */
     private val byName = HashMap<String, MutableList<String>>()
+    private var lines = 0
 
     /** The field line read last, held back while the next line may continue it (obs-fold): its name and what its value is made of. */
     private var name: String? = null
     private val parts = ArrayList<ByteArray>(1)
 
     fun line(content: ByteArray) {
+        if (++lines > MAX_RESPONSE_FIELD_LINES) {
+            throw ParserException("The response head has more than $MAX_RESPONSE_FIELD_LINES field lines")
+        }
         var from = 0
         if (isOws(content[0])) {
             if (name == null) throw ParserException("A line that starts with whitespace right after the status line")

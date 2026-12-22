@@ -82,6 +82,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Ktor client engine, HTTP/1.1: a response head, an interim one and a proxy's answer to CONNECT may have at most 2,048
+  header lines, as many as the 64 KiB header section of HTTP/2 and HTTP/3 can hold; with more the call fails with
+  `ParserException` and the connection closes. Only the head's size was limited.
 - Internal: the engines' rate-limited warnings (the client's failing network check and `http3 { allowed }`
   switch, the server's accept failures and refusals at accept) share one rate limit, `RateLimitedLog` in
   `kuicksilver-ktor-network`; the HTTP/3 hand-off queue takes the library's `SpinLock` instead of a lock of its own; and

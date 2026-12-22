@@ -555,8 +555,8 @@ How the engine behaves in detail, for when a guide above is not enough.
   that failed on one is reported, never sent again). Requests on one connection are
   sequential; `pipelining` is not used. Limits and idle cleanup: see [Connection pool](#connection-pool). A response head (status
   line and header fields) is limited to 64 KiB, the same as the HTTP/3 field section, with no other limit on a single line,
-  and the interim (1xx) responses
-  skipped before the final one to 64 KiB in all, however many they are (RFC 9110 section 15.2); beyond either the
+  and to 2,048 header lines (as many as such a field section can hold), and the interim (1xx) responses
+  skipped before the final one to 64 KiB in all, however many they are (RFC 9110 section 15.2); beyond any of them the
   request fails with Ktor's `ParserException` and the connection is closed. A chunked response body must follow RFC
   9112 section 7.1 exactly, as on the server: a chunk-size line with whitespace right before its CRLF (`5 \r\n`, which
   Go's net/http and nginx tolerate) fails the response with "Whitespace before the end of a chunk size line" since

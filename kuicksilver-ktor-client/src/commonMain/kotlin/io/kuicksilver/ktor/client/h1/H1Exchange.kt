@@ -506,6 +506,13 @@ internal enum class AfterResponse {
 internal const val MAX_RESPONSE_HEAD_BYTES: Int = 65_536
 
 /**
+ * The most field lines a response head may have, the lines of an obs-fold included: 2,048, as many as the 64 KiB field
+ * section of HTTP/2 and HTTP/3 can hold, where every field counts for 32 bytes more than its name and value (RFC 9113
+ * section 6.5.2, RFC 9114 section 4.2.2). Above it the request fails with a [ParserException] and the connection is closed.
+ */
+internal const val MAX_RESPONSE_FIELD_LINES: Int = MAX_RESPONSE_HEAD_BYTES / 32
+
+/**
  * The interim (1xx) heads skipped before one final response may add up to this many bytes; beyond it the request fails
  * with a [ParserException] and the connection is closed. A client MUST be able to parse any number of 1xx responses
  * (RFC 9110 section 15.2), so the bound is on bytes, not on their count; without one a server streaming 103 Early Hints
