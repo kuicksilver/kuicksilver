@@ -4,6 +4,7 @@
 package io.kuicksilver.native
 
 import java.io.File
+import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.net.URLClassLoader
 import java.util.concurrent.CountDownLatch
@@ -20,7 +21,8 @@ object ChildUnloadMain {
     fun main(args: Array<String>) {
         val classPath = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it).toURI().toURL() }
         val loader = AtomicReference(URLClassLoader(classPath.toTypedArray(), ClassLoader.getPlatformClassLoader()))
-        val collected = WeakReference(loader.get())
+        val queue = ReferenceQueue<ClassLoader>()
+        val reference = WeakReference<ClassLoader>(loader.get(), queue)
         val used = CountDownLatch(1)
         val end = CountDownLatch(1)
         val thread =
@@ -30,12 +32,12 @@ object ChildUnloadMain {
                 end.await()
             }.apply { start() }
         used.await()
-        for (i in 1..1000) {
-            if (collected.get() == null) break
-            System.gc()
-            Thread.sleep(10)
-        }
-        check(collected.get() == null) { "the class loader is still reachable" }
+        val collected =
+            (1..200).any {
+                System.gc()
+                queue.remove(100) === reference
+            }
+        check(collected) { "the class loader is still reachable" }
         val log = File(args[1])
         for (i in 1..1000) {
             if ("nloaded library" in log.readText()) break
