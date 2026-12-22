@@ -591,7 +591,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>104 controls in 28 test classes</summary>
+<details><summary>105 controls in 28 test classes</summary>
 
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`
@@ -617,7 +617,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerH2ResponseTest`: `negative_aCancelledCallIsResetWithCancel`, `negative_bytesNotMatchingTheirLengthSendNoData`
 - `ServerTls12JdkClientTest`: `negative_renegotiationOnH2EndsWithGoaway`
 - `SettingsAckTest`: `negative_initialWindowChangeAboveMaximumWithQueuedData`, `negative_shrinkGrowShrinkNeverOverrunsTheWindow`, `negative_windowUpdateAboveMaximumCountsQueuedData`
-- `SettingsTest`: `negative_booleanSettingsOtherThanZeroOrOne`, `negative_enablePushFromServerIsProtocolError`, `negative_headerListSizeThatWouldOverflowIsRejected`, `negative_initialWindowSizeAboveMaximumIsFlowControlError`, `negative_maxFrameSizeOutOfRange`, `negative_unexpectedSettingsAckIsProtocolError`
+- `SettingsTest`: `negative_aSettingsFrameHoldsABoundedNumberOfParameters`, `negative_booleanSettingsOtherThanZeroOrOne`, `negative_enablePushFromServerIsProtocolError`, `negative_headerListSizeThatWouldOverflowIsRejected`, `negative_initialWindowSizeAboveMaximumIsFlowControlError`, `negative_maxFrameSizeOutOfRange`, `negative_unexpectedSettingsAckIsProtocolError`
 - `StreamStateTest`: `negative_anInvalidPriorityFrameOnAQueuedRequestSendsNoRstStream`, `negative_clientRejectsPriorityUpdate`, `negative_clientRejectsPriorityUpdateOfAnyLength`, `negative_dataOnARequestDroppedUnsentThenClosedByALaterOneIsStreamClosedReleasedOrNot`, `negative_dataOnClosedStreamIsStreamClosed`, `negative_decoderTableStartsAt4096UntilOurSettingsAreAcknowledged`, `negative_evenStreamFromClientIsProtocolError`, `negative_frameInsideFieldBlockIsProtocolError`, `negative_framesOnADroppedRequestThatNeverWentOutAreOnAnIdleStream`, `negative_framesOnARequestNotYetWrittenAreOnAnIdleStream`, `negative_framesOnIdleStreamsAreProtocolErrors`, `negative_invalidPrefaceOrFirstFrame`, `negative_noResetOnIdleStream`, `negative_pushPromiseOnARequestDroppedBeforeItsHeadersIsAConnectionError`, `negative_pushPromiseRefused`, `negative_secondFieldSectionWithoutEndStreamIsMalformed`, `negative_selfDependencyIsStreamError`, `negative_selfDependentTrailersAreStreamError`, `negative_status101IsMalformed`, `negative_streamErrorInsideAFieldBlockIsAConnectionError`, `negative_streamIdDecreasingIsProtocolError`
 - `TlsRenegotiationCloseTest`: `negative_aPeerThatStaysOrFloodsAfterARenegotiationOnH2DoesNotHoldTheClose`
 - `WireMirrorTest`: `negative_dataAboveThePromisedStreamIsStillOnAnIdleStream`, `negative_dataOnAStreamThePushClosedIsResetAndThatResetIsNoResetOfAnIdleStream`, `negative_framesOnAStreamThePushClosedGetNoWindowUpdateAndAtMostOneReset`, `negative_mirrorAcceptsOurResetOnAStreamThePeerNeverUsedOnlyAfterAFrameOfThePeersThere`, `negative_mirrorRejectsOurWindowUpdateOnAStreamThePeerNeverUsed`, `negative_mirrorStillRejectsOurResetOrWindowUpdateOnAnIdleStreamOfThePeer`, `negative_selfDependencyOnAStreamThePushClosedIsResetAndOnAnIdleOneEndsTheConnection`, `negative_serverMirrorTreatsTheClientsSkippedStreamsAsClosed`

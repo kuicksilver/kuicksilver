@@ -1191,6 +1191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- HTTP/2, both engines: one SETTINGS frame holds at most 32 parameters, nghttp2's limit, checked on the frame's header
+  before anything of it is buffered; more end the connection with ENHANCE_YOUR_CALM (RFC 9113 section 10.5), so the
+  work of a SETTINGS frame is bounded whatever `maxFrameSize` allows.
 - TLS over TCP: a write that has to wait for the rest of a handshake message the peer sent in several records (RFC 9846
   section 5.1) waits for it without doing any work meanwhile, goes out once it came, and fails with the connection when
   the peer's side ends before it.

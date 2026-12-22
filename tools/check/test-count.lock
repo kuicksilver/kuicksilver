@@ -222,6 +222,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SettingsAckTest.waiti
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SettingsTest.ackSent
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SettingsTest.extendedConnectAdvertisedOnlyWhenEnabled
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SettingsTest.largeFieldSectionSplitIntoContinuationFrames
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SettingsTest.negative_aSettingsFrameHoldsABoundedNumberOfParameters
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SettingsTest.negative_booleanSettingsOtherThanZeroOrOne
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SettingsTest.negative_enablePushFromServerIsProtocolError
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SettingsTest.negative_headerListSizeThatWouldOverflowIsRejected

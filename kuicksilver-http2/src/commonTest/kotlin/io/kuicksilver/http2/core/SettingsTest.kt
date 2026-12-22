@@ -6,6 +6,7 @@ import io.kuicksilver.http2.Http2ErrorCode
 import io.kuicksilver.http2.Http2Settings
 import io.kuicksilver.http2.frame.Frame
 import io.kuicksilver.http2.frame.FrameEncoder
+import io.kuicksilver.http2.frame.H2
 import io.kuicksilver.http2.frame.SettingId
 import io.kuicksilver.http2.http2Settings
 import kotlin.test.Test
@@ -176,6 +177,48 @@ class SettingsTest {
         c.read()
         c.send(c.headers(first, OK, endStream = true))
         assertEquals(3, c.core.openStream(GET, endStream = true)) // the first is closed: room again
+    }
+
+    /**
+     * Section 10.5: "changing the same setting multiple times in the same frame" is an abuse of SETTINGS. A frame holds at
+     * most [H2.MAX_SETTINGS_ENTRIES] parameters, checked on its header, before anything of it is buffered or applied: the
+     * work of one frame stays bounded, whatever SETTINGS_MAX_FRAME_SIZE of ours allows.
+     */
+    @Test
+    fun negative_aSettingsFrameHoldsABoundedNumberOfParameters() {
+        fun frame(n: Int) =
+            FrameEncoder.settings(
+                IntArray(n) { SettingId.INITIAL_WINDOW_SIZE },
+                LongArray(n) {
+                    if (it % 2 ==
+                        0
+                    ) {
+                        60_000
+                    } else {
+                        65_535
+                    }
+                },
+            )
+        for (role in Role.entries) {
+            val ok = RawH2Peer(role)
+            ok.handshake()
+            ok.send(frame(H2.MAX_SETTINGS_ENTRIES))
+            assertEquals(1, ok.read().count { it is Frame.Settings && it.ack }, "$role")
+            assertEquals(false, ok.core.isClosed, "$role")
+            assertEquals(65_535L, ok.core.peerInitialWindow, "$role: applied in order")
+
+            val over = RawH2Peer(role)
+            over.handshake()
+            over.send(frame(H2.MAX_SETTINGS_ENTRIES + 1).copyOf(H2.FRAME_HEADER_SIZE)) // the header alone decides
+            over.assertConnectionError(Http2ErrorCode.ENHANCE_YOUR_CALM)
+            assertEquals(65_535L, over.core.peerInitialWindow, "$role: nothing of it applies")
+
+            // the peer's first SETTINGS, its preface (section 3.4), is held to the same
+            val first = RawH2Peer(role)
+            if (role == Role.SERVER) first.send(H2.PREFACE)
+            first.send(frame(2_730))
+            first.assertConnectionError(Http2ErrorCode.ENHANCE_YOUR_CALM)
+        }
     }
 
     @Test

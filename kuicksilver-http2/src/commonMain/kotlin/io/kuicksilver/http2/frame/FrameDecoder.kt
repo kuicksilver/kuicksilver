@@ -147,6 +147,11 @@ internal class FrameDecoder(
             FrameType.SETTINGS -> {
                 if (flags and FrameFlags.ACK != 0 && length != 0) connError(Http2ErrorCode.FRAME_SIZE_ERROR, "SETTINGS ACK with a payload")
                 if (length % 6 != 0) connError(Http2ErrorCode.FRAME_SIZE_ERROR, "SETTINGS length $length not a multiple of 6")
+                // section 10.5: "changing the same setting multiple times in the same frame": bounded before anything is
+                // buffered, as nghttp2 does ("SETTINGS: too many setting entries")
+                if (length > 6 * H2.MAX_SETTINGS_ENTRIES) {
+                    connError(Http2ErrorCode.ENHANCE_YOUR_CALM, "SETTINGS with ${length / 6} parameters, above ${H2.MAX_SETTINGS_ENTRIES}")
+                }
             }
 
             FrameType.PING -> {
