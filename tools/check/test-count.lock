@@ -5133,6 +5133,7 @@ kuicksilver-native/src/commonTest	io.kuicksilver.native.SpinLockTest.aNonLocalRe
 kuicksilver-native/src/commonTest	io.kuicksilver.native.SpinLockTest.aSectionReturnsItsValue
 kuicksilver-native/src/commonTest	io.kuicksilver.native.SpinLockTest.aSectionThatThrowsReleasesTheLock
 kuicksilver-native/src/commonTest	io.kuicksilver.native.SpinLockTest.sectionsExcludeEachOther
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.aMissingLibraryOnAndroidIsRecognizedInBothTexts
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.concurrentFirstCallsMakeOneAttempt
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.ensureLoadedFirstSharesItsAttemptWithAvailability
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.failuresAreClassified
@@ -5141,6 +5142,7 @@ kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.hostLib
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.missingExplicitPathIsUnavailableWithoutThrowing
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.muslIsNoLibraryForPlatform
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.negative_glibcAndOtherSystemsPassTheLibcCheck
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.negative_otherAndroidLinkErrorsAreNoMissingLibrary
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.negative_tamperedResourceIsIntegrityMismatchAndNeverLoaded
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.noResourceForTheHostIsNoLibraryForPlatform
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.noexecHintOnlyForAMappingRefusal

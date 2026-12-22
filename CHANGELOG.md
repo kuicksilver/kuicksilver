@@ -203,6 +203,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `VerifyReason.BadEncoding` under every trust, before a platform or application verifier is asked; the JDK and
   Android verifiers read only the certificate at the start and verified that prefix. In a handshake OpenSSL already
   refuses a certificate with bytes after it with `decode_error` (50).
+- Android: `KslLoader.availability()` answers `NoLibraryForPlatform` when the APK has no `libksl.so` for the device's
+  ABI. Current Android versions report that with the dynamic linker's text, which was taken for `LoadFailed`.
 - Native layer, `ksl_udp`: a send on a sender clone after its socket's shutdown now fails with `EPIPE` on Linux, Android
   and Apple (what those systems give a send on a socket shut down), as it fails with `WSAESHUTDOWN` on Windows; it was
   `ESHUTDOWN`, which the POSIX socket-lost classifiers do not count, so the same condition was `PathEvent.SocketLost` on

@@ -7233,8 +7233,8 @@ Other Android failures ([Android](https://github.com/kuicksilver/kuicksilver/blo
 
 - **`KslException.NativeLoad` because the system loader cannot find `libksl.so`** (`NoLibraryForPlatform`): the APK has no `libksl.so` for the
   device's ABI. The AAR ships `arm64-v8a`, `armeabi-v7a` and `x86_64`; there is none for 32-bit `x86` (use an `x86_64`
-  or `arm64` emulator image), and an `abiFilters` or ABI split can drop a shipped one. `LoadFailed` on Android carries
-  the `dlopen` text.
+  or `arm64` emulator image), and an `abiFilters` or ABI split can drop a shipped one. `LoadFailed` on Android is any
+  other `dlopen` failure, with its text (a library that needs another one that is missing, a damaged file).
 - **An `http://` request fails** although the server answers: the app's Network Security Config does not permit
   cleartext to that host (with `targetSdk` 28 and up nothing is permitted by default). Permit the host in the Network
   Security Config, or use `https://`.
