@@ -1839,6 +1839,11 @@ What it changes, for the `https` URLs its `applies` admits (all of them by defau
   them directly; `BypassHttpProxy` is about HTTP and SOCKS proxies only.
 - Tunnelled connections keep their session tickets apart from direct connections', one cache per proxy route, so the
   origin cannot link a proxied connection to the client's own address by the ticket it resumes.
+- A proxy that goes away in order (GOAWAY on its connection, then a grace period: RFC 9114 section 5.2) loses no request:
+  the next request opens a tunnel over a new connection to the proxy, while the requests already in the old one, and
+  those that come before the new one is up, finish there. When the new tunnel cannot be opened (a single proxy that takes
+  no new clients while it stops), the old one stays in use until the proxy closes it. An old tunnel that no request
+  follows stays open until then too, or until the pool's idle timeout.
 
 The `ConnectUdpProxy`'s credentials go to the proxy as `proxy-authorization: Basic ...` on each tunnel's CONNECT. The connection to the proxy
 must carry the inner connection's 1200-byte datagrams in its own: the engine's sockets set Don't Fragment, so DPLPMTUD

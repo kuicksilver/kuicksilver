@@ -647,6 +647,25 @@ internal class H3Entry(
     @kotlin.concurrent.Volatile
     var refused: Boolean = false
 
+    /** Whether [retire] or [drain] was called on it. */
+    val retiring: Boolean get() = retiredFlag.load() != 0
+
+    /** How the entry's connection through a CONNECT-UDP proxy that is going away ([H3Pool]'s `tunnelLeaving`) is replaced. */
+    internal enum class Replacement {
+        /** Not tried: the next request sets up a new tunnel. */
+        None,
+
+        /** A request is setting one up; the others go on in this one meanwhile. */
+        Running,
+
+        /** It failed: this one is used while it lasts. */
+        Failed,
+    }
+
+    /** Raised under the pool's lock; the request that sets the replacement up lowers it when it gives up. */
+    @kotlin.concurrent.Volatile
+    var replacement: Replacement = Replacement.None
+
     /** Takes no new requests and closes at its last [release]; [closeIfIdle] closes it when it has none. */
     fun drain() {
         drainedFlag.store(1)
@@ -1393,7 +1412,7 @@ internal class H3Pool(
             try {
                 // the joiner rule, as for the pool's connection: the setup's failure is this session's too
                 return e to joinSetup(e.deferred, data, deadline)
-            } catch (x: JoinAbandoned) {
+            } catch (x: LookAgain) {
                 e.release(clock())
                 currentCoroutineContext().ensureActive()
                 // its opener was cancelled: one of its own, within the session's deadline (connectWebTransport)
@@ -1957,6 +1976,36 @@ internal class H3Pool(
         e.retire()
     }
 
+    /** The connection to the CONNECT-UDP proxy under each tunnelled connection ([connectThroughUdpProxy]), until that one ends. */
+    private val proxyUnder = io.kuicksilver.native.SharedMap<Http3Connection, Http3Connection>()
+
+    /**
+     * Whether [c] runs in a tunnel whose proxy is going away: the connection to the proxy got GOAWAY (RFC 9114 section 5.2).
+     * The tunnel, a request of that connection, works until the proxy's grace period ends, and is cut then with whatever is
+     * on [c], so the next request sets up another one first ([connectionEntryOnce]).
+     */
+    private fun tunnelLeaving(c: Http3Connection): Boolean = proxyUnder.load()[c]?.goAwayReceived?.value != null
+
+    /** Tests: [tunnelLeaving]. */
+    internal fun tunnelLeavingForTest(c: Http3Connection): Boolean = tunnelLeaving(c)
+
+    /**
+     * Under the lock: [e], set up to replace [old] ([tunnelLeaving]), takes its place, and [old] finishes what it carries. When
+     * the pool moved on meanwhile (another connection is filed, or `closeHttp3Connections()` retired [e]) [e] serves only the
+     * request that set it up.
+     */
+    private fun replaceTunnel(
+        t: H3Target,
+        old: H3Entry,
+        e: H3Entry,
+    ) {
+        val filed = connections[t.key]
+        if (e.retiring || (filed != null && filed !== old)) return e.retire()
+        retired.remove(e)
+        if (filed != null) retireUnderEveryKey(old)
+        connections[t.key] = e
+    }
+
     /**
      * Under the lock, once [c] was set up for [t] as [e]: the connection of another live entry of the same origin (the same
      * configuration) connected to [c]'s address and port ([H3Entry.connectedTo], literals: no lookup under the lock), if any; [t] is then filed under that entry instead
@@ -2246,9 +2295,9 @@ internal class H3Pool(
                 val by = within ?: return connectionEntryOnce(t, data, dns, wt)
                 // the setup of its own gets only what the call's budget has left
                 return byDeadline(data, by) { connectionEntryOnce(t, data, dns, wt) }
-            } catch (j: JoinAbandoned) {
+            } catch (j: LookAgain) {
                 // the caller that was setting the connection up was cancelled: not a failure of the origin, so this caller
-                // starts (or joins) a new setup, by its own budget's end (joinSetup)
+                // starts (or joins) a new setup, by its own budget's end (joinSetup); or a leaving tunnel got no replacement
                 within = j.deadline
             }
         }
@@ -2313,6 +2362,11 @@ internal class H3Pool(
         wt: Boolean = false,
     ): Pair<H3Entry, Http3Connection> {
         ensureOpen()
+        val by =
+            kotlin.time.TimeSource.Monotonic
+                .markNow() + data.connectTimeoutMillis(config).milliseconds
+        // the entry this setup replaces while it stays in use ([tunnelLeaving])
+        var replaces: H3Entry? = null
         val route = t.ech ?: dns.echRoute(t.originHost) { config.tls.ech.listFor(it) }
         // another origin's connection only for a request that may coalesce (ADR-0018); never a WebTransport session
         val coalesce = !wt && config.mayCoalesce(data, viaProxy = t.udpProxy != null)
@@ -2330,7 +2384,16 @@ internal class H3Pool(
                 if (existing != null && fits &&
                     (!existing.deferred.isCompleted || existing.takesRequests() != null)
                 ) {
-                    existing to false
+                    if (done != null && existing.replacement == H3Entry.Replacement.None && tunnelLeaving(done)) {
+                        // its proxy is going away: a new tunnel first, this one stays filed until that is up. The new entry is
+                        // among the retired ones meanwhile, where goAwayAll finds it (replaceTunnel files it)
+                        existing.replacement = H3Entry.Replacement.Running
+                        replaces = existing
+                        H3Entry(CompletableDeferred(), clock(), webTransport = wt, pool = this@H3Pool, origin = t.originHost)
+                            .also(::addRetired) to true
+                    } else {
+                        existing to false
+                    }
                 } else {
                     // past its lifetime, or not WebTransport-capable when a session needs it (RFC 9114 section 3.3: one
                     // connection per origin, the capable one serving the requests from now on): it finishes what it carries
@@ -2408,6 +2471,7 @@ internal class H3Pool(
                                 e.echOfferedRetry = offeredRetry
                                 // a new connection: the first call on it is not on a reused one (diagnostics and events)
                                 e.newConnection.store(1)
+                                replaces?.let { old -> replaceTunnel(t, old, e) }
                                 d.complete(c)
                             }
                         }
@@ -2445,21 +2509,31 @@ internal class H3Pool(
                 for (a in cut) events.connectFailed(data, a.failure(timeout))
                 d.completeExceptionally(timeout)
                 forget(t, e)
+                replaces?.replacement = H3Entry.Replacement.Failed
             } catch (
                 x: CancellationException,
             ) {
                 made?.let(::goAwayAndClose)
                 // only this caller is cancelled: the others waiting on d start a new setup (cancelling d would cancel them too)
                 d.completeExceptionally(SetupAbandoned(x))
+                replaces?.replacement = H3Entry.Replacement.None // says nothing about the proxy: the next request tries
                 withContext(NonCancellable) { forget(t, e) }
                 throw x
             } catch (x: Throwable) {
                 if (!d.isCompleted) made?.let(::goAwayAndClose)
                 d.completeExceptionally(x)
                 forget(t, e)
+                replaces?.replacement = H3Entry.Replacement.Failed
             }
+            // no replacement for a tunnel that is going away: the call looks again, and finds that tunnel while it lasts, else
+            // sets up a connection of its own with what its connect timeout has left
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+            val failure = if (replaces != null) d.getCompletionExceptionOrNull() else null
+            if (failure != null) throw LookAgain(failure, by)
         } else {
             setupWaitersForTest.addAndFetch(1)
+            // set up already: nothing to wait for, whatever the connect timeout has left
+            d.getCompletedOrNull()?.let { return e to it }
             return e to
                 joinSetup(
                     d,
@@ -2477,7 +2551,7 @@ internal class H3Pool(
      * setup is alive. It waits for the setup's result no longer than its own budget, [deadline]; when that comes first, it
      * fails as its own connect timeout ([namedConnectTimeoutMillis]: the ct it was given, or its cut budget). The setup's
      * failure is the call's failure, not tried again. Only a setup its opener abandoned (cancelled, [SetupAbandoned]) is
-     * no answer: [JoinAbandoned], and the caller sets up one of its own within what [deadline] has left.
+     * no answer: [LookAgain], and the caller sets up one of its own within what [deadline] has left.
      */
     private suspend fun <C> joinSetup(
         d: kotlinx.coroutines.Deferred<C>,
@@ -2487,7 +2561,7 @@ internal class H3Pool(
         try {
             withTimeoutOrNull((-deadline.elapsedNow()).coerceAtLeast(kotlin.time.Duration.ZERO)) { d.await() }
         } catch (x: SetupAbandoned) {
-            throw JoinAbandoned(x, deadline)
+            throw LookAgain(x, deadline)
         } catch (x: CancellationException) {
             throw x
         } catch (x: Throwable) {
@@ -2496,11 +2570,15 @@ internal class H3Pool(
             throw if (x.isSetupTimeout()) data.connectTimeoutException(config, x) else x
         } ?: throw data.connectTimeoutException(config, null)
 
-    /** The setup a call joined was abandoned by its opener: the call sets up its own by [deadline] ([joinSetup]). */
-    private class JoinAbandoned(
+    /**
+     * The setup a call waited for is no answer to it, and the call looks for a connection again by [deadline]: the setup it
+     * joined was abandoned by its opener ([joinSetup]), or the one it started was to replace a tunnel that still works
+     * ([connectionEntryOnce]).
+     */
+    private class LookAgain(
         cause: Throwable,
         val deadline: kotlin.time.TimeMark,
-    ) : Exception("the joined connection setup was abandoned", cause)
+    ) : Exception("the connection setup gave no answer", cause)
 
     /**
      * An HTTP/3 connection to [t]'s origin through its CONNECT-UDP proxy (RFC 9298): a connection to the proxy (raced over
@@ -2620,7 +2698,9 @@ internal class H3Pool(
                         }
                     }
                 }
+            proxyUnder.update { it + (c to outer) }
             c.closed.invokeOnCompletion {
+                proxyUnder.update { it - c }
                 closeTunnelEndpoint(ep)
                 goAwayAndClose(outer)
             }

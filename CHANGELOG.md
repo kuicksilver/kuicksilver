@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine, HTTP/3 through a CONNECT-UDP proxy: when the proxy announces that it is going away (GOAWAY on its
+  connection), the next request opens a tunnel over a new connection to the proxy, and the requests in the old tunnel
+  finish there. Before, the client went on using the old tunnel until the proxy cut it, with every request on it. If no
+  new tunnel can be opened, the old one is used while it lasts.
 - Ktor client engine: a pooled HTTP/3 connection whose UDP socket is gone (iOS takes the sockets of a suspended app, a
   network interface goes away) carries no new request: the next one opens a new connection over HTTP/3 from a new
   socket. Before, a request after a pause shorter than the idle timeout went onto the dead connection, waited for the

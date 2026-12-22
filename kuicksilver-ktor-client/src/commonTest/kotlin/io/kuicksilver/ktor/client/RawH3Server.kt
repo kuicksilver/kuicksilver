@@ -5,6 +5,7 @@ package io.kuicksilver.ktor.client
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ServerRequest
+import io.kuicksilver.http3.Http3Settings
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicException
@@ -28,6 +29,7 @@ import kotlin.time.Duration.Companion.seconds
 internal class RawH3Server private constructor(
     private val endpoint: QuicEndpoint,
     private val scope: CoroutineScope,
+    private val settings: Http3Settings,
     private val onRequest: suspend CoroutineScope.(connection: Int, request: Http3ServerRequest) -> Unit,
 ) {
     /** One accepted connection. [h3] completes once its HTTP/3 session runs. */
@@ -63,7 +65,7 @@ internal class RawH3Server private constructor(
                 accepted.update { it + c }
                 scope.launch {
                     runCatching {
-                        val h3 = Http3Connection.server(quic)
+                        val h3 = Http3Connection.server(quic, settings)
                         c.h3.complete(h3)
                         while (true) {
                             val r = h3.acceptRequest()
@@ -79,13 +81,14 @@ internal class RawH3Server private constructor(
         /** Runs [block] with a server, on [port] (0: a free one), that hands its requests to [onRequest]. */
         suspend fun <T> run(
             port: Int = 0,
+            settings: Http3Settings = Http3Settings.Default,
             onRequest: suspend CoroutineScope.(connection: Int, request: Http3ServerRequest) -> Unit = { _, r -> r.answer() },
             block: suspend CoroutineScope.(RawH3Server) -> T,
         ): T {
             val endpoint = quicServer("h3", port = port)
             val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
             try {
-                val server = RawH3Server(endpoint, scope, onRequest)
+                val server = RawH3Server(endpoint, scope, settings, onRequest)
                 server.serve()
                 return kotlinx.coroutines.coroutineScope { block(server) }
             } finally {
