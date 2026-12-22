@@ -65,8 +65,11 @@ internal class H2Stream(
     /** In the core's [DataScheduler]: a DATA frame is queued, or the writer was told to hand over its next one by [refillBy]. */
     var dataReady = false
 
-    /** The [DataScheduler]'s count of frames sent when this stream last sent one (its round-robin position). */
-    var servedAt = 0L
+    /**
+     * Its place in the [DataScheduler]'s round-robin, the lowest first: behind every stream there when it first had something
+     * to send, and again after each frame it sent; 0 before the first.
+     */
+    var place = 0L
 
     /**
      * Until when (nanoseconds, the core's clock) the other streams' DATA waits for this stream's writer, which was just

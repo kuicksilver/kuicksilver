@@ -182,6 +182,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2, both engines: an incremental response (or request body, or tunnel) that starts takes its turn behind those of
+  its urgency already being sent, not ahead of them all (RFC 9218 section 10, "sharing bandwidth among them"). A long
+  response no longer waits while short ones keep coming.
 - Ktor server, HTTP/2: a request that keeps to SETTINGS_MAX_CONCURRENT_STREAMS is no longer refused with REFUSED_STREAM
   because handlers of requests that are over (cancelled by the client, or answered while the handler still works) take
   up the limit: only open and half-closed streams count (RFC 9113 section 5.1.2). It waits, with its content, until one

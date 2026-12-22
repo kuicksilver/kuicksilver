@@ -27,13 +27,16 @@ internal class DataScheduler {
     /** Frames sent from other streams since a tunnel last sent one while a tunnel was in the set. */
     private var sinceTunnel = 0
     private var tunnels = 0
-    private var served = 0L
+
+    /** The last place given in the round-robin: to a stream as it first came in, and to one that just sent a frame. */
+    private var places = 0L
 
     val isEmpty: Boolean get() = ready.isEmpty()
 
     fun add(s: H2Stream) {
         if (s.dataReady) return
         s.dataReady = true
+        if (s.place == 0L) s.place = ++places
         ready += s
         if (s.tunnel) tunnels++
     }
@@ -64,7 +67,7 @@ internal class DataScheduler {
         var tunnel: H2Stream? = null
         for (s in ready) {
             if (s.urgency < urgency) urgency = s.urgency
-            if (s.tunnel && (tunnel == null || s.servedAt < tunnel.servedAt)) tunnel = s
+            if (s.tunnel && (tunnel == null || s.place < tunnel.place)) tunnel = s
         }
         if (tunnel != null && sinceTunnel >= TUNNEL_TURN - 1) return tunnel
         var nonIncremental: H2Stream? = null
@@ -72,7 +75,7 @@ internal class DataScheduler {
         for (s in ready) {
             if (s.urgency != urgency) continue
             if (s.incremental) {
-                if (incremental == null || s.servedAt < incremental.servedAt) incremental = s
+                if (incremental == null || s.place < incremental.place) incremental = s
             } else if (nonIncremental == null || s.id < nonIncremental.id) {
                 nonIncremental = s
             }
@@ -88,7 +91,7 @@ internal class DataScheduler {
 
     /** [s], the stream [next] chose, sent a frame: the round-robin and the turns advance. */
     fun onServed(s: H2Stream) {
-        s.servedAt = ++served
+        s.place = ++places
         lastIncremental = if (s.incremental) lastIncremental or (1 shl s.urgency) else lastIncremental and (1 shl s.urgency).inv()
         if (s.tunnel) {
             sinceTunnel = 0

@@ -197,6 +197,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.PriorityEdgeTest.upda
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.PriorityTest.incrementalAndNonIncrementalTakeTurns
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.PriorityTest.incrementalShare
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.PriorityTest.negative_lessUrgentResponseGetsNoShare
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.PriorityTest.negative_newStreamsDoNotGoAheadOfALongOne
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.PriorityTest.negative_silentUrgentWriterDoesNotStallTheConnection
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.PriorityTest.nonIncrementalInStreamOrder
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.PriorityTest.priorityChangeApplies
