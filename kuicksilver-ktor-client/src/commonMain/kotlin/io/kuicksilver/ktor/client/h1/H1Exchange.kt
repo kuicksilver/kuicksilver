@@ -17,7 +17,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.URLBuilder
 import io.ktor.http.Url
 import io.ktor.http.cio.HttpHeadersMap
 import io.ktor.http.cio.ParserException
@@ -25,8 +24,6 @@ import io.ktor.http.cio.RequestResponseBuilder
 import io.ktor.http.cio.encodeChunked
 import io.ktor.http.cio.parseResponse
 import io.ktor.http.content.OutgoingContent
-import io.ktor.http.encodedPath
-import io.ktor.http.fullPath
 import io.ktor.http.isSecure
 import io.ktor.http.supportsRequestBody
 import io.ktor.util.AttributeKey
@@ -43,6 +40,7 @@ import io.ktor.websocket.RawWebSocket
 import io.kuicksilver.http3.message.PriorityField
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.client.HeldTransportEnd
+import io.kuicksilver.ktor.client.SERVER_WIDE
 import io.kuicksilver.ktor.client.WEBSOCKET_CLOSE_WAIT_MILLIS
 import io.kuicksilver.ktor.client.WebSocketLifetime
 import io.kuicksilver.ktor.client.bodyLengthMismatch
@@ -56,6 +54,7 @@ import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.wireAuthority
 import io.kuicksilver.ktor.client.wireHostWithPort
+import io.kuicksilver.ktor.client.wirePath
 import io.kuicksilver.ktor.client.withSocketTimeout
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.network.WebSocketPongs
@@ -112,14 +111,15 @@ internal suspend fun writeHeaders(
     val expected = headers[HttpHeaders.Expect]
 
     try {
-        val normalizedUrl = if (url.rawSegments.isEmpty()) URLBuilder(url).apply { encodedPath = "/" }.build() else url
         // The authority without userinfo (RFC 9110 section 4.2.4: a sender MUST NOT generate it in a target URI), the
         // port only when not the scheme's default (RFC 9112 section 3.2); the same value for Host and the absolute-form.
         // an IPv6 zone is this host's own and is never sent (wireHost)
         val authority = url.wireAuthority()
         // Absolute-form (RFC 9112 section 3.2.2) is scheme "://" authority path-abempty ["?" query], never Url.toString(),
         // which carries the userinfo and the fragment (no fragment in a request-target, RFC 9110 section 7.1).
-        val urlString = if (overProxy) "${url.protocol.name}://$authority${normalizedUrl.fullPath}" else normalizedUrl.fullPath
+        // A server-wide OPTIONS is "*", and to a proxy the URI with an empty path (section 3.2.4).
+        val path = url.wirePath(method)
+        val urlString = if (overProxy) "${url.protocol.name}://$authority${if (path == SERVER_WIDE) "" else path}" else path
 
         builder.requestLine(method, urlString, HttpProtocolVersion.HTTP_1_1.toString())
         // always the target's authority (section 3.2, MUST), never a Host field of the application's: HTTP/2 and HTTP/3

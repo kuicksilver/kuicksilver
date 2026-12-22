@@ -49,7 +49,6 @@ import io.kuicksilver.ktor.client.h1.CONTINUE_TIMEOUT
 import io.kuicksilver.ktor.client.h1.expectsContinue
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.authority
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.bodyChannel
-import io.kuicksilver.ktor.client.h3.H3Pool.Companion.h3Path
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.headersOf
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
@@ -58,6 +57,7 @@ import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.socketTimeoutException
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.statusRepeatOf
+import io.kuicksilver.ktor.client.wirePath
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.client.withSocketTimeout
 import io.kuicksilver.quic.StreamPriority
@@ -238,7 +238,7 @@ internal suspend fun h2Exchange(
                 data.method.value,
                 url.protocol.name,
                 url.authority(),
-                url.h3Path(),
+                url.wirePath(data.method),
                 fields,
                 endStream = !hasBody,
                 urgency = local.urgency,

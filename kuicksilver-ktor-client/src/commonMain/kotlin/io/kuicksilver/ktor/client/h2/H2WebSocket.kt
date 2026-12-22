@@ -29,12 +29,12 @@ import io.kuicksilver.ktor.client.WebSocketLifetime
 import io.kuicksilver.ktor.client.explicitSocketTimeoutMillis
 import io.kuicksilver.ktor.client.h3.H3Pool
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.authority
-import io.kuicksilver.ktor.client.h3.H3Pool.Companion.h3Path
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.headersOf
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.socketTimeoutException
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
+import io.kuicksilver.ktor.client.wirePath
 import io.kuicksilver.ktor.client.withSocketTimeout
 import io.kuicksilver.ktor.network.WebSocketPongs
 import io.kuicksilver.ktor.network.guardWebSocketInput
@@ -113,7 +113,7 @@ internal suspend fun h2WebSocket(
                 "CONNECT",
                 scheme,
                 url.authority(),
-                url.h3Path(),
+                url.wirePath(),
                 fields,
                 endStream = false,
                 protocol = WEBSOCKET,

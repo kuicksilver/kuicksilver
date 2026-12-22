@@ -3001,6 +3001,11 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_hostPortIgnoresTheCaseOfTheHost
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_teGoesOutOnlyAsTrailers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_teOverHttp1ComesWithItsConnectionOption
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestTargetFormTest.aWebTransportSessionWithoutAPathAsksForSlash
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestTargetFormTest.http1SendsAsteriskForAServerWideOptions
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestTargetFormTest.http1ToAProxySendsTheUriWithoutAPathForAServerWideOptions
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestTargetFormTest.http2SendsAsteriskForAServerWideOptions
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestTargetFormTest.http3SendsAsteriskForAServerWideOptions
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.altUsedHostIsBracketedForIpv6
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.ipv6LiteralLosesItsBrackets
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.namesAndIpv4StayAsTheyAre

@@ -16,7 +16,6 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
-import io.ktor.http.fullPath
 import io.ktor.http.takeFrom
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.util.AttributeKey
@@ -94,6 +93,7 @@ import io.kuicksilver.ktor.client.statusRepeatOf
 import io.kuicksilver.ktor.client.tlsConfigFor
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.wireAuthority
+import io.kuicksilver.ktor.client.wirePath
 import io.kuicksilver.ktor.client.withEchRetry
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.client.withSocketTimeout
@@ -3706,7 +3706,7 @@ internal class H3Pool(
         channel?.let { onChannel(SentBody(it, touched)) }
         return try {
             conn.request(
-                http3Request(data.method.value, data.url.authority(), data.url.h3Path()) {
+                http3Request(data.method.value, data.url.authority(), data.url.wirePath(data.method)) {
                     headers =
                         (headersOf(data, body) + Http3Headers(extraHeaders)).let { h ->
                             val marked = data.attributes.getOrNull(io.kuicksilver.ktor.client.NeverIndexKey).orEmpty()
@@ -3830,7 +3830,7 @@ internal class H3Pool(
                 withTimeoutOrNull(millis) {
                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                     conn.connect(
-                        http3Request("CONNECT", data.url.authority(), data.url.h3Path()) {
+                        http3Request("CONNECT", data.url.authority(), data.url.wirePath()) {
                             this.headers = headers
                             priority = data.priority
                         },
@@ -4030,9 +4030,6 @@ internal class H3Pool(
 
         /** `:authority` (HTTP/2, HTTP/3): [wireAuthority], so without an IPv6 zone. */
         fun io.ktor.http.Url.authority(): String = wireAuthority()
-
-        /** `:path`: an http(s) URI without a path is sent as "/" (RFC 9114 section 4.3.1), also before a query (`?a=1` -> `/?a=1`). */
-        fun io.ktor.http.Url.h3Path(): String = fullPath.let { if (it.startsWith('/')) it else "/$it" }
 
         fun OutgoingContent.unwrap(): OutgoingContent = if (this is OutgoingContent.ContentWrapper) delegate().unwrap() else this
 
