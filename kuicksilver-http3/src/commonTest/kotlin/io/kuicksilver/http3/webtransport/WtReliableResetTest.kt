@@ -473,8 +473,9 @@ class WtReliableResetTest {
      */
     @Test fun negative_aLaterReliableResetAsThePumpReachesTheFirstOffsetDeliversUpToItsOwn() =
         withAndWithoutFlowControl { flowControl ->
-            // the first offset at the end of a chunk, where the pump looks before it takes the next one, and inside one
-            for (first in listOf(16_384L, 2_500L)) {
+            // the first offset at the end of a chunk, where the pump looks before it takes the next one, inside one, and
+            // below what was sent already, where the call itself sends the reset
+            for (first in listOf(16_384L, 2_500L, 500L)) {
                 partlySentChunk(flowControl, written = 30_000) { _, server, out, sizes ->
                     val raised = CompletableDeferred<Unit>()
                     out.beforeSettleForTest = { if (raised.complete(Unit)) out.reset(9, reliableOffset = 20_000) }
