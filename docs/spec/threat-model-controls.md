@@ -452,7 +452,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>165 controls in 49 test classes</summary>
+<details><summary>167 controls in 49 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
@@ -470,7 +470,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H1IdleConnectionTest`: `negative_strayBytesCloseAnIdleConnectionWhileIdle`, `negative_theIdleWatchIsTheOnlyReaderOfAnIdleConnectionsInput`
 - `H1PipelineConnectTest`: `negative_refusedConnectEndsTheConnection`
 - `H1PipelineFailedResponseTest`: `negative_noRequestRunsAfterAFailedHandler`
-- `H1PipelineMalformedBodyTest`: `negative_aMalformedBodyAfterA100ContinueStillGets400`, `negative_aMalformedBodyBeforeAnyResponseGets400`, `negative_aMalformedBodyInTheWritersFirstByteWindowGetsNo400`, `negative_aMalformedBodyUnderAQueuedResponseGetsNo400AfterItsBytes`, `negative_aMalformedBodyUnderAStartedResponseCutsItWithoutA400`
+- `H1PipelineMalformedBodyTest`: `negative_aMalformedBodyAfterA100ContinueStillGets400`, `negative_aMalformedBodyBeforeAnyResponseGets400`, `negative_aMalformedBodyInTheWritersFirstByteWindowGetsNo400`, `negative_aMalformedBodyUnderAQueuedResponseGetsNo400AfterItsBytes`, `negative_aMalformedBodyUnderAStartedResponseCutsItWithoutA400`, `negative_aResponseBegunBeforeTheBodyBrokeIsCutWhereItStood`, `negative_theAnswerToABrokenBodyIsThe400WhateverItsHandlerDoesAboutIt`
 - `H1PipelineOrderTest`: `negative_unsafeRequestRunsAloneAfterIt`, `negative_unsafeRequestWaitsForTheSafeOnesBeforeIt`
 - `H1PipelineQueuedRefusalTest`: `negative_aMalformedRequestBehindAFullQueueGets400`
 - `H1PipelineRefusalLingerTest`: `negative_aRefusedRequestIsReadBeforeTheClose`
