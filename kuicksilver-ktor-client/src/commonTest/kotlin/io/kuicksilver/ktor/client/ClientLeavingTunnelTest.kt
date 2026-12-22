@@ -13,6 +13,7 @@ import io.kuicksilver.http3.UdpProxy
 import io.kuicksilver.http3.UdpProxyConfig
 import io.kuicksilver.http3.UdpProxyTemplate
 import io.kuicksilver.http3.UdpTargetFilter
+import io.kuicksilver.ktor.client.dns.SvcbRecord
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.DatagramIo
 import kotlinx.coroutines.CompletableDeferred
@@ -74,6 +75,8 @@ class ClientLeavingTunnelTest {
 
     private fun test(
         second: Second = Second.Serve,
+        /** The origin has HTTPS records, from a resolver that may be asked although a proxy is used. */
+        records: Boolean = false,
         engine: KuicksilverEngineConfig.() -> Unit = {},
         block: suspend CoroutineScope.(World) -> Unit,
     ) = h3Test {
@@ -81,6 +84,7 @@ class ClientLeavingTunnelTest {
             UdpProxy(
                 UdpProxyConfig(
                     targetFilter = UdpTargetFilter.addresses("127.0.0.1"),
+                    resolver = { listOf(byteArrayOf(127, 0, 0, 1)) },
                     refuseOwnAddresses = false, // proxy and target share this host's loopback by construction
                     packetTooBig = false,
                     socketFactory = { DatagramIo.open(InetSocketAddress("127.0.0.1", 0)) },
@@ -125,9 +129,18 @@ class ClientLeavingTunnelTest {
             ) { proxy ->
                 testClient(Http3Discovery.H3Only, engine = {
                     proxies { connectUdp = ConnectUdpProxy(UdpProxyTemplate.wellKnown("127.0.0.1:${proxy.port}")) }
+                    if (records) {
+                        network {
+                            httpsRecords =
+                                HttpsRecordsForTest(private = true) { name ->
+                                    listOf(SvcbRecord(1, "ep.test", listOf("h3"), true, null, emptyList(), emptyList(), 300, name))
+                                }
+                        }
+                    }
                     engine()
                 }).use { c ->
-                    val w = World(c, "https://127.0.0.1:${target.port}", proxy, target, held, release, turnedAway, second)
+                    val host = if (records) "server.test" else "127.0.0.1"
+                    val w = World(c, "https://$host:${target.port}", proxy, target, held, release, turnedAway, second)
                     world = w
                     try {
                         block(w)
@@ -139,8 +152,13 @@ class ClientLeavingTunnelTest {
         }
     }
 
-    @Test fun negative_theNextRequestLeavesATunnelWhoseProxyIsGoing() =
-        test { w ->
+    @Test fun negative_theNextRequestLeavesATunnelWhoseProxyIsGoing() = theNextRequestLeavesTheTunnel(records = false)
+
+    /** The same for an origin with HTTPS records, whose requests are handed the open connection directly. */
+    @Test fun negative_theNextRequestToARecordsEndpointLeavesATunnelWhoseProxyIsGoing() = theNextRequestLeavesTheTunnel(records = true)
+
+    private fun theNextRequestLeavesTheTunnel(records: Boolean) =
+        test(records = records) { w ->
             assertEquals("0", w.get())
             val slow = async { w.get("/held") }
             withTimeout(10.seconds) { w.held.first { it == 1 } }
@@ -159,8 +177,13 @@ class ClientLeavingTunnelTest {
         }
 
     /** The proxy takes no new client (it is stopping, with nobody to take over): the old tunnel serves while it lasts. */
-    @Test fun negative_aRefusedReplacementLeavesTheTunnelInUse() =
-        test(Second.Refuse) { w ->
+    @Test fun negative_aRefusedReplacementLeavesTheTunnelInUse() = aRefusedReplacement(records = false)
+
+    /** The same for an origin with HTTPS records: its endpoint is not given up for it. */
+    @Test fun negative_aRefusedReplacementLeavesTheTunnelToARecordsEndpointInUse() = aRefusedReplacement(records = true)
+
+    private fun aRefusedReplacement(records: Boolean) =
+        test(Second.Refuse, records) { w ->
             assertEquals("0", w.get())
             w.leave(this)
             assertEquals("0", w.get())
@@ -171,8 +194,12 @@ class ClientLeavingTunnelTest {
         }
 
     /** A replacement that does not come within the connect timeout: as a refused one. */
-    @Test fun negative_aReplacementThatTimesOutLeavesTheTunnelInUse() =
-        test(Second.Hold, engine = { connectTimeout = 1.seconds }) { w ->
+    @Test fun negative_aReplacementThatTimesOutLeavesTheTunnelInUse() = aReplacementThatTimesOut(records = false)
+
+    @Test fun negative_aReplacementThatTimesOutLeavesTheTunnelToARecordsEndpointInUse() = aReplacementThatTimesOut(records = true)
+
+    private fun aReplacementThatTimesOut(records: Boolean) =
+        test(Second.Hold, records, engine = { connectTimeout = 1.seconds }) { w ->
             assertEquals("0", w.get())
             w.leave(this)
             assertEquals("0", w.get())
@@ -182,8 +209,12 @@ class ClientLeavingTunnelTest {
         }
 
     /** The requests that come while the new tunnel is set up do not wait for it: the old one still works. */
-    @Test fun negative_requestsGoOnInTheTunnelWhileItsReplacementIsSetUp() =
-        test(Second.Hold) { w ->
+    @Test fun negative_requestsGoOnInTheTunnelWhileItsReplacementIsSetUp() = requestsGoOn(records = false)
+
+    @Test fun negative_requestsToARecordsEndpointGoOnInTheTunnelWhileItsReplacementIsSetUp() = requestsGoOn(records = true)
+
+    private fun requestsGoOn(records: Boolean) =
+        test(Second.Hold, records) { w ->
             assertEquals("0", w.get())
             w.leave(this)
             val opener = async { w.get() }

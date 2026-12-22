@@ -2009,6 +2009,13 @@ internal class H3Pool(
      */
     private fun tunnelLeaving(c: Http3Connection): Boolean = proxyUnder.load()[c]?.goAwayReceived?.value != null
 
+    /**
+     * Under the lock: whether the next request sets up a replacement for this entry's connection [c] first ([tunnelLeaving]).
+     * Asked wherever a request is given a connection: in [connectionEntryOnce], which starts the setup, and in [acquire] for
+     * one the caller found itself ([existing]), which goes there then.
+     */
+    private fun H3Entry.awaitsNewTunnel(c: Http3Connection): Boolean = replacement == H3Entry.Replacement.None && tunnelLeaving(c)
+
     /** Tests: [tunnelLeaving]. */
     internal fun tunnelLeavingForTest(c: Http3Connection): Boolean = tunnelLeaving(c)
 
@@ -2407,7 +2414,7 @@ internal class H3Pool(
                 if (existing != null && fits &&
                     (!existing.deferred.isCompleted || existing.takesRequests() != null)
                 ) {
-                    if (done != null && existing.replacement == H3Entry.Replacement.None && tunnelLeaving(done)) {
+                    if (done != null && existing.awaitsNewTunnel(done)) {
                         // its proxy is going away: a new tunnel first, this one stays filed until that is up. The new entry is
                         // among the retired ones meanwhile, where goAwayAll finds it (replaceTunnel files it)
                         existing.replacement = H3Entry.Replacement.Running
@@ -3349,7 +3356,7 @@ internal class H3Pool(
                         .firstOrNull {
                             // another origin's connection goes through connectionEntry, which checks it for this request
                             it.deferred.getCompletedOrNull() === prefer && !it.drained && !it.refused && prefer.usable() &&
-                                it.origin == t.originHost && it.use()
+                                it.origin == t.originHost && !it.awaitsNewTunnel(prefer) && it.use()
                         }
                 }
             if (e != null) return e to prefer
