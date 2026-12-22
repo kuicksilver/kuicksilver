@@ -822,9 +822,10 @@ def load_splits(src, names):
     return out
 
 
-def load_nav(src, names):
+def load_nav(src, names, borrowed=False):
     """The groups of DIR/nav.toml as [(title, [page, ...])]; exits naming every problem: a page in no group or in two, a
-    name that is no page, a group without a title or pages, an unknown key."""
+    name that is no page, a group without a title or pages, an unknown key. borrowed: the file is a later commit's (a tag
+    without one, built again by pages.yml), so a page written since the tag is left out, not a problem."""
     path = os.path.join(src, NAV)
     try:
         import tomllib
@@ -860,10 +861,12 @@ def load_nav(src, names):
         for p in pages:
             if p in seen:
                 problems.append(f"'{p}' is in two groups ('{seen[p]}', '{title}')")
+            elif p not in names and borrowed:
+                print(f"site.py: {NAV}: '{p}' is not a page of this version's guide: left out", file=sys.stderr)
             elif p not in names:
                 problems.append(f"'{p}' (group '{title}') is not a page of the guide ({p}.md)")
             seen.setdefault(p, title)
-        groups.append((title, pages))
+        groups.append((title, [p for p in pages if p in names]))
     for n in names:
         if n not in seen:
             problems.append(f"{n}.md is in no group: add it to {NAV}")
@@ -1027,7 +1030,7 @@ def label_cells(tokens):
             col += 1
 
 
-def render_guide(src, dst, version, ref, banner="", rfc=None):
+def render_guide(src, dst, version, ref, banner="", rfc=None, borrowed_nav=False):
     from markdown_it import MarkdownIt
 
     md = MarkdownIt("commonmark", {"html": True, "highlight": highlight}).enable(["table", "strikethrough"])
@@ -1039,7 +1042,7 @@ def render_guide(src, dst, version, ref, banner="", rfc=None):
     # a generated page nav.toml lists but this tree cannot make (an older tag with the workflow's nav.toml) is left out
     listed = _nav_listed(src)
     groups = [(t, [p for p in ps if p not in GENERATED or p in generated])
-              for t, ps in load_nav(src, sorted(set(names) | {g for g in GENERATED if g in listed}))]
+              for t, ps in load_nav(src, sorted(set(names) | {g for g in GENERATED if g in listed}), borrowed_nav)]
     groups = [(t, ps) for t, ps in groups if ps]
     order = [p for _, ps in groups for p in ps]
     splits = load_splits(src, names)
@@ -2138,6 +2141,8 @@ def main():
     b.add_argument("--date", default="", help="a release's commit date (version.json, shown on the landing page)")
     b.add_argument("--rfc", default=os.path.join(SOURCE_ROOT, "docs", "spec", "rfc-compliance.json"),
                    help="the RFC compliance data (tools/docs/rfc_blocks.py); default: this checkout's")
+    b.add_argument("--borrowed-nav", action="store_true",
+                   help=f"DIR/{NAV} is a later commit's: leave out the pages this guide does not have")
     sub.add_parser("index").add_argument("out")
     c = sub.add_parser("check")
     c.add_argument("out")
@@ -2191,7 +2196,8 @@ def main():
                                                                  "version": args.version}) + "\n")
     else:
         write(os.path.join(target, "version.json"), json.dumps({"version": args.version, "date": args.date}) + "\n")
-    render_guide(args.guide, os.path.join(target, "guide"), args.version, args.ref, banner, rfc=args.rfc)
+    render_guide(args.guide, os.path.join(target, "guide"), args.version, args.ref, banner, rfc=args.rfc,
+                 borrowed_nav=args.borrowed_nav)
     render_rfc(args.rfc, os.path.join(target, "rfc"), args.version, args.ref, os.path.join(target, "guide"), banner)
     latest = landing(args.out)
     print(f"site.py: {target} built; latest is {latest}", file=sys.stderr)

@@ -467,6 +467,12 @@ cp "$tmp/missout/0.4.0/verify/index.html" "$tmp/missout/0.4.0/verify/new.html"; 
 grep -q '<a href="../../0.3.0/guide/quic.html"><span>0.3.0</span><span class="badge final">final</span> <span class="missing">without this page</span></a>' "$tmp/missout/0.4.0/guide/quic-more.html" \
   && grep -q '<a href="../../0.3.0/verify/index.html"><span>0.3.0</span>.*without this page' "$tmp/missout/0.4.0/verify/new.html" && ! grep -q '<span class="missing">' "$tmp/missout/0.4.0/guide/quic.html" \
   && "${site[@]}" check "$tmp/missout" >/dev/null 2>&1 && pass "switcher: a page another version lacks leads to the page it is a part of, else its section, and says so" || fail "switcher to a version without the page"
+# a tag without nav.toml built with this one: a page written since is left out, only when it is said to be borrowed
+bn="$tmp/borrowed"; mkdir -p "$bn/docs/guide"; cp "$repo/docs/guide/"* "$bn/docs/guide/"; sed -i.bak 's/"notes"/"notes", "newer"/' "$bn/docs/guide/nav.toml"; rm "$bn/docs/guide/nav.toml.bak"
+"${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$bn/docs/guide" --out "$tmp/bnout" --borrowed-nav 2>/dev/null && ! grep -q 'newer.html' "$tmp/bnout/0.3.0/guide/index.html" \
+  && ! "${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$bn/docs/guide" --out "$tmp/bnout2" 2>/dev/null \
+  && grep -q 'DOCS_BORROWED_NAV=1 >> "$GITHUB_ENV"' .github/workflows/pages.yml && grep -q 'site-tools/tools/docs/published-version site-tools/tools/docs/corrections.json' .github/workflows/pages.yml \
+  && pass "an older tag builds with a later nav.toml: its missing pages left out; a guide's own nav.toml stays strict" || fail "borrowed nav.toml"
 printf '%s\n' "$load" '
 import re
 S, J = m.STYLE, m.SCRIPT

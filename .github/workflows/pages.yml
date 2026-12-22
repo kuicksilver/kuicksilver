@@ -214,7 +214,8 @@ jobs:
       # the site generator of this workflow's commit, not the tag's: a version built again by hand (workflow_dispatch from
       # main) gets the current page layout, while its guide, API reference and api-baseline stay those of the tag.
       # site.py is standard-library Python, site.sh only its driver; a tag without docs/guide/nav.toml takes the
-      # workflow's, and site.py fails the build if that list does not match the tag's guide pages exactly
+      # workflow's (DOCS_BORROWED_NAV: a page written since the tag is left out), and site.py fails the build if a guide
+      # page of the tag is in no group of it
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -230,7 +231,7 @@ jobs:
           cp site-tools/tools/docs/site.py site-tools/tools/docs/site.sh site-tools/tools/docs/i18n.py site-tools/tools/docs/rfc_blocks.py site-tools/tools/docs/published-version site-tools/tools/docs/corrections.json tools/docs/   # rfc_blocks.py renders the RFC pages (a tag without docs/spec/rfc-compliance.json has none)
           rm -rf tools/docs/messages && cp -R site-tools/tools/docs/messages tools/docs/messages   # the generator's labels (nav.skip, ...)
           mkdir -p tools/release && cp site-tools/tools/release/version.py tools/release/   # the version grammar site.py and site.sh take
-          [ -f docs/guide/nav.toml ] || cp site-tools/docs/guide/nav.toml docs/guide/nav.toml
+          [ -f docs/guide/nav.toml ] || { cp site-tools/docs/guide/nav.toml docs/guide/nav.toml; echo DOCS_BORROWED_NAV=1 >> "$GITHUB_ENV"; }
           rm -rf site-tools
       - name: 'pages: markdown-it-py (tools/docs/requirements.txt, pinned by hash)'
         run: |
