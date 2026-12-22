@@ -222,17 +222,26 @@ public fun interface UdpTargetFilter {
 
         /**
          * Addresses within one of [cidrs] (`192.0.2.0/24`, `2001:db8::/32`; an address alone is that host); an IPv4-mapped
-         * address matches IPv4 prefixes. Throws [IllegalArgumentException] for a malformed prefix.
+         * address is its IPv4 address, in [cidrs] as well. Throws [IllegalArgumentException] for a malformed prefix.
          */
         public fun addresses(vararg cidrs: String): UdpTargetFilter {
             val prefixes = cidrs.map { UdpAddressClass.parsePrefix(it) }
             return UdpTargetFilter { _, a, _ -> prefixes.any { (net, len) -> UdpAddressClass.inPrefix(a, net, len) } }
         }
 
-        /** Every address except those within [cidrs], as [addresses] reads them: the proxy's own public addresses, say. */
+        /**
+         * Every address except those within [cidrs] (written as for [addresses]): the proxy's own public addresses, say. An
+         * IPv6 address that carries an IPv4 one and is delivered to it (IPv4-mapped, NAT64 `64:ff9b::/96`, 6to4
+         * `2002::/16`) is refused when either of the two is within a prefix: excluding `8.8.4.4` excludes
+         * `64:ff9b::808:404` and `2002:808:404::1` too. A NAT64 prefix of the network's own (RFC 6052 section 2.2) is not
+         * known here: exclude it as an IPv6 prefix. [addresses], an allow-list, takes such an address only when a prefix
+         * names it as it is.
+         */
         public fun excluding(vararg cidrs: String): UdpTargetFilter {
             val inside = addresses(*cidrs)
-            return UdpTargetFilter { h, a, p -> !inside.allows(h, a, p) }
+            return UdpTargetFilter { h, a, p ->
+                !inside.allows(h, a, p) && UdpAddressClass.embeddedV4(a)?.let { inside.allows(h, it, p) } != true
+            }
         }
 
         /** Targets the client named by one of [names] (DNS names, compared without case and without a final dot). */

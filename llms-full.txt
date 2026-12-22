@@ -10419,7 +10419,8 @@ error=dns_error`, a timeout (`resolveTimeout`, 5 s) 504 with `dns_timeout`. Then
 addresses are refused with 403 and `destination_ip_prohibited` before any socket exists, an IPv4-mapped, NAT64 or 6to4
 address is judged by its IPv4 address, and the socket sends to the very address the filter allowed, so a later DNS answer
 cannot move it. The proxy's own addresses are refused as well (`refuseOwnAddresses`: the address the request's
-connection reached, the listener's own); other addresses of the host (NAT aliases) go to `and UdpTargetFilter.excluding(...)`;
+connection reached, the listener's own); other addresses of the host (NAT aliases) go to `and UdpTargetFilter.excluding(...)`,
+which refuses an IPv4 address in its IPv4-mapped, NAT64 (`64:ff9b::/96`) and 6to4 forms too;
 `UdpTargetFilter.addresses`, `hosts` and `ports` build allow-lists. Only then the socket is opened (`socketFactory`, on a
 wildcard address of the target's family, within `socketOpenTimeout`, 5 s: a family whose socket did not open in time
 counts as failed, and with no family left the answer is 502 `proxy_internal_error`, `details="socket open timed out"`) and
