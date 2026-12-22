@@ -78,7 +78,9 @@ public object ProxyResolvers {
      * (inline, or from an `https` or local `file` URL; never WPAD's) a `wss://` URI whole. A script that cannot be fetched or run
      * in that time means the next setting (on Windows the fixed proxy, if any) or a direct connection, and the engine
      * logs one warning. On Windows a WPAD detection that found no script is remembered for 5 minutes (detection is not
-     * run again in that time).
+     * run again in that time). On Apple platforms a script is kept for 30 minutes, one WPAD found for 5 and a failed
+     * download for one, all of them only until the engine sees a network change (`network { networkId }`, or
+     * `http3 { migration }`).
      */
     public val System: ProxyResolver get() = platformSystemProxyResolver
 }
@@ -92,8 +94,11 @@ internal interface WarningProxyResolver : ProxyResolver {
 
     override suspend fun proxyFor(url: Url): ResolvedProxy? = proxyFor(url) {}
 
-    /** The engine saw a network change: what the resolver remembers of the last network goes (a failed WPAD detection). */
-    fun onNetworkChanged() {}
+    /**
+     * The engine saw a network change: what the resolver remembers of the last network goes (a failed WPAD detection, the
+     * PAC scripts downloaded there and what they computed).
+     */
+    suspend fun onNetworkChanged() {}
 
     /**
      * [proxyFor] where a PAC script the settings name (a PAC URL or the script, never one WPAD found) gets a `wss` URL

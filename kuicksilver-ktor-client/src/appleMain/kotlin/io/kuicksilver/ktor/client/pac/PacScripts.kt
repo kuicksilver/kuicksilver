@@ -19,6 +19,7 @@ import io.kuicksilver.ktor.client.Http3Discovery
 import io.kuicksilver.ktor.client.Kuicksilver
 import io.kuicksilver.ktor.client.PAC_TIMEOUT_MILLIS
 import io.kuicksilver.ktor.client.ProxyResolvers
+import io.kuicksilver.ktor.client.WPAD_RETRY_MILLIS
 import io.kuicksilver.ktor.client.h1.monotonicMillis
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.allocArray
@@ -53,25 +54,38 @@ import kotlin.time.Duration.Companion.seconds
 internal const val PAC_MAX_SCRIPT_BYTES: Int = 1 shl 20
 
 /**
- * PAC scripts by source, downloaded by the engine itself and kept: a script for [SCRIPT_TTL_MILLIS], a failed or
- * timed-out download for [FAILURE_TTL_MILLIS] (so a missing or hanging script costs one attempt a minute, not one per
- * request). Lookups of a URL whose download is under way wait for that download (one per URL at a time). `http:` and
- * `https:` URLs are fetched directly, never through a proxy (as browsers fetch them), with the engine's TLS and the
+ * PAC scripts by source, downloaded by the engine itself and kept: a script for [SCRIPT_TTL_MILLIS] (one WPAD's discovery
+ * found for [DISCOVERED_TTL_MILLIS], as the same URL means another host on another network), a failed or timed-out
+ * download for [FAILURE_TTL_MILLIS] (so a missing or hanging script costs
+ * one attempt a minute, not one per request). A network change the engine sees forgets them all. Lookups of a URL whose
+ * download is under way wait for that download (one per URL at a time). `http:` and `https:` URLs are fetched directly, never through a proxy (as browsers fetch them), with the engine's TLS and the
  * platform's trust, redirects followed, and the body read only up to [PAC_MAX_SCRIPT_BYTES] (a larger Content-Length is
- * refused before the body); `file:` URLs are read from the file system when [script]'s `allowFile`; anything else, or a
+ * refused before the body); `file:` URLs are read from the file system unless discovered; anything else, or a
  * larger script, is a failure.
  */
 internal object PacScripts {
     const val SCRIPT_TTL_MILLIS: Long = 30 * 60 * 1000L
+    const val DISCOVERED_TTL_MILLIS: Long = WPAD_RETRY_MILLIS
     const val FAILURE_TTL_MILLIS: Long = 60 * 1000L
 
+    /** A download's outcome (null: a failure) and when it was [recorded]. */
     private class Entry(
         val script: String?,
-        val until: Long,
-    )
+        val recorded: Long,
+    ) {
+        fun fresh(discovered: Boolean): Boolean =
+            now() - recorded <
+                when {
+                    script == null -> FAILURE_TTL_MILLIS
+                    discovered -> DISCOVERED_TTL_MILLIS
+                    else -> SCRIPT_TTL_MILLIS
+                }
+    }
 
-    /** A download under way and the lookups waiting for it. */
-    private class Flight {
+    /** A download under way, the lookups waiting for it and the [network] it started on ([generation]). */
+    private class Flight(
+        val network: Long,
+    ) {
         lateinit var job: Deferred<String?>
         var waiters = 0
     }
@@ -80,6 +94,9 @@ internal object PacScripts {
     private val lock = Mutex()
     private val cache = HashMap<String, Entry>()
     private val inFlight = HashMap<String, Flight>()
+
+    /** Counts the network changes (under [lock]): a download of an earlier network is not kept. */
+    private var generation = 0L
     private val downloadCount = AtomicInt(0)
     private val waiting = MutableStateFlow(0)
 
@@ -87,7 +104,10 @@ internal object PacScripts {
     val waitingForTest: StateFlow<Int> get() = waiting
 
     /** Tests: whether a script (true) or a failure (false) is cached for [url], null when nothing is. */
-    suspend fun cachedForTest(url: String): Boolean? = lock.withLock { cache[url]?.takeIf { it.until > now() }?.let { it.script != null } }
+    suspend fun cachedForTest(url: String): Boolean? {
+        val entry = lock.withLock { cache[url] } ?: return null
+        return if (entry.fresh(discovered = false)) entry.script != null else null
+    }
 
     /** Tests: replaces the clock reading; null for the real one. */
     var nowForTest: (() -> Long)? = null
@@ -118,20 +138,21 @@ internal object PacScripts {
      * when it failed or ran out of the first lookup's time. A lookup that runs out of its own time stops waiting, and
      * when it was the last one waiting gives the download up and records a failure (a script that hangs costs one
      * attempt a minute). A lookup that is cancelled only stops waiting (the last one gives the download up) and records
-     * nothing; a lookup whose shared download was given up gets null.
+     * nothing; a lookup whose shared download was given up gets null. A URL the network named ([discovered], WPAD) is `http`
+     * or `https` only.
      */
     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     suspend fun script(
         url: String,
         timeoutMillis: Long,
-        allowFile: Boolean = true,
+        discovered: Boolean = false,
     ): String? {
-        if (!allowFile && !url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) return null
+        if (discovered && !url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) return null
         val flight =
             lock.withLock {
-                cache[url]?.takeIf { it.until > now() }?.let { return it.script }
+                cache[url]?.takeIf { it.fresh(discovered) }?.let { return it.script }
                 (
-                    inFlight[url]?.takeUnless { it.job.isCompleted } ?: Flight().also { f ->
+                    inFlight[url]?.takeUnless { it.job.isCompleted } ?: Flight(generation).also { f ->
                         f.job =
                             GlobalScope.async(Dispatchers.IO) {
                                 try {
@@ -146,7 +167,7 @@ internal object PacScripts {
                                             null // a download that throws (a malformed URL, say) is a failure like any other
                                         }
                                     // a download given up (cancelled) records nothing; one that ended or timed out does
-                                    withContext(NonCancellable) { lock.withLock { record(url, script) } }
+                                    withContext(NonCancellable) { lock.withLock { if (f.network == generation) record(url, script) } }
                                     script
                                 } finally {
                                     withContext(NonCancellable) { lock.withLock { if (inFlight[url] === f) inFlight.remove(url) } }
@@ -192,16 +213,21 @@ internal object PacScripts {
         url: String,
         script: String?,
     ) {
-        cache[url] = Entry(script, now() + if (script != null) SCRIPT_TTL_MILLIS else FAILURE_TTL_MILLIS)
+        cache[url] = Entry(script, now())
         if (cache.size > 64) cache.remove(cache.keys.first())
     }
 
-    /** Tests: forget every script. */
-    suspend fun clearForTest() {
+    /** A network change: the scripts and failures kept go, and downloads under way are neither joined nor kept. */
+    suspend fun onNetworkChanged() =
         lock.withLock {
             cache.clear()
             inFlight.clear()
+            generation++
         }
+
+    /** Tests: forget every script. */
+    suspend fun clearForTest() {
+        onNetworkChanged()
         downloadCount.store(0)
     }
 

@@ -11,6 +11,7 @@ import io.ktor.utils.io.LineEnding
 import io.ktor.utils.io.readLine
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
+import io.kuicksilver.ktor.client.AppleSystemProxyResolver
 import io.kuicksilver.ktor.client.CfProxy
 import io.kuicksilver.ktor.client.PAC_FAILED
 import io.kuicksilver.ktor.client.PAC_UNSUPPORTED
@@ -112,6 +113,7 @@ class PacEngineAppleTest {
             PacScripts.nowForTest = null
             PacRunner.nowForTest = null
             PacRunner.preparedForTest = null
+            PacScripts.downloadForTest = null
         }
 
     /** Echoes what the script gets: the URL and host, made a host name. */
@@ -328,6 +330,95 @@ class PacEngineAppleTest {
             assertNull(PacScripts.script(url, 5_000))
             assertTrue(mark.elapsedNow() < 1.seconds, "the failure was remembered: ${mark.elapsedNow()}")
             assertEquals(1, PacScripts.downloads)
+        }
+
+    private fun auto(
+        pacUrl: String? = null,
+        wpad: Boolean = false,
+    ) = CfProxy(CfProxy.Type.AutoConfiguration, null, null, pacUrl = pacUrl, wpad = wpad)
+
+    private suspend fun evaluated(
+        entry: CfProxy,
+        timeoutMillis: Long = 10_000,
+        wpadUrls: List<String> = listOf("http://wpad/wpad.dat"),
+        host: String = "x.test",
+    ): String =
+        when (val r = evaluatePac(entry, "https://$host/", host, timeoutMillis) { wpadUrls }) {
+            is PacOutcome.Answer -> r.proxies.joinToString { "${it.host}" }
+            else -> "$r"
+        }
+
+    private fun answering(proxy: String) = "function FindProxyForURL(url, host) { return 'PROXY $proxy:1'; }"
+
+    /**
+     * A network change forgets the last network's scripts and failures, what a script's top-level code kept, and does not
+     * keep a download that was under way: the same URL names another host's script on the new network.
+     */
+    @Test fun negative_aNetworkChangeForgetsTheLastNetworksScripts() =
+        runBlocking {
+            val wpad = auto(wpad = true)
+            PacScripts.downloadForTest = { answering("a.test") }
+            assertEquals("a.test", evaluated(wpad))
+            PacScripts.downloadForTest = { null }
+            assertEquals("a.test", evaluated(wpad), "kept on the same network")
+            AppleSystemProxyResolver.onNetworkChanged()
+            assertEquals("NoWpad", evaluated(wpad))
+            AppleSystemProxyResolver.onNetworkChanged()
+            PacScripts.downloadForTest = { answering("c.test") }
+            assertEquals("c.test", evaluated(wpad), "a failure is forgotten too")
+
+            // a download under way as the network changes
+            AppleSystemProxyResolver.onNetworkChanged()
+            val go = CompletableDeferred<Unit>()
+            PacScripts.downloadForTest = {
+                go.await()
+                answering("old.test")
+            }
+            val old = async(Dispatchers.Default) { evaluated(wpad) }
+            PacScripts.waitingForTest.first { it == 1 }
+            AppleSystemProxyResolver.onNetworkChanged()
+            PacScripts.downloadForTest = { answering("new.test") }
+            assertEquals("new.test", evaluated(wpad), "the old download is not joined")
+            go.complete(Unit)
+            old.await()
+            assertEquals("new.test", evaluated(wpad), "nor kept")
+
+            // what the script's top-level code computed
+            var address = "a"
+            PacHost.setForTest(
+                object : PacHost {
+                    override fun resolve(
+                        name: String,
+                        ipv4Only: Boolean,
+                    ) = emptyList<String>()
+
+                    override fun myAddresses(ipv4Only: Boolean) = listOf(address)
+                },
+            )
+            val script = "var ip = myIpAddress(); function FindProxyForURL() { return 'PROXY ' + ip + ':1'; }"
+            val top = CfProxy(CfProxy.Type.AutoConfiguration, null, null, pacScript = script)
+            assertEquals("a", evaluated(top))
+            address = "b"
+            AppleSystemProxyResolver.onNetworkChanged()
+            assertEquals("b", evaluated(top))
+        }
+
+    /** A script WPAD found is asked for again after 5 minutes, as detection on Windows; the settings' own URL after 30. */
+    @Test fun aDiscoveredScriptIsKeptForLess() =
+        runBlocking {
+            var now = 0L
+            PacScripts.nowForTest = { now }
+            PacScripts.downloadForTest = { answering("a.test") }
+            val url = "http://wpad/wpad.dat"
+            assertEquals("a.test", evaluated(auto(wpad = true)))
+            now += PacScripts.DISCOVERED_TTL_MILLIS - 1
+            assertEquals("a.test", evaluated(auto(wpad = true)))
+            assertEquals(1, PacScripts.downloads)
+            now += 1
+            assertEquals("a.test", evaluated(auto(url)))
+            assertEquals(1, PacScripts.downloads, "as the settings' own URL it still counts")
+            assertEquals("a.test", evaluated(auto(wpad = true)))
+            assertEquals(2, PacScripts.downloads)
         }
 
     /**
@@ -810,7 +901,7 @@ class PacEngineAppleTest {
             assertEquals(listOf("http://wpad/wpad.dat"), wpadCandidates("file:///etc/evil.pac", emptyList()))
             assertEquals(listOf("http://wpad/wpad.dat"), wpadCandidates("ftp://x.test/p.pac", emptyList()))
             assertEquals(listOf("https://cfg.test/p.pac", "http://wpad/wpad.dat"), wpadCandidates("https://cfg.test/p.pac", emptyList()))
-            assertNull(PacScripts.script("file:///etc/hosts", 1_000, allowFile = false))
+            assertNull(PacScripts.script("file:///etc/hosts", 1_000, discovered = true))
             assertEquals(0, PacScripts.downloads)
         }
 

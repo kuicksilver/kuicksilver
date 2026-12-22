@@ -974,6 +974,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   meanwhile (a handler that has not answered yet, a streamed response gone quiet, the connection's last request); such a
   handler used to run until the server stopped. A client's half-close after a complete request (a FIN, or close_notify
   over TLS) does not: RFC 9112 section 9.6 says it does not mean the client lost interest in the response.
+- Ktor client, macOS and iOS: a network change the engine sees (`network { networkId }`, `http3 { migration }`) forgets
+  the PAC scripts of the last network and the downloads that failed there; a script WPAD found is kept for 5 minutes
+  instead of 30 in any case.
 - Ktor client, macOS and iOS: `timeRange` in a PAC script reads its ranges as Firefox and Chrome do: `timeRange(8, 17)`
   includes the hour from 17:00, and a range with minutes that ends before it starts (`timeRange(22, 0, 6, 0)`) goes past
   midnight.

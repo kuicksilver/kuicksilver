@@ -13,17 +13,19 @@ internal const val PAC_EVAL_TIMEOUT_MILLIS: Long = 2_000
 /**
  * The engine's own PAC engine on Apple platforms: the script of a system setting's PAC entry ([CfProxy.pacUrl], a script
  * given inline, or WPAD's discovery when [CfProxy.wpad]) run on JavaScriptCore by [PacRunner] with the URI [target] and
- * [host], within [PAC_TIMEOUT_MILLIS] in all. [PacOutcome.NoWpad] when WPAD found no script; [PacOutcome.Failed] when the
- * script could not be had or run, or its answer could not be read.
+ * [host], within [timeoutMillis] in all. [PacOutcome.NoWpad] when WPAD found no script; [PacOutcome.Failed] when the
+ * script could not be had or run, or its answer could not be read. [wpadUrls]: where WPAD looks.
  */
 internal suspend fun evaluatePac(
     entry: CfProxy,
     target: String,
     host: String,
+    timeoutMillis: Long = PAC_TIMEOUT_MILLIS,
+    wpadUrls: () -> List<String> = { wpadCandidates(dhcpWpadUrl(), dnsSearchDomains()) },
 ): PacOutcome =
     // keptWithin: an answer had as the bound fires is the answer, not Failed
-    io.kuicksilver.ktor.client.keptWithin(PAC_TIMEOUT_MILLIS.milliseconds) {
-        val deadline = PacRunner.now() + PAC_TIMEOUT_MILLIS
+    io.kuicksilver.ktor.client.keptWithin(timeoutMillis.milliseconds) {
+        val deadline = PacRunner.now() + timeoutMillis
         val (key, script) =
             when {
                 entry.pacScript != null -> {
@@ -31,11 +33,11 @@ internal suspend fun evaluatePac(
                 }
 
                 entry.wpad -> {
-                    wpadScript(deadline) ?: return@keptWithin PacOutcome.NoWpad
+                    wpadScript(wpadUrls(), deadline) ?: return@keptWithin PacOutcome.NoWpad
                 }
 
                 entry.pacUrl != null -> {
-                    entry.pacUrl to (PacScripts.script(entry.pacUrl, PAC_TIMEOUT_MILLIS) ?: return@keptWithin PacOutcome.Failed)
+                    entry.pacUrl to (PacScripts.script(entry.pacUrl, timeoutMillis) ?: return@keptWithin PacOutcome.Failed)
                 }
 
                 else -> {
@@ -48,16 +50,18 @@ internal suspend fun evaluatePac(
     } ?: PacOutcome.Failed
 
 /**
- * The first WPAD candidate whose script downloads ([wpadCandidates]), with its URL as the key. Each candidate gets an
+ * The first of the WPAD [candidates] whose script downloads ([wpadCandidates]), with its URL as the key. Each candidate gets an
  * equal share of what remains before [deadline] (a candidate that hangs cannot take the others' time), and a failed or
  * timed-out one is remembered by [PacScripts] for a minute. Discovered URLs are `http` or `https` only.
  */
-private suspend fun wpadScript(deadline: Long): Pair<String, String>? {
-    val candidates = wpadCandidates(dhcpWpadUrl(), dnsSearchDomains())
+private suspend fun wpadScript(
+    candidates: List<String>,
+    deadline: Long,
+): Pair<String, String>? {
     for ((i, url) in candidates.withIndex()) {
         val share = (deadline - PacRunner.now()) / (candidates.size - i)
         if (share <= 0) return null
-        PacScripts.script(url, share, allowFile = false)?.let { return url to it }
+        PacScripts.script(url, share, discovered = true)?.let { return url to it }
     }
     return null
 }

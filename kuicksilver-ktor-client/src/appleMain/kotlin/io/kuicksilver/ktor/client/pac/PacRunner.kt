@@ -26,11 +26,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Runs PAC scripts on one thread of their own, each in its [PacContext] (kept per script source, at most [MAX_CONTEXTS],
- * the least recently used released). A run's time limit counts from when it starts on that thread, not from when it was
+ * Runs PAC scripts on one thread of their own, each in its [PacContext] (kept per script source until the network
+ * changes, at most [MAX_CONTEXTS], the least recently used released). A run's time limit counts from when it starts on that thread, not from when it was
  * queued behind others, nor from the preparation of a new script's text before it ([PacSource]: no script code runs then,
  * and the size cap bounds it). A slow preparation is so never taken for an overrun: it keeps the thread busy until it
  * ends, and each lookup queued behind it is bounded only by its caller's own overall limit (5 s, [evaluatePac]).
@@ -54,14 +55,24 @@ internal object PacRunner {
         /** When the run now on the thread started; [IDLE] when none runs. */
         val busySince = AtomicLong(IDLE)
 
+        /** The network ([PacRunner.network]) the contexts were made on; touched only on [dispatcher]'s thread. */
+        private var contextsOf = network.load()
+
         /**
          * [script]'s source made ready for a new context, or null when a context of [script] is held under [key]. The
          * engine's own work before a run's limit starts: no script code runs in it, and the script's size cap bounds it.
+         * Contexts of an earlier network go first: a script's top-level code may have kept what that one was like
+         * (`var ip = myIpAddress()`).
          */
         fun prepare(
             key: String,
             script: String,
-        ): PacSource? = if (contexts[key]?.first == script) null else PacSource(script)
+        ): PacSource? {
+            val current = network.load()
+            if (contextsOf != current) releaseContexts()
+            contextsOf = current
+            return if (contexts[key]?.first == script) null else PacSource(script)
+        }
 
         /** The answer of [script]'s context under [key], created from [source] ([prepare]) unless one is held. */
         fun find(
@@ -88,6 +99,14 @@ internal object PacRunner {
             for ((_, c) in contexts.values) c.close()
             contexts.clear()
         }
+    }
+
+    /** Counts the network changes. */
+    private val network = AtomicLong(0)
+
+    /** A network change: every script's next run starts from a new context. */
+    fun onNetworkChanged() {
+        network.incrementAndFetch()
     }
 
     private val lock = Mutex()
