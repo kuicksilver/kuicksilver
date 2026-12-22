@@ -862,7 +862,7 @@ internal class ServerRequestImpl(
         // completing)
         var started: WtSessionImpl? = null
         try {
-            val stream = acceptConnect(Http3Headers(fields))
+            val stream = acceptConnect(headers.withFields(fields))
             session.beforeWtSessionForTest?.invoke()
             return withContext(session.dispatcher) {
                 WtSessionImpl(session, stream, this@ServerRequestImpl.headers, protocol, version!!).also { s ->

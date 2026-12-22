@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: the never-indexed marks of the headers given to `connectUdp`, `webTransport` and `acceptWebTransport`
+  (`Http3Headers.withNeverIndexed`, or received with the bit) are kept, so those field lines go as literals with QPACK's
+  'N' bit (RFC 9204 section 7.1.3), beside the fields these calls add.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and

@@ -1035,6 +1035,8 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.LimitsTest.respons
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.LimitsTest.responseHeadersTooLargeOnClient
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.LimitsTest.singleOversizedResponseFieldFailsOnlyItsRequest
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.LimitsTest.trailersAbovePeerLimitResetTheStream
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.NeverIndexedForwardingTest.connectUdpKeepsTheMarks
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.NeverIndexedForwardingTest.webTransportKeepsTheMarksOnRequestAndResponse
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.PriorityTest.badElementIdIsIdError
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.PriorityTest.clientRejectsPriorityUpdate
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.PriorityTest.clientUpdatePriorityReachesServer

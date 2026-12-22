@@ -74,7 +74,7 @@ internal suspend fun connectUdpTunnel(
     val request =
         http3Request("CONNECT", target.authority, target.pathAndQuery) {
             scheme = target.scheme
-            this.headers = Http3Headers(fields)
+            this.headers = headers.withFields(fields)
         }
     val stream = connection.connect(request, ConnectUdp.PROTOCOL)
     val impl =

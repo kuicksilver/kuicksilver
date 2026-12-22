@@ -45,6 +45,12 @@ public class Http3Headers private constructor(
     internal fun withReceivedNeverIndexed(lines: List<Pair<String, String>>): Http3Headers =
         Http3Headers(fields, lines.toList(), neverIndexNames)
 
+    /**
+     * A copy with [fields] in place of these, the never-indexed marks kept: for a section sent with fields added or removed,
+     * which `Http3Headers(fields)` would send without its marks (RFC 9204 section 7.1.3).
+     */
+    internal fun withFields(fields: List<Pair<String, String>>): Http3Headers = Http3Headers(fields, neverIndexed, neverIndexNames)
+
     /** The number of field lines, repeats counted. */
     public val size: Int get() = fields.size
 
