@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: a client stream that is given up before its request was written carries `H3_REQUEST_CANCELLED`, and a
+  connection on which HTTP/3 did not start (a cancelled `Http3Endpoint.connect` too) closes with `H3_NO_ERROR`. Both
+  carried QUIC's default code 0, which HTTP/3 does not define.
 - HTTP/3 client: a connection the server closes with `H3_REQUEST_REJECTED` no longer marks its requests as not processed.
   Each failed with `Http3Exception.RequestNotProcessed`, and the Ktor client sent it again whatever its method; it now
   fails as on any closed connection (`Http3Exception.Protocol`, `H3_NO_ERROR`, RFC 9114 section 8).
