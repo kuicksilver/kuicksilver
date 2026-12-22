@@ -17,9 +17,7 @@ then move `KtorVersionPolicy.SUPPORTED` (`kuicksilver-ktor-network`), the major.
 | `ByteChannel.awaitContent` moving flushed bytes without suspending | `ktor-io`, public behaviour of `ByteChannel` (3.6.1: `awaitContent` returns at once, after moving the writer's flush buffer into the read buffer, when enough bytes were flushed) | `hasAtOnce` (`H2c.kt`) looks at the bytes ktor has read without waiting, by starting `awaitContent` undispatched: the h2c preface check and `serveH2` take a preface that came as the server stopped | a version that suspends there makes such a preface look absent: `H2PrefaceDrainRaceTest` fails |
 | `ByteChannel.flushBufferSize` | `ktor-io`, `private` (read by reflection, tests only) | `H2PrefaceDrainRaceTest.flushedNotRead` waits until bytes were flushed into the channel but not read, to force a preface split across reads | renamed or retyped: the test fails to find it |
 | `encodeParameters(Parameters)` | `ktor-server-core`, `io.ktor.server.request`, `@InternalAPI` | query parameters of HTTP/1.1, HTTP/2 and HTTP/3 requests decoded exactly as the CIO request does (`?auto` gives `""`; found by the vendored `ContentTestSuite`) | renamed or moved |
-
-Not used: `HttpRequestCloseHandlerKey` (Ktor's request-close hook needs an internal field of `ServerRequestScope`), so
-the `HttpRequestLifecycle` plugin's close notification does not fire over HTTP/1.1 with this engine.
+| `HttpRequestCloseHandlerKey` | `ktor-server-core`, `io.ktor.server.http`, `@InternalAPI` | the hook the `HttpRequestLifecycle { cancelCallOnClose }` plugin leaves in a call: `TcpListener.kt` runs it when an HTTP/1.1 client closes its side in order (`h1/ServerPipeline.kt`, `ClientClosed`); a client that is gone cancels the call without it, over HTTP/2 and HTTP/3, too | renamed or moved, or set later than the plugin's `CallSetup`: `ServerH1ClientGoneTest` fails |
 
 ## Client engine (`kuicksilver-ktor-client`)
 

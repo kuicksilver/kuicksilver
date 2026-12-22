@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server engine: Ktor's `HttpRequestLifecycle` plugin works over HTTP/1.1: with `cancelCallOnClose = true` a call is
+  cancelled when its client closes the connection in order while the handler has not answered yet, as with the CIO and
+  Netty engines. The option had no effect there. Without the plugin nothing changes: such a close may be a half-close
+  (RFC 9112 section 9.6), and the handler runs on.
 - Ktor server engine: the policy set with `http3 { earlyData { policy } }` decides over HTTP/1.1 and HTTP/2, too, which
   requests marked `Early-Data` by a gateway (RFC 8470 section 5.1) run and which get `425 Too Early`; over TCP the method
   alone decided (GET, HEAD, OPTIONS), whatever the policy. A policy that throws for such a request has not admitted it.

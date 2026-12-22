@@ -832,6 +832,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                     upgradeInput,
                     stopping,
                 )
+            clientClosed.tell = { call.tellClientClosed() }
             call.applyProxyHeader(proxy)
             events.emit("requestStarted") { requestStarted(HttpProtocolVersion.HTTP_1_1, call) }
             var failure: Throwable? = null
@@ -870,6 +871,15 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
         }
     }
 }
+
+/**
+ * Runs the hook Ktor's `HttpRequestLifecycle` plugin leaves in a call for the client's close (`cancelCallOnClose`: it cancels
+ * the call); whether there was one. The attributes are read while the call may still set some, as Ktor's own engines do: a
+ * read that misses the hook, or fails, is made again ([io.kuicksilver.ktor.server.h1.ClientClosed]).
+ */
+@OptIn(io.ktor.utils.io.InternalAPI::class)
+private fun io.ktor.server.application.ApplicationCall.tellClientClosed(): Boolean =
+    runCatching { attributes.getOrNull(io.ktor.server.http.HttpRequestCloseHandlerKey)?.invoke() != null }.getOrDefault(false)
 
 /**
  * Answers [request] with [status] and no content from the engine itself, the way the HTTP/2 and HTTP/3 paths answer it:

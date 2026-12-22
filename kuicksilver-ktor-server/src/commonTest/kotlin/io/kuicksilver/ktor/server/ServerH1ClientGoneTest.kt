@@ -12,13 +12,16 @@ import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.install
 import io.ktor.server.engine.connector
+import io.ktor.server.http.HttpRequestLifecycle
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
@@ -615,6 +618,80 @@ class ServerH1ClientGoneTest {
                         withTimeout(10.seconds) { waiting.cancelled.await() }
                         goOn.complete(Unit)
                         assertEquals(null, withTimeout(10.seconds) { finished.await() }, "tls=$tls $request")
+                    }
+                }
+            }
+        }
+
+    /**
+     * Ktor's `HttpRequestLifecycle { cancelCallOnClose = true }`, for the application or for one route: a client that ends
+     * its side in order while the handler runs, also right behind its request, cancels the call, which ends with a cause
+     * and without a response.
+     */
+    @Test fun negative_theRequestLifecyclePluginCancelsACallWhoseClientCloses() =
+        serverTest {
+            for (tls in listOf(false, true)) {
+                for (onRoute in listOf(false, true)) {
+                    for (atOnce in listOf(false, true)) {
+                        val idle = Idle()
+                        val ended = Ended()
+                        server(tls, ended, {
+                            if (!onRoute) install(HttpRequestLifecycle) { cancelCallOnClose = true }
+                            routing {
+                                route("/idle") {
+                                    if (onRoute) install(HttpRequestLifecycle) { cancelCallOnClose = true }
+                                    post { idle.run() }
+                                }
+                            }
+                        }) { port ->
+                            val c = Conn.open(port, tls)
+                            try {
+                                c.send("POST /idle HTTP/1.1\r\nHost: server.test\r\nContent-Length: 2\r\n\r\nab")
+                                if (!atOnce) withTimeout(10.seconds) { idle.started.await() }
+                                c.halfClose()
+                                val case = "tls=$tls onRoute=$onRoute atOnce=$atOnce"
+                                assertNotNull(withTimeout(10.seconds) { ended.cause.await() }, "$case: ended without a cause")
+                                assertEquals("", withTimeout(10.seconds) { c.readToEnd() }, case)
+                                if (!atOnce) assertTrue(idle.cancelled.isCompleted, "$case: the handler still runs")
+                            } finally {
+                                c.close()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    /** The plugin leaves a call that has answered in full alone, as a reset does, and nothing changes without `cancelCallOnClose`. */
+    @Test fun theRequestLifecyclePluginLeavesOtherCallsAlone() =
+        serverTest {
+            for (cancel in listOf(false, true)) {
+                val clean = CompletableDeferred<Unit>()
+                io.kuicksilver.ktor.server.h1.inputEndedForTest = { failed -> if (!failed) clean.complete(Unit) }
+                val finished = CompletableDeferred<Throwable?>()
+                val goOn = CompletableDeferred<Unit>()
+                val answers = CompletableDeferred<Unit>()
+                server(tls = false, Ended(), {
+                    install(HttpRequestLifecycle) { cancelCallOnClose = cancel }
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Call) {
+                        if (cancel) context.respondText("whole")
+                        answers.complete(Unit)
+                        val failure = runCatching { goOn.await() }.exceptionOrNull()
+                        if (!cancel) context.respondText("whole")
+                        finished.complete(failure)
+                    }
+                }) { port ->
+                    val c = Conn.open(port, tls = false)
+                    try {
+                        c.send("POST /work HTTP/1.1\r\nHost: server.test\r\nContent-Length: 0\r\n\r\n")
+                        withTimeout(10.seconds) { answers.await() }
+                        c.halfClose()
+                        withTimeout(10.seconds) { clean.await() }
+                        goOn.complete(Unit)
+                        assertEquals(null, withTimeout(10.seconds) { finished.await() }, "cancelCallOnClose=$cancel")
+                        assertTrue(withTimeout(10.seconds) { c.readToEnd() }.endsWith("whole"), "cancelCallOnClose=$cancel")
+                    } finally {
+                        c.close()
                     }
                 }
             }

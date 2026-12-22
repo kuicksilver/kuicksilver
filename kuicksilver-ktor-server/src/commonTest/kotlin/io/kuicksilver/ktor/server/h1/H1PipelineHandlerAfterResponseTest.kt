@@ -393,4 +393,44 @@ class H1PipelineHandlerAfterResponseTest {
             assertEquals(setOf("/quiet"), cancelled.keys)
             assertTrue(c.job.isCompleted)
         }
+
+    /**
+     * A client that closes its side in order: every call still at work on its response is told, however late it sets its hook,
+     * once; one that has answered in full is not, and by itself the close cancels nothing.
+     */
+    @Test fun negative_aCallAtWorkIsToldOfTheClientsCloseOnce() =
+        runTest {
+            val told = mutableListOf<String>()
+            val c =
+                pipeline { target ->
+                    if (target == "/late") delay(10.seconds)
+                    clientClosed.tell = { told.add(target) }
+                    if (target == "/answered") respondInFull() else endsConnection?.complete(false)
+                    delay(1.minutes)
+                    if (target != "/answered") respondInFull()
+                }
+            for (target in listOf("/answered", "/early", "/late")) c.send("GET $target HTTP/1.1\r\nHost: s\r\n\r\n")
+            c.toServer.flushAndClose()
+            advanceTimeBy(9.seconds)
+            assertEquals(listOf("/early"), told)
+            advanceTimeBy(3.minutes)
+            assertEquals(listOf("/early", "/late"), told)
+            assertEquals(setOf("/answered", "/early", "/late"), finished.toSet(), "cancelled: $cancelled")
+            assertTrue(c.job.isCompleted)
+        }
+
+    /** Nobody listens: the handler runs to its end, and the connection ends with it, not with the next look for a hook. */
+    @Test fun aCallWithoutACloseHookEndsTheConnectionAtOnce() =
+        runTest {
+            val c =
+                pipeline {
+                    delay(10.seconds)
+                    respondInFull()
+                }
+            c.send("GET /quiet HTTP/1.1\r\nHost: s\r\n\r\n")
+            c.toServer.flushAndClose()
+            advanceTimeBy(10.seconds + 1.milliseconds)
+            assertEquals(listOf("/quiet"), finished)
+            assertTrue(c.job.isCompleted)
+        }
 }

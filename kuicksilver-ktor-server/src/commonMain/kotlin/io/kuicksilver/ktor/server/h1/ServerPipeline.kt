@@ -81,6 +81,7 @@ import kotlinx.io.IOException
 import kotlinx.io.InternalIoApi
 import kotlinx.io.Source
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -275,7 +276,20 @@ internal class H1RequestScope(
     val endsConnection: CompletableDeferred<Boolean>? = null,
     /** The request's header fields as the client sent them (see [requestFields]); Ktor's parsed map may differ. */
     val fields: Headers = Headers.Empty,
+    /** Where the handler leaves how to tell its call that the client closed the connection. */
+    val clientClosed: ClientClosed = ClientClosed(),
 ) : CoroutineScope
+
+/**
+ * How to tell a call that the client closed the connection, or its side of it: Ktor's request-close hook
+ * (`HttpRequestCloseHandlerKey`, what the `HttpRequestLifecycle { cancelCallOnClose }` plugin sets). The pipeline looks at
+ * it from its own coroutine.
+ */
+internal class ClientClosed {
+    /** Set by the handler once it has a call: tells it, and says whether anybody listens (yet). Never throws. */
+    @kotlin.concurrent.Volatile
+    var tell: (() -> Boolean)? = null
+}
 
 /**
  * The largest request head (request line, header section, their line ends and any empty lines before it) the server
@@ -651,7 +665,11 @@ internal fun CoroutineScope.startH1Pipeline(
 private class RunningHandler(
     val job: Job,
     private val response: ByteChannel,
+    private val clientClosed: ClientClosed,
 ) {
+    /** Tells a call that has not answered in full that the client closed; whether it was told, or need not be. */
+    fun tellClosed(): Boolean = job.isCompleted || answered || clientClosed.tell?.invoke() == true
+
     /**
      * The handler has given its response in full: the channel was ended, and not with a failure. What it still does is its own,
      * and no end of the connection takes anything from its response any more.
@@ -742,8 +760,27 @@ private fun CoroutineScope.serveH1Requests(
         // the input ended cleanly (the client's half-close) as a watch saw it: nothing more can come, so no further watch
         var inputEnded = false
 
+        // The client closed its side in order, which alone cancels nothing (a half-close, RFC 9112 section 9.6); an
+        // application that asked for it (Ktor's HttpRequestLifecycle plugin) is told. The plugin sets its hook as its call
+        // starts, on another thread, and at its route only once routing is there: the call is looked at again until it is
+        // told or over, or this serving is
+        val tellers = ArrayList<Job>()
+
+        fun tellClosed(handler: RunningHandler) {
+            tellers +=
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    var pause = CLOSE_HOOK_FIRST_LOOK
+                    while (!handler.tellClosed()) {
+                        withTimeoutOrNull(pause) { handler.job.join() }
+                        pause = minOf(pause * 2, CLOSE_HOOK_LAST_LOOK)
+                    }
+                }
+        }
+
         fun cancelHandlers(cause: Throwable) {
             handlers.cancelUnanswered(CancellationException("the client is gone: ${cause.message}", cause))
+            // after it, so that the call ends with what happened to the connection
+            for (h in handlers) h.tellClosed()
         }
 
         // Runs [block], a wait for the connection's handlers while nobody reads the input, under a watch of the input
@@ -787,6 +824,7 @@ private fun CoroutineScope.serveH1Requests(
                             InputEnd.Clean -> {
                                 inputEnded = true
                                 inputEndedForTest?.invoke(false)
+                                for (h in handlers) tellClosed(h)
                                 work.await()
                             }
 
@@ -943,6 +981,7 @@ private fun CoroutineScope.serveH1Requests(
                 // pipeline's to end, so the handler leaves it open
                 var responseLeftToPipeline = false
                 activeHandlers.started()
+                val clientClosed = ClientClosed()
                 val handlerJob =
                     handlerScope.launch(requestContext, start = CoroutineStart.UNDISPATCHED) {
                         val requestScope =
@@ -965,6 +1004,7 @@ private fun CoroutineScope.serveH1Requests(
                                 continueSent = continueSent,
                                 endsConnection = endsConnection,
                                 fields = fields,
+                                clientClosed = clientClosed,
                             )
                         try {
                             handler(requestScope, request)
@@ -995,7 +1035,8 @@ private fun CoroutineScope.serveH1Requests(
 
                 handlerJob.invokeOnCompletion { activeHandlers.ended() }
                 handlers.removeAll { it.job.isCompleted }
-                handlers += RunningHandler(handlerJob, response)
+                handlers += RunningHandler(handlerJob, response, clientClosed)
+                if (inputEnded) tellClosed(handlers.last())
 
                 if (upgraded != null) {
                     // a handler that failed before any response started (its error response failed too) completes it
@@ -1183,6 +1224,7 @@ private fun CoroutineScope.serveH1Requests(
             drainingHandle?.dispose()
             stopReading.cancel()
             readingEnded.cancel()
+            tellers.forEach { it.cancel() }
         }
         // the writer ended the connection after a failed response (its FIN is out), or a handler failed: the client may still
         // be sending, and a close over unread input is a reset that can destroy the responses before it (RFC 9112 section 9.6)
@@ -1200,6 +1242,10 @@ private fun CoroutineScope.serveH1Requests(
  * section 9.3.2); a request with any other method runs alone.
  */
 private val SAFE_METHODS = setOf("GET", "HEAD", "OPTIONS", "TRACE")
+
+/** The first and the longest pause between two looks at a call's close hook ([ClientClosed]) after the client closed. */
+private val CLOSE_HOOK_FIRST_LOOK: Duration = 1.milliseconds
+private val CLOSE_HOOK_LAST_LOOK: Duration = 512.milliseconds
 
 /**
  * How long after its acceptance a connection that has received nothing is taken for new rather than idle when the server
