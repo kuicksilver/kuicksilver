@@ -1199,7 +1199,7 @@ public class TlsConnection private constructor(
     /**
      * Sends what the application wrote and `close_notify`, waits for the peer's, then releases the native session. The wait is
      * bounded: after 3 s in all, also when the peer stopped reading and the transport is full, the connection is closed
-     * ([close]) with whatever was not sent.
+     * ([close]) with whatever was not sent. It is closed as well when the caller is cancelled meanwhile, or was already.
      */
     public suspend fun shutdown(): Unit = shutdown(SHUTDOWN_TIMEOUT)
 
@@ -1212,6 +1212,7 @@ public class TlsConnection private constructor(
      * was handed to the transport, before that wait: a server ends its transport's write side there (its TCP FIN), as RFC
      * 6455 section 5.5.1 wants of a WebSocket server ("The server MUST close the underlying TCP connection immediately")
      * and RFC 9112 section 9.6 of a closing HTTP server (the write side first, then reading until the client closes).
+     * However it ends, the connection is closed: a cancelled caller and a failed [afterSent] release the session too.
      */
     @InternalKuicksilverApi
     public suspend fun shutdown(
@@ -1239,16 +1240,19 @@ public class TlsConnection private constructor(
                 }
             }
         }
-        if (drainTimeout != null) {
-            withTimeoutOrNull(drainTimeout) {
+        try {
+            if (drainTimeout != null) {
+                withTimeoutOrNull(drainTimeout) {
+                    drain()
+                    awaitPeer()
+                }
+            } else {
                 drain()
-                awaitPeer()
+                withTimeoutOrNull(SHUTDOWN_TIMEOUT) { awaitPeer() }
             }
-        } else {
-            drain()
-            withTimeoutOrNull(SHUTDOWN_TIMEOUT) { awaitPeer() }
+        } finally {
+            close()
         }
-        close()
     }
 
     /**
