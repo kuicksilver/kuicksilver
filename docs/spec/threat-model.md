@@ -1255,7 +1255,8 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   the tunnel sent lately, 8 bytes of it at least or all of a shorter one (RFC 8085 §5.2): host unreachable and reports quoting the headers only or another payload are
   ignored, so an off-path forger who sprays port unreachables over the proxy's ephemeral ports closes nothing without
   having seen the traffic; every tunnel's socket and
-  slot are released on every end (FIN, reset, lost connection, socket failure, idle, cancellation). Only the target's
+  slot are released on every end (FIN, reset, lost connection, socket failure, idle, cancellation), and the request stream
+  with what is queued on it within the close timeout (five seconds), whatever flow-control credit the client gives. Only the target's
   address and port are read from the socket. Authentication is the application's, before `serve`; the Ktor route goes through the pipeline, so an
   `authenticate` block or an interceptor answers first, and the engine takes CONNECT-UDP only with `http3 { connectUdp = true }`.
   The Ktor client never sends a request meant for the proxy over TCP or directly when the tunnel fails, and never
@@ -1301,7 +1302,8 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   `negative_unansweredTargetIsNotFlooded`, `negative_tunnelLimitsAreEnforced`, `negative_clientThatDisappearsFreesTheTunnel`,
   `negative_datagramFromAnotherSourceIsDiscarded`, `negative_payloadTheSocketRefusesAsTooLargeIsDroppedAndTheTunnelStays`,
   `negative_anotherSendFailureStillClosesTheTunnel`, `negative_aRefusalTheAcceleratedSocketReportsIsNotCountedAsSent`,
-  `negative_refusedPayloadsDoNotKeepATunnelAlive`, `negative_anUnreachableQuotingARefusedPayloadIsIgnored` (`connectudp.ConnectUdpTest`, `connectudp.UdpTargetFilterTest`), the
+  `negative_refusedPayloadsDoNotKeepATunnelAlive`, `negative_anUnreachableQuotingARefusedPayloadIsIgnored`, `negative_aProxyTunnelTheClientEndsIsResetWhenItsCapsulesCannotLeave`,
+  `negative_anIdleProxyTunnelIsResetWhenItsCapsulesCannotLeave` (`connectudp.ConnectUdpTest`, `connectudp.UdpTargetFilterTest`, `connectudp.TunnelCloseBoundTest`), the
   Jazzer targets `ConnectUdpFuzzTest.udpTemplate` and `.udpDatagrams`. The client's proxy hop:
   `ClientConnectUdpProxyTlsTest.negative_proxyHopNeverPresentsTheOriginsClientCertificate` (the origin still gets it),
   `.proxyTlsIdentityIsShownToTheProxy`, `.negative_originPinsApplyToTheOriginOnlyNotToTheProxyHop`,

@@ -984,6 +984,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- CONNECT-UDP, proxy and client tunnel: a tunnel's request stream ends within the close timeout (`closeTimeout` of
+  `connectUdp`, five seconds at the proxy): capsules and a FIN that cannot leave in that time are dropped and the stream
+  is reset and stopped with `H3_CONNECT_ERROR`, as `UdpTunnel.close` documents (RFC 9298 section 3.1).
 - CONNECT-UDP proxy: `UdpTargetFilter.excluding` refuses an excluded IPv4 address also in the IPv6 forms that are
   delivered to it (NAT64 `64:ff9b::/96` and 6to4 `2002::/16`), as `PublicOnly` and `refuseOwnAddresses` judge them; an
   IPv4-mapped prefix (`::ffff:192.0.2.0/120`) given to `excluding` or `addresses` is its IPv4 prefix.

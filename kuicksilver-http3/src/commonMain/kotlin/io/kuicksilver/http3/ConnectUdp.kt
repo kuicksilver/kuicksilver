@@ -136,7 +136,8 @@ public interface UdpTunnel {
 
     /**
      * Ends the tunnel: our side of the stream ends (FIN) and [payloads] completes once the proxy closed its side. Bounded
-     * by `closeTimeout` of [Http3Connection.connectUdp] (the stream is reset when it expires). Calling it again does nothing more.
+     * by `closeTimeout` of [Http3Connection.connectUdp]: when it expires (the proxy gives no flow-control credit for payloads
+     * queued as capsules) the stream is reset both ways, those payloads are dropped and [payloads] completes. Calling it again does nothing more.
      */
     public suspend fun close()
 

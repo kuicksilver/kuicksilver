@@ -13,6 +13,7 @@ import io.kuicksilver.http3.ConnectUdp
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Headers
+import io.kuicksilver.http3.Http3Stream
 import io.kuicksilver.http3.UdpProxyTemplate
 import io.kuicksilver.http3.UdpTunnel
 import io.kuicksilver.http3.http3Request
@@ -30,6 +31,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +60,37 @@ internal fun udpDatagram(payload: ByteArray): ByteArray = ByteArray(payload.size
 
 /** The capsule configuration of a CONNECT-UDP stream: no capsule types of its own, datagrams up to [maxDatagram]. */
 internal fun connectUdpCapsules(maxDatagram: Int): CapsuleConfig = CapsuleConfig(maxDatagramLength = maxDatagram)
+
+/**
+ * Ends a tunnel's request stream: the capsules still queued, then FIN, within [bound]. True once that was done, or once the
+ * stream or its connection had failed meanwhile, which leaves nothing to end. Otherwise false (the peer gave no
+ * flow-control credit for the capsules): the stream is reset and stopped with `H3_CONNECT_ERROR`, which ends its writer
+ * and drops what was queued.
+ */
+internal suspend fun closeOrReset(
+    capsules: CapsuleStream,
+    stream: Http3Stream,
+    bound: Duration,
+): Boolean {
+    // completedWithin: a close that finished as the bound fires is not followed by a reset. The bound's own cancellation
+    // passes through the block: caught there, it would count as a close that finished
+    val ended =
+        completedWithin(bound) {
+            try {
+                capsules.close()
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+            } catch (_: Throwable) {
+                // the stream was reset or the connection closed
+            }
+            true
+        } ?: false
+    if (!ended) {
+        stream.reset(Http3ErrorCode.CONNECT_ERROR)
+        stream.stopSending(Http3ErrorCode.CONNECT_ERROR)
+    }
+    return ended
+}
 
 internal suspend fun connectUdpTunnel(
     connection: Http3Connection,
@@ -156,11 +190,7 @@ internal class UdpTunnelImpl(
 
     override suspend fun close() {
         if (!closed.compareAndSet(expectedValue = false, newValue = true)) return
-        withContext(NonCancellable) {
-            // completedWithin: a close that finished as the bound fires is not followed by a reset
-            val done = completedWithin(closeTimeout) { runCatching { stream.close() } }
-            if (done == null) impl.reset(Http3ErrorCode.CONNECT_ERROR)
-        }
+        withContext(NonCancellable) { closeOrReset(stream, impl, closeTimeout) }
     }
 
     override fun asDatagramIo(): DatagramIo {

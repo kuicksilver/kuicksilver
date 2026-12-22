@@ -814,10 +814,8 @@ private class ProxyTunnel(
     private suspend fun finish(why: End?) {
         when (why) {
             End.ClientFin, End.Idle -> {
-                // completedWithin: a close that finished as the bound fires is not followed by a reset
-                val done = completedWithin(proxy.closeTimeout) { runCatching { capsules.close() } }
-                if (done == null) impl.reset(Http3ErrorCode.CONNECT_ERROR)
-                if (why == End.Idle) impl.stopSending(Http3ErrorCode.NO_ERROR)
+                val ended = closeOrReset(capsules, impl, proxy.closeTimeout)
+                if (ended && why == End.Idle) impl.stopSending(Http3ErrorCode.NO_ERROR)
             }
 
             End.ClientGone -> {
