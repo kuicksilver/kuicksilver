@@ -191,17 +191,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   validated yet) no longer lets several packets with nothing but an ACK leave in its place: one at most for each
   ack-eliciting packet received (RFC 9000 section 13.2.1), and the budget stays for what fits.
 - QUIC: `QuicPath.probe()` and `switchTo()` on a connection that ended throw its `ConnectionLost`, as every other call
-  does, and a probe or a `migrate` waiting when the connection ends fails with that reason at once. A probe started after
-  the end never returned, `switchTo()` returned as if the connection had moved, and a waiting `migrate` reported a
-  validation timeout, after the closing period.
+  does, and a probe or a `migrate` waiting when the connection ends fails with that reason at once.
 - QUIC: a cancelled `migrate`, `rebind` or `addPath` (a `withTimeout` shorter than the path validation) leaves neither
   the new path nor its socket behind. Three such calls used up the connection's four paths, and every later migration
   failed with "at most 4 paths". Once the connection switched, a cancelled `migrate` returns the change and `rebind`
   closes the path it left.
-- QUIC: a `NetworkMigrator` waiting for a spare connection ID ends quietly with its connection, as in every other state.
-  Its job failed with the connection's `ConnectionLost`, which cancelled the scope it was started in or reached the
-  uncaught-exception handler. An `openIo` that throws a `CancellationException` of its own (a timeout inside it) is
-  reported as `MigrationEvent.Failed`; it ended the migration without an event.
+- QUIC: a `NetworkMigrator` ends quietly with its connection in every state, the wait for a spare connection ID included:
+  its job completes and the scope it was started in goes on. An `openIo` that throws a `CancellationException` of its own
+  (a timeout inside it) is reported as `MigrationEvent.Failed`; it ended the migration without an event.
 - QUIC: `NetworkMigrator` replaces a lost socket whatever the order of the loss and the network's changes. A loss during a
   move to another network leaves that move going (it was cancelled and not started again), a loss after a failed move
   tries that network once more, and a socket lost while there was no network, or before the first one was known, is
