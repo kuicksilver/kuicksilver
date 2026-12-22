@@ -18,6 +18,7 @@ import io.ktor.network.sockets.openWriteChannel
 import io.ktor.server.engine.handleFailure
 import io.ktor.server.request.ApplicationReceivePipeline
 import io.ktor.server.response.respond
+import io.ktor.util.flattenEntries
 import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.util.pipeline.execute
 import io.ktor.utils.io.ByteReadChannel
@@ -796,7 +797,14 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
         }
         // forwarded from early data by a gateway and not replayable: 425, it cannot be made safe by waiting (RFC 8470 section 5.1)
         if (request.headers[EARLY_DATA_FIELD] != null &&
-            request.method.value !in io.kuicksilver.http3.Http3EarlyDataPolicy.SAFE_METHODS
+            !declaredReplayable(
+                method = request.method.value,
+                scheme = targetScheme,
+                authority = absolute?.first ?: fields[HttpHeaders.Host],
+                path = absolute?.second ?: request.uri.toString(),
+                fields = fields.flattenEntries(),
+                remote = { remoteAddress?.let { InetSocketAddress(it.host, it.port) } },
+            )
         ) {
             return respondFromEngine(scope, request, HttpStatusCode.TooEarly)
         }

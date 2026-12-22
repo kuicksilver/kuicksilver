@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server engine: the policy set with `http3 { earlyData { policy } }` decides over HTTP/1.1 and HTTP/2, too, which
+  requests marked `Early-Data` by a gateway (RFC 8470 section 5.1) run and which get `425 Too Early`; over TCP the method
+  alone decided (GET, HEAD, OPTIONS), whatever the policy. A policy that throws for such a request has not admitted it.
 - Ktor server engine, PROXY protocol version 1: an IPv4-mapped address in a `TCP6` line is taken as `inet_ntop` writes it
   (`::ffff:192.0.2.1`), which is what a proxy with one dual-stack listener sends for its IPv4 clients; their connections were
   refused, while the same address in version 2 was not. The IPv4 part takes no leading zeros, and other addresses with a

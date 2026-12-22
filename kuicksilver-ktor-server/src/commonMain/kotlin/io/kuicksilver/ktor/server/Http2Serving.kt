@@ -400,7 +400,7 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
             return
         }
         if (r.fields.any { it.first == EARLY_DATA_FIELD.lowercase() } &&
-            r.method !in io.kuicksilver.http3.Http3EarlyDataPolicy.SAFE_METHODS
+            !declaredReplayable(r.method, r.scheme, r.authority, r.path, r.fields, r.protocol) { remote }
         ) {
             answered = runCatching { r.respond(425, listOf("date" to httpDateNow()), endStream = true) }.isSuccess
             return

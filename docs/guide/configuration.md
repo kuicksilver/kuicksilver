@@ -496,7 +496,7 @@ UDP port open.
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
 | `enabled` | `Boolean` | `false` | 0.3.0 | experimental | 🔒 | accept 0-RTT on HTTP/3: only the requests `policy` declares replayable run before the handshake completes; not with client certificates |
-| `policy` | `Http3EarlyDataPolicy` | `WaitForHandshake()` | 0.3.0 | experimental | 🔒 | `WaitForHandshake(replayable)` (the others wait for the handshake) or `Reject425(replayable)`; `replayable` admits GET, HEAD and OPTIONS by default |
+| `policy` | `Http3EarlyDataPolicy` | `WaitForHandshake()` | 0.3.0 | experimental | 🔒 | `WaitForHandshake(replayable)` (the others wait for the handshake) or `Reject425(replayable)`; `replayable` admits GET, HEAD and OPTIONS by default. It also decides over HTTP/1.1, HTTP/2 and HTTP/3 which requests a gateway marked `Early-Data` run; the others get 425 |
 
 ### `configure { http3 { webTransport { } } }`
 

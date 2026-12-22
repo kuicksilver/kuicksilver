@@ -4156,6 +4156,8 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerDeflateT
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEarlyDataHeaderTest.gatewayMarkedGetIsReceivedEarlyOverH1
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEarlyDataHeaderTest.negative_gatewayMarkedPostIsTooEarlyOverH1
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEarlyDataHeaderTest.negative_gatewayMarkedRequestsOverH3
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEarlyDataHeaderTest.negative_theConfiguredPolicyDecidesOverH1
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEarlyDataHeaderTest.negative_theConfiguredPolicyDecidesOverH2
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEchTest.connectorCarriesTheKeysToBothTlsConfigurations
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEchTest.keysRejectionSelectorAndRotation
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEchTest.negative_aPublicNameCertificateThatDoesNotCoverItFailsTheRejection

@@ -134,9 +134,10 @@ val narrowed = embeddedServer(Kuicksilver, configure = {
 
 A CDN or reverse proxy that forwards a request it received in early data marks it `Early-Data: 1` (RFC 8470 section
 5.1), and such a request may be a replay whatever the state of the connection it arrives on. This holds with or
-without `earlyData { enabled }`: over HTTP/1.1 and HTTP/3 the engine sets `call.request.receivedEarly` for it and
-answers `425 Too Early` to any such request the policy does not call replayable (over HTTP/1.1: anything but GET, HEAD
-and OPTIONS), without running the handler; the gateway forwards the 425 and its client retries after its handshake.
+without `earlyData { enabled }`: over HTTP/1.1, HTTP/2 and HTTP/3 the engine sets `call.request.receivedEarly` for it and
+answers `425 Too Early` to any such request your `earlyData { policy }` does not call replayable (GET, HEAD and OPTIONS
+are by default), without running the handler; the gateway forwards the 425 and its client retries after its handshake.
+The policy sees the same request over every protocol: method, scheme, authority, path and fields.
 Gate side effects on `receivedEarly`, not on the TLS state of your own connection.
 
 ### How the server limits replays
