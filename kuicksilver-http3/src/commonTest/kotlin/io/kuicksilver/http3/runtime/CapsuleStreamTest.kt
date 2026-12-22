@@ -486,8 +486,8 @@ class CapsuleStreamTest {
      *
      * The bound is the sum of fixed limits: the capsule queue (32 x 60 KB), the HTTP/3 writer's channel (about 2 MiB of
      * ktor buffering, plus one batch of the queue), `QuicConfig.maxSendBuffer` (4 MiB), and on the peer its stream
-     * window (512 KiB, at most `maxStreamWindow` = 6 MiB once tuned) plus its HTTP/3 layer's body channel (about 2 MiB):
-     * under 19 MB, measured 8.7 to 9.7 MB on the JVM and macOS, with and without CPU load. The sender offers 30 MB, so
+     * window (512 KiB, at most `maxStreamWindow` = 6 MiB once tuned) plus what its HTTP/3 layer holds unread (144 KiB):
+     * under 17 MB, measured below 10 MB on the JVM and macOS, with and without CPU load. The sender offers 30 MB, so
      * on a bounded build it cannot finish, whatever the timing. It starts UNDISPATCHED: a send queue that never
      * suspends would let every send return before `launch` does, and the test fails then. The reset follows an event
      * (the queue is full, which needs nothing from the peer), and the deadlines below only guard liveness.
@@ -499,7 +499,7 @@ class CapsuleStreamTest {
                 val c = p.client.connect(connectReq(), "test-capsules").useCapsuleProtocol(known)
                 val size = 60_000 + 4L // value plus the type and length varints
                 val offered = 500 * size // 30 MB
-                val bound = 20L shl 20 // 20 MiB, above the 19 MB sum of the limits
+                val bound = 20L shl 20 // 20 MiB, above the sum of the limits
                 val accepted = MutableStateFlow(0L)
                 var outcome: Result<Unit>? = null
                 val sender =

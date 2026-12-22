@@ -4,7 +4,6 @@
 
 package io.kuicksilver.http3.runtime
 
-import io.ktor.utils.io.ByteChannel
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Exception
@@ -18,12 +17,11 @@ import io.kuicksilver.http3.qpack.QpackError
 import io.kuicksilver.io.keptCancellation
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.quic.receiveAborted
 import io.kuicksilver.quic.receivedAll
 import io.kuicksilver.quic.runtime.stopSendingAndReset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 
 /**
@@ -131,7 +129,7 @@ internal suspend fun H3Session.abort(
 internal suspend fun H3Session.pumpBody(
     st: QuicStream,
     frames: RequestFrames,
-    out: ByteChannel,
+    out: BodyChannel,
     trailers: CompletableDeferred<Http3Headers?>,
     contentLength: Long?,
     /** Client: the request is a CONNECT answered with 2xx (fixed for the stream). */
@@ -162,9 +160,12 @@ internal suspend fun H3Session.pumpBody(
                             Http3Exception.MessageError(st.id, "more DATA than content-length"),
                         )
                     }
-                    // waits while the consumer lags by more than the channel's buffer: the body is never buffered without bound
-                    // (once the connection is gone with the stream whole, what is left is bounded by its window: no wait)
-                    st.input.copyExact(f.length, out, buf) { handOver(out, st) }
+                    // waits while the consumer lags by more than the body holds: what it has not read stays in the stream's and
+                    // the connection's windows (once the connection is gone with the stream whole, no wait: the window bounds it)
+                    st.input.readChunks(f.length, buf) { n ->
+                        out.put(buf, n)
+                        awaitRoom(out, st) { abandoned?.clientReset(it) }
+                    }
                 }
 
                 is RequestFrame.Headers -> {
@@ -209,14 +210,7 @@ internal suspend fun H3Session.pumpBody(
                             Http3Exception.MessageError(st.id, "DATA total $total differs from content-length $contentLength"),
                         )
                     }
-                    // as flushAndClose: a consumer that already gave up the body changes nothing here
-                    try {
-                        handOver(out, st)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Throwable) {
-                    }
-                    out.close()
+                    out.finish() // no wait: what the consumer has not read yet is bounded already, and the stream's work is over
                     trailers.complete(trailerFields)
                     return
                 }
@@ -281,8 +275,16 @@ internal suspend fun H3Session.pumpBody(
         trailers.completeExceptionally(mapped)
         // last: an empty budget ends the connection; one that met our final flush is judged by its outcome
         countClientResetAfterFinalFlush(st.input.closedCause, responseComplete, abandoned)
+    } catch (e: BodyAbandoned) {
+        // the consumer cancelled the body, or the exchange ended without it: nothing more is read (what ended the exchange
+        // stopped the stream with its own code first, and this stop then sends nothing)
+        runCatching { st.stopSending(if (isServer) Http3ErrorCode.NO_ERROR else Http3ErrorCode.REQUEST_CANCELLED) }
+        trailers.completeExceptionally(e.reason?.let { if (it is CancellationException) it else ownFailure(it, "the body") } ?: e)
+        runCatching { cancelSections(st) } // as below
+        // the peer may have reset the stream first
+        countClientResetAfterFinalFlush(st.input.closedCause, responseComplete, abandoned)
     } catch (e: Throwable) {
-        // the consumer cancelled the body (its own reason), or the transport failed (a reset, a lost connection)
+        // the transport failed (a reset, a lost connection), the consumer having cancelled the body meanwhile perhaps
         val mapped = map(e)
         if (out.isClosedForWrite &&
             out.closedCause != null
@@ -300,28 +302,43 @@ internal suspend fun H3Session.pumpBody(
 }
 
 /**
- * Hands what was written to [out] to its reader, waiting while the reader lags by more than the channel's buffer. Once the
- * connection is gone and [st] came whole (RFC 9000 section 3.2, "Data Recvd") it never waits: the rest of the message is
- * moved into [out] at once, bounded by the stream's flow-control window, so the reader finishes and the session can end
- * whether or not the application ever reads. The bytes then live as long as the application keeps the body, and no longer
- * through the session or the transport.
+ * Waits until [out] has room for the next chunk: its reader lags by more than the body may hold ([BodyChannel.LIMIT]).
  *
- * "Gone" is the transport's end (`quic.closed`), not the session's: a local close completes the session's `closed` first,
- * and packets that were already in flight may still complete the stream before the transport acts on the close. Only the
- * transport's end settles `receivedAll`, the same verdict [H3Session.drains] readers get, so the two always agree.
+ * The wait ends with the stream too: the peer's RESET_STREAM meets it as it would meet a read, with the input's cause (RFC
+ * 9000 section 3.2: a receiver may discard what it has not delivered), so an abandoned request or response keeps neither
+ * its pump nor what the pump holds. [onPeerReset] is told of the reset at once. A RESET_STREAM_AT leaves bytes that are
+ * still to be delivered: the wait for room goes on, and the reset follows them.
+ *
+ * Once the connection is gone and [st] came whole (RFC 9000 section 3.2, "Data Recvd") it never waits: the rest of the
+ * message is moved into [out] at once, bounded by the stream's flow-control window, so the reader finishes and the session
+ * can end whether or not the application ever reads. The bytes then live as long as the application keeps the body, and no
+ * longer through the session or the transport. "Gone" is the transport's end (`quic.closed`), not the session's: a local
+ * close completes the session's `closed` first, and packets that were already in flight may still complete the stream
+ * before the transport acts on the close. Only the transport's end settles `receivedAll`, the same verdict
+ * [H3Session.drains] readers get, so the two always agree.
  */
-@OptIn(io.ktor.utils.io.InternalAPI::class) // flushWriteBuffer and hasFreeSpace: hand over without waiting
-internal suspend fun H3Session.handOver(
-    out: ByteChannel,
+internal suspend fun H3Session.awaitRoom(
+    out: BodyChannel,
     st: QuicStream,
+    onPeerReset: (Throwable) -> Unit = {},
 ) {
-    out.flushWriteBuffer()
-    if (out.hasFreeSpace || detached(st)) return
-    coroutineScope {
-        val waiting = launch { out.flush() }
+    if (out.hasRoom()) return
+    val aborted = st.receiveAborted
+    var told = false
+    var gone = false
+    while (!out.hasRoom()) {
+        if (detached(st)) return
         select {
-            waiting.onJoin {}
-            quic.closed.onAwait { if (detached(st)) waiting.cancel() else waiting.join() }
+            out.roomSignal.onReceive {}
+            if (!gone) quic.closed.onAwait { gone = true }
+            if (!told) {
+                aborted?.onAwait {
+                    told = true
+                    onPeerReset(it)
+                    // the input fails with it at once, unless bytes that come before the reset are still to be read
+                    st.input.closedCause?.let { cause -> throw cause }
+                }
+            }
         }
     }
 }
@@ -365,7 +382,7 @@ internal fun ownFailure(
 /** A clean end of stream inside a frame: a connection error H3_FRAME_ERROR (RFC 9114 section 7.1). */
 internal suspend fun H3Session.truncated(
     st: QuicStream,
-    out: ByteChannel?,
+    out: BodyChannel?,
     trailers: CompletableDeferred<Http3Headers?>?,
 ) {
     val reason = "stream ${st.id} ended inside a frame"

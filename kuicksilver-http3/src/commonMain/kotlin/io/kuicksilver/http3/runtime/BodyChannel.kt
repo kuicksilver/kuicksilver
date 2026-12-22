@@ -1,0 +1,156 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
+package io.kuicksilver.http3.runtime
+
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.InternalAPI
+import io.kuicksilver.native.SpinLock
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.io.Buffer
+import kotlinx.io.IOException
+import kotlinx.io.Source
+import kotlin.concurrent.Volatile
+
+/**
+ * The body of a message between its pump, which takes DATA from the stream, and the application, which reads it through
+ * [BodyReadChannel]. What it holds of a body nobody reads is bounded: the pump puts a chunk ([put]) and goes on only while
+ * less than [LIMIT] bytes wait here ([hasRoom]), so the rest stays in the transport's receive window, whose credit returns
+ * as the application reads. ktor-io's `ByteChannel` lets a writer run a mebibyte ahead of its reader, for every stream of a
+ * connection at once and whatever the connection's window allows.
+ *
+ * A reader that asks for more than [LIMIT] bytes at once ([awaitContent]) gets them: what waits here is moved to its own
+ * buffer first, which makes room. The wake-ups are conflated signals that carry no data, so a reader or a pump cancelled
+ * while it waits loses nothing.
+ *
+ * The end and its cause are an empty `ByteChannel`'s, so they read as ktor-io's do: a clean end ([finish]) keeps what was
+ * not read, a cause ([cancel], the first one) drops it, and each failing call gets its own copy of it.
+ */
+@OptIn(InternalAPI::class)
+internal class BodyChannel : ByteReadChannel {
+    private val end = ByteChannel()
+
+    /** Guards [queue]; held for a few pointer moves, never over a copy or a suspension. */
+    private val lock = SpinLock()
+
+    /** What the pump put and the reader has not taken. */
+    private val queue = Buffer()
+
+    /** [queue]'s size, readable without the lock. */
+    @Volatile private var queued = 0L
+
+    /** The reader's own: what it took from [queue]. */
+    private val taken = Buffer()
+
+    /** A chunk was put, or the body ended: the reader looks again. */
+    private val filled = Channel<Unit>(Channel.CONFLATED)
+
+    private val freed = Channel<Unit>(Channel.CONFLATED)
+
+    /** Pump: what waits here was taken, or the body was cancelled: [hasRoom] is worth asking again. */
+    val roomSignal: ReceiveChannel<Unit> get() = freed
+
+    /** The body ended: complete, or with a cause. */
+    val isClosedForWrite: Boolean get() = end.isClosedForWrite
+
+    override val closedCause: Throwable? get() = end.closedCause
+
+    override val isClosedForRead: Boolean
+        get() = end.isClosedForWrite && (end.closedCause != null || (queued == 0L && taken.exhausted()))
+
+    /** Pump: adds the first [n] bytes of [bytes]; throws [BodyAbandoned] once the body was cancelled. */
+    fun put(
+        bytes: ByteArray,
+        n: Int,
+    ) {
+        checkOpen()
+        val chunk = Buffer()
+        chunk.write(bytes, 0, n)
+        lock.withLock {
+            chunk.transferTo(queue)
+            queued = queue.size
+        }
+        if (end.isClosedForWrite) drop() // cancelled meanwhile: nobody takes the chunk
+        filled.trySend(Unit)
+    }
+
+    /** Pump: whether it may go on to the next chunk; throws [BodyAbandoned] once the body was cancelled. */
+    fun hasRoom(): Boolean {
+        checkOpen()
+        return queued < LIMIT
+    }
+
+    /** Pump: the message is complete; what was put is still read. No effect after [cancel]. */
+    fun finish() {
+        end.close()
+        filled.trySend(Unit)
+    }
+
+    private fun checkOpen() {
+        if (end.isClosedForWrite) throw BodyAbandoned(end.closedCause)
+    }
+
+    private fun take() {
+        if (queued == 0L) return
+        lock.withLock {
+            queue.transferTo(taken)
+            queued = 0
+        }
+        freed.trySend(Unit)
+    }
+
+    private fun drop() {
+        lock.withLock {
+            queue.clear()
+            queued = 0
+        }
+    }
+
+    override val readBuffer: Source get() {
+        end.closedCause?.let { throw it }
+        if (taken.exhausted()) take()
+        return taken
+    }
+
+    override suspend fun awaitContent(min: Int): Boolean {
+        while (true) {
+            end.closedCause?.let { throw it }
+            if (taken.size >= min) return true
+            // read before the queue: the last chunk was put before the end
+            val ended = end.isClosedForWrite
+            take()
+            if (taken.size >= min) return true
+            if (ended) {
+                end.closedCause?.let { throw it }
+                return false
+            }
+            filled.receive() // cancellable: nothing is lost, the bytes stay in the queue
+        }
+    }
+
+    /** Either side: the body ends with [cause] and what was not read is dropped. No effect on one that ended before. */
+    override fun cancel(cause: Throwable?) {
+        end.cancel(cause ?: IOException("the body was cancelled"))
+        if (end.closedCause == null) return // complete before: what was put stays readable
+        drop()
+        filled.trySend(Unit)
+        freed.trySend(Unit)
+    }
+
+    internal companion object {
+        /** The bytes that may wait for the application before the pump stops (and one chunk more, [CHUNK]). */
+        const val LIMIT: Long = 64L * 1024
+    }
+}
+
+/**
+ * The body a pump writes was cancelled: by the application, which wants no more of it, or with an exchange that ended
+ * without it. Its own type, and [reason] not its cause: a cancellation given as the reason is not the pump's own, and
+ * another connection's failure not this stream's.
+ */
+internal class BodyAbandoned(
+    val reason: Throwable?,
+) : IOException("the body was cancelled: ${reason?.message}")

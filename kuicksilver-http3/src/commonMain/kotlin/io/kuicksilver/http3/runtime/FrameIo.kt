@@ -99,12 +99,11 @@ internal suspend fun ByteReadChannel.skipExact(n: Long) {
     }
 }
 
-/** Copies [n] payload bytes to [out] in chunks, each handed over by [handOver]. */
-internal suspend fun ByteReadChannel.copyExact(
+/** Reads [n] payload bytes into [buf], a chunk at a time, each given to [handOver] as the first bytes of [buf]. */
+internal suspend fun ByteReadChannel.readChunks(
     n: Long,
-    out: ByteWriteChannel,
     buf: ByteArray,
-    handOver: suspend () -> Unit = { out.flush() },
+    handOver: suspend (Int) -> Unit,
 ) {
     var left = n
     while (left >
@@ -116,8 +115,7 @@ internal suspend fun ByteReadChannel.copyExact(
         ) {
             eof()
         }
-        out.writeFully(buf, 0, r)
-        handOver()
+        handOver(r)
         left -= r
     }
 }

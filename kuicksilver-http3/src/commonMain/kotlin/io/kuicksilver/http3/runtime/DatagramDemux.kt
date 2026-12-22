@@ -351,6 +351,8 @@ internal class Http3StreamImpl(
     internal val localHeaders: Http3Headers,
     internal val isClient: Boolean,
     private val onReset: () -> Unit = {},
+    /** The application stopped the peer's direction with this code: the body [input] reads ends with it. */
+    private val endInput: (Long) -> Unit = {},
     /**
      * False for a CONNECT whose protocol has no datagram semantics ([hasDatagramSemantics]): no datagrams are sent on it,
      * and it does not speak the Capsule Protocol.
@@ -478,6 +480,8 @@ internal class Http3StreamImpl(
 
     override fun stopSending(code: Long) {
         onStopSending?.invoke() // first: the input's end that follows must not read as the peer's clean FIN
-        st.stopSending(if (isClient) clientStreamCode(code) else code)
+        val sent = if (isClient) clientStreamCode(code) else code
+        st.stopSending(sent)
+        endInput(sent) // after the stop: a pump that waits for the input's reader is not reading the stream, and learns of it here
     }
 }

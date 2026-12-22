@@ -706,7 +706,7 @@ class H3DatagramTest {
     /**
      * A request that came whole (every byte and the FIN received, RFC 9000 "Data Recvd") is not aborted for a datagram while
      * its body still waits to be read (review 2026-10-28 h3.md H3R-6): its receive side is over, so section 2.1 drops the
-     * datagram, as for a request read to its end. Here a POST body larger than the body channel holds (1 MiB), which no handler reads.
+     * datagram, as for a request read to its end. Here a POST body larger than the body holds for a reader, which no handler reads.
      */
     @Test fun datagramForAWholeUnreadPostIsDropped() =
         h3Test {
@@ -718,7 +718,7 @@ class H3DatagramTest {
                 withTimeout(5.seconds) { server.peerSettings.filterNotNull().first() }
                 val st = c.openBidi()
                 val post = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/")
-                st.output.writeFully(raw.headers(st.id, post) + raw.data(ByteArray(1280 * 1024)))
+                st.output.writeFully(raw.headers(st.id, post) + raw.data(ByteArray(448 * 1024)))
                 st.output.flushAndClose()
                 val req = withTimeout(5.seconds) { server.acceptRequest() }
                 awaitCondition("all of the POST arriving at the server") {

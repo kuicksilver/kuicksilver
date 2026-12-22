@@ -765,7 +765,14 @@ internal class H3Session(
      * Client: requests other than CONNECT, whose streams have no datagram semantics (RFC 9297 section 2), until their
      * exchange settled. Session dispatcher only.
      */
-    val clientRequestsWithoutDatagrams = HashMap<Long, QuicStream>()
+    val clientRequestsWithoutDatagrams = HashMap<Long, ClientRequest>()
+
+    /** A request of [clientRequestsWithoutDatagrams], and its response once the head came. Session dispatcher only. */
+    internal class ClientRequest(
+        val stream: QuicStream,
+    ) {
+        var response: ResponseImpl? = null
+    }
 
     /** Server: the client's last MAX_PUSH_ID, -1 before the first (we never push; kept to catch a decrease). Dispatcher only. */
     var peerMaxPushId = -1L
@@ -1148,12 +1155,13 @@ internal class H3Session(
         if (isServer) {
             val req = activeServerRequests[id] ?: return false
             if (hasDatagramSemantics(req.method, req.protocol) || receiveOver(req.stream)) return false
-            abort(req.stream, Http3ErrorCode.DATAGRAM_ERROR)
-            req.done()
+            req.abandon(Http3ErrorCode.DATAGRAM_ERROR)
+            cancelSections(req.stream)
         } else {
-            val st = clientRequestsWithoutDatagrams[id] ?: return false
-            if (receiveOver(st)) return false
-            abort(st, Http3ErrorCode.DATAGRAM_ERROR)
+            val r = clientRequestsWithoutDatagrams[id] ?: return false
+            if (receiveOver(r.stream)) return false
+            abort(r.stream, Http3ErrorCode.DATAGRAM_ERROR)
+            r.response?.endBody(Http3ErrorCode.DATAGRAM_ERROR)
         }
         return true
     }

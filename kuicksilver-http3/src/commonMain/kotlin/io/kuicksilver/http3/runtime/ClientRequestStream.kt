@@ -4,7 +4,6 @@
 
 package io.kuicksilver.http3.runtime
 
-import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ClosedWriteChannelException
 import io.ktor.utils.io.cancel
@@ -145,6 +144,7 @@ private suspend fun H3Session.connectOnDispatcher(
             localHeaders = r.headers,
             isClient = true,
             onReset = { scope.launch { datagrams.unregister(resp.streamId) } },
+            endInput = { resp.endBody(it) },
             datagramsAllowed = resp.datagramChannel != null,
         ).also { made(it) }
     }
@@ -290,12 +290,13 @@ private suspend fun H3Session.requestOnDispatcher(
         if (r.method == "CONNECT") st.markTunnel()
         clientStreams[st.id] = st
         val semantics = hasDatagramSemantics(r.method, r.protocol)
-        if (!semantics) clientRequestsWithoutDatagrams[st.id] = st
+        if (!semantics) clientRequestsWithoutDatagrams[st.id] = H3Session.ClientRequest(st)
         exchangeOpened()
         val dgrams = if (keepOpen && semantics) datagrams.register(st.id) else null
         try {
             exchange(st, r, keepOpen, callbacks).also {
                 it.datagramChannel = dgrams
+                clientRequestsWithoutDatagrams[st.id]?.response = it
                 // a tunnel ends when both directions did: connect() reports it; a request when its body is out and its response in
                 if (!keepOpen) {
                     it.whenSettled {
@@ -700,7 +701,10 @@ internal class ResponseImpl(
     private val st get() = stream
     override val streamId: Long get() = st.id
     internal var datagramChannel: kotlinx.coroutines.channels.Channel<ByteArray>? = null
-    private val bodyChannel = ByteChannel()
+    private val bodyChannel = BodyChannel()
+
+    /** Tests: the pump waits for the body's reader. */
+    internal val bodyWaitsForTest: Boolean get() = runCatching { !bodyChannel.hasRoom() }.getOrDefault(false)
     override val body: ByteReadChannel =
         BodyReadChannel(bodyChannel) {
             // the application wants no more of the response: stop the server now, not at its next DATA
@@ -793,6 +797,11 @@ internal class ResponseImpl(
                 PriorityField.format(priority) ?: "u=3",
             ),
         ) { !session.droppedByRejectedZeroRtt(st) }
+    }
+
+    /** As [ServerRequestImpl.endBody]: our stop with [code] ends the body too, also while the pump waits for its reader. */
+    fun endBody(code: Long) {
+        bodyChannel.cancel(Http3Exception.fromQuic(QuicException.StreamError.Stopped(st.id, code, Initiator.Local)))
     }
 
     override fun cancel(code: Long) {

@@ -47,6 +47,7 @@ import io.kuicksilver.quic.markTunnel
 import io.kuicksilver.quic.ownAddresses
 import io.kuicksilver.quic.readAhead
 import io.kuicksilver.quic.releaseStreamCredit
+import io.kuicksilver.quic.runtime.stopSendingAndReset
 import io.kuicksilver.quic.sentToConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -405,9 +406,7 @@ private suspend fun H3Session.handleArmedRequestStream(
             req.done()
         }
         // the client reset its request (other than with H3_NO_ERROR after a complete early response): it abandoned it
-        (st.input.closedCause?.let { H3Session.transportCause(it) } as? QuicException.StreamError.Reset)?.let {
-            if (it.initiator == Initiator.Peer && it.code != Http3ErrorCode.NO_ERROR) req.peerAbandoned.complete(Unit)
-        }
+        st.input.closedCause?.let { req.clientReset(it) }
         req.receiveEnded()
     } finally {
         pendingHeaders.remove(st.id)
@@ -506,7 +505,7 @@ internal class ServerRequestImpl(
 
     /** The session [acceptWebTransport] made; it ends with the exchange. */
     private var wtSession: WtSessionImpl? = null
-    val bodyChannel = ByteChannel()
+    val bodyChannel = BodyChannel()
     override val body: ByteReadChannel =
         BodyReadChannel(
             bodyChannel,
@@ -617,6 +616,12 @@ internal class ServerRequestImpl(
 
     /** Completed when the client abandoned the request: it reset the request, or stopped our response (see [awaitAbandoned]). */
     val peerAbandoned = CompletableDeferred<Unit>()
+
+    /** The request's stream failed with [cause]: when that is the client's reset of it, the request is abandoned ([awaitAbandoned]). */
+    fun clientReset(cause: Throwable) {
+        val reset = H3Session.transportCause(cause) as? QuicException.StreamError.Reset ?: return
+        if (reset.initiator == Initiator.Peer && reset.code != Http3ErrorCode.NO_ERROR) peerAbandoned.complete(Unit)
+    }
 
     /**
      * Suspends until the client abandoned the request: STOP_SENDING on the response (it will not read it), or a reset of
@@ -745,9 +750,9 @@ internal class ServerRequestImpl(
     }
 
     /**
-     * The response's sending ended without its FIN (a write the transport refused): the exchange is over as far as our
-     * direction goes, and the response was not sent in full ([respondedInFull] stays false). A tunnel's other direction
-     * goes on to its own end, as after a FIN. Session dispatcher only.
+     * The response's sending ended without its FIN (a write the transport refused): the response was not sent in full
+     * ([respondedInFull] stays false) and the exchange is over ([abandon]). A tunnel's other direction goes on to its own
+     * end, as after a FIN. Session dispatcher only.
      */
     fun responseFailed() {
         if (tunnel) {
@@ -755,7 +760,33 @@ internal class ServerRequestImpl(
             if (receiveEnded) done()
             return
         }
+        abandon()
+    }
+
+    /**
+     * The exchange ends short of a complete response: whatever direction of the stream is still open is ended with [code],
+     * both in one step (RFC 9114 section 4.1.1: "Implementations SHOULD cancel requests by abruptly terminating any
+     * directions of a stream that are still open. To do so, an implementation resets the sending parts of streams and
+     * aborts reading on the receiving parts of streams"; H3_REQUEST_CANCELLED: "When a server abandons a response after
+     * partial processing, it SHOULD abort its response stream with" it), and the request's body with it ([endBody]). On a
+     * connection that is gone nothing is sent, and what of the body had arrived stays readable, as in [connectionEnded].
+     * Every abnormal end goes through here. Session dispatcher only: [done] changes the session's maps and counters.
+     */
+    fun abandon(code: Long = Http3ErrorCode.REQUEST_CANCELLED) {
+        if (!session.quic.closed.isCompleted) {
+            runCatching { st.stopSendingAndReset(code) }
+            endBody(code)
+        }
         done()
+    }
+
+    /**
+     * The request's direction was stopped with [code]: its body fails as a read of the stopped stream does. A pump that
+     * waits for the body's reader learns of the stop here only: it is not reading the stream. No effect on a body that
+     * came whole. Any thread.
+     */
+    fun endBody(code: Long) {
+        bodyChannel.cancel(Http3Exception.fromQuic(QuicException.StreamError.Stopped(st.id, code, Initiator.Local)))
     }
 
     private val datagramChannel = if (hasDatagramSemantics(method, protocol)) session.datagrams.register(st.id) else null
@@ -811,6 +842,7 @@ internal class ServerRequestImpl(
             localHeaders = headers,
             isClient = false,
             onReset = { session.afterEnd.launch { done() } }, // as in reset(): also once the connection is gone
+            endInput = { endBody(it) },
             datagramsAllowed = datagramChannel != null,
         )
     }
@@ -909,7 +941,7 @@ internal class ServerRequestImpl(
             // before a 2xx the engine's reset of an unanswered request applies, and a 400 the accept sent stays unreset
             when {
                 s != null -> s.abandon(e, closeConnect = true)
-                tunnel -> session.afterEnd.launch { abortInternal() }
+                tunnel -> session.afterEnd.launch { abandon() }
             }
             throw e
         }
@@ -986,7 +1018,7 @@ internal class ServerRequestImpl(
         try {
             validateFields(status, headers)
         } catch (e: IllegalArgumentException) {
-            withContext(session.dispatcher) { abortInternal() }
+            withContext(session.dispatcher) { abandon() }
             throw e
         } // done() touches session state: on its dispatcher
         // a step of the session's: claiming the response, its HEADERS and its writer are one move for the request's state,
@@ -1040,7 +1072,7 @@ internal class ServerRequestImpl(
                 // last: nothing fails once the writer and its pump exist
                 ResponseWriterImpl(session, st, this@ServerRequestImpl, discardBody = discard, declaredLength = declared, tunnel = tunnel)
             } catch (e: Throwable) {
-                abortInternal()
+                abandon()
                 throw e
             }
         }
@@ -1055,22 +1087,13 @@ internal class ServerRequestImpl(
      */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // getCompleted of a step that completed
     private fun respondAbandoned(step: Deferred<ResponseWriterImpl>) {
-        abortInternal()
+        abandon()
         step.invokeOnCompletion { failure -> if (failure == null) step.getCompleted().sendSideReset() }
     }
 
     /** The client's STOP_SENDING behind a failed write. */
     private fun stoppedByPeer(e: Throwable): Boolean =
         (H3Session.transportCause(e) as? QuicException.StreamError.Stopped)?.initiator == Initiator.Peer
-
-    /** Session dispatcher only: [done] changes the session's maps and counters. */
-    private fun abortInternal() {
-        // RFC 9114 section 4.1.1: "When a server abandons a response after partial processing, it SHOULD abort its response
-        // stream with the error code H3_REQUEST_CANCELLED"
-        runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
-        runCatching { st.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }
-        done()
-    }
 
     /**
      * Response fields: no pseudo-headers, no connection-specific fields, and no `te` (a request-only field, RFC 9110 section
@@ -1143,8 +1166,8 @@ internal class ServerRequestImpl(
 
     override fun reset(code: Long) {
         resetByApplication = true
-        st.reset(code)
-        st.stopSending(code)
+        st.stopSendingAndReset(code) // both directions, in one packet
+        endBody(code)
         // on the session's dispatcher, in afterEnd: a launch into the session's scope after the connection ended never runs,
         // and the request stayed registered
         session.afterEnd.launch { done() }
@@ -1270,8 +1293,20 @@ internal class ResponseWriterImpl(
                 // the application's content failed mid-body, a channel cancelled with a CancellationException included: the
                 // response is abandoned after partial processing, "it SHOULD abort its response stream with the error code
                 // H3_REQUEST_CANCELLED" (RFC 9114 section 4.1.1); never left without a FIN or a reset
-                if ((ofApplication || H3Session.transportCause(e) == null) && channel.closedCause !is SendSideReset) {
-                    runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
+                val contentFailed = ofApplication || H3Session.transportCause(e) == null
+                when {
+                    // the stream's owner reset the sending half with a code of its own, and ends the other half itself
+                    channel.closedCause is SendSideReset -> {}
+
+                    // the request's other direction ends too: the client is not left uploading to an exchange that is over.
+                    // Not a tunnel the client stopped: its other direction goes on to its own end
+                    request != null && (contentFailed || !tunnel) -> {
+                        request.abandon()
+                    }
+
+                    contentFailed -> {
+                        runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
+                    }
                 }
                 abandoned = if (ofApplication) ownFailure(e, "the content's source") else session.map(e)
                 channel.cancel(keptCause(abandoned))
@@ -1330,9 +1365,7 @@ internal class ResponseWriterImpl(
     private suspend fun abandonCancelledFinish(e: CancellationException) {
         withContext(NonCancellable + session.dispatcher) {
             channel.cancel(keptCause(e)) // a pump still waiting for content ends too
-            runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
-            if (request != null) runCatching { st.stopSending(Http3ErrorCode.REQUEST_CANCELLED) } // as abortInternal
-            request?.done()
+            request?.abandon() ?: runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
         }
     }
 
@@ -1358,9 +1391,8 @@ internal class ResponseWriterImpl(
                         e
                     }
                 if (refused != null) {
-                    runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) } // abandoned after partial processing
-                    runCatching { st.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }
-                    request?.done()
+                    // abandoned after partial processing
+                    request?.abandon() ?: runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
                     throw refused
                 }
             }

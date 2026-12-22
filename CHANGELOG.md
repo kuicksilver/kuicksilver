@@ -169,6 +169,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: the memory unread message bodies hold is bounded by the connection's receive window plus at most 144 KiB per
+  stream. An HTTP/3 body took up to 1 MiB per stream out of the window, so the peer got its credit back before the
+  application had read anything.
+- HTTP/3: an exchange that ends early leaves nothing behind: the request's body fails with the code the stream was ended
+  with, and its reader inside the library ends, also when the application had stopped reading the body.
+  `Http3ServerRequest.awaitAbandoned` returns on a client's reset in that state too.
+- HTTP/3 server: a response that fails midway ends both directions of its stream (`H3_REQUEST_CANCELLED`, RFC 9114
+  section 4.1.1), so the client stops uploading. Only the response was reset.
 - HTTP/3: the HEADERS frames of a server's exchange go out whole and one after another. A caller of
   `sendInformational` cancelled while the client gave no credit could leave the frame without its payload, which the
   final response then supplied: the client closed the connection with an error. The interim response is now written to
