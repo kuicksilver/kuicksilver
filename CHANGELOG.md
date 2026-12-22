@@ -33,6 +33,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Documentation site: "RFC 9000 section 9.6" and the like in the guide's text link the RFC compliance page of that RFC, at the first requirement of that section, for every RFC that has one.
 - Documentation site: the guide's index page shows the dependency block of its version (a development build says it is not on Maven Central) and says in one line what each page answers.
 - Documentation site: pages for Install, Which module, Samples, Status and stability and the changelog (one page per release), made from `docs/install.md`, `README.md`, `samples/README.md`, `docs/stability.md` and `CHANGELOG.md`; they are in the search and the sidebar, the changelog also in the header.
+- Documentation site, for programs that read Markdown: every guide page is also there as Markdown, at the page's
+  address with .md for .html (announced with `<link rel="alternate" type="text/markdown">`), per version, with the version
+  to install and its links resolved.
+- Documentation site: `llms.txt`, `llms-small.txt`, `llms-full.txt` and `llms-spec.txt` per version, their links to the
+  pages of that version; those at the site's root are the latest release's. `llms.txt` lists the short file first and says
+  how big the full one is.
 - Documentation site: the sidebar is grouped by task (Get started, Ktor client, Ktor server, Platforms, Protocols, Operations, Migrating, Reference) and lists the RFC compliance pages; no page changed its address.
 - Documentation site: the development snapshot's banner names the short commit hash (the full one in its tooltip and, on guide and API pages, a link to the commit), so it fits a phone line.
 - Documentation site: when the latest release has no "How we verify" pages, the landing page links those of the development snapshot, marked "(dev)".
@@ -2320,7 +2326,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   identity `Kuicksilver <hello@kuicksilver.io>` that release tags and the Swift package's commits and tags carry, so that
   GitHub can show them as Verified), and required by
   `local-release.sh` (docs/process.md, "Privacy pre-push hook"). `tools/check/build-paths.py` also refuses temporary
-  directories (`/tmp/`, `/var/folders/`, ...), home-relative paths, and the user, host and configured names, looked up
+  directories (`/tmp`, `/var/folders`, ...), home-relative paths, and the user, host and configured names, looked up
   at scan time. 0.3.0-rc1 goes to Maven Central with `--central-prerelease` instead (docs/release.md,
   "Prereleases on Maven Central").
 - Build: `tools/ci/lint-gates.sh` holds the cheap checks of the CI `lint` job (no Gradle, no network) in one list, by

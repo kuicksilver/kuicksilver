@@ -409,8 +409,8 @@ The documentation around it:
   block names the prerelease itself, so that it resolves; the release commit puts the final version there, and the
   script refuses the release until it does. The same commit sets `tools/docs/published-version`, the one place that
   holds the version the documentation site tells readers to install: whatever version the Markdown of the guide names,
-  `tools/docs/site.py` writes this one into the install snippets of `/dev/` and of the site's `llms*.txt`, and a
-  release's own version into the snippets of its pages. It never names a version that does not resolve yet;
+  `tools/docs/site.py` writes this one into the install snippets of `/dev/`, and a release's own version into the
+  snippets of its pages, their Markdown copies and its `llms*.txt` (the site's root has the latest release's). It never names a version that does not resolve yet;
   `tools/docs/site-test.sh` fails while the quickstart's block names another prerelease, and the site build while a
   page's snippet names another version than it should.
 - **Text a release froze.** A tag's guide says what was true before the release ("will be on Maven Central"). What became

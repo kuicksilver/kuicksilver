@@ -522,7 +522,6 @@ _STR = rf'(<span class="tok-s">)?"({_V})"((?:</span>)?)'
 SWIFT = re.compile(rf'(kuicksilver-swift"(?:</span>)?, )(?:\.upToNextMinor\(from: {_STR}\)|exact: {_STR})')
 DOWNLOAD = re.compile(rf"(/releases/download/v)({_V})(?=/)")
 PRE = re.compile(r"<pre\b.*?</pre>", re.S)
-FENCE = re.compile(r"^```.*?^```", re.S | re.M)
 
 
 def published():
@@ -560,11 +559,11 @@ def write_versions(text, version, block=PRE):
     return DOWNLOAD.sub(lambda m: m.group(1) + version, text)
 
 
-def version_problems(text, name, version):
+def version_problems(text, name, version, block=None):
     """What a page of the directory `name` says about versions that is not so: an install line with another version than
-    `version`, or its own release called not published."""
+    `version`, or its own release called not published. block: how a code block looks, when text is Markdown."""
     found = []
-    for b in PRE.findall(text):
+    for b in [m.group(0) for m in (block or PRE).finditer(text)]:
         found += [f"installs {m.group(0)}, not {version}" for m in COORDINATE.finditer(b)
                   if m.group(2) != version and not (m.group(2).endswith("-SNAPSHOT") and "mavenLocal" in text)]
         found += [f"installs the Swift package {m.group(3) or m.group(6)}, not {version}" for m in SWIFT.finditer(b)
@@ -572,7 +571,7 @@ def version_problems(text, name, version):
     found += [f"names the download of {m.group(2)}, not of {version}" for m in DOWNLOAD.finditer(text) if m.group(2) != version]
     if kind_of(name) in ("final", "prerelease"):
         plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", re.sub(r"<(script|style)\b.*?</\1>", "", text, flags=re.S)))
-        if re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\d),? (?:will be on Maven|is not (?:yet )?(?:on Maven|published)"
+        if re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\d),? (?:will be (?:published )?on Maven|is not (?:yet )?(?:on Maven|published)"
                      r"|is the release in preparation)", plain):
             found.append(f"says that {name} is not published")
     return found
@@ -852,10 +851,11 @@ def document(title, header_html, body, *, lang="en", head="", style=None, banner
     )
 
 
-def page(title, version, body, nav="", depth=2, banner="", toc="", section="guide"):
-    """A page of the guide (depth 2: <dir>/guide/<page>.html)."""
+def page(title, version, body, nav="", depth=2, banner="", toc="", section="guide", markdown=""):
+    """A page of the guide (depth 2: <dir>/guide/<page>.html). markdown: the file with its Markdown copy."""
     up = "../" * depth
-    return document(title, header(up, "../", section, version), body, head=NOINDEX if banner else "", banner=banner,
+    return document(title, header(up, "../", section, version), body, head=(NOINDEX if banner else "")
+                    + (f'<link rel="alternate" type="text/markdown" href="{markdown}">\n' if markdown else ""), banner=banner,
                     nav=nav, toc=toc)
 
 
@@ -995,6 +995,9 @@ GENERATED = {
 }
 GENERATED_START = {"samples/README.md": "samples"}   # a document whose address without an anchor leads to such a page
 HISTORY = "changelog"   # the page whose text names old versions on purpose: no version in it is rewritten or checked
+LLMS_FILES = ("llms.txt", "llms-small.txt", "llms-full.txt", "llms-spec.txt")   # for language-model readers (llmstxt.org)
+SITE = "https://kuicksilver.github.io/kuicksilver/"
+MAIN_LINK = re.compile(rf"{re.escape(REPO)}/(?:blob|tree)/main/([^\s)#]*)(#[^\s)]*)?")
 GENERATED_ANCHORS = {}   # (name, file, section) -> the heading ids of that section (a link to one goes to the page)
 MD_FENCE = re.compile(r"^(?: {0,3})(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.S | re.M)
 MD_LINK = re.compile(r"(\]\()([^)\s]+)((?:\s+\"[^\"]*\")?\))")
@@ -1003,25 +1006,13 @@ MD_CODE = re.compile(r"(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
 
 def outside_code(text, fn, spans=False):
     """fn applied to the Markdown between the fenced code blocks (spans: and between the code spans)."""
-    out, pos = [], 0
-    for m in MD_FENCE.finditer(text):
-        out += [fn(text[pos:m.start()]), m.group(0)]
-        pos = m.end()
-    out.append(fn(text[pos:]))
-    if not spans:
-        return "".join(out)
-
-    def between(part):
-        done, at = [], 0
-        for c in MD_CODE.finditer(part):
-            done += [fn(part[at:c.start()]), c.group(0)]
-            at = c.end()
-        return "".join(done + [fn(part[at:])])
-    out, pos = [], 0
-    for m in MD_FENCE.finditer(text):
-        out += [between(text[pos:m.start()]), m.group(0)]
-        pos = m.end()
-    return "".join(out + [between(text[pos:])])
+    def apply(part, code, inner):
+        out, at = [], 0
+        for m in code.finditer(part):
+            out += [inner(part[at:m.start()]), m.group(0)]
+            at = m.end()
+        return "".join(out + [inner(part[at:])])
+    return apply(text, MD_FENCE, (lambda part: apply(part, MD_CODE, fn)) if spans else fn)
 
 
 def _nav_listed(src):
@@ -1245,11 +1236,12 @@ def render_guide(src, dst, version, ref, banner="", rfc=None, borrowed_nav=False
     order = [p for _, ps, _ in groups for p in ps]
     splits = load_splits(src, names)
     rfcs = rfc_targets(rfc) if rfc else {}
-    parsed = {}
+    parsed, source = {}, {}
     for name in order:
         text = generated[name] if name in generated else open(os.path.join(src, name + ".md"), encoding="utf-8").read()
         text = re.sub(r"\A<!--.*?-->\s*", "", text, flags=re.S)   # the licence header comment
         text = GUIDE_MARKER.sub("", text)   # the `// guide:<page>:<name>` lines that tie a code block to its test
+        source[name] = text.split("\n")
         tokens = md.parse(text)
         label_cells(tokens)
         title, outline = None, []   # outline: (tag, id, text, token index)
@@ -1306,6 +1298,30 @@ def render_guide(src, dst, version, ref, banner="", rfc=None, borrowed_nav=False
         if owner is None or (not target and owner == here):
             return url
         return f"{owner}.html#{frag}"
+
+    def md_link(url, here):
+        """A link of a page for its Markdown copy: where the page's own leads, a page of the guide as its Markdown."""
+        return re.sub(r"^([a-z0-9-]+)\.html(?=#|$)", r"\1.md", relocate(rewrite(url, src, names, ref), here))
+
+    def markdown(here, lines, head="", tail=""):
+        """The Markdown copy of the page `here` (here.md, beside here.html): head, its lines of the source with the links
+        resolved, tail."""
+        body = outside_code("\n".join(lines), lambda s: re.sub(r"<!--.*?-->\n?", "", s, flags=re.S))
+        body = outside_code(body, lambda s: MD_LINK.sub(lambda m: m.group(1) + md_link(m.group(2), here) + m.group(3), s), spans=True)
+        write(os.path.join(dst, here + ".md"), f"{head}{body.strip()}\n{tail}\n---\n\nKuicksilver {version} documentation. "
+              "All pages: [index.md](index.md).\n")
+
+    for name in order:
+        title, tokens, outline = parsed[name]
+        line = lambda i: tokens[i].map[0] if i < len(tokens) else len(source[name])
+        first = cuts[name][0][2] if cuts.get(name) else len(tokens)
+        parts = "".join(f"- [{ptitle}]({part}.md)" + ("" if name == HISTORY else ": " + "; ".join(
+            text for tag, _, text, i in outline if a <= i < b and tag == "h2")) + "\n" for part, ptitle, a, b in cuts.get(name, []))
+        markdown(name, source[name][:line(first)],
+                 tail=f"\n## {'Releases' if name == HISTORY else 'The parts of this page'}\n\n{parts}" if parts else "")
+        for part, ptitle, a, b in cuts.get(name, []):
+            top = f"# Changes: {ptitle}" if name == HISTORY else f"# {ptitle}"
+            markdown(part, source[name][line(a) + (name == HISTORY):line(b)], f"{top}\n\nPart of [{title}]({name}.md).\n\n")
 
     pages = {}
     for name in order:
@@ -1412,7 +1428,7 @@ def render_guide(src, dst, version, ref, banner="", rfc=None, borrowed_nav=False
     for name, (title, body, outline) in pages.items():
         write(os.path.join(dst, name + ".html"),
               page(f"{title} - Kuicksilver {version}", version, body + pager(name), nav(name), banner=banner, toc=toc(outline),
-                   section="start" if f"guide/{name}.html" == QUICKSTART else
+                   markdown=name + ".md", section="start" if f"guide/{name}.html" == QUICKSTART else
                    "changelog" if name in [HISTORY, *family.get(HISTORY, [])] else "guide"))
     sections, outline = [], []
     for gi, (gtitle, ps, was) in enumerate(groups, 1):
@@ -1434,7 +1450,34 @@ def render_guide(src, dst, version, ref, banner="", rfc=None, borrowed_nav=False
             'The <a href="../api/index.html">API reference</a> documents every public declaration.</p>\n'
             + dep + "".join(sections))
     write(os.path.join(dst, "index.html"),
-          page(f"Guide - Kuicksilver {version}", version, body + pager("index"), nav("index"), banner=banner, toc=toc(outline)))
+          page(f"Guide - Kuicksilver {version}", version, body + pager("index"), nav("index"), banner=banner, toc=toc(outline),
+               markdown="index.md"))
+    listed = "".join(f"\n## {gtitle}\n\n" + "".join(
+        f"- [{titles[n]}]({n}.md)" + (f": {about[n]}" if n in about else "") + "\n"
+        + "".join(f"  - [{titles[c]}]({c}.md)\n" for c in family[n]) for n in ps) for gtitle, ps, _ in groups)
+    dep = ("A development build: its artifacts are not on Maven Central.\n" if version.endswith("-SNAPSHOT") or banner else
+           f"```kotlin\n{INSTALL.format(v=version)}\n```\n")
+    write(os.path.join(dst, "index.md"), f"# Kuicksilver {version} guide\n\n{dep}{listed}")
+    here = os.path.basename(os.path.dirname(os.path.abspath(dst)))
+    for name in LLMS_FILES:   # the tree's own files, their links to the pages of this version
+        try:
+            with open(os.path.join(src, "..", "..", name), encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            continue
+
+        def site_link(m):
+            path, frag = m.group(1), m.group(2) or ""
+            if path in LLMS_FILES:
+                return f"{SITE}{here}/{path}" if os.path.isfile(os.path.join(src, "..", "..", path)) else m.group(0)
+            url = md_link(posixpath.relpath(path or ".", "docs/guide") + frag, "")
+            return url if SCHEME.match(url) else f"{SITE}{here}/guide/{url}"
+        text = MAIN_LINK.sub(site_link, text)
+        if name in ("llms.txt", "llms-small.txt"):
+            what = f"the development build of the main branch ({version})" if banner else f"Kuicksilver {version}"
+            text = re.sub(r"^(> .*\n)", lambda m: f"{m.group(1)}\nVersion: this file describes {what}. All versions: {SITE}\n",
+                          text, count=1, flags=re.M)
+        write(os.path.join(dst, "..", name), text)
 
 
 def render_rfc(src, dst, version, ref, guide_dst=None, banner=""):
@@ -1866,14 +1909,27 @@ def refresh(out, entries):
                     return f"<!--ksl:slink:{kind}-->{inner}<!--/ksl:slink-->"
 
                 text = SLINK.sub(slink, GLINK.sub(glink, VLINK.sub(vlink, REGION.sub(region, text))))
-                if rel.startswith("guide/") and not rel.startswith(f"guide/{HISTORY}"):
-                    text = write_versions(text, install)
+                if rel.startswith("guide/"):
+                    text = text if rel.startswith(f"guide/{HISTORY}") else write_versions(text, install)
                     for c in (c for c in fixes if c["page"] == rel):
                         if c["find"] in text:
                             text = text.replace(c["find"], c["replace"])
                         elif c["replace"] not in text:
                             print(f"site.py: {d}/{rel}: a correction of corrections.json finds nothing", file=sys.stderr)
                 write_if_changed(path, text)
+        copies = [os.path.join(base, "guide", f) for f in sorted(os.listdir(os.path.join(base, "guide")))
+                  if f.endswith(".md")] if os.path.isdir(os.path.join(base, "guide")) else []
+        for path in copies + [p for p in (os.path.join(base, n) for n in LLMS_FILES) if os.path.isfile(p)]:
+            rel = os.path.relpath(path, base).replace(os.sep, "/")
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            text = text if rel.startswith(f"guide/{HISTORY}") else write_versions(text, install, MD_FENCE)
+            for c in (c for c in fixes if c["page"] == rel):
+                if c["find"] in text:
+                    text = text.replace(c["find"], c["replace"])
+                elif c["replace"] not in text:
+                    print(f"site.py: {d}/{rel}: a correction of corrections.json finds nothing", file=sys.stderr)
+            write_if_changed(path, text)
         if marked:
             write_if_changed(os.path.join(base, SEARCH_INDEX), search_index(base))
 
@@ -1888,7 +1944,6 @@ HOME = "docs/site/home.html"   # the English landing page's text; its header com
 SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LANDINGS = [("en", "", "English", None), ("ru", "ru/", "Русский", "docs/site/landing-ru.html"),
             ("zh-CN", "zh/", "简体中文", "docs/site/landing-zh-CN.html")]
-LLMS_FILES = ("llms.txt", "llms-small.txt", "llms-full.txt")
 CODE_BLOCK = re.compile(r'<pre><code class="language-(\w+)">(.*?)</code></pre>', re.S)
 
 
@@ -2079,9 +2134,19 @@ def landing(out):
         write(os.path.join(out, prefix, "index.html"),
               document("Kuicksilver", top, rows(body), lang=code, labels=labels, main_class="landing"))
     for name in LLMS_FILES:
-        if os.path.isfile(os.path.join(SOURCE_ROOT, name)):
+        if has(latest, name):   # the latest release's, their links to /latest/, which stays its address
+            with open(os.path.join(out, latest, name), encoding="utf-8") as f:
+                write(os.path.join(out, name), f.read().replace(f"{SITE}{latest}/", f"{SITE}latest/"))
+        elif os.path.isfile(os.path.join(SOURCE_ROOT, name)):   # published before each version had its own
             with open(os.path.join(SOURCE_ROOT, name), encoding="utf-8") as f:   # main's text: the version of dev's pages
-                write(os.path.join(out, name), write_versions(f.read(), install_version(DEV, entries), FENCE))
+                write(os.path.join(out, name), write_versions(f.read(), install_version(DEV, entries), MD_FENCE))
+    if has(".", "llms.txt") and has(".", "llms-small.txt"):   # a release from before llms-small.txt does not name it
+        with open(os.path.join(out, "llms.txt"), encoding="utf-8") as f:
+            text = f.read()
+        if "llms-small.txt" not in text:
+            write(os.path.join(out, "llms.txt"), re.sub(r"^- \[", f"- [Short reference]({SITE}llms-small.txt): dependencies, a first client "
+                                                        "and server, the defaults and the limits in one short file: read this "
+                                                        "first\n- [", text, count=1, flags=re.M))
     write(os.path.join(out, VERSIONS_JS), versions_js(entries, [e["dir"] for e in entries if os.path.isfile(os.path.join(out, e["dir"], "verify", "index.html"))]))
     write(os.path.join(out, "404.html"), not_found(out, entries, latest))
     write(os.path.join(out, ".nojekyll"), "")
@@ -2209,11 +2274,52 @@ def check(out, version=None, baseline=None, undocumented=None, sources=None):
                     into.append((rel, url))
                 elif frag and "/guide/" in dest.replace(os.sep, "/") and dest.endswith(".html") and frag not in parse(dest).ids:
                     into.append((rel, f"{url} (no anchor #{frag})"))
+    # the Markdown copies of the guide's pages and the llms files: every link into the site leads somewhere (an anchor: one
+    # of the page beside the copy), and their install lines name the version the pages do
+    copies = 0
+    for d, dirs, files in os.walk(out):
+        dirs[:] = [x for x in dirs if x != "api"]
+        for f in sorted(files):
+            if not (f in LLMS_FILES or f.endswith(".md") and os.path.basename(d) == "guide"):
+                continue
+            copies += 1
+            path = os.path.join(d, f)
+            rel = os.path.relpath(path, out).replace(os.sep, "/")
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            urls = []
+            outside_code(text, lambda s: urls.extend(m.group(2) for m in MD_LINK.finditer(s)) or s, spans=True)
+            for url in urls:
+                target, _, frag = url.partition("#")
+                away = re.match(rf"{re.escape(REPO)}/blob/[^/]+/docs/guide/([a-z0-9-]+)\.md$", target)
+                guide_dir = d if f.endswith(".md") else os.path.join(d, "guide")
+                if away and d != out and os.path.isfile(os.path.join(guide_dir, away.group(1) + ".md")):
+                    broken.append((rel, f"{url}: this version has the page"))
+                if target.startswith(SITE):
+                    dest = os.path.join(out, unquote(target[len(SITE):]))
+                elif SCHEME.match(url) or not target:
+                    dest = path if not target and f.endswith(".md") else None
+                else:
+                    dest = os.path.normpath(os.path.join(d, unquote(target)))
+                if dest is None:
+                    continue
+                if os.path.isdir(dest):
+                    dest = os.path.join(dest, "index.html")
+                if not os.path.isfile(dest):
+                    broken.append((rel, url))
+                elif frag and dest.endswith(".md") and frag not in parse(dest[:-3] + ".html").ids:
+                    broken.append((rel, f"{url} (no anchor #{frag})"))
+            top = rel.split("/", 1)[0]
+            if d == out and not os.path.isfile(os.path.join(out, latest, f)):   # main's text: the version of dev's pages
+                top = DEV
+                install.setdefault(DEV, install_version(DEV, entries))
+            if not f.startswith(HISTORY):
+                broken.extend((rel, p) for p in version_problems(text, names.get(top, latest), install.get(top, install["latest"]), MD_FENCE))
     for rel, url in broken:
         print(f"broken link: {rel}: {url}")
     for rel, url in sorted(set(api_broken)):
         print(f"api reference (KDoc): broken link {rel}: {url}", file=sys.stderr)
-    print(f"site.py check: {len(parsed)} pages, {len(broken)} broken links ({len(api_broken)} inside the API reference)",
+    print(f"site.py check: {len(parsed)} pages and {copies} Markdown and llms files, {len(broken)} broken links ({len(api_broken)} inside the API reference)",
           file=sys.stderr)
     failed = bool(broken)
     if baseline:

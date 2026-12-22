@@ -568,7 +568,7 @@ rm "$gp/docs/stability.md"
   && pass "generated page: a tree without its source (an older tag with this nav.toml) builds without it" || fail "generated page without source"
 # whole documents and pieces of them as pages: a section with a page of its own is a link in the whole one, the changelog
 # is a page per release, links between the documents stay on the site, old index anchors stay, the search finds them
-sm="$tmp/sitemap"; mkdir -p "$sm/docs/guide" "$sm/samples"; cp "$repo/docs/guide/"*.md "$sm/docs/guide/"
+gh=https://github.com/kuicksilver/kuicksilver/blob/main/; sm="$tmp/sitemap"; mkdir -p "$sm/docs/guide" "$sm/samples"; cp "$repo/docs/guide/"*.md "$sm/docs/guide/"
 printf '%s\n' '[[group]]' 'title = "All"' 'was = ["before"]' 'pages = ["quic", "tls", "notes", "install", "modules", "samples", "stability", "changelog"]' \
   '[about]' 'install = "How to add it."' > "$sm/docs/guide/nav.toml"
 printf '<!-- licence -->\n# Install\n\n## Gradle\n\nSee [modules](#modules), [status](stability.md) and [news](../CHANGELOG.md#fixed).\n\n```md\n## Modules\n[x](../CHANGELOG.md) <!-- kept -->\n```\n\n## Modules\n\nOne artifact, `[a](b.md)`.\n\n## Next\n\nDone.\n' > "$sm/docs/install.md"
@@ -576,7 +576,9 @@ printf '# Status and stability\n\n[install](install.md#gradle) [try](../README.m
 printf '# Readme\n\n## See it work\n\n[demo](samples/demo/README.md)\n\n## Other\n' > "$sm/README.md"
 printf '# Samples\n\nIntro.\n\n## Where the library comes from\n\nHere.\n\n## For maintainers\n\nNot shown.\n' > "$sm/samples/README.md"
 printf '# Changelog\n\n## [Unreleased]\n\n## [0.3.0] - 2027-01-02\n\n### Fixed\n\n- `one` of "io.kuicksilver:kuicksilver-bom:0.1.0"\n\n## [0.2.0] - 2026-10-18\n\n- two\n' > "$sm/CHANGELOG.md"
-smmsg="$("${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$sm/docs/guide" --out "$tmp/smout" 2>&1; "${site[@]}" index "$tmp/smout" 2>&1; "${site[@]}" check "$tmp/smout" 2>&1 >/dev/null || echo "check failed")"
+printf '# K\n\n> About.\n\n- [Small](%sllms-small.txt): first\n- [Q](%sdocs/guide/quic.md)\n- [I](%sdocs/install.md#gradle)\n- [S](%sSECURITY.md)\n' "$gh" "$gh" "$gh" "$gh" > "$sm/llms.txt"
+printf '# K\n\n> About.\n\n```kotlin\n"io.kuicksilver:kuicksilver-bom:0.1.0"\n```\n' > "$sm/llms-small.txt"
+smmsg="$("${site[@]}" build --version 0.3.0 --ref v0.3.0 --api "$tmp/api" --guide "$sm/docs/guide" --out "$tmp/smout" 2>&1; "${site[@]}" index "$tmp/smout" 2>&1; "${site[@]}" check "$tmp/smout" 2>&1 || echo "check failed")"
 smmsg="$smmsg$(python3 -I - "$tmp/smout/0.3.0" 2>&1 <<'PY' || echo "check failed"
 import os, sys
 d = sys.argv[1]; r = lambda n: open(os.path.join(d, "guide", n + ".html"), encoding="utf-8").read()
@@ -623,6 +625,56 @@ if [ -f "$g/quic-more.html" ] && [ ! -e "$g/quic-gone.html" ] && grep -q "has no
   && "${site[@]}" check "$tmp/splitout" >/dev/null 2>&1; then
   pass "split page: overview keeps every moved id and maps it, parts with their sections, links across parts and pages, sidebar and pager, an unknown anchor skipped with a warning"
 else fail "split page" "$spmsg"; fi
+# for programs that read Markdown: each guide page also as <page>.md beside it, announced in its head, and the llms files
+# per version; the links of both lead to the pages of that version, and `check` follows them
+"$py" -I -B - "$repo" context7.json "$sm" "$tmp/smout" "$tmp/splitout" <<'PY' && pass "Markdown copies and llms files: per version, links resolved, the version to install, the short file first; Context7 reads every source" || fail "Markdown copies and llms files"
+import json, os, re, sys
+repo, c7, src, out, split = sys.argv[1:]
+r = lambda *p: open(os.path.join(*p), encoding="utf-8").read()
+g = os.path.join(out, "0.3.0", "guide")
+for f in os.listdir(g):
+    if f.endswith(".html"):
+        assert os.path.isfile(os.path.join(g, f[:-5] + ".md")), f
+        assert f'<link rel="alternate" type="text/markdown" href="{f[:-5]}.md">' in r(g, f), f
+quic = r(g, "quic.md")
+assert quic.startswith("# QUIC with") and "[TLS](tls.md#trust-on-first-use)" in quic, quic[:400]
+assert "guide:quic:sample-marker" not in quic and "val shownToo = 1" in quic and "Copyright 2026" not in quic
+install = r(g, "install.md")
+assert "[modules](modules.md)" in install and "[status](stability.md)" in install and "[x](../CHANGELOG.md) <!-- kept -->" in install
+assert "[0.3.0 (2027-01-02)](changelog-0-3-0.md)" in r(g, "changelog.md") and "kuicksilver-bom:0.1.0" in r(g, "changelog-0-3-0.md")
+assert "- [Install](install.md): How to add it." in r(g, "index.md") and "kuicksilver-bom:0.3.0" in r(g, "index.md")
+part = r(split, "0.3.0", "guide", "quic-more.md")
+assert part.startswith("# More QUIC\n\nPart of [") and "](quic.md)" in part and "quic.md#limits-and-pipes" in part, part[:300]
+assert "- [More QUIC](quic-more.md): " in r(split, "0.3.0", "guide", "quic.md")
+assert "quic-more.md#a-third-level" in r(split, "0.3.0", "guide", "tls.md")
+site = "https://kuicksilver.github.io/kuicksilver/"
+own, root = r(out, "0.3.0", "llms.txt"), r(out, "llms.txt")
+assert "describes Kuicksilver 0.3.0." in own and f"({site}0.3.0/guide/install.md#gradle)" in own and f"({site}0.3.0/guide/quic.md)" in own, own
+assert "/blob/v0.3.0/SECURITY.md)" in own and f"({site}0.3.0/llms-small.txt)" in own and "blob/main" not in own
+assert "describes Kuicksilver 0.3.0." in root and f"({site}latest/guide/quic.md)" in root and f"{site}0.3.0/" not in root
+assert re.search(r"\]\(([^)]*)\)", root).group(1).endswith("llms-small.txt")
+assert "kuicksilver-bom:0.3.0" in r(out, "llms-small.txt")
+# Context7 reads the repository, not the site: the folders it is told to read hold every source of a guide page (the
+# files at the repository's root are read whatever the list says)
+c = json.loads(r(repo, c7)) if os.path.isabs(c7) else json.loads(r(os.getcwd(), c7))
+sources = ["docs/guide/quickstart.md", "docs/install.md", "docs/stability.md", "samples/README.md"]
+site_py = r(os.getcwd(), "tools/docs/site.py")
+sources += re.findall(r'\("([\w./-]+/[\w.-]+\.md)", ', site_py[site_py.index("GENERATED = {"):site_py.index("GENERATED_START")])
+for s in sources:
+    assert os.path.isfile(s) and any(s.startswith(f + "/") for f in c["folders"]), s
+    assert not any(s.startswith(f + "/") for f in c["excludeFolders"]) and os.path.basename(s) not in c["excludeFiles"], s
+PY
+agentneg() { # <name> <file> <sed expression> <expected>
+  local d="$tmp/aneg-$1" msg; cp -R "$tmp/smout" "$d"; sed "$3" "$tmp/smout/$2" > "$d/$2"
+  if msg="$("${site[@]}" check "$d" 2>/dev/null)"; then fail "negative_$1: check passed"
+  else case "$msg" in *"$2: $4"*) pass "negative_$1 fails the check" ;; *) fail "negative_$1" "$msg" ;; esac; fi
+}
+agentneg mdDeadLink 0.3.0/guide/quic.md 's/(tls\.md#/(gone.md#/' 'gone.md#trust-on-first-use'
+agentneg mdDeadAnchor 0.3.0/guide/quic.md 's/(tls\.md#[a-z-]*/(tls.md#gone/' 'tls.md#gone (no anchor #gone)'
+agentneg mdAway 0.3.0/guide/quic.md 's|(tls\.md#|(https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/docs/guide/tls.md#|' 'https://github.com/kuicksilver/kuicksilver/blob/v0.3.0/docs/guide/tls.md#trust-on-first-use: this version has the page'
+agentneg mdVersion 0.3.0/guide/index.md 's/kuicksilver-bom:0.3.0/kuicksilver-bom:0.2.0/' 'installs'
+agentneg llmsDeadLink llms.txt 's|latest/guide/quic\.md|latest/guide/gone.md|' 'https://kuicksilver.github.io/kuicksilver/latest/guide/gone.md'
+agentneg llmsVersion llms-small.txt 's/kuicksilver-bom:0.3.0/kuicksilver-bom:0.2.0/' 'installs'
 navneg badSplit "split 'quic' part 1: name (a new page name), title and from (a heading id) needed" \
   "$both"$'\n[[split]]\npage = "quic"\nparts = [{ name = "tls", title = "T", from = "content" }]'
 navneg missingPage "extra.md is in no group" "$both" extra
