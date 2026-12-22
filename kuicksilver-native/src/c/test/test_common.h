@@ -191,6 +191,15 @@ uint32_t ksl_udp_syscalls_for_test(ksl_udp *);
 uint32_t ksl_udp_recv_syscalls_for_test(ksl_udp *);
 void ksl_udp_fail_next_gso_for_test(ksl_udp *, int err);
 void ksl_udp_fail_next_send_for_test(ksl_udp *, int err);
+/* Linux and Apple: the next [times] GSO sends, or other sends, fail with err; the next receive fails with err; every receive fails
+   with err, that of the error queue too, until it is set to 0 */
+void ksl_udp_fail_gso_for_test(ksl_udp *, int err, int times);
+void ksl_udp_fail_send_for_test(ksl_udp *, int err, int times);
+void ksl_udp_fail_next_recv_for_test(ksl_udp *, int err);
+void ksl_udp_refuse_recv_for_test(ksl_udp *, int err);
+/* Apple: the socket sends as a Linux one with GSO and, with recverr, IP_RECVERR does (each segment leaves by its own sendmsg);
+   nothing on Linux */
+void ksl_udp_as_linux_for_test(ksl_udp *, int recverr);
 int ksl_udp_df_mode_for_test(int fd);
 void ksl_udp_refuse_probe_for_test(int on); /* Linux and Android: the system refuses probe mode (DO fallback) */
 int ksl_udp_autoflowlabel_for_test(int fd); /* Linux and Apple: IPV6_AUTOFLOWLABEL of the socket, -1 when unreadable */

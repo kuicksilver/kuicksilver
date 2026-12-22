@@ -12,6 +12,20 @@ struct ifaddrs *ksl_test_udp_ifs = NULL;
 #endif
 
 #ifdef KSL_UDP_ACCEL
+/* recvmsg on one of u's descriptors */
+static ssize_t recv_msg(ksl_udp *u, int fd, struct msghdr *m, int flags) {
+#ifdef KSL_TEST
+    int e = u->recv_refused ? u->recv_refused : u->fail_next_recv;
+    if (e) {
+        u->fail_next_recv = 0;
+        errno = e;
+        return -1;
+    }
+#else
+    (void)u;
+#endif
+    return recvmsg(fd, m, flags);
+}
 static uint32_t hand_out(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uint32_t *lens, uint8_t *addrs,
                          uint8_t *dsts, uint8_t *ecnv, uint32_t n, uint32_t from) {
     uint32_t filled = from;
@@ -33,16 +47,13 @@ static uint32_t hand_out(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps,
     }
     return filled;
 }
-/* An error the kernel queued for this socket rather than a fault of it: an ICMP message about a datagram we sent (port or host
-   unreachable, Packet Too Big; with IP_RECVERR it also sets sk_err, which recvmsg reports once) */
-static int icmp_errno(int e) {
-    return e == ECONNREFUSED || e == EHOSTUNREACH || e == ENETUNREACH || e == EMSGSIZE || e == EHOSTDOWN;
-}
 #ifdef __linux__
 /* Reads at most ERRQUEUE_BATCH messages of the error queue (MSG_ERRQUEUE never blocks). Packet Too Big from an ICMP or ICMPv6 sender
    goes to the ring with the quoted start of our datagram and its destination; every other entry (port unreachable, our own local
-   EMSGSIZE, other ICMP) is only taken off the queue. Without this a queued error kept POLLERR raised and the receive loop spinning. */
-static void drain_errqueue(ksl_udp *u, int fd) {
+   EMSGSIZE, other ICMP) is only taken off the queue. Without this a queued error kept POLLERR raised and the receive loop spinning.
+   0 when the queue was read (empty or not), else the errno that refused the read: it never reports sk_err, so a refusal is the
+   socket's own (a policy, a bad descriptor) */
+static int drain_errqueue(ksl_udp *u, int fd) {
     for (int i = 0; i < ERRQUEUE_BATCH; i++) {
         uint8_t data[KSL_UDP_PTB_QUOTE];
         struct sockaddr_storage ss;
@@ -57,13 +68,13 @@ static void drain_errqueue(ksl_udp *u, int fd) {
         m.msg_iovlen = 1;
         m.msg_control = cbuf;
         m.msg_controllen = sizeof cbuf;
-        ssize_t r = recvmsg(fd, &m, MSG_ERRQUEUE | MSG_DONTWAIT);
+        ssize_t r = recv_msg(u, fd, &m, MSG_ERRQUEUE | MSG_DONTWAIT);
         KSL_COUNT(u->errqueue_reads);
         if (r < 0) {
             if (errno == EINTR)
                 continue;
-            return;
-        } /* EAGAIN: the queue is empty */
+            return errno == EAGAIN || errno == EWOULDBLOCK ? 0 : errno; /* EAGAIN: the queue is empty */
+        }
         for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
             if (!((c->cmsg_level == IPPROTO_IP && c->cmsg_type == IP_RECVERR) ||
                   (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_RECVERR)))
@@ -95,11 +106,17 @@ static void drain_errqueue(ksl_udp *u, int fd) {
             ksl_udp_push_ptb(u, data, (uint32_t)r < sizeof data ? (uint32_t)r : (uint32_t)sizeof data, dst, ee.ee_info);
         }
     }
+    return 0;
 }
 #else
-static void drain_errqueue(ksl_udp *u, int fd) {
-    (void)u;
+static int drain_errqueue(ksl_udp *u, int fd) {
     (void)fd;
+#ifdef KSL_TEST
+    return u->recv_refused;
+#else
+    (void)u;
+    return 0;
+#endif
 } /* Apple: no error queue; an unconnected socket gets no ICMP */
 #endif
 /* nanoseconds since an arbitrary fixed point, never going back */
@@ -299,7 +316,7 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
         m.msg_iovlen = 1;
         m.msg_control = cbuf;
         m.msg_controllen = sizeof cb.b;
-        ssize_t r = recvmsg(fds[cur], &m, MSG_DONTWAIT);
+        ssize_t r = recv_msg(u, fds[cur], &m, MSG_DONTWAIT);
         KSL_COUNT(u->recvs);
         if (r < 0 && errno == EINTR)
             continue;
@@ -356,14 +373,15 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
                 cur ^= 1;
             continue;
         }
-        /* an ICMP error about an earlier datagram (sk_err), not a broken socket: drain the queue it came with and go on */
-        if (r < 0 && icmp_errno(errno)) {
-            drain_errqueue(u, fds[cur]);
-            dropped++;
-            continue;
-        }
         if (r < 0) {
-            set_err(u, errno, "recvmsg");
+            int e = errno;
+            /* an ICMP error about an earlier datagram (sk_err, which recvmsg reports once), not a broken socket: drain the queue it
+               came with and go on. A socket whose error queue cannot be read either reports its own error (EACCES from a policy) */
+            if (icmp_errno(e) && drain_errqueue(u, fds[cur]) == 0) {
+                dropped++;
+                continue;
+            }
+            set_err(u, e, "recvmsg");
             rc = filled ? KSL_OK : KSL_ERROR;
             break;
         }

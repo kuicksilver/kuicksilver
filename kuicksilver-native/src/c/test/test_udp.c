@@ -420,6 +420,143 @@ static int burst_to_fresh(ksl_udp **r, ksl_udp **retired, int *n_retired, int s,
     }
     return whole;
 }
+/* n (at most 8) datagrams of len bytes from u to [to] in one call: its result, and in *sent the slots it accounts for */
+static int send_n(ksl_udp *u, const uint8_t to[KSL_UDP_ADDR_LEN], uint32_t n, uint32_t len, uint32_t *sent) {
+    uint8_t *bufs[8], addrs[8 * KSL_UDP_ADDR_LEN], ecns[8] = {0};
+    uint32_t lens[8];
+    for (uint32_t i = 0; i < n; i++) {
+        bufs[i] = calloc(1, len);
+        bufs[i][0] = (uint8_t)i;
+        lens[i] = len;
+        memcpy(addrs + i * KSL_UDP_ADDR_LEN, to, KSL_UDP_ADDR_LEN);
+    }
+    int r = ksl_udp_send(u, bufs, lens, addrs, ecns, n, sent);
+    for (uint32_t i = 0; i < n; i++)
+        free(bufs[i]);
+    return r;
+}
+/* the datagrams of one send_n that reach u, as a mask of their first bytes: waits for those of [want], then looks once more */
+static uint32_t recv_mask(ksl_udp *u, uint32_t want) {
+    uint8_t buf[2048], ra[KSL_UDP_ADDR_LEN], re[1];
+    uint8_t *bufs[1] = {buf};
+    uint32_t caps[1] = {sizeof buf}, lens[1], got = 0, mask = 0;
+    int64_t end = mono_ms() + 5000;
+    while ((mask & want) != want && mono_ms() < end)
+        if (ksl_udp_recv(u, bufs, caps, lens, ra, re, 1, &got, 200) == KSL_OK && got)
+            mask |= 1u << buf[0];
+    while (ksl_udp_recv(u, bufs, caps, lens, ra, re, 1, &got, 0) == KSL_OK && got)
+        mask |= 1u << buf[0];
+    return mask;
+}
+/* the errnos Linux gives a socket with IP_RECVERR for an ICMP or ICMPv6 message (icmp_err_convert, icmpv6_err_convert, and what
+   __udp4_lib_err sets for the other types) */
+static const int icmp_errnos[] = {ECONNREFUSED, EHOSTUNREACH, ENETUNREACH, EMSGSIZE,   EHOSTDOWN,
+                                  EACCES,       EPROTO,       ENOPROTOOPT, EOPNOTSUPP,
+#ifdef ENONET
+                                  ENONET
+#endif
+};
+#define N_ICMP_ERRNOS (sizeof icmp_errnos / sizeof icmp_errnos[0])
+static uint32_t errno_of(ksl_udp *u) {
+    uint8_t eo[300] = {0};
+    size_t en = 0;
+    ksl_udp_get(u, KSL_UDP_GET_ERROR, eo, sizeof eo, &en);
+    return rd32(eo);
+}
+/* Receiving: whatever ICMP message the kernel queued for the socket, the receive goes on; an error that is the socket's own fails
+   it. The errno is injected (KSL_TEST); the kernel's own path is ptb_child's */
+static void udp_recv_queued_error_cases(void) {
+    uint8_t ld[KSL_UDP_ADDR_LEN], le[KSL_UDP_ADDR_LEN];
+    ksl_udp *d = open_lo(KSL_UDP_DF, ld), *e = open_lo(0, le);
+    CHECK(d && e, "sockets for the queued-error cases");
+    if (d && e) {
+        /* udp_recv_goes_on_after_every_icmp_errno: alone it is a timeout, before a queued datagram that datagram comes out */
+        int timeout = 1, next = 1;
+        for (size_t i = 0; i < N_ICMP_ERRNOS; i++) {
+            ksl_udp_fail_next_recv_for_test(d, icmp_errnos[i]);
+            if (recv1(d, 0) != 0) {
+                timeout = 0;
+                printf("    errno %d failed the receive\n", icmp_errnos[i]);
+            }
+            uint32_t sent = 0;
+            ksl_udp_fail_next_recv_for_test(d, icmp_errnos[i]);
+            next &= send_n(e, ld, 2, 100, &sent) == KSL_OK && recv_mask(d, 3) == 3;
+        }
+        CHECK(timeout, "udp_recv_goes_on_after_every_icmp_errno: a timeout, not a socket error");
+        CHECK(next, "udp_recv_goes_on_after_every_icmp_errno: the datagrams behind it come out");
+        /* negative_udp_recv_own_error_fails: no ICMP message gives these */
+        static const int own[] = {EBADF, ENOTCONN, ENOMEM, EINVAL};
+        for (size_t i = 0; i < sizeof own / sizeof own[0]; i++) {
+            ksl_udp_fail_next_recv_for_test(d, own[i]);
+            CHECK(recv1(d, 0) == -1 && errno_of(d) == (uint32_t)own[i], "negative_udp_recv_own_error_fails");
+        }
+        /* negative_udp_recv_refused_for_good_fails: a policy that refuses every recvmsg answers EACCES too, and the read of the
+           error queue tells it from an ICMP message: the call fails with that errno and does not turn until its deadline */
+        ksl_udp_refuse_recv_for_test(d, EACCES);
+        uint32_t s0 = ksl_udp_recv_syscalls_for_test(d);
+        CHECK(recv1(d, 60000) == -1 && errno_of(d) == EACCES, "negative_udp_recv_refused_for_good_fails");
+        CHECK(ksl_udp_recv_syscalls_for_test(d) - s0 == 1, "negative_udp_recv_refused_for_good_fails: after one read");
+        ksl_udp_refuse_recv_for_test(d, 0);
+        CHECK(xfer(e, d, ld, NULL, 0, 1, 100, NULL, NULL, NULL) == 1, "the socket receives once it may");
+    }
+    if (d)
+        ksl_udp_close(d);
+    if (e)
+        ksl_udp_close(e);
+}
+/* Sending with GSO: an error that says nothing about GSO leaves it on. On Apple the socket stands in for a Linux one
+   (ksl_udp_as_linux_for_test); the errnos are injected on both. */
+static void udp_gso_error_cases(void) {
+    uint8_t lg[KSL_UDP_ADDR_LEN], lp[KSL_UDP_ADDR_LEN], lh[KSL_UDP_ADDR_LEN];
+    ksl_udp *g = open_lo(KSL_UDP_DF | KSL_UDP_GSO, lg), *p = open_lo(KSL_UDP_GSO, lp), *h = open_lo(0, lh);
+    CHECK(g && p && h, "sockets for the GSO error cases");
+    if (g && p && h) {
+        ksl_udp_as_linux_for_test(g, 1);
+        ksl_udp_as_linux_for_test(p, 0);
+    }
+    if (g && p && h && !(caps_of(g, NULL) & KSL_UDP_GSO))
+        printf("udp_gso_kept_*: SKIP (no UDP GSO in this kernel)\n");
+    else if (g && p && h) {
+        CHECK(ksl_udp_recverr_for_test(g) == 1 && ksl_udp_recverr_for_test(p) == 0, "IP_RECVERR with DF only");
+        uint32_t sent = 0, s0;
+        /* udp_gso_kept_on_every_icmp_errno: the errno is another datagram's: one datagram goes alone, the rest as a run again */
+        for (size_t i = 0; i < N_ICMP_ERRNOS; i++) {
+            ksl_udp_fail_gso_for_test(g, icmp_errnos[i], 1);
+            s0 = ksl_udp_syscalls_for_test(g);
+            int ok = send_n(g, lh, 6, 1000, &sent) == KSL_OK && sent == 6 && ksl_udp_syscalls_for_test(g) - s0 == 3 &&
+                     recv_mask(h, 0x3f) == 0x3f && (caps_of(g, NULL) & KSL_UDP_GSO);
+            CHECK(ok, "udp_gso_kept_on_every_icmp_errno");
+            if (!ok)
+                printf("    errno %d\n", icmp_errnos[i]);
+            /* the same errno on every GSO send of the batch */
+            ksl_udp_fail_gso_for_test(g, icmp_errnos[i], 5);
+            ok = send_n(g, lh, 6, 1000, &sent) == KSL_OK && sent == 6 && recv_mask(h, 0x3f) == 0x3f &&
+                 (caps_of(g, NULL) & KSL_UDP_GSO);
+            CHECK(ok, "udp_gso_kept_on_every_icmp_errno: met again and again");
+            ksl_udp_fail_gso_for_test(g, 0, 0);
+        }
+    }
+    if (g && h) {
+        /* udp_send_goes_on_after_every_icmp_errno: a send that meets the errno goes once more; one that meets it twice loses its slot */
+        ksl_udp_as_linux_for_test(g, 1);
+        for (size_t i = 0; i < N_ICMP_ERRNOS; i++) {
+            uint32_t sent = 0;
+            ksl_udp_fail_send_for_test(g, icmp_errnos[i], 1);
+            int once = send_n(g, lh, 1, 100, &sent) == KSL_OK && sent == 1 && recv_mask(h, 1) == 1;
+            ksl_udp_fail_send_for_test(g, icmp_errnos[i], 2);
+            int twice = send_n(g, lh, 1, 100, &sent) == KSL_OK && sent == 1 && recv_mask(h, 0) == 0;
+            CHECK(once && twice, "udp_send_goes_on_after_every_icmp_errno");
+            if (!once || !twice)
+                printf("    errno %d: once %d, twice %d\n", icmp_errnos[i], once, twice);
+        }
+    }
+    if (g)
+        ksl_udp_close(g);
+    if (p)
+        ksl_udp_close(p);
+    if (h)
+        ksl_udp_close(h);
+}
 #ifdef __linux__
 static uint16_t csum16(const uint8_t *p, size_t n) {
     uint32_t s = 0;
@@ -454,18 +591,20 @@ static int lo_set(int up, int mtu) {
     close(s);
     return ok ? 0 : -1;
 }
-/* Injects, through a raw socket, an ICMP "fragmentation needed" (next-hop MTU 1300) quoting the IP and UDP header of a datagram
-   [from] -> 127.0.0.1:4433 and 32 bytes of its payload (0x40..0x5f). 0 when sent */
-static int inject_ptb(const uint8_t from[KSL_UDP_ADDR_LEN]) {
+/* Injects, through a raw socket, the ICMP message [type], [code] (next-hop MTU 1300 in a "fragmentation needed", 3 and 4) quoting the
+   IP and UDP header of a datagram [from] -> 127.0.0.1:4433 and 32 bytes of its payload (0x40..0x5f). 0 when sent */
+static int inject_icmp(const uint8_t from[KSL_UDP_ADDR_LEN], uint8_t type, uint8_t code) {
     int raw = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
     if (raw < 0)
         return -1;
     uint8_t pkt[8 + 20 + 8 + 32];
     memset(pkt, 0, sizeof pkt);
-    pkt[0] = 3;
-    pkt[1] = 4;
-    pkt[6] = 1300 >> 8;
-    pkt[7] = 1300 & 0xff;
+    pkt[0] = type;
+    pkt[1] = code;
+    if (type == 3 && code == 4) {
+        pkt[6] = 1300 >> 8;
+        pkt[7] = 1300 & 0xff;
+    }
     uint8_t *ip = pkt + 8;
     ip[0] = 0x45;
     uint16_t tot = 20 + 8 + 1400;
@@ -501,6 +640,60 @@ static int inject_ptb(const uint8_t from[KSL_UDP_ADDR_LEN]) {
     close(raw);
     return w == (ssize_t)sizeof pkt ? 0 : -1;
 }
+static int inject_ptb(const uint8_t from[KSL_UDP_ADDR_LEN]) {
+    return inject_icmp(from, 3, 4);
+}
+/* inject_icmp over ::1: the ICMPv6 message [type], [code] quoting a datagram [from] -> [::1]:4433 (the kernel fills in the checksum) */
+static int inject_icmp6(const uint8_t from[KSL_UDP_ADDR_LEN], uint8_t type, uint8_t code) {
+    int raw = socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6);
+    if (raw < 0)
+        return -1;
+    uint8_t pkt[8 + 40 + 8 + 32];
+    memset(pkt, 0, sizeof pkt);
+    pkt[0] = type;
+    pkt[1] = code;
+    uint8_t *ip = pkt + 8, *uh = ip + 40;
+    ip[0] = 0x60;
+    ip[5] = 8 + 32;
+    ip[6] = IPPROTO_UDP;
+    ip[7] = 64;
+    ip[23] = 1; /* ::1 -> ::1 */
+    ip[39] = 1;
+    uh[0] = from[1];
+    uh[1] = from[2];
+    uh[2] = 4433 >> 8;
+    uh[3] = 4433 & 0xff;
+    uh[5] = 8 + 32;
+    struct sockaddr_in6 to;
+    memset(&to, 0, sizeof to);
+    to.sin6_family = AF_INET6;
+    to.sin6_addr.s6_addr[15] = 1;
+    ssize_t w = sendto(raw, pkt, sizeof pkt, 0, (struct sockaddr *)&to, sizeof to);
+    close(raw);
+    return w == (ssize_t)sizeof pkt ? 0 : -1;
+}
+/* Every ICMP message leaves the socket working, met first by a receive, then by a send: u is bound to [lu], [peer] (at [lp]) talks
+   to it. 0, or 1 not injected, 2 the receive failed, 3 no error was queued, 4 the next datagram did not arrive, 5 the batch was not
+   sent whole or did not arrive, 6 GSO withdrawn */
+static int icmp_met(ksl_udp *u, const uint8_t lu[KSL_UDP_ADDR_LEN], ksl_udp *peer, const uint8_t lp[KSL_UDP_ADDR_LEN],
+                    uint8_t type, uint8_t code) {
+    int (*inject)(const uint8_t *, uint8_t, uint8_t) = lu[0] == 4 ? inject_icmp : inject_icmp6;
+    uint32_t q0 = ksl_udp_errqueue_reads_for_test(u), gso = caps_of(u, NULL) & KSL_UDP_GSO, sent = 0;
+    if (inject(lu, type, code) != 0)
+        return 1;
+    for (int i = 0; i < 20 && ksl_udp_errqueue_reads_for_test(u) == q0; i++)
+        if (recv1(u, 50) != 0)
+            return 2;
+    if (ksl_udp_errqueue_reads_for_test(u) == q0)
+        return 3;
+    if (send1(peer, lu, 100) != 1 || recv1(u, 5000) != 100)
+        return 4;
+    if (inject(lu, type, code) != 0)
+        return 1;
+    if (send_n(u, lp, 6, 1000, &sent) != KSL_OK || sent != 6 || recv_mask(peer, 0x3f) != 0x3f)
+        return 5;
+    return gso && !(caps_of(u, NULL) & KSL_UDP_GSO) ? 6 : 0;
+}
 #ifdef __linux__
 /* flow_label_cases in a fresh user and network namespace whose net.ipv6.auto_flowlabels is 2 (labels only on request). Exit 0 pass,
    77 skip (no user namespace), 78 skip (/proc/sys read-only, as Docker mounts it), else the failed step. */
@@ -524,8 +717,8 @@ static int flow_label_child(void) {
 /* In a child inside a fresh user and network namespace (no root needed where unprivileged user namespaces are allowed):
    (1) a datagram over the interface MTU with DF is a local EMSGSIZE: counted by ksl_udp_emsgsize, its SO_EE_ORIGIN_LOCAL entry drained
        and never a Packet Too Big; (2) an ICMP "fragmentation needed" (MTU 1300) quoting a datagram of our socket, injected through a raw
-       socket, reaches ksl_udp_take_ptb with the MTU, the quoted payload and the original destination. Exit 0 pass, 77 skip, else the
-       failed step. */
+       socket, reaches ksl_udp_take_ptb with the MTU, the quoted payload and the original destination; (3) every other ICMP message, met by a
+       receive or by a send, leaves the socket working and GSO on. Exit 0 pass, 77 skip, else the failed step. */
 static int ptb_child(void) {
     if (unshare(CLONE_NEWUSER | CLONE_NEWNET) != 0)
         return 77;
@@ -598,6 +791,52 @@ static int ptb_child(void) {
         return 13;
     if (send1(b, la, 100) != 1 || recv1(a, 500) != 100)
         return 14; /* the socket still receives */
+    /* udp_recverr_every_icmp_message_keeps_socket: each errno the kernel gives an ICMP message, real or forged: protocol unreachable
+       (ENOPROTOOPT), source route failed (EOPNOTSUPP), source host isolated (ENONET), destination host unknown (EHOSTDOWN),
+       administratively prohibited (EHOSTUNREACH), parameter problem (EPROTO), time exceeded */
+    static const uint8_t v4_msgs[][2] = {{3, 2}, {3, 5}, {3, 8}, {3, 7}, {3, 13}, {12, 0}, {11, 0}};
+    for (size_t i = 0; i < sizeof v4_msgs / 2; i++) {
+        int r = icmp_met(a, la, b, lb, v4_msgs[i][0], v4_msgs[i][1]);
+        if (r) {
+            printf("    ICMP type %d code %d: %d\n", v4_msgs[i][0], v4_msgs[i][1], r);
+            fflush(stdout); /* the child leaves by _exit */
+            return 21;
+        }
+    }
+    /* more messages than one drain takes: the read of the last one it took leaves the next one's errno on the socket */
+    for (int i = 0; i < 20; i++)
+        if (inject_icmp(la, 3, 3) != 0)
+            return 22;
+    for (int i = 0; i < 20; i++)
+        if (inject_icmp(la, 3, 2) != 0)
+            return 22;
+    if (recv1(a, 50) != 0)
+        return 23;
+    if (send1(b, la, 100) != 1 || recv1(a, 5000) != 100)
+        return 24;
+    /* ICMPv6: administratively prohibited, policy failed and reject route (EACCES), beyond scope, parameter problem (EPROTO) */
+    uint8_t l6[KSL_UDP_ADDR_LEN] = {6}, m6[KSL_UDP_ADDR_LEN], n6[KSL_UDP_ADDR_LEN];
+    l6[18] = 1;
+    ksl_udp *c = ksl_udp_open(l6, KSL_UDP_DF | KSL_UDP_GSO, NULL, NULL, 0);
+    ksl_udp *d = ksl_udp_open(l6, 0, NULL, NULL, 0);
+    if (c && d) { /* no IPv6 here otherwise */
+        size_t n = 0;
+        ksl_udp_get(c, KSL_UDP_GET_LOCAL, m6, KSL_UDP_ADDR_LEN, &n);
+        ksl_udp_get(d, KSL_UDP_GET_LOCAL, n6, KSL_UDP_ADDR_LEN, &n);
+        static const uint8_t v6_msgs[][2] = {{1, 1}, {1, 5}, {1, 6}, {1, 2}, {4, 0}};
+        for (size_t i = 0; i < sizeof v6_msgs / 2; i++) {
+            int r = icmp_met(c, m6, d, n6, v6_msgs[i][0], v6_msgs[i][1]);
+            if (r) {
+                printf("    ICMPv6 type %d code %d: %d\n", v6_msgs[i][0], v6_msgs[i][1], r);
+                fflush(stdout);
+                return 25;
+            }
+        }
+    }
+    if (c)
+        ksl_udp_close(c);
+    if (d)
+        ksl_udp_close(d);
     ksl_udp_close(a);
     ksl_udp_close(b);
     return 0;
@@ -3507,8 +3746,9 @@ void run_udp(void) {
             if (code == 77)
                 printf("udp_recverr_ptb_parsed: SKIP (no unprivileged user namespace)\n");
             else {
-                CHECK(code == 0,
-                      "udp_recverr_local_emsgsize_queued + udp_recverr_ptb_parsed (child exit = failed step)");
+                CHECK(
+                    code == 0,
+                    "udp_recverr_local_emsgsize_queued + udp_recverr_ptb_parsed + udp_recverr_every_icmp_message_keeps_socket (child exit = failed step)");
                 if (code == 0)
                     printf("udp_recverr_ptb_parsed: OK\n");
             }
@@ -3552,6 +3792,8 @@ void run_udp(void) {
         }
 #endif
         CHECK(flow_label_cases() == 0, "udp_ipv6_flow_label: IPV6_AUTOFLOWLABEL on for IPv6 sockets");
+        udp_recv_queued_error_cases();
+        udp_gso_error_cases();
         udp_pktinfo_cases();
 #ifdef __APPLE__
         udp_pktinfo_interface_cases();

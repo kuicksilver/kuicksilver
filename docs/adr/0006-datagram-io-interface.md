@@ -109,11 +109,13 @@ Every send error falls into one of four classes, on every platform (POSIX codes 
    (`EINVAL` caused by the destination, `EAFNOSUPPORT`, `EADDRNOTAVAIL`, `EDESTADDRREQ`: port 0, link-local IPv6, a family the
    socket cannot reach) and transient ones (`EMSGSIZE`, `EPERM` after one retry, `EACCES`, `ENETUNREACH`, `EHOSTUNREACH`,
    `ENETDOWN`, `EHOSTDOWN`, `ENOMEM`, `ECONNREFUSED`). `EMSGSIZE` counts as sent: PMTUD learns from the loss. The `EPERM`
-   retry budget is restored after a successful send. On Windows the same set with Winsock codes (`WSAEMSGSIZE`,
+   retry budget is restored after a successful send. With `IP_RECVERR` (Linux, Android) an errno an ICMP message can set
+   (below) belongs to another datagram: the send goes once more, and one that meets such an errno again loses its slot. On Windows the same set with Winsock codes (`WSAEMSGSIZE`,
    `WSAEACCES`, `WSAENETUNREACH`, `WSAEHOSTUNREACH`, `WSAENOBUFS`, `WSAECONNRESET`, `WSAENETRESET`, `WSAECONNREFUSED`,
    `WSAENETDOWN`), without the `EPERM` retry.
 3. **Feature fallback** — the kernel refuses a feature, which is switched off for the socket and withdrawn from the
-   grant: `EIO`/`ENOTSUP` on a GSO send (the segments then go one by one); `EINVAL` on GSO only if the first segment then
+   grant: `EIO`/`ENOTSUP` on a GSO send (the segments then go one by one; with `IP_RECVERR`, `ENOTSUP`, which is
+   `EOPNOTSUPP` on Linux, is an ICMP message's errno and withdraws nothing); `EINVAL` on GSO only if the first segment then
    goes out alone; `EINVAL` on a single send with a mark only if the same datagram without the `IP_TOS` cmsg goes out. A
    repeated single send always decides between the feature and the destination, so a forged Initial from port 0 can
    neither switch ECN or GSO off nor abort a batch. `EINVAL`/`EMSGSIZE` on a run whose segment exceeds 1200 bytes (a
@@ -121,6 +123,14 @@ Every send error falls into one of four classes, on every platform (POSIX codes 
    `WSAEINVAL` the single-datagram probe pins on the USO cmsg, switch USO off; any other error resends that run one by one
    and keeps USO for the next run.
 4. **Socket error** — anything else is `KSL_ERROR` and fails the endpoint's send, not the process.
+
+Queued ICMP errors (Linux and Android, `IP_RECVERR`): the kernel sets the errno of an ICMP message on the socket and the
+next receive or send reports it once. One table (`icmp_errno`, `ksl_udp_internal.h`) holds every errno the kernel's ICMP
+and ICMPv6 conversions give: `ECONNREFUSED`, `EHOSTUNREACH`, `ENETUNREACH`, `EMSGSIZE`, `EHOSTDOWN`, `EACCES` (ICMPv6
+administratively prohibited, policy failed, reject route), `EPROTO` (parameter problem), `ENOPROTOOPT`, `EOPNOTSUPP` and
+`ENONET` (ICMPv4 unreachable codes 2, 5 and 8). The receive drains the error queue and goes on. A socket whose error
+queue cannot be read either reports its own error instead: `EACCES` from a policy (an LSM) that refuses every `recvmsg`
+is a socket error, not a call that turns until its deadline.
 
 Receive errors on Windows: `WSAENETDOWN`/`WSAENOBUFS` are a slice without data (`KSL_WANT_READ`), `WSAECONNRESET` is skipped
 and `SIO_UDP_CONNRESET`/`SIO_UDP_NETRESET` are off (an ICMP unreachable must not fail the next receive); `WSAEMSGSIZE`/

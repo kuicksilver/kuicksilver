@@ -131,7 +131,9 @@ struct ksl_udp {
     struct ksl_udp *base;
     int refs;
 #ifdef KSL_TEST
-    int fail_next_gso, fail_next_send; /* error injection, test builds only */
+    /* error injection, test builds only: the next fail_gso_times GSO sends (fail_send_times other sends) fail with that errno; the
+       next receive fails with fail_next_recv; with recv_refused every recvmsg fails, that of the error queue too (a policy) */
+    int fail_next_gso, fail_gso_times, fail_next_send, fail_send_times, fail_next_recv, recv_refused;
 #endif
 };
 /* the socket this object sends on is shut down: its own shutdown, or for a clone the socket's */
@@ -188,6 +190,19 @@ static inline void set_err(ksl_udp *u, int e, const char *what) {
     u->last_errno = (uint32_t)e;
     memcpy(u->last_msg, m, KSL_MSG);
     err_unlock(u);
+}
+
+/* Every errno Linux sets on a socket with IP_RECVERR / IPV6_RECVERR for an ICMP message (icmp_err_convert, icmpv6_err_convert, and what
+   __udp4_lib_err and __udp6_lib_err give the other types): it tells of an earlier datagram, or of none when the message is forged, and
+   never of the call that reports it. EACCES: ICMPv6 administratively prohibited, policy failed or reject route; EPROTO: a parameter
+   problem or an unknown ICMPv6 type; ENOPROTOOPT, EOPNOTSUPP, ENONET: ICMPv4 unreachable codes 2, 5 and 8 */
+static inline int icmp_errno(int e) {
+#ifdef ENONET /* Darwin has none */
+    if (e == ENONET)
+        return 1;
+#endif
+    return e == ECONNREFUSED || e == EHOSTUNREACH || e == ENETUNREACH || e == EMSGSIZE || e == EHOSTDOWN ||
+           e == EACCES || e == EPROTO || e == ENOPROTOOPT || e == EOPNOTSUPP;
 }
 
 static inline socklen_t to_sockaddr(const uint8_t a[KSL_UDP_ADDR_LEN], struct sockaddr_storage *ss) {

@@ -1046,11 +1046,36 @@ uint32_t ksl_udp_syscalls_for_test(ksl_udp *u) {
 uint32_t ksl_udp_recv_syscalls_for_test(ksl_udp *u) {
     return KSL_RELAXED(u->recvs) + KSL_RELAXED(u->polls);
 }
-void ksl_udp_fail_next_gso_for_test(ksl_udp *u, int err) {
+void ksl_udp_fail_gso_for_test(ksl_udp *u, int err, int times) {
     u->fail_next_gso = err;
+    u->fail_gso_times = times;
+}
+void ksl_udp_fail_send_for_test(ksl_udp *u, int err, int times) {
+    u->fail_next_send = err;
+    u->fail_send_times = times;
+}
+void ksl_udp_fail_next_gso_for_test(ksl_udp *u, int err) {
+    ksl_udp_fail_gso_for_test(u, err, 1);
 }
 void ksl_udp_fail_next_send_for_test(ksl_udp *u, int err) {
-    u->fail_next_send = err;
+    ksl_udp_fail_send_for_test(u, err, 1);
+}
+void ksl_udp_fail_next_recv_for_test(ksl_udp *u, int err) {
+    u->fail_next_recv = err;
+}
+void ksl_udp_refuse_recv_for_test(ksl_udp *u, int err) {
+    u->recv_refused = err;
+}
+void ksl_udp_as_linux_for_test(ksl_udp *u, int recverr) {
+#ifdef __linux__ /* the kernel has both; nothing to stand in for */
+    (void)u;
+    (void)recverr;
+#else
+    u->recverr = recverr;
+    u->gso_on = 1;
+    u->gso_max = GSO_SEGMENTS;
+    u->granted |= KSL_UDP_GSO;
+#endif
 }
 #ifdef __APPLE__
 void ksl_udp_age_ifs_for_test(ksl_udp *u, int64_t ms) {

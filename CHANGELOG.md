@@ -203,6 +203,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `VerifyReason.BadEncoding` under every trust, before a platform or application verifier is asked; the JDK and
   Android verifiers read only the certificate at the start and verified that prefix. In a handshake OpenSSL already
   refuses a certificate with bytes after it with `decode_error` (50).
+- Linux and Android, the accelerated socket: an ICMP error the system reports is a dropped datagram for the receive and
+  one more try for the send, whatever its type. A receive the system refuses for good (`EACCES` from a security policy)
+  still ends the endpoint with that error.
 - macOS, a server on `0.0.0.0` or `::`: it answers from an address added as an alias with a `255.255.255.255` netmask (the
   usual form for a further address of the same subnet). The address was taken for a broadcast address, so replies left from
   the interface's main address and a client of the alias dropped them (RFC 9000 section 9).
