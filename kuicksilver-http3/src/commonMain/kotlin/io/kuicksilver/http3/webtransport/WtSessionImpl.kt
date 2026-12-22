@@ -124,14 +124,17 @@ internal class WtSessionImpl(
                 ?: stream.useCapsuleProtocol(config)
         }
 
-    /** Capsules flow control sends, written in order by one writer ([start]): a later limit never overtakes an earlier one. */
-    private val capsulesOut = Channel<Capsule>(Channel.UNLIMITED)
+    /**
+     * Capsules flow control sends, handed to the CONNECT stream by one writer ([start]): a later limit never overtakes an
+     * earlier one. Bounded by itself, one of each type, as flow control never waits for the CONNECT stream.
+     */
+    private val capsulesOut = WtCapsulesOut()
 
     /** The session's flow control (section 5), or null when it is not enabled. Session dispatcher only. */
     internal val flow: WtSessionFlow? =
         if (flowEnabled) {
             // the session's RFC 9218 incremental parameter, read at every grant: in order, or shared between its streams
-            WtSessionFlow.of(h3, version, { capsulesOut.trySend(it) }, { stream.priority.incremental }) { blockedAtZero() }
+            WtSessionFlow.of(h3, version, { capsulesOut.put(it) }, { stream.priority.incremental }) { blockedAtZero() }
         } else {
             null
         }
@@ -239,7 +242,9 @@ internal class WtSessionImpl(
         if (flow != null) {
             watchers +=
                 h3.scope.launch {
-                    for (c in capsulesOut) {
+                    while (true) {
+                        val c = capsulesOut.take() ?: break
+                        beforeFlowCapsuleForTest?.invoke(c)
                         try {
                             capsules.send(c)
                         } catch (e: CancellationException) {
@@ -589,6 +594,9 @@ internal class WtSessionImpl(
      * waits for it: a test holds the caller here to have the opening end before that wait begins.
      */
     internal var openLaunchedForTest: (suspend (kotlinx.coroutines.Job) -> Unit)? = null
+
+    /** Test hook: runs before each flow-control capsule is handed to the CONNECT stream, on the session's dispatcher. */
+    internal var beforeFlowCapsuleForTest: (suspend (Capsule) -> Unit)? = null
 
     /** The streams of this session still tracked (a test hook). Session dispatcher only. */
     internal val trackedForTest: Int get() = streams.size

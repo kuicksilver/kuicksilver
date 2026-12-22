@@ -365,7 +365,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-17"></a>3.17 HTTP/3 and QPACK (RFC 9114 §10, RFC 9204 §7)
 
-<details><summary>144 controls in 46 test classes</summary>
+<details><summary>145 controls in 47 test classes</summary>
 
 - `BodyCancelTest`: `negative_aCancelledResponsePumpFailsTheBodyWithAKeptCause`
 - `CapsuleGapTest`: `negative_capsuleExactlyAtTheCeiling`
@@ -404,6 +404,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `WebTransportSessionTest`: `negative_acceptWithoutClientDatagramsIs400`, `negative_acceptWithoutClientResetStreamAtIsMalformed`, `negative_capsuleIncompatibleRequestIs400`, `negative_clientRefusesSecondSessionWithoutFlowControl`, `negative_draft02FormConnectOnANewerDraftIsMalformed`, `negative_draft16And02ClientWithoutResetStreamAtIsMalformedInDraft02FormToo`, `negative_draft16ConnectWithoutResetStreamAtIsMalformedEvenWithDraft02Offered`, `negative_secondSessionRejected`, `negative_unansweredConnectTimesOut`, `negative_wtProtocolOutsideOfferIsAlpnError`
 - `WebTransportSettingsTest`: `negative_draft02SettingAboveOneIsSettingsError`, `negative_wtEnabledAboveOneIsSettingsError`
 - `WebTransportStreamsTest`: `negative_codesAbove32BitsRefused`
+- `WtCapsulesOutTest`: `negative_oneCapsulePerTypeWaitsHoweverManyArePut`
 - `WtDraftVersionsTest`: `negative_clientWithoutWtSettingAndTheOlderTokenIsMalformed`, `negative_draft17SettingAboveOneFromTheServerIsSettingsError`, `negative_misplacedWtStreamSignalIsTheCodeOfTheConnectionsDraft`, `negative_tokenOfAnotherDraftIsMalformed`
 - `WtErrorCodesTest`: `negative_closeCapsuleMalformed`
 - `WtFailedEndTest`: `negative_aClientSessionBrokenByTheServerGivesItsSlotBack`, `negative_aPeerThatIgnoresOurStopSendingStillGivesTheSlotBack`, `negative_aServerSessionBrokenByTheClientGivesItsSlotBack`

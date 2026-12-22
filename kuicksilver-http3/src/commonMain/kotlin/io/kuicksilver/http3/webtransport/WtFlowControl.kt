@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -659,6 +660,48 @@ internal class WtSessionFlow(
 
         /** Why a session failed its flow control. */
         fun error(reason: String): WebTransportException = WebTransportException.FlowControl(reason)
+    }
+}
+
+/**
+ * The flow-control capsules a session has yet to hand to its CONNECT stream: at most one of each type, the latest, however
+ * long that stream takes none (the peer's QUIC credit for it has no deadline) and however often a limit moves meanwhile.
+ * Nothing is lost with the ones replaced: a later WT_MAX_DATA or WT_MAX_STREAMS is higher than, and stands for, every
+ * earlier one (sections 5.6.2, 5.6.4), and a blocked report only informs the peer of the limit reached last (sections
+ * 5.6.3, 5.6.5: "A sender is not required to send" them). A type keeps its place in the line when its value is replaced, so
+ * none waits behind another for good, and the values of one type go in the order they were made. One consumer; session
+ * dispatcher only.
+ */
+internal class WtCapsulesOut {
+    private val waiting = LinkedHashMap<Long, Capsule>()
+    private val filled = Channel<Unit>(Channel.CONFLATED)
+    private var closed = false
+
+    /** Capsules waiting (a test hook). */
+    val sizeForTest: Int get() = waiting.size
+
+    /** Has [c] sent, in place of one of its type still waiting; dropped once [close]d. Never waits. */
+    fun put(c: Capsule) {
+        if (closed) return
+        waiting[c.type] = c
+        filled.trySend(Unit)
+    }
+
+    /** Takes the next capsule, waiting for one; null once [close]d. Cancelled while it waits, it took nothing. */
+    suspend fun take(): Capsule? {
+        while (!closed) {
+            val types = waiting.keys.iterator()
+            if (types.hasNext()) return waiting.remove(types.next())
+            filled.receive()
+        }
+        return null
+    }
+
+    /** The session is over: what waits is dropped, and nothing more is taken. */
+    fun close() {
+        closed = true
+        waiting.clear()
+        filled.trySend(Unit)
     }
 }
 

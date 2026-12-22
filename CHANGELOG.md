@@ -804,6 +804,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   counts as sent in full, so that abandonment is counted (RFC 9114 section 10.5) and told to the handler.
 - WebTransport: a session that ended is let go with its streams, also when it opened or wrote streams, while its
   connection lives on.
+- WebTransport: the flow-control capsules that wait for a session's CONNECT stream are one of each type, the latest, so
+  what a session holds for them is bounded.
 - WebTransport, `reset(code, reliableOffset)` with an offset at or below the bytes already sent: on a session without
   WebTransport flow control, with output still buffered, the stream was reset with code 0 in place of the
   application's code and the output failed with an `IllegalArgumentException`; with flow control, the reset was not

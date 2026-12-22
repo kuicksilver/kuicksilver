@@ -264,7 +264,11 @@ share of controlled resources; this applies both to sending data and to opening 
   `SETTINGS_WT_MAX_SESSIONS` above 1); draft-02 has none; `Http3Endpoint` refuses settings whose sessions do not fit the
   QUIC limits, and the connection's receive window is kept at the open sessions' combined data limit
 - sending: a stream takes one of the peer's stream credits before it is opened; body bytes take session credit before
-  they are written; a blocked sender sends WT_STREAMS_BLOCKED / WT_DATA_BLOCKED once per limit; credit taken for bytes
+  they are written; a blocked sender sends WT_STREAMS_BLOCKED / WT_DATA_BLOCKED once per limit; while the CONNECT stream
+  takes no capsule, one of each type waits, the latest (a later limit stands for the earlier ones, and §5.6.3 and §5.6.5
+  leave the blocked reports optional), so what waits is bounded however often the limits move
+  (`webtransport.WebTransportFlowControlTest.negative_capsulesWaitingForTheConnectStreamStayOnePerType`,
+  `webtransport.WtCapsulesOutTest.*`); credit taken for bytes
   that never went out comes back by the stream's final size (`QuicStream.sentFinalSize`), and an open that never
   produced a stream the peer sees gives its slot back
 - receiving: every peer stream counts from the moment it reaches its session (accepted or not, and streams rejected
