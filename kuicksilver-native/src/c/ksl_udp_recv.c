@@ -15,9 +15,16 @@ struct ifaddrs *ksl_test_udp_ifs = NULL;
 /* recvmsg on one of u's descriptors */
 static ssize_t recv_msg(ksl_udp *u, int fd, struct msghdr *m, int flags) {
 #ifdef KSL_TEST
-    int e = u->recv_refused ? u->recv_refused : u->fail_next_recv;
+    int e = u->recv_refused;
+#ifdef __linux__
+    if (!(flags & MSG_ERRQUEUE))
+#endif
+    {
+        if (!e && (u->fail_recv_mask & 1))
+            e = u->fail_next_recv;
+        u->fail_recv_mask >>= 1;
+    }
     if (e) {
-        u->fail_next_recv = 0;
         errno = e;
         return -1;
     }
@@ -110,14 +117,10 @@ static int drain_errqueue(ksl_udp *u, int fd) {
 }
 #else
 static int drain_errqueue(ksl_udp *u, int fd) {
-    (void)fd;
-#ifdef KSL_TEST
-    return u->recv_refused;
-#else
     (void)u;
-    return 0;
-#endif
-} /* Apple: no error queue; an unconnected socket gets no ICMP */
+    (void)fd;
+    return ENOTSUP;
+} /* Apple: no error queue to read; an unconnected socket gets no ICMP */
 #endif
 /* nanoseconds since an arbitrary fixed point, never going back */
 static int64_t now_ns(void) {
@@ -273,7 +276,7 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
 #endif
     uint32_t filled = hand_out(u, bufs, caps, lens, addrs, dsts, ecnv, n, 0);
     int rc = KSL_OK;
-    uint32_t dropped = 0;
+    uint32_t dropped = 0, refused = 0; /* refused: reads in a row that answered an errno other than "empty" */
     /* the timeout is one deadline for the whole call, as in ksl_udp_win.c: a datagram dropped below does not restart the wait, else
        a trickle of empty datagrams (any off-path sender, spoofed or not) keeps the call from ever answering KSL_WANT_READ */
     const int64_t deadline = timeout_ms > 0 ? now_ns() + (int64_t)timeout_ms * 1000000 : 0;
@@ -320,6 +323,7 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
         KSL_COUNT(u->recvs);
         if (r < 0 && errno == EINTR)
             continue;
+        refused = r < 0 && errno != EAGAIN && errno != EWOULDBLOCK ? refused + 1 : 0;
         if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             empty |= 1 << cur;
             if (nfd == 2 && !(empty & (1 << (cur ^ 1)))) {
@@ -376,8 +380,9 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
         if (r < 0) {
             int e = errno;
             /* an ICMP error about an earlier datagram (sk_err, which recvmsg reports once), not a broken socket: drain the queue it
-               came with and go on. A socket whose error queue cannot be read either reports its own error (EACCES from a policy) */
-            if (icmp_errno(e) && drain_errqueue(u, fds[cur]) == 0) {
+               came with and go on. Without a queue to read (Apple, or a policy that refuses that read too) only an error that is gone
+               at the next read is passed over; one that stays is the socket's own (EACCES), and the call must not turn on it */
+            if (icmp_errno(e) && (drain_errqueue(u, fds[cur]) == 0 || refused == 1)) {
                 dropped++;
                 continue;
             }

@@ -129,9 +129,10 @@ Queued ICMP errors (Linux and Android, `IP_RECVERR`): the kernel sets the errno 
 next receive or send reports it once. One table (`icmp_errno`, `ksl_udp_internal.h`) holds every errno the kernel's ICMP
 and ICMPv6 conversions give: `ECONNREFUSED`, `EHOSTUNREACH`, `ENETUNREACH`, `EMSGSIZE`, `EHOSTDOWN`, `EACCES` (ICMPv6
 administratively prohibited, policy failed, reject route), `EPROTO` (parameter problem), `ENOPROTOOPT`, `EOPNOTSUPP` and
-`ENONET` (ICMPv4 unreachable codes 2, 5 and 8). The receive drains the error queue and goes on. A socket whose error
-queue cannot be read either reports its own error instead: `EACCES` from a policy (an LSM) that refuses every `recvmsg`
-is a socket error, not a call that turns until its deadline.
+`ENONET` (ICMPv4 unreachable codes 2, 5 and 8). The receive drains the error queue and goes on. Where no error
+queue can be read (Apple has none; a policy, an LSM, may refuse that read as every other `recvmsg`), such an errno is passed
+over once: the same call meeting an error again at its next read takes it for the socket's own and fails with it, so a lasting
+`EACCES` is a socket error on every platform, not a call that turns until its deadline.
 
 Receive errors on Windows: `WSAENETDOWN`/`WSAENOBUFS` are a slice without data (`KSL_WANT_READ`), `WSAECONNRESET` is skipped
 and `SIO_UDP_CONNRESET`/`SIO_UDP_NETRESET` are off (an ICMP unreachable must not fail the next receive); `WSAEMSGSIZE`/

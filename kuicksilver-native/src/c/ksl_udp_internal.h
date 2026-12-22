@@ -131,9 +131,11 @@ struct ksl_udp {
     struct ksl_udp *base;
     int refs;
 #ifdef KSL_TEST
-    /* error injection, test builds only: the next fail_gso_times GSO sends (fail_send_times other sends) fail with that errno; the
-       next receive fails with fail_next_recv; with recv_refused every recvmsg fails, that of the error queue too (a policy) */
+    /* error injection, test builds only: the next fail_gso_times GSO sends (fail_send_times other sends) fail with that errno; bit i
+       of fail_recv_mask: the read i reads from now fails with fail_next_recv; with recv_refused every recvmsg fails, that of the
+       error queue too (a policy) */
     int fail_next_gso, fail_gso_times, fail_next_send, fail_send_times, fail_next_recv, recv_refused;
+    uint32_t fail_recv_mask;
 #endif
 };
 /* the socket this object sends on is shut down: its own shutdown, or for a clone the socket's */

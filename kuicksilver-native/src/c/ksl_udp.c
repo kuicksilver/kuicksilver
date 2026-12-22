@@ -1060,8 +1060,12 @@ void ksl_udp_fail_next_gso_for_test(ksl_udp *u, int err) {
 void ksl_udp_fail_next_send_for_test(ksl_udp *u, int err) {
     ksl_udp_fail_send_for_test(u, err, 1);
 }
-void ksl_udp_fail_next_recv_for_test(ksl_udp *u, int err) {
+void ksl_udp_fail_recv_for_test(ksl_udp *u, int err, uint32_t mask) {
     u->fail_next_recv = err;
+    u->fail_recv_mask = mask;
+}
+void ksl_udp_fail_next_recv_for_test(ksl_udp *u, int err) {
+    ksl_udp_fail_recv_for_test(u, err, 1);
 }
 void ksl_udp_refuse_recv_for_test(ksl_udp *u, int err) {
     u->recv_refused = err;

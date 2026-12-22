@@ -484,18 +484,45 @@ static void udp_recv_queued_error_cases(void) {
         }
         CHECK(timeout, "udp_recv_goes_on_after_every_icmp_errno: a timeout, not a socket error");
         CHECK(next, "udp_recv_goes_on_after_every_icmp_errno: the datagrams behind it come out");
+        /* several in one call: with a datagram read between them each is passed over; two in a row are two ICMP messages where the
+           error queue can be read, and a socket error where there is none */
+        {
+            static uint8_t store[2][2048];
+            uint8_t *bufs[2] = {store[0], store[1]};
+            uint32_t caps[2] = {2048, 2048}, lens[2], got = 0, sent = 0;
+            uint8_t ra[2 * KSL_UDP_ADDR_LEN], re[2];
+            CHECK(send_n(e, ld, 2, 100, &sent) == KSL_OK && sent == 2, "two datagrams for one call");
+            ksl_udp_fail_recv_for_test(d, EHOSTUNREACH, 5);
+            CHECK(ksl_udp_recv(d, bufs, caps, lens, ra, re, 2, &got, 2000) == KSL_OK && got == 2,
+                  "udp_recv_goes_on_after_every_icmp_errno: again after a datagram, in the same call");
+            ksl_udp_fail_recv_for_test(d, EHOSTUNREACH, 3);
+#ifdef __linux__
+            CHECK(recv1(d, 0) == 0, "udp_recv_goes_on_after_every_icmp_errno: two in a row");
+#else
+            CHECK(recv1(d, 0) == -1 && errno_of(d) == EHOSTUNREACH,
+                  "negative_udp_recv_refused_for_good_fails: in a row");
+#endif
+        }
         /* negative_udp_recv_own_error_fails: no ICMP message gives these */
         static const int own[] = {EBADF, ENOTCONN, ENOMEM, EINVAL};
         for (size_t i = 0; i < sizeof own / sizeof own[0]; i++) {
             ksl_udp_fail_next_recv_for_test(d, own[i]);
             CHECK(recv1(d, 0) == -1 && errno_of(d) == (uint32_t)own[i], "negative_udp_recv_own_error_fails");
         }
-        /* negative_udp_recv_refused_for_good_fails: a policy that refuses every recvmsg answers EACCES too, and the read of the
-           error queue tells it from an ICMP message: the call fails with that errno and does not turn until its deadline */
-        ksl_udp_refuse_recv_for_test(d, EACCES);
-        uint32_t s0 = ksl_udp_recv_syscalls_for_test(d);
-        CHECK(recv1(d, 60000) == -1 && errno_of(d) == EACCES, "negative_udp_recv_refused_for_good_fails");
-        CHECK(ksl_udp_recv_syscalls_for_test(d) - s0 == 1, "negative_udp_recv_refused_for_good_fails: after one read");
+        /* negative_udp_recv_refused_for_good_fails: a system that refuses every recvmsg (a policy) may answer with an errno of the
+           table too. Where there is an error queue its read is refused as well, where there is none (Apple) nothing is read: the
+           same answer to the next read is the socket's own, and the call fails with it and does not turn until its deadline */
+        for (size_t i = 0; i < N_ICMP_ERRNOS; i++)
+            for (int wait = 0; wait <= 2000; wait += 2000) {
+                ksl_udp_refuse_recv_for_test(d, icmp_errnos[i]);
+                uint32_t s0 = ksl_udp_recv_syscalls_for_test(d);
+                int r = recv1(d, wait);
+                uint32_t reads = ksl_udp_recv_syscalls_for_test(d) - s0;
+                int ok = r == -1 && errno_of(d) == (uint32_t)icmp_errnos[i] && reads == 2;
+                CHECK(ok, "negative_udp_recv_refused_for_good_fails: with its errno, after two reads");
+                if (!ok)
+                    printf("    errno %d, timeout %d: %d after %u reads\n", icmp_errnos[i], wait, r, reads);
+            }
         ksl_udp_refuse_recv_for_test(d, 0);
         CHECK(xfer(e, d, ld, NULL, 0, 1, 100, NULL, NULL, NULL) == 1, "the socket receives once it may");
     }

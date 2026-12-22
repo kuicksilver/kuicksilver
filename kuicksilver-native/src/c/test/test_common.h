@@ -191,10 +191,12 @@ uint32_t ksl_udp_syscalls_for_test(ksl_udp *);
 uint32_t ksl_udp_recv_syscalls_for_test(ksl_udp *);
 void ksl_udp_fail_next_gso_for_test(ksl_udp *, int err);
 void ksl_udp_fail_next_send_for_test(ksl_udp *, int err);
-/* Linux and Apple: the next [times] GSO sends, or other sends, fail with err; the next receive fails with err; every receive fails
-   with err, that of the error queue too, until it is set to 0 */
+/* Linux and Apple: the next [times] GSO sends, or other sends, fail with err; the reads of the socket whose bit is set in mask
+   (bit 0: the next one) fail with err; the next read fails with err; every read fails with err, that of the error queue too, until
+   it is set to 0 */
 void ksl_udp_fail_gso_for_test(ksl_udp *, int err, int times);
 void ksl_udp_fail_send_for_test(ksl_udp *, int err, int times);
+void ksl_udp_fail_recv_for_test(ksl_udp *, int err, uint32_t mask);
 void ksl_udp_fail_next_recv_for_test(ksl_udp *, int err);
 void ksl_udp_refuse_recv_for_test(ksl_udp *, int err);
 /* Apple: the socket sends as a Linux one with GSO and, with recverr, IP_RECVERR does (each segment leaves by its own sendmsg);
