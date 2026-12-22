@@ -169,6 +169,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server engine: the engine removes the masking of every WebSocket frame a client sends, data and control, whatever
+  the masking key, and hands the frame to the session unmasked (RFC 6455 section 6.2).
 - Ktor engines: a WebSocket's output is ended by one coroutine at a time. The end of a session whose job was cancelled
   is carried out like any other, whatever the engine's own Pongs are doing, and the engines end the transport only once
   the coroutine that writes Pongs is over.

@@ -189,6 +189,9 @@ public const val DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE: Long = 16L shl 20
  * message is checked as it streams: it is handed on unmasked, in frames of at most 64 KiB (the first with its opcode,
  * the rest continuations), and none of the bytes that broke it.
  *
+ * Every frame is handed on unmasked, its mask bit clear (section 6.2: "A server MUST remove masking for data frames received
+ * from a client"), so the session's reader never meets a masking key.
+ *
  * The violations are not raised as Ktor's `ProtocolViolationException` in the reader: on its common (Kotlin/Native)
  * reader the session's `incoming` closes before its Close is queued, so an application closing at that moment sends
  * 1000 first, and ktor-io's `readAvailable` (its JVM reader) reports a cancelled channel as an ordinary end of stream.
@@ -306,7 +309,6 @@ private class InputGuard(
     private val header = ByteArray(MAX_HEADER)
     private val mask = ByteArray(4)
     private val control = ByteArray(MAX_CONTROL_PAYLOAD.toInt())
-    private val closeBody = ByteArray(MAX_CONTROL_PAYLOAD.toInt())
     private val utf8 = Utf8Validator()
     private var inMessage = false
     private var messageOpcode = 0
@@ -338,8 +340,9 @@ private class InputGuard(
         val b0 = input.readByte().toInt() and 0xff
         val b1 = input.readByte().toInt() and 0xff
         violation(b0, b1, rules)?.let { throw protocolError(it) }
+        // the header as it is handed on: without the masking key, which is removed from the payload here
         header[0] = b0.toByte()
-        header[1] = b1.toByte()
+        header[1] = (b1 and 0x7f).toByte()
         var n = 2
         var length = (b1 and 0x7f).toLong()
         val extended =
@@ -358,11 +361,7 @@ private class InputGuard(
         }
         val masked = b1 and 0x80 != 0
         if (masked) {
-            repeat(4) {
-                val b = input.readByte()
-                mask[it] = b
-                header[n++] = b
-            }
+            repeat(4) { mask[it] = input.readByte() }
         }
         if (length < 0) throw protocolError("a 64-bit length with its most significant bit set")
         // RFC 6455 section 5.2: "the minimal number of bytes MUST be used to encode the length"
@@ -389,19 +388,16 @@ private class InputGuard(
         if (length > MAX_CONTROL_PAYLOAD) throw protocolError("a control frame of $length bytes")
         val size = length.toInt()
         input.readFully(control, 0, size)
+        if (mask != null) unmask(control, size, mask, 0)
         if (opcode == OPCODE_CLOSE) {
-            control.copyInto(closeBody, 0, 0, size)
-            if (mask != null) unmask(closeBody, size, mask, 0)
-            checkCloseBody(closeBody, size)
+            checkCloseBody(control, size)
             peerClosed = true
             pongs?.peerClosed()
             onClose()
         }
         // RFC 6455 section 5.5.2: a Pong "as soon as is practical", "unless it already received a Close frame"
         if (opcode == OPCODE_PING && pongs != null && !peerClosed) {
-            val data = control.copyOf(size)
-            if (mask != null) unmask(data, size, mask, 0)
-            pongs.answer(data)
+            pongs.answer(control.copyOf(size))
             // after this side's Close the session's outgoing channel is closed: a session that answers Pings itself (Ktor's
             // default one) fails trying to, which ended it before the peer's Close. The Pong is the engine's alone then,
             // and the Ping is not handed on
@@ -460,26 +456,32 @@ private class InputGuard(
         messageBytes += length
         if (text) return textFrame(length, mask, fin)
         out.writeFully(header, 0, headerLength)
-        copyPayload(length)
+        copyPayload(length, mask)
         out.flush()
     }
 
     /**
-     * Hands [length] bytes of the input on as they are, each piece as it arrives. Not with ktor-io's `copyTo`: that cancels
+     * Hands [length] bytes of the input on, [mask] removed, each piece as it arrives. Not with ktor-io's `copyTo`: that cancels
      * its source when it fails or is cancelled, and the input is the engine's, which stops the peer itself (with its own
      * code, or after reading to the peer's end). A guard stopped inside a payload cancelled it: over HTTP/3 a STOP_SENDING
      * with H3_NO_ERROR, which could go out ahead of a cancelled call's H3_REQUEST_CANCELLED (RFC 9220 section 3) or right
      * after the server's FIN of an orderly close.
      */
-    private suspend fun copyPayload(length: Long) {
+    private suspend fun copyPayload(
+        length: Long,
+        mask: ByteArray?,
+    ) {
         val buf = buffer()
         var left = length
+        var position = 0L
         while (left > 0) {
             val n = input.readAvailable(buf, 0, minOf(left, buf.size.toLong()).toInt())
             // ktor-io's readAvailable answers an input that ended, or failed with a cause, with -1
             if (n < 0) throw input.closedCause ?: EOFException("the stream ended inside a frame")
+            if (mask != null) unmask(buf, n, mask, position)
             out.writeFully(buf, 0, n)
             out.flush()
+            position += n
             left -= n
         }
     }

@@ -3749,7 +3749,9 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.WebSocketFra
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.WebSocketInputRulesTest.binaryIsNotCheckedForUtf8
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.WebSocketInputRulesTest.checkedTextIsReframedInPiecesOf64KiB
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.WebSocketInputRulesTest.closeWithAValidCodePasses
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.WebSocketInputRulesTest.everyFrameIsHandedOnUnmasked
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.WebSocketInputRulesTest.inputFedByteByByte
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.WebSocketInputRulesTest.ktorsReaderGetsThePayloadWhateverTheKey
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.WebSocketInputRulesTest.messageAtTheLimitPasses
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.WebSocketInputRulesTest.negative_closeReasonNotUtf8ClosesWith1007
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.WebSocketInputRulesTest.negative_closeWithAOneByteBodyClosesWith1002
@@ -4683,6 +4685,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.TcpLimitsTest.
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.TcpLimitsTest.negative_perIpKeyNeverResolves
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.TcpLimitsTest.negative_serveFailureReturnsTheSlot
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.TcpLimitsTest.unknownAddressCountsOnlyAgainstTheConnectorLimit
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.WebSocketHeldEndTest.negative_noPongIsWrittenBesideTheEnginesEnd
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.WebTransportCreditStallTest.aStallIsReportedOnce
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.WebTransportCreditStallTest.negative_aSessionThatCannotSayIsNotWatched
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.WebTransportCreditStallTest.negative_nothingAfterTheHandlerEnded
