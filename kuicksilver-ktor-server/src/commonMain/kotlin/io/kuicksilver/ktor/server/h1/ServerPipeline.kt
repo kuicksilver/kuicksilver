@@ -117,6 +117,12 @@ internal class H1Connection(
      */
     @kotlin.concurrent.Volatile
     var writer: Job? = null
+
+    /**
+     * Completed once the pipeline is through with [input] and [output]: every response is written, or the connection is
+     * given up. The socket can close then; only handlers that had answered in full may still run ([startH1Pipeline]).
+     */
+    val served: CompletableJob = Job()
 }
 
 /**
@@ -578,11 +584,15 @@ internal class MalformedRequestBody(
  * [allowBareLf] (the engine's `http1 { allowBareLf }`) lets a bare LF end a line of a request head and of a trailer section (RFC
  * 9112 section 2.2 MAY); without it such a request gets 400 and the connection closes.
  *
+ * A client that goes away (its input fails) and one that stops reading (the send stall) end the connection and cancel the
+ * handlers still at work on a response, which nobody will get. A handler that has given its whole response is not
+ * cancelled, as over HTTP/2 and HTTP/3: it runs to its end, and so does the returned job, while [H1Connection.served]
+ * says that the connection itself is over. Cancelling the job (the server's hard stop) cancels every handler.
+ *
  * A request head is at most [maxHeadBytes] long, its request line at most [maxLineBytes], and it has at most
  * [maxFieldLines] field lines (the engine's `http1 { maxRequestHeadSize, maxRequestLineSize, maxFieldLines }`): 431 for the
  * first and the last, 414 (or 501, for a method that long) for the line, and the connection closes.
  */
-@OptIn(InternalAPI::class)
 internal fun CoroutineScope.startH1Pipeline(
     connection: H1Connection,
     timeout: Duration,
@@ -598,6 +608,84 @@ internal fun CoroutineScope.startH1Pipeline(
     handler: suspend H1RequestScope.(request: Request) -> Unit,
 ): Job =
     launch(PipelineName) {
+        // the handlers are this coroutine's children, not the reading's: what ends the connection cancels only those of them
+        // it concerns
+        val handlers = ArrayList<RunningHandler>()
+        val serving =
+            serveH1Requests(
+                this,
+                handlers,
+                connection,
+                timeout,
+                headerTimeout,
+                firstHeadTimeout,
+                draining,
+                maxHeadBytes,
+                sendTimeout,
+                newConnectionUntil,
+                allowBareLf,
+                maxLineBytes,
+                maxFieldLines,
+                handler,
+            )
+        // why the writer gave the connection up (idle, or a client that stopped reading), if it did
+        val givenUp =
+            try {
+                serving.await()
+                null
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                e
+            }
+        if (givenUp != null) handlers.cancelUnanswered(givenUp)
+        // a cancelled handler still ends its call (its cleanup, `requestEnded`) before the connection counts as over
+        for (h in handlers) if (!h.answered) h.job.join()
+        connection.served.complete()
+        if (givenUp != null) {
+            for (h in handlers) h.job.join()
+            throw givenUp
+        }
+    }.also { it.invokeOnCompletion { connection.served.complete() } } // also when it was cancelled before it ran
+
+/** A request's handler ([job]) and the channel of its [response]. */
+private class RunningHandler(
+    val job: Job,
+    private val response: ByteChannel,
+) {
+    /**
+     * The handler has given its response in full: the channel was ended, and not with a failure. What it still does is its own,
+     * and no end of the connection takes anything from its response any more.
+     */
+    val answered: Boolean get() = response.isClosedForWrite && response.closedCause == null
+}
+
+/** Cancels the handlers still at work on a response with [cause]: nobody will get it. */
+private fun List<RunningHandler>.cancelUnanswered(cause: CancellationException) {
+    for (h in this) if (!h.answered) h.job.cancel(cause)
+}
+
+/**
+ * The connection's part of [startH1Pipeline]: reads the requests, runs their handlers in [handlerScope] (kept in
+ * [handlers], which only this coroutine touches until it ended) and writes the responses.
+ */
+@OptIn(InternalAPI::class)
+private fun CoroutineScope.serveH1Requests(
+    handlerScope: CoroutineScope,
+    handlers: ArrayList<RunningHandler>,
+    connection: H1Connection,
+    timeout: Duration,
+    headerTimeout: Duration,
+    firstHeadTimeout: Duration,
+    draining: Job?,
+    maxHeadBytes: Int,
+    sendTimeout: Duration,
+    newConnectionUntil: TimeMark?,
+    allowBareLf: Boolean,
+    maxLineBytes: Int,
+    maxFieldLines: Int,
+    handler: suspend H1RequestScope.(request: Request) -> Unit,
+): Deferred<Unit> =
+    async(start = CoroutineStart.UNDISPATCHED) {
         val actorChannel =
             Channel<ByteReadChannel>(
                 capacity = 3,
@@ -617,13 +705,13 @@ internal fun CoroutineScope.startH1Pipeline(
         val unwritten = MutableStateFlow(0)
         // handlers that have not ended yet: the connection is not idle while there is one
         val activeHandlers = ActiveHandlers()
-        val pipelineJob = coroutineContext.job
+        val servingJob = coroutineContext.job
         // completed when the writer stopped at a response that failed before any of its bytes went out: it closed the output
         // cleanly after the responses before it, so the connection ends without reading or processing any further request
         val writerStopped = Job()
         val writerJob =
             startPipelineWriter(actorChannel, timeout, sendTimeout, connection, unwritten, activeHandlers, writerStopped) { why ->
-                pipelineJob.cancel(CancellationException(why))
+                servingJob.cancel(CancellationException(why))
             }
         connection.writer = writerJob
         // what ends the wait for the next request head: the server stopping, or the writer having stopped
@@ -658,20 +746,17 @@ internal fun CoroutineScope.startH1Pipeline(
         // handlers of earlier requests that may still run: only requests with safe methods run in parallel (RFC 9112
         // section 9.3.2), so these are all safe ones
         val running = ArrayList<Job>()
-        // every handler of the connection that may still run: all of them are cancelled when the client is gone
-        val handlers = ArrayList<Job>()
         // the input ended cleanly (the client's half-close) as a watch saw it: nothing more can come, so no further watch
         var inputEnded = false
 
         fun cancelHandlers(cause: Throwable) {
-            val stop = CancellationException("the client is gone: ${cause.message}", cause)
-            for (h in handlers) h.cancel(stop)
+            handlers.cancelUnanswered(CancellationException("the client is gone: ${cause.message}", cause))
         }
 
         // Runs [block], a wait for the connection's handlers while nobody reads the input, under a watch of the input
         // (HeadLimitedInput.awaitEndUnread). An input that fails meanwhile (the client reset the connection, a TLS
         // session ended without close_notify) is a client that is gone: no response can reach it, so every handler of
-        // the connection is cancelled and the pipeline ends, as when the writer fails. An input that ends cleanly is a
+        // the connection that has not answered yet is cancelled and the serving ends, as when the writer fails. An input that ends cleanly is a
         // half-close and changes nothing (RFC 9112 section 9.6: it "does not delimit a request message, nor does it imply
         // that the client is no longer interested in a response"); bytes pipelined behind the request end the watch too
         suspend fun <T> watchingInput(block: suspend () -> T): T {
@@ -839,8 +924,8 @@ internal fun CoroutineScope.startH1Pipeline(
                 var responseLeftToPipeline = false
                 activeHandlers.started()
                 val handlerJob =
-                    launch(requestContext, start = CoroutineStart.UNDISPATCHED) {
-                        val handlerScope =
+                    handlerScope.launch(requestContext, start = CoroutineStart.UNDISPATCHED) {
+                        val requestScope =
                             H1RequestScope(
                                 coroutineContext,
                                 requestBody,
@@ -862,7 +947,7 @@ internal fun CoroutineScope.startH1Pipeline(
                                 fields = fields,
                             )
                         try {
-                            handler(handlerScope, request)
+                            handler(requestScope, request)
                         } catch (cause: Throwable) {
                             // this request's own stop, or a failure caused by it (a detached flush throws it, [CountedOutput]; a
                             // blocking stream adapter wraps it in an IOException)
@@ -889,8 +974,8 @@ internal fun CoroutineScope.startH1Pipeline(
                     }
 
                 handlerJob.invokeOnCompletion { activeHandlers.ended() }
-                handlers.removeAll { it.isCompleted }
-                handlers += handlerJob
+                handlers.removeAll { it.job.isCompleted }
+                handlers += RunningHandler(handlerJob, response)
 
                 if (upgraded != null) {
                     // a handler that failed before any response started (its error response failed too) completes it
@@ -1050,9 +1135,10 @@ internal fun CoroutineScope.startH1Pipeline(
                 }
                 if (responseFailed.isCompleted) break
             }
-            // no further request is read: the handlers still running answer what was read, under the same watch (the
-            // pipeline's end would wait for them all the same, its children)
-            if (!inputEnded && !inputTaken) watchingInput { handlers.forEach { it.join() } }
+            // no further request is read: the handlers still running answer what was read, under the same watch. No response
+            // is queued any more, so the output ends (a FIN) after the last one, not after what a handler does then
+            actorChannel.close()
+            watchingInput { handlers.forEach { it.job.join() } }
         } catch (gone: IOException) {
             // the client went away: its input failed under a read or a watch, and nothing reaches it any more; or it ended its
             // side inside a request body (PeerTruncation, an incomplete message: RFC 9112 section 8), which no handler can

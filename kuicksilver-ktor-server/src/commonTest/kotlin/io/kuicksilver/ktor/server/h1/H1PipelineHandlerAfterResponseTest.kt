@@ -8,6 +8,7 @@ import io.ktor.http.cio.Request
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -20,14 +21,17 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.io.IOException
 import kotlinx.io.readString
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -47,6 +51,7 @@ class H1PipelineHandlerAfterResponseTest {
         val toServer: ByteChannel,
         val fromServer: ByteChannel,
         val job: Job,
+        val served: Job,
     ) {
         suspend fun send(text: String) {
             toServer.writeStringUtf8(text)
@@ -79,7 +84,7 @@ class H1PipelineHandlerAfterResponseTest {
         val connection = H1Connection(toServer, fromServer, null, null)
         val job = backgroundScope.startH1Pipeline(connection, idle, headerTimeout, handler = tracked)
         runCurrent()
-        return Conn(toServer, fromServer, job)
+        return Conn(toServer, fromServer, job, connection.served)
     }
 
     /** The whole response, ended as the engine's response ends it. */
@@ -165,6 +170,118 @@ class H1PipelineHandlerAfterResponseTest {
             }
             runCurrent()
             assertEquals("0123456789", body, "cancelled: $cancelled")
+        }
+
+    /** The client reads the response and resets: the handler that gave it runs to its end, after a POST as after a GET. */
+    @Test fun negative_aHandlerThatAnsweredRunsOnWhenTheClientIsGone() =
+        runTest {
+            for (request in listOf(post, "GET /get HTTP/1.1\r\nHost: s\r\n\r\n")) {
+                finished.clear()
+                val c =
+                    pipeline {
+                        respondInFull()
+                        delay(1.minutes)
+                    }
+                c.send(request)
+                runCurrent()
+                assertTrue(c.fromServer.availableForRead > 0, "the response is out")
+                c.toServer.cancel(IOException("reset"))
+                runCurrent()
+                assertTrue(c.served.isCompleted, "the socket can close while the handler works on")
+                assertTrue(c.job.isActive)
+                advanceTimeBy(1.minutes + 1.milliseconds)
+                assertEquals(1, finished.size, "$request: cancelled: $cancelled")
+                assertTrue(c.job.isCompleted, "the connection ends with its last handler")
+            }
+        }
+
+    /** Next to one that answered, a handler that has not is still cancelled at once. */
+    @Test fun negative_onlyTheAnsweredHandlerRunsOn() =
+        runTest {
+            val c =
+                pipeline { target ->
+                    if (target == "/answered") respondInFull() else awaitCancellation()
+                    delay(1.minutes)
+                }
+            c.send("GET /answered HTTP/1.1\r\nHost: s\r\n\r\nGET /waits HTTP/1.1\r\nHost: s\r\n\r\n")
+            runCurrent()
+            c.toServer.cancel(IOException("reset"))
+            runCurrent()
+            assertEquals(setOf("/waits"), cancelled.keys)
+            advanceTimeBy(1.minutes + 1.milliseconds)
+            assertEquals(listOf("/answered"), finished)
+            assertTrue(c.job.isCompleted)
+        }
+
+    /** Part of a response is no answer: its handler is cancelled when the client is gone. */
+    @Test fun negative_aHandlerInsideItsResponseIsCancelledWhenTheClientIsGone() =
+        runTest {
+            val c =
+                pipeline {
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no")
+                    output.flush()
+                    endsConnection?.complete(false)
+                    awaitCancellation()
+                }
+            c.send(post)
+            runCurrent()
+            c.toServer.cancel(IOException("reset"))
+            runCurrent()
+            assertEquals(setOf("/post"), cancelled.keys)
+            assertTrue(c.job.isCompleted)
+        }
+
+    /**
+     * A client that takes nothing of a later response ends the connection at the send-stall deadline: the handler of that
+     * response is cancelled, the one whose response the client had long before runs on.
+     */
+    @Test fun negative_aStalledResponseLeavesTheAnsweredHandlerAlone() =
+        runTest {
+            val stalled = CompletableDeferred<Unit>()
+            val c =
+                pipeline { target ->
+                    if (target == "/answered") {
+                        respondInFull()
+                        delay(10.minutes)
+                    } else {
+                        output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 16777216\r\n\r\n")
+                        endsConnection?.complete(false)
+                        try {
+                            repeat(256) {
+                                output.writeFully(ByteArray(64 * 1024))
+                                output.flush()
+                            }
+                        } finally {
+                            stalled.complete(Unit)
+                        }
+                    }
+                }
+            c.send("GET /answered HTTP/1.1\r\nHost: s\r\n\r\nGET /large HTTP/1.1\r\nHost: s\r\n\r\n")
+            advanceTimeBy(5.minutes + 1.milliseconds)
+            assertTrue(stalled.isCompleted, "the stalled response still holds its handler")
+            assertNull(cancelled["/answered"])
+            assertTrue(c.served.isCompleted)
+            advanceTimeBy(5.minutes + 1.milliseconds)
+            assertEquals(listOf("/answered"), finished)
+            assertTrue(c.job.isCompleted)
+        }
+
+    /** The output of a closing connection ends after the last response, not after what its handler does then. */
+    @Test fun negative_theOutputEndsWithTheLastResponse() =
+        runTest {
+            val c =
+                pipeline {
+                    respondInFull()
+                    delay(1.minutes)
+                }
+            c.send("GET /last HTTP/1.1\r\nHost: s\r\nConnection: close\r\n\r\n")
+            runCurrent()
+            assertTrue(c.fromServer.isClosedForWrite, "the client waits for the handler to see the end")
+            assertNull(c.fromServer.closedCause)
+            c.toServer.flushAndClose() // the client closes too
+            advanceTimeBy(1.minutes + 1.milliseconds)
+            assertEquals(listOf("/last"), finished)
+            assertTrue(c.job.isCompleted)
         }
 
     /** The server's stop cancels every handler, the ones that answered too. */

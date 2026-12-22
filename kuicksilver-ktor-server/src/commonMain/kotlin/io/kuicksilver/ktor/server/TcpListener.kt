@@ -583,6 +583,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 }
                                 events.emit("connectionOpened") { connectionOpened(HttpProtocolVersion.HTTP_1_1, remote) }
                                 var connection: H1Connection? = null
+                                var pipeline: Job? = null
                                 try {
                                     // inside the try: a socket whose channels cannot be opened is still closed below
                                     connection =
@@ -596,27 +597,35 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                     // below), and a close out of that order fails it without the move (a cut response: a reset)
                                     val h1 = connection
                                     sock.guardWriteChannel({ h1.writer }, IOException("the connection is closing: the response was cut"))
-                                    startH1Pipeline(
-                                        connection,
-                                        timeout,
-                                        headerTimeout,
-                                        (headerTimeout - accepted.elapsedNow()).coerceAtLeast(Duration.ZERO),
-                                        draining = draining,
-                                        sendTimeout = sendTimeout,
-                                        newConnectionUntil = accepted + NEW_CONNECTION_FIRST_BYTE,
-                                        allowBareLf = @OptIn(
-                                            io.kuicksilver.annotations.DelicateKuicksilverApi::class,
-                                        ) configuration.http1.allowBareLf,
-                                        maxHeadBytes = configuration.http1.maxRequestHeadSize,
-                                        maxLineBytes = configuration.http1.maxRequestLineSize,
-                                        maxFieldLines = configuration.http1.maxFieldLines,
-                                    ) { request -> handleRequest(this, request, scheme, peer, authorityCheck, altSvc, proxy) }.join()
+                                    pipeline =
+                                        startH1Pipeline(
+                                            connection,
+                                            timeout,
+                                            headerTimeout,
+                                            (headerTimeout - accepted.elapsedNow()).coerceAtLeast(Duration.ZERO),
+                                            draining = draining,
+                                            sendTimeout = sendTimeout,
+                                            newConnectionUntil = accepted + NEW_CONNECTION_FIRST_BYTE,
+                                            allowBareLf = @OptIn(
+                                                io.kuicksilver.annotations.DelicateKuicksilverApi::class,
+                                            ) configuration.http1.allowBareLf,
+                                            maxHeadBytes = configuration.http1.maxRequestHeadSize,
+                                            maxLineBytes = configuration.http1.maxRequestLineSize,
+                                            maxFieldLines = configuration.http1.maxFieldLines,
+                                        ) { request -> handleRequest(this, request, scheme, peer, authorityCheck, altSvc, proxy) }
+                                    connection.served.join()
                                 } finally {
                                     // a client cut for not reading has had the stall deadline already: no second one for the close
                                     val stall = if (connection?.clientStoppedReading == true) Duration.ZERO else sendTimeout
                                     connection?.let { stopH1Writer(it, sendTimeout) }
                                     closeWithin(sock, { sock.abort() }, stall)
-                                    events.emit("connectionClosed") { connectionClosed(HttpProtocolVersion.HTTP_1_1, remote) }
+                                    // a handler that answered in full may outlive the socket (a client that went away): the
+                                    // connection keeps its place among `tcp { maxConnections }` until it ends
+                                    try {
+                                        pipeline?.join()
+                                    } finally {
+                                        events.emit("connectionClosed") { connectionClosed(HttpProtocolVersion.HTTP_1_1, remote) }
+                                    }
                                 }
                             }
                         }

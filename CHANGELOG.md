@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server engine, HTTP/1.1: a handler that has given its whole response is no longer cancelled when the client then goes
+  away, or stops reading a later response, as over HTTP/2 and HTTP/3; its call ends without a cause in `requestEnded`. The
+  output of a connection that closes also ends right after its last response, not after what the handler does then.
 - Ktor server engine, HTTP/1.1: `tcp { idleTimeout }` no longer cancels a handler that is still running after its response
   (a job finished in the background, an upload answered at its start and still read). A connection is idle only while no
   handler runs, so the timeout counts from the end of the last one.

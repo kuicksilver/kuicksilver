@@ -14,6 +14,7 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.engine.connector
 import io.ktor.server.request.receiveText
+import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -567,6 +568,54 @@ class ServerH1ClientGoneTest {
                     c.reset()
                     withTimeout(10.seconds) { streaming.cancelled.await() }
                     withTimeout(10.seconds) { waiting.cancelled.await() }
+                }
+            }
+        }
+
+    /**
+     * A handler that has given its whole response, of a known length, chunked, empty or to HEAD, and works on: the client's
+     * reset cancels the handler pipelined behind it, which has not answered, and not this one, whose call ends without a
+     * cause (as over HTTP/2 and HTTP/3). The handlers are cancelled in the order of their requests, so once the second one
+     * has been cancelled the first one would have been.
+     */
+    @Test fun negative_aHandlerThatAnsweredIsNotCancelledWithTheOthers() =
+        serverTest {
+            for (tls in listOf(false, true)) {
+                for (request in listOf("GET /text", "GET /chunked", "GET /empty", "HEAD /text")) {
+                    val waiting = Idle()
+                    val finished = CompletableDeferred<Throwable?>()
+                    val goOn = CompletableDeferred<Unit>()
+                    val ended = Ended()
+                    server(tls, ended, {
+                        intercept(io.ktor.server.application.ApplicationCallPipeline.Call) {
+                            val path = context.request.local.uri
+                            if (path == "/waits") waiting.run()
+                            when (path) {
+                                "/text" -> {
+                                    context.respondText("whole")
+                                }
+
+                                "/chunked" -> {
+                                    context.respondBytesWriter { writeStringUtf8("whole") }
+                                }
+
+                                else -> {
+                                    context.respond(io.ktor.http.HttpStatusCode.NoContent)
+                                }
+                            }
+                            finished.complete(runCatching { goOn.await() }.exceptionOrNull())
+                        }
+                    }) { port ->
+                        val c = Conn.open(port, tls)
+                        c.send("$request HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                        withTimeout(10.seconds) { c.readUntil(if (request == "GET /chunked") "0\r\n\r\n" else "\r\n\r\n") }
+                        c.send("GET /waits HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                        withTimeout(10.seconds) { waiting.started.await() }
+                        c.reset()
+                        withTimeout(10.seconds) { waiting.cancelled.await() }
+                        goOn.complete(Unit)
+                        assertEquals(null, withTimeout(10.seconds) { finished.await() }, "tls=$tls $request")
+                    }
                 }
             }
         }

@@ -266,7 +266,9 @@ internal class H1Response(
         }
         chunkedChannel?.flushAndClose()
         chunkedJob?.join()
-        if (bodyDiscarded) output.flushAndClose()
+        // the response is whole: its channel ends here, not with the handler, which may work on after it (the pipeline then
+        // leaves it alone when the client goes away). A no-op after an encoder that failed, which ended it with its failure
+        if (bodyDiscarded || chunkedJob != null) output.flushAndClose()
     }
 
     /**
