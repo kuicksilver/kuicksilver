@@ -618,6 +618,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.Http3ExceptionTest
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.Http3ExceptionTest.aCopyHasTheExceptionItWasMadeFromAsItsCause
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.Http3ExceptionTest.copyable
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.Http3ExceptionTest.fromQuicMapsRejectedToRequestNotProcessed
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.Http3ExceptionTest.negative_aConnectionClosedAsRejectedDoesNotSayThatItsRequestsWereNotProcessed
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.Http3ExceptionTest.unknownCodeIsNoError
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.Http3HeadersTest.lookupIsCaseSensitiveLowercase
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.Http3SettingsTest.defaults

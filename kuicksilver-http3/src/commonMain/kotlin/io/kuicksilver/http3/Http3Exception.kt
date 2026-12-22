@@ -74,8 +74,9 @@ public sealed class Http3Exception(
     }
 
     /**
-     * The server did not process the request (GOAWAY above its id or H3_REQUEST_REJECTED, RFC 9114 sections 4.1.1, 5.2):
-     * safe to retry on a new connection.
+     * The server did not process the request (GOAWAY above its id or its stream reset with H3_REQUEST_REJECTED, RFC 9114
+     * sections 4.1.1, 5.2): safe to retry on a new connection. A connection closed with that code says nothing about any one
+     * request and is a [Protocol] error, H3_NO_ERROR.
      *
      * @property retrySafe true when the request certainly had no effect on the server, so even a non-idempotent request may be
      * sent again; every case this library raises today is retry-safe.
@@ -243,7 +244,16 @@ public sealed class Http3Exception(
                 }
 
                 Http3ErrorCode.REQUEST_REJECTED -> {
-                    RequestNotProcessed(true)
+                    // the request's own stream says that it was not processed (section 4.1.1). A connection's close names no
+                    // request, some of which the server may have processed: there it is an error code "in an unexpected
+                    // context", which "MUST be treated as equivalent to H3_NO_ERROR" (section 8), and no request is repeated
+                    // on its word
+                    if (streamId != null) {
+                        RequestNotProcessed(true)
+                    } else {
+                        val message = "the connection was closed with ${Http3ErrorCode.name(code)}, read as H3_NO_ERROR"
+                        Protocol(Http3ErrorCode.NO_ERROR, initiator, null, message)
+                    }
                 }
 
                 else -> {

@@ -779,6 +779,21 @@ class Http3ExceptionTest {
         assertEquals(t, Http3Exception.fromQuic(t))
     }
 
+    /**
+     * H3_REQUEST_REJECTED says that one request, whose stream carries it, was not processed (RFC 9114 section 4.1.1). As the
+     * code of a connection's close it says nothing about the requests on it: "use of an error code in an unexpected context
+     * ... MUST be treated as equivalent to H3_NO_ERROR" (section 8), so none of them reads as safe to repeat.
+     */
+    @Test fun negative_aConnectionClosedAsRejectedDoesNotSayThatItsRequestsWereNotProcessed() {
+        for (initiator in Initiator.entries) {
+            val e = Http3Exception.fromQuic(QuicException.ConnectionLost.ApplicationClosed(0x10b, "bye", initiator))
+            assertIs<Http3Exception.Protocol>(e)
+            assertEquals(Triple(Http3ErrorCode.NO_ERROR, initiator, null), Triple(e.h3Code, e.initiator, e.streamId))
+            assertTrue("H3_REQUEST_REJECTED" in e.message.orEmpty(), "the code that came is told: ${e.message}")
+        }
+        assertIs<Http3Exception.RequestNotProcessed>(Http3Exception.fromQuic(QuicException.StreamError.Stopped(4, 0x10b, Initiator.Peer)))
+    }
+
     @Test fun copyable() {
         val e = Http3Exception.Protocol(Http3ErrorCode.FRAME_ERROR, Initiator.Local, 8)
         val c = e.createCopy()

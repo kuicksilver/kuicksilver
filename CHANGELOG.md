@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3 client: a connection the server closes with `H3_REQUEST_REJECTED` no longer marks its requests as not processed.
+  Each failed with `Http3Exception.RequestNotProcessed`, and the Ktor client sent it again whatever its method; it now
+  fails as on any closed connection (`Http3Exception.Protocol`, `H3_NO_ERROR`, RFC 9114 section 8).
 - HTTP/3: a peer's unidirectional streams of unknown types count against the limit on useless work (`glitchProtection`),
   as unknown frames do (RFC 9114 section 10.5). The first 8 of reserved (GREASE) types on a connection are free.
 - HTTP/3: the memory unread message bodies hold is bounded by the connection's receive window plus at most 144 KiB per
