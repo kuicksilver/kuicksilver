@@ -200,3 +200,9 @@ platforms, Windows). New function, no `KSL_OPT` or `KSL_GET` number. JNI
 Recount (2026-12-11): `ksl.h` declares 101 functions. The running totals above were counted by hand per entry and fell
 behind the header before the ICMP entries; no function was added after the last entry. Count the declarations of `ksl.h`
 for the next entry rather than adding to the last total.
+
+One thread for many UDP sockets, additive under 7 (ADR-0006, ADR-0024): `ksl_udp_waiter_new()`, `ksl_udp_wait(w, us, n, ready,
+timeout_ms)`, which polls the descriptors of up to `KSL_UDP_WAIT_MAX` (1024) sockets, their wake descriptors and its own, takes
+the Linux error queue's reports off for the socket that has them and marks the sockets to look at; `ksl_udp_waiter_wake(w)` from
+any thread; `ksl_udp_waiter_free(w)`. Its wake descriptors count in `KSL_LIVE_WAKE`. JNI `KslNative.udpWaiterNew` / `udpWait` /
+`udpWaiterWake` / `udpWaiterFree`, Kotlin the same names in `Ksl`. 105 functions.

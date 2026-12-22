@@ -31,6 +31,7 @@ import io.kuicksilver.quic.IpFamily
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PacketTooBigSender
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.ReceiveGroup
 import io.kuicksilver.quic.UnreachableReports
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.quic.isRefusedAsTooLarge
@@ -127,6 +128,9 @@ internal class UdpProxyImpl(
     val active = MutableStateFlow(0)
     private val lock = Mutex()
     private val clients = HashMap<String, ClientState>()
+
+    /** The tunnels' sockets wait for datagrams together: an open tunnel holds no thread. */
+    internal val receivers = ReceiveGroup()
 
     /** How long a client's state (its rate and its unanswered targets) outlives its last tunnel. */
     internal var clientRetention: Duration = 2.minutes
@@ -749,6 +753,9 @@ private class ProxyTunnel(
     private val sendBatch = PacketBatch(1, linkMtu)
     private val receiveBatch = PacketBatch(RECEIVE_BATCH, receiveSlot)
 
+    /** The socket's receiving side: it waits with the other tunnels' sockets, not on a thread of its own. */
+    private val receiver = proxy.receivers.join(io.io)
+
     private fun now(): Long = start.elapsedNow().inWholeNanoseconds
 
     private fun touch() {
@@ -805,6 +812,7 @@ private class ProxyTunnel(
             io.close()
             withContext(NonCancellable) { finish(why) }
             // every coroutine that used them has ended with the scope
+            receiver.close()
             sendBatch.close()
             receiveBatch.close()
         }
@@ -966,7 +974,7 @@ private class ProxyTunnel(
         val batch = receiveBatch
         while (true) {
             batch.count = 0
-            io.io.receive(batch)
+            receiver.receive(batch)
             if (reportedUnreachable()) return true
             for (i in 0 until batch.count) {
                 val from = batch.address(i)

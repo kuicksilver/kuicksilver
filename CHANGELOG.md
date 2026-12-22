@@ -987,6 +987,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- CONNECT-UDP proxy: open tunnels hold no thread each. Their sockets wait for datagrams together, one thread for 512 of
+  them, outside the 64 threads of `Dispatchers.IO` (which the Ktor engine runs its calls on). The accelerated socket's `receive` gives its thread back between waits to a caller on
+  `Dispatchers.IO` too.
 - CONNECT-UDP proxy, Linux and Android: the source address a tunnel compares with its target (RFC 9298 section 3.1) is
   read by the receiving thread alone, from a table of addresses that ICMP reports taken on another thread do not touch.
 - CONNECT-UDP, proxy and client tunnel: a tunnel's request stream ends within the close timeout (`closeTimeout` of

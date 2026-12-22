@@ -336,6 +336,9 @@ public fun interface UdpProxyResolver {
  *   host"`; the other family is still served. The proxy remembers a family as without DF only for a permanent cause: a
  *   custom factory throws [io.kuicksilver.quic.QuicException.DontFragmentUnavailable] with `permanent = false` for a
  *   failure that may pass on a later attempt (out of descriptors, a bind refused under load), so later requests try again.
+ *   The sockets [DatagramIo.open] gives wait for datagrams together on one thread for many tunnels; any other (also one that
+ *   delegates to them) is received on by its tunnel alone, so its [receive][DatagramIo.receive] should suspend, not block a
+ *   thread for as long as the tunnel is open.
  * @property socketOpenTimeout how long [socketFactory][UdpProxyConfig.socketFactory] may take to open one socket; then
  *   that family counts as failed for the request, as a factory that throws does: the other family's candidate is tried,
  *   and with none opened the answer is 502 with `proxy-status: <proxyName>; error=proxy_internal_error; details="socket

@@ -10441,7 +10441,7 @@ it, or the sender ruled out its addresses) is counted in `stats.packetTooBigFail
 tunnel and `clientPackets` (`RateLimit(50_000, 5_000)`) per client over all its tunnels, a client being its IPv4 address or
 its IPv6 /64 (`clientIpv6Prefix`); `unansweredLimit` (256 payloads a client sends to a target that has not answered yet,
 across its tunnels); `maxTunnels` (4096; one more is 503) and `maxTunnelsPerClient` (64; one more is 429), both with
-`connection_limit_reached`. A target datagram above `linkMtu` bytes is dropped whole, never forwarded cut; an ICMP port
+`connection_limit_reached`. Open tunnels hold no thread each: their sockets wait together, 512 to a thread. A target datagram above `linkMtu` bytes is dropped whole, never forwarded cut; an ICMP port
 unreachable for the target that quotes a payload the tunnel sent closes the tunnel (Linux and Android; a forged or host
 unreachable is ignored and counted in `stats.ignoredUnreachable`). The system resolver runs 16 lookups at once at most,
 4 of one client (a lookup the caller gave up on keeps its thread until it returns); one more is answered 503. The tunnel ends,

@@ -316,6 +316,9 @@ public object KslConst {
     public const val UDP_GET_FD2: Int = 7
     public const val UDP_MAX_BATCH: Int = 64
 
+    /** Sockets one `ksl_udp_wait` takes (`KSL_UDP_WAIT_MAX`, ABI 7, additive). */
+    public const val UDP_WAIT_MAX: Int = 1024
+
     /** The largest ICMP Packet Too Big `ksl_icmp_ptb_build` writes (`KSL_ICMP_PTB_MAX`, ABI 7, additive). */
     public const val ICMP_PTB_MAX: Int = 1240
 

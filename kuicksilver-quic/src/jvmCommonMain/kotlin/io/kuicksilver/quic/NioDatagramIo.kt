@@ -35,7 +35,7 @@ internal class NioDatagramIo private constructor(
     /** The wildcard asked for, reported as the local address of a split socket (its channels are bound to `::` and 0.0.0.0). */
     askedHost: String? = null,
 ) : DatagramIo,
-    QueuedReceive,
+    GroupReceive,
     DfFamilyRestricted {
     override val localAddress: InetSocketAddress =
         (channel.localAddress as java.net.InetSocketAddress).let {
@@ -196,6 +196,88 @@ internal class NioDatagramIo private constructor(
         }
     }
 
+    override val receiveEnded: Boolean get() = channels.any { !it.isOpen }
+
+    /** The selector of the group this socket waits in, which [close] wakes: closing a channel does not. */
+    @Volatile private var groupSelector: Selector? = null
+
+    override fun openGroupWait(): GroupWait? =
+        try {
+            NioGroupWait(Selector.open())
+        } catch (_: java.io.IOException) {
+            null // out of descriptors
+        }
+
+    /** Many channels on one selector: a key per channel, read interest only while its receiver waits. */
+    private class NioGroupWait(
+        private val selector: Selector,
+    ) : GroupWait {
+        override fun await(
+            sockets: List<GroupReceive>,
+            n: Int,
+            ready: ByteArray,
+        ) {
+            ready.fill(0, 0, n)
+            // a socket whose receiver does not wait now would end every select while a datagram is queued on it
+            for (k in selector.keys()) if (k.isValid) interest(k, 0)
+            var closed = false
+            for (i in 0 until n) {
+                val io = sockets[i] as NioDatagramIo
+                io.groupSelector = selector // before the look at the channels: a close after it wakes the select
+                if (io.receiveEnded || !io.channels.all { watch(it, i) }) {
+                    ready[i] = 1
+                    closed = true
+                }
+            }
+            if (closed) selector.selectNow() else selector.select()
+            Thread.interrupted() // nothing interrupts this thread on purpose, and with the flag set no select blocks
+            for (k in selector.selectedKeys()) ready[k.attachment() as Int] = 1
+            selector.selectedKeys().clear()
+            for (i in 0 until n) if ((sockets[i] as NioDatagramIo).receiveEnded) ready[i] = 1
+        }
+
+        /** Read interest for the socket at [i]; false when the channel is closed. */
+        private fun watch(
+            c: DatagramChannel,
+            i: Int,
+        ): Boolean =
+            try {
+                val k = c.keyFor(selector) ?: c.register(selector, 0)
+                k.attach(i)
+                interest(k, SelectionKey.OP_READ)
+            } catch (_: java.nio.channels.ClosedChannelException) {
+                false
+            } catch (_: java.nio.channels.CancelledKeyException) {
+                false // closed since the look, its key not deregistered yet
+            }
+
+        private fun interest(
+            k: SelectionKey,
+            ops: Int,
+        ): Boolean =
+            try {
+                if (k.interestOps() != ops) k.interestOps(ops)
+                true
+            } catch (_: java.nio.channels.CancelledKeyException) {
+                false
+            }
+
+        override fun wake() {
+            try {
+                selector.wakeup()
+            } catch (_: java.nio.channels.ClosedSelectorException) {
+            }
+        }
+
+        /** A closed channel's descriptor is released when its key is deregistered, which a select does. */
+        override fun tidy() {
+            selector.selectNow()
+            selector.selectedKeys().clear()
+        }
+
+        override fun close() = selector.close()
+    }
+
     override suspend fun receive(into: PacketBatch): Int {
         if (into.count >= into.capacity) return 0
         interrupted.set(false) // left by a receive that returned with datagrams before it looked
@@ -301,6 +383,10 @@ internal class NioDatagramIo private constructor(
             channel.close()
         } finally {
             channel4?.close()
+        }
+        try {
+            groupSelector?.wakeup()
+        } catch (_: java.nio.channels.ClosedSelectorException) {
         }
         selector.wakeup()
         selector.close()

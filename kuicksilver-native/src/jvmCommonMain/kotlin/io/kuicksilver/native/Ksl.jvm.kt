@@ -677,6 +677,23 @@ public actual object Ksl {
 
     public actual fun udpClose(udp: Long): Unit = KslNative.udpClose(udp).also { LeakRegistry.nativeFreed() }
 
+    public actual fun udpWaiterNew(): Long = KslNative.udpWaiterNew()
+
+    public actual fun udpWait(
+        waiter: Long,
+        udps: LongArray,
+        n: Int,
+        ready: ByteArray,
+        timeoutMs: Int,
+    ): Int {
+        require(n in 0..minOf(udps.size, ready.size)) { "udpWait arrays too small" }
+        return KslNative.udpWait(waiter, udps, n, ready, timeoutMs)
+    }
+
+    public actual fun udpWaiterWake(waiter: Long): Unit = KslNative.udpWaiterWake(waiter)
+
+    public actual fun udpWaiterFree(waiter: Long): Unit = KslNative.udpWaiterFree(waiter).also { LeakRegistry.nativeFreed() }
+
     public actual fun udpTakeUnreachable(
         udp: Long,
         dst: ByteArray,

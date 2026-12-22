@@ -8,23 +8,32 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.Collections
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /** The accelerated receive returns its blocking thread between 100 ms slices, so idle sockets do not pin Dispatchers.IO; runs everywhere, the socket is simulated. */
 class KslReceiveSlicesTest {
+    // fewer threads than sockets: the case of 80 endpoints on a 64-thread pool
     @OptIn(ExperimentalCoroutinesApi::class)
+    private val oneThread = Dispatchers.IO.limitedParallelism(1)
+
     @Test
-    fun idleReceiversShareOneBlockingThread() =
+    fun idleReceiversShareOneBlockingThread() = share(EmptyCoroutineContext)
+
+    /** Callers on the blocking dispatcher itself (an application on `Dispatchers.IO`): withContext to it runs on at once. */
+    @Test
+    fun idleReceiversOnTheBlockingDispatcherShareItsThread() = share(oneThread)
+
+    private fun share(caller: CoroutineContext) =
         runBlocking {
             withTimeout(30.seconds) {
-                // fewer threads than sockets: the case of 80 endpoints on a 64-thread pool
-                val oneThread = Dispatchers.IO.limitedParallelism(1)
                 val log = Collections.synchronizedList(ArrayList<Int>())
 
                 fun receiver(id: Int) =
-                    async {
+                    async(caller) {
                         var slices = 0
                         KslDatagramIo.receiveInSlices(oneThread, { false }) {
                             Thread.sleep(5)

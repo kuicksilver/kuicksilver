@@ -48,7 +48,8 @@ extern "C" {
    section 6.1; new functions, no KSL_OPT or KSL_GET number); Encrypted Client Hello (RFC 9849, ADR-0019): KSL_OPT_ECH_GREASE,
    KSL_OPT_ECH_ALPN_PAD (16), KSL_SET_ECH_CONFIG_LIST, KSL_GET_ECH_STATUS, KSL_GET_ECH_RETRY_CONFIGS, KSL_GET_VERIFY_NAME,
    ksl_ech_config_list_check,
-   ksl_ech_keys_new, ksl_ech_keys_free, ksl_ctx_set_ech_keys (15 to 17) and KSL_LIVE_ECH_KEYS (7; KSL_LIVE_COUNT is 8) */
+   ksl_ech_keys_new, ksl_ech_keys_free, ksl_ctx_set_ech_keys (15 to 17) and KSL_LIVE_ECH_KEYS (7; KSL_LIVE_COUNT is 8);
+   ksl_udp_waiter_new, ksl_udp_wait, ksl_udp_waiter_wake and ksl_udp_waiter_free (one thread waits for many UDP sockets) */
 
 /* return codes */
 #define KSL_OK 0
@@ -339,7 +340,7 @@ uint32_t ksl_abi_version(void);
 #define KSL_LIVE_SESSION 4 /* ksl_session references from ksl_ssl_get1_session not yet dropped with ksl_session_free */
 #define KSL_LIVE_UDP 5     /* ksl_udp objects opened and not closed */
 /* clang-format off */
-#define KSL_LIVE_WAKE 6 /* wake descriptors those ksl_udp objects hold: pipe ends (Linux, Apple) or wake sockets (Windows) */
+#define KSL_LIVE_WAKE 6 /* wake descriptors those ksl_udp objects and the ksl_udp_waiter ones hold: pipe ends (Linux, Apple) or wake sockets (Windows) */
 #define KSL_LIVE_ECH_KEYS 7 /* ksl_ech_keys handles from ksl_ech_keys_new not yet dropped with ksl_ech_keys_free (ABI 7, additive;
                                a context's own reference is not counted) */
 /* clang-format on */
@@ -728,6 +729,24 @@ void ksl_udp_close(
     ksl_udp
         *); /* shutdown (when not done yet), waits for a receiver still inside however long it takes to leave (the shutdown wakes
                it), frees; never while another thread may still call in */
+/* ---- Many sockets, one waiting thread (a CONNECT-UDP proxy's tunnels; additive in ABI 7) ----
+ * ksl_udp_wait blocks the calling thread at most timeout_ms (0 polls, negative waits without limit) until one of us[0, n) has
+ * something for its receiver, a ksl_udp_waiter_wake, or a signal; it reads no datagram. ready[i] is set to 1 for each socket to
+ * look at (a ksl_udp_recv with timeout 0 then may still find nothing: a datagram that was dropped, or an ICMP report, which is
+ * taken off the Linux error queue here for ksl_udp_take_unreachable and ksl_udp_take_ptb) and to 0 for the others; a NULL entry
+ * and a socket shut down are ready at once. Returns how many are ready, 0 for a timeout or a wake, KSL_ERROR for bad arguments,
+ * more than KSL_UDP_WAIT_MAX sockets or a failed poll. Segments of a GRO train a receive left for the next one are not seen:
+ * wait only after a receive answered KSL_WANT_READ. One thread waits on a waiter at a time; the sockets stay open meanwhile (no
+ * ksl_udp_close; a ksl_udp_shutdown ends the wait) and nothing else receives on them.
+ * ksl_udp_waiter_wake, from any thread, ends the wait in progress, or the next one when none is. ksl_udp_waiter_free: never
+ * while a thread is in one of the two. ksl_udp_waiter_new answers NULL when it is out of descriptors or memory, and where
+ * ksl_udp_open does not work. */
+typedef struct ksl_udp_waiter ksl_udp_waiter;
+#define KSL_UDP_WAIT_MAX 1024
+ksl_udp_waiter *ksl_udp_waiter_new(void);
+int ksl_udp_wait(ksl_udp_waiter *, ksl_udp *const *us, uint32_t n, uint8_t *ready, int timeout_ms);
+void ksl_udp_waiter_wake(ksl_udp_waiter *);
+void ksl_udp_waiter_free(ksl_udp_waiter *);
 #ifdef _WIN32
 int ksl_win_sockets_start(
     int who); /* WSAStartup 2.2 once per process (also run by ksl_init and ksl_udp_open); 1 when Winsock is ready. who: 1 the Kotlin/Native runtime start, 2 ksl_init, 3 ksl_udp_open */

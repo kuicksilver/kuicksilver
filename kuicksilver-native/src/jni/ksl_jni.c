@@ -1002,6 +1002,37 @@ static void j_udp_close(JNIEnv *e, jclass c, jlong h) {
     (void)c;
     ksl_udp_close(P(ksl_udp, h));
 }
+static jlong j_udp_waiter_new(JNIEnv *e, jclass c) {
+    (void)e;
+    (void)c;
+    return H(ksl_udp_waiter_new());
+}
+static jint j_udp_wait(JNIEnv *e, jclass c, jlong w, jlongArray udps, jint n, jbyteArray ready, jint timeout) {
+    (void)c;
+    if (n < 0 || n > KSL_UDP_WAIT_MAX || !udps || !ready || (*e)->GetArrayLength(e, udps) < n ||
+        (*e)->GetArrayLength(e, ready) < n)
+        return KSL_ERROR;
+    jlong h[KSL_UDP_WAIT_MAX];
+    ksl_udp *us[KSL_UDP_WAIT_MAX];
+    uint8_t r[KSL_UDP_WAIT_MAX];
+    (*e)->GetLongArrayRegion(e, udps, 0, n, h);
+    for (jint i = 0; i < n; i++)
+        us[i] = P(ksl_udp, h[i]);
+    int k = ksl_udp_wait(P(ksl_udp_waiter, w), us, (uint32_t)n, r, timeout);
+    if (k != KSL_ERROR)
+        (*e)->SetByteArrayRegion(e, ready, 0, n, (const jbyte *)r);
+    return k;
+}
+static void j_udp_waiter_wake(JNIEnv *e, jclass c, jlong w) {
+    (void)e;
+    (void)c;
+    ksl_udp_waiter_wake(P(ksl_udp_waiter, w));
+}
+static void j_udp_waiter_free(JNIEnv *e, jclass c, jlong w) {
+    (void)e;
+    (void)c;
+    ksl_udp_waiter_free(P(ksl_udp_waiter, w));
+}
 static jint j_live_objects(JNIEnv *e, jclass c, jlongArray out) {
     (void)c;
     int64_t v[KSL_LIVE_COUNT];
@@ -1169,6 +1200,10 @@ static const JNINativeMethod methods[] = {
     {"udpSender", "(J[I[Ljava/lang/String;)J", (void *)j_udp_sender},
     {"udpShutdown", "(J)V", (void *)j_udp_shutdown},
     {"udpClose", "(J)V", (void *)j_udp_close},
+    {"udpWaiterNew", "()J", (void *)j_udp_waiter_new},
+    {"udpWait", "(J[JI[BI)I", (void *)j_udp_wait},
+    {"udpWaiterWake", "(J)V", (void *)j_udp_waiter_wake},
+    {"udpWaiterFree", "(J)V", (void *)j_udp_waiter_free},
     {"udpTakePtb", "(J[B[I[B)Z", (void *)j_udp_take_ptb},
     {"udpTakeUnreachable", "(J[B[B[I)Z", (void *)j_udp_take_unreachable},
     {"icmpPtbBuild", "([B[B[B[BII)I", (void *)j_icmp_ptb_build},

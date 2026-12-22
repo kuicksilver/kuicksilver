@@ -412,6 +412,116 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
     return rc;
 }
 
+/* ---- one thread waits for many sockets (ksl_udp_waiter) ---- */
+struct ksl_udp_waiter {
+    int wake[2];
+    struct pollfd *pf; /* the waiting thread's: the wake pipe first, then up to three per socket */
+    uint32_t cap;
+};
+#define WAIT_SLICE_MS                                                                                                  \
+    50 /* a socket without a wake pipe (Linux, out of descriptors): its shutdown is seen within a slice */
+ksl_udp_waiter *ksl_udp_waiter_new(void) {
+    ksl_udp_waiter *w = calloc(1, sizeof *w);
+    if (!w)
+        return NULL;
+    if (pipe(w->wake) != 0) {
+        free(w);
+        return NULL;
+    }
+    ksl_live_add(KSL_LIVE_WAKE, 2);
+    for (int k = 0; k < 2; k++) {
+        int fl = fcntl(w->wake[k], F_GETFL);
+        if (fl < 0 || fcntl(w->wake[k], F_SETFL, fl | O_NONBLOCK) != 0 || fcntl(w->wake[k], F_SETFD, FD_CLOEXEC) != 0) {
+            ksl_udp_waiter_free(w);
+            return NULL;
+        }
+    }
+    return w;
+}
+void ksl_udp_waiter_wake(ksl_udp_waiter *w) {
+    if (!w)
+        return;
+    uint8_t b = 1;
+    ssize_t r = write(w->wake[1], &b, 1); /* a full pipe is readable: the wait ends all the same */
+    (void)r;
+}
+void ksl_udp_waiter_free(ksl_udp_waiter *w) {
+    if (!w)
+        return;
+    ksl_live_add(KSL_LIVE_WAKE, -2);
+    close(w->wake[0]);
+    close(w->wake[1]);
+    free(w->pf);
+    free(w);
+}
+int ksl_udp_wait(ksl_udp_waiter *w, ksl_udp *const *us, uint32_t n, uint8_t *ready, int timeout_ms) {
+    if (!w || n > KSL_UDP_WAIT_MAX || (n && (!us || !ready)))
+        return KSL_ERROR;
+    if (w->cap < 3 * n + 1) {
+        struct pollfd *pf = realloc(w->pf, (3 * (size_t)n + 1) * sizeof *pf);
+        if (!pf)
+            return KSL_ERROR;
+        w->pf = pf;
+        w->cap = 3 * n + 1;
+    }
+    /* only open descriptors go in: poll refuses more entries than the process may have descriptors, whatever is in them */
+    struct pollfd *pf = w->pf;
+    nfds_t nf = 0;
+    int count = 0, sliced = 0;
+    pf[nf++] = (struct pollfd){w->wake[0], POLLIN, 0};
+    for (uint32_t i = 0; i < n; i++) {
+        const ksl_udp *u = us[i];
+        ready[i] = !u || ksl_udp_down(u);
+        if (ready[i]) {
+            count++;
+            continue;
+        }
+        pf[nf++] = (struct pollfd){u->fd, POLLIN, 0};
+        if (u->fd4 >= 0)
+            pf[nf++] = (struct pollfd){u->fd4, POLLIN, 0};
+        if (u->wake[0] >= 0)
+            pf[nf++] = (struct pollfd){u->wake[0], POLLIN, 0};
+        else
+            sliced = 1;
+    }
+    int wait = count ? 0 : timeout_ms;
+    if (sliced && (wait < 0 || wait > WAIT_SLICE_MS))
+        wait = WAIT_SLICE_MS;
+    int r = poll(pf, nf, wait);
+    if (r < 0)
+        return errno == EINTR ? count : KSL_ERROR;
+    if (r == 0)
+        return count;
+    if (pf[0].revents) {
+        uint8_t d[64];
+        while (read(w->wake[0], d, sizeof d) == (ssize_t)sizeof d) {
+        }
+    }
+    const struct pollfd *p = pf + 1;
+    for (uint32_t i = 0; i < n; i++) {
+        ksl_udp *u = us[i];
+        if (ready[i])
+            continue;
+        int any = p->revents;
+        if (p->revents & POLLERR)
+            drain_errqueue(u, u->fd);
+        p++;
+        if (u->fd4 >= 0) {
+            any |= p->revents;
+            if (p->revents & POLLERR)
+                drain_errqueue(u, u->fd4);
+            p++;
+        }
+        if (u->wake[0] >= 0)
+            any |= (p++)->revents;
+        if (any) {
+            ready[i] = 1;
+            count++;
+        }
+    }
+    return count;
+}
+
 #elif !defined(_WIN32) /* neither Linux, Apple nor Windows (ksl_udp_win.c): the portable DatagramIo does the work */
 int ksl_udp_recv(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uint32_t *lens, uint8_t *addrs, uint8_t *ecn,
                  uint32_t n, uint32_t *received, int timeout_ms) {
@@ -431,5 +541,22 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
                      uint8_t *dsts, uint8_t *ecn, uint32_t n, uint32_t *received, int timeout_ms) {
     (void)dsts;
     return ksl_udp_recv(u, bufs, caps, lens, addrs, ecn, n, received, timeout_ms);
+}
+ksl_udp_waiter *ksl_udp_waiter_new(void) {
+    return NULL;
+}
+int ksl_udp_wait(ksl_udp_waiter *w, ksl_udp *const *us, uint32_t n, uint8_t *ready, int timeout_ms) {
+    (void)w;
+    (void)us;
+    (void)n;
+    (void)ready;
+    (void)timeout_ms;
+    return KSL_ERROR;
+}
+void ksl_udp_waiter_wake(ksl_udp_waiter *w) {
+    (void)w;
+}
+void ksl_udp_waiter_free(ksl_udp_waiter *w) {
+    (void)w;
 }
 #endif

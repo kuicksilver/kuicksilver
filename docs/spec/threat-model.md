@@ -1221,7 +1221,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   services that trust the source address of the proxy (127.0.0.1, the proxy's own addresses, its private network, a cloud
   metadata address at 169.254.169.254), broadcast and multicast groups; through a DNS name that resolves to such an address,
   an IPv4-mapped, NAT64 or 6to4 form of one, a name a resolver reads as a number (`127.1`), or a DNS answer that changes
-  between check and use (rebinding). Resource exhaustion (CWE-400, CWE-770): many tunnels, each with a socket; floods of
+  between check and use (rebinding). Resource exhaustion (CWE-400, CWE-770): many tunnels, each with a socket and something that waits for its datagrams; floods of
   datagrams to a target (a volumetric attack attributed to the proxy, section 7), or of oversized and unknown-context
   datagrams and DATAGRAM capsules that the proxy would buffer; tunnels and sockets left behind by a client that goes away.
   Parsing of the template, the target and the datagram payload (CWE-20). A third host's datagrams injected into a tunnel
@@ -1243,7 +1243,9 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   `maxTunnels` (4096), `maxTunnelsPerClient` (64 per client: an IPv4 address or an IPv6 /64), `packets` (a `RateLimit`) per
   tunnel and `clientPackets` per client over all its tunnels,
   `unansweredLimit` (256 payloads a client sends to a target that never answered, across its tunnels), `idleTimeout`
-  (two minutes), 16 blocking name lookups at once and 4 per client (one more is refused, an abandoned one keeps its
+  (two minutes); the tunnels' sockets wait for datagrams together, 512 to a thread that `Dispatchers.IO` does not count
+  among its own, so open tunnels hold none of the threads other requests need (`ReceiveGroup`; a socket of the
+  application's own that blocks in `receive` still holds one); 16 blocking name lookups at once and 4 per client (one more is refused, an abandoned one keeps its
   thread, and counts, until it returns); a target datagram above the link MTU is dropped whole, never forwarded cut; a
   client payload the socket refuses as too large for the path (EMSGSIZE: a smaller link or route MTU, or on a socket in
   DO mode a Packet Too Big, possibly forged, that lowered the cached path MTU) is dropped and counted

@@ -27,6 +27,9 @@ its targets (section 7). A client that wants QUIC through the tunnel needs the t
   classes and the Context ID filter of the Capsule parser are sans-IO (`message`); the proxy and the tunnel are
   coroutines (`connectudp`). The proxy opens its target sockets through a `socketFactory` (`DatagramIo.open` by default),
   so it needs nothing above the QUIC layer.
+- **No thread per tunnel**: the sockets of a proxy's tunnels wait for datagrams together (`ReceiveGroup`, ADR-0006), one
+  thread for 512 of them, so quiet tunnels, which a client may hold up to its limit, take none of the application's or the
+  engine's `Dispatchers.IO` threads.
 - **Safe defaults for the proxy**: only globally reachable unicast targets (`UdpTargetFilter.PublicOnly`), checked on the
   resolved addresses with the socket sending to the address that passed; per-tunnel rate and unanswered-packet limits;
   tunnel limits in all and per client address; a two-minute idle timeout, the floor of section 3.1; `capsule-protocol:

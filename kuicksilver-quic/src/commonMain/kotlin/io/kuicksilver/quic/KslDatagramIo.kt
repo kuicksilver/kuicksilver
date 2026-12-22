@@ -9,18 +9,21 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.tls.KslUdpSocket
+import io.kuicksilver.tls.KslUdpWaiter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 /**
  * The accelerated transport (ADR-0006): one [KslUdpSocket] of `ksl` on Linux, Android, Apple and Windows. Batches go to C as the
  * slots' own [PacketBuffer]s (no copy in Kotlin); GSO runs, GRO splitting, per-datagram ECN and DF probe mode happen there.
  *
  * `receive` blocks a `Dispatchers.IO` thread in 100 ms slices, returning it between slices, until a datagram arrives or the socket is closed
- * ([receiveNow] takes datagrams on the caller's thread instead, for the loop while datagrams keep coming); peers' addresses
+ * ([receiveNow] takes datagrams on the caller's thread instead, for the loop while datagrams keep coming; in a [ReceiveGroup]
+ * many sockets wait on one thread); peers' addresses
  * come back as the same [InetSocketAddress] instance for the same 20 address bytes (a 64-entry cache), so the core's path lookup
  * compares by reference. [capabilities] follow the kernel: GSO or ECN the kernel refused mid-way (EIO/EINVAL, handled in C
  * without loss) drop out of the reported capabilities on the next refresh (every [REFRESH] sends or a short send). Bound to a
@@ -41,7 +44,7 @@ internal class KslDatagramIo private constructor(
 ) : DatagramIo,
     UnreachableReports,
     DirectReceive,
-    QueuedReceive,
+    GroupReceive,
     NonSuspendingSend,
     EmsgsizeReports,
     PacketTooBigSource,
@@ -257,6 +260,31 @@ internal class KslDatagramIo private constructor(
 
     /** What the kernel queued, on the calling thread, never waiting ([receiveNow] with no wait). */
     override fun receiveQueued(into: PacketBatch): Int = receiveNow(into, 0)
+
+    override val receiveEnded: Boolean get() = socket.isClosed
+
+    /** `ksl`'s wait for many sockets ([KslUdpWaiter]): one thread for the group instead of [receive]'s for this socket. */
+    override fun openGroupWait(): GroupWait? = KslUdpWaiter.openOrNull()?.let(::KslGroupWait)
+
+    private class KslGroupWait(
+        private val waiter: KslUdpWaiter,
+    ) : GroupWait {
+        private val kernel = ArrayList<KslUdpSocket>()
+
+        override fun await(
+            sockets: List<GroupReceive>,
+            n: Int,
+            ready: ByteArray,
+        ) {
+            kernel.clear()
+            for (i in 0 until n) kernel += (sockets[i] as KslDatagramIo).socket
+            waiter.wait(kernel, n, ready, -1)
+        }
+
+        override fun wake() = waiter.wake()
+
+        override fun close() = waiter.close()
+    }
 
     /**
      * The receive in flight returns 0 once its current native wait (a slice of at most 100 ms) ends without a datagram; one
@@ -596,8 +624,8 @@ internal class KslDatagramIo private constructor(
 
         /**
          * Runs blocking [slice]s (each waits at most ~100 ms and answers 0 when nothing arrived) on [blocking] until one returns
-         * a count, or answers 0 once [stop] says so between slices. Each slice is its own dispatch, so an idle socket hands its
-         * thread back between slices instead of pinning one `Dispatchers.IO` thread for its lifetime (past ~64 endpoints new
+         * a count, or answers 0 once [stop] says so between slices. Each slice is its own dispatch, for a caller on [blocking] too
+         * (an application's coroutine on `Dispatchers.IO`), so an idle socket hands its thread back between slices instead of pinning one `Dispatchers.IO` thread for its lifetime (past ~64 endpoints new
          * receivers never ran).
          */
         internal suspend fun receiveInSlices(
@@ -611,6 +639,8 @@ internal class KslDatagramIo private constructor(
                 if (stop()) return 0
                 val r = withContext(blocking) { slice() }
                 if (r != 0) return r
+                // a caller on [blocking] itself: withContext to the same dispatcher runs on without giving the thread back
+                yield()
             }
         }
 

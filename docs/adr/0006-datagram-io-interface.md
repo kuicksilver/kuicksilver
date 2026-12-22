@@ -57,8 +57,20 @@ Cross-check 2026-10-02: `ktor-network` on Native closes receiving forever on an 
   its own clone. Tests: `test_udp.c` / `test_udp_win.c` `udp_sender_clones_send_concurrently` (four threads, 10 000
   datagrams each through four clones, all 40 000 received intact by the socket; clean under `KSL_TSAN=1`),
   `udp_sender_outlives_base_close_order`, `negative_udp_sender_cannot_receive`; `KslUdpSenderTest`.
+- **Many sockets, one waiting thread (0.3.0).** `ksl_udp_wait` (additive under ABI 7, `KslUdpWaiter`) blocks one thread in
+  `poll` (`WSAPoll` on Windows) for up to 1024 sockets; it reads nothing and says which sockets to look at. It polls each
+  socket's wake descriptor too, so a shutdown ends the wait, and has one of its own for `ksl_udp_waiter_wake`; on Linux it
+  takes a ready socket's error queue off, which would keep `POLLERR` raised. `ReceiveGroup` (`kuicksilver-quic`) builds a
+  suspending receive on it for a caller with a socket per flow, the CONNECT-UDP proxy (ADR-0024): the receiver first takes
+  what is queued, then suspends while the group's thread waits, 512 sockets to a thread, a one-thread view of
+  `Dispatchers.IO` that its limit of 64 does not count. The JVM's portable sockets share a `Selector` the same way;
+  Kotlin/Native's portable socket suspends by itself. An endpoint has one socket (or a few) and keeps the receive below, whose
+  blocked thread costs it nothing worth a poll of its own per batch. `poll` and not epoll or kqueue: a pass over 512
+  sockets is bounded, and there is one implementation for every POSIX system. Tests: `test_udp_wait.c`,
+  `KslUdpWaiterTest`, `ReceiveGroupTest`, `ManyTunnelsTest`.
 - **`KslDatagramIo`** (`kuicksilver-quic/src/commonMain`) is the `DatagramIo` over `KslUdpSocket`: `PacketBatch` slots go
-  to C as they are; `receive` blocks a `Dispatchers.IO` thread in 100 ms slices until the first datagram or close. Since 0.2.1, while
+  to C as they are; `receive` blocks a `Dispatchers.IO` thread in 100 ms slices until the first datagram or close, given back after each
+  slice, to a caller on that dispatcher too. Since 0.2.1, while
   datagrams keep coming the endpoint loop reads it on its own thread instead (`receiveNow`, `runtime/BatchReceiver.kt`):
   what is queued, or what arrives within 1 ms and before the loop's next timer, and the loop's queued work still runs after
   every 16 datagrams or 1 ms; the hand-off to an I/O thread and back cost more CPU than the QUIC work of a batch of a few

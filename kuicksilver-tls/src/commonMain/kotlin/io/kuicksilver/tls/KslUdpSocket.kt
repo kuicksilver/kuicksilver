@@ -283,7 +283,8 @@ public class KslUdpSocket private constructor(
     /** Counts the caller of [enterForTest] out (tests). */
     internal fun leaveForTest(): Unit = leave()
 
-    private fun enter(): Boolean {
+    /** Counts a native call on [handle] in, so [close] waits for it; false after [shutdown]. Pair with [leave]. */
+    internal fun enter(): Boolean {
         while (true) {
             val s = state.load()
             if (s and SHUT !=
@@ -295,7 +296,7 @@ public class KslUdpSocket private constructor(
         }
     }
 
-    private fun leave() {
+    internal fun leave() {
         state.addAndFetch(-1)
     }
 
