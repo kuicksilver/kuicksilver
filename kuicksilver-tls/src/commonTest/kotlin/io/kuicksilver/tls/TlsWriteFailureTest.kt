@@ -6,6 +6,7 @@ package io.kuicksilver.tls
 
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
@@ -13,6 +14,7 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -280,6 +282,102 @@ class TlsWriteFailureTest {
         }
     }
 
+    /** [n] bytes [from] wrote and its transport has: more than the peer's input holds, the rest waits as ciphertext. */
+    private suspend fun fill(
+        from: TlsConnection,
+        n: Int = 3 shl 19,
+    ): ByteArray {
+        val sent = ByteArray(n) { (it * 11 + (it shr 12)).toByte() }
+        from.output.writeFully(sent)
+        withTimeout(10.seconds) { while (from.plaintextSent < 1L + n) yield() } // 1: withPair's byte
+        return sent
+    }
+
+    /** What [t]'s input still gives (a prefix of [sent]), and the failure it ends with. */
+    private suspend fun readToTheFailure(
+        t: TlsConnection,
+        sent: ByteArray,
+    ): Pair<Int, Throwable> {
+        var got = 0
+        val e =
+            assertFails {
+                withTimeout(20.seconds) {
+                    while (true) {
+                        val piece = t.input.readExactly(1024)
+                        assertContentEquals(sent.copyOfRange(got, got + piece.size), piece)
+                        got += piece.size
+                    }
+                }
+            }
+        assertTrue(e !is TimeoutCancellationException, "the input did not end")
+        return got to e
+    }
+
+    /**
+     * The application cancels its output while the transport still holds the peer's records. A TLS 1.3 server ends the
+     * session with its alert, so nothing more is read (RFC 9846 section 6.2); the input ends with the application's failure
+     * all the same, after what was decrypted before.
+     */
+    @Test fun negative_anOutputCancelledUnderHeldInputEndsTheInputWithItsCause() =
+        withPair { c, s ->
+            val sent = fill(c)
+            s.output.cancel(broken)
+            withTimeout(10.seconds) { while (!s.alertSent) yield() }
+            val (got, e) = readToTheFailure(s, sent)
+            assertTrue(e.hasCause(broken), "after $got bytes: $e")
+            assertTrue(got > 0, "what the input held was dropped")
+            c.assertRefusedWith(80)
+        }
+
+    /** The same on a TLS 1.3 client, whose session ends without an alert: it reads what the transport holds, then the failure. */
+    @Test fun aClientsOutputCancelledUnderHeldInputReadsWhatIsHeld() =
+        withPair { c, s ->
+            val sent = fill(s)
+            c.output.cancel(broken)
+            val (got, e) = readToTheFailure(c, sent)
+            assertTrue(e.hasCause(broken), "after $got bytes: $e")
+            assertEquals(sent.size, got)
+        }
+
+    /** A transport output whose flush waits and then fails with [failure], once [held]. */
+    @OptIn(InternalAPI::class)
+    private class FailingOutput(
+        private val inner: ByteWriteChannel,
+    ) : ByteWriteChannel by inner {
+        @Volatile var held = false
+        val waiting = CompletableDeferred<Unit>()
+        val failure = CompletableDeferred<Throwable>()
+
+        override suspend fun flush() {
+            if (held) {
+                waiting.complete(Unit)
+                throw failure.await()
+            }
+            inner.flush()
+        }
+    }
+
+    /** A server whose transport fails under the drainer pump can send no alert: it does not end the session its input still needs. */
+    @Test fun negative_whatAServerReceivedBeforeAFailedDrainIsDelivered() {
+        val pair =
+            object : ChannelPair() {
+                val out = FailingOutput(super.serverOut)
+                override val serverOut: ByteWriteChannel get() = out
+            }
+        withPair(pair) { c, s ->
+            pair.out.held = true
+            c.keyUpdate(requestPeer = true) // goes out with the first bytes: the drainer has to answer it
+            val sent = fill(c)
+            withTimeout(10.seconds) { pair.out.waiting.await() }
+            pair.out.failure.complete(broken)
+            withTimeout(10.seconds) { while (!s.output.isClosedForWrite) yield() }
+            assertEquals(false, s.abortOutput(broken), "an alert was counted as sent") // returns once the writer pump ended
+            val (got, e) = readToTheFailure(s, sent)
+            assertTrue(e.hasCause(broken), "after $got bytes: $e")
+            assertEquals(sent.size, got)
+        }
+    }
+
     /** The client's transport input: what the server writes, until [loaded] takes its place, more than any transport holds. */
     @OptIn(InternalAPI::class)
     private class LoadedPair : ChannelPair() {
@@ -317,7 +415,6 @@ class TlsWriteFailureTest {
             assertTrue(withTimeout(10.seconds) { c.input.awaitContent(1) })
             pair.clientOut.cancel(broken)
             failWrite(c)
-            // the reader pump has read as much as the input takes by now, and reads on as the test reads
             var got = 0L
             val e =
                 assertFails {
@@ -326,8 +423,9 @@ class TlsWriteFailureTest {
                     }
                 }
             assertTrue(e.hasCause(broken), "after $got bytes: $e")
-            // the bound, what the input holds (a ktor channel's 1 MiB and one write of the pump) and the pass under way
-            val most = TlsConnection.READ_AFTER_WRITE_FAILURE + (1 shl 20) + 3 * TlsConnection.READ_CHUNK
+            // the bound, what the input held before (a ktor channel's 1 MiB and one write of the pump, both once more on the
+            // reader's side of it), the plaintext the pump gathered and the pass that crossed the bound
+            val most = TlsConnection.READ_AFTER_WRITE_FAILURE + (2 shl 20) + 4 * TlsConnection.READ_CHUNK
             assertTrue(got in TlsConnection.READ_AFTER_WRITE_FAILURE / 2..most, "$got bytes were read on")
         }
     }

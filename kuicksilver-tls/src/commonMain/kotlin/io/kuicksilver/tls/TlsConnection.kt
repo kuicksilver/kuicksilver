@@ -140,9 +140,10 @@ public class TlsConnection private constructor(
     /**
      * Plaintext from the peer. Closed cleanly after `close_notify`; closed with a [TlsException] on any other end, with a
      * [CancellationException] when the connection's job was cancelled (also before its reader pump first ran). When this
-     * side's writes failed (the transport's, or [output] cancelled with a cause), what the peer sent before is read first
-     * all the same, then that failure. A cancel of
-     * it without a cause ends it with an IOException, never cleanly: only `close_notify` is a clean end.
+     * side's writes failed (the transport's, or [output] cancelled with a cause), it ends with that failure. What the peer
+     * sent before is read first all the same, unless this side ended the session with an alert (see [output]): then only
+     * what was decrypted by that time is, since a fatal alert ends both directions (RFC 9846 section 6.2). A cancel of it
+     * without a cause ends it with an IOException, never cleanly: only `close_notify` is a clean end.
      */
     public val input: ByteReadChannel get() = inputView
 
@@ -152,7 +153,8 @@ public class TlsConnection private constructor(
      * `JobCancellationException`, as Ktor's `writer {}` or `use` hand it on under a cancelled job) is not kept as a cause by
      * this ktor-io channel: cancelled with one, the output ends as if closed, with `close_notify`. Cancel it with a plain
      * `CancellationException` that carries the job's (`CancellationException(e.message, e)`), or another failure, to cut
-     * the stream.
+     * the stream. While data already written waits for the rest of a handshake message the peer has sent only in part, the
+     * connection does not see that cancel until the rest comes or the transport ends; [close] ends it at once.
      */
     public val output: ByteWriteChannel get() = outputChannel
 
@@ -616,6 +618,12 @@ public class TlsConnection private constructor(
     /** What ended this side's writes ([writesFailed]); the reader pump ends [input] with it. */
     @Volatile private var writeFailure: TlsException? = null
 
+    /**
+     * This side ended the session itself, because the application's output failed ([sendFailureAlert]): ksl decrypts no more.
+     * Set under [lock], after [writeFailure], which the reader pump then ends [input] with.
+     */
+    private var sessionAborted = false
+
     /** The job the reader pump waits for the transport's input under: [writesFailed] cancels it, which ends that wait alone. */
     private val transportWait = Job(scope.coroutineContext[Job])
 
@@ -833,7 +841,11 @@ public class TlsConnection private constructor(
                         // a read may have taken the peer's KeyUpdate and written ours in answer: their secrets go to the sink now
                         lock.withLock {
                             try {
-                                Ksl.tcpRead(s(), plain, have, MAX_PLAINTEXT_RECORD).also { deliverKeylog() }
+                                if (sessionAborted) {
+                                    SESSION_ABORTED
+                                } else {
+                                    Ksl.tcpRead(s(), plain, have, MAX_PLAINTEXT_RECORD).also { deliverKeylog() }
+                                }
                             } finally {
                                 // here, not once the plaintext is handed over: that may wait for the application
                                 if (writeAwaitsPeer) {
@@ -875,6 +887,11 @@ public class TlsConnection private constructor(
                         askDrain()
                         // closed when the drainer failed: no room comes any more, and nothing more can be read
                         if (drained.receiveCatching().isClosed) throw checkNotNull(writeFailure)
+                    }
+
+                    r == SESSION_ABORTED -> {
+                        deliver()
+                        throw checkNotNull(writeFailure)
                     }
 
                     r == -KslConst.EOF -> {
@@ -1006,7 +1023,7 @@ public class TlsConnection private constructor(
                     // stream failed) gets no close_notify, which would end the stream for the peer as if complete, but an
                     // error alert where OpenSSL can send one (RFC 9846 section 6.1)
                     outputChannel.closedCause?.let {
-                        sendFailureAlert()
+                        sendFailureAlert(it)
                         throw it
                     }
                     shutdownSend()
@@ -1060,10 +1077,18 @@ public class TlsConnection private constructor(
     /**
      * RFC 9846 section 6.1: "Each party MUST send a 'close_notify' alert before closing its write side of the connection,
      * unless it has already sent some error alert". The application's stream failed: internal_error (80) follows what was
-     * already sent, where OpenSSL can send one ([canSendFailureAlert]); never close_notify. The session takes no more data.
+     * already sent, where OpenSSL can send one ([canSendFailureAlert]); never close_notify. The session takes no more data
+     * and gives none, so [input] ends with [cause] too. Nothing is sent once the writes had failed ([writesFailed] cancelled
+     * the output): no alert would reach the peer, and the reader pump still needs the session for what the transport holds.
      */
-    private suspend fun sendFailureAlert() {
-        val sent = lock.withLock { ssl != 0L && !closed && canSendFailureAlert() && Ksl.tcpAbort(ssl) }
+    private suspend fun sendFailureAlert(cause: Throwable) {
+        val sent =
+            lock.withLock {
+                if (ssl == 0L || closed || !canSendFailureAlert() || writeFailure != null) return
+                writeFailure = failureOf(cause)
+                sessionAborted = true
+                Ksl.tcpAbort(ssl)
+            }
         if (sent) {
             drainToTransport()
             alertSent = true
@@ -1492,6 +1517,9 @@ public class TlsConnection private constructor(
          * keeps as many as it uses at once. A server cannot see the client's parallelism before the connections arrive.
          */
         internal const val TCP_TICKETS: Int = 6
+
+        /** What the reader pump's read answers once the session was aborted here; no answer of ksl's. */
+        private const val SESSION_ABORTED = Int.MIN_VALUE
 
         private const val HANDSHAKING = 0
         private const val ESTABLISHED = 1

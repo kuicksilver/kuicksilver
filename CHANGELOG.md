@@ -176,7 +176,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   1.2 server: `transportOut` is cancelled with the failure instead of closed, and its owner resets the transport.
 - TLS over TCP: what the peer sent before this side's writes failed stays readable: `TlsConnection.input` delivers it, then
   the failure. A server that answers early and closes under a request body still being written (413, 401) had its answer
-  dropped with the first failed write.
+  dropped with the first failed write. An output the application cancels with a cause ends `input` with that cause; where
+  this side can send its alert, what was not decrypted by then is not read any more (RFC 9846 section 6.2).
 - TLS over TCP: a transport or an output that fails with a `CancellationException` of someone else (the socket's owner was
   cancelled, the application cut its stream with one) fails the connection as any other failure does: `input` and
   `output` of a `TlsConnection` end with a `TlsException`, and so does a handshake. Such a cancellation ended the pump
