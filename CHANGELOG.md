@@ -82,6 +82,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Quickstart: one path from the dependency block to the client's output, each program in one block with its imports; the parts about certbot, the engines' defaults, the server's log and key formats are in the deployment, configuration, server and troubleshooting guides.
 - Internal: the engines' rate-limited warnings (the client's failing network check and `http3 { allowed }`
   switch, the server's accept failures and refusals at accept) share one rate limit, `RateLimitedLog` in
   `kuicksilver-ktor-network`; the HTTP/3 hand-off queue takes the library's `SpinLock` instead of a lock of its own; and

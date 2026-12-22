@@ -939,7 +939,10 @@ published=$(grep -v 'Until [0-9.]* is on Maven Central' README.md \
 printf '# Changelog\n\n## [%s] - 2026-01-01\n' "$line" > CHANGELOG.md; git add -A; git commit -qm real
 # before the release the README names both versions, and the README and docs/install.md call the line's version the release
 # in preparation
-prep=$(printf 'README.md still calls %s the release in preparation\ndocs/install.md still calls %s the release in preparation\ndocs/guide/quickstart.md still calls %s the release in preparation' "$line" "$line" "$line")
+prep=$(printf 'README.md still calls %s the release in preparation\ndocs/install.md still calls %s the release in preparation' "$line" "$line")
+# the quickstart's block has to resolve today: it names the prerelease on Maven Central until the release commit
+pre=$(grep -v '^#' "$root/tools/docs/published-version" | grep "^$line-" || true)
+[ -z "$pre" ] || prep=$(printf '%s\ndocs/guide/quickstart.md names %s instead of %s' "$prep" "$pre" "$line")
 want=""; if [ -z "$published" ]; then want="$prep"
 elif [ "$published" != "$line" ]; then want=$(printf 'README.md names %s instead of %s\n%s' \
   "$(printf '%s\n%s\n' "$published" "$line" | sort -u | tr '\n' ' ' | sed 's/ $//')" "$line" "$prep"); fi

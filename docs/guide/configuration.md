@@ -58,6 +58,12 @@ keeps a sound default.
 `HttpClient(Kuicksilver) { engine { … } }`; with no options at all the first request to a host goes over TCP (HTTP/2 or
 HTTP/1.1) and HTTP/3 follows once the server announced it with `Alt-Svc`.
 
+Without configuring anything, the client falls back to TCP when HTTP/3 fails, speaks HTTP/2 or HTTP/1.1 over TCP, offers
+TLS 1.2 and 1.3 with the platform's trust store (TLS 1.2 with ECDHE key exchange and AEAD ciphers only; TLS 1.3 only is
+`tls { versions = TlsVersions.Tls13 }`), tries IPv6 and IPv4 addresses (Happy Eyeballs), logs warnings and up through the
+platform's logger (SLF4J on the JVM, standard error when no SLF4J binding is on the class path; Logcat on Android; `NSLog`
+on Apple platforms), and keeps 0-RTT and connection migration off.
+
 | Option | Type | Default | Status | What it is for |
 |---|---|---|---|---|
 | `engine { connectTimeout }` | `Duration` | 10 s | stable | the connect timeout (TCP + TLS, or the QUIC handshake) when `HttpTimeout` sets none |
@@ -81,6 +87,11 @@ Certificate pins per host are `tls { pins { add("api.example.com", pin, backupPi
 
 `embeddedServer(Kuicksilver, configure = { … })`; one `tlsConnector { }` serves HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on
 UDP on the same port.
+
+Without configuring anything but the certificate, the server speaks HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on UDP of the
+same port, announces HTTP/3 with `Alt-Svc`, allows TLS 1.3 only (TLS 1.2 for old clients: `tls { versions }`), logs through
+Ktor's application log, and keeps 0-RTT and WebTransport off. A `tlsConnector` without a `host` listens on every
+interface, IPv6 and IPv4; Ktor's own `embeddedServer(..., port = ...)` connector listens on IPv4 `0.0.0.0` only.
 
 | Option | Type | Default | Status | What it is for |
 |---|---|---|---|---|

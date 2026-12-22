@@ -398,19 +398,21 @@ In this order (the script prints the steps after the upload, with the commands f
 The documentation around it:
 
 - The tree is still the line of the final version: every Gradle and sample fallback names `<X.Y.Z>-SNAPSHOT`, which the
-  script checks as for any release. The README, `docs/install.md`, `docs/guide/ios.md` and `docs/guide/quickstart.md`
-  keep naming the final version `X.Y.Z` as the version to depend on, and keep calling it the release in preparation:
-  the script checks their coordinates, and refuses the "release in preparation" note, only for a final version.
+  script checks as for any release. The README, `docs/install.md` and `docs/guide/ios.md` keep naming the final
+  version `X.Y.Z` as the version to depend on, and keep calling it the release in preparation: the script checks their
+  coordinates, and refuses the "release in preparation" note, only for a final version.
 - The CHANGELOG gets the prerelease's section as described under [Prereleases on GitHub only](#prereleases-on-github-only).
 - **The pointer to the prerelease**: after it is on Central, and not before (its coordinates would not resolve), a commit
-  of its own on `main` adds it, in the README's status note, the "Versions" section of `docs/install.md` and step 1 of
-  the quickstart: the prerelease's version as the one to try now (`0.3.0-rc1` in the BOM line), next to the
-  build-from-source path. The release commit of the final version removes it with the "release in preparation" note.
-  The same commit sets `tools/docs/published-version`, the one place that holds the version the documentation site tells
-  readers to install: whatever version the Markdown of the guide names, `tools/docs/site.py` writes this one into the
-  install snippets of `/dev/` and of the site's `llms*.txt`, and a release's own version into the snippets of its pages.
-  It never names a version that does not resolve yet; `tools/docs/site-test.sh` fails while the quickstart names another
-  prerelease as the one on Maven Central, and the site build while a page's snippet names another version than it should.
+  of its own on `main` adds it, in the README's status note and the "Versions" section of `docs/install.md`: the
+  prerelease's version as the one to try now (`0.3.0-rc1` in the BOM line), next to the build-from-source path. The
+  release commit of the final version removes it with the "release in preparation" note. The quickstart's dependency
+  block names the prerelease itself, so that it resolves; the release commit puts the final version there, and the
+  script refuses the release until it does. The same commit sets `tools/docs/published-version`, the one place that
+  holds the version the documentation site tells readers to install: whatever version the Markdown of the guide names,
+  `tools/docs/site.py` writes this one into the install snippets of `/dev/` and of the site's `llms*.txt`, and a
+  release's own version into the snippets of its pages. It never names a version that does not resolve yet;
+  `tools/docs/site-test.sh` fails while the quickstart's block names another prerelease, and the site build while a
+  page's snippet names another version than it should.
 - **Text a release froze.** A tag's guide says what was true before the release ("will be on Maven Central"). What became
   untrue on the published pages of a version is corrected in `tools/docs/corrections.json` (the text as the page has it,
   its replacement and why), which `site.py index` applies at the next publication; the tag is not touched.

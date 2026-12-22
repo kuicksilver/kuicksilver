@@ -548,6 +548,10 @@ are covered by black-hole detection ([QUIC: Path MTU](quic.md#path-mtu),
 
 - One identity serves both sides: the same chain and key over TCP and over QUIC. The certificate must cover the host
   name clients use for the origin. The alternative in `Alt-Svc` has no host of its own, so the name is the same.
+- **certbot.** Its `fullchain.pem` and `privkey.pem` go into `tls { pemFiles(…) }` as they are, but `privkey.pem` is
+  readable by root only. Give the server's user read access (a group with read access to `/etc/letsencrypt/live` and
+  `/etc/letsencrypt/archive`, or an ACL), or copy the files where it can read them from a certbot deploy hook;
+  `tls { reloadInterval }` picks up each renewal.
 - A `tlsConnector` with an `sniSelector` picks each name's identity on TCP and QUIC alike, so the `Alt-Svc` of a name's
   TCP responses leads to a QUIC handshake that presents that name's certificate ([Certificate per name](engine-tls.md#certificate-per-name-sni)).
 - Renewed certificates can be put in place without a restart: a `TlsIdentity.Reloadable` and `reload(...)`, or `tls { pemFiles(chain, key); reloadInterval = 1.hours }`

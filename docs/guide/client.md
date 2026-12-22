@@ -11,7 +11,7 @@ timeouts, HTTP/2, h2c, the connection pool and coalescing, Happy Eyeballs and na
 **Before you start**
 
 - Words such as origin, alternative, route or race: the [glossary](glossary.md).
-- The first client: [Quickstart](quickstart.md#3-a-client). The options most clients set:
+- The first client: [Quickstart](quickstart.md#4-run-the-client). The options most clients set:
   [configuration: first screen](configuration.md#first-screen-ktor-client).
 - The imports of the code blocks: [Ktor engines: Imports](ktor.md#imports).
 - Related pages: how the client finds and uses HTTP/3 in [HTTP/3 in the Ktor client](client-http3.md); pins and client
@@ -23,7 +23,8 @@ timeouts, HTTP/2, h2c, the connection pool and coalescing, Happy Eyeballs and na
 The most common client configures nothing: `HttpClient(Kuicksilver)` ([Minimal example](ktor.md#minimal-example)). Its
 timeouts are OkHttp's: 10 s to connect (`engine { connectTimeout }`) and 10 s without progress on a call
 (`engine { socketTimeout }`, [Timeouts](#timeouts)), and no limit on a whole call. Ktor's `HttpTimeout` sets its own
-values, which win:
+values, which win. Create the client once and share it: it holds the connections, what it learned from `Alt-Svc` and the
+TLS session tickets:
 
 ```kotlin
 // guide:ktor:client
