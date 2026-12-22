@@ -448,8 +448,8 @@ bg = re.search(r"\.snapshot \{ background: (#3b2e00)", S).group(1); link = re.se
 assert ratio(link, bg) >= 4.5 and ratio(link, dark["code"]) >= 4.5
 assert ".clip main pre { padding-top: 38px; }" in S and "clip" in m.HEAD_SCRIPT and ".js .search[hidden] { display: block !important; visibility: hidden; }" in S
 assert ".js:not(.ready) nav.pages details > :not(summary) { display: none; }" in S and "classList.add(\"ready\")" in J and "nav.scrollTop +=" in J
-' | py_site \
-  && pass "style: contrast of code and of the snapshot banner is 4.5 or more; the copy buttons, the search and the phone's page list keep their place from the first paint" || fail "style and script rules"
+fail = J[J.index("s.onerror"):]; fail = fail[:fail.index("};")]; assert "searchfailed" in fail and "index = []" not in fail' | py_site \
+  && pass "style: contrast of code and of the snapshot banner is 4.5 or more; the copy buttons, the search and the phone's page list keep their place from the first paint; a search that did not load says so" || fail "style and script rules"
 
 # negative controls
 neg="$tmp/neg"; cp -R "$out" "$neg"

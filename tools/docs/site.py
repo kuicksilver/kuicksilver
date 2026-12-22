@@ -93,6 +93,7 @@ ANCHOR_MAP = "anchors.json"   # guide/anchors.json: {page: {anchor: part}} of th
 # the labels of the shared header and script; tools/docs/verify.py passes its translations (tools/docs/messages)
 LABELS = {"nav.guide": "Guide", "nav.api": "API reference", "nav.verify": "How we verify", "nav.skip": "Skip to content",
           "nav.search": "Search the guide", "ui.copy": "Copy", "ui.copied": "Copied", "ui.noresults": "No results",
+          "ui.searchfailed": "The search did not load. Reload the page, or type again to retry.",
           "ui.anchor": "Link to this section", "nav.version": "Version", "nav.versions": "Versions",
           "nav.allVersions": "All versions", "badge.final": "final", "badge.prerelease": "prerelease",
           "badge.snapshot": "snapshot", "badge.dev": "dev", "badge.latest": "latest",
@@ -378,13 +379,19 @@ SCRIPT = r"""
   var index = null, loading = false;
   box.hidden = false;
   function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function message(text) {
+    var p = d.createElement("p"); p.textContent = text; out.textContent = ""; out.appendChild(p); show(true);
+  }
   function load() {
     if (index || loading) return;
     loading = true;
     var s = d.createElement("script");
     s.src = box.getAttribute("data-index");
     s.onload = function () { index = window.kslSearchIndex || []; run(); };
-    s.onerror = function () { index = []; run(); };
+    s.onerror = function () {   // not "No results": nothing was searched; the next key tries again
+      loading = false; s.remove();
+      if (input.value.trim()) message(say("searchfailed", "The search did not load."));
+    };
     d.head.appendChild(s);
   }
   function score(terms, strong, weak, extra) {
@@ -415,9 +422,7 @@ SCRIPT = r"""
       if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
     });
     hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
-    if (!hits.length) {
-      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
-    }
+    if (!hits.length) return message(say("noresults", "No results"));
     var ul = d.createElement("ul");
     hits.slice(0, 12).forEach(function (h) {
       var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
@@ -708,7 +713,7 @@ def document(title, header_html, body, *, lang="en", head="", style=None, banner
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{esc(title)}</title>\n{head}<script>{HEAD_SCRIPT}</script>\n<style>{STYLE if style is None else style}</style>\n</head>\n"
         f'<body data-copy="{esc(labels["ui.copy"])}" data-copied="{esc(labels["ui.copied"])}" '
-        f'data-noresults="{esc(labels["ui.noresults"])}" data-anchor="{esc(labels["ui.anchor"])}">\n'
+        f'data-noresults="{esc(labels["ui.noresults"])}" data-searchfailed="{esc(labels["ui.searchfailed"])}" data-anchor="{esc(labels["ui.anchor"])}">\n'
         f'<a class="skip" href="#content">{esc(labels["nav.skip"])}</a>\n{header_html}{banner}'
         + (f'<div class="layout">{nav}{main}{toc}</div>' if nav or toc else main)
         + f"\n<script>{SCRIPT}</script>\n</body>\n</html>\n"

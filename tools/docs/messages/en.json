@@ -8,6 +8,7 @@
   "ui.copy": "Copy",
   "ui.copied": "Copied",
   "ui.noresults": "No results",
+  "ui.searchfailed": "The search did not load. Reload the page, or type again to retry.",
   "ui.anchor": "Link to this section",
   "nav.version": "Version",
   "nav.versions": "Versions",
