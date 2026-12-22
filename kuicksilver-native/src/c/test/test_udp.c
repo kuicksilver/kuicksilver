@@ -491,10 +491,23 @@ static void udp_recv_queued_error_cases(void) {
             uint8_t *bufs[2] = {store[0], store[1]};
             uint32_t caps[2] = {2048, 2048}, lens[2], got = 0, sent = 0;
             uint8_t ra[2 * KSL_UDP_ADDR_LEN], re[2];
-            CHECK(send_n(e, ld, 2, 100, &sent) == KSL_OK && sent == 2, "two datagrams for one call");
+            /* a call that holds a datagram answers as soon as the queue is empty, and loopback may deliver the second one later than
+               the first: the call is made with both queued (sent again if loopback lost one). A host that cannot count them (Linux)
+               shows by its reads that the call went on: the errno, a datagram, the errno, and one read more */
+            int both = 0;
+            for (int attempt = 0; attempt < 5 && !both; attempt++) {
+                if (attempt)
+                    (void)recv_mask(d, 0); /* what is left of the lost pair */
+                CHECK(send_n(e, ld, 2, 100, &sent) == KSL_OK && sent == 2, "two datagrams for one call");
+                both = wait_queued(d, 2, 5000);
+            }
+            CHECK(both != 0, "two datagrams queued for one call");
             ksl_udp_fail_recv_for_test(d, EHOSTUNREACH, 5);
-            CHECK(ksl_udp_recv(d, bufs, caps, lens, ra, re, 2, &got, 2000) == KSL_OK && got == 2,
+            uint32_t s0 = ksl_udp_recv_syscalls_for_test(d);
+            CHECK(ksl_udp_recv(d, bufs, caps, lens, ra, re, 2, &got, 5000) == KSL_OK && got >= (both > 0 ? 2 : 1) &&
+                      ksl_udp_recv_syscalls_for_test(d) - s0 >= 4,
                   "udp_recv_goes_on_after_every_icmp_errno: again after a datagram, in the same call");
+            CHECK(got != 1 || recv_mask(d, 2) == 2, "the datagram that came late comes out of the next call");
             ksl_udp_fail_recv_for_test(d, EHOSTUNREACH, 3);
 #ifdef __linux__
             CHECK(recv1(d, 0) == 0, "udp_recv_goes_on_after_every_icmp_errno: two in a row");
