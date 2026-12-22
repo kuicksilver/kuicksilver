@@ -172,6 +172,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine, HTTP/1.1: a call that is cancelled, times out or fails right after its connection went back to the
+  pool leaves that connection alone. Such a call closed it, and the idle connection was lost or the next request, which
+  already used it, failed. A failure of a call's own `ResponseAdapter` on a reused connection no longer repeats the
+  request, and `connectionReleased` is reported once for every `connectionAcquired` (a call that failed while its
+  connection waited for the end of an upload reported it twice).
 - Ktor client engine, HTTP/1.1: a response header line may be as long as the limit of the whole head allows (64 KiB), as the
   guide says and as over HTTP/2 and HTTP/3. The engine now reads the head with a parser of its own; Ktor's failed a line
   above 8 KiB (a long `Content-Security-Policy` or `Link`) with "Line exceeds limit of 8192 bytes", also in a proxy's

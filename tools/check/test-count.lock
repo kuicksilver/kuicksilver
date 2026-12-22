@@ -3294,6 +3294,13 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1IdleConne
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1IdleConnectionTest.quietIdleConnectionIsReused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1IdleConnectionTest.strayBytesOnIdleConnectionAreNotReused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1IdleConnectionTest.unsolicitedResponseOnIdleConnectionIsNotReused
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ReleasedConnectionTest.negative_aCallCancelledAfterItsReleaseLeavesTheIdleConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ReleasedConnectionTest.negative_aCallCancelledAfterItsReleaseLeavesTheNextRequestAlone
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ReleasedConnectionTest.negative_aCallCancelledBeforeItsReleaseClosesTheConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ReleasedConnectionTest.negative_aFailureAfterTheReleaseIsTheCallsAlone
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ReleasedConnectionTest.negative_aFailureDuringTheUploadIsReleasedOnce
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ReleasedConnectionTest.negative_aSocketTimeoutAfterTheReleaseLeavesTheConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ReleasedConnectionTest.negative_theReleaseAndTheEndOfAnExchangeExcludeEachOther
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.everyTcharIsAFieldNameCharacter
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.headIsReadWhateverItsChunks
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ResponseHeadTest.headUnderTheLimitIsRead
