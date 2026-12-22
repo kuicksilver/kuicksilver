@@ -11,6 +11,8 @@ import io.kuicksilver.http3.H3Pair
 import io.kuicksilver.http3.WebTransportException
 import io.kuicksilver.http3.WebTransportReceiveStream
 import io.kuicksilver.http3.frame.SettingsId
+import io.kuicksilver.http3.frame.StreamType
+import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.runtime.H3Session
 import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.h3Test
@@ -20,6 +22,8 @@ import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.sendCredit
+import io.kuicksilver.quic.sentToConnection
 import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeout
@@ -56,6 +60,19 @@ private class SentReliableSizes : QlogSink {
             }
         }
 }
+
+/** A server that grants [stream] bytes of a stream, and [connection] of all, and more only as its application reads. */
+private fun smallWindow(
+    stream: Long,
+    connection: Long = 786_432,
+): QuicConfig =
+    quicConfig {
+        expert { resetStreamAt = true }
+        flowControl { initialStreamWindow = stream }
+        flowControl { maxStreamWindow = stream }
+        flowControl { initialConnectionWindow = connection }
+        flowControl { maxConnectionWindow = connection }
+    }
 
 /** The bytes [s] delivers before its reset, and the reset's application code. */
 private suspend fun prefixAndReset(s: WebTransportReceiveStream): Pair<ByteArray, Long?> {
@@ -322,6 +339,153 @@ class WtReliableResetTest {
                 }
         }
 
+    /**
+     * [negative_aReliableResetWhoseBytesWereSentDoesNotWaitForCredit] on a session without WebTransport flow control, where
+     * only QUIC's credit holds the pump: the peer grants 1000 bytes of the stream (3 of them the header's) and reads
+     * nothing. An offset inside the chunk being written, below what was sent of it, goes at once.
+     */
+    @Test fun negative_aReliableResetInsideAPartlySentChunkDoesNotWaitForCredit() =
+        partlySentChunk { client, server, out, sizes ->
+            assertEquals(null, (client as WtSessionImpl).flow, "the session runs without flow control")
+            out.reset(5, reliableOffset = 500)
+            // before the server's application takes the stream, whose reading is what gives credit back
+            awaitCondition("the RESET_STREAM_AT leaving without new credit") { sizes.sizes.isNotEmpty() }
+            assertEquals(listOf(3L + 500), sizes.sizes.distinct())
+            awaitCondition("the output pump ending") { out.outputEndedForTest }
+            val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+            assertEquals(5L, code)
+            assertContentEquals(pattern(500), got.copyOf(500))
+        }
+
+    /** The offset lies beyond the credit: the reset waits, and as credit comes the pump sends up to the offset, no further. */
+    @Test fun negative_aReliableResetWaitingForQuicCreditSendsNothingBeyondItsOffset() =
+        partlySentChunk { _, server, out, sizes ->
+            out.reset(5, reliableOffset = 5_000)
+            assertEquals(emptyList(), sizes.sizes)
+            val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+            assertEquals(5L, code)
+            assertContentEquals(pattern(5_000), got)
+            assertEquals(5_000L, out.pumpedForTest, "bytes handed to the transport")
+            awaitCondition("the RESET_STREAM_AT") { sizes.sizes.isNotEmpty() }
+            assertEquals(listOf(3L + 5_000), sizes.sizes.distinct())
+        }
+
+    /** A later plain reset takes over the waiting one at once and keeps the bytes sent, those of the unfinished chunk too. */
+    @Test fun negative_aLaterResetKeepsTheBytesSentOfAnUnfinishedChunk() =
+        partlySentChunk { _, server, out, sizes ->
+            out.reset(5, reliableOffset = 5_000)
+            out.reset(9)
+            awaitCondition("the RESET_STREAM_AT leaving without new credit") { sizes.sizes.isNotEmpty() }
+            assertEquals(listOf(1000L), sizes.sizes.distinct())
+            val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+            assertEquals(9L, code)
+            assertContentEquals(pattern(997), got)
+        }
+
+    /** A second reset with a reliable offset takes over from the first, whichever offset is higher: code and offset are its own. */
+    @Test fun negative_aLaterReliableResetTakesOverWithItsOwnOffset() =
+        partlySentChunk { _, server, out, sizes ->
+            out.reset(5, reliableOffset = 2_000)
+            out.reset(9, reliableOffset = 5_000)
+            val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+            assertEquals(9L, code)
+            assertContentEquals(pattern(5_000), got)
+            awaitCondition("the RESET_STREAM_AT") { sizes.sizes.isNotEmpty() }
+            assertEquals(listOf(3L + 5_000), sizes.sizes.distinct())
+        }
+
+    /** The session's end takes over the waiting reset the same way. */
+    @Test fun negative_theSessionsEndTakesOverAReliableResetWaitingForQuicCredit() =
+        partlySentChunk { client, _, out, sizes ->
+            out.reset(5, reliableOffset = 5_000)
+            client.close(0, "")
+            awaitCondition("the RESET_STREAM_AT leaving without new credit") { sizes.sizes.isNotEmpty() }
+            assertEquals(listOf(1000L), sizes.sizes.distinct())
+            awaitCondition("the output pump ending") { out.outputEndedForTest }
+        }
+
+    /** A session without WebTransport flow control whose client wrote 16 KiB on a stream the server grants 1000 bytes of. */
+    private fun partlySentChunk(
+        block: suspend kotlinx.coroutines.CoroutineScope.(
+            io.kuicksilver.http3.WebTransportSession,
+            io.kuicksilver.http3.WebTransportSession,
+            WtStreamImpl,
+            SentReliableSizes,
+        ) -> Unit,
+    ) = h3Test {
+        val sizes = SentReliableSizes()
+        H3Pair
+            .open(
+                clientSettings = wtOn,
+                serverSettings = wtLimits(bidi = 0, uni = 0, data = 0),
+                serverQuic = smallWindow(stream = 1000),
+                clientQlog = sizes,
+            ).useScoped { p ->
+                val (client, server) = sessions(p)
+                val out = client.openUni() as WtStreamImpl
+                out.output.writeFully(pattern(16_384))
+                out.output.flush()
+                awaitCondition("the stream's credit used up") { out.st.sentToConnection() == 1000L }
+                block(client, server, out, sizes)
+            }
+    }
+
+    /**
+     * Another stream of the connection takes the connection's credit between the pump's look at it and its write, so the
+     * write itself waits with 100 of its bytes gone. A reset whose offset lies within them goes at once; one beyond them
+     * goes once the bytes up to its offset are with the peer. Neither waits for the credit of the whole write, with or
+     * without WebTransport flow control.
+     */
+    @Test fun negative_aReliableResetDoesNotWaitForTheRestOfAWriteThatLostItsCredit() =
+        h3Test {
+            for (flowControl in listOf(true, false)) {
+                for (offset in listOf(50L, 100L, 300L)) {
+                    val sizes = SentReliableSizes()
+                    H3Pair
+                        .open(
+                            clientSettings = wtOn,
+                            serverSettings = if (flowControl) wtOn else wtLimits(bidi = 0, uni = 0, data = 0),
+                            serverQuic = smallWindow(stream = 20_000, connection = 5_000),
+                            clientQlog = sizes,
+                        ).useScoped { p ->
+                            val (client, server) = sessions(p)
+                            // streams of the session the server's application leaves unread, so their credit stays taken
+                            val others =
+                                List(2) {
+                                    p.client.quic.openUni().also {
+                                        it.output.writeFully(VarInt.encode(StreamType.WT_UNI) + VarInt.encode(client.sessionId))
+                                    }
+                                }
+                            val out = client.openUni() as WtStreamImpl
+                            var first = true
+                            out.beforeWriteForTest = {
+                                if (first) {
+                                    others[0].output.writeFully(ByteArray(2_600))
+                                    others[1].output.writeFully(ByteArray((others[1].sendCredit() - 100).toInt()))
+                                }
+                                first = false
+                            }
+                            out.output.writeFully(pattern(16_384))
+                            out.output.flush()
+                            awaitCondition("the write waiting with 100 bytes sent") { out.st.sentToConnection() == 3L + 100 }
+                            assertEquals(0L, out.st.sendCredit())
+                            out.reset(5, reliableOffset = offset)
+                            if (offset > 100) {
+                                assertEquals(emptyList(), sizes.sizes)
+                                // credit for a part of the write comes back: more than the offset needs, less than the write
+                                val read = withTimeout(5.seconds) { server.acceptUni() }
+                                assertEquals(others[0].id, read.streamId)
+                                read.input.readByteArray(2_600)
+                            }
+                            awaitCondition("the RESET_STREAM_AT leaving") { sizes.sizes.isNotEmpty() }
+                            assertEquals(listOf(3L + offset), sizes.sizes.distinct())
+                            awaitCondition("the output pump ending") { out.outputEndedForTest }
+                            assertTrue(out.pumpedForTest < 4_000, "the write never got the credit for all of it: ${out.pumpedForTest}")
+                        }
+                }
+            }
+        }
+
     /** A negative offset is refused before anything happens; the stream still writes and ends. */
     @Test fun negative_aNegativeOffsetIsRefused() =
         h3Test {
@@ -385,6 +549,9 @@ class WtReliableResetTest {
             }
         }
 }
+
+/** [n] bytes in which a lost, repeated or moved piece shows. */
+private fun pattern(n: Int): ByteArray = ByteArray(n) { (it * 31 + it / 251).toByte() }
 
 private suspend fun io.ktor.utils.io.ByteReadChannel.readAllBytesOf(): ByteArray {
     var all = ByteArray(0)

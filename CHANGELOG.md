@@ -808,6 +808,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   what a session holds for them is bounded.
 - WebTransport: a stream whose opening waits for the peer's QUIC credit now ends with its session
   (draft-ietf-webtrans-http3 section 6), not with the connection.
+- WebTransport, `reset(code, reliableOffset)` on a session without WebTransport flow control: an offset inside a chunk
+  whose write waited for the peer's QUIC credit now goes at once when its bytes were already sent, the reset waits for
+  no credit beyond its offset and sends nothing beyond it, and a reset or session end that takes over keeps the bytes
+  sent.
 - WebTransport, `reset(code, reliableOffset)` with an offset at or below the bytes already sent: on a session without
   WebTransport flow control, with output still buffered, the stream was reset with code 0 in place of the
   application's code and the output failed with an `IllegalArgumentException`; with flow control, the reset was not
