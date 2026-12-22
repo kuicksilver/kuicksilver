@@ -549,6 +549,11 @@ How the engine behaves in detail, for when a guide above is not enough.
   IP literal that is no IPv6 address ("not an IP address"), an IPv4 form that platforms read differently (`010.0.0.1`),
   a host beginning with a dot, and a name with non-ASCII characters: the engine does not map an internationalised name
   to its A-label, so the URL must carry the A-label (`xn--...`), as the `<domain>` entry does.
+- The path and query of a request go out in the characters RFC 3986 gives them: Ktor keeps a query in a URL string as it
+  was typed, and the engine percent-encodes what has no place there (`?q=a|b` is sent as `?q=a%7Cb`). Ktor's Digest
+  authentication does not see this: it computes its `uri` and hash from the query as typed, and a server that compares
+  them with the request it received refuses it. With Digest, encode such a query yourself, or set it with
+  `parameter(name, value)`, which encodes it.
 - HTTP/1.1 requests are written and response bodies read with Ktor's CIO code (vendored, see `docs/ktor-internal-api.md`):
   chunked bodies, `Expect: 100-continue`, keep-alive with at most `pool { maxIdleConnectionsPerRoute }` idle connections per route
   (a pooled connection the server already closed is replaced once, transparently, for idempotent requests; a POST
