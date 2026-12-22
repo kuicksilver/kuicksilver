@@ -209,7 +209,11 @@ public class NetworkMigrator<N : Any>(
                         if (!retry) break
                         // no spare connection ID from the server yet: try again once one arrives instead of leaving the connection
                         // on the network it is leaving (a new network value or close() cancels the wait)
-                        (connection as? ConnectionRuntime)?.awaitSpareConnectionId() ?: break
+                        try {
+                            (connection as? ConnectionRuntime)?.awaitSpareConnectionId() ?: break
+                        } catch (_: QuicException.ConnectionLost) {
+                            break // nothing left to migrate: the watcher ends the migrator, whose job must not fail
+                        }
                     }
                 }
             }
@@ -252,9 +256,9 @@ public class NetworkMigrator<N : Any>(
                 done = true
                 switched(path)
             }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
+            // our own cancellation goes on; a CancellationException of someone else's (a timeout inside openIo) is a failure
+            if (e is CancellationException) currentCoroutineContext().ensureActive()
             fail(n, e)
         } finally {
             if (!done) {

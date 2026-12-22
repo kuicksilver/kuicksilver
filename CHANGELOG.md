@@ -198,6 +198,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the new path nor its socket behind. Three such calls used up the connection's four paths, and every later migration
   failed with "at most 4 paths". Once the connection switched, a cancelled `migrate` returns the change and `rebind`
   closes the path it left.
+- QUIC: a `NetworkMigrator` waiting for a spare connection ID ends quietly with its connection, as in every other state.
+  Its job failed with the connection's `ConnectionLost`, which cancelled the scope it was started in or reached the
+  uncaught-exception handler. An `openIo` that throws a `CancellationException` of its own (a timeout inside it) is
+  reported as `MigrationEvent.Failed`; it ended the migration without an event.
 - TLS over TCP: a peer whose certificate is refused once the handshake completed (a pin over a CA OpenSSL verifies, a
   client CA reloaded meanwhile) gets the certificate's alert, `bad_certificate` (42) for a pin, as over QUIC and during the
   handshake (RFC 9846 section 6.2), or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose

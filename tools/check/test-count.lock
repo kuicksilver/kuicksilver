@@ -5606,12 +5606,15 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NegotiatedVersionTest.aV
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NegotiatedVersionTest.compatibleNegotiationFromV1ToV2
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NegotiatedVersionTest.v1Only
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NegotiatedVersionTest.v2Negotiated
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.anOpenIoCancelledFromElsewhereIsAFailureLikeAnyOther
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.closeBeforeSwitchAbandonsTheMigration
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.closeReleasesEveryIo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.closesTheActualPreviousPathAfterAnOutsideSwitch
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.ignoresSameNetworkRepeats
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.migrateWithoutSpareConnectionIdThrowsNoSpareConnectionId
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.migratesWhenNetworkChangesAndClosesOldPath
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.negative_aCloseDuringTheWaitForASpareIdEndsTheMigratorQuietly
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.negative_aSilentEndDuringTheWaitForASpareIdEndsTheMigratorQuietly
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.negative_disableActiveMigrationIsRespected
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.negative_migrationFailureKeepsOldPath
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.negative_serverConnectionIsRejected
@@ -5621,6 +5624,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.noFa
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.noSpareConnectionIdFailsDistinctlyAndRetriesWhenOneArrives
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.rapidChangesKeepOnlyTheLatest
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.supersededDuringOpenIoClosesTheSocket
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.theMigratorEndsWithItsSourceOnceTheLastMoveIsDone
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aFailingQlogSinkIsLoggedAtWarn
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aListenerThrowingCancellationNeverStopsTheEndpointOrHangsAConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ObservabilityTest.aStalledRoundTripStretchesTheClosingPeriodPastFiveSeconds
