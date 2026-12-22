@@ -12,11 +12,14 @@ import io.kuicksilver.http3.runtime.acceptBidi
 import io.kuicksilver.http3.webtransport.resetCode
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.NullCryptoProvider
+import io.kuicksilver.quic.QuicClientConfig
+import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.quicConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +35,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -127,13 +131,97 @@ class Http3EndpointCodesTest {
                 val s = server.accept()
                 started.await()
                 connecting.cancelAndJoin()
-                assertEquals(
-                    Http3ErrorCode.NO_ERROR,
-                    assertIs<QuicException.ConnectionLost.ApplicationClosed>(s.closed.await()).code,
-                )
+                assertClosedWithNoError(s)
             } finally {
                 H3Session.dispatcherForTest = null
                 H3Session.criticalStreamsDeadlineForTest = null
             }
         }
+
+    /**
+     * [connectEarly][Http3Endpoint.connectEarly] whose HTTP/3 does not start: the connection has no owner, so it is closed,
+     * as [connect][Http3Endpoint.connect]'s is.
+     */
+    @Test fun negative_aConnectEarlyWhoseHttp3DoesNotStartClosesWithNoError() =
+        withQuicServer { server, client ->
+            for (failure in listOf(CancellationException("given up"), IOException("no session"))) {
+                val accepted = async { server.accept() }
+                Http3Endpoint.earlyTransportForTest = { throw failure }
+                val e =
+                    try {
+                        runCatching { client.connectEarly(server.localAddress, H3Fixtures.client()) }.exceptionOrNull()
+                    } finally {
+                        Http3Endpoint.earlyTransportForTest = null
+                    }
+                assertEquals(failure.message, e?.message)
+                assertClosedWithNoError(accepted.await())
+                assertEquals(0, client.connectionsForTest)
+            }
+        }
+
+    /**
+     * [accept][Http3Endpoint.accept] cut while HTTP/3 starts on the connection it took: nobody else has that connection, so
+     * it is closed, and the next one is accepted. A failure of the start itself closes it too, and the same call goes on.
+     */
+    @Test fun negative_anAcceptedConnectionWhoseHttp3DoesNotStartIsClosed(): Unit =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val net = MemoryNet()
+                val serverIo = net.open(InetSocketAddress("10.0.0.2", 443))
+                val clientIo = net.open(InetSocketAddress("10.0.0.1", 1111))
+                val server =
+                    Http3Endpoint.bind(
+                        serverIo.localAddress,
+                        QuicEndpointConfig
+                            .Builder()
+                            .apply {
+                                this.server = QuicServerConfig.Builder(H3Fixtures.server()).build()
+                                runtime {
+                                    crypto = NullCryptoProvider
+                                    io = { serverIo }
+                                }
+                            }.build(),
+                    )
+                val client =
+                    QuicEndpoint.bind(
+                        clientIo.localAddress,
+                        QuicEndpointConfig
+                            .Builder()
+                            .apply {
+                                runtime {
+                                    crypto = NullCryptoProvider
+                                    io = { clientIo }
+                                }
+                            }.build(),
+                    )
+                val failures = ArrayDeque(listOf(CancellationException("given up"), IOException("no session")))
+                H3Session.createdForTest = { session ->
+                    failures.removeFirstOrNull()?.let {
+                        session.job.cancel() // it never starts: nothing else ends its record in the leak sentinel
+                        throw it
+                    }
+                }
+                try {
+                    val cut = client.connect(server.localAddress, QuicClientConfig.Builder(H3Fixtures.client()).build())
+                    assertEquals("given up", assertFailsWith<CancellationException> { server.accept() }.message)
+                    assertClosedWithNoError(cut)
+                    val failed = client.connect(server.localAddress, QuicClientConfig.Builder(H3Fixtures.client()).build())
+                    val accepting = async { server.accept() }
+                    assertClosedWithNoError(failed)
+                    val good = client.connect(server.localAddress, QuicClientConfig.Builder(H3Fixtures.client()).build())
+                    val c = accepting.await()
+                    assertEquals(false, c.closed.isCompleted)
+                    assertEquals(1, server.connectionsForTest)
+                    good.close()
+                } finally {
+                    H3Session.createdForTest = null
+                    client.close()
+                    server.close()
+                }
+            }
+        }
+
+    /** The peer of [c] closed it with H3_NO_ERROR, not with QUIC's code 0. */
+    private suspend fun assertClosedWithNoError(c: QuicConnection) =
+        assertEquals(Http3ErrorCode.NO_ERROR, assertIs<QuicException.ConnectionLost.ApplicationClosed>(c.closed.await()).code)
 }
