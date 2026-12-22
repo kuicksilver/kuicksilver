@@ -250,11 +250,12 @@ means for `HttpClient(Kuicksilver)`:
 - **Calls in flight** stop with the app. A call that must finish (an upload, a payment) asks for time before the app
   is suspended: wrap it in `UIApplication.beginBackgroundTask` / `endBackgroundTask`, which gives it a short grace
   period, not an unlimited one. A call still running when the app comes back fails if its connection ended meanwhile
-  (QUIC's idle timeout, `http3 { quic { maxIdleTimeout } }`, 30 s by default, or a socket iOS took away); retry it like
-  any failed call.
+  (QUIC's idle timeout, `http3 { quic { maxIdleTimeout } }`, 30 s by default), and at once if iOS took the connection's
+  socket away and no migration (below) replaces it; retry it like any failed call.
 - **Pooled connections** that idled out during a longer suspension are gone; the next request opens a new one.
 - **The engine's own UDP socket**, when iOS took it away, is replaced: the next HTTP/3 connection binds a new one and
-  tries again once (since 0.3.0). Nothing is needed on the return to the foreground, and the client keeps using HTTP/3.
+  tries again once (since 0.3.0). The pooled connections on the old one, after a pause shorter than the idle timeout, take
+  no new request. Nothing is needed on the return to the foreground, and the client keeps using HTTP/3.
   With `http3 { migration = Http3ConnectionMigration.followDefaultNetwork() }`, connections still alive also move to a
   new socket ([Connection migration](client-http3.md#connection-migration)).
 - **A server** inside the app stops serving while the app is suspended ([Networking rules on iOS](#networking-rules-on-ios)).

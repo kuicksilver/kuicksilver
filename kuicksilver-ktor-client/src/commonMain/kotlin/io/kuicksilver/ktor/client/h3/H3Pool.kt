@@ -108,11 +108,15 @@ import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.MigrationEvent
 import io.kuicksilver.quic.MigrationRefusedException
+import io.kuicksilver.quic.PathFailureReason
+import io.kuicksilver.quic.PathValidationException
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.activePath
+import io.kuicksilver.quic.activeSocketLost
 import io.kuicksilver.quic.awaitSendsSettled
 import io.kuicksilver.quic.currentPto
+import io.kuicksilver.quic.endIfSocketLost
 import io.kuicksilver.quic.handshakeEchStatus
 import io.kuicksilver.quic.handshakeStapleUntil
 import io.kuicksilver.quic.ipLiteral
@@ -138,6 +142,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -406,12 +411,13 @@ internal class H3FailureFacts(
      * message), never repeated on a new connection.
      */
     val credentialRefusal: Throwable? = null,
+    /** The socket under the connection was gone (`QuicConnection.activeSocketLost`): the failure is this device's, not the alternative's. */
+    val socketLost: Boolean = false,
 )
 
 /**
  * The [H3FailureFacts] of [e], a failure of [H3Pool.execute]'s exchange, with [connectionEnd] the end of its QUIC connection
- * when known (none for a cancellation, whose causes are not looked for a SCID change). Pure: every value is the one the
- * loop computed inline before.
+ * when known (none for a cancellation, whose causes are not looked for a SCID change). It changes nothing.
  */
 internal fun h3FailureFacts(
     e: Throwable,
@@ -420,6 +426,8 @@ internal fun h3FailureFacts(
     handshakeConfirmed: Boolean? = null,
     /** Whether the server accepted the connection's 0-RTT (`QuicConnection.earlyDataAccepted`); null when none was offered or not known. */
     earlyDataAccepted: Boolean? = null,
+    /** The connection itself, asked whether its socket is gone; null when not known. */
+    quic: io.kuicksilver.quic.QuicConnection? = null,
 ): H3FailureFacts {
     val cidChange = e !is CancellationException && (resumedServerCidChange(e) || resumedServerCidChange(connectionEnd))
     val named = e is QuicStalledException || e.cause is QuicStalledException
@@ -428,7 +436,10 @@ internal fun h3FailureFacts(
             connectionEnd.initiator == Initiator.Peer && connectionEnd.code in 0x0100L..0x01ffL &&
             handshakeConfirmed == false && earlyDataAccepted != true
     val credentials = if (e is CancellationException) null else credentialRefusalOf(connectionEnd)
-    return H3FailureFacts(cidChange, named, isPeerShutdownClose(e), echRejectionIn(e), refused, credentials)
+
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+    val socketLost = e !is CancellationException && quic?.activeSocketLost() == true
+    return H3FailureFacts(cidChange, named, isPeerShutdownClose(e), echRejectionIn(e), refused, credentials, socketLost)
 }
 
 /**
@@ -453,8 +464,8 @@ internal enum class H3Mark {
     /** Reads the [WebSocketLifetimeKey] a WebSocket's exchange set. */
     WebSocketLifetime,
 
-    /** Sets [H3ClosedAfterGoAwayKey]. */
-    ClosedAfterGoAway,
+    /** Sets [H3NoBrokenMarkKey]. */
+    NoBrokenMark,
 
     /** Sets [io.kuicksilver.ktor.client.NoCoalescingKey]. */
     NoCoalescing,
@@ -479,8 +490,8 @@ internal fun h3RequestMark(
             data.attributes.getOrNull(WebSocketLifetimeKey)
         }
 
-        H3Mark.ClosedAfterGoAway -> {
-            data.attributes.put(H3ClosedAfterGoAwayKey, Unit)
+        H3Mark.NoBrokenMark -> {
+            data.attributes.put(H3NoBrokenMarkKey, Unit)
             null
         }
 
@@ -503,10 +514,12 @@ internal class H3NotSent(
 ) : Exception(cause.message, cause)
 
 /**
- * Set on a request whose HTTP/3 connection the server closed with H3_NO_ERROR after it had sent GOAWAY ([H3Pool.execute]): the engine's
- * fallback for it does not mark the alternative broken (RFC 9114 section 5.2; the engine's mark rule, docs/spec/endpoint-selection.md).
+ * Set on a request whose HTTP/3 connection ended for a reason that says nothing about the alternative ([H3Pool.execute]): the
+ * server closed it with H3_NO_ERROR after it had sent GOAWAY (RFC 9114 section 5.2), or this client's socket under it was
+ * gone. The engine's fallback for the request does not mark the alternative broken (its mark rule,
+ * docs/spec/endpoint-selection.md).
  */
-internal val H3ClosedAfterGoAwayKey: AttributeKey<Unit> = AttributeKey("io.kuicksilver.ktor.client.H3ClosedAfterGoAway")
+internal val H3NoBrokenMarkKey: AttributeKey<Unit> = AttributeKey("io.kuicksilver.ktor.client.H3NoBrokenMark")
 
 /**
  * Whether [e] is the peer ending the whole connection the way a graceful shutdown does (RFC 9114 section 5.2: "An
@@ -916,7 +929,9 @@ internal class H3Pool(
                             it.drain()
                         }
                     }
-                    stallMarker?.let { mark -> monitorScope.launch { mark(stall, keys) } }
+                    // silence on a connection without its socket says nothing about the alternative
+                    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                    if (!conn.quic.activeSocketLost()) stallMarker?.let { mark -> monitorScope.launch { mark(stall, keys) } }
                     warn(stall.exception(null).message ?: "HTTP/3 connection stalled", null)
                     stalledForTest?.invoke(conn)
                 },
@@ -1362,6 +1377,7 @@ internal class H3Pool(
         if (made) {
             try {
                 val c = connectWebTransport(t.originHost, t.port, data, dns, connectTimeoutMillis, deadline)
+                endWithoutSocket(c, "WebTransport connection to ${originKeyOf(data.url)}") // no migrator follows these
                 c.closed.invokeOnCompletion { launchUnderLock { wtExtras[t.key]?.remove(e) } }
                 e.deferred.complete(c)
             } catch (x: Throwable) {
@@ -1682,12 +1698,12 @@ internal class H3Pool(
      * frames have been processed". The one way this pool closes a connection while the client is open; [closeOrderly] does
      * the same for the client's own close. The close waits until the server acknowledged the GOAWAY, for as long as
      * [closeOrderly] waits at most (a path that is gone answers nothing), in a coroutine of its own that closes [c] also
-     * when it is cancelled. A connection that ended, or whose handshake has not completed (nothing on it was processed
-     * yet), is closed at once.
+     * when it is cancelled. A connection that ended, whose handshake has not completed (nothing on it was processed yet)
+     * or whose socket is gone is closed at once.
      */
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, kotlinx.coroutines.DelicateCoroutinesApi::class)
     internal fun goAwayAndClose(c: Http3Connection) {
-        if (c.ended() || !c.quic.isHandshakeComplete) return c.close()
+        if (c.ended() || !c.quic.isHandshakeComplete || c.quic.activeSocketLost()) return c.close()
         monitorScope.launch(start = CoroutineStart.ATOMIC) {
             try {
                 withTimeoutOrNull(orderlyCloseTimeoutForTest) {
@@ -1788,7 +1804,65 @@ internal class H3Pool(
      */
     private fun Http3Connection.ended(): Boolean = closed.isCompleted || quic.closed.isCompleted
 
-    private fun Http3Connection.usable(): Boolean = !ended() && goAwayReceived.value == null && stalledConnections.load()[this] == null
+    private fun Http3Connection.usable(): Boolean =
+        !ended() && goAwayReceived.value == null && stalledConnections.load()[this] == null && !withoutSocket()
+
+    /** How a connection's migrator (`http3 { migration }`) stands, for a loss of the connection's socket. */
+    private class Following {
+        /** The migrator knows the network the connection is on, so it replaces a socket lost from now on. */
+        @kotlin.concurrent.Volatile var network = false
+
+        /** An attempt failed, or the network went: the connection stays where it is until another network comes. */
+        @kotlin.concurrent.Volatile var waiting = false
+    }
+
+    /** The connections a migrator follows the network with ([followNetwork]). */
+    private val following = io.kuicksilver.native.SharedMap<Http3Connection, Following>()
+
+    /** Tests: whether [c]'s migrator replaces a socket it loses from now on. */
+    internal fun replacesSocketForTest(c: Http3Connection): Boolean = following.load()[c]?.network == true
+
+    /** Whether the socket under [this] is gone and no move to another one is under way: no request goes on it. */
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+    private fun Http3Connection.withoutSocket(): Boolean =
+        quic.activeSocketLost() && following.load()[this].let { it == null || !it.network || it.waiting }
+
+    /**
+     * Ends [c] at once when its socket is gone (`PathEvent.SocketLost`: iOS takes the sockets of a suspended app, an interface
+     * goes away) and nothing moves it to another one: the calls on it fail then, instead of waiting for its idle timeout on
+     * a connection nothing leaves or reaches, and the next request opens a new one from a new socket ([connectFrom]). A
+     * connection a migrator follows is left to it ([Following]). Watched until [c] ends; a loss before this call is found
+     * too. [what] names the connection in the log.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private fun endWithoutSocket(
+        c: Http3Connection,
+        what: String,
+    ) {
+        suspend fun check() {
+            if (following.load()[c]?.network != true) endLost(c, what)
+        }
+        val job =
+            monitorScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    c.quic.pathEvents.collect { if (it is io.kuicksilver.quic.PathEvent.SocketLost) check() }
+                }
+                check()
+            }
+        c.closed.invokeOnCompletion { job.cancel() }
+    }
+
+    /** [c] ends if its socket is gone, and only then. */
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private suspend fun endLost(
+        c: Http3Connection,
+        what: String,
+    ) {
+        if (!c.quic.endIfSocketLost()) return
+        runCatching {
+            if (events.logger.isEnabled(LogLevel.Info)) events.logger.log(LogLevel.Info, "$what ended: its socket is gone", null)
+        }
+    }
 
     /** WebTransport sessions of this client and their connections ([track]), for [goAwayAll]. */
     private val sessions =
@@ -2346,6 +2420,7 @@ internal class H3Pool(
                 }
                 // a tunnel has one target and no network of its own: no preferred address to follow, no migration
                 if (t.udpProxy == null) {
+                    endWithoutSocket(c, "connection to ${originKeyOf(data.url)}")
                     followNetwork(c, data)
                     followPreferredAddress(e, c)
                 }
@@ -2482,6 +2557,7 @@ internal class H3Pool(
         // from here on the CONNECT (and its proxy-authorization) may go out: a timeout is no longer the proxy's TLS failure
         (failures as? SetupFailures)?.proxyReached = true
         var inner: Http3Endpoint? = null
+        endWithoutSocket(outer, "connection to the CONNECT-UDP proxy ${p.host}:${p.port}") // the tunnel ends with it
         try {
             val headers = p.authorization?.let { Http3Headers(listOf("proxy-authorization" to it)) } ?: Http3Headers.Empty
             val at = addressOfWinner(outer, reached.load())
@@ -3040,20 +3116,71 @@ internal class H3Pool(
                         logMigration("connection migration for $origin not started: the hook failed", e)
                         return@launch
                     }
+                val f = Following()
+                following.update { it + (c to f) }
                 try {
-                    launch(start = CoroutineStart.UNDISPATCHED) { m.events.collect { reportMigration(origin, it) } }
-                    try {
-                        m.start()
-                    } catch (_: IllegalStateException) {
-                        // the hook started it already
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        m.events.collect {
+                            noteMove(c, f, it, "connection to $origin")
+                            reportMigration(origin, it)
+                        }
                     }
+                    launch {
+                        m.network.first { it != null }
+                        f.network = true
+                        // a socket lost before that is one the migrator does not replace; a later loss reaches it
+                        endLost(c, "connection to $origin")
+                    }
+                    val run =
+                        try {
+                            m.start()
+                        } catch (_: IllegalStateException) {
+                            null // the hook started it already
+                        }
+                    run?.join()
+                    // the source ended: nothing moves the connection from here on
+                    if (run != null) following.update { it - c }
+                    if (run != null) endLost(c, "connection to $origin")
                     awaitCancellation() // until the connection ends or the client closes
                 } finally {
+                    following.update { it - c }
                     m.close()
                 }
             }
         // a connection that ended already cancels at once
         c.closed.invokeOnCompletion { job.cancel() }
+    }
+
+    /** What the event [e] of [c]'s migrator means for a socket [c] lost ([Following]): a move that can never happen ends [c]. */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private suspend fun noteMove(
+        c: Http3Connection,
+        f: Following,
+        e: MigrationEvent<*>,
+        what: String,
+    ) {
+        when (e) {
+            is MigrationEvent.Migrated -> {
+                f.waiting = false
+            }
+
+            is MigrationEvent.NetworkLost -> {
+                f.waiting = true
+            }
+
+            is MigrationEvent.Failed -> {
+                val cause = e.cause
+                // the server allows no move (disable_active_migration, zero-length connection IDs), to any network
+                if (cause is MigrationRefusedException) endLost(c, what)
+                // without a spare connection ID the migrator goes on as soon as the server issues one
+                f.waiting = (cause as? PathValidationException)?.reason != PathFailureReason.NoSpareConnectionId
+            }
+
+            is MigrationEvent.SourceFailed -> {
+                following.update { it - c }
+                endLost(c, what)
+            }
+        }
     }
 
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
@@ -3151,7 +3278,7 @@ internal class H3Pool(
                             null
                         }
 
-                        (connections[t.key] === e || (e in retired && !e.drained && !e.refused)) && !c.ended() -> {
+                        (connections[t.key] === e || (e in retired && !e.drained && !e.refused)) && !c.ended() && !c.withoutSocket() -> {
                             e.active.addAndFetch(1)
                             true
                         }
@@ -3302,7 +3429,7 @@ internal class H3Pool(
         var repeats = 0 // every repeat on a new connection, for the retry event's number and the diagnostics' attempts
         var echRetried = false
         var echOffResent = false // once more with ECH off after a rejected retry (EchRoute.earlyRejected)
-        data.attributes.remove(H3ClosedAfterGoAwayKey) // a mark of an earlier execution of the same request data
+        data.attributes.remove(H3NoBrokenMarkKey) // a mark of an earlier execution of the same request data
         // the request's attributes are read here, before the retry loop, and written in it through h3RequestMark only
         // (H3FailureFacts says why): the engine sets both before the request reaches the pool and changes neither during it
         val webSocketRequest = data.attributes.contains(WEBSOCKETS_KEY)
@@ -3443,6 +3570,7 @@ internal class H3Pool(
                         conn.quic.wasHandshakeConfirmed(),
                         @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                         conn.quic.wasEarlyDataAccepted(),
+                        conn.quic,
                     )
                 // a resumed handshake that met a server SCID change: the host's backoff starts now, before the retry below or
                 // the caller's fallback, so a retry makes a plain full handshake
@@ -3469,7 +3597,9 @@ internal class H3Pool(
                 }
                 // the server sent GOAWAY, then closed the connection under this request with H3_NO_ERROR (a stopping server at
                 // the end of its grace period): an orderly close (RFC 9114 section 5.2), not a failure of the alternative
-                if (conn.goAwayReceived.value != null && facts.peerShutdown) h3RequestMark(data, H3Mark.ClosedAfterGoAway)
+                if (conn.goAwayReceived.value != null && facts.peerShutdown) h3RequestMark(data, H3Mark.NoBrokenMark)
+                // the socket under the connection was gone (endWithoutSocket): this device's loss, not the alternative's
+                if (facts.socketLost) h3RequestMark(data, H3Mark.NoBrokenMark)
                 // the connection stalled under the request: the stall is the failure, with what the request saw as its cause
                 val stall = watch?.stall
                 if (stall != null && e !is CancellationException && !facts.stallNamed) {

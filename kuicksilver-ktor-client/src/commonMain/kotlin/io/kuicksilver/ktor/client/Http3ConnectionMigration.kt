@@ -24,7 +24,8 @@ import kotlinx.coroutines.flow.Flow
  * The QUIC rules hold whatever the hook does: the transport refuses a new path before the handshake is confirmed, towards a
  * server that sent `disable_active_migration` or uses zero-length connection IDs (a [MigrationEvent.Failed] then, no packet
  * leaves the new socket), validates every new path before the connection sends on it, and keeps the connection on its
- * path when validation fails. A migration itself neither marks an alternative broken nor clears marks; the network the hook
+ * path when validation fails. A connection whose socket is gone and that did not move takes no new request; it ends at once
+ * when the hook's migrator cannot move it any more (or knows no network yet). A migration itself neither marks an alternative broken nor clears marks; the network the hook
  * follows does ([networks]).
  *
  * The factories `Http3ConnectionMigration.followDefaultNetwork(connectivity)` (Android, `ConnectivityManager`) and

@@ -35,7 +35,7 @@ import io.kuicksilver.ktor.client.h1.H1Pool
 import io.kuicksilver.ktor.client.h1.SpinLock
 import io.kuicksilver.ktor.client.h1.isCredentialRefusal
 import io.kuicksilver.ktor.client.h1.monotonicMillis
-import io.kuicksilver.ktor.client.h3.H3ClosedAfterGoAwayKey
+import io.kuicksilver.ktor.client.h3.H3NoBrokenMarkKey
 import io.kuicksilver.ktor.client.h3.H3NotSent
 import io.kuicksilver.ktor.client.h3.H3Pool
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
@@ -2461,8 +2461,8 @@ internal class KuicksilverEngine(
     /**
      * Whether [failure] of a request on an endpoint says the endpoint does not work, as [fallbackToH1] judges an alternative
      * (the engine's mark rule, docs/spec/endpoint-selection.md): not a refused or unprocessed request, one stream's error or a transient refusal
-     * ([marksAlternativeBroken]), not a stall (marked as one), a resumption-only failure, or a close after GOAWAY (RFC 9114
-     * section 5.2).
+     * ([marksAlternativeBroken]), not a stall (marked as one), a resumption-only failure, a close after GOAWAY (RFC 9114
+     * section 5.2) or the loss of this client's own socket.
      */
     private fun marksEndpoint(
         failure: Throwable,
@@ -2470,7 +2470,7 @@ internal class KuicksilverEngine(
         data: HttpRequestData,
     ): Boolean =
         marksAlternativeBroken(failure) && cause !is QuicStalledException && !resumptionOnly(cause) &&
-            !data.attributes.contains(H3ClosedAfterGoAwayKey) && !data.timedOutUnderCap(cause)
+            !data.attributes.contains(H3NoBrokenMarkKey) && !data.timedOutUnderCap(cause)
 
     /**
      * Whether the peer's SETTINGS on [conn] allow Extended CONNECT, waited for within [left] (what the connect timeout has
@@ -2685,6 +2685,8 @@ internal class KuicksilverEngine(
         e: QuicStalledException,
         d: ProtocolDiagnostics,
     ) {
+        // silence on a connection without its socket says nothing about the alternative
+        if (data.attributes.contains(H3NoBrokenMarkKey)) return
         markStalled(e.stall, originKey(data.url), "${target.host}:${target.port}")
         d.markedBroken = true
     }
@@ -2739,9 +2741,9 @@ internal class KuicksilverEngine(
             }
         val r = tcp(data, callContext, ProtocolReason.Fallback, d, opened, dns)
         // a connection the server closed with H3_NO_ERROR after its GOAWAY ended in order (RFC 9114 section 5.2): the alternative works;
-        // a stall marked it already (markStalled)
+        // the loss of this client's own socket says nothing about it; a stall marked it already (markStalled)
         if (marksAlternativeBroken(h3Failure) && cause !is QuicStalledException && !resumptionOnly(cause) &&
-            !data.attributes.contains(H3ClosedAfterGoAwayKey) && !data.timedOutUnderCap(cause)
+            !data.attributes.contains(H3NoBrokenMarkKey) && !data.timedOutUnderCap(cause)
         ) {
             val origin = originKey(data.url)
             val alt = "${target.host}:${target.port}"

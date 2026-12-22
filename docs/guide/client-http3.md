@@ -258,7 +258,9 @@ unmarked (RFC 7838 sections 2.2 and 3), and the next call tries HTTP/3 again. An
 server still marks it broken. Likewise a connection the server closes with H3_NO_ERROR after it sent GOAWAY (a graceful
 stop whose grace period ended with requests still open: RFC 9114 section 5.2) ended in order: a request in flight on it
 falls back to TCP when it may (idempotent, before its response), and the alternative is not marked broken; a close
-with an error code after GOAWAY, or with H3_NO_ERROR but without a GOAWAY first, still marks it. So during a rolling restart the calls that meet a stopping instance fall back once each,
+with an error code after GOAWAY, or with H3_NO_ERROR but without a GOAWAY first, still marks it. Nor does a connection
+that ends because this device lost the UDP socket under it (a suspended iOS app, an interface that went away): that says
+nothing about the server. So during a rolling restart the calls that meet a stopping instance fall back once each,
 and the next calls use HTTP/3 again, instead of minutes to days of TCP for the whole origin.
 
 ## Stalled HTTP/3 connections
@@ -411,6 +413,9 @@ What the engine does:
   that sent `disable_active_migration` or uses zero-length connection IDs (RFC 9000 sections 9 and 9.5; no packet leaves
   the new socket), and every new path is validated before the connection sends on it. A refused or failed move leaves
   the connection where it was;
+- a connection that lost its socket and could not be moved takes no new request (the next one opens a new connection); it
+  waits with the calls it carries for the next network, and ends at once, failing them, when nothing can move it: the
+  server allows no migration, the source reported no network yet or has ended. Without `migration` it always ends at once;
 - every step reaches `KuicksilverEventListener.connectionMigrated(origin, event)`: `Migrated`, `Failed` (also logged at
   `Info`, or at `Debug` when the server does not allow migration), `NetworkLost` (the connection waits; its idle
   timeout decides if no network comes back) and `SourceFailed`;

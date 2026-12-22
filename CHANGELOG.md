@@ -169,6 +169,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine: a pooled HTTP/3 connection whose UDP socket is gone (iOS takes the sockets of a suspended app, a
+  network interface goes away) carries no new request: the next one opens a new connection over HTTP/3 from a new
+  socket. Before, a request after a pause shorter than the idle timeout went onto the dead connection, waited for the
+  stall detection (or, with `H3Only`, for the idle timeout), and `Auto` marked the alternative broken for minutes. Calls
+  in flight on such a connection now fail, or fall back, at once and without a broken mark, unless `http3 { migration }`
+  moves the connection to a new socket; the same goes for WebTransport sessions and tunnels through a CONNECT-UDP proxy.
 - Ktor client engine: `pool { maxConnectionLifetime }` holds for every HTTP/3 connection. An endpoint of HTTPS records
   reached over QUIC alone (`H3Only`, or a record with `no-default-alpn`) went on using its connection past the lifetime
   for as long as requests kept coming; and with a TCP alternative the request that replaced an expired connection set up

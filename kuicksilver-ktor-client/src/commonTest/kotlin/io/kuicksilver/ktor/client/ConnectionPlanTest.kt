@@ -26,6 +26,7 @@ import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.AdmissionDecision
 import io.kuicksilver.quic.ConnectionAdmission
+import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.handshakeEchStatus
@@ -1647,6 +1648,22 @@ class ConnectionPlanTest {
                 },
             ),
             Row(
+                "G2 H3Only, a pooled connection whose UDP socket is gone: the next call opens a new one to the endpoint",
+                Http3Discovery.H3Only,
+                listOf(Endpoint("server.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                calls = 2,
+                quicConnections = 1, // the new one: the first ended with its socket (before)
+                engine = { http3 { endpointIoForTest = { local -> TakenIo(DatagramIo.open(local)).also { rowSocket = it } } } },
+                before = { engine, i ->
+                    if (i == 1) {
+                        val pooled = engine.h3.connectionsForTest().single()
+                        rowSocket!!.take()
+                        withTimeout(10.seconds) { pooled.closed.await() }
+                    }
+                },
+            ),
+            Row(
                 "A7 Auto, a dead QUIC-only endpoint and a cached Alt-Svc on the origin's name: the alternative is the endpoint (section 9.3), its TCP side the origin's, which is tried again with a connect timeout of its own (rv-plat11 gap 12)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Dead)),
@@ -1672,6 +1689,9 @@ class ConnectionPlanTest {
 
     /** Expires the mark of the running row's [Ep.CrashesTcpPoisonable] endpoint and poisons its forwarder's connections. */
     @kotlin.concurrent.Volatile private var poisonForTcp: (suspend (KuicksilverEngine) -> Unit)? = null
+
+    /** The latest QUIC socket of the running row's client, where the row takes it away. */
+    @kotlin.concurrent.Volatile private var rowSocket: TakenIo? = null
 
     /** Releases the running row's [Ep.ServesThenGoAway] server to send its GOAWAY. */
     @kotlin.concurrent.Volatile private var goAwayNow: kotlinx.coroutines.CompletableDeferred<Unit>? = null

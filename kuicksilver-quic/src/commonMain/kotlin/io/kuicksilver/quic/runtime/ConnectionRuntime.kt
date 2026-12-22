@@ -479,6 +479,24 @@ internal class ConnectionRuntime(
         }
     }
 
+    /** Whether the active path's socket is gone ([onSocketLost]), as the loop last saw it; any thread, also once the connection ended. */
+    internal val activeSocketLost: Boolean get() = pathList.any { it.id == activePathId && it.socketLost }
+
+    /**
+     * Ends the connection with [QuicException.ConnectionLost.NoViablePath] if the socket of its active path is gone, as
+     * [onSocketLost] does before the handshake is confirmed: for an owner that has no other socket to move it to. Nothing is
+     * sent (nothing could leave). False when the path has its socket (a migration may have moved the connection meanwhile) or
+     * the connection is over.
+     */
+    internal suspend fun endIfSocketLost(): Boolean =
+        withContext(loop.dispatcher) {
+            val over = finished || core.state == ConnectionState.Closing || core.state == ConnectionState.Draining
+            if (over || pathList.none { it.id == core.path.id && it.socketLost }) return@withContext false
+            core.silentClose(QuicException.ConnectionLost.NoViablePath(SocketDefunctException("the connection's socket is gone")))
+            drainEvents()
+            true
+        }
+
     /**
      * The system refused one of this connection's datagrams of [size] bytes (at most 1200), sent on [target] to [to], as above
      * the path MTU it cached ([io.kuicksilver.quic.PathMtuRefusedException]): that path cannot carry QUIC, and in DO mode every
