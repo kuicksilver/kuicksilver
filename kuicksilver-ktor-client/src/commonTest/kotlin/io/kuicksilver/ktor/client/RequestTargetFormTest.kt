@@ -25,9 +25,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * What the engine sends as the request's target for a URL without a path. RFC 9110 section 7.1: "for a server-wide OPTIONS
- * request [...] the request target is "*""; every other request, and an OPTIONS with a query, gets "/" (RFC 9112 section
- * 3.2.1, RFC 9113 section 8.3.1, RFC 9114 section 4.3.1).
+ * What the engine sends as the request's target for a URL without a path. RFC 9110 section 7.1: "For OPTIONS
+ * (Section 9.3.7), the request target can be a single asterisk ("*")", which names the server as a whole (section 9.3.7).
+ * Every other request, and an OPTIONS with a query, gets "/" (RFC 9112 section 3.2.1, RFC 9113 section 8.3.1, RFC 9114
+ * section 4.3.1).
  */
 class RequestTargetFormTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -67,7 +68,7 @@ class RequestTargetFormTest {
             .first()
     }
 
-    /** RFC 9112 section 3.2.4: a client "MUST send only "*" as the request-target" for a server-wide OPTIONS. */
+    /** RFC 9112 section 3.2.4: a client "MUST send only "*" (%x2A) as the request-target" for a server-wide OPTIONS. */
     @Test fun http1SendsAsteriskForAServerWideOptions() =
         runTest {
             for ((rest, method, target) in cases) {
@@ -108,7 +109,10 @@ class RequestTargetFormTest {
             }) { port, _ -> testClient().use { it.check(port, HttpProtocolVersion.HTTP_2_0) } }
         }
 
-    /** RFC 9114 section 4.3.1, the same rule. */
+    /**
+     * RFC 9114 section 4.3.1: "An OPTIONS request that does not include a path component includes the value * (ASCII 0x2a)
+     * for the :path pseudo-header field".
+     */
     @Test fun http3SendsAsteriskForAServerWideOptions() =
         h3Test {
             RawH3Server.run(onRequest = { _, r -> r.answer(r.path.orEmpty()) }) { server ->
