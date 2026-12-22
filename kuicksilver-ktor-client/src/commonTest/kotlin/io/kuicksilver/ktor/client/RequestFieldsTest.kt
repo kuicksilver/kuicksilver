@@ -115,6 +115,36 @@ class RequestFieldsTest {
             }
         }
 
+    /**
+     * RFC 9113 section 8.2.3: the Cookie field "contains multiple values, but does not use a COMMA (",") as a separator",
+     * and the lines an HTTP/2 or HTTP/3 request splits it into are joined with "; " before they go anywhere else. The
+     * cookies of a request go out as one field joined that way, whatever case the application spelled the name in and
+     * wherever the values come from (the request, its content, both spellings).
+     */
+    @Test fun negative_cookiesAreNeverJoinedWithAComma() =
+        runTest {
+            for (names in listOf("cookie" to "cookie", "Cookie" to "Cookie", "COOKIE" to "cookie", "Cookie" to "cookie")) {
+                val r =
+                    request {
+                        headers.append(names.first, "a=1")
+                        headers.append(names.second, "b=2")
+                    }
+                assertEquals(listOf("a=1; b=2"), h1(r).of("cookie"), "HTTP/1.1, $names")
+                assertEquals(listOf("a=1; b=2"), h23(r).of("cookie"), "HTTP/2 and HTTP/3, $names")
+            }
+            val one = request { headers.append("cookie", "a=1; b=2") }
+            assertEquals(listOf("a=1; b=2"), h1(one).of("cookie"))
+            assertEquals(emptyList(), h1(request()).of("cookie"))
+            val inContent =
+                object : OutgoingContent.ByteArrayContent() {
+                    override val headers = io.ktor.http.headersOf("cookie", "b=2")
+
+                    override fun bytes() = "hello".encodeToByteArray()
+                }
+            val both = request(inContent) { headers.append("cookie", "a=1") }
+            assertEquals(listOf("a=1; b=2"), h1(both).of("cookie"), "a cookie of the content's")
+        }
+
     /** One Expect line with a body, whatever the case of the application's field; before, `expect` came twice. */
     @Test fun negative_aLowerCaseExpectIsSentOnce() =
         runTest {

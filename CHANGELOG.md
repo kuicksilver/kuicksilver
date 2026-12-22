@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine: the cookies of a request always go out joined with "; ", over HTTP/1.1, HTTP/2 and HTTP/3. Several
+  values given under a name spelled another way than `Cookie` (`cookie`, as copied from an HTTP/2 or HTTP/3 request), or
+  one in the request and one in its content's headers, were joined with a comma, which RFC 9113 section 8.2.3 says a
+  Cookie field does not use as a separator.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and

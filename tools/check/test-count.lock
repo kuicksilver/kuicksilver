@@ -2996,6 +2996,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseContentTypeIsSentOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aLowerCaseExpectIsSentOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_anApplicationsHostFieldIsNotSent
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_cookiesAreNeverJoinedWithAComma
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_expectWithoutContentIsNotSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_hostFieldDiffersComparesTheAuthorityThatIsSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_hostPortIgnoresTheCaseOfTheHost

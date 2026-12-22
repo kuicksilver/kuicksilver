@@ -12,7 +12,7 @@ import io.ktor.utils.io.InternalAPI
 
 /**
  * The fields of a request and its [body] for the wire, as Ktor's [mergeHeaders] gives them, with Content-Type and
- * Content-Length passed once each, last, under their canonical names.
+ * Content-Length passed once each, last, under their canonical names, and the cookies joined as cookies.
  *
  * `mergeHeaders` leaves the application's `Content-Type` and `Content-Length` out by their exact spelling and passes its
  * own choice of each at the end (the body's, else the request's). A field name is case-insensitive (RFC 9110 section
@@ -20,6 +20,10 @@ import io.ktor.utils.io.InternalAPI
  * well: a second field line of a field that allows one (RFC 9110 section 5.3: "a sender MUST NOT generate multiple field
  * lines with the same name in a message [...] unless that field's definition allows multiple field line values to be
  * recombined as a comma-separated list"). The last value passed for either name is Ktor's choice; it alone goes on.
+ *
+ * It also joins the values of a field with a comma, those of Cookie with "; " in that spelling only. The Cookie field "does
+ * not use a COMMA (",") as a separator" (RFC 9113 section 8.2.3), and the lines an HTTP/2 or HTTP/3 request carries it in
+ * are joined with "; ": so are all of them here, the request's first, whatever the case of the name.
  *
  * Every other name reaches [block] as given: its caller compares names without regard to case.
  */
@@ -35,12 +39,19 @@ internal fun mergeRequestFields(
         when {
             name.equals(HttpHeaders.ContentType, ignoreCase = true) -> type = value
             name.equals(HttpHeaders.ContentLength, ignoreCase = true) -> length = value
+            name.equals(HttpHeaders.Cookie, ignoreCase = true) -> block(name, cookiesOf(headers, body))
             else -> block(name, value)
         }
     }
     type?.let { block(HttpHeaders.ContentType, it) }
     length?.let { block(HttpHeaders.ContentLength, it) }
 }
+
+/** Every Cookie value of the request's [headers] and of its [body]'s, as one (Ktor passes the name once). */
+private fun cookiesOf(
+    headers: Headers,
+    body: OutgoingContent,
+): String = (headers.getAll(HttpHeaders.Cookie).orEmpty() + body.headers.getAll(HttpHeaders.Cookie).orEmpty()).joinToString("; ")
 
 /**
  * The Host field the application gave [request] when it names another authority than the request's URL, else null (no
