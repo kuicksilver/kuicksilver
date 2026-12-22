@@ -232,6 +232,58 @@ class H1PipelineHandlerAfterResponseTest {
             }
         }
 
+    /**
+     * The rest of a body breaks the chunked grammar after its handler has answered in full: there is no 400 left to write
+     * and no response to cut, so the response goes out as it is, the connection ends after it, and the handler runs on. One
+     * that still reads the body gets the failure from its read.
+     */
+    @Test fun negative_aHandlerThatAnsweredRunsOnWhenItsBodyIsMalformed() =
+        runTest {
+            for (reads in listOf(false, true)) {
+                for (queued in listOf(false, true)) {
+                    finished.clear()
+                    val case = "reads=$reads queued=$queued"
+                    val first = CompletableDeferred<Unit>()
+                    var read: Throwable? = null
+                    val c =
+                        pipeline { target ->
+                            if (target == "/first") {
+                                // the next request is read once this head is out, and its response waits for the rest of this one
+                                output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no")
+                                output.flush()
+                                endsConnection?.complete(false)
+                                first.await()
+                                output.writeStringUtf8("k")
+                                output.flushAndClose()
+                            } else {
+                                respondInFull()
+                            }
+                            if (target == "/up") {
+                                if (reads) read = runCatching { input.readBuffer() }.exceptionOrNull()
+                                delay(1.minutes)
+                            }
+                        }
+                    if (queued) c.send("GET /first HTTP/1.1\r\nHost: s\r\n\r\n") else first.complete(Unit)
+                    c.send("GET /up HTTP/1.1\r\nHost: s\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n")
+                    runCurrent()
+                    c.send("zz\r\n")
+                    runCurrent()
+                    if (queued) assertEquals(emptyList(), finished, "$case: the first response is still going out")
+                    first.complete(Unit)
+                    advanceTimeBy(30.seconds)
+                    val responses = c.fromServer.readBuffer().readString()
+                    assertEquals(if (queued) 2 else 1, Regex("HTTP/1.1 200 OK").findAll(responses).count(), "$case: $responses")
+                    assertFalse("400" in responses, "$case: $responses")
+                    assertTrue(responses.endsWith("ok"), "$case: $responses")
+                    assertEquals(emptyMap(), cancelled, case)
+                    if (reads) assertTrue(read != null, "$case: the broken body read as whole")
+                    advanceTimeBy(30.seconds + 1.milliseconds)
+                    assertTrue("/up" in finished, case)
+                    assertTrue(c.job.isCompleted, case)
+                }
+            }
+        }
+
     /** Next to one that answered, a handler that has not is still cancelled at once. */
     @Test fun negative_onlyTheAnsweredHandlerRunsOn() =
         runTest {

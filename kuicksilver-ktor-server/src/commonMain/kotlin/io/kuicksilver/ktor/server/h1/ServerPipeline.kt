@@ -1035,8 +1035,9 @@ private fun CoroutineScope.serveH1Requests(
 
                 handlerJob.invokeOnCompletion { activeHandlers.ended() }
                 handlers.removeAll { it.job.isCompleted }
-                handlers += RunningHandler(handlerJob, response, clientClosed)
-                if (inputEnded) tellClosed(handlers.last())
+                val runningHandler = RunningHandler(handlerJob, response, clientClosed)
+                handlers += runningHandler
+                if (inputEnded) tellClosed(runningHandler)
 
                 if (upgraded != null) {
                     // a handler that failed before any response started (its error response failed too) completes it
@@ -1146,6 +1147,13 @@ private fun CoroutineScope.serveH1Requests(
                             }
                             // the client may still be sending the body
                             if (!body.continueWithheld) linger()
+                            break
+                        }
+
+                        // the response is whole already: there is no 400 to write and nothing to cut, and the handler works on.
+                        // The rest of the body may still be coming
+                        BodyOutcome.Malformed if runningHandler.answered -> {
+                            linger()
                             break
                         }
 
