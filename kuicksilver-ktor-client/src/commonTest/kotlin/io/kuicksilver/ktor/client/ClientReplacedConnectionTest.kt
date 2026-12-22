@@ -151,6 +151,26 @@ class ClientReplacedConnectionTest {
             assertFalse(server.connection(0).closed)
         }
 
+    /**
+     * A request that looked the connection up before another one's rejection made the pool leave it goes on the new one: the
+     * old one still carries a request, but takes no more.
+     */
+    @Test fun negative_noRequestJoinsAConnectionThePoolLeft() =
+        test { server, c, held ->
+            val origin = "https://server.test:${server.port}"
+            val slow = heldCall(c, origin)
+            val first = c.pool.connectionsForTest().single()
+            c.pool.beforeCountForTest = { conn ->
+                if (conn === first) {
+                    c.pool.beforeCountForTest = null
+                    assertEquals("1", c.text("$origin/reject"))
+                }
+            }
+            assertEquals("1", c.text("$origin/x"))
+            held.release.complete(Unit)
+            assertEquals("ab", slow.await())
+        }
+
     private val HttpClient.pool get() = (engine as KuicksilverEngine).h3
 
     /** The server's connection number [index] got this client's GOAWAY: 0, it accepts no pushes (RFC 9114 section 5.2). */

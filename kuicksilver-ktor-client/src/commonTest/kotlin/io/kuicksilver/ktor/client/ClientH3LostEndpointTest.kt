@@ -23,6 +23,7 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PathEvent
+import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.wasHandshakeConfirmed
@@ -373,14 +374,18 @@ class ClientH3LostEndpointTest {
         }
     }
 
-    /** The loss right as the connection is handed out, before anything watches it: still found. */
+    /**
+     * The loss right as the connection is handed out, before anything watches it: still found, and the connection ends for
+     * it, with whatever waits on it, before any request asks for its socket.
+     */
     @Test fun negative_aSocketLostAsTheSetupEndsIsNoticed() =
         withServer(Http3Discovery.H3Only) { c, origin, sockets, _ ->
             val pool = (c.engine as KuicksilverEngine).h3
-            val lost = AtomicReference(false)
+            val lost = AtomicReference<QuicConnection?>(null)
             pool.setupDoneForTest = {
-                if (!lost.exchange(true)) {
+                if (lost.load() == null) {
                     val quic = pool.connectionsForTest().single().quic
+                    lost.store(quic)
                     withTimeout(10.seconds) { while (quic.wasHandshakeConfirmed() != true) delay(1) }
                     val seen = async(start = CoroutineStart.UNDISPATCHED) { quic.pathEvents.first { it is PathEvent.SocketLost } }
                     sockets.opened
@@ -391,6 +396,7 @@ class ClientH3LostEndpointTest {
                 }
             }
             assertEquals("HTTP/3", withTimeout(10.seconds) { c.get("$origin/").bodyAsText() })
+            assertIs<QuicException.ConnectionLost.NoViablePath>(withTimeout(10.seconds) { lost.load()!!.closed.await() })
             assertEquals(2, sockets.opened.load().size)
         }
 
