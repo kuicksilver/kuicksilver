@@ -652,6 +652,9 @@ internal class H3Session(
 
     /** The peer's unidirectional streams dropped unread: ended or reset before their type, or of an unknown type (a test hook). */
     val discardedUniStreams = MutableStateFlow(0)
+
+    /** The peer's unidirectional streams of reserved types that still cost no glitch token. Session dispatcher only. */
+    internal var freeReservedUni = RequestFrames.FREE_USELESS_FRAMES
     private val glitch = if (settings.glitchProtection) GlitchLimiter() else null
 
     /**

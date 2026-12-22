@@ -48,7 +48,8 @@ import kotlin.concurrent.atomics.incrementAndFetch
  * One of the peer's unidirectional streams. A stream that ends or is reset before its type is dropped: RFC 9114 section
  * 6.2 says "A receiver MUST tolerate unidirectional streams being closed or reset prior to the reception of the
  * unidirectional stream header" (quic-go's `handleUnidirectionalStream` returns the same way). Each such stream spends
- * a glitch token, so a peer that only opens and abandons streams still meets H3_EXCESSIVE_LOAD (section 10.5).
+ * a glitch token, so a peer that only opens and abandons streams still meets H3_EXCESSIVE_LOAD (section 10.5); so does
+ * each stream of a type we do not know ([discardUnknown]).
  */
 internal suspend fun H3Session.readUni(st: QuicStream) {
     // the stream's header (its type; a WebTransport stream's Session ID too) must arrive within maxHeaderBlockTime of its
@@ -270,8 +271,7 @@ private suspend fun H3Session.readUniArmed(
                 header.rejectCode = Http3ErrorCode.WT_BUFFERED_STREAM_REJECTED
                 wt.onUni(st, typeLength, headerRead)
             } else {
-                st.stopSending(Http3ErrorCode.STREAM_CREATION_ERROR)
-                discardedUniStreams.value++
+                discardUnknown(st, type)
             }
         }
 
@@ -281,10 +281,25 @@ private suspend fun H3Session.readUniArmed(
         }
 
         else -> {
-            st.stopSending(Http3ErrorCode.STREAM_CREATION_ERROR)
-            discardedUniStreams.value++
-        } // unknown or reserved type: not a connection error (RFC 9114 section 6.2)
+            discardUnknown(st, type)
+        }
     }
+}
+
+/**
+ * Stops a unidirectional stream of an unknown or reserved [type]: "The recipient MUST NOT consider unknown stream types to
+ * be a connection error of any kind" (RFC 9114 section 6.2). It spends a glitch token, since section 10.5 names "unknown
+ * stream types" among what "Implementations SHOULD track the use of ... and set limits on their use"; the connection's
+ * first few of reserved (GREASE) types, which "exercise the requirement that unknown types be ignored" (section 6.2.3),
+ * are free, as reserved frames are.
+ */
+private fun H3Session.discardUnknown(
+    st: QuicStream,
+    type: Long,
+) {
+    st.stopSending(Http3ErrorCode.STREAM_CREATION_ERROR)
+    discardedUniStreams.value++
+    if (FrameType.isGrease(type) && freeReservedUni > 0) freeReservedUni-- else glitch("unidirectional streams of unknown types")
 }
 
 private suspend fun H3Session.readQpack(
