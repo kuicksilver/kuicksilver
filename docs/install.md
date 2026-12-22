@@ -29,7 +29,8 @@ dependencies {
     implementation("io.kuicksilver:kuicksilver-ktor-server")
     implementation("io.ktor:ktor-server-core")
 }
-// your main(), or io.kuicksilver.ktor.server.EngineMain with an application.conf (docs/guide/ktor.md)
+// your main(), or io.kuicksilver.ktor.server.EngineMain
+// with an application.conf (docs/guide/server-config-file.md)
 application { mainClass.set("com.example.MainKt") }
 ```
 
