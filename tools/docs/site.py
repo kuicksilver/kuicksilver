@@ -640,24 +640,81 @@ NOINDEX = '<meta name="robots" content="noindex">\n'
 
 
 API_NAV = re.compile(r'(<div class="navigation-controls">)')
+API_BAR = re.compile(r'<nav class="ksl-site".*?</nav>', re.S)
+API_GUIDE = re.compile(r'(<code class="lang-kotlin">docs/guide/([a-z0-9-]+)\.md</code>)(?!</a>)')
+VERSIONS_JS = "versions.js"
+# in the head of every API page: the bar, the snapshot banner in Dokka's dark theme (html.theme-dark), and the space
+# Dokka's phone header leaves out before the version
+API_STYLE = """<style class="ksl-api">
+.ksl-site { display: flex; gap: 12px; align-items: center; margin: 0 12px; font: 14px/1.5 sans-serif; flex-wrap: wrap; }
+.ksl-site.top { padding: 6px 16px; margin: 0; border-bottom: 1px solid #d1d9e0; }
+.ksl-site a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.ksl-site select { font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 2px 6px; }
+.ksl-site option { color: #1f2328; background: #ffffff; }
+.snapshot { background: #fff8c5; color: #3b2300; padding: 8px 16px; font: 14px/1.5 sans-serif; border-bottom: 1px solid #d4a72c; }
+.snapshot a { color: #0969da; } .snapshot code { color: inherit; background: none; }
+.theme-dark .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } .theme-dark .snapshot a { color: #79c0ff; }
+@media (max-width: 759px) { #library-version { padding-left: 16px; } .ksl-site:not(.top) { margin: 0; padding: 8px 16px; width: 100%; background: #000000; } }
+</style>"""
 
 
-def api_backlink(text, vroot, version):
-    """An API (Dokka) page with links back to the site: the version's guide and all versions (the landing page), in
-    Dokka's own header bar before its controls (its theme and search buttons), else at the top of the body. vroot: the
-    relative path from the page to the version directory. A page that has them already is left as it is."""
-    if 'class="ksl-site"' in text:
+def api_page(text, vroot, version, page, guides):
+    """An API (Dokka) page with a way back to the site: the version's guide, all versions (the landing page) and a menu of
+    the versions (filled by VERSIONS_JS at the site's root, one small file, so a new release does not rewrite thousands
+    of API pages), in Dokka's own header bar before its controls (its theme and search buttons), else at the top of the
+    body; and its "docs/guide/<page>.md" linked to the page. vroot: the relative path from the page to the version
+    directory; page: its path under api/; guides: the names of the version's guide pages. A page that has them already is
+    left as it is; the bar of an older generator is replaced; a file that is no page (Dokka's navigation) stays."""
+    if f'{VERSIONS_JS}"' in text or not re.search(r"<body[^>]*>", text):
         return text
     esc = html.escape
-    style = ("display:flex;gap:12px;align-items:center;margin:0 12px;font:14px/1.5 sans-serif;flex-wrap:wrap")
-    link = "color:inherit;text-decoration:underline;text-underline-offset:3px"
-    bar = (f'<nav class="ksl-site" aria-label="Kuicksilver {esc(version)}" style="{style}">'
-           f'<a style="{link}" href="{vroot}guide/index.html">Guide</a>'
-           f'<a style="{link}" href="{vroot}../index.html">All versions</a></nav>')
+    text = API_BAR.sub("", text)
+    text = re.sub(r'(<div class="snapshot" role="note") style="[^"]*"', r"\1", text, count=1)
+
+    def bar(cls):
+        return (f'<nav class="ksl-site{cls}" aria-label="Kuicksilver {esc(version)}"><a href="{vroot}guide/index.html">Guide</a>'
+                f'<a href="{vroot}../index.html">All versions</a><script defer src="{vroot}../{VERSIONS_JS}" '
+                f'data-root="{vroot}../" data-version="{esc(version)}" data-page="api/{esc(page)}"></script></nav>')
     if API_NAV.search(text):
-        return API_NAV.sub(lambda m: bar + m.group(1), text, count=1)
-    top = bar.replace('style="', 'style="padding:6px 16px;border-bottom:1px solid #d1d9e0;', 1)
-    return re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + top, text, count=1)
+        text = API_NAV.sub(lambda m: bar("") + m.group(1), text, count=1)
+    else:
+        text = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + bar(" top"), text, count=1)
+    if "</head>" in text:
+        text = text.replace("</head>", API_STYLE + "\n</head>", 1)
+    else:
+        text = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + API_STYLE, text, count=1)
+    return API_GUIDE.sub(lambda m: f'<a href="{vroot}guide/{m.group(2)}.html">{m.group(1)}</a>' if m.group(2) in guides
+                         else m.group(1), text)
+
+
+def versions_js(entries):
+    """The version menu of the API reference: the versions of the site's own menu (and the page's own), each to the same
+    page where that version has it, else to its API reference's start."""
+    listed = [e for _, group in menu_groups(entries) for e in group]
+    data = [[e["dir"], ", ".join([LABELS["badge." + e["kind"]]] * (e["kind"] != "dev")
+                                 + [LABELS["badge.latest"]] * e["latest"])] for e in listed]
+    return ("""(function () {
+  "use strict";
+  var s = document.currentScript, root = s.getAttribute("data-root"), own = s.getAttribute("data-version");
+  var page = s.getAttribute("data-page"), versions = """ + json.dumps(data) + """;
+  if (!versions.some(function (v) { return v[0] === own; })) versions.unshift([own, ""]);
+  var menu = document.createElement("select");
+  menu.setAttribute("aria-label", "Version");
+  versions.forEach(function (v) {
+    var o = document.createElement("option");
+    o.value = v[0]; o.textContent = v[0] + (v[1] ? " (" + v[1] + ")" : ""); o.selected = v[0] === own;
+    menu.appendChild(o);
+  });
+  menu.addEventListener("change", function () {
+    var to = root + menu.value + "/", go = function (p) { location.href = to + p; };
+    fetch(to + page, { method: "HEAD" }).then(function (r) { go(r.ok ? page : "api/index.html"); },
+                                              function () { go("api/index.html"); });
+  });
+  // back to this page from the browser's cache: the menu names its version again
+  window.addEventListener("pageshow", function () { menu.value = own; });
+  s.parentNode.insertBefore(menu, s);
+})();
+""")
 
 
 def snapshot_banner(sha, date, landing="../../index.html"):
@@ -1502,14 +1559,36 @@ def search_index(base):
     return "window.kslSearchIndex = " + json.dumps(entries, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + ";\n"
 
 
+def refresh_api(base, d):
+    """The API reference of the version directory base with api_page on every page: once, then its index says it is done."""
+    api = os.path.join(base, "api")
+    try:
+        with open(os.path.join(api, "index.html"), encoding="utf-8", errors="replace") as f:
+            if f'{VERSIONS_JS}"' in f.read():
+                return
+        guides = {f[:-5] for f in os.listdir(os.path.join(base, "guide")) if f.endswith(".html")}
+    except OSError:
+        return
+    pages = [os.path.join(r, f) for r, _, files in os.walk(api) for f in files if f.endswith(".html")]
+    for path in sorted(pages, key=lambda p: (p == os.path.join(api, "index.html"), p)):   # the index last: a run cut short starts again
+        page = os.path.relpath(path, api).replace(os.sep, "/")
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        new = api_page(text, "../" * (page.count("/") + 1), d, page, guides)
+        if new != text:
+            write(path, new)
+
+
 def refresh(out, entries):
     """What every version's pages show of the others: the version switcher and the "How we verify" link in their
-    headers, the version's index page and its search index. Pages without the markers (built by an older site.py) and
-    the API reference are left as they are."""
+    headers, the version's index page and its search index; the version its install snippets name, and the corrections to
+    its pages. Pages without the markers (built by an older site.py) are left as they are, and so is an API page once it
+    has its way back to the site."""
     for e in entries:
         d = e["dir"]
         base = os.path.join(out, d)
         write_if_changed(os.path.join(base, "index.html"), version_index(out, e))
+        refresh_api(base, d)
         install = install_version(d, entries)
         fixes = [c for c in corrections() if c["version"] == d]
         has_verify = os.path.isfile(os.path.join(base, "verify", "index.html"))
@@ -1806,6 +1885,7 @@ def landing(out):
         if os.path.isfile(os.path.join(SOURCE_ROOT, name)):
             with open(os.path.join(SOURCE_ROOT, name), encoding="utf-8") as f:   # main's text: the version of dev's pages
                 write(os.path.join(out, name), write_versions(f.read(), install_version(DEV, entries), FENCE))
+    write(os.path.join(out, VERSIONS_JS), versions_js(entries))
     write(os.path.join(out, "404.html"), not_found(out, entries, latest))
     write(os.path.join(out, ".nojekyll"), "")
     return latest
@@ -2090,17 +2170,14 @@ def main():
     if banner:
         # the same notice at the top of every API page (Dokka's own layout below it)
         # (Dokka pages sit at every depth: no relative link to the landing page there)
-        styled = snapshot_banner(args.snapshot, args.snapshot_date, landing="").replace(
-            'class="snapshot"', 'class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;'
-            'font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c"')
+        styled = snapshot_banner(args.snapshot, args.snapshot_date, landing="")   # its look: API_STYLE
     api_root = os.path.join(target, "api")
     for d, _, files in os.walk(api_root):
         for f in files:
             if f.endswith(".html"):
                 p = os.path.join(d, f)
                 text = open(p, encoding="utf-8", errors="replace").read()
-                vroot = "../" * os.path.relpath(p, target).replace(os.sep, "/").count("/")
-                new = api_backlink(text, vroot, name)
+                new = text
                 if styled:
                     new = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + styled, new, count=1)
                     if re.search(r"<head(?:\s[^>]*)?>", new):   # <head>, never <header>
