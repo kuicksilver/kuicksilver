@@ -2320,7 +2320,69 @@ class ConnectUdpTest {
             }
         }
 
-    /** The prefixes a tunnel keeps: the latest 16 payloads, 64 bytes of each. */
+    /**
+     * RFC 9298 section 3.1: a port unreachable ends the tunnel however many payloads left since the one it quotes, and
+     * without waiting for the periodic look: the target's kernel answers the first payloads of a burst, not the last.
+     */
+    @Test fun negative_anUnreachableQuotingAnEarlierPayloadClosesTheTunnel() =
+        h3Test {
+            rig().use { rig ->
+                rig.proxy.impl.unreachablePoll = kotlin.time.Duration.INFINITE // only the receive looks
+                val got = rig.echo(echoAt)
+                val t = rig.pair.client.connectUdp(template, "192.0.2.50", 5000)
+
+                fun payload(i: Int) = "payload number $i".encodeToByteArray()
+                for (i in 0 until 300) {
+                    t.send(payload(i))
+                    withTimeout(10.seconds) { got.receive() }
+                }
+                val socket = rig.sockets.single()
+                socket.unreachable.trySend(io.kuicksilver.quic.Unreachable(echoAt, true, "payload number 300".encodeToByteArray()))
+                socket.unreachable.trySend(io.kuicksilver.quic.Unreachable(echoAt, true, payload(0)))
+                // the receive in flight returns: with a datagram here, for the report itself on the accelerated socket
+                rig.pair.quic.net
+                    .deliver(echoAt, rig.proxySocket(1), "late".encodeToByteArray())
+                val e = assertFailsWith<Throwable> { withTimeout(10.seconds) { t.stream.capsules.toList() } }
+                assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "$e")
+                assertEquals(1, rig.proxy.stats.closedUnreachable)
+                assertEquals(1, rig.proxy.stats.ignoredUnreachable)
+                withTimeout(10.seconds) { rig.proxy.activeTunnels.first { it == 0 } }
+            }
+        }
+
+    /**
+     * A report can be read before the send it answers has returned (loopback answers inside the call): what was handed to
+     * the socket is known by then.
+     */
+    @Test fun aReportReadBeforeTheSendReturnsClosesTheTunnel() =
+        h3Test {
+            val held = CompletableDeferred<ClosingIo>()
+            val rig = rig()
+            rig.use { r ->
+                r.proxy.impl.unreachablePoll = kotlin.time.Duration.INFINITE
+                r.proxy.impl.beforeAnswerForTest = {
+                    val s = r.sockets.single()
+                    s.onSend = {
+                        s.unreachable.trySend(io.kuicksilver.quic.Unreachable(echoAt, true, "to a closed port".encodeToByteArray()))
+                        r.pair.quic.net
+                            .deliver(echoAt, r.proxySocket(1), "wakes the receive".encodeToByteArray())
+                        kotlinx.coroutines.runBlocking {
+                            r.proxy.impl.changes
+                                .first { r.proxy.stats.closedUnreachable + r.proxy.stats.ignoredUnreachable == 1L }
+                        }
+                    }
+                    held.complete(s)
+                }
+                val t = r.pair.client.connectUdp(template, "192.0.2.50", 5000)
+                held.await()
+                t.send("to a closed port".encodeToByteArray())
+                assertFailsWith<Throwable> { withTimeout(10.seconds) { t.stream.capsules.toList() } }
+                assertEquals(1, r.proxy.stats.closedUnreachable)
+                assertEquals(0, r.proxy.stats.ignoredUnreachable)
+            }
+        }
+
+    /** The prefixes a tunnel keeps: the latest 16 payloads, 64 bytes of each, for a quote that is only a part of them. */
     @Test fun sentPrefixes() {
         val s = SentPrefixes()
         assertFalse(s.matches("a".encodeToByteArray()))
@@ -2339,6 +2401,55 @@ class ConnectUdpTest {
         repeat(SentPrefixes.SLOTS) { s.record(byteArrayOf(7), 0, 1) }
         assertFalse(s.matches(byteArrayOf(1, 2)), "the oldest forgotten")
         assertFalse(s.matches(long.copyOf(8)), "the oldest forgotten")
+        assertTrue(s.matches(long.copyOf(64)), "all that is kept of it, quoted: known for longer")
+        s.record(long, 1, 99)
+        assertTrue(s.matches(long.copyOfRange(1, 65)))
+        assertTrue(s.matches(long.copyOfRange(1, 9)))
+        s.forgetLatest()
+        assertFalse(s.matches(long.copyOfRange(1, 65)), "the socket refused it")
+        assertFalse(s.matches(long.copyOfRange(1, 9)), "the socket refused it")
+        assertTrue(s.matches(byteArrayOf(7)), "the ones before it stay")
+        assertTrue(s.matches(long.copyOf(64)), "the ones before it stay")
+    }
+
+    /** A quote with all that is kept of a payload is known for two seconds, at most for the latest 8192 payloads. */
+    @Test fun sentPrefixesFollowTheRate() {
+        fun payload(i: Int) = "payload ${i.toString().padStart(5, '0')}".encodeToByteArray() // none the start of another
+
+        fun sent(
+            count: Int,
+            everyMs: Long,
+        ) = SentPrefixes().also { s -> for (i in 0 until count) payload(i).let { s.record(it, 0, it.size, i * everyMs * 1_000_000) } }
+
+        fun known(
+            s: SentPrefixes,
+            range: IntRange,
+        ) = range.filter { s.matches(payload(it)) }
+
+        val slow = sent(1000, everyMs = 1000)
+        assertEquals((985..999).toList(), known(slow, 985..999), "the latest ones, whatever their age")
+        assertEquals(emptyList(), known(slow, 0..900), "one a second: a report a quarter of an hour late is not about these")
+        val busy = sent(3000, everyMs = 1)
+        assertEquals((1000..2999).toList(), known(busy, 1000..2999), "a thousand a second: two seconds of them")
+        val flood = sent(20_000, everyMs = 0)
+        assertEquals((19_999 - 8191..19_999).toList(), known(flood, 0..19_999), "the ring stops growing")
+        // a tunnel that turns quiet after a burst, and back
+        val s = sent(500, everyMs = 0)
+        for (i in 500 until 5000) payload(i).let { s.record(it, 0, it.size, i * 1_000_000_000L) }
+        assertEquals((4990..4999).toList(), known(s, 4990..4999))
+        assertEquals(emptyList(), known(s, 0..3000))
+        // a payload a second, then a burst: those of the last two seconds stay
+        val b = SentPrefixes()
+        for (i in 0 until 40) payload(i).let { b.record(it, 0, it.size, i * 1_000_000_000L) }
+        for (i in 40 until 1000) payload(i).let { b.record(it, 0, it.size, 40_000_000_000L) }
+        assertEquals((39 until 1000).toList(), known(b, 39 until 1000))
+        // refused payloads interleaved, one at each wrap and growth of the ring included
+        val r = SentPrefixes()
+        for (i in 0 until 600) {
+            payload(i).let { r.record(it, 0, it.size, 0) }
+            if (i % 2 == 1) r.forgetLatest()
+        }
+        assertEquals((0 until 600 step 2).toList(), known(r, 0 until 600))
     }
 
     /** Section 7: the proxy's own address (the one this request's connection reached) is refused, whatever the filter allows. */

@@ -782,7 +782,7 @@ private class ProxyTunnel(
                         },
                         launch {
                             try {
-                                down()
+                                if (down()) end.complete(End.Unreachable)
                             } catch (e: Throwable) {
                                 rethrowIfCancelled(e)
                                 end.complete(End.SocketFailed)
@@ -838,22 +838,37 @@ private class ProxyTunnel(
      * can forge them, guessing only the socket's port, so a report ends the tunnel only when it is a port unreachable for
      * this tunnel's target address and port whose quote carries the start of a payload the tunnel sent lately (RFC 8085
      * section 5.2). A host unreachable (often transient, a route that comes back) and a report quoting the headers only are
-     * ignored and counted. Polled every [UdpProxyImpl.unreachablePoll]; true when one ends the tunnel. Other sockets report
-     * none: an unconnected socket is told nothing on Apple platforms, Windows and the portable sockets.
+     * ignored and counted. Looked for after every receive ([down]), and every [UdpProxyImpl.unreachablePoll] here; true when
+     * one ends the tunnel. Other sockets report none: an unconnected socket is told nothing on Apple platforms, Windows and
+     * the portable sockets.
      */
     private suspend fun unreachable(): Boolean {
-        val reports = io.io as? UnreachableReports ?: return false
-        val sent = sent ?: return false
+        if (sent == null) return false
         while (true) {
             delay(proxy.unreachablePoll)
+            if (reportedUnreachable()) return true
+        }
+    }
+
+    /** One of [down] and [unreachable] takes the reports at a time ([UnreachableReports.takeUnreachable] wants one thread). */
+    private val takingReports = AtomicBoolean(false)
+
+    /** Judges the reports queued so far; true when one ends the tunnel. */
+    private fun reportedUnreachable(): Boolean {
+        val reports = io.io as? UnreachableReports ?: return false
+        val sent = sent ?: return false
+        if (!takingReports.compareAndSet(expectedValue = false, newValue = true)) return false // the other one judges them
+        try {
             while (true) {
-                val r = reports.takeUnreachable() ?: break
+                val r = reports.takeUnreachable() ?: return false
                 if (r.destination.sameIpAs(target) && r.destination.port == target.port && r.port && sent.matches(r.quote)) {
                     proxy.count(proxy.closedUnreachable)
                     return true
                 }
                 proxy.count(proxy.ignoredUnreachable)
             }
+        } finally {
+            takingReports.store(false)
         }
     }
 
@@ -886,6 +901,7 @@ private class ProxyTunnel(
         sendBatch.setLength(0, len)
         sendBatch.setAddress(0, target)
         sendBatch.setEcn(0, Ecn.NotEct)
+        sent?.record(d, n, len, now()) // before the send: its report can be there before the send returns
         // the batch holds this one payload, so a refusal is that payload's: it is dropped alone, the next HTTP datagram is a
         // send of its own. Section 5 carries "the unmodified payload": one the path or link cannot carry whole is dropped, not
         // fragmented, and the socket stays usable; any other failure ends the tunnel (section 3.1). A refusal is neither
@@ -897,18 +913,17 @@ private class ProxyTunnel(
                 throw e
             } catch (e: Throwable) {
                 if (!isRefusedAsTooLarge(e)) throw e
+                sent?.forgetLatest()
                 proxy.count(proxy.refusedAsTooLarge)
                 return
             }
         // the accelerated socket skips a refused slot without throwing, and counts it as sent
         if (accepted > 0 && (io.io as? EmsgsizeReports)?.takeEmsgsize()?.let { it > 0 } == true) {
+            sent?.forgetLatest()
             proxy.count(proxy.refusedAsTooLarge)
             return
         }
-        if (accepted == 1) {
-            sent?.record(d, n, len)
-            proxy.count(proxy.toTargets)
-        }
+        if (accepted == 1) proxy.count(proxy.toTargets) else sent?.forgetLatest()
         answer.sent.incrementAndFetch()
         touch()
     }
@@ -943,12 +958,16 @@ private class ProxyTunnel(
         }
     }
 
-    /** Datagrams from the socket: only the target's (section 3.1), each one an HTTP datagram with Context ID 0. */
-    private suspend fun down() {
+    /**
+     * Datagrams from the socket: only the target's (section 3.1), each one an HTTP datagram with Context ID 0. True once the
+     * socket reported the target unreachable ([unreachable]), false when the client's stream takes no more.
+     */
+    private suspend fun down(): Boolean {
         val batch = receiveBatch
         while (true) {
             batch.count = 0
             io.io.receive(batch)
+            if (reportedUnreachable()) return true
             for (i in 0 until batch.count) {
                 val from = batch.address(i)
                 // "it MUST validate the IP source address and UDP source port on received packets"
@@ -979,7 +998,7 @@ private class ProxyTunnel(
                     }
 
                     is DatagramSendResult.Closed -> {
-                        return
+                        return false
                     }
 
                     else -> {

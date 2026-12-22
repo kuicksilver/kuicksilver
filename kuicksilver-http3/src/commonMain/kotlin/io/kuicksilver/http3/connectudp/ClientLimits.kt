@@ -11,6 +11,7 @@ import io.kuicksilver.quic.ipLiteral
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicLongArray
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
 
@@ -61,21 +62,28 @@ internal class SharedTokenBucket(
 
 /**
  * The starts of the latest payloads a tunnel sent to its target, for the RFC 8085 section 5.2 check of an ICMP unreachable:
- * one that quotes none of them did not answer this tunnel's traffic. Fixed buffers, no allocation per datagram; written by
- * the tunnel's sender only, read by its watcher, each slot under a sequence number (odd while it is written) so a read that
- * overlaps a write is not trusted.
+ * one that quotes none of them did not answer this tunnel's traffic. No allocation per datagram; written by the tunnel's
+ * sender only, read by whoever takes the reports.
+ *
+ * Two records. The [SLOTS] latest payloads keep their first [PREFIX] bytes, each slot under a sequence number (odd while it is
+ * written) so a read that overlaps a write is not trusted: a quote that is only a part of a payload is compared with these.
+ * A quote that has all of the first [PREFIX] bytes (or the whole of a shorter payload of at least [MIN_QUOTE] bytes), as a
+ * host's own port unreachable has, is compared with every payload of the last [KEEP] by a 64-bit hash of them ([FullQuotes]):
+ * a report answers a payload sent a round trip ago, and at thousands of payloads a second the latest few say nothing of it.
  */
 internal class SentPrefixes {
+    private val full = FullQuotes()
     private val bytes = ByteArray(SLOTS * PREFIX)
     private val lens = IntArray(SLOTS)
     private val seq = Array(SLOTS) { AtomicInt(0) }
     private var next = 0 // the sender's only
 
-    /** Keeps the start of `d[off, off + len)`. One thread at a time. */
+    /** Keeps the start of `d[off, off + len)`, sent at [now] (nanoseconds). The sender's thread only. */
     fun record(
         d: ByteArray,
         off: Int,
         len: Int,
+        now: Long = 0,
     ) {
         val i = next
         next = (i + 1) % SLOTS
@@ -84,6 +92,16 @@ internal class SentPrefixes {
         d.copyInto(bytes, i * PREFIX, off, off + n)
         lens[i] = n
         seq[i].incrementAndFetch()
+        full.record(if (n >= MIN_QUOTE) hash(d, off, n) else 0, now)
+    }
+
+    /** Forgets the latest [record]ed payload: the socket refused it, so it never left. The sender's thread only. */
+    fun forgetLatest() {
+        next = (next + SLOTS - 1) % SLOTS
+        seq[next].incrementAndFetch()
+        lens[next] = 0
+        seq[next].incrementAndFetch()
+        full.forgetLatest()
     }
 
     /**
@@ -92,6 +110,7 @@ internal class SentPrefixes {
      */
     fun matches(quote: ByteArray): Boolean {
         if (quote.isEmpty()) return false
+        if (quote.size in MIN_QUOTE..PREFIX && full.contains(hash(quote, 0, quote.size))) return true
         for (i in 0 until SLOTS) {
             val before = seq[i].load()
             if (before == 0 || before % 2 == 1) continue
@@ -110,6 +129,72 @@ internal class SentPrefixes {
 
         /** The shortest quote of a longer payload taken as evidence: a UDP payload start of 8 bytes. */
         const val MIN_QUOTE = 8
+
+        /** How long a payload is kept for a report that quotes it: the periodic look of a second and a round trip. */
+        const val KEEP = 2_000_000_000L
+
+        /** FNV-1a over the length and the bytes of `b[off, off + n)`; never 0, which stands for no payload. */
+        private fun hash(
+            b: ByteArray,
+            off: Int,
+            n: Int,
+        ): Long {
+            var h = (-0x340d631b7bdddcdbL xor n.toLong()) * FNV_PRIME
+            for (i in off until off + n) h = (h xor (b[i].toLong() and 0xff)) * FNV_PRIME
+            return if (h == 0L) 1 else h
+        }
+
+        private const val FNV_PRIME = 0x100000001b3L
+    }
+}
+
+/**
+ * The hashes of the payloads of the last [SentPrefixes.KEEP], a ring that starts at [MIN] entries and doubles when it would
+ * overwrite a younger one, up to [MAX]: 2 s at 4096 payloads a second, 0.4 s at the default rate limit; 128 KiB a tunnel. One
+ * writer; a reader sees each entry whole, and the ring it grew into.
+ */
+private class FullQuotes {
+    @kotlin.concurrent.Volatile
+    private var ring = AtomicLongArray(MIN)
+    private var times = LongArray(MIN) // the writer's only, as next
+    private var next = 0
+
+    /** [hash] sent at [now]; 0: a payload that is not kept here. */
+    fun record(
+        hash: Long,
+        now: Long,
+    ) {
+        val old = ring
+        if (old.size < MAX && old.loadAt(next) != 0L && now - times[next] < SentPrefixes.KEEP) {
+            val r = AtomicLongArray(old.size * 2)
+            val t = LongArray(r.size)
+            for (i in 0 until old.size) { // the oldest first
+                r.storeAt(i, old.loadAt((next + i) % old.size))
+                t[i] = times[(next + i) % old.size]
+            }
+            next = old.size
+            times = t
+            ring = r
+        }
+        ring.storeAt(next, hash)
+        times[next] = now
+        next = (next + 1) % ring.size
+    }
+
+    fun forgetLatest() {
+        next = (next + ring.size - 1) % ring.size
+        ring.storeAt(next, 0)
+    }
+
+    fun contains(hash: Long): Boolean {
+        val r = ring
+        for (i in 0 until r.size) if (r.loadAt(i) == hash) return true
+        return false
+    }
+
+    private companion object {
+        const val MIN = 16
+        const val MAX = 8192
     }
 }
 

@@ -1252,7 +1252,8 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   nor a forged Packet Too Big ends a tunnel through a send failure (a refusal the classifier misses, a localized JDK
   text without `ksl`, still does, failing closed); an
   ICMP port unreachable for the target closes the tunnel (Linux and Android) only when it quotes the start of a payload
-  the tunnel sent lately, 8 bytes of it at least or all of a shorter one (RFC 8085 §5.2): host unreachable and reports quoting the headers only or another payload are
+  the tunnel sent lately (RFC 8085 §5.2: its first 64 bytes or all of it, among the payloads of two seconds, the latest
+  8192 at most; or a part of one of the latest 16, 8 bytes of it at least): host unreachable and reports quoting the headers only or another payload are
   ignored, so an off-path forger who sprays port unreachables over the proxy's ephemeral ports closes nothing without
   having seen the traffic; every tunnel's socket and
   slot are released on every end (FIN, reset, lost connection, socket failure, idle, cancellation), and the request stream
@@ -1292,7 +1293,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   unless configured; a client that sends from many /64s or IPv4 addresses is limited by `maxTunnels` only; a client that
   stays away two minutes gets a fresh `unansweredLimit`. An on-path attacker who sees a tunnel's payloads can still
   forge a port unreachable that closes it (it can drop the traffic anyway), and a target whose stack quotes the headers
-  only never has its tunnel closed by ICMP (it ends idle); junk reports that fill the ring of 8 between two polls push a
+  only never has its tunnel closed by ICMP (it ends idle); junk reports that fill the ring of 8 between two receives push a
   genuine one out: that fails safe (the tunnel stays open and ends idle or by the client), it never closes one. The Ktor client keeps tunnelled connections' session tickets
   apart from direct ones', per proxy route.
 - **Tests:** `negative_forbiddenTargetsAreRefusedByDefault`, `negative_publicOnlyRefusesSpecialPurposeAddresses`,

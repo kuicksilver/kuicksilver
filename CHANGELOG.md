@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- CONNECT-UDP proxy, Linux and Android: an ICMP port unreachable from the target closes the tunnel (RFC 9298 section 3.1)
+  also at a high payload rate. Its quote is compared with the payloads of the last two seconds (the latest 8192 at most)
+  and it is looked for after every receive.
 - CONNECT-UDP proxy: a request whose `UdpProxyConfig.resolver` throws a CancellationException of its own is answered, 504
   with `dns_timeout` for the resolver's own `withTimeout`, else 502 with `dns_error`, and counted as refused (RFC 9298
   section 3.1). A tunnel whose `socketFactory` socket throws one from `receive` or `send` ends as with any other socket
