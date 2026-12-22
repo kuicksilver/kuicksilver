@@ -45,6 +45,11 @@ internal class DataScheduler {
         if (s.tunnel && --tunnels == 0) sinceTunnel = 0
     }
 
+    /** Runs [action] for every stream in the set, in no particular order. */
+    inline fun forEach(action: (H2Stream) -> Unit) {
+        for (i in ready.indices) action(ready[i])
+    }
+
     fun clear() {
         for (s in ready) s.dataReady = false
         ready.clear()

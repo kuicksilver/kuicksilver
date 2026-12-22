@@ -1314,8 +1314,9 @@ internal class H2Runtime(
     }
 
     /**
-     * Sends [source] as the content of [s] and ends it, within the peer's windows; a wait for window longer than
-     * [stallMillis] (null: none) fails the stream with [stallError]. Returns quietly when the peer stopped the stream after
+     * Sends [source] as the content of [s] and ends it, within the peer's windows; a peer that holds it back (no window, a
+     * connection it does not read) for longer than [stallMillis] (null: none) fails the stream with [stallError]
+     * ([awaitPeer]). Returns quietly when the peer stopped the stream after
      * a complete response (RFC 9113 section 8.1).
      */
     suspend fun sendBody(
@@ -1326,6 +1327,7 @@ internal class H2Runtime(
         end: Boolean = true,
     ) {
         val buf = s.sendBuffer
+        var since = Long.MIN_VALUE // when the wait for the peer began ([awaitPeer])
         try {
             while (true) {
                 val n = fill(source, buf)
@@ -1347,7 +1349,7 @@ internal class H2Runtime(
                             sendData(s.id, buf, off, n - off, endStream = last).also { if (last && it == n - off) s.localEnded = true }
                         } ?: continue
                     off += k
-                    if (k == 0) awaitWindow(s, stallMillis, stallError)
+                    since = if (k > 0) Long.MIN_VALUE else awaitPeer(s, since, stallMillis, stallError) { s.writable.receive() }
                 }
                 if (last && n > 0) {
                     afterEndStreamQueuedForTest?.invoke()
@@ -1357,8 +1359,6 @@ internal class H2Runtime(
             if (!end) return
             while (true) {
                 if (!sendable(s)) return
-                // read before trying: the writer may write the frame in the way between the try and the wait
-                val seen = written.value
                 beforeEndStreamForTest?.invoke()
                 // our side ends in the section that queues END_STREAM, as for the last DATA frame above
                 val ended = sendStep(s) { endStream(s.id).also { if (it) s.localEnded = true } } ?: continue
@@ -1366,7 +1366,11 @@ internal class H2Runtime(
                     afterEndStreamQueuedForTest?.invoke()
                     return
                 }
-                waitWithin(s, stallMillis, stallError) { written.first { it != seen } }
+                // the frame in the way was written or dropped, or the stream ended: [written] counts after each of them
+                since =
+                    awaitPeer(s, since, stallMillis, stallError) {
+                        written.first { lock.withLock { s.failure != null || s.localEnded || !core.hasQueuedData(s.id) } }
+                    }
             }
         } catch (e: CancellationException) {
             abandon(s, e)
@@ -1463,32 +1467,43 @@ internal class H2Runtime(
             )
     }
 
-    private suspend fun awaitWindow(
+    /**
+     * Runs [wait] (for the peer to let [s] send on) for as long as the peer moves: [stallMillis] without that fail the
+     * stream with [stallError]. The bound runs from the start of the wait, and again from every moment the stream's DATA
+     * moved or only waited for its turn behind other streams of ours on a connection the peer reads
+     * ([H2ConnectionCore.sendMovedAt]; RFC 9218 section 10 orders the streams, so a wait there says nothing of the peer).
+     *
+     * [Long.MIN_VALUE] once [wait] returned. Otherwise the stream moved within the bound: the caller looks again at what
+     * it can send and, when that is still nothing, passes the time returned as [since], from which the bound then runs.
+     */
+    private suspend fun awaitPeer(
         s: StreamRt,
-        stallMillis: Long?,
-        stallError: () -> Throwable,
-    ) = waitWithin(s, stallMillis, stallError) { s.writable.receive() }
-
-    private suspend fun waitWithin(
-        s: StreamRt,
+        since: Long,
         stallMillis: Long?,
         stallError: () -> Throwable,
         wait: suspend () -> Unit,
-    ) {
-        if (stallMillis == null) return wait()
+    ): Long {
+        if (stallMillis == null) {
+            wait()
+            return Long.MIN_VALUE
+        }
+        val now = clock()
+        val from = if (since == Long.MIN_VALUE) now else since
         // set as the wait returns: a window (or a written frame) taken as the bound fires is progress, though
         // withTimeoutOrNull drops what the block returned when its timeout lands after it
         var moved = false
-        withTimeoutOrNull(stallMillis) {
+        // at least 1 ms: what is already there when the bound has run out is taken, a timeout of 0 would not look
+        withTimeoutOrNull((stallMillis - (now - from) / 1_000_000).coerceAtLeast(1)) {
             wait()
             moved = true
             stallWaitedForTest?.invoke()
         }
-        if (!moved) {
-            val err = stallError()
-            abandon(s, err)
-            throw err
-        }
+        if (moved) return Long.MIN_VALUE
+        val movedAt = lock.withLock { core.sendMovedAt(s.id) }
+        if (movedAt > from) return movedAt
+        val err = stallError()
+        abandon(s, err)
+        throw err
     }
 
     /** Test hook: runs once a wait under the send-stall bound saw progress, still inside the bound. */

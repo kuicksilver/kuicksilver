@@ -872,8 +872,9 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
      * of inactivity between two data packets"). 10 s by default; null for none. It runs from the request until the
      * response head, over every piece of the request body the transport takes and every byte of the response that arrives,
      * and over every read of the response body: a download or an upload that keeps moving never times out, however long it
-     * takes; one that stalls for this long does. `HttpTimeout`'s `socketTimeoutMillis` wins when set, per client or per
-     * request, and its `INFINITE_TIMEOUT_MS` turns the timeout off for a request.
+     * takes; one that stalls for this long does. Over HTTP/2 an upload that waits for its turn behind another one of its
+     * connection has not stalled while the server reads that one. `HttpTimeout`'s `socketTimeoutMillis` wins
+     * when set, per client or per request, and its `INFINITE_TIMEOUT_MS` turns the timeout off for a request.
      *
      * Not applied (an `HttpTimeout` value still is, also a client-wide one, which Ktor's plugin copies to every request:
      * it then bounds a WebSocket's opening handshake but never cuts a quiet WebSocket session, and it does cut an SSE

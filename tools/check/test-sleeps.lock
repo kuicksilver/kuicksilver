@@ -2,6 +2,7 @@
 # that call them), tools/check/test-sleeps.py: <path>\t<count>. The counts only go down; --update moves
 # a count with a renamed or split file inside its source set, and raises one only for a file named in
 # tools/check/test-sleeps.allow.
+kuicksilver-http2/src/commonTest/kotlin/io/kuicksilver/http2/runtime/H2SendTurnTest.kt	7
 kuicksilver-http2/src/jvmTest/kotlin/io/kuicksilver/http2/runtime/PriorityConcurrencyTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/H3Pair.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/ConnectionTest.kt	1
@@ -41,7 +42,7 @@ kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientW
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientWebTransportTest.kt	1
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ConnectionPlanTest.kt	8
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/FaultyIo.kt	1
-kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/InactivityTest.kt	11
+kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/InactivityTest.kt	14
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ProtocolRaceTest.kt	7
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/RequestDnsTest.kt	1
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/contract/ContentTest.kt	1
@@ -55,6 +56,7 @@ kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/contrac
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/contract/ServerTimeout.kt	5
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/contract/WebSocketTest.kt	3
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/h1/H1SocketTimeoutTest.kt	5
+kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/h2/H2ParallelUploadTest.kt	4
 kuicksilver-ktor-client/src/jvmFirstScreenTest/kotlin/io/kuicksilver/guide/quickstart/QuickstartClient.kt	1
 kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/ClientUdpReleaseTest.kt	2
 kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/EngineSelectorTest.kt	1

@@ -169,6 +169,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2, client and server: the time a body waits for its turn behind other streams of its connection (RFC 9218 section
+  10) no longer counts as a stall of the peer. Of two large uploads on one connection the second failed with
+  `SocketTimeoutException` once the first had kept the uplink busy for the socket timeout (10 s by default), and a
+  response behind a longer or more urgent one was reset at the server's send-stall deadline, though the peer read all along.
+  Both bounds now run only while the peer holds the stream back: no flow-control window for it, or a connection that takes
+  nothing. The end of a body whose last bytes wait for window has the same bound, whatever other streams send meanwhile.
 - Ktor server, HTTP/2: a handler that cancels the request body, or closes `call.receiveStream()` (`use { }`), before the
   client ended the request still answers. The cancel only says that no more of the request is wanted: what the client
   sends of it is dropped, the response goes out whole, and a client that still sends then is stopped with RST_STREAM

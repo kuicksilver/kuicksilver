@@ -39,6 +39,7 @@ import io.kuicksilver.ktor.client.NeverIndexedReceivedKey
 import io.kuicksilver.ktor.client.PriorityUpdater
 import io.kuicksilver.ktor.client.PriorityUpdaterKey
 import io.kuicksilver.ktor.client.StatusRepeat
+import io.kuicksilver.ktor.client.TransportProgress
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
 import io.kuicksilver.ktor.client.bodyGoesAgain
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
@@ -169,6 +170,18 @@ internal fun logReleaseFailure(
     }
 }
 
+/**
+ * The progress of a request body on [stream] that its source does not show: content already taken waits in the connection
+ * for its turn behind other requests', which is no stall of the server's while the connection moves.
+ */
+private class SendProgress(
+    private val stream: H2ClientStream,
+) : TransportProgress {
+    override val movedAt: Long get() = stream.sendMovedAt
+
+    override fun millisSince(at: Long): Long = stream.millisSince(at)
+}
+
 /** The request's priority: [priority] (the builder's), else a valid raw `Priority` header, else the defaults. */
 private fun localPriority(data: HttpRequestData): StreamPriority =
     data.priority
@@ -195,8 +208,9 @@ private fun h2Fields(data: HttpRequestData): List<Pair<String, String>> {
 /**
  * One exchange on a stream of [conn] (reserved by the caller, which also emitted `connectionAcquired`). The request body
  * goes in its own coroutine while the response head is awaited, within the server's flow-control windows; the socket
- * timeout covers both as inactivity (a body that keeps moving never times out) and bounds every wait for window after
- * that. The stream is released when the call ends (its body read or abandoned): an unfinished one is reset with CANCEL.
+ * timeout covers both as inactivity (a body that keeps moving, or waits only for its turn behind other requests' on a
+ * connection that moves, never times out) and bounds every wait for window after that. The stream is released when
+ * the call ends (its body read or abandoned): an unfinished one is reset with CANCEL.
  *
  * Throws [H2NotProcessed] when the server provably did not process the request (only after the body could be sent
  * again) and [H2Http11Required] for HTTP_1_1_REQUIRED; any other failure is the call's.
@@ -324,7 +338,7 @@ internal suspend fun h2Exchange(
         }
     try {
         val head =
-            withSocketInactivityTimeout(data, socketMillis, activity, onExpiry = { stream.cancel() }) {
+            withSocketInactivityTimeout(data, socketMillis, activity, onExpiry = { stream.cancel() }, transport = SendProgress(stream)) {
                 if (hasBody) {
                     // RFC 9110 section 10.1.1: with `Expect: 100-continue` the body waits for an answer, at most CONTINUE_TIMEOUT
                     if (expectsContinue(data)) {
