@@ -797,7 +797,7 @@ def header(root, vroot, section=None, label="", labels=LABELS, verify="region", 
     """The header of every generated page. root: the relative path from the page to the site root; vroot: to the version
     directory its Guide, API reference and How we verify links name. label: the version shown until `index` writes the
     version switcher (switcher: the switcher itself, for the landing page). verify, start (its Quickstart), changelog:
-    "region" (the link is written by `index` when the version has the pages), True or False. search: whether the version has a search index."""
+    "region" (the link is written by `index` when the version has the pages), True, False, or for start its address. search: whether the version has a search index."""
     esc = html.escape
 
     def cur(s):
@@ -808,7 +808,7 @@ def header(root, vroot, section=None, label="", labels=LABELS, verify="region", 
         verify_link = "<!--ksl:verify--><!--/ksl:verify-->"
     elif not verify:
         verify_link = ""
-    start_link = f'<a href="{vroot}{QUICKSTART}"{cur("start")}>{esc(labels["nav.start"])}</a>'
+    start_link = f'<a href="{start if isinstance(start, str) else vroot + QUICKSTART}"{cur("start")}>{esc(labels["nav.start"])}</a>'
     if start == "region":
         start_link = "<!--ksl:start--><!--/ksl:start-->"
     elif not start:
@@ -2015,13 +2015,27 @@ def rows(body):
     return "".join(out)
 
 
+# a landing page links to a page of the version whose copy has this section: the quickstart that runs both programs is newer
+# than 0.3.0-rc1's, so the development build's is linked until a release that has it is the newest
+LANDING_NEEDS = {"quickstart": "4-run-the-client"}
+
+
 def site_guide(out, latest, up=""):
-    """guide(name, fragment) for the landing pages: the newest version's page; one it lacks (written since) from the
-    development build, marked as such by its own banner; else its Markdown on GitHub, or the guide's start."""
+    """guide(name, fragment) for the landing pages: the newest version's page; one it lacks, or has only without the
+    section of LANDING_NEEDS (written since), from the development build, marked as such by its own banner; else its
+    Markdown on GitHub, or the guide's start."""
     places = [guide_href(out, "latest" if d == latest else d, f"{up}{'latest' if d == latest else d}/guide/") for d in (latest, DEV)]
 
+    def current(d, name):
+        try:
+            with open(os.path.join(out, d, "guide", name + ".html"), encoding="utf-8", errors="replace") as f:
+                return f'id="{LANDING_NEEDS[name]}"' in f.read()
+        except OSError:
+            return False
+
     def guide(name, frag):
-        for place in places:
+        first = places[::-1] if name in LANDING_NEEDS and not current(latest, name) and current(DEV, name) else places
+        for place in first:
             found = place(name, frag)
             if found:
                 return found
@@ -2117,8 +2131,9 @@ def landing(out):
     for key, text in (("@STATUS@", status), ("@INSTALL@", install), ("@VERSIONS@", versions)):
         body = body.replace(key, text)
     pages = landings()
-    links = {"verify": has(latest, "verify/index.html"), "start": has(latest, QUICKSTART), "changelog": has(latest, CHANGELOG)}
-    head_html = header("", "latest/", None, **links, switcher=switcher(out, entries, latest),
+    links = {"verify": has(latest, "verify/index.html"), "changelog": has(latest, CHANGELOG)}
+    start = has(latest, QUICKSTART)   # the header's link and the page's own entry lead to the same quickstart
+    head_html = header("", "latest/", None, **links, start=start and guide("quickstart", ""), switcher=switcher(out, entries, latest),
                        search=has(latest, SEARCH_INDEX), extra=lang_switch(pages, "en", ""))
     write(os.path.join(out, "index.html"), document("Kuicksilver: QUIC, HTTP/3 and HTTP/2 for Kotlin Multiplatform", head_html,
                                                     rows(body), main_class="landing"))
@@ -2127,10 +2142,11 @@ def landing(out):
             continue
         up = "../" * prefix.count("/")
         labels = labels_for(code)
-        top = header(up, up + "latest/", None, labels=labels, **links,
+        to = site_guide(out, latest, up)
+        top = header(up, up + "latest/", None, labels=labels, **links, start=start and to("quickstart", ""),
                      switcher=switcher(out, entries, latest, labels=labels, base=up), search=has(latest, SEARCH_INDEX),
                      extra=lang_switch(pages, code, up))
-        body = fill(fragment, site_guide(out, latest, up), install_v)
+        body = fill(fragment, to, install_v)
         write(os.path.join(out, prefix, "index.html"),
               document("Kuicksilver", top, rows(body), lang=code, labels=labels, main_class="landing"))
     for name in LLMS_FILES:

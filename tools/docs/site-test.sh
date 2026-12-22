@@ -179,6 +179,29 @@ grep -q '<!--ksl:start--><a href="../guide/quickstart.html" aria-current="true">
   && grep -q '<!--ksl:start--><a href="../guide/quickstart.html">Get started</a><!--/ksl:start--><a href="../guide/index.html" aria-current="true">Guide</a>' "$sg/tls.html" \
   && grep -q '<!--ksl:start--><!--/ksl:start-->' "$q" && grep -q 'aria-label="Site"><a href="latest/guide/quickstart.html">Get started</a>' "$tmp/startout/index.html" \
   && pass "header: Get started where the version has the quickstart, current on it alone; nothing where it has none" || fail "header Get started"
+# the landing pages' quickstart: while the newest release has the one from before both programs ran on one page, the
+# development build's, in the header too; its block names what can be installed. A release that has the new one takes over
+nq="$tmp/newquick"; cp -R "$sq" "$nq"
+printf '\n## 4. Run the client\n\n```kotlin\n"io.kuicksilver:kuicksilver-bom:0.0.1"\n```\n' >> "$nq/docs/guide/quickstart.md"
+quick_at() { # <directory both links of every landing page must name>
+  local p up; for p in index.html ru/index.html zh/index.html; do up=; [ "$p" = index.html ] || up=../
+    [ "$(grep -o 'href="[^"]*guide/quickstart.html[^"]*"' "$tmp/quickout/$p" | sort | uniq -c | tr -s ' ')" = " 2 href=\"$up$1/guide/quickstart.html\"" ] || return 1; done
+}
+"${site[@]}" build --version 0.0.2-rc1 --ref v0.0.2-rc1 --api "$tmp/api" --guide "$sq/docs/guide" --out "$tmp/quickout" 2>/dev/null
+quick_at latest && "${site[@]}" build --version 0.0.2-SNAPSHOT --ref main --api "$tmp/api" --guide "$nq/docs/guide" --out "$tmp/quickout" \
+    --dir dev --snapshot 0123456789abcdef0123456789abcdef01234567 --snapshot-date 2026-11-18T09:00:00Z 2>/dev/null \
+  && quick_at dev && grep -q "kuicksilver-bom:$pubv\"" "$tmp/quickout/dev/guide/quickstart.html" && grep -q 'href="../guide/quickstart.html" aria-current="true">Get started' "$tmp/quickout/latest/guide/quickstart.html" \
+  && "${site[@]}" build --version 0.0.2 --ref v0.0.2 --api "$tmp/api" --guide "$nq/docs/guide" --out "$tmp/quickout" 2>/dev/null \
+  && quick_at latest && "${site[@]}" check "$tmp/quickout" >/dev/null 2>&1 \
+  && pass "landing: the development build's quickstart while the newest release has the old one, the release's once it has the new" || fail "landing quickstart" "$(grep -o 'href="[^"]*guide/quickstart.html[^"]*"' "$tmp/quickout/index.html")"
+"$py" -I -B -c '
+import importlib.util
+spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+import re
+for page, section in m.LANDING_NEEDS.items():
+    heads = re.findall(r"^#{2,3} (.+)$", open(f"docs/guide/{page}.md", encoding="utf-8").read(), re.M)
+    assert section in [m.slug(h) for h in heads], (page, section, heads)
+' && pass "landing: the section a landing link asks for is in the page of this tree" || fail "LANDING_NEEDS names a section the page lacks"
 # the landing page's facts: every RFC it names is in the README's feature table, every result in docs/spec/interop.md, and
 # the quickstart's own block names a version that resolves (the published one, or the final release that is being made)
 facts() { "$py" -I -B -c '
