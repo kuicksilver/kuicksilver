@@ -1040,7 +1040,12 @@ private fun CoroutineScope.serveH1Requests(
                                 }
                             }
                         handlerJob.join()
-                        copy.cancel()
+                        copy.cancelAndJoin() // joined: the linger is the input's next reader
+                        // the output has ended with the handler: the peer may still be sending, and a close over that is a
+                        // reset, which can take the protocol's last bytes (a WebSocket's Close) with it. RFC 6455 section
+                        // 7.1.1 closes in the same two steps, and the client's own end finishes it at once. A session that was
+                        // cut is to end with a reset
+                        if (response.closedCause == null) linger()
                         break
                     }
                     upgradeInput?.close() // not upgraded, for example, 404

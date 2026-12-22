@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server engine, HTTP/1.1: an upgraded connection (a WebSocket) closes in stages on every connector: after its handler
+  the server ends its side, then reads and drops what the client still sends until the client ends its side, for 2 s at
+  most, so a reset cannot take the server's last Close frame (1009, 1002) with it (RFC 6455 section 7.1.1, RFC 9112
+  section 9.6).
 - Ktor server engine, HTTP/1.1: a handler that gives its request body up early (`receiveStream().use { }` that stops
   reading, `receiveChannel().cancel()`, a copy that runs out of time in `withTimeoutOrNull`) is treated like one that leaves
   it unread: the rest is dropped and the connection goes on, or, when more than 256 KiB are still to come, the response

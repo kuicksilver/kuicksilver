@@ -7,6 +7,7 @@ package io.kuicksilver.ktor.server.h1
 import io.ktor.http.cio.Request
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.availableForRead
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
@@ -15,6 +16,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -334,6 +336,44 @@ class H1PipelineHandlerAfterResponseTest {
             runCurrent()
             assertEquals(setOf("/post"), cancelled.keys)
             assertTrue(c.job.isCompleted)
+        }
+
+    /**
+     * An upgraded connection whose handler is over closes in stages (RFC 9112 section 9.6; RFC 6455 section 7.1.1): the
+     * output ends first, then what the client still sends is read and dropped for a while, so no reset overtakes the
+     * protocol's last bytes. The client's own end finishes it at once.
+     */
+    @Test fun negative_anUpgradedConnectionIsReadBeforeItsClose() =
+        runTest {
+            for (clientEnds in listOf(true, false)) {
+                val c =
+                    pipeline {
+                        output.writeStringUtf8("HTTP/1.1 101 Switching Protocols\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n")
+                        output.flush()
+                        upgraded!!.complete(true)
+                        upgradeInput!!.readAvailable(ByteArray(1))
+                        output.writeStringUtf8("bye")
+                        output.flushAndClose()
+                    }
+                c.send("GET /ws HTTP/1.1\r\nHost: s\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n")
+                runCurrent()
+                c.send("x")
+                runCurrent()
+                assertTrue(c.fromServer.isClosedForWrite, "the output ends before the input is read out")
+                val more = backgroundScope.launch { repeat(8) { c.send("y".repeat(1024 * 1024)) } }
+                runCurrent()
+                assertTrue(more.isCompleted, "what the client still sends is not read")
+                assertTrue(c.job.isActive, "closed while the client is sending")
+                if (clientEnds) c.toServer.flushAndClose() else advanceTimeBy(2.seconds + 1.milliseconds)
+                runCurrent()
+                assertTrue(c.job.isCompleted, "clientEnds=$clientEnds: the connection is still open")
+                assertTrue(
+                    c.fromServer
+                        .readBuffer()
+                        .readString()
+                        .endsWith("bye"),
+                )
+            }
         }
 
     /** A refused request behind a handler that has not answered: the client's loss is still seen while the refusal waits. */
