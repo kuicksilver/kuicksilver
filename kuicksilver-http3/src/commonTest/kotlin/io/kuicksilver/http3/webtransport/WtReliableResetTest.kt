@@ -469,6 +469,33 @@ class WtReliableResetTest {
             awaitCondition("the output pump ending") { out.outputEndedForTest }
         }
 
+    /**
+     * The session's credit is taken once for every byte, however many writes a chunk needs: 100,000 bytes over a stream
+     * window of 1000 use 100,000 of it, also when the session's own limit makes the pump wait.
+     */
+    @Test fun aChunkSentInPartsUsesTheSessionsCreditOnce() =
+        h3Test {
+            for (limit in listOf(1_000_000L, 20_000L)) {
+                H3Pair
+                    .open(clientSettings = wtOn, serverSettings = wtLimits(data = limit), serverQuic = smallWindow(stream = 1000))
+                    .useScoped { p ->
+                        val (client, server) = sessions(p)
+                        val c = client as WtSessionImpl
+                        val out = client.openUni()
+                        val all = pattern(100_000)
+                        val writer =
+                            async {
+                                out.output.writeFully(all)
+                                out.output.flushAndClose()
+                            }
+                        val got = withTimeout(10.seconds) { server.acceptUni().input.readAllBytesOf() }
+                        writer.await()
+                        assertContentEquals(all, got)
+                        assertEquals(100_000L, kotlinx.coroutines.withContext(c.dispatcherForTest) { c.flow!!.sendDataForTest.second })
+                    }
+            }
+        }
+
     private fun withAndWithoutFlowControl(test: (Boolean) -> Unit) = listOf(true, false).forEach(test)
 
     /**
