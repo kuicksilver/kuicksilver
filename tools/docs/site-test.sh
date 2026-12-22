@@ -229,8 +229,16 @@ spec = importlib.util.spec_from_file_location("s", "tools/docs/site.py"); m = im
 # the sidebar closed on a phone opens again when the window grows (its summary is hidden there)
 assert re.search(r"narrow\.addEventListener\(\"change\", follow\)", m.SCRIPT) and "side.open = !e.matches" in m.SCRIPT
 assert "details:not([open]) > summary { display: list-item" in m.STYLE
+assert "details::details-content { content-visibility: visible; }" in m.STYLE and "<details class=\"sidebar\"><summary>" in open("tools/docs/site.py").read()
+assert not re.search("[\u2190-\u21ff]", m.STYLE), "an arrow typed as an icon"
+assert "<p>\N{LOCK}</p>" != m.lock_icon("<p>\N{LOCK}</p>")
+md = __import__("markdown_it").MarkdownIt("commonmark").enable("table")
+def table(*heads): t = md.parse("|" + "|".join(heads) + "|\n" + "|---" * len(heads) + "|\n" + "| x " * len(heads) + "|\n"); m.label_cells(t); return md.renderer.render(t, md.options, {})
+o = table("Option", "Type", "Default", "Since", "Status", "S", "Description")
+assert "<table class=\"cards options\" role=\"table\">" in o and "<td role=\"cell\" data-label=\"Description:\">" in o and o.count("role=\"row\"") == 2, o
+assert "options" not in table("A", "B", "C", "D", "E", "F", "Text")
 assert not re.search(r"font:(?!\s*inherit\s*;)[^;]*\binherit\b", m.STYLE), "a font shorthand with inherit is invalid CSS"
-' && pass "sidebar reopens above 760px (listener, and its summary shown while closed); no invalid font shorthand" || fail "sidebar resize or CSS"
+' && pass "sidebar: closed in the page, shown on a wide window without the script, reopened above 760px; an option table lays its description out below; no typed arrow; no invalid font shorthand" || fail "sidebar resize or CSS"
 grep -q '<input id="ksl-q" type="search" [^>]*role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false">' "$q" \
   && pass "search input is a combobox (aria-expanded is valid on it)" || fail "search combobox"
 grep -q 'Python 3.11' tools/docs/site.sh && pass "site.sh names the Python it needs (tomllib)" || fail "site.sh Python note"
@@ -463,7 +471,7 @@ done
 g="$tmp/ver/99.0.0/guide"; mkdir -p "$tmp/cards/docs/guide"; cp "$repo/docs/guide/"* "$tmp/cards/docs/guide/"
 printf '\n| Option | Default | 🔒 | What `x` does? |\n|---|---|---|---|\n| `a` | 1 | 🔒 | text |\n| `b` | | | "q" |\n' >> "$tmp/cards/docs/guide/tls.md"
 "${site[@]}" build --version 0.3.0 --ref main --api "$tmp/api" --guide "$tmp/cards/docs/guide" --out "$tmp/cardsout" 2>/dev/null; g="$tmp/cardsout/0.3.0/guide"
-grep -q '<table class="cards">' "$g/tls.html" && grep -q '<td data-label="Default:">1</td>' "$g/tls.html" && grep -q '<td>🔒</td>' "$g/tls.html" \
+grep -q '<table class="cards">' "$g/tls.html" && grep -q '<td data-label="Default:">1</td>' "$g/tls.html" && grep -q '<td><span class="lock"><svg [^>]*aria-hidden="true">.*<span class="sr">security-sensitive</span></span></td>' "$g/tls.html" && ! grep -q '🔒' "$g/tls.html" \
   && grep -q '<td data-label="What x does?">text</td>' "$g/tls.html" && grep -q '<td data-label="Default:"></td>' "$g/tls.html" \
   && ! grep -q '<table class="cards">' "$g/quic.html" && grep -q '@container (max-width: 720px)' "$g/tls.html" && grep -q 'table.cards td:empty { display: none; }' "$g/tls.html" \
   && pass "a guide table of three columns or more names each cell's column, for the row cards of a narrow page; one of two stays a table" || fail "table cards" "$(grep '<t[dr]' "$g/tls.html")"

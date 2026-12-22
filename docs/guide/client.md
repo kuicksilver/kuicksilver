@@ -116,6 +116,23 @@ has it on its own. `HttpTimeout`'s value wins when set, for the client or for on
   `QuicStalledException`; when the path comes back the socket timeout starts over. A socket timeout that runs out as a
   stall is being declared has the `QuicStalledException` as its `cause`.
 
+### What the connect timeout covers
+
+`HttpTimeout`'s `connectTimeoutMillis` when set, else `engine { connectTimeout }`. It counts per connection, so a call that
+sets up several can take a multiple of it:
+
+- **Without HTTPS records** an HTTP/3 race and its fallback to TCP each get it.
+- **With HTTPS records** ([experimental](client-http3.md#https-records-experimental)) their resolution and their endpoints
+  share twice the timeout, each endpoint gets at most the timeout, and the origin after them gets it again for each
+  setup. In all that is at most twice the timeout plus the origin's setups, by mode
+  ([endpoint selection](../spec/endpoint-selection.md#budgets)): up to 5 times for `Auto` and `H3Only`; 10 times for
+  `Preferred` (HTTP/3, then TCP); none for an origin whose every endpoint has `ech`; for a WebTransport session once for
+  all its connections, and 10 s each for SETTINGS and the CONNECT per try, up to five tries.
+- **To bound the whole call**, set `HttpTimeout`'s `requestTimeoutMillis`: it has no default.
+- **A WebSocket over HTTP/1.1** also waits at most this long for the answer to its opening handshake
+  (`ConnectTimeoutException`).
+- **The QUIC and TLS handshake deadline** is the same value: the engine derives it.
+
 ## Android and iOS
 
 - **Android.** The whole setup on one page: [Android](android.md). `minSdk` 24; the AAR carries the native library for arm64-v8a, armeabi-v7a and x86_64, the `INTERNET`

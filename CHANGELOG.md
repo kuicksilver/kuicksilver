@@ -176,6 +176,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Documentation site: the install snippets of every page name a version that is on Maven Central: a release's pages that
   release, the development snapshot's the newest one (`tools/docs/published-version`), and the site's check fails on
   another; the published 0.3.0-rc1 pages are corrected too.
+- Documentation site: an option table of the configuration reference has the description below the option, across the page,
+  instead of in a narrow column; the longest descriptions moved to the guide pages they belong to (what the connect timeout
+  covers is now a section of the Ktor client guide). Security-sensitive options have a lock icon with a text for screen readers.
+- Documentation site, on a phone without JavaScript: the list of guide pages is closed, so a page starts with its text.
 - Documentation site, on a phone: option tables show each option as a card with its default and description, the Copy
   button no longer covers the code, and the page does not jump while it loads.
 - Documentation site: the version menu is on the Russian and Chinese start pages, names the version on every start page,

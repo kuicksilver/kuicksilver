@@ -185,6 +185,11 @@ nav.pages { flex: 0 0 250px; padding: 16px 16px 120px; border-right: 1px solid v
   max-height: 100vh; overflow: auto; font-size: 15px; }
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+/* closed in the page: a phone without the script gets the button, not the whole list above the text. A wide window shows the
+   list all the same (without ::details-content in the browser: the button, or the script opens it) */
+@supports selector(::details-content) { @media (min-width: 761px) {
+  nav.pages details:not([open]) > summary { display: none; }
+  nav.pages details::details-content { content-visibility: visible; } } }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
 nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
 .part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
@@ -242,6 +247,13 @@ pre:has(> .language-text) { background: none; border: 1px solid var(--line); }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
 th { text-align: left; }
+/* a table of options (label_cells): the description on a line of its own, across the table, under the option's other columns */
+table.options, table.options :is(thead, tbody) { display: block; }
+table.options tr { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 5fr) 64px 116px 36px; border-bottom: 1px solid var(--line); padding: 8px 0; }
+table.options :is(th, td) { border: 0; padding: 0 12px 0 0; overflow-wrap: anywhere; }
+table.options :is(th, td):last-child { grid-column: 1 / -1; padding: 4px 0 0; }
+table.options td:first-child { font-weight: 600; }
+.lock svg { width: 14px; height: 14px; fill: currentColor; vertical-align: -2px; }
 /* a guide table of three columns or more where the text column is narrow (a phone, a window with the sidebar): a card per
    row, each cell under the last with its column's name, instead of a table that scrolls sideways */
 @container (max-width: 720px) {
@@ -254,10 +266,13 @@ th { text-align: left; }
   table.cards td[data-label]::before { content: attr(data-label) " "; color: var(--muted); }
   table.cards td:first-child { font-weight: 600; }
   table.cards td:first-child::before { content: none; }
+  table.cards td .lock .sr { position: static; width: auto; height: auto; clip: auto; margin-left: 4px; }
 }
 th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
-th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
-th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+th button.sort::after { content: ""; display: inline-block; width: 8px; height: 12px; margin-left: 6px; vertical-align: -1px; background: var(--muted);
+  clip-path: polygon(50% 0, 100% 42%, 0 42%, 0 58%, 100% 58%, 50% 100%, 0 58%, 0 42%); }   /* up and down: the order a click gives */
+th[aria-sort=ascending] button.sort::after { background: currentColor; clip-path: polygon(50% 0, 100% 42%, 0 42%); }
+th[aria-sort=descending] button.sort::after { background: currentColor; clip-path: polygon(0 58%, 100% 58%, 50% 100%); }
 p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
@@ -1143,6 +1158,12 @@ def link_rfcs(body, targets, prefix="../rfc/"):
     return "".join(out)
 
 
+def lock_icon(body):
+    """The mark of a security-sensitive option (a character in the Markdown) as an icon with its words."""
+    return body.replace("\N{LOCK}", '<span class="lock"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 7V5a4 4 0 0 1 8 0v2h1v8H3V7zm2 0h4V5a2 '
+                        '2 0 0 0-4 0z"/></svg><span class="sr">security-sensitive</span></span>')
+
+
 def release_parts(tokens):
     """The parts of the changelog's page, one per release (its "## " headings), as render_guide's cuts: "[0.3.0] -
     2027-01-02" is changelog-0-3-0, "0.3.0 (2027-01-02)". A heading with nothing below it ("[Unreleased]" in a
@@ -1161,7 +1182,9 @@ def release_parts(tokens):
 
 def label_cells(tokens):
     """A table of three columns or more gets class cards, each of its cells its column's name (data-label): the phone
-    layout of STYLE shows a row as a card. No label where the cell repeats it (a column of one mark)."""
+    layout of STYLE shows a row as a card. No label where the cell repeats it (a column of one mark). A table of options
+    (seven columns, the last a description) also gets class options: the description on a line of its own. Its roles are
+    written out, as a browser drops those of a table laid out otherwise."""
     heads, table, col = [], None, 0
     for i, tok in enumerate(tokens):
         if tok.type == "table_open":
@@ -1171,10 +1194,18 @@ def label_cells(tokens):
         elif tok.type == "th_open":
             heads.append(inline_text(tokens[i + 1]))
         elif tok.type == "tbody_open" and len(heads) > 2:
-            table.attrSet("class", "cards")
+            options = len(heads) == 7 and heads[-1] == "Description"
+            table.attrSet("class", "cards options" if options else "cards")
+            if options:
+                roles, k = {"table_open": "table", "thead_open": "rowgroup", "tbody_open": "rowgroup", "tr_open": "row",
+                            "th_open": "columnheader", "td_open": "cell"}, tokens.index(table)
+                while tokens[k].type != "table_close":
+                    if tokens[k].type in roles:
+                        tokens[k].attrSet("role", roles[tokens[k].type])
+                    k += 1
         elif tok.type == "td_open":
             label = heads[col] if len(heads) > 2 and col < len(heads) else ""
-            if label and label != inline_text(tokens[i + 1]):
+            if label and label != "\N{LOCK}" and label != inline_text(tokens[i + 1]):   # the lock has its words (lock_icon)
                 tok.attrSet("data-label", label if label.endswith("?") else label + ":")
             col += 1
 
@@ -1278,7 +1309,7 @@ def render_guide(src, dst, version, ref, banner="", rfc=None, borrowed_nav=False
                         child.attrSet("src", rewrite(child.attrGet("src"), src, names, ref, raw=True))
 
         def render(a, b):
-            body = link_rfcs(md.renderer.render(tokens[a:b], md.options, {}), rfcs)
+            body = lock_icon(link_rfcs(md.renderer.render(tokens[a:b], md.options, {}), rfcs))
             # a "#" link after every h2-h4, shown on hover or focus
             return HEADING.sub(lambda m: f'<{m[1]} id="{m[2]}">{m[3]} <a class="anchor" href="#{m[2]}" '
                                          f'aria-label="Link to this section">#</a></{m[1]}>', body)
@@ -1339,7 +1370,7 @@ def render_guide(src, dst, version, ref, banner="", rfc=None, borrowed_nav=False
             parts.append(f'<span class="group" id="navgroup-{gi}">{html.escape(gtitle)}</span>'
                          f'<ul aria-labelledby="navgroup-{gi}">' + "".join(item(p) for p in ps)
                          + (f'<li><a href="{RFC_INDEX}">RFC compliance</a></li>' if rfcs and gi == len(groups) else "") + "</ul>")
-        return (f'<nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary>'
+        return (f'<nav class="pages" aria-label="Guide pages"><details class="sidebar"><summary>Guide pages</summary>'
                 + "".join(parts) + "</details></nav>")
 
     def toc(outline):

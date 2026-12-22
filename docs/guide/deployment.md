@@ -638,7 +638,9 @@ A client over the per-address limit gets no answer and fails at its handshake ti
 back to TCP and marks the alternative broken. The first such refusal, and then at most one every 5 minutes per endpoint,
 logs a warning: "QUIC per-IP limit (256) reached for <address>; behind NAT or kube-proxy set http3 { endpoint {
 maxConnectionsPerIp = null } }". Keep `maxConnections` as the overall bound, and keep the limit where
-the server sees real client addresses: it is what stops one address from taking every connection slot. The stateless
+the server sees real client addresses: it is what stops one address from taking every connection slot. It is on by default, unlike
+`tcp { maxConnectionsPerIp }`, because QUIC Initials come from unvalidated addresses and cost more state, and a proxy in
+front of QUIC is rare. The stateless
 answer limit (8 per second per address) still applies to everyone behind a shared address.
 
 ```kotlin
