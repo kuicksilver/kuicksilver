@@ -1645,7 +1645,7 @@ internal class KuicksilverEngine(
     }
 
     /** Runs once a records endpoint's new QUIC connection over QUIC alone completed its handshake ([h3Alone]; tests). */
-    internal var h3AloneHandshakeDoneForTest: (() -> Unit)? = null
+    internal var h3AloneHandshakeDoneForTest: (suspend () -> Unit)? = null
 
     /** Gets the extra header fields of each h3/TCP race (`Alt-Used`) as it starts (tests). */
     internal var racedHeadersForTest: ((List<Pair<String, String>>) -> Unit)? = null

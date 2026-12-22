@@ -171,6 +171,71 @@ class ClientReplacedConnectionTest {
             assertEquals("ab", slow.await())
         }
 
+    /**
+     * The pool's closes stop before their GOAWAY until [go] completes: a connection the pool has begun to close is still
+     * open for that long.
+     */
+    private fun HttpClient.holdCloses(go: CompletableDeferred<Unit>) {
+        pool.closingForTest = { go.await() }
+    }
+
+    /** A request that looked a connection up before the pool began to close it goes on another one. */
+    @Test fun negative_noRequestJoinsAConnectionThatIsBeingClosed() =
+        test(engine = { pool { maxConnectionLifetime = 1.hours } }) { server, c, held ->
+            val origin = "https://server.test:${server.port}"
+            val slow = heldCall(c, origin)
+            val first = c.pool.connectionsForTest().single()
+            val go = CompletableDeferred<Unit>()
+            c.holdCloses(go)
+            c.pool.beforeCountForTest = { conn ->
+                if (conn === first) {
+                    c.pool.beforeCountForTest = null
+                    c.pool.clock.aheadForTest = 2.hours.inWholeMilliseconds
+                    assertEquals("1", c.text("$origin/x"), "replaces the first connection")
+                    val released = c.pool.releasesForTest.value
+                    held.release.complete(Unit)
+                    assertEquals("ab", slow.await(), "the last request of the first connection")
+                    withTimeout(10.seconds) { c.pool.releasesForTest.first { it > released } }
+                }
+            }
+            assertEquals("1", c.text("$origin/x"))
+            assertFalse(server.connection(0).closed, "its close is still held")
+            go.complete(Unit)
+            assertClosedByTheClient(server.connection(0).ended())
+            assertEquals("1", c.text("$origin/x"))
+        }
+
+    /** The same for the connection a request to an endpoint of HTTPS records set up for itself. */
+    @Test fun negative_aRecordsRequestJoinsNoConnectionThatIsBeingClosed() =
+        test(engine = {
+            pool { maxConnectionLifetime = 1.hours }
+            alternativeInRecords()
+        }) { server, c, _ ->
+            val url = "https://server.test:${server.port}/x"
+            val go = CompletableDeferred<Unit>()
+            c.holdCloses(go)
+            val engine = c.engine as KuicksilverEngine
+            engine.h3AloneHandshakeDoneForTest = {
+                engine.h3AloneHandshakeDoneForTest = null
+                c.pool.clock.aheadForTest = 2.hours.inWholeMilliseconds
+                assertEquals("1", c.text(url), "replaces the first connection, which carries nothing yet")
+            }
+            assertEquals("1", c.text(url))
+            assertFalse(server.connection(0).closed, "its close is still held")
+            go.complete(Unit)
+            assertClosedByTheClient(server.connection(0).ended())
+        }
+
+    /** The origin's HTTPS records name an endpoint reached over QUIC alone. */
+    private fun KuicksilverEngineConfig.alternativeInRecords() {
+        network {
+            httpsRecords =
+                HttpsRecordsForTest { name ->
+                    listOf(SvcbRecord(1, "alt.test", listOf("h3"), true, null, emptyList(), emptyList(), 300, name))
+                }
+        }
+    }
+
     private val HttpClient.pool get() = (engine as KuicksilverEngine).h3
 
     /** The server's connection number [index] got this client's GOAWAY: 0, it accepts no pushes (RFC 9114 section 5.2). */
@@ -270,12 +335,7 @@ class ClientReplacedConnectionTest {
     @Test fun negative_aRecordsConnectionPastItsLifetimeTakesNoRequest() =
         test(engine = {
             pool { maxConnectionLifetime = 1.hours }
-            network {
-                httpsRecords =
-                    HttpsRecordsForTest { name ->
-                        listOf(SvcbRecord(1, "alt.test", listOf("h3"), true, null, emptyList(), emptyList(), 300, name))
-                    }
-            }
+            alternativeInRecords()
         }) { server, c, _ ->
             val url = "https://server.test:${server.port}/x"
             assertEquals("0", c.text(url))

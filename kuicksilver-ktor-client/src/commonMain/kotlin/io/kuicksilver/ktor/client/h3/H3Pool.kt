@@ -573,8 +573,24 @@ internal class H3Entry(
         io.kuicksilver.ktor.client
             .CoalescedHosts()
 
-    /** Requests and WebTransport sessions using the connection. */
+    /** Requests and WebTransport sessions using the connection ([use], [release]), or [CLOSING]. */
     val active = kotlin.concurrent.atomics.AtomicInt(0)
+
+    /**
+     * Counts one more request or session on the connection, unless the pool has begun to close it: false then, and the
+     * caller looks for another one. One step with [beginClose], so a connection never closes under a user it was given, and
+     * none is given one that is open only until its GOAWAY is acknowledged ([H3Pool.goAwayAndClose]).
+     */
+    fun use(): Boolean {
+        while (true) {
+            val n = active.load()
+            if (n < 0) return false
+            if (active.compareAndSet(n, n + 1)) return true
+        }
+    }
+
+    /** True for exactly one caller, which closes the connection now: nothing uses it, and nothing will ([use]). */
+    fun beginClose(): Boolean = active.compareAndSet(0, CLOSING)
 
     /**
      * The connection this entry's setup made offered a retry's ECH configuration (RFC 9849 section 6.1.6): a rejection of
@@ -676,14 +692,17 @@ internal class H3Entry(
         if (active.load() == 0) closeConnection()
     }
 
-    private val closing = kotlin.concurrent.atomics.AtomicInt(0)
-
-    /** Closes the connection, once, when it was set up ([H3Pool.goAwayAndClose]; an entry without a pool closes it at once). */
+    /** Closes the connection, once, when it was set up and has no user ([H3Pool.goAwayAndClose]; an entry without a pool closes it at once). */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun closeConnection() {
-        if (!deferred.isCompleted || deferred.getCompletionExceptionOrNull() != null || !closing.compareAndSet(0, 1)) return
+        if (!deferred.isCompleted || deferred.getCompletionExceptionOrNull() != null || !beginClose()) return
         val c = deferred.getCompleted()
         if (pool != null) pool.goAwayAndClose(c) else c.close()
+    }
+
+    private companion object {
+        /** [active] of an entry whose connection is being closed. */
+        const val CLOSING = Int.MIN_VALUE
     }
 }
 
@@ -1380,14 +1399,13 @@ internal class H3Pool(
                                 e.deferred.getCompletedOrNull()?.let { e.takesSessions(it) } == true
                             } else {
                                 e.active.load() < perConnection
-                            }
+                            } && e.use()
                     }
                 if (found != null) {
-                    found.active.addAndFetch(1)
                     found to false
                 } else {
                     val e = H3Entry(CompletableDeferred(), clock(), webTransport = true, pool = this@H3Pool, origin = t.originHost)
-                    e.active.addAndFetch(1)
+                    e.use()
                     e.retire() // kept for the sessions of [t] and closed with its last one
                     wtExtras.getOrPut(t.key) { ArrayList() } += e
                     e to true
@@ -1725,6 +1743,7 @@ internal class H3Pool(
         if (c.ended() || !c.quic.isHandshakeComplete || c.quic.activeSocketLost()) return c.close()
         monitorScope.launch(start = CoroutineStart.ATOMIC) {
             try {
+                closingForTest?.invoke(c)
                 withTimeoutOrNull(orderlyCloseTimeoutForTest) {
                     runCatching { c.goAway() }
                     c.quic.awaitSendsSettled()
@@ -1734,6 +1753,10 @@ internal class H3Pool(
             }
         }
     }
+
+    /** Test hook: [goAwayAndClose] has a connection to close, and sends its GOAWAY once this returns. */
+    @kotlin.concurrent.Volatile
+    internal var closingForTest: (suspend (Http3Connection) -> Unit)? = null
 
     /** How one connection's wait in [closeOrderly] ended (tests). */
     internal enum class SettleOutcome { Settled, Ended, TimedOut }
@@ -3326,8 +3349,8 @@ internal class H3Pool(
                         .firstOrNull {
                             // another origin's connection goes through connectionEntry, which checks it for this request
                             it.deferred.getCompletedOrNull() === prefer && !it.drained && !it.refused && prefer.usable() &&
-                                it.origin == t.originHost
-                        }?.also { it.active.addAndFetch(1) }
+                                it.origin == t.originHost && it.use()
+                        }
                 }
             if (e != null) return e to prefer
         }
@@ -3359,8 +3382,7 @@ internal class H3Pool(
                         }
 
                         (connections[t.key] === e || (e in retired && !e.drained && !e.refused)) && !c.ended() && !c.withoutSocket() -> {
-                            e.active.addAndFetch(1)
-                            true
+                            e.use()
                         }
 
                         else -> {
@@ -3407,7 +3429,7 @@ internal class H3Pool(
                 val idleEnd = saturatedAdd(e.idleSince.load(), idleTimeoutMillis)
                 if (now >= idleEnd) {
                     it.remove()
-                    toClose += c
+                    if (e.beginClose()) toClose += c // once, also when it is filed under several keys
                 } else {
                     val d = idleEnd - now
                     next = next?.let { n -> minOf(n, d) } ?: d
@@ -3425,7 +3447,7 @@ internal class H3Pool(
                         true
                     }
 
-                    e.active.load() == 0 -> {
+                    e.beginClose() -> {
                         toClose += c
                         true
                     }

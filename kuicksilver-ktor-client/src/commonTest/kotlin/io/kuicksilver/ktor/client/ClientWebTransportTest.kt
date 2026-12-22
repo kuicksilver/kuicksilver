@@ -274,6 +274,39 @@ class ClientWebTransportTest {
         }
 
     /**
+     * An extra connection closes with its last session. While its close goes on (its GOAWAY waits for an acknowledgment) no
+     * session joins it: the next one opens on a connection of its own, and the closes leave it alone.
+     */
+    @Test fun negative_noSessionJoinsAnExtraConnectionThatIsBeingClosed() =
+        h3Test {
+            val (server, port) = testServer(configure = oneSessionServer) { routing { webTransport("/wt") { echo(it) } } }
+            val go = CompletableDeferred<Unit>()
+            try {
+                testClient(Http3Discovery.Auto).use { client ->
+                    val pool = (client.engine as KuicksilverEngine).h3
+                    val sessions = List(4) { client.webTransport("https://127.0.0.1:$port/wt") }
+                    assertEquals(4, pool.connectionsForProbe(), "one session a connection")
+                    pool.closingForTest = { go.await() }
+                    val released = pool.releasesForTest.value
+                    for (s in sessions.drop(1)) s.close()
+                    withTimeout(10.seconds) { pool.releasesForTest.first { it == released + 3 } }
+                    var tried = 0
+                    pool.webTransportStepForTest = { if (it == "connection") tried++ }
+                    val next = client.webTransport("https://127.0.0.1:$port/wt")
+                    assertEquals(1, tried, "a connection of its own at once")
+                    assertEquals(5, pool.connectionsForProbe())
+                    go.complete(Unit)
+                    withTimeout(10.seconds) { while (pool.connectionsForProbe() != 2) kotlinx.coroutines.yield() }
+                    assertEquals("next", roundTrip(next, "next"))
+                    assertEquals("first", roundTrip(sessions[0], "first"))
+                }
+            } finally {
+                go.complete(Unit)
+                server.stopSuspend(100, 1000)
+            }
+        }
+
+    /**
      * Sessions racing past a full connection share one new connection rather than opening one each (RFC 9114 section 3.3:
      * "Clients SHOULD NOT open more than one HTTP/3 connection to a given IP address and UDP port"): ten at once with four
      * a connection take three connections, every session works, and the extra ones close with their last session.
