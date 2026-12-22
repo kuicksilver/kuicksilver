@@ -12,7 +12,7 @@ Encrypted Client Hello.
 **Before you start**
 
 - Words such as origin, alternative, route or race: the [glossary](glossary.md).
-- A server certificate from PEM files, and a local test certificate: [Quickstart](quickstart.md#2-a-server). Trust and
+- A server certificate from PEM files, and a local test certificate: [Quickstart](quickstart.md#2-make-a-test-certificate). Trust and
   certificates below the engines (`TrustConfig`, `TlsIdentity`, TLS over a socket): [TLS](tls.md).
 - The imports of the code blocks: [Ktor engines: Imports](ktor.md#imports).
 

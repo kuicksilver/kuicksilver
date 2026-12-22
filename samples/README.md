@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 # Samples
 
 Each directory here is a Gradle build of its own that depends on `io.kuicksilver:*` by coordinates, the way your project
-would. What each one shows is in its README and in the table of the [repository README](../README.md#see-it-work).
+would. What each one shows is in its README and in [this table](../README.md#see-it-work).
 
 ## Where the library comes from
 
@@ -15,11 +15,12 @@ would. What each one shows is in its README and in the table of the [repository 
   `./gradlew -p samples/kq-cli jvmTest`.
 - **Maven Local**, `-Pkuicksilver.fromMavenLocal=true`: the artifacts `./gradlew publishToMavenLocal` put in `~/.m2`,
   without the composite build.
-- **Maven Central**, `-Pkuicksilver.fromMavenCentral=true` (the samples that have it): the published release only, as
-  the release's consumer smoke test (`tools/check/consumer-smoke.sh --central`) builds them.
+- **Maven Central**, `-Pkuicksilver.fromMavenCentral=true` (the samples that have it): the published
+  release only.
 
-The version under test is `-Pkuicksilver.version=<version>`; without it, each sample's build script takes the version
-written as the default of that property (`getOrElse("...")`), a literal kept by hand.
+Choose the version of the last two with `-Pkuicksilver.version=<version>`, a published one for Maven Central
+([Install](../docs/install.md#versions) names the newest); without it they take the one the sample's build script names, a
+snapshot.
 
 ## Versions and copying a sample out
 
@@ -28,6 +29,12 @@ code in `settings.gradle.kts`. Nothing of a sample reads a file of the repositor
 composite build of the default mode, so a sample copied out of the repository configures on its own with
 `-Pkuicksilver.fromMavenLocal=true` or `-Pkuicksilver.fromMavenCentral=true` (or after you drop `includeBuild` from its
 settings). Drop the `gradle/verification-*` links too: they point at the repository's dependency verification.
+
+## For maintainers
+
+CI builds every sample. `tools/check/consumer-smoke.sh --central` builds those with `kuicksilver.fromMavenCentral` against a
+published release. The version each build script names (`getOrElse("...")`) is a literal kept by hand
+([release.md](../docs/release.md#every-release)).
 
 Kotlin, AGP, Ktor and coroutines are the repository's own versions, written again in each catalog, and so are the
 version floors the repository's build pins for its tools (opentelemetry-api for Swift export, the Android plugin's

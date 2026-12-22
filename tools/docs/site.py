@@ -28,10 +28,15 @@
                                                     prerelease, without one the development snapshot (dev), without
                                                     one the newest -SNAPSHOT build
                        OUT/index.html               the landing page
+                       the version in the install snippets of every guide page, whatever its Markdown says: a release's
+                       own version, elsewhere the one of tools/docs/published-version; and the corrections of
+                       tools/docs/corrections.json to pages of tags that cannot change any more
   site.py check OUT [--version V --baseline FILE [--undocumented FILE] [--sources REPO]]
                      every relative link and image of the landing and guide pages under OUT must resolve to a file (and,
-                     into a guide page, to one of its anchors), and no page but the API reference may load a script,
-                     style sheet, image or frame from another site; exit 1 with one line per problem. Broken links
+                     into a guide page, to one of its anchors), no page but the API reference may load a script,
+                     style sheet, image or frame from another site, every install snippet must name the version of its
+                     pages (or the published one), and no page may call its own version unpublished; exit 1 with one
+                     line per problem. Broken links
                      inside the Dokka output are listed on stderr; with --baseline, their number in OUT/V/api and the
                      number of undocumented declarations must equal the baseline, and with --sources no top-level
                      @InternalKuicksilverApi declaration of the sources may have a page; an ERROR CLASS in an API
@@ -40,6 +45,8 @@ The pages need no script: the search box, the copy buttons and the collapsing of
 small script inside each page (SCRIPT below), which loads nothing from another site.
 """
 import argparse
+import fnmatch
+import glob
 import html
 import json
 import os
@@ -75,7 +82,7 @@ SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 # a marker line of tools/check/guide-sync.sh inside a code block: for the check, noise for a reader of the site
 GUIDE_MARKER = re.compile(r"^[ \t]*//[ \t]*guide:[a-z0-9-]+:[A-Za-z0-9_-]+(?:[ \t]*\([^)\n]*\))?[ \t]*\n", re.M)
 # the parts of a generated page that depend on the other versions in the site, rewritten by `index`
-REGION = re.compile(r"<!--ksl:(versions|verify)-->.*?<!--/ksl:\1-->", re.S)
+REGION = re.compile(r"<!--ksl:(versions|start|verify|changelog)-->.*?<!--/ksl:\1-->", re.S)
 # a link of an RFC page to a "How we verify" page, written by `index` when the version has that page
 VLINK = re.compile(r"<!--ksl:vlink:([a-z]+)-->.*?<!--/ksl:vlink-->", re.S)
 # a link of a "How we verify" page to a guide page, written by `index` when the version has that guide page
@@ -84,10 +91,16 @@ GLINK = re.compile(r"<!--ksl:glink:([a-z0-9-]+)-->.*?<!--/ksl:glink-->", re.S)
 # compliance index of the version, "dev" the same page of the development build (for a page without data)
 SLINK = re.compile(r"<!--ksl:slink:([a-z]+)-->.*?<!--/ksl:slink-->", re.S)
 SEARCH_INDEX = "search-index.js"
+QUICKSTART = "guide/quickstart.html"
+CHANGELOG = "guide/changelog.html"
+RFC_INDEX = "../rfc/index.html"   # from a guide page
 ANCHOR_MAP = "anchors.json"   # guide/anchors.json: {page: {anchor: part}} of the pages split into parts (nav.toml [[split]])
 # the labels of the shared header and script; tools/docs/verify.py passes its translations (tools/docs/messages)
-LABELS = {"nav.guide": "Guide", "nav.api": "API reference", "nav.verify": "How we verify", "nav.skip": "Skip to content",
+LABELS = {"nav.start": "Get started", "nav.guide": "Guide", "nav.api": "API", "nav.verify": "Verification",
+          "nav.changelog": "Changelog", "nav.skip": "Skip to content",
           "nav.search": "Search the guide", "ui.copy": "Copy", "ui.copied": "Copied", "ui.noresults": "No results",
+          "ui.searchfailed": "The search did not load. Reload the page, or type again to retry.",
+          "nav.missing": "without this page",
           "ui.anchor": "Link to this section", "nav.version": "Version", "nav.versions": "Versions",
           "nav.allVersions": "All versions", "badge.final": "final", "badge.prerelease": "prerelease",
           "badge.snapshot": "snapshot", "badge.dev": "dev", "badge.latest": "latest",
@@ -118,11 +131,11 @@ def labels_for(lang):
     return _LANG_LABELS.get(lang, LABELS)
 
 STYLE = """
-:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
-  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+:root { --bg: #ffffff; --fg: #1b1f23; --muted: #59626b; --line: #d6dbe0; --code: #f4f6f7; --link: #005c87; --hi: #e9eef1;
+  --k: #1b1f23; --s: #005c87; --c: #59626b; --n: #005c87; --a: #59626b; --p: #1b1f23; --v: #005c87; --t: #1b1f23; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
-    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+  :root { --bg: #14171a; --fg: #e3e7ea; --muted: #9aa4ad; --line: #353c43; --code: #1d2226; --link: #72bfe4; --hi: #283037;
+    --k: #e3e7ea; --s: #72bfe4; --c: #9aa4ad; --n: #72bfe4; --a: #9aa4ad; --p: #e3e7ea; --v: #72bfe4; --t: #e3e7ea; }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -133,13 +146,16 @@ a { color: var(--link); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
 .skip:focus { left: 16px; }
-header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+/* one grid for every page: the header, the sidebar (on the landing page the section headings) and the text start at the same
+   x, also in a window wider than the page */
+header { border-bottom: 1px solid var(--line); padding: 10px max(24px, calc((100% - 1440px) / 2 + 24px)); display: flex;
+  gap: 8px 20px; flex-wrap: wrap; align-items: center; }
 header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
-header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
-  border-radius: 6px; padding: 1px 8px; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; }
 header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-header nav.site a { text-decoration: none; }
-header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+header nav.site a { color: var(--fg); text-decoration: none; }
+header nav.site a:hover { color: var(--link); text-decoration: underline; }
+header nav.site a[aria-current] { font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
 details.versions { position: relative; }
 details.versions summary { cursor: pointer; }
 details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
@@ -147,20 +163,18 @@ details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); le
   border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
 details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
-details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
-  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 13px; padding: 6px 12px 2px; }
 details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
   border-radius: 0; box-shadow: none; }
-details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+details.versions summary .badge { display: none; }
+details.versions summary .devof { margin-left: 4px; }
 header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
 details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
-.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
-.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
-.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
-@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.badge { font-size: 14px; color: var(--muted); white-space: nowrap; }
+.badge:has(+ .badge)::after { content: ","; } td .badge { font-size: inherit; color: inherit; }
 .search { position: relative; margin-left: auto; }
 .search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
-  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  background: var(--bg); border: 1px solid var(--muted); border-radius: 4px; }
 .results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
   overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 .results ul { list-style: none; margin: 0; padding: 4px 0; }
@@ -169,10 +183,15 @@ details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; pa
 .results .sub { display: block; color: var(--muted); font-size: 90%; }
 .results p { margin: 0; padding: 8px 12px; color: var(--muted); }
 .layout { display: flex; max-width: 1440px; margin: 0 auto; }
-nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+nav.pages { flex: 0 0 250px; padding: 16px 16px 120px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
   max-height: 100vh; overflow: auto; font-size: 15px; }
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+/* closed in the page: a phone without the script gets the button, not the whole list above the text. A wide window shows the
+   list all the same (without ::details-content in the browser: the button, or the script opens it) */
+@supports selector(::details-content) { @media (min-width: 761px) {
+  nav.pages details:not([open]) > summary { display: none; }
+  nav.pages details::details-content { content-visibility: visible; } } }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
 nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
 .part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
@@ -180,12 +199,31 @@ p.first a { font-weight: 600; }
 nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
 ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
-nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a:hover { color: var(--link); }
 nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
-nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
-  text-transform: uppercase; color: var(--muted); }
-main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
-main.landing { max-width: 960px; margin: 0 auto; }
+nav.pages .group { display: block; margin: 20px 0 4px; padding: 0 8px; font-size: 14px; font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; container-type: inline-size; }
+/* a line of text stays readable whatever the window: tables alone take the whole column */
+main > :is(h1, h2, h3, h4, p, ul, ol, dl, pre, blockquote, .codeblock, .pager) { max-width: 760px; }
+/* the landing page: a row per section, its heading where the guide has its sidebar */
+main.landing { max-width: 1440px; margin: 0 auto; padding: 0 24px 64px; }
+main.landing > section { display: grid; grid-template-columns: 226px minmax(0, 760px); gap: 0 32px; max-width: none;
+  padding: 32px 0; border-top: 1px solid var(--line); }
+main.landing > section:first-child { border-top: 0; padding-top: 48px; }
+main.landing > section > div { grid-column: 2; }
+main.landing > section > div > :first-child { margin-top: 0; } main.landing > section > div > :last-child { margin-bottom: 0; }
+main.landing h1 { font-size: 30px; line-height: 1.3; letter-spacing: -.01em; }
+main.landing h2 { font-size: 18px; line-height: 26px; margin: 0; }
+main.landing table { display: table; width: 100%; } main.landing th, main.landing td { border: 0; border-bottom: 1px solid var(--line); padding: 8px 16px 8px 0; }
+main.landing tr > :last-child { padding-right: 0; } main.landing tbody tr:last-child > * { border-bottom: 0; }
+main.landing thead th { color: var(--muted); font-size: 14px; font-weight: 400; padding-top: 0; }
+main.landing dd code { background: none; padding: 0; }
+p.note { color: var(--muted); }
+dl.links { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px 16px; margin: 16px 0 0; }
+dl.links.wide { grid-template-columns: 260px minmax(0, 1fr); } dl.links dt { font-weight: 600; } dl.links dd { margin: 0; }
+nav.lang { display: flex; gap: 12px; font-size: 14px; }
+nav.lang a[aria-current] { color: var(--fg); text-decoration: none; }
 aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
   overflow: auto; font-size: 14px; }
 aside.toc .title { font-weight: 600; margin: 0 0 8px; }
@@ -200,43 +238,78 @@ pre code { font-size: inherit; }
 .codeblock { position: relative; }
 .copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
   border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
-.codeblock:hover .copy, .copy:focus { opacity: 1; }
-@media (hover: none) { .copy { opacity: 1; } }
-.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.codeblock:hover .copy, .copy:focus, .fits .copy { opacity: 1; }
+/* always visible on a touch screen or a narrow page: in a strip of its own above the code (.clip: HEAD_SCRIPT, so the
+   strip is there from the first paint) */
+@media (hover: none), (max-width: 760px) { .copy { opacity: 1; } .clip main pre:not(:has(> .language-text)) { padding-top: 38px; } }
+/* what a command or program prints: framed, not filled, and nothing to copy */
+pre:has(> .language-text) { background: none; border: 1px solid var(--line); }
+.tok-k { color: var(--k); font-weight: 600; } .tok-s { color: var(--s); } .tok-c { color: var(--c); } .tok-n { color: var(--n); }
 .tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
 th { text-align: left; }
+/* a table of options (label_cells): the description on a line of its own, across the table, under the option's other columns */
+table.options, table.options :is(thead, tbody) { display: block; }
+table.options tr { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 5fr) 64px 116px 36px; border-bottom: 1px solid var(--line); padding: 8px 0; }
+table.options :is(th, td) { border: 0; padding: 0 12px 0 0; overflow-wrap: anywhere; }
+table.options :is(th, td):last-child { grid-column: 1 / -1; padding: 4px 0 0; }
+table.options td:first-child { font-weight: 600; }
+.lock svg { width: 14px; height: 14px; fill: currentColor; vertical-align: -2px; }
+/* a guide table of three columns or more where the text column is narrow (a phone, a window with the sidebar): a card per
+   row, each cell under the last with its column's name, instead of a table that scrolls sideways */
+@container (max-width: 720px) {
+  table.cards, table.cards tbody, table.cards tr, table.cards td { display: block; }
+  table.cards { overflow: visible; }
+  table.cards thead { display: none; }
+  table.cards tr { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 12px; padding: 8px 12px; }
+  table.cards td { border: 0; padding: 2px 0; overflow-wrap: anywhere; }
+  table.cards td:empty { display: none; }
+  table.cards td[data-label]::before { content: attr(data-label) " "; color: var(--muted); }
+  table.cards td:first-child { font-weight: 600; }
+  table.cards td:first-child::before { content: none; }
+  table.cards td .lock .sr { position: static; width: auto; height: auto; clip: auto; margin-left: 4px; }
+}
 th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
-th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
-th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+th button.sort::after { content: ""; display: inline-block; width: 8px; height: 12px; margin-left: 6px; vertical-align: -1px; background: var(--muted);
+  clip-path: polygon(50% 0, 100% 42%, 0 42%, 0 58%, 100% 58%, 50% 100%, 0 58%, 0 42%); }   /* up and down: the order a click gives */
+th[aria-sort=ascending] button.sort::after { background: currentColor; clip-path: polygon(50% 0, 100% 42%, 0 42%); }
+th[aria-sort=descending] button.sort::after { background: currentColor; clip-path: polygon(0 58%, 100% 58%, 50% 100%); }
 p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
-h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+h1 { font-size: 32px; letter-spacing: -.01em; } h2 { font-size: 22px; margin: 44px 0 12px; } h3 { font-size: 18px; margin: 32px 0 8px; }
 .anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
 h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
 nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
-nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a { flex: 1 1 0; text-decoration: none; overflow-wrap: anywhere; }
 nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
 nav.pager a[rel=next] { text-align: right; margin-left: auto; }
-.pitch { font-size: 20px; color: var(--muted); }
-.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
-.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
-.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
-header nav.lang { display: flex; gap: 12px; font-size: 14px; }
-header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
-p.note { color: var(--muted); }
-.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
-@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px max(24px, calc((100% - 1440px) / 2 + 24px)); }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } .snapshot a { color: #79c0ff; } }
 @media (max-width: 1100px) { aside.toc { display: none; } }
 @media (max-width: 760px) { .layout { display: block; }
-  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages { position: static; max-height: none; padding-bottom: 16px; border-right: 0; border-bottom: 1px solid var(--line); }
   nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
-  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+  header, .snapshot { padding-left: 16px; padding-right: 16px; } main { padding: 16px; } h1, main.landing h1 { font-size: 26px; }
+  main.landing { padding: 0 16px 48px; } main.landing > section, main.landing > section:first-child { display: block; padding: 24px 0; }
+  main.landing h2 { font-size: 20px; margin-bottom: 12px; }
+  :lang(en) main.landing pre { white-space: pre-wrap; overflow-wrap: anywhere; }   /* the version is in the first line: in view */
+  main.landing :is(table, tbody, tr, tbody th, td) { display: block; } main.landing thead { display: none; }
+  main.landing tr { padding: 10px 0; border-bottom: 1px solid var(--line); } main.landing tr:last-child { border: 0; padding-bottom: 0; }
+  main.landing tbody :is(th, td) { border: 0; padding: 0; }
+  dl.links { display: block; } dl.links dd { margin-bottom: 12px; } dl.links dd:last-child { margin-bottom: 0; }
+  .search { margin-left: 0; width: 100%; } .search input { width: 100%; }
+  .js:not(.ready) nav.pages details > :not(summary) { display: none; } }   /* as the script leaves it: nothing jumps */
+.js .search[hidden] { display: block !important; visibility: hidden; }   /* its place, until the script shows it */
+details.versions .missing { color: var(--muted); font-size: 12px; }
 """
+
+# In the head, before the first paint: that there is a script, and a clipboard for the copy buttons, so the style keeps
+# their places free and the page does not jump when SCRIPT, at its end, fills them.
+HEAD_SCRIPT = 'document.documentElement.className = "js" + (navigator.clipboard ? " clip" : "");'
 
 # The page's own script: an enhancement only (every page reads and navigates without it). Copy buttons on code blocks,
 # "#" links on headings that have none, the sidebar collapsed on a phone, the version menu closed by a click elsewhere or
@@ -257,6 +330,7 @@ SCRIPT = r"""
     } catch (e) {}
   }
   if (navigator.clipboard) each("main pre", function (pre) {
+    if (pre.querySelector(".language-text")) return;   // what a command prints
     var wrap = d.createElement("div"), btn = d.createElement("button");
     wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
     btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
@@ -267,6 +341,7 @@ SCRIPT = r"""
       });
     });
     wrap.appendChild(btn);
+    if (pre.scrollWidth <= pre.clientWidth) wrap.classList.add("fits");   // no long line it could cover
   });
   each("main h2[id], main h3[id]", function (h) {
     if (h.querySelector(".anchor")) return;
@@ -281,6 +356,13 @@ SCRIPT = r"""
     side.open = !narrow.matches;
     var follow = function (e) { side.open = !e.matches; };
     if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.documentElement.classList.add("ready");
+  // the sidebar scrolls by itself: the current page's entry into view, when it is below or above what is visible
+  var nav = d.querySelector("nav.pages"), here = nav && nav.querySelector("[aria-current]");
+  if (here && nav.scrollHeight > nav.clientHeight) {
+    var at = here.getBoundingClientRect(), top = nav.getBoundingClientRect().top;
+    if (at.top < top || at.bottom > window.innerHeight) nav.scrollTop += at.top - top - window.innerHeight / 3;
   }
   d.addEventListener("click", function (e) {
     each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
@@ -345,13 +427,19 @@ SCRIPT = r"""
   var index = null, loading = false;
   box.hidden = false;
   function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function message(text) {
+    var p = d.createElement("p"); p.textContent = text; out.textContent = ""; out.appendChild(p); show(true);
+  }
   function load() {
     if (index || loading) return;
     loading = true;
     var s = d.createElement("script");
     s.src = box.getAttribute("data-index");
     s.onload = function () { index = window.kslSearchIndex || []; run(); };
-    s.onerror = function () { index = []; run(); };
+    s.onerror = function () {   // not "No results": nothing was searched; the next key tries again
+      loading = false; s.remove();
+      if (input.value.trim()) message(say("searchfailed", "The search did not load."));
+    };
     d.head.appendChild(s);
   }
   function score(terms, strong, weak, extra) {
@@ -371,20 +459,21 @@ SCRIPT = r"""
       // the inline code of each section (exception names, messages, options): found in its section, weakly
       var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
       var all = Object.keys(k).map(code).join(" ");
-      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
-      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
+      // p.a: the line of nav.toml that says what the page is about ("What changed in each release.")
+      var about = (p.a || "").toLowerCase();
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all,
+        function (w) { return about.indexOf(w) >= 0 || hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
       p.h.forEach(function (h, j) {
         var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
-        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; }
       });
-      // the page itself only when its title has every term and no section heading has them all, or no section
-      // matched: one page is listed once (a section hit leads into it already)
-      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      // the page itself when its title has every term, before any section ("android": the Android page), or when no
+      // section matched (a section hit leads into the page already)
+      if (s && (!sections || every(t))) hits.push({ s: s + (every(t) ? 10.5 : 0.5), u: p.u, t: p.t, sub: "" });
     });
     hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
-    if (!hits.length) {
-      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
-    }
+    if (!hits.length) return message(say("noresults", "No results"));
     var ul = d.createElement("ul");
     hits.slice(0, 12).forEach(function (h) {
       var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
@@ -425,6 +514,88 @@ def kind_of(name):
     if pre is None:
         return "final"
     return "snapshot" if pre == "SNAPSHOT" else "prerelease"
+
+
+# ------------------------------------------------------------------------------------------------- the version to install
+HERE = os.path.dirname(os.path.abspath(__file__))
+PUBLISHED_FILE = os.path.join(HERE, "published-version")   # the one place that holds it; its header says who changes it
+CORRECTIONS_FILE = os.path.join(HERE, "corrections.json")
+_V = r"[0-9][\w.-]*"   # whatever stands where a version does: a misspelt one is replaced, and refused, too
+COORDINATE = re.compile(rf"(io\.kuicksilver:kuicksilver-[a-z0-9-]+:)({_V})")
+# the Swift package's requirement in Package.swift, highlighted (a string is a span) or not
+_STR = rf'(<span class="tok-s">)?"({_V})"((?:</span>)?)'
+SWIFT = re.compile(rf'(kuicksilver-swift"(?:</span>)?, )(?:\.upToNextMinor\(from: {_STR}\)|exact: {_STR})')
+DOWNLOAD = re.compile(rf"(/releases/download/v)({_V})(?=/)")
+PRE = re.compile(r"<pre\b.*?</pre>", re.S)
+
+
+def published():
+    """The version of tools/docs/published-version: a release (never a -SNAPSHOT), on Maven Central."""
+    try:
+        with open(PUBLISHED_FILE, encoding="utf-8") as f:
+            lines = [x.strip() for x in f if x.strip() and not x.startswith("#")]
+    except OSError as e:
+        sys.exit(f"site.py: {PUBLISHED_FILE}: {e.strerror}")
+    if len(lines) != 1 or not _release_version().RELEASE.match(lines[0]):
+        sys.exit(f"site.py: {PUBLISHED_FILE}: one line with a released version (X.Y.Z or a prerelease of it), not {lines}")
+    return lines[0]
+
+
+def install_version(name, entries=()):
+    """The version the install snippets of the directory `name` give: a release's pages name that release (they are built
+    once it is published); the pages of dev or a -SNAPSHOT name the published version, or a newer final release that has
+    its pages in the site."""
+    if kind_of(name) in ("final", "prerelease"):
+        return name
+    finals = [e["dir"] for e in entries if e["kind"] == "final"]
+    return max([published(), *finals], key=version_key)
+
+
+def write_versions(text, version, block=PRE):
+    """text with `version` in the install lines of its code blocks (block: how one looks) and in every address of a
+    release's download. A -SNAPSHOT stays: it is what a build from source publishes to mavenLocal()."""
+    def coordinate(m):
+        return m.group(0) if m.group(2).endswith("-SNAPSHOT") else m.group(1) + version
+
+    def swift(m):   # SwiftPM takes no prerelease for a version range
+        q = f'<span class="tok-s">"{version}"</span>' if m.group(2) or m.group(5) else f'"{version}"'
+        return m.group(1) + (f"exact: {q}" if kind_of(version) == "prerelease" else f".upToNextMinor(from: {q})")
+    text = block.sub(lambda b: SWIFT.sub(swift, COORDINATE.sub(coordinate, b.group(0))), text)
+    return DOWNLOAD.sub(lambda m: m.group(1) + version, text)
+
+
+def version_problems(text, name, version, block=None):
+    """What a page of the directory `name` says about versions that is not so: an install line with another version than
+    `version`, or its own release called not published. block: how a code block looks, when text is Markdown."""
+    found = []
+    for b in [m.group(0) for m in (block or PRE).finditer(text)]:
+        found += [f"installs {m.group(0)}, not {version}" for m in COORDINATE.finditer(b)
+                  if m.group(2) != version and not (m.group(2).endswith("-SNAPSHOT") and "mavenLocal" in text)]
+        found += [f"installs the Swift package {m.group(3) or m.group(6)}, not {version}" for m in SWIFT.finditer(b)
+                  if (m.group(3) or m.group(6)) != version]
+    found += [f"names the download of {m.group(2)}, not of {version}" for m in DOWNLOAD.finditer(text) if m.group(2) != version]
+    if kind_of(name) in ("final", "prerelease"):
+        plain = re.sub(r"<[^>]+>", "", re.sub(r"<(script|style)\b.*?</\1>", "", text, flags=re.S))
+        plain = re.sub(r"\s+", " ", re.sub(r"[*`]|^> ?", "", plain, flags=re.M))   # Markdown's marks
+        own = rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\d)"
+        if re.search(rf"{own},? (?:will be (?:published )?on Maven|is not (?:yet )?(?:on Maven|published)"
+                     rf"|(?:is )?(?:still )?(?:the release )?in preparation)|\buntil {own} is (?:out|published|on Maven)", plain, re.I):
+            found.append(f"says that {name} is not published")
+    return found
+
+
+def corrections():
+    """tools/docs/corrections.json: [{version, page, find, replace, why}], texts of published pages that became untrue
+    after their tag, which never changes. `index` puts `replace` for `find` (HTML as the page has it; page may be a
+    pattern, guide/changelog*.html)."""
+    try:
+        with open(CORRECTIONS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        assert all(set(c) == {"version", "page", "find", "replace", "why"} and all(isinstance(v, str) and v for v in c.values())
+                   and c["find"] not in c["replace"] for c in data)
+    except (OSError, ValueError, TypeError, AssertionError) as e:
+        sys.exit(f"site.py: {CORRECTIONS_FILE}: not a list of version, page, find, replace and why ({e})")
+    return data
 
 
 def slug(heading):
@@ -519,25 +690,100 @@ def highlight(code, lang, _attrs=""):
 NOINDEX = '<meta name="robots" content="noindex">\n'
 
 
-API_NAV = re.compile(r'(<div class="navigation-controls">)')
+API_BAR = re.compile(r'<nav class="ksl-site[" ].*?</nav>', re.S)   # what an older generator wrote
+API_GUIDE = re.compile(r'(<code class="lang-kotlin">docs/guide/([a-z0-9-]+)\.md</code>)(?!</a>)')
+VERSIONS_JS = "versions.js"
+API_HEAD = '<div class="ksl-head">'   # in every API page: the page has the site's header
+# in the head of every API page: the site's header (its look in STYLE, here with the colours of Dokka's own switch,
+# html.theme-dark), the snapshot banner, and what the header makes redundant in Dokka's bar: the name and the version.
+# Dokka's page is a column as high as the window (.root); under the header it takes the rest.
+API_STYLE = """<style class="ksl-api">
+:root { --ksl-bg: #ffffff; --ksl-fg: #1b1f23; --ksl-muted: #59626b; --ksl-line: #d6dbe0; --ksl-link: #005c87;
+  --color-background-nav: #353c43; --color-background-nav-dt: #1d2226; --color-key-blue: #0b6e9e; --color-key-blue-hover: #005c87; }
+.theme-dark { --ksl-bg: #14171a; --ksl-fg: #e3e7ea; --ksl-muted: #9aa4ad; --ksl-line: #353c43; --ksl-link: #72bfe4; }
+body { display: flex; flex-direction: column; } body > .root { flex: 1 1 auto; height: auto; min-height: 0; }
+body > .ksl-head, body > .snapshot { flex: none; }
+.ksl-head { background: var(--ksl-bg); color: var(--ksl-fg); border-bottom: 1px solid var(--ksl-line); padding: 10px 24px;
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+.ksl-head header, .ksl-head nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; } 
+.ksl-head header { gap: 8px 20px; padding: 0; margin: 0; width: auto; position: static; } .ksl-head nav { flex: 1 1 auto; }
+.ksl-head a { color: var(--ksl-fg); text-decoration: none; } .ksl-head a:hover { color: var(--ksl-link); text-decoration: underline; }
+.ksl-head .name { font-weight: 600; font-size: 18px; }
+.ksl-head a[aria-current] { font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.ksl-head .version, .ksl-head select { color: var(--ksl-muted); font: inherit; font-size: 14px; }
+.ksl-head select { background: var(--ksl-bg); border: 1px solid var(--ksl-line); border-radius: 4px; padding: 2px 4px; }
+.ksl-head :focus-visible { outline: 2px solid var(--ksl-link); outline-offset: 2px; }
+.navigation .library-name--link, .navigation #library-version, .navigation .navigation-controls--break { display: none; }
+.snapshot { background: #fff8c5; color: #3b2300; padding: 8px 24px; font: 14px/1.5 sans-serif; border-bottom: 1px solid #d4a72c; }
+.snapshot a { color: #0969da; } .snapshot code { color: inherit; background: none; }
+.theme-dark .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } .theme-dark .snapshot a { color: #79c0ff; }
+@media (max-width: 760px) { .ksl-head { padding: 10px 16px; } .ksl-head nav { flex-basis: 100%; } .snapshot { padding: 8px 16px; }
+  .navigation .navigation-controls { background: none; } .navigation .navigation-controls--btn_toc { margin-left: 0; } }
+</style>"""
 
 
-def api_backlink(text, vroot, version):
-    """An API (Dokka) page with links back to the site: the version's guide and all versions (the landing page), in
-    Dokka's own header bar before its controls (its theme and search buttons), else at the top of the body. vroot: the
-    relative path from the page to the version directory. A page that has them already is left as it is."""
-    if 'class="ksl-site"' in text:
+def api_page(text, vroot, version, page, guides):
+    """An API (Dokka) page under the site's header, with a menu of the versions (filled by VERSIONS_JS at the site's root,
+    one small file, so a new release does not rewrite thousands of API pages), above Dokka's own bar, which keeps its
+    theme, target and search buttons; and its "docs/guide/<page>.md" linked to the page. vroot: the relative path from
+    the page to the version directory; page: its path under api/; guides: the names of the version's guide pages. A page
+    that has the header is left as it is; what an older generator added is replaced; a file that is no page (Dokka's
+    navigation) stays."""
+    if API_HEAD in text or not re.search(r"<body[^>]*>", text):
         return text
     esc = html.escape
-    style = ("display:flex;gap:12px;align-items:center;margin:0 12px;font:14px/1.5 sans-serif;flex-wrap:wrap")
-    link = "color:inherit;text-decoration:underline;text-underline-offset:3px"
-    bar = (f'<nav class="ksl-site" aria-label="Kuicksilver {esc(version)}" style="{style}">'
-           f'<a style="{link}" href="{vroot}guide/index.html">Guide</a>'
-           f'<a style="{link}" href="{vroot}../index.html">All versions</a></nav>')
-    if API_NAV.search(text):
-        return API_NAV.sub(lambda m: bar + m.group(1), text, count=1)
-    top = bar.replace('style="', 'style="padding:6px 16px;border-bottom:1px solid #d1d9e0;', 1)
-    return re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + top, text, count=1)
+    text = re.sub(r'<style class="ksl-api">.*?</style>\n?', "", API_BAR.sub("", text), flags=re.S)
+    text = re.sub(r'(<div class="snapshot" role="note") style="[^"]*"', r"\1", text, count=1)
+    switcher = (f'<span class="version"><span>{esc(version)}</span><script defer src="{vroot}../{VERSIONS_JS}" '
+                f'data-root="{vroot}../" data-version="{esc(version)}" data-page="api/{esc(page)}"></script></span>')
+    head = header(f"{vroot}../", vroot, "api", verify=False, start="quickstart" in guides, changelog=HISTORY in guides,
+                  switcher=switcher, search=False).strip()
+    text = re.sub(r"(<body[^>]*>)", lambda m: f"{m.group(1)}{API_HEAD}{head}</div>", text, count=1)
+    if "</head>" in text:
+        text = text.replace("</head>", API_STYLE + "\n</head>", 1)
+    else:
+        text = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + API_STYLE, text, count=1)
+    return API_GUIDE.sub(lambda m: f'<a href="{vroot}guide/{m.group(2)}.html">{m.group(1)}</a>' if m.group(2) in guides
+                         else m.group(1), text)
+
+
+def versions_js(entries, verified=()):
+    """The version menu of the API reference: the versions of the site's own menu (and the page's own), each to the same
+    page where that version has it, else to its API reference's start. verified: the versions with verification pages,
+    which can come after the API reference: the script adds the header's link to them."""
+    listed = [e for _, group in menu_groups(entries) for e in group]
+    data = [[e["dir"], ", ".join([LABELS["badge." + e["kind"]]] * (e["kind"] != "dev")
+                                 + [LABELS["badge.latest"]] * e["latest"])] for e in listed]
+    return ("""(function () {
+  "use strict";
+  var s = document.currentScript, root = s.getAttribute("data-root"), own = s.getAttribute("data-version");
+  var page = s.getAttribute("data-page"), versions = """ + json.dumps(data) + """;
+  var verified = """ + json.dumps(sorted(verified)) + """, site = document.querySelector(".ksl-head nav");
+  if (site && verified.indexOf(own) >= 0) {
+    var api = site.querySelector("[aria-current]"), v = document.createElement("a");
+    v.href = api.getAttribute("href").replace(/api\\/index\\.html$/, "verify/index.html");
+    v.textContent = """ + json.dumps(LABELS["nav.verify"]) + """;
+    site.insertBefore(v, api.nextSibling);
+  }
+  if (!versions.some(function (v) { return v[0] === own; })) versions.unshift([own, ""]);
+  var menu = document.createElement("select");
+  menu.setAttribute("aria-label", "Version");
+  versions.forEach(function (v) {
+    var o = document.createElement("option");
+    o.value = v[0]; o.textContent = v[0] + (v[1] ? " (" + v[1] + ")" : ""); o.selected = v[0] === own;
+    menu.appendChild(o);
+  });
+  menu.addEventListener("change", function () {
+    var to = root + menu.value + "/", go = function (p) { location.href = to + p; };
+    fetch(to + page, { method: "HEAD" }).then(function (r) { go(r.ok ? page : "api/index.html"); },
+                                              function () { go("api/index.html"); });
+  });
+  // back to this page from the browser's cache: the menu names its version again
+  window.addEventListener("pageshow", function () { menu.value = own; });
+  if (s.previousSibling && s.parentNode.className === "version") s.parentNode.removeChild(s.previousSibling);   // the plain number
+  s.parentNode.insertBefore(menu, s);
+})();
+""")
 
 
 def snapshot_banner(sha, date, landing="../../index.html"):
@@ -554,11 +800,12 @@ def snapshot_banner(sha, date, landing="../../index.html"):
             + (f' Releases: <a href="{landing}">all versions</a>.' if landing else "") + "</div>\n")
 
 
-def header(root, vroot, section=None, label="", labels=LABELS, verify="region", switcher=None, extra="", search=True):
+def header(root, vroot, section=None, label="", labels=LABELS, verify="region", switcher=None, start="region",
+           changelog="region", extra="", search=True):
     """The header of every generated page. root: the relative path from the page to the site root; vroot: to the version
     directory its Guide, API reference and How we verify links name. label: the version shown until `index` writes the
-    version switcher (switcher: the switcher itself, for the landing page). verify: "region" (the link is written by
-    `index` when the version has the pages), True or False. search: whether the version has a search index."""
+    version switcher (switcher: the switcher itself, for the landing page). verify, start (its Quickstart), changelog:
+    "region" (the link is written by `index` when the version has the pages), True, False, or for start its address. search: whether the version has a search index."""
     esc = html.escape
 
     def cur(s):
@@ -569,12 +816,22 @@ def header(root, vroot, section=None, label="", labels=LABELS, verify="region", 
         verify_link = "<!--ksl:verify--><!--/ksl:verify-->"
     elif not verify:
         verify_link = ""
+    start_link = f'<a href="{start if isinstance(start, str) else vroot + QUICKSTART}"{cur("start")}>{esc(labels["nav.start"])}</a>'
+    if start == "region":
+        start_link = "<!--ksl:start--><!--/ksl:start-->"
+    elif not start:
+        start_link = ""
+    changes_link = f'<a href="{vroot}{CHANGELOG}"{cur("changelog")}>{esc(labels["nav.changelog"])}</a>'
+    if changelog == "region":
+        changes_link = "<!--ksl:changelog--><!--/ksl:changelog-->"
+    elif not changelog:
+        changes_link = ""
     if switcher is None:
         switcher = f'<!--ksl:versions--><span class="version">{esc(label)}</span><!--/ksl:versions-->'
     return (
         f'<header><a class="name" href="{root}index.html">Kuicksilver</a>{switcher}'
-        f'<nav class="site" aria-label="Site"><a href="{vroot}guide/index.html"{cur("guide")}>{esc(labels["nav.guide"])}</a>'
-        f'<a href="{vroot}api/index.html">{esc(labels["nav.api"])}</a>{verify_link}<a href="{REPO}">GitHub</a></nav>'
+        f'<nav class="site" aria-label="Site">{start_link}<a href="{vroot}guide/index.html"{cur("guide")}>{esc(labels["nav.guide"])}</a>'
+        f'<a href="{vroot}api/index.html"{cur("api")}>{esc(labels["nav.api"])}</a>{verify_link}{changes_link}<a href="{REPO}">GitHub</a></nav>'
         + (f'<div class="search" id="ksl-search" role="search" data-index="{vroot}{SEARCH_INDEX}" data-root="{vroot}" hidden>'
         f'<label class="sr" for="ksl-q">{esc(labels["nav.search"])}</label>'
         f'<input id="ksl-q" type="search" placeholder="{esc(labels["nav.search"])}" autocomplete="off" spellcheck="false" '
@@ -593,19 +850,20 @@ def document(title, header_html, body, *, lang="en", head="", style=None, banner
     return (
         f'<!DOCTYPE html>\n<html lang="{lang}">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f"<title>{esc(title)}</title>\n{head}<style>{STYLE if style is None else style}</style>\n</head>\n"
+        f"<title>{esc(title)}</title>\n{head}<script>{HEAD_SCRIPT}</script>\n<style>{STYLE if style is None else style}</style>\n</head>\n"
         f'<body data-copy="{esc(labels["ui.copy"])}" data-copied="{esc(labels["ui.copied"])}" '
-        f'data-noresults="{esc(labels["ui.noresults"])}" data-anchor="{esc(labels["ui.anchor"])}">\n'
+        f'data-noresults="{esc(labels["ui.noresults"])}" data-searchfailed="{esc(labels["ui.searchfailed"])}" data-anchor="{esc(labels["ui.anchor"])}">\n'
         f'<a class="skip" href="#content">{esc(labels["nav.skip"])}</a>\n{header_html}{banner}'
         + (f'<div class="layout">{nav}{main}{toc}</div>' if nav or toc else main)
         + f"\n<script>{SCRIPT}</script>\n</body>\n</html>\n"
     )
 
 
-def page(title, version, body, nav="", depth=2, banner="", toc="", section="guide"):
-    """A page of the guide (depth 2: <dir>/guide/<page>.html)."""
+def page(title, version, body, nav="", depth=2, banner="", toc="", section="guide", markdown=""):
+    """A page of the guide (depth 2: <dir>/guide/<page>.html). markdown: the file with its Markdown copy."""
     up = "../" * depth
-    return document(title, header(up, "../", section, version), body, head=NOINDEX if banner else "", banner=banner,
+    return document(title, header(up, "../", section, version), body, head=(NOINDEX if banner else "")
+                    + (f'<link rel="alternate" type="text/markdown" href="{markdown}">\n' if markdown else ""), banner=banner,
                     nav=nav, toc=toc)
 
 
@@ -645,9 +903,10 @@ def load_splits(src, names):
     return out
 
 
-def load_nav(src, names):
-    """The groups of DIR/nav.toml as [(title, [page, ...])]; exits naming every problem: a page in no group or in two, a
-    name that is no page, a group without a title or pages, an unknown key."""
+def load_nav(src, names, borrowed=False):
+    """The groups of DIR/nav.toml as [(title, [page, ...], [old anchor, ...])] and its {page: what it is about}; exits naming every problem: a page in no group or in two, a
+    name that is no page, a group without a title or pages, an unknown key. borrowed: the file is a later commit's (a tag
+    without one, built again by pages.yml), so a page written since the tag is left out, not a problem."""
     path = os.path.join(src, NAV)
     try:
         import tomllib
@@ -661,8 +920,14 @@ def load_nav(src, names):
     except tomllib.TOMLDecodeError as e:
         sys.exit(f"site.py: {NAV}: {e}")
     problems, seen, groups = [], {}, []
-    if set(data) - {"group", "split"}:
-        problems.append(f"unknown keys {sorted(set(data) - {'group', 'split'})} (only [[group]] and [[split]] tables)")
+    if set(data) - {"group", "split", "about"}:
+        problems.append(f"unknown keys {sorted(set(data) - {'group', 'split', 'about'})} (only [[group]], [[split]] and [about] tables)")
+    about = data.get("about", {})
+    if not isinstance(about, dict) or not all(isinstance(v, str) and v.strip() for v in about.values()):
+        problems.append("about must be a table of a line of text per page")
+        about = {}
+    problems += [f"about '{p}': no such page in a group" for p in about
+                 if not any(p in g.get("pages", []) for g in data.get("group", []) if isinstance(g, dict))]
     raw = data.get("group")
     if not isinstance(raw, list) or not raw:
         problems.append("no [[group]]")
@@ -672,8 +937,12 @@ def load_nav(src, names):
             problems.append(f"group {i} is not a table")
             continue
         title, pages = g.get("title"), g.get("pages")
-        if set(g) - {"title", "pages"}:
-            problems.append(f"group {i}: unknown keys {sorted(set(g) - {'title', 'pages'})}")
+        was = g.get("was", [])
+        if set(g) - {"title", "pages", "was"}:
+            problems.append(f"group {i}: unknown keys {sorted(set(g) - {'title', 'pages', 'was'})}")
+        if not isinstance(was, list) or not all(isinstance(a, str) and re.fullmatch(r"[a-z0-9-]+", a) for a in was):
+            problems.append(f"group {i}: was is a list of old anchors")
+            was = []
         if not isinstance(title, str) or not title.strip():
             problems.append(f"group {i} has no title")
             title = f"group {i}"
@@ -683,17 +952,18 @@ def load_nav(src, names):
         for p in pages:
             if p in seen:
                 problems.append(f"'{p}' is in two groups ('{seen[p]}', '{title}')")
+            elif p not in names and borrowed:
+                print(f"site.py: {NAV}: '{p}' is not a page of this version's guide: left out", file=sys.stderr)
             elif p not in names:
                 problems.append(f"'{p}' (group '{title}') is not a page of the guide ({p}.md)")
             seen.setdefault(p, title)
-        groups.append((title, pages))
+        groups.append((title, [p for p in pages if p in names], was))
     for n in names:
         if n not in seen:
             problems.append(f"{n}.md is in no group: add it to {NAV}")
     # the guide index has one h2 per group, its id the title's anchor: unique, and none of the page's own ids
     slugs = {}
-    for title, _ in groups:
-        sl = slug(title) or "section"
+    for title, sl in [(t, slug(t) or "section") for t, _, _ in groups] + [(t, a) for t, _, was in groups for a in was]:
         if sl in slugs:
             problems.append(f"groups '{slugs[sl]}' and '{title}' have the same anchor #{sl}")
         elif sl in FIXED_IDS or re.fullmatch(r"navgroup-\d+", sl):
@@ -701,7 +971,7 @@ def load_nav(src, names):
         slugs.setdefault(sl, title)
     if problems:
         sys.exit(f"site.py: {NAV}:\n  " + "\n  ".join(problems))
-    return groups
+    return groups, about
 
 
 def inline_text(tok):
@@ -720,9 +990,37 @@ def inline_text(tok):
 HEADING = re.compile(r'<(h[2-4]) id="([^"]+)">(.*?)</\1>', re.S)
 
 
-# guide pages made from another document (the one source stays there): name -> (file under docs/, its "## " section)
-GENERATED = {"platforms": ("stability.md", "Platforms")}
-GENERATED_ANCHORS = {}   # name -> the heading ids of its section (a link to one goes to the generated page)
+# guide pages made from documents outside docs/guide (the one source stays there): name -> (title, or None for the first
+# piece's own, [(file, its "## " section, or None for the whole document)])
+GENERATED = {
+    "install": (None, [("docs/install.md", None)]),
+    "modules": ("Which module", [("docs/install.md", "Modules")]),
+    "samples": ("Samples", [("README.md", "See it work"), ("samples/README.md", "Where the library comes from"),
+                            ("samples/README.md", "Versions and copying a sample out")]),
+    "stability": (None, [("docs/stability.md", None)]),
+    "platforms": (None, [("docs/stability.md", "Platforms")]),
+    "changelog": (None, [("CHANGELOG.md", None)]),
+}
+GENERATED_START = {"samples/README.md": "samples"}   # a document whose address without an anchor leads to such a page
+HISTORY = "changelog"   # the page whose text names old versions on purpose: no version in it is rewritten or checked
+LLMS_FILES = ("llms.txt", "llms-small.txt", "llms-full.txt", "llms-spec.txt")   # for language-model readers (llmstxt.org)
+SITE = "https://kuicksilver.github.io/kuicksilver/"
+MAIN_LINK = re.compile(rf"{re.escape(REPO)}/(?:blob|tree)/main/([^\s)#]*)(#[^\s)]*)?")
+GENERATED_ANCHORS = {}   # (name, file, section) -> the heading ids of that section (a link to one goes to the page)
+MD_FENCE = re.compile(r"^(?: {0,3})(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.S | re.M)
+MD_LINK = re.compile(r"(\]\()([^)\s]+)((?:\s+\"[^\"]*\")?\))")
+MD_CODE = re.compile(r"(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
+
+
+def outside_code(text, fn, spans=False):
+    """fn applied to the Markdown between the fenced code blocks (spans: and between the code spans)."""
+    def apply(part, code, inner):
+        out, at = [], 0
+        for m in code.finditer(part):
+            out += [inner(part[at:m.start()]), m.group(0)]
+            at = m.end()
+        return "".join(out + [inner(part[at:])])
+    return apply(text, MD_FENCE, (lambda part: apply(part, MD_CODE, fn)) if spans else fn)
 
 
 def _nav_listed(src):
@@ -736,34 +1034,81 @@ def _nav_listed(src):
         return set()
 
 
+def _section(text, heading):
+    """(start, end) of the text below "## heading" up to the next "## ", None without it."""
+    text = MD_FENCE.sub(lambda f: re.sub(r"[^\n]", " ", f.group(0)), text)   # a "## " line of a code block is no heading
+    m = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    return (m.start(), m.start(1), m.end()) if m else None
+
+
 def generated_pages(src, names):
-    """The generated guide pages whose name nav.toml lists (a tag whose nav.toml does not, has none): the section of
-    their document as a page, its "## " heading the title, its links made relative to docs/guide. {name: Markdown}"""
+    """The generated guide pages whose name nav.toml lists (a tag whose nav.toml does not, has none): their documents'
+    text as one page, its links made relative to docs/guide. A section that has a page of its own is a link to it in
+    the page of the whole document. {name: Markdown}"""
     out = {}
     listed = _nav_listed(src)
-    for name, (doc, heading) in GENERATED.items():
+    GENERATED_ANCHORS.clear()
+    texts = {}
+    for name, (title, pieces) in GENERATED.items():
         if name not in listed or name in names:
             continue
-        try:
-            text = open(os.path.join(src, "..", doc), encoding="utf-8").read()
-        except OSError:
-            continue
-        m = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.S | re.M)
-        if not m:
-            continue
-        body = re.sub(r"^(#{3,6}) ", lambda h: h.group(1)[1:] + " ", m.group(1), flags=re.M)   # ### -> ##
-        GENERATED_ANCHORS[name] = {slug(h) for h in re.findall(r"^#{2,5} (.+)$", body, re.M)}
+        for file, heading in pieces:
+            if file not in texts:
+                try:
+                    with open(os.path.join(src, "..", "..", file), encoding="utf-8") as f:
+                        # a comment is for the reader of the source (the licence, a note to a maintainer)
+                        texts[file] = outside_code(f.read(), lambda s: re.sub(r"<!--.*?-->\n*", "", s, flags=re.S)).lstrip()
+                except OSError:
+                    texts[file] = None
+        found = [(f, h, _section(texts[f], h) if h else (0, 0, len(texts[f]))) for f, h in pieces if texts[f]]
+        found = [(f, h, at) for f, h, at in found if at]
+        if found:
+            out[name] = (title, found)
+    own = {(f, h): n for n, (_, found) in out.items() for f, h, _ in found if h}
+    for name, (title, found) in out.items():
+        parts = [f"# {title}\n"] if title else []
+        for k, (file, heading, (start, body_at, end)) in enumerate(found):
+            body = texts[file][body_at:end]
+            if heading:
+                GENERATED_ANCHORS[name, file, heading] = {slug(heading)} | {slug(h) for h in re.findall(r"^#{3,6} (.+)$", body, re.M)}
+                if k == 0:   # its subsections are the page's sections
+                    body = re.sub(r"^(#{3,6}) ", lambda h: h.group(1)[1:] + " ", body, flags=re.M)
+                    if not title:
+                        parts.append(f"# {heading}\n")
+                else:
+                    parts.append(f"## {heading}\n")
+            else:
+                for (f, h), page_name in own.items():
+                    at = _section(body, h) if f == file and page_name != name else None
+                    if at:
+                        body = f"{body[:at[1]]}\nThis has a page of its own: [{h}]({page_name}.md).\n\n{body[at[2]:]}"
 
-        def relink(lm):
-            url = lm.group(2)
-            if SCHEME.match(url) or url.startswith("#"):
-                return lm.group(0)
-            return f"]({posixpath.relpath(posixpath.normpath(posixpath.join('docs', url.split('#')[0])), 'docs/guide')}" \
-                   + (("#" + url.split("#", 1)[1]) if "#" in url else "") + ")"
-        body = re.sub(r"\]\(()([^)\s]+)\)", relink, body)
-        out[name] = (f"# {heading}\n\n*From [docs/{doc}](../{doc}), which also lists the stability levels and the "
-                     f"toolchain pins.* <!--ksl:vlink:platforms--><!--/ksl:vlink-->\n\n{body}")
+            def relink(lm, file=file):
+                url = lm.group(2)
+                if SCHEME.match(url) or url == f"{own.get((file, None))}.md" or url[:-3] in out and url.endswith(".md"):
+                    return lm.group(0)
+                path, _, frag = url.partition("#")
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(file), path)) if path else file
+                return lm.group(1) + posixpath.relpath(target, "docs/guide") + (f"#{frag}" if frag else "") + lm.group(3)
+            parts.append(outside_code(body, lambda s: MD_LINK.sub(relink, s), spans=True).strip("\n") + "\n")
+        text = "\n".join(parts)
+        if name == "platforms":
+            text = text.replace("\n", "\n\n<!--ksl:vlink:platforms--><!--/ksl:vlink-->\n", 1)
+        out[name] = text
     return out
+
+
+def generated_target(target, frag, names):
+    """The generated guide page (of names) that shows the repository file `target`, or its section with the anchor
+    `frag`, as "<name>.html#anchor"; None when no page does."""
+    for (name, file, heading), ids in GENERATED_ANCHORS.items():
+        if name in names and file == target and frag in ids:
+            first = next(h for f, h in GENERATED[name][1] if h)
+            return f"{name}.html" + ("" if frag == slug(heading) and heading == first else f"#{frag}")
+    for name, (_, pieces) in GENERATED.items():
+        if name in names and ((target, None) in pieces or not frag and GENERATED_START.get(target) == name):
+            return f"{name}.html" + (f"#{frag}" if frag else "")
+    return None
 
 
 RFC_TEXT = re.compile(r"\bRFC[ \u00a0](\d+)\b(?:(?:,?[ \u00a0]+section|[ \u00a0]*§)[ \u00a0]*(\d+(?:\.\d+)*))?")
@@ -830,7 +1175,59 @@ def link_rfcs(body, targets, prefix="../rfc/"):
     return "".join(out)
 
 
-def render_guide(src, dst, version, ref, banner="", rfc=None):
+def lock_icon(body):
+    """The mark of a security-sensitive option (a character in the Markdown) as an icon with its words."""
+    return body.replace("\N{LOCK}", '<span class="lock"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 7V5a4 4 0 0 1 8 0v2h1v8H3V7zm2 0h4V5a2 '
+                        '2 0 0 0-4 0z"/></svg><span class="sr">security-sensitive</span></span>')
+
+
+def release_parts(tokens):
+    """The parts of the changelog's page, one per release (its "## " headings), as render_guide's cuts: "[0.3.0] -
+    2027-01-02" is changelog-0-3-0, "0.3.0 (2027-01-02)". A heading with nothing below it ("[Unreleased]" in a
+    release's own changelog) is left out."""
+    at = [i for i, t in enumerate(tokens) if t.type == "heading_open" and t.tag == "h2"] + [len(tokens)]
+    out = []
+    for a, b in zip(at, at[1:]):
+        text = inline_text(tokens[a + 1])
+        name, _, date = text.partition(" - ")
+        name = name.strip("[]")
+        key = re.sub(r"[^a-z0-9]+", "-", name.split()[0].lower()).strip("-")
+        if b > a + 3 and key:
+            out.append((f"{HISTORY}-{key}", f"{name} ({date})" if date else name, a, b))
+    return out
+
+
+def label_cells(tokens):
+    """A table of three columns or more gets class cards, each of its cells its column's name (data-label): the phone
+    layout of STYLE shows a row as a card. No label where the cell repeats it (a column of one mark). A table of options
+    (seven columns, the last a description) also gets class options: the description on a line of its own. Its roles are
+    written out, as a browser drops those of a table laid out otherwise."""
+    heads, table, col = [], None, 0
+    for i, tok in enumerate(tokens):
+        if tok.type == "table_open":
+            heads, table = [], tok
+        elif tok.type == "tr_open":
+            col = 0
+        elif tok.type == "th_open":
+            heads.append(inline_text(tokens[i + 1]))
+        elif tok.type == "tbody_open" and len(heads) > 2:
+            options = len(heads) == 7 and heads[-1] == "Description"
+            table.attrSet("class", "cards options" if options else "cards")
+            if options:
+                roles, k = {"table_open": "table", "thead_open": "rowgroup", "tbody_open": "rowgroup", "tr_open": "row",
+                            "th_open": "columnheader", "td_open": "cell"}, tokens.index(table)
+                while tokens[k].type != "table_close":
+                    if tokens[k].type in roles:
+                        tokens[k].attrSet("role", roles[tokens[k].type])
+                    k += 1
+        elif tok.type == "td_open":
+            label = heads[col] if len(heads) > 2 and col < len(heads) else ""
+            if label and label != "\N{LOCK}" and label != inline_text(tokens[i + 1]):   # the lock has its words (lock_icon)
+                tok.attrSet("data-label", label if label.endswith("?") else label + ":")
+            col += 1
+
+
+def render_guide(src, dst, version, ref, banner="", rfc=None, borrowed_nav=False):
     from markdown_it import MarkdownIt
 
     md = MarkdownIt("commonmark", {"html": True, "highlight": highlight}).enable(["table", "strikethrough"])
@@ -841,18 +1238,20 @@ def render_guide(src, dst, version, ref, banner="", rfc=None):
     names = names + sorted(generated)
     # a generated page nav.toml lists but this tree cannot make (an older tag with the workflow's nav.toml) is left out
     listed = _nav_listed(src)
-    groups = [(t, [p for p in ps if p not in GENERATED or p in generated])
-              for t, ps in load_nav(src, sorted(set(names) | {g for g in GENERATED if g in listed}))]
-    groups = [(t, ps) for t, ps in groups if ps]
-    order = [p for _, ps in groups for p in ps]
+    groups, about = load_nav(src, sorted(set(names) | {g for g in GENERATED if g in listed}), borrowed_nav)
+    groups = [(t, [p for p in ps if p not in GENERATED or p in generated], was) for t, ps, was in groups]
+    groups = [g for g in groups if g[1]]
+    order = [p for _, ps, _ in groups for p in ps]
     splits = load_splits(src, names)
     rfcs = rfc_targets(rfc) if rfc else {}
-    parsed = {}
+    parsed, source = {}, {}
     for name in order:
         text = generated[name] if name in generated else open(os.path.join(src, name + ".md"), encoding="utf-8").read()
         text = re.sub(r"\A<!--.*?-->\s*", "", text, flags=re.S)   # the licence header comment
         text = GUIDE_MARKER.sub("", text)   # the `// guide:<page>:<name>` lines that tie a code block to its test
+        source[name] = text.split("\n")
         tokens = md.parse(text)
+        label_cells(tokens)
         title, outline = None, []   # outline: (tag, id, text, token index)
         seen = {i: 1 for i in FIXED_IDS | {f"navgroup-{n}" for n in range(1, len(groups) + 1)}}
         for i, tok in enumerate(tokens):
@@ -884,6 +1283,10 @@ def render_guide(src, dst, version, ref, banner="", rfc=None):
         found.sort()
         cuts[page_name] = [(part, ptitle, at, found[k + 1][0] if k + 1 < len(found) else len(tokens))
                            for k, (at, part, ptitle) in enumerate(found)]
+    if HISTORY in parsed:
+        cuts[HISTORY] = release_parts(parsed[HISTORY][1])
+    for page_name in cuts:
+        tokens = parsed[page_name][1]
         for part, _, a, b in cuts[page_name]:
             part_of[part] = page_name
             for t in tokens[a:b]:
@@ -903,6 +1306,30 @@ def render_guide(src, dst, version, ref, banner="", rfc=None):
         if owner is None or (not target and owner == here):
             return url
         return f"{owner}.html#{frag}"
+
+    def md_link(url, here):
+        """A link of a page for its Markdown copy: where the page's own leads, a page of the guide as its Markdown."""
+        return re.sub(r"^([a-z0-9-]+)\.html(?=#|$)", r"\1.md", relocate(rewrite(url, src, names, ref), here))
+
+    def markdown(here, lines, head="", tail=""):
+        """The Markdown copy of the page `here` (here.md, beside here.html): head, its lines of the source with the links
+        resolved, tail."""
+        body = outside_code("\n".join(lines), lambda s: re.sub(r"<!--.*?-->\n?", "", s, flags=re.S))
+        body = outside_code(body, lambda s: MD_LINK.sub(lambda m: m.group(1) + md_link(m.group(2), here) + m.group(3), s), spans=True)
+        write(os.path.join(dst, here + ".md"), f"{head}{body.strip()}\n{tail}\n---\n\nKuicksilver {version} documentation. "
+              "All pages: [index.md](index.md).\n")
+
+    for name in order:
+        title, tokens, outline = parsed[name]
+        line = lambda i: tokens[i].map[0] if i < len(tokens) else len(source[name])
+        first = cuts[name][0][2] if cuts.get(name) else len(tokens)
+        parts = "".join(f"- [{ptitle}]({part}.md)" + ("" if name == HISTORY else ": " + "; ".join(
+            text for tag, _, text, i in outline if a <= i < b and tag == "h2")) + "\n" for part, ptitle, a, b in cuts.get(name, []))
+        markdown(name, source[name][:line(first)],
+                 tail=f"\n## {'Releases' if name == HISTORY else 'The parts of this page'}\n\n{parts}" if parts else "")
+        for part, ptitle, a, b in cuts.get(name, []):
+            top = f"# Changes: {ptitle}" if name == HISTORY else f"# {ptitle}"
+            markdown(part, source[name][line(a) + (name == HISTORY):line(b)], f"{top}\n\nPart of [{title}]({name}.md).\n\n")
 
     pages = {}
     for name in order:
@@ -924,7 +1351,7 @@ def render_guide(src, dst, version, ref, banner="", rfc=None):
                         child.attrSet("src", rewrite(child.attrGet("src"), src, names, ref, raw=True))
 
         def render(a, b):
-            body = link_rfcs(md.renderer.render(tokens[a:b], md.options, {}), rfcs)
+            body = lock_icon(link_rfcs(md.renderer.render(tokens[a:b], md.options, {}), rfcs))
             # a "#" link after every h2-h4, shown on hover or focus
             return HEADING.sub(lambda m: f'<{m[1]} id="{m[2]}">{m[3]} <a class="anchor" href="#{m[2]}" '
                                          f'aria-label="Link to this section">#</a></{m[1]}>', body)
@@ -939,6 +1366,12 @@ def render_guide(src, dst, version, ref, banner="", rfc=None):
             h2s = [(hid, text) for tag, hid, text, i in outline if a <= i < b and tag == "h2"]
             spans = "".join(f'<span id="{hid}"></span>' for hid in sorted(k for k, v in anchors[name].items()
                                                                        if v == part and k not in dict(h2s)))
+            if name == HISTORY:   # a part is one release: its heading is the page's title, its sections are the kinds of change
+                items.append(f'<li id="{h2s[0][0]}"><a href="{part}.html">{html.escape(ptitle)}</a>{spans}</li>')
+                pages[part] = (f"Changes: {ptitle}", f'<div class="part-of">Part of <a href="{name}.html">{html.escape(title)}</a></div>\n'
+                               f'<h1 id="{h2s[0][0]}">{html.escape(ptitle)}</h1>\n' + render(a + 3, b),
+                               [o[:3] for o in outline if a < o[3] < b])
+                continue
             secs = "".join(f'<li id="{hid}"><a href="{part}.html#{hid}">{html.escape(text)}</a></li>' for hid, text in h2s)
             items.append(f'<li><a href="{part}.html">{html.escape(ptitle)}</a>{spans}<ul>{secs}</ul></li>')
             pages[part] = (ptitle, f'<div class="part-of">Part of <a href="{name}.html">{html.escape(title)}</a></div>\n'
@@ -950,6 +1383,10 @@ def render_guide(src, dst, version, ref, banner="", rfc=None):
                  + " · ".join(f'<a href="{part}.html">{html.escape(ptitle)}</a>' for part, ptitle, _, _ in cuts[name])
                  + ' · <a href="#parts-of-this-page">all sections</a></p></nav>\n')
         intro = render(0, intro_end)
+        if name == HISTORY:   # short: its list of releases is in view
+            pages[name] = (title, intro + f'<h2 id="parts-of-this-page">Releases</h2>\n<ul class="parts" data-anchors="{amap}">'
+                           + "".join(items) + "</ul>\n", [])
+            continue
         m = re.search(r"</h1>\s*(?:<p>.*?</p>\s*)?", intro, re.S)
         intro = intro[:m.end()] + short + intro[m.end():] if m else short + intro
         pages[name] = (title, intro + '<h2 id="parts-of-this-page">The parts of this page</h2>\n'
@@ -967,13 +1404,15 @@ def render_guide(src, dst, version, ref, banner="", rfc=None):
             return f'<a href="{n}.html"{mark}>{html.escape(titles[n])}</a>'
 
         parts = [f'<ul><li>{link("index")}</li></ul>']
-        for gi, (gtitle, ps) in enumerate(groups, 1):
+        for gi, (gtitle, ps, _) in enumerate(groups, 1):
             def item(p):
-                sub = "".join(f"<li>{link(c)}</li>" for c in family[p])
+                # the releases of the changelog only on its own pages: their list grows with every release
+                sub = "".join(f"<li>{link(c)}</li>" for c in family[p] if p != HISTORY or current in [p, *family[p]])
                 return f"<li>{link(p)}" + (f'<ul class="sub">{sub}</ul>' if sub else "") + "</li>"
             parts.append(f'<span class="group" id="navgroup-{gi}">{html.escape(gtitle)}</span>'
-                         f'<ul aria-labelledby="navgroup-{gi}">' + "".join(item(p) for p in ps) + "</ul>")
-        return (f'<nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary>'
+                         f'<ul aria-labelledby="navgroup-{gi}">' + "".join(item(p) for p in ps)
+                         + (f'<li><a href="{RFC_INDEX}">RFC compliance</a></li>' if rfcs and gi == len(groups) else "") + "</ul>")
+        return (f'<nav class="pages" aria-label="Guide pages"><details class="sidebar"><summary>Guide pages</summary>'
                 + "".join(parts) + "</details></nav>")
 
     def toc(outline):
@@ -996,30 +1435,57 @@ def render_guide(src, dst, version, ref, banner="", rfc=None):
 
     for name, (title, body, outline) in pages.items():
         write(os.path.join(dst, name + ".html"),
-              page(f"{title} - Kuicksilver {version}", version, body + pager(name), nav(name), banner=banner, toc=toc(outline)))
+              page(f"{title} - Kuicksilver {version}", version, body + pager(name), nav(name), banner=banner, toc=toc(outline),
+                   markdown=name + ".md", section="start" if f"guide/{name}.html" == QUICKSTART else
+                   "changelog" if name in [HISTORY, *family.get(HISTORY, [])] else "guide"))
     sections, outline = [], []
-    for gi, (gtitle, ps) in enumerate(groups, 1):
+    for gi, (gtitle, ps, was) in enumerate(groups, 1):
         gid = slug(gtitle) or "section"
         outline.append(("h2", gid, gtitle))
-        rows = "".join(f'<li><a href="{n}.html">{html.escape(titles[n])}</a>' + (
-            '<ul>' + "".join(f'<li><a href="{c}.html">{html.escape(titles[c])}</a></li>' for c in family[n]) + "</ul>"
-            if family[n] else "") + "</li>" for n in ps)
-        sections.append(f'<h2 id="{gid}">{html.escape(gtitle)}</h2>\n<ul>{rows}</ul>\n')
+        rows = "".join(f'<dt><a href="{n}.html">{html.escape(titles[n])}</a></dt><dd>{html.escape(about.get(n, ""))}</dd>' for n in ps)
+        if rfcs and gi == len(groups):
+            rows += f'<dt><a href="{RFC_INDEX}">RFC compliance</a></dt><dd>Every tracked requirement with its code and tests.</dd>'
+        old = "".join(f'<span id="{a}"></span>' for a in was)
+        sections.append(f'<h2 id="{gid}">{html.escape(gtitle)}</h2>\n{old}<dl class="links wide">{rows}</dl>\n')
     if version.endswith("-SNAPSHOT") or banner:   # never on Maven Central
         dep = ('<p>This is a development build: its artifacts are not on Maven Central. The dependency of the newest '
                'release is on <a href="../../index.html">the landing page</a>.</p>\n')
     else:
         dep = (f'<p>The dependency, with the BOM for the versions of all modules:</p>\n<pre><code class="language-kotlin">'
                f'{highlight(INSTALL.format(v=version), "kotlin")}</code></pre>\n')
-    first = [(n, label) for n, label in (("quickstart", "Quickstart"), ("platforms", "Platforms"),
-                                          ("troubleshooting", "Troubleshooting")) if n in titles]
-    quick = ('<p class="first">' + " · ".join(f'<a href="{n}.html">{label}</a>' for n, label in first) + "</p>\n") if first else ""
     body = (f"<h1>Kuicksilver {html.escape(version)} guide</h1>\n"
             f'<p>New here? Start with the <a href="{order[0]}.html">{html.escape(titles[order[0]])}</a>. '
             'The <a href="../api/index.html">API reference</a> documents every public declaration.</p>\n'
-            + quick + dep + "".join(sections))
+            + dep + "".join(sections))
     write(os.path.join(dst, "index.html"),
-          page(f"Guide - Kuicksilver {version}", version, body + pager("index"), nav("index"), banner=banner, toc=toc(outline)))
+          page(f"Guide - Kuicksilver {version}", version, body + pager("index"), nav("index"), banner=banner, toc=toc(outline),
+               markdown="index.md"))
+    listed = "".join(f"\n## {gtitle}\n\n" + "".join(
+        f"- [{titles[n]}]({n}.md)" + (f": {about[n]}" if n in about else "") + "\n"
+        + "".join(f"  - [{titles[c]}]({c}.md)\n" for c in family[n]) for n in ps) for gtitle, ps, _ in groups)
+    dep = ("A development build: its artifacts are not on Maven Central.\n" if version.endswith("-SNAPSHOT") or banner else
+           f"```kotlin\n{INSTALL.format(v=version)}\n```\n")
+    write(os.path.join(dst, "index.md"), f"# Kuicksilver {version} guide\n\n{dep}{listed}")
+    here = os.path.basename(os.path.dirname(os.path.abspath(dst)))
+    for name in LLMS_FILES:   # the tree's own files, their links to the pages of this version
+        try:
+            with open(os.path.join(src, "..", "..", name), encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            continue
+
+        def site_link(m):
+            path, frag = m.group(1), m.group(2) or ""
+            if path in LLMS_FILES:
+                return f"{SITE}{here}/{path}" if os.path.isfile(os.path.join(src, "..", "..", path)) else m.group(0)
+            url = md_link(posixpath.relpath(path or ".", "docs/guide") + frag, "")
+            return url if SCHEME.match(url) else f"{SITE}{here}/guide/{url}"
+        text = MAIN_LINK.sub(site_link, text)
+        if name in ("llms.txt", "llms-small.txt"):
+            what = f"the development build of the main branch ({version})" if banner else f"Kuicksilver {version}"
+            text = re.sub(r"^(> .*\n)", lambda m: f"{m.group(1)}\nVersion: this file describes {what}. All versions: {SITE}\n",
+                          text, count=1, flags=re.M)
+        write(os.path.join(dst, "..", name), text)
 
 
 def render_rfc(src, dst, version, ref, guide_dst=None, banner=""):
@@ -1045,7 +1511,7 @@ def render_rfc(src, dst, version, ref, guide_dst=None, banner=""):
     style = STYLE + rb.STYLE
 
     def wrap(title, body):
-        return document(title, header("../../", "../", "rfc", version), body, head=NOINDEX if banner else "",
+        return document(title, header("../../", "../", "guide", version), body, head=NOINDEX if banner else "",
                         banner=banner, style=style)
 
     for n in data["notes"]:
@@ -1083,10 +1549,9 @@ def rewrite(url, src, names, ref, raw=False):
     target = posixpath.normpath(posixpath.join("docs/guide", path))
     if target.startswith("docs/guide/") and target.endswith(".md") and target[len("docs/guide/"):-3] in names:
         return target[len("docs/guide/"):-3] + ".html" + frag
-    for name, (doc, heading) in GENERATED.items():   # a link into the section a generated page shows: that page
-        if name in names and target == f"docs/{doc}" and (frag == f"#{slug(heading)}"
-                                                          or frag[1:] in GENERATED_ANCHORS.get(name, ())):
-            return f"{name}.html" + ("" if frag == f"#{slug(heading)}" else frag)
+    shown = generated_target(target, frag[1:], names)
+    if shown:
+        return shown
     repo_root = os.path.normpath(os.path.join(src, "..", ".."))
     kind = "tree" if os.path.isdir(os.path.join(repo_root, target)) else "blob"
     return f"{REPO}/{kind}/{ref}/{target}{'?raw=true' if raw else ''}{frag}"
@@ -1108,10 +1573,10 @@ def write_if_changed(path, text):
 
 
 # ------------------------------------------------------------------------------------------- versions and the landing page
-def site_versions(out):
+def site_versions(out, required=True):
     """Every version directory of the site, newest first (dev first): [{dir, kind, date, latest}], and the dir /latest/
     copies: the newest final release; without one the newest prerelease; without one dev; without one the newest
-    -SNAPSHOT build."""
+    -SNAPSHOT build. A site without one ends the program, or, with required=False, gives [] and None."""
     names = sorted((d for d in os.listdir(out) if VERSION.match(d) and os.path.isdir(os.path.join(out, d))), key=version_key)
     entries = []
     dev = None
@@ -1131,7 +1596,7 @@ def site_versions(out):
         except (OSError, ValueError, AttributeError):
             pass
         entries.append({"dir": v, "kind": kind_of(v), "date": date, "version": v})
-    if not entries:
+    if not entries and required:
         sys.exit(f"site.py: no version directory in {out}")
     latest = None
     for kind in ("final", "prerelease", "dev", "snapshot"):
@@ -1176,24 +1641,46 @@ def where_label(e, labels=LABELS):
     return badges(e, labels)
 
 
-def switcher(out, entries, current=None, rel=None, labels=LABELS):
-    """The version menu of a page at <current>/<rel> (each version links to the same page where it has one, else to its
-    index); without rel, the landing page's (each version's index). The summary names the page's version and what it is
-    (final, latest, prerelease, dev of a commit); a page of anything but the latest version links the latest release's
-    same page beside it."""
-    up = "../" * (rel.count("/") + 1) if rel else ""
+def parent_page(out, d, rel):
+    """For a part of a split guide page (guide/quic-connections.html of version d), the page it is a part of."""
+    m = re.fullmatch(r"guide/([a-z0-9-]+)\.html", rel)
+    if not m or not d:
+        return None
+    try:
+        with open(os.path.join(out, d, "guide", ANCHOR_MAP), encoding="utf-8") as f:
+            return next((f"guide/{p}.html" for p, parts in json.load(f).items() if m.group(1) in parts.values()), None)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def switcher(out, entries, current=None, rel=None, labels=LABELS, base=""):
+    """The version menu of a page at <current>/<rel> (each version links to the same page where it has one, else to the
+    page this one is a part of, else to its section's or the version's index, and says that it lacks the page); without
+    rel, a landing page's, from which the site's root is base (each version's index). The summary names the page's
+    version and what it is (final, latest, prerelease, dev of a commit); a page of anything but the latest version links
+    the latest release's same page beside it."""
+    up = "../" * (rel.count("/") + 1) if rel else base
     esc = html.escape
+    parent = parent_page(out, current, rel) if rel else None
 
     def target(d):
-        return rel if rel and os.path.isfile(os.path.join(out, d, rel)) else "index.html"
+        """The page of version d a reader of this one goes to, and whether it is this same page."""
+        def has(p):
+            return bool(p) and os.path.isfile(os.path.join(out, d, p))
+        if not rel or has(rel):
+            return rel or "index.html", True
+        section = rel.rsplit("/", 1)[0] + "/index.html"   # verify/, rfc/, ru/verify/; the guide's is the version's index
+        return next((p for p in (parent, None if rel.startswith("guide/") else section) if has(p)), "index.html"), False
     items = []
     for key, group in menu_groups(entries, current):
         # a group a screen reader announces by its name (the visible label is the same text, not read twice)
         rows = []
         for e in group:
             mark = ' aria-current="true"' if e["dir"] == current else ""
-            rows.append(f'<li><a href="{up}{e["dir"]}/{target(e["dir"])}"{mark}><span>{esc(e["dir"])}</span>'
-                        f'{where_label(e, labels)}</a></li>')
+            page, same = target(e["dir"])
+            lacks = "" if same else f' <span class="missing">{esc(labels["nav.missing"])}</span>'
+            rows.append(f'<li><a href="{up}{e["dir"]}/{page}"{mark}><span>{esc(e["dir"])}</span>'
+                        f'{where_label(e, labels)}{lacks}</a></li>')
         items.append(f'<li class="group"><span class="group-label" aria-hidden="true">{esc(labels[key])}</span>'
                      f'<ul role="group" aria-label="{esc(labels[key])}">{"".join(rows)}</ul></li>')
     items.append(f'<li class="all"><a href="{up}index.html">{esc(labels["nav.allVersions"])}</a></li>')
@@ -1205,7 +1692,7 @@ def switcher(out, entries, current=None, rel=None, labels=LABELS):
     newer = ""
     latest = next((e for e in entries if e["latest"]), None)
     if me and latest and not me["latest"] and latest["kind"] == "final":
-        newer = (f' <a class="newer" href="{up}{latest["dir"]}/{target(latest["dir"])}">'
+        newer = (f' <a class="newer" href="{up}{latest["dir"]}/{target(latest["dir"])[0]}">'
                  f'{esc(labels["nav.newer"])} {esc(latest["dir"])}</a>')
     return f'<details class="versions"><summary>{label}</summary><ul>{"".join(items)}</ul></details>{newer}'
 
@@ -1218,7 +1705,7 @@ def version_index(out, e):
             '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
             f"<title>Kuicksilver {html.escape(d)}</title>\n" + (NOINDEX if e["kind"] == "dev" else "")
             + '<meta http-equiv="refresh" content="0; url=guide/index.html">\n'
-            f"<style>{STYLE}</style>\n</head>\n<body>\n<main id=\"content\" class=\"landing\">\n"
+            f"<style>{STYLE}</style>\n</head>\n<body>\n<main id=\"content\">\n"
             f'<h1>Kuicksilver {html.escape(d)}</h1>\n<p><a href="guide/index.html">Guide</a> · '
             '<a href="api/index.html">API reference</a>'
             + (' · <a href="verify/index.html">How we verify</a>' if verify else "")
@@ -1318,9 +1805,14 @@ def snippet(text, limit=160):
 
 
 def search_index(base):
-    """search-index.js of a version directory: the guide pages but its index, the English "How we verify" pages and the
+    """search-index.js of a version directory: the guide pages (each with nav.toml's line about it) but its index, the English "How we verify" pages and the
     RFC pages (a search for "RFC 9000" or a section's title finds its requirements)."""
-    entries = []
+    entries, about = [], {}
+    try:   # what nav.toml says of each page: the lines of the guide's index page
+        with open(os.path.join(base, "guide", "index.html"), encoding="utf-8", errors="replace") as fh:
+            about = dict(re.findall(r'<dt><a href="([a-z0-9-]+\.html)">[^<]*</a></dt><dd>([^<]+)</dd>', fh.read()))
+    except OSError:
+        pass
     for section in ("guide", "verify", "rfc"):
         d = os.path.join(base, section)
         if not os.path.isdir(d):
@@ -1332,22 +1824,58 @@ def search_index(base):
             p.feed(open(os.path.join(d, f), encoding="utf-8", errors="replace").read())
             p.close()
             entry = {"u": f"{section}/{f}", "s": section, "t": p.title or f[:-5], "h": p.heads, "x": snippet(p.para or "")}
-            codes = p.code_terms()
+            if section == "guide" and f in about:
+                entry["a"] = html.unescape(about[f])
+            codes = {} if section == "guide" and f.startswith(HISTORY) else p.code_terms()   # it names every option ever changed
             if codes:
                 entry["k"] = codes   # an older page script ignores it
             entries.append(entry)
     return "window.kslSearchIndex = " + json.dumps(entries, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + ";\n"
 
 
+def refresh_api(base, d):
+    """The API reference of the version directory base with api_page on every page: once, then its index says it is done."""
+    api = os.path.join(base, "api")
+    try:
+        with open(os.path.join(api, "index.html"), encoding="utf-8", errors="replace") as f:
+            if API_HEAD in f.read():
+                return
+        guides = {f[:-5] for f in os.listdir(os.path.join(base, "guide")) if f.endswith(".html")}
+    except OSError:
+        return
+    pages = [os.path.join(r, f) for r, _, files in os.walk(api) for f in files if f.endswith(".html")]
+    for path in sorted(pages, key=lambda p: (p == os.path.join(api, "index.html"), p)):   # the index last: a run cut short starts again
+        page = os.path.relpath(path, api).replace(os.sep, "/")
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        new = api_page(text, "../" * (page.count("/") + 1), d, page, guides)
+        if new != text:
+            write(path, new)
+
+
 def refresh(out, entries):
     """What every version's pages show of the others: the version switcher and the "How we verify" link in their
-    headers, the version's index page and its search index. Pages without the markers (built by an older site.py) and
-    the API reference are left as they are."""
+    headers, the version's index page and its search index; the version its install snippets name, and the corrections to
+    its pages. Pages without the markers (built by an older site.py) are left as they are, and so is an API page once it
+    has its way back to the site."""
     for e in entries:
         d = e["dir"]
         base = os.path.join(out, d)
         write_if_changed(os.path.join(base, "index.html"), version_index(out, e))
+        refresh_api(base, d)
+        install = install_version(d, entries)
+        fixes = [c for c in corrections() if c["version"] == d]
+        seen = {}   # correction -> whether a page it is for has its text, corrected before or now
+
+        def correct(rel, text):
+            for i, c in enumerate(fixes):
+                if fnmatch.fnmatchcase(rel, c["page"]):
+                    seen[i] = seen.get(i, False) or c["find"] in text or c["replace"] in text
+                    text = text.replace(c["find"], c["replace"])
+            return text
+        has_start = os.path.isfile(os.path.join(base, QUICKSTART))
         has_verify = os.path.isfile(os.path.join(base, "verify", "index.html"))
+        has_changes = os.path.isfile(os.path.join(base, CHANGELOG))
         marked = False
         for root, dirs, files in os.walk(base):
             if root == base:
@@ -1371,6 +1899,12 @@ def refresh(out, entries):
                 def region(m):
                     if m.group(1) == "versions":
                         inner = switcher(out, entries, d, rel, labels)
+                    elif m.group(1) == "start":
+                        here = ' aria-current="true"' if rel == QUICKSTART else ""
+                        inner = f'<a href="{vroot}{QUICKSTART}"{here}>{html.escape(labels["nav.start"])}</a>' if has_start else ""
+                    elif m.group(1) == "changelog":
+                        here = ' aria-current="true"' if re.fullmatch(rf"guide/{HISTORY}(-[a-z0-9-]+)?\.html", rel) else ""
+                        inner = f'<a href="{vroot}{CHANGELOG}"{here}>{html.escape(labels["nav.changelog"])}</a>' if has_changes else ""
                     else:
                         inner = (f'<a href="{vroot}verify/index.html">{html.escape(labels["nav.verify"])}</a>'
                                  if has_verify else "")
@@ -1397,45 +1931,36 @@ def refresh(out, entries):
                         inner = f'<a class="slink" href="{vroot}../dev/{rel}">{html.escape(labels.get("nav.devData", "dev"))}</a>'
                     return f"<!--ksl:slink:{kind}-->{inner}<!--/ksl:slink-->"
 
-                write_if_changed(path, SLINK.sub(slink, GLINK.sub(glink, VLINK.sub(vlink, REGION.sub(region, text)))))
+                text = SLINK.sub(slink, GLINK.sub(glink, VLINK.sub(vlink, REGION.sub(region, text))))
+                if rel.startswith("guide/"):
+                    text = text if rel.startswith(f"guide/{HISTORY}") else write_versions(text, install)
+                    text = correct(rel, text)
+                write_if_changed(path, text)
+        copies = [os.path.join(base, "guide", f) for f in sorted(os.listdir(os.path.join(base, "guide")))
+                  if f.endswith(".md")] if os.path.isdir(os.path.join(base, "guide")) else []
+        for path in copies + [p for p in (os.path.join(base, n) for n in LLMS_FILES) if os.path.isfile(p)]:
+            rel = os.path.relpath(path, base).replace(os.sep, "/")
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            text = text if rel.startswith(f"guide/{HISTORY}") else write_versions(text, install, MD_FENCE)
+            write_if_changed(path, correct(rel, text))
+        for i in (i for i, found in seen.items() if not found):
+            print(f"site.py: {d}/{fixes[i]['page']}: a correction of corrections.json finds nothing", file=sys.stderr)
         if marked:
             write_if_changed(os.path.join(base, SEARCH_INDEX), search_index(base))
 
 
 INSTALL = ('implementation(platform("io.kuicksilver:kuicksilver-bom:{v}"))\n'
-           'implementation("io.kuicksilver:kuicksilver-ktor-client")   // or kuicksilver-ktor-server, kuicksilver-http3, kuicksilver-quic')
+           'implementation("io.kuicksilver:kuicksilver-ktor-client") // the client\n'
+           'implementation("io.kuicksilver:kuicksilver-ktor-server") // the server')
+HOME = "docs/site/home.html"   # the English landing page's text; its header comment says what is filled in
 # the landing page in other languages: short translations kept in the repository (docs/site/landing-<code>.html, a body
 # fragment whose @GUIDE@, @REPO@ and @VERSION@ are filled in here), each at <prefix>index.html, and the files for
 # language-model readers (llmstxt.org) copied to the site root; both from the checkout this script is in
 SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LANDINGS = [("en", "", "English", None), ("ru", "ru/", "Русский", "docs/site/landing-ru.html"),
             ("zh-CN", "zh/", "简体中文", "docs/site/landing-zh-CN.html")]
-LLMS_FILES = ("llms.txt", "llms-small.txt", "llms-full.txt")
 CODE_BLOCK = re.compile(r'<pre><code class="language-(\w+)">(.*?)</code></pre>', re.S)
-
-
-def _inline(md, guide=None):
-    """The Markdown of a README table cell as HTML: `code`, *emphasis* and [links] (relative ones to GitHub, except a
-    guide page that guide(name, fragment) maps to its page on the site)."""
-    out, pos = [], 0
-    for m in re.finditer(r"`([^`]+)`|\*([^*]+)\*|\[([^\]]+)\]\(([^)\s]+)\)", md):
-        out.append(html.escape(md[pos:m.start()]))
-        if m.group(1) is not None:
-            out.append(f"<code>{html.escape(m.group(1))}</code>")
-        elif m.group(2) is not None:
-            out.append(f"<em>{html.escape(m.group(2))}</em>")
-        else:
-            url = m.group(4)
-            if url.startswith("#"):
-                url = REPO + url
-            elif not re.match(r"^[a-z][a-z0-9+.-]*:", url, re.I):
-                path, _, frag = url.partition("#")
-                g = re.fullmatch(r"(?:\./)?docs/guide/([a-z0-9-]+)\.md", path)
-                site_url = guide(g.group(1), frag) if g and guide else None
-                url = site_url or f"{REPO}/blob/main/{url}"
-            out.append(f'<a href="{html.escape(url)}">{_inline(m.group(3), guide)}</a>')
-        pos = m.end()
-    return "".join(out) + html.escape(md[pos:])
 
 
 def guide_href(out, version_dir, prefix):
@@ -1463,29 +1988,6 @@ def guide_href(out, version_dir, prefix):
     return guide
 
 
-def features(root=SOURCE_ROOT, rfc_href=None, guide=None):
-    """The landing page's feature table: the rows of the README's "Features" table (one source for both), or "" when
-    the README has none. rfc_href: the site's RFC compliance index, when the version has one (else the summary on
-    GitHub). guide(name, fragment): the site's page of a guide link, None where it has none (the link stays on GitHub)."""
-    try:
-        with open(os.path.join(root, "README.md"), encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
-        return ""
-    m = re.search(r"^## Features\n(.*?)^## ", text, re.S | re.M)
-    rows = [line.strip().strip("|").split(" | ", 1) for line in (m.group(1).splitlines() if m else [])
-            if line.startswith("| ") and not line.startswith("| Area ")]
-    if not rows:
-        return ""
-    body = "".join(f'<tr><th scope="row">{_inline(a.strip(), guide)}</th><td>{_inline(b.strip(), guide)}</td></tr>'
-                   for a, b in rows)
-    return ('<h2 id="features">Features</h2>\n<p><em>exp.</em>: experimental API. What is not supported, or only in part: '
-            f'<a href="{REPO}#features">the README</a>; every requirement with its tests: '
-            f'<a href="{rfc_href or REPO + "/blob/main/docs/spec/rfc-compliance.md"}">RFC compliance</a>.</p>\n'
-            '<table><thead><tr><th scope="col">Area</th><th scope="col">What you get</th></tr></thead>'
-            f"<tbody>{body}</tbody></table>\n")
-
-
 def landings(root=SOURCE_ROOT):
     """The landing pages there are: (code, prefix, name, fragment text or None for English); a language whose source is
     missing is left out."""
@@ -1510,13 +2012,76 @@ def lang_switch(pages, current, root):
     return f'<nav class="lang" aria-label="Language">{links}</nav>' if len(pages) > 1 else ""
 
 
-def translated_landing(fragment, guide, version, has_page=lambda name: True):
-    """A translated landing body: the placeholders filled (a guide page the version lacks becomes the guide's index), its
-    Kotlin blocks highlighted like the guide's."""
-    body = re.sub(r"@GUIDE@([\w-]+\.html)", lambda m: guide + (m.group(1) if has_page(m.group(1)) else "index.html"), fragment)
+def fill(fragment, guide, version):
+    """A landing body: its links filled in (guide(name, fragment) gives a guide page's address), its Kotlin blocks
+    highlighted like the guide's."""
+    body = re.sub(r"@GUIDE@([\w-]+)\.html(?:#([\w-]+))?", lambda m: html.escape(guide(m.group(1), m.group(2) or "")), fragment)
     body = body.replace("@REPO@", REPO).replace("@VERSION@", html.escape(version))
     return CODE_BLOCK.sub(lambda m: f'<pre><code class="language-{m.group(1)}">'
                           f'{highlight(html.unescape(m.group(2)), m.group(1)) or m.group(2)}</code></pre>', body)
+
+
+def rows(body):
+    """A landing body as the rows of STYLE's main.landing: what is above the first h2, then one per h2."""
+    first, *rest = re.split(r"(?=<h2\b)", body.strip())
+    out = [f"<section><div>\n{first.strip()}\n</div></section>\n"]
+    for part in rest:
+        head, text = part.split("</h2>", 1)
+        out.append(f"<section>{head}</h2><div>\n{text.strip()}\n</div></section>\n")
+    return "".join(out)
+
+
+# a landing page links to a page of the version whose copy has this section: the quickstart that runs both programs is newer
+# than 0.3.0-rc1's, so the development build's is linked until a release that has it is the newest
+LANDING_NEEDS = {"quickstart": "4-run-the-client"}
+
+
+def site_guide(out, latest, up=""):
+    """guide(name, fragment) for the landing pages: the newest version's page; one it lacks, or has only without the
+    section of LANDING_NEEDS (written since), from the development build, marked as such by its own banner; else its
+    Markdown on GitHub, or the guide's start."""
+    places = [guide_href(out, "latest" if d == latest else d, f"{up}{'latest' if d == latest else d}/guide/") for d in (latest, DEV)]
+
+    def current(d, name):
+        try:
+            with open(os.path.join(out, d, "guide", name + ".html"), encoding="utf-8", errors="replace") as f:
+                return f'id="{LANDING_NEEDS[name]}"' in f.read()
+        except OSError:
+            return False
+
+    def guide(name, frag):
+        first = places[::-1] if name in LANDING_NEEDS and not current(latest, name) and current(DEV, name) else places
+        for place in first:
+            found = place(name, frag)
+            if found:
+                return found
+        source = GENERATED[name][1][0][0] if name in GENERATED else f"docs/guide/{name}.md"
+        if os.path.isfile(os.path.join(SOURCE_ROOT, source)):
+            return f"{REPO}/blob/main/{source}" + (f"#{frag}" if frag else "")
+        return f"{up}latest/guide/index.html"
+    return guide
+
+
+SITE_PATH = "/kuicksilver/"   # where GitHub Pages serves the site: 404.html is shown at any depth, so its links start here
+
+
+def not_found(out, entries, latest):
+    """404.html, which GitHub Pages shows for an address the site does not have: where to go on, in the site's look."""
+    guide = f"{SITE_PATH}latest/guide/index.html"
+    body = ("<h1>Page not found</h1>\n<p>This address is not on the site. The page may have moved, or exist in another "
+            "version of the documentation only.</p>\n<ul>"
+            f'<li><a href="{guide}">The guide of the newest version</a></li>'
+            f'<li><a href="{SITE_PATH}latest/api/index.html">Its API reference</a></li>'
+            f'<li><a href="{SITE_PATH}index.html#versions">All versions</a></li>'
+            f'<li><a href="{SITE_PATH}index.html">The start page</a></li></ul>\n'
+            f'<p lang="ru">Такой страницы нет. <a href="{SITE_PATH}ru/index.html">На главную</a></p>\n'
+            f'<p lang="zh-CN">找不到该页面。<a href="{SITE_PATH}zh/index.html">返回首页</a></p>\n')
+    top = header(SITE_PATH, f"{SITE_PATH}latest/", None, switcher=switcher(out, entries, latest, base=SITE_PATH),
+                 verify=os.path.isfile(os.path.join(out, latest, "verify", "index.html")),
+                 start=os.path.isfile(os.path.join(out, latest, QUICKSTART)),
+                 changelog=os.path.isfile(os.path.join(out, latest, CHANGELOG)),
+                 search=os.path.isfile(os.path.join(out, latest, SEARCH_INDEX)))
+    return document("Page not found - Kuicksilver", top, rows(body), head=NOINDEX, main_class="landing")
 
 
 def landing(out):
@@ -1533,15 +2098,8 @@ def landing(out):
     def has(d, rel):
         return os.path.isfile(os.path.join(out, d, rel))
 
-    quick = has(latest, "guide/quickstart.html")
-    start = "latest/guide/quickstart.html" if quick else "latest/guide/index.html"
-    buttons = (f'<a class="button primary" href="{start}">{"Quickstart" if quick else "Guide"}</a>'
-               '<a class="button" href="latest/api/index.html">API reference</a>'
-               + ('<a class="button" href="latest/verify/index.html">How we verify</a>' if has(latest, "verify/index.html") else
-                  # a release without its verification pages: the development snapshot's, marked as such
-                  f'<a class="button" href="{DEV}/verify/index.html">How we verify ({DEV})</a>'
-                  if latest != DEV and os.path.isfile(os.path.join(out, DEV, "verify", "index.html")) else "")
-               + f'<a class="button" href="{REPO}">GitHub</a>')
+    install_v = install_version(latest, entries)
+    guide = site_guide(out, latest)
 
     def code(v):
         return f'<pre><code class="language-kotlin">{highlight(INSTALL.format(v=v), "kotlin")}</code></pre>\n'
@@ -1549,64 +2107,80 @@ def landing(out):
     if target["kind"] in ("final", "prerelease"):
         if target["kind"] == "final":
             lead = f"<p>Kuicksilver {esc(latest)}, the newest release, is on Maven Central:</p>\n"
+        elif latest == published():
+            lead = f"<p>Kuicksilver {esc(latest)}, a prerelease, is on Maven Central.</p>\n"
         else:
             # a prerelease may be on GitHub only (docs/release.md): its release page says where it is published
             lead = (f"<p>Kuicksilver {esc(latest)} is a prerelease (no final release yet); where it is published, Maven "
-                    f'Central or GitHub only, is on <a href="{REPO}/releases/tag/v{esc(latest)}">its release page</a>. '
-                    "Its lines:</p>\n")
-        install = (f"{lead}{code(latest)}"
-                   f'<p>The <a href="{start}">{"Quickstart" if quick else "guide"}</a> has the rest: the Ktor BOM, a first client call and a first '
-                   "HTTP/3 server.</p>\n")
+                    f'Central or GitHub only, is on <a href="{REPO}/releases/tag/v{esc(latest)}">its release page</a>.</p>\n')
+        install = lead + code(latest)
         newer = next((e for e in entries if e["kind"] == "prerelease" and version_key(e["dir"]) > version_key(latest)), None)
         if target["kind"] == "final" and newer:
             install += (f'<p>A newer prerelease, <a href="{newer["dir"]}/index.html">{esc(newer["dir"])}</a>, is there to '
                         "try with the same lines and its version.</p>\n")
     else:
         snap = target.get("version") or "X.Y.Z-SNAPSHOT"
-        building = "latest/guide/building.html" if has(latest, "guide/building.html") else f"{REPO}/blob/main/docs/install.md#versions"
-        install = (f"<p>No release has its pages here yet. Build Kuicksilver from a checkout of <code>main</code> "
-                   f'(<a href="{REPO}/blob/main/docs/install.md#versions">Install: versions</a>, '
-                   f'<a href="{building}">Building from source</a>), publish it with <code>./gradlew publishToMavenLocal</code> '
-                   f"and add <code>mavenLocal()</code> to your repositories:</p>\n{code(snap)}")
-    rows = []
+        install = (f"<p>No release has its pages here yet. Kuicksilver {esc(install_v)} is on Maven Central:</p>\n{code(install_v)}"
+                   f"<p>For the code of <code>main</code>, build it from a checkout "
+                   f'(<a href="{guide("install", "building-from-a-checkout")}">Install: building from a checkout</a>, '
+                   f'<a href="{guide("building", "")}">Building from source</a>), publish it with <code>./gradlew publishToMavenLocal</code>, '
+                   f"add <code>mavenLocal()</code> to your repositories and depend on <code>{esc(snap)}</code>.</p>\n")
+    install += (f'<p>Needs Kotlin 2.3 or newer, JVM 17 or newer and Ktor 3.6. <a href="{guide("install", "gradle")}">Complete Gradle '
+                f'files</a> for the JVM, Android, iOS and Kotlin/Native, <a href="{guide("modules", "")}">what each module is</a>, '
+                f'and <a href="{guide("samples", "")}">samples to run</a>.</p>\n')
+    status = (f"<strong>Version {esc(install_v)} is experimental. Do not use it in production yet.</strong> The API can change "
+              f'between 0.x releases (<a href="{guide("stability", "")}">what is stable</a>).')
+    table = []
     for e in entries:
         d = e["dir"]
-        docs = [f'<a href="{d}/guide/index.html">Guide</a>', f'<a href="{d}/api/index.html">API reference</a>']
+        docs = [f'<a href="{d}/guide/index.html">{LABELS["nav.guide"]}</a>', f'<a href="{d}/api/index.html">{LABELS["nav.api"]}</a>']
         if has(d, "verify/index.html"):
-            docs.append(f'<a href="{d}/verify/index.html">How we verify</a>')
-        name = esc(d) + (f' <span class="sr">snapshot of </span><code>{esc(e["sha"][:12])}</code>' if e.get("sha") else "")
-        rows.append(f'<tr><th scope="row"><a href="{d}/index.html">{name}</a></th><td>{badges(e)}</td>'
-                    f'<td>{esc(e["date"]) or "–"}</td><td>{" · ".join(docs)}</td></tr>')
-    body = (
-        "<h1>Kuicksilver</h1>\n"
-        '<p class="pitch">QUIC, HTTP/3 and TLS 1.3 for Kotlin Multiplatform, with drop-in Ktor client and server engines.</p>\n'
-        f'<div class="buttons">{buttons}</div>\n'
-        f'<h2 id="install">Install</h2>\n{install}'
-        f"{features(rfc_href='latest/rfc/index.html' if has(latest, 'rfc/index.html') else None, guide=guide_href(out, latest, 'latest/guide/'))}"
-        '<h2 id="versions">Versions</h2>\n'
-        "<p><code>latest/</code> is the newest final release; until there is one, the newest prerelease, and until there is "
-        "one, the development snapshot (dev) of <code>main</code>.</p>\n"
-        '<table><thead><tr><th scope="col">Version</th><th scope="col">Status</th><th scope="col">Date</th>'
-        f'<th scope="col">Documentation</th></tr></thead><tbody>{"".join(rows)}</tbody></table>\n'
-    )
+            docs.append(f'<a href="{d}/verify/index.html">{LABELS["nav.verify"]}</a>')
+        status_cell = 'development build of <code>main</code>' if e["kind"] == "dev" else badges(e)
+        table.append(f'<tr><th scope="row"><a href="{d}/index.html">{esc(d)}</a></th><td>{status_cell}</td>'
+                     f'<td>{esc(e["date"]) or "–"}</td><td>{", ".join(docs)}</td></tr>')
+    versions = ('<table><thead><tr><th scope="col">Version</th><th scope="col">Status</th><th scope="col">Date</th>'
+                f'<th scope="col">Documentation</th></tr></thead><tbody>{"".join(table)}</tbody></table>')
+    with open(os.path.join(SOURCE_ROOT, HOME), encoding="utf-8") as f:
+        body = re.sub(r"\A<!--.*?-->\s*", "", f.read(), count=1, flags=re.S)
+    body = fill(body, guide, install_v)
+    for key, text in (("@STATUS@", status), ("@INSTALL@", install), ("@VERSIONS@", versions)):
+        body = body.replace(key, text)
     pages = landings()
-    head_html = header("", "latest/", None, verify=has(latest, "verify/index.html"), switcher=switcher(out, entries),
+    links = {"verify": has(latest, "verify/index.html"), "changelog": has(latest, CHANGELOG)}
+    start = has(latest, QUICKSTART)   # the header's link and the page's own entry lead to the same quickstart
+    head_html = header("", "latest/", None, **links, start=start and guide("quickstart", ""), switcher=switcher(out, entries, latest),
                        search=has(latest, SEARCH_INDEX), extra=lang_switch(pages, "en", ""))
-    write(os.path.join(out, "index.html"), document("Kuicksilver documentation", head_html, body, main_class="landing"))
-    version = latest if target["kind"] in ("final", "prerelease") else (target.get("version") or "X.Y.Z-SNAPSHOT")
+    write(os.path.join(out, "index.html"), document("Kuicksilver: QUIC, HTTP/3 and HTTP/2 for Kotlin Multiplatform", head_html,
+                                                    rows(body), main_class="landing"))
     for code, prefix, _, fragment in pages:
         if fragment is None:
             continue
         up = "../" * prefix.count("/")
         labels = labels_for(code)
-        top = header(up, up + "latest/", None, labels=labels, verify=has(latest, "verify/index.html"),
-                     switcher="", search=False, extra=lang_switch(pages, code, up))
-        body = translated_landing(fragment, up + "latest/guide/", version, lambda name: has(latest, "guide/" + name))
+        to = site_guide(out, latest, up)
+        top = header(up, up + "latest/", None, labels=labels, **links, start=start and to("quickstart", ""),
+                     switcher=switcher(out, entries, latest, labels=labels, base=up), search=has(latest, SEARCH_INDEX),
+                     extra=lang_switch(pages, code, up))
+        body = fill(fragment, to, install_v)
         write(os.path.join(out, prefix, "index.html"),
-              document("Kuicksilver", top, body, lang=code, labels=labels, main_class="landing"))
+              document("Kuicksilver", top, rows(body), lang=code, labels=labels, main_class="landing"))
     for name in LLMS_FILES:
-        if os.path.isfile(os.path.join(SOURCE_ROOT, name)):
-            shutil.copyfile(os.path.join(SOURCE_ROOT, name), os.path.join(out, name))
+        if has(latest, name):   # the latest release's, their links to /latest/, which stays its address
+            with open(os.path.join(out, latest, name), encoding="utf-8") as f:
+                write(os.path.join(out, name), f.read().replace(f"{SITE}{latest}/", f"{SITE}latest/"))
+        elif os.path.isfile(os.path.join(SOURCE_ROOT, name)):   # published before each version had its own
+            with open(os.path.join(SOURCE_ROOT, name), encoding="utf-8") as f:   # main's text: the version of dev's pages
+                write(os.path.join(out, name), write_versions(f.read(), install_version(DEV, entries), MD_FENCE))
+    if has(".", "llms.txt") and has(".", "llms-small.txt"):   # a release from before llms-small.txt does not name it
+        with open(os.path.join(out, "llms.txt"), encoding="utf-8") as f:
+            text = f.read()
+        if "llms-small.txt" not in text:
+            write(os.path.join(out, "llms.txt"), re.sub(r"^- \[", f"- [Short reference]({SITE}llms-small.txt): dependencies, a first client "
+                                                        "and server, the defaults and the limits in one short file: read this "
+                                                        "first\n- [", text, count=1, flags=re.M))
+    write(os.path.join(out, VERSIONS_JS), versions_js(entries, [e["dir"] for e in entries if os.path.isfile(os.path.join(out, e["dir"], "verify", "index.html"))]))
+    write(os.path.join(out, "404.html"), not_found(out, entries, latest))
     write(os.path.join(out, ".nojekyll"), "")
     return latest
 
@@ -1691,6 +2265,14 @@ def check(out, version=None, baseline=None, undocumented=None, sources=None):
             parsed[path] = p
         return parsed[path]
 
+    entries, latest = site_versions(out, required=False)
+    latest = latest or DEV
+    names = {e["dir"]: e["dir"] for e in entries} | {"latest": latest}
+    install = {n: install_version(e, entries) for n, e in names.items()}
+    for c in corrections():
+        for path in sorted(glob.glob(os.path.join(glob.escape(os.path.join(out, c["version"])), c["page"]))):
+            if c["find"] in open(path, encoding="utf-8", errors="replace").read():
+                broken.append((os.path.relpath(path, out).replace(os.sep, "/"), "a correction of corrections.json is not applied (site.py index)"))
     for d, _, files in os.walk(out):
         for f in sorted(files):
             if not f.endswith(".html"):
@@ -1707,23 +2289,69 @@ def check(out, version=None, baseline=None, undocumented=None, sources=None):
                         broken.append((rel, f"<{tag}>: {url}"))
                     elif foreign(url):
                         broken.append((rel, f"<{tag}> loads {url!r} from another site"))
+                top = rel.split("/", 1)[0]
+                name = names.get(top, latest)   # the landing pages are of the newest version
+                problems = [] if re.search(rf"/guide/{HISTORY}[^/]*$", rel) else version_problems(open(path, encoding="utf-8", errors="replace").read(), name, install.get(top, install["latest"]))
+                broken.extend((rel, p) for p in problems)
             for url in parse(path).links:
                 if SCHEME.match(url) or url.startswith("//"):
                     continue
                 target, _, frag = url.partition("#")
                 target = unquote(target.partition("?")[0])
-                dest = path if not target else os.path.normpath(os.path.join(d, target))
+                base, target = (out, target[len(SITE_PATH):] or ".") if target.startswith(SITE_PATH) else (d, target)
+                dest = path if not target else os.path.normpath(os.path.join(base, target))
                 if os.path.isdir(dest):
                     dest = os.path.join(dest, "index.html")
                 if not os.path.isfile(dest):
                     into.append((rel, url))
                 elif frag and "/guide/" in dest.replace(os.sep, "/") and dest.endswith(".html") and frag not in parse(dest).ids:
                     into.append((rel, f"{url} (no anchor #{frag})"))
+    # the Markdown copies of the guide's pages and the llms files: every link into the site leads somewhere (an anchor: one
+    # of the page beside the copy), and their install lines name the version the pages do
+    copies = 0
+    for d, dirs, files in os.walk(out):
+        dirs[:] = [x for x in dirs if x != "api"]
+        for f in sorted(files):
+            if not (f in LLMS_FILES or f.endswith(".md") and os.path.basename(d) == "guide"):
+                continue
+            copies += 1
+            path = os.path.join(d, f)
+            rel = os.path.relpath(path, out).replace(os.sep, "/")
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            urls = []
+            outside_code(text, lambda s: urls.extend(m.group(2) for m in MD_LINK.finditer(s)) or s, spans=True)
+            for url in urls:
+                target, _, frag = url.partition("#")
+                away = re.match(rf"{re.escape(REPO)}/blob/[^/]+/docs/guide/([a-z0-9-]+)\.md$", target)
+                guide_dir = d if f.endswith(".md") else os.path.join(d, "guide")
+                if away and d != out and os.path.isfile(os.path.join(guide_dir, away.group(1) + ".md")):
+                    broken.append((rel, f"{url}: this version has the page"))
+                if target.startswith(SITE):
+                    dest = os.path.join(out, unquote(target[len(SITE):]))
+                elif SCHEME.match(url) or not target:
+                    dest = path if not target and f.endswith(".md") else None
+                else:
+                    dest = os.path.normpath(os.path.join(d, unquote(target)))
+                if dest is None:
+                    continue
+                if os.path.isdir(dest):
+                    dest = os.path.join(dest, "index.html")
+                if not os.path.isfile(dest):
+                    broken.append((rel, url))
+                elif frag and dest.endswith(".md") and frag not in parse(dest[:-3] + ".html").ids:
+                    broken.append((rel, f"{url} (no anchor #{frag})"))
+            top = rel.split("/", 1)[0]
+            if d == out and not os.path.isfile(os.path.join(out, latest, f)):   # main's text: the version of dev's pages
+                top = DEV
+                install.setdefault(DEV, install_version(DEV, entries))
+            if not f.startswith(HISTORY):
+                broken.extend((rel, p) for p in version_problems(text, names.get(top, latest), install.get(top, install["latest"]), MD_FENCE))
     for rel, url in broken:
         print(f"broken link: {rel}: {url}")
     for rel, url in sorted(set(api_broken)):
         print(f"api reference (KDoc): broken link {rel}: {url}", file=sys.stderr)
-    print(f"site.py check: {len(parsed)} pages, {len(broken)} broken links ({len(api_broken)} inside the API reference)",
+    print(f"site.py check: {len(parsed)} pages and {copies} Markdown and llms files, {len(broken)} broken links ({len(api_broken)} inside the API reference)",
           file=sys.stderr)
     failed = bool(broken)
     if baseline:
@@ -1842,9 +2470,11 @@ def main():
     b.add_argument("--dir", help=f"the directory under OUT (default: the version); '{DEV}' for a development snapshot")
     b.add_argument("--snapshot", help="the commit of a development snapshot (with --dir dev)")
     b.add_argument("--snapshot-date", default="", help="its commit date")
-    b.add_argument("--date", default="", help="a release's commit date (version.json, shown on the landing page)")
+    b.add_argument("--date", default="", help="a release's date, its tag's (version.json, shown on the landing page)")
     b.add_argument("--rfc", default=os.path.join(SOURCE_ROOT, "docs", "spec", "rfc-compliance.json"),
                    help="the RFC compliance data (tools/docs/rfc_blocks.py); default: this checkout's")
+    b.add_argument("--borrowed-nav", action="store_true",
+                   help=f"DIR/{NAV} is a later commit's: leave out the pages this guide does not have")
     sub.add_parser("index").add_argument("out")
     c = sub.add_parser("check")
     c.add_argument("out")
@@ -1877,17 +2507,14 @@ def main():
     if banner:
         # the same notice at the top of every API page (Dokka's own layout below it)
         # (Dokka pages sit at every depth: no relative link to the landing page there)
-        styled = snapshot_banner(args.snapshot, args.snapshot_date, landing="").replace(
-            'class="snapshot"', 'class="snapshot" style="background:#fff8c5;color:#3b2300;padding:8px 16px;'
-            'font:14px/1.5 sans-serif;border-bottom:1px solid #d4a72c"')
+        styled = snapshot_banner(args.snapshot, args.snapshot_date, landing="")   # its look: API_STYLE
     api_root = os.path.join(target, "api")
     for d, _, files in os.walk(api_root):
         for f in files:
             if f.endswith(".html"):
                 p = os.path.join(d, f)
                 text = open(p, encoding="utf-8", errors="replace").read()
-                vroot = "../" * os.path.relpath(p, target).replace(os.sep, "/").count("/")
-                new = api_backlink(text, vroot, name)
+                new = text
                 if styled:
                     new = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + styled, new, count=1)
                     if re.search(r"<head(?:\s[^>]*)?>", new):   # <head>, never <header>
@@ -1901,7 +2528,8 @@ def main():
                                                                  "version": args.version}) + "\n")
     else:
         write(os.path.join(target, "version.json"), json.dumps({"version": args.version, "date": args.date}) + "\n")
-    render_guide(args.guide, os.path.join(target, "guide"), args.version, args.ref, banner, rfc=args.rfc)
+    render_guide(args.guide, os.path.join(target, "guide"), args.version, args.ref, banner, rfc=args.rfc,
+                 borrowed_nav=args.borrowed_nav)
     render_rfc(args.rfc, os.path.join(target, "rfc"), args.version, args.ref, os.path.join(target, "guide"), banner)
     latest = landing(args.out)
     print(f"site.py: {target} built; latest is {latest}", file=sys.stderr)

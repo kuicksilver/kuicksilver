@@ -58,6 +58,12 @@ keeps a sound default.
 `HttpClient(Kuicksilver) { engine { … } }`; with no options at all the first request to a host goes over TCP (HTTP/2 or
 HTTP/1.1) and HTTP/3 follows once the server announced it with `Alt-Svc`.
 
+Without configuring anything, the client falls back to TCP when HTTP/3 fails, speaks HTTP/2 or HTTP/1.1 over TCP, offers
+TLS 1.2 and 1.3 with the platform's trust store (TLS 1.2 with ECDHE key exchange and AEAD ciphers only; TLS 1.3 only is
+`tls { versions = TlsVersions.Tls13 }`), tries IPv6 and IPv4 addresses (Happy Eyeballs), logs warnings and up through the
+platform's logger (SLF4J on the JVM, standard error when no SLF4J binding is on the class path; Logcat on Android; `NSLog`
+on Apple platforms), and keeps 0-RTT and connection migration off.
+
 | Option | Type | Default | Status | What it is for |
 |---|---|---|---|---|
 | `engine { connectTimeout }` | `Duration` | 10 s | stable | the connect timeout (TCP + TLS, or the QUIC handshake) when `HttpTimeout` sets none |
@@ -81,6 +87,11 @@ Certificate pins per host are `tls { pins { add("api.example.com", pin, backupPi
 
 `embeddedServer(Kuicksilver, configure = { … })`; one `tlsConnector { }` serves HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on
 UDP on the same port.
+
+Without configuring anything but the certificate, the server speaks HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on UDP of the
+same port, announces HTTP/3 with `Alt-Svc`, allows TLS 1.3 only (TLS 1.2 for old clients: `tls { versions }`), logs through
+Ktor's application log, and keeps 0-RTT and WebTransport off. A `tlsConnector` without a `host` listens on every
+interface, IPv6 and IPv4; Ktor's own `embeddedServer(..., port = ...)` connector listens on IPv4 `0.0.0.0` only.
 
 | Option | Type | Default | Status | What it is for |
 |---|---|---|---|---|
@@ -151,8 +162,8 @@ everything else in the blocks `tls { ech { } }`, `http3 { earlyData { } stall { 
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `connectTimeout` | `Duration` | 10 s | 0.2.0 | stable | | connect timeout (TCP + TLS, or the QUIC handshake; the name resolution and the wait for a pool slot share it) when `HttpTimeout` sets none, per connection (without HTTPS records, an HTTP/3 race and its fallback each get it); with HTTPS records their resolution and endpoints share twice this, each endpoint at most this, and the origin after them gets it again for each setup: at most 2 × this plus the origin's setups, which depend on the mode ([endpoint selection](../spec/endpoint-selection.md#budgets): up to 5 × for `Auto` and `H3Only`, 10 × for `Preferred` (HTTP/3, then TCP), none for an origin whose every endpoint has `ech`, one for all of a WebTransport session's connections and 10 s each for SETTINGS and the CONNECT per try, up to five tries), and `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call; a WebSocket over HTTP/1.1 also waits at most this long for the answer to its opening handshake (`ConnectTimeoutException`). It is also the QUIC and TLS handshake deadline, which the engine derives from it |
-| `socketTimeout` | `Duration?` | 10 s (0.3.0; was none) | 0.3.0 | stable | | the time without progress on a call when `HttpTimeout` sets no `socketTimeoutMillis` (OkHttp's `readTimeout` and `writeTimeout`): from the request until the response head over every piece of the request body taken and every response byte that arrives, then over every read of the response body; fails with `SocketTimeoutException`. `HttpTimeout`'s value wins (`INFINITE_TIMEOUT_MS`: none for a request). Not applied by default to WebSockets, SSE (the `SSE` plugin's requests, and `text/event-stream` bodies the request's `Accept` asked for) and WebTransport; a per-request `timeout { }` still applies to them. Stands still while an HTTP/3 stall is in force (`stall { abandonAfter }` decides). `null` for none; at least 1 ms |
+| `connectTimeout` | `Duration` | 10 s | 0.2.0 | stable | | the time one connection may take to set up when `HttpTimeout` sets no `connectTimeoutMillis`: name resolution, the wait for a pool slot, and TCP + TLS or the QUIC handshake. A call that tries several connections can take a multiple of it: [what it covers](client.md#what-the-connect-timeout-covers). Fails with `ConnectTimeoutException` |
+| `socketTimeout` | `Duration?` | 10 s (0.3.0; was none) | 0.3.0 | stable | | the time without progress on a call, in either direction, when `HttpTimeout` sets no `socketTimeoutMillis` (its `INFINITE_TIMEOUT_MS`: none for a request). Fails with `SocketTimeoutException`. By default not applied to WebSockets, SSE and WebTransport, and it stands still during an HTTP/3 stall: [timeouts](client.md#timeouts). `null` for none; at least 1 ms |
 | `proxy` (Ktor) | `ProxyConfig?` | `null` | 0.2.0 | stable | | an explicit proxy: TCP through it (HTTP/1.1, or HTTP/2 inside the tunnel; CONNECT for `https` and WebSockets, absolute form for `http`; SOCKS5 CONNECT with the proxy resolving names); off the JVM an `https://` proxy URL is TLS to the proxy; HTTP/3 is never proxied. Other proxies come from `proxies { resolver }` |
 
 `pipelining` and `threadsCount` (from Ktor's `HttpClientEngineConfig`) are not used.
@@ -521,7 +532,7 @@ RESET_STREAM_AT and needs QUIC datagrams.
 |---|---|---|---|---|---|---|
 | `loops` | `Int` | 1 | 0.3.0 | stable | | endpoint loops on the UDP port: a socket each with `SO_REUSEPORT` on Linux and Android, one socket routed in process elsewhere ([Several loops on one port](quic.md#several-loops-on-one-port)) |
 | `maxConnections` | `Int` | 10 000 | 0.3.0 | stable | 🔒 | QUIC connections each listener holds over all its loops, handshakes included; beyond it new Initials are dropped silently (`EndpointStats.connectionsRefusedLimits`) |
-| `maxConnectionsPerIp` | `Int?` | 256 | 0.3.0 | stable | 🔒 | QUIC connections of one client IP on each listener over all its loops, ports ignored; `null` turns the limit off. Beyond it new Initials are dropped silently and the client times out; the first refusal logs one warning, then at most one every 5 minutes. Behind a NAT, kube-proxy with `externalTrafficPolicy: Cluster` or a UDP load balancer that does not keep client addresses every client shares one address: raise it or set `null` ([QUIC connection limits](deployment.md#quic-connection-limits)). On by default, unlike `tcp { maxConnectionsPerIp }`: QUIC Initials come from unvalidated addresses and cost more state, and a proxy in front of QUIC is rare |
+| `maxConnectionsPerIp` | `Int?` | 256 | 0.3.0 | stable | 🔒 | QUIC connections of one client IP on each listener, over all its loops, ports ignored; `null` turns the limit off. Beyond it a new client gets no answer and times out, and a warning is logged. Raise it when many clients share one address (NAT, kube-proxy, a UDP load balancer): [QUIC connection limits](deployment.md#quic-connection-limits) |
 | `acceptQueue` | `Int` | 128 | 0.3.0 | stable | | handshaken QUIC connections waiting for the HTTP/3 accept loop on each listener; while full, a new client is refused with CONNECTION_REFUSED (`EndpointStats.connectionsRefusedAcceptQueue`) |
 | `admission` | `ConnectionAdmission` | `ConnectionAdmission.default()` | 0.3.0 | stable | 🔒 | admission of new QUIC connections: the default asks for a Retry above 256 handshakes in flight or 8 MiB of their buffers; `ConnectionAdmission.AlwaysRetry` validates every address first |
 | `maxConnectionLifetime` | `Duration?` | `null` (no limit) | 0.3.0 | stable | | a server connection older than this closes with NO_ERROR, whatever its activity |

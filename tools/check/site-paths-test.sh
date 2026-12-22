@@ -15,6 +15,7 @@ fixture() { # <dir>: a clean tree with every published source
   printf '# TLS\n\n```kotlin\nval path = "keys/kuicksilver-keys.txt"\n```\n' > "$1/docs/guide/tls.md"
   printf 'results\n' > "$1/docs/benchmarks/results.md"; printf '| RFC |\n' > "$1/docs/spec/rfc-compliance.md"
   printf '# Process\n' > "$1/docs/process.md"; printf '# llms\n' > "$1/llms.txt"; printf 'all docs\n' > "$1/llms-full.txt"
+  mkdir -p "$1/samples"; for f in docs/install.md docs/stability.md README.md samples/README.md CHANGELOG.md llms-small.txt llms-spec.txt; do printf 'text\n' > "$1/$f"; done
 }
 expect() { # <exit> <what> <root>
   bash "$here/site-paths.sh" "$3" > "$tmp/out.txt" 2>&1; local got=$?
@@ -27,6 +28,8 @@ fixture "$tmp/l"; printf 'see /Users/someone/kuicksilver/README.md\n' >> "$tmp/l
 expect 1 "negative: a home directory in llms-full.txt" "$tmp/l"
 fixture "$tmp/p"; printf 'logs in /private/var/folders/xy/T/gate\n' >> "$tmp/p/docs/process.md"
 expect 1 "negative: a macOS temporary directory in docs/process.md" "$tmp/p"
+fixture "$tmp/c"; printf 'found in /Users/someone/x.log\n' >> "$tmp/c/CHANGELOG.md"
+expect 1 "negative: a home directory in the changelog" "$tmp/c"
 fixture "$tmp/m"; rm "$tmp/m/llms-full.txt"; expect 2 "negative: a missing published source" "$tmp/m"
 fixture "$tmp/k"; printf '/** Example: SSLKEYLOGFILE=/tmp/keys.txt */\nfun k() = Unit\n' > "$tmp/k/kuicksilver-x/src/commonMain/kotlin/L.kt"
 expect 1 "negative: /tmp/ in KDoc (the API reference)" "$tmp/k"

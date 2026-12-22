@@ -72,7 +72,7 @@ kotlin {
         it.binaries.framework { baseName = "Shared"; isStatic = true }
     }
     sourceSets.commonMain.dependencies {
-        implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
+        implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
         implementation(project.dependencies.platform("io.ktor:ktor-bom:3.6.1"))  // with -ktor-client: Ktor 3.6.x
         implementation("io.kuicksilver:kuicksilver-ktor-client")   // or -http3, -quic
     }
@@ -120,7 +120,8 @@ The Swift package is [kuicksilver/kuicksilver-swift](https://github.com/kuicksil
 repository with no source code: its `Package.swift` declares one binary target, `Kuicksilver.xcframework.zip` of this
 repository's GitHub release, with its checksum, and each of its tags (`0.3.0`, ...) is made by the release of that
 version. It is added like any package (the URL `https://github.com/kuicksilver/kuicksilver-swift`, *Up to Next Minor
-Version* from 0.3.0: before 1.0 a minor version may break the API, [Stability levels](../stability.md#stability-levels)):
+Version* from a final release, *Exact Version* for a release candidate: before 1.0 a minor version may break the
+API, [Stability levels](../stability.md#stability-levels)):
 
 ```swift
 dependencies: [
@@ -131,7 +132,7 @@ targets: [
 ]
 ```
 
-SwiftPM resolves the tag `0.3.0` of that repository, reads its `Package.swift` and downloads
+SwiftPM resolves the tag of that version in that repository, reads its `Package.swift` and downloads
 `https://github.com/kuicksilver/kuicksilver/releases/download/v0.3.0/Kuicksilver.xcframework.zip`, which it accepts only
 if its SHA-256 is the checksum there. The release signs the zip with the release key (`.asc` next to it) and lists it in
 the build provenance; `tools/verify/verify-release.sh` checks both and that the Swift package's `Package.swift` names

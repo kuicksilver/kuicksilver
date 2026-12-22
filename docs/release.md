@@ -106,7 +106,8 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
    the OkHttp one breaks (a skip fails the step).
 2. The release commit. `CHANGELOG.md`: move `[Unreleased]` (or the branch's `## [<version>] - unreleased`) under
    `## [<version>] - <date>`, merging the sections of the version's prereleases into it
-   ([Prereleases on GitHub only](#prereleases-on-github-only)), and at the end of the file adds the link definition
+   ([Prereleases on GitHub only](#prereleases-on-github-only)), with `### Highlights` first (five to ten facts from the
+   entries, each linked to its guide page: the site's page of the release starts with them), and at the end of the file adds the link definition
    `[<X.Y.Z>]` and compares `[Unreleased]` from `v<X.Y.Z>`; `docs/spec/rfc-compliance.md` and `docs/roadmap.md` say what the version does and does not
    do. The version in the tree: every Gradle and sample fallback names `<X.Y.Z>-SNAPSHOT` of the version
    (`kuicksilver.kmp.gradle.kts`, `kuicksilver.release.gradle.kts`, `kuicksilver-bom`, and the seven sample builds:
@@ -117,16 +118,17 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
    `version.py scan` (a repository check) fails on a version written anywhere else. That fallback is normally set when the
    line was started, and for a final version the README ("X.Y.Z is on Maven Central", the BOM version of its "Add it"
    block), `docs/install.md` (the BOM version of its blocks, the Swift package line), `docs/guide/ios.md` (the dependency line, the Swift package line, the xcframework
-   URL) and `docs/guide/quickstart.md` (the BOM version of its dependency block) name the version itself (a prerelease such as
+   URL), `docs/guide/quickstart.md` and `llms-small.txt` (the BOM version of their dependency blocks) name the version itself (a prerelease such as
    0.3.0-rc1 changes in them only the pointer to the prerelease, see [Prereleases on Maven
    Central](#prereleases-on-maven-central), and needs only the `0.3.0-SNAPSHOT` fallbacks).
    While a
-   minor version is in preparation on `main`, the README's "Add it" block and `docs/install.md` already name it, and the
-   README's status line and the "Versions" section of `docs/install.md` say it is not published yet; the release commit of that version turns them into "X.Y.Z is on
-   Maven Central" and drops the build-it-yourself note (in the README and in `docs/install.md`), and `docs/guide/ios.md`
-   (its dependency line and xcframework URL) and `docs/install.md` are bumped in the same commit as the README. The script refuses the release while the status line still names
-   the previous version, and while the README, `docs/install.md` or the quickstart still says "release in preparation" or "Until X.Y.Z is on Maven Central". For a final version of
-   the newest line, the supported-versions table of `SECURITY.md` names it too (today "0.3.0-rc1 until 0.3.0 is out; 0.2.0 and 0.2.1 are withdrawn"; the
+   minor version is in preparation on `main`, the README's "Add it" block names it, and the README's status line and the
+   "Versions" section of `docs/install.md` say that it is in preparation; the blocks of `docs/install.md`, the iOS guide, the
+   quickstart and `llms-small.txt` name the newest version on Maven Central, so that they resolve. The release commit
+   sets all of them to the version, turns the README's note into "X.Y.Z is on Maven Central" and drops the notes, in
+   `docs/install.md` too. The script refuses the release while one of these files names another version or still says
+   "release in preparation", "X.Y.Z is in preparation" or "Until X.Y.Z is on Maven Central". For a final version of
+   the newest line, the supported-versions table of `SECURITY.md` names it too (today "0.3.0-rc1 until 0.3.0 is out; 0.2.0 and 0.2.1 were removed from Maven Central"; the
    script does not check this). The same commit carries the regenerated reliability page [reliability.md](reliability.md): its numbers are
    never typed by hand. Generate it before the commit, from the artifacts that exist then: the gate record of the last
    commit before this one (the gate that already passed on the branch), the fuzz campaign statistics and the soak reports
@@ -283,7 +285,11 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
    branch to <https://kuicksilver.github.io/kuicksilver/> with `actions/deploy-pages` (Pages enabled once: [step 7](#once-accounts-keys-dns) above).
    The guide's sidebar groups and page order come from `docs/guide/nav.toml`: a new guide page goes into one of its
    groups, or the site build (and `tools/docs/site-test.sh`) fails.
-   Check the version's pages once the run is green; *Actions → pages → Run workflow* with the version rebuilds one. A
+   The install snippets of a version's pages name that version (`site.py` writes it, whatever the Markdown says), and
+   those of `/dev/` name the newest final release from the moment its pages are on the site; so nothing changes
+   `tools/docs/published-version` for a final release until the next prerelease is on Maven Central.
+   Check the version's pages once the run is green; *Actions → pages → Run workflow* with the version rebuilds one,
+   which is also how pages published earlier get a new page layout. A
    release update of `gh-pages` waits for another release update (a later one can replace one still waiting: re-run a
    cancelled `pages` run); one that races a development-snapshot update is redone on the new `gh-pages`, and each
    deployment publishes `gh-pages` as it is when it starts. Each
@@ -394,14 +400,24 @@ In this order (the script prints the steps after the upload, with the commands f
 The documentation around it:
 
 - The tree is still the line of the final version: every Gradle and sample fallback names `<X.Y.Z>-SNAPSHOT`, which the
-  script checks as for any release. The README, `docs/install.md`, `docs/guide/ios.md` and `docs/guide/quickstart.md`
-  keep naming the final version `X.Y.Z` as the version to depend on, and keep calling it the release in preparation:
-  the script checks their coordinates, and refuses the "release in preparation" note, only for a final version.
+  script checks as for any release. The README keeps naming the final version `X.Y.Z` as the version to depend on, and
+  keeps calling it the release in preparation: the script checks the documents' coordinates, and refuses the "release in
+  preparation" note, only for a final version.
 - The CHANGELOG gets the prerelease's section as described under [Prereleases on GitHub only](#prereleases-on-github-only).
 - **The pointer to the prerelease**: after it is on Central, and not before (its coordinates would not resolve), a commit
-  of its own on `main` adds it, in the README's status note, the "Versions" section of `docs/install.md` and step 1 of
-  the quickstart: the prerelease's version as the one to try now (`0.3.0-rc1` in the BOM line), next to the
-  build-from-source path. The release commit of the final version removes it with the "release in preparation" note.
+  of its own on `main` adds it, in the README's status note and the "Versions" section of `docs/install.md`: the
+  prerelease's version as the one to try now (`0.3.0-rc1` in the BOM line), next to the build-from-source path. The
+  release commit of the final version removes it with the "release in preparation" note. The Gradle blocks of
+  `docs/install.md`, `docs/guide/ios.md`, `docs/guide/quickstart.md` and `llms-small.txt` name the prerelease itself, so
+  that they resolve; the release commit puts the final version there, and the script refuses the release until it does. The same commit sets `tools/docs/published-version`, the one place that
+  holds the version the documentation site tells readers to install: whatever version the Markdown of the guide names,
+  `tools/docs/site.py` writes this one into the install snippets of `/dev/`, and a release's own version into the
+  snippets of its pages, their Markdown copies and its `llms*.txt` (the site's root has the latest release's). It never names a version that does not resolve yet;
+  `tools/docs/site-test.sh` fails while the quickstart's block names another prerelease, and the site build while a
+  page's snippet names another version than it should.
+- **Text a release froze.** A tag's guide says what was true before the release ("will be on Maven Central"). What became
+  untrue on the published pages of a version is corrected in `tools/docs/corrections.json` (the text as the page has it,
+  its replacement and why), which `site.py index` applies at the next publication; the tag is not touched.
 - **Context7** (`context7.json`): the prerelease's tag (`v0.3.0-rc1`) goes into `previousVersions` after the release, in
   that same commit; the release commit of the final version replaces it with the final tag (`v0.3.0`).
 

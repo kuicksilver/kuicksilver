@@ -692,7 +692,7 @@ def page_note(note, repo, ref, guide_links=()):
             f'<td class="since">{esc(r["since"])}</td><td class="n" data-sort="{nt:04d}{nc:03d}">{esc(chip)}</td></tr>')
     guide = ("<p>In the guide: " + ", ".join(f'<a href="{esc(h)}">{esc(t)}</a>' for t, h in guide_links) + ".</p>\n"
              if guide_links else "")
-    return (f"<h1>{esc(note['title'])}</h1>\n"
+    return (f"<h1>{_inline(note['title'])}</h1>\n"
             f'<p>{total} requirements, from the requirement blocks of <a href="{esc(blob + note["file"])}">'
             f'{esc(note["file"])}</a>, which also holds the prose: how each one is met, its history and notes on peers. '
             f'<a href="index.html">All RFCs</a> · <a href="rfc-compliance.json">JSON</a>.</p>\n{guide}'
@@ -729,12 +729,12 @@ def page_index(data, repo, ref):
         done = c["done"] + c["n-a"]
         worst = "partial" if c["partial"] else ("open" if c["open"] else "done")
         rows.append(f'<tr class="s-{worst}"><th scope="row"><a href="{esc(n["file"].removeprefix(RFC_DIR)[:-3])}.html">'
-                    f'{esc(n["title"])}</a></th><td class="bar" data-sort="{done / req if req else 0:.3f}">{_bar(c)}'
+                    f'{_inline(n["title"])}</a></th><td class="bar" data-sort="{done / req if req else 0:.3f}">{_bar(c)}'
                     f'<small class="bar-n" aria-hidden="true">{c["done"]} done · {c["partial"]} partial · {c["open"]} open · '
                     f'{c["n-a"]} n-a</small></td>'
                     f'<td class="num">{req}</td>' + "".join(f'<td class="num">{c[s]}</td>' for s in STATUSES) + "</tr>")
     for u in data["unmigrated"]:
-        rows.append(f'<tr class="s-prose"><th scope="row"><a href="{esc(blob + u["file"])}">{esc(u["title"] or u["file"])}'
+        rows.append(f'<tr class="s-prose"><th scope="row"><a href="{esc(blob + u["file"])}">{_inline(u["title"] or u["file"])}'
                     '</a></th><td class="bar" data-sort="-1"><small>prose only (on GitHub) until migrated</small></td>'
                     '<td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>')
     req_total = sum(total.values())

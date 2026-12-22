@@ -5,15 +5,18 @@ SPDX-License-Identifier: Apache-2.0
 
 # Changelog
 
-All notable changes to this project are documented in this file.
+What changed in each release of Kuicksilver, newest first. Before 1.0, any 0.x release may contain breaking changes.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, any 0.x release may contain breaking changes.
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
 ### Added
 
+- Changelog: a release starts with its highlights, each linked to its guide page, here and on the documentation site.
+- Documentation site: the landing pages lead to a quickstart that runs, the search puts the page about a term first and
+  finds pages by what they are about, and a release's date is the day of its tag.
 - Bug reports: CONTRIBUTING.md has a "Reporting bugs" section (the version, platform, engine and protocol, a minimal
   reproducer, qlog and key logs of test connections only with private data removed, vulnerabilities through
   SECURITY.md), `llms.txt` points agents and users to it, since an issue opened through the API or by an agent skips
@@ -31,10 +34,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Documentation site: the "How we verify" RFC summary links the version's RFC compliance pages, where every requirement is listed with its code and tests.
 - Documentation site: a "How we verify" page of a version without CI results links the same page of the development build, which has the newest ones.
 - Documentation site: "RFC 9000 section 9.6" and the like in the guide's text link the RFC compliance page of that RFC, at the first requirement of that section, for every RFC that has one.
-- Documentation site: the guide's index page shows the dependency block of its version (a development build says it is not on Maven Central) and links Quickstart, Platforms and Troubleshooting first.
+- Documentation site: the guide's index page shows the dependency block of its version (a development build says it is not on Maven Central) and says in one line what each page answers.
+- Documentation site: pages for Install, Which module, Samples, Status and stability and the changelog (one page per release), made from `docs/install.md`, `README.md`, `samples/README.md`, `docs/stability.md` and `CHANGELOG.md`; they are in the search and the sidebar, the changelog also in the header.
+- Documentation site, for programs that read Markdown: every guide page is also there as Markdown, at the page's
+  address with .md for .html (announced with `<link rel="alternate" type="text/markdown">`), per version, with the version
+  to install and its links resolved.
+- Documentation site: `llms.txt`, `llms-small.txt`, `llms-full.txt` and `llms-spec.txt` per version, their links to the
+  pages of that version; those at the site's root are the latest release's. `llms.txt` lists the short file first and says
+  how big the full one is.
+- Documentation site: the sidebar is grouped by task (Get started, Ktor client, Ktor server, Platforms, Protocols, Operations, Migrating, Reference) and lists the RFC compliance pages; no page changed its address.
 - Documentation site: the development snapshot's banner names the short commit hash (the full one in its tooltip and, on guide and API pages, a link to the commit), so it fits a phone line.
 - Documentation site: when the latest release has no "How we verify" pages, the landing page links those of the development snapshot, marked "(dev)".
-- Documentation site: every API reference page links back to its version's guide and to all versions, in Dokka's header bar.
+- Documentation site: the API reference has the header of the other pages (get started, guide, verification, changelog, version menu) above Dokka's own bar.
 - Troubleshooting: "Find your symptom" now reaches every entry; new entries for `TlsException.Protocol` and
   `AlertReceived` and for musl (Alpine) Linux; an "Exception types" table names every public exception type.
 - OkHttp migration guide: a WebSockets section (`newWebSocket` and its listener as one coroutine block, the protocol,
@@ -82,6 +93,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Documentation site: the landing page says what the library is, that it is experimental, the dependency to install and where to go for Android, iOS, the Ktor client and the Ktor server; the full feature table stays in the README. The header links the quickstart.
+- Quickstart: one path from the dependency block to the client's output, each program in one block with its imports; the parts about certbot, the engines' defaults, the server's log and key formats are in the deployment, configuration, server and troubleshooting guides.
 - Internal: the engines' rate-limited warnings (the client's failing network check and `http3 { allowed }`
   switch, the server's accept failures and refusals at accept) share one rate limit, `RateLimitedLog` in
   `kuicksilver-ktor-network`; the HTTP/3 hand-off queue takes the library's `SpinLock` instead of a lock of its own; and
@@ -275,6 +288,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor server engine, HTTP/1.1: `tcp { idleTimeout }` no longer cancels a handler that is still running after its response
   (a job finished in the background, an upload answered at its start and still read). A connection is idle only while no
   handler runs, so the timeout counts from the end of the last one.
+- Documentation site: the install snippets of every page name a version that is on Maven Central: a release's pages that
+  release, the development snapshot's the newest one (`tools/docs/published-version`), and the site's check fails on
+  another; the published 0.3.0-rc1 pages are corrected too.
+- Documentation site: an option table of the configuration reference has the description below the option, across the page,
+  instead of in a narrow column; the longest descriptions moved to the guide pages they belong to (what the connect timeout
+  covers is now a section of the Ktor client guide). Security-sensitive options have a lock icon with a text for screen readers.
+- Documentation site, on a phone without JavaScript: the list of guide pages is closed, so a page starts with its text.
+- Documentation site, on a phone: option tables show each option as a card with its default and description, the Copy
+  button no longer covers the code, and the page does not jump while it loads.
+- Documentation site: the version menu is on the Russian and Chinese start pages, names the version on every start page,
+  says when a version lacks the page and then leads to the nearest one, and is in the API reference, whose pages of
+  every version now lead back to the guide. An unknown address shows a page of the site; the sidebar shows the current
+  page; a search that could not load says so; logs of the interop matrix are linked where a signed-out reader can go.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and
@@ -1258,7 +1284,29 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   without ECH, RFC 9848 section 5.1) nor fails a request that has no usable record (it goes to the origin, section 3),
   and it no longer turns an `http://` request into a redirect to `https://` (section 9.5).
 
-## [0.3.0-rc1] - 2026-12-08
+## [0.3.0-rc1] - 2026-12-09
+
+### Highlights
+
+- **HTTP/2 over TLS** in both Ktor engines, on by default: [client](docs/guide/client.md#http2-on-the-client),
+  [server](docs/guide/server.md#http2-on-the-server).
+- **HTTP/3 can be turned off without a new build or a restart**: in the
+  [client](docs/guide/client-http3.md#turning-http3-off-remotely) by your own remote configuration, on the
+  [server](docs/guide/server.md#turning-http3-off-on-the-server) at run time.
+- **Downloads can carry on across a switch of networks**, such as Wi-Fi to mobile: HTTP/3 connections of the Ktor client
+  follow the device's network ([connection migration](docs/guide/client-http3.md#connection-migration); off by default,
+  experimental).
+- **Proxies**: the client follows the system's proxy settings by default, and speaks SOCKS5 and TLS to a proxy
+  ([proxies](docs/guide/client-proxies.md#proxies)).
+- **Certificates**: a server takes renewed ones [without a restart](docs/guide/engine-tls.md#certificate-rotation), a
+  client can [pin them per host](docs/guide/engine-tls.md#certificate-pinning).
+- **WebTransport and Encrypted Client Hello** in the Ktor client and server, both experimental:
+  [WebTransport](docs/guide/realtime.md#webtransport-over-http3-experimental),
+  [ECH](docs/guide/engine-tls.md#encrypted-client-hello-experimental).
+- **One QUIC connection moves about 7 times the bytes** over loopback, 29 to 213 MiB/s on the JVM
+  ([benchmarks](docs/benchmarks.md#one-connection-over-loopback-2026-11-08)). The bundled OpenSSL went from 3.5.9 to 4.1.1.
+- **Breaking**: the options are grouped in blocks ([what to change](docs/guide/configuration.md#migrating-from-02x)). New
+  defaults in the client: a socket timeout of 10 seconds, and TLS 1.2 offered next to TLS 1.3 over TCP.
 
 ### Added
 
@@ -2431,7 +2479,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   identity `Kuicksilver <hello@kuicksilver.io>` that release tags and the Swift package's commits and tags carry, so that
   GitHub can show them as Verified), and required by
   `local-release.sh` (docs/process.md, "Privacy pre-push hook"). `tools/check/build-paths.py` also refuses temporary
-  directories (`/tmp/`, `/var/folders/`, ...), home-relative paths, and the user, host and configured names, looked up
+  directories (`/tmp`, `/var/folders`, ...), home-relative paths, and the user, host and configured names, looked up
   at scan time. 0.3.0-rc1 goes to Maven Central with `--central-prerelease` instead (docs/release.md,
   "Prereleases on Maven Central").
 - Build: `tools/ci/lint-gates.sh` holds the cheap checks of the CI `lint` job (no Gradle, no network) in one list, by
@@ -5721,8 +5769,7 @@ QUIC loss recovery and congestion control (RFC 9002 review):
 
 ## [0.2.1] - 2026-11-04
 
-**Withdrawn.** Its Kotlin/Native artifacts contain a local build path; their removal from Maven Central has been
-requested. Use 0.3.0.
+**Removed from Maven Central**, because its Kotlin/Native artifacts contained a local build path. Use 0.3.0-rc1 or newer.
 
 ### Added
 
@@ -6644,8 +6691,7 @@ requested. Use 0.3.0.
 
 ## [0.2.0] - 2026-10-18
 
-**Withdrawn.** Its Kotlin/Native artifacts contain a local build path; their removal from Maven Central has been
-requested. Use 0.3.0.
+**Removed from Maven Central**, because its Kotlin/Native artifacts contained a local build path. Use 0.3.0-rc1 or newer.
 
 The first version published on Maven Central, made on top of the 0.1.0 candidate. That candidate, frozen on 2026-10-09,
 was never published (no tag, no Central deployment); it is summarised in the last section, and its changes reach users

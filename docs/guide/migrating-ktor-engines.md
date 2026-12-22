@@ -83,10 +83,10 @@ embeddedServer(Kuicksilver, configure = {
   CIO do: behind a TLS-terminating proxy, for instance. HTTP/3 needs TLS on the server itself, so it needs a
   `tlsConnector` or an identity in `tls { }`.
 - **TLS.** `tls { pemFiles(...) }` reads the chain and the key (unencrypted PKCS#8, `-----BEGIN PRIVATE KEY-----`;
-  [Quickstart](quickstart.md#2-a-server) converts another key format), and `tls { reloadInterval }` picks up renewed
-  files. On the JVM, Ktor's `sslConnector(keyStore, ...)` and the `ktor.security.ssl.*` keys still work, as in the Netty
-  and Jetty engines, TLS 1.3 only unless its `enabledProtocols` names `TLSv1.2` and `TLSv1.3`
-  ([Ktor server engine](server.md)).
+  [another key format is converted once](troubleshooting.md#the-servers-private-key-is-refused)), and
+  `tls { reloadInterval }` picks up renewed files. On the JVM, Ktor's `sslConnector(keyStore, ...)` and the
+  `ktor.security.ssl.*` keys still work, as in the Netty and Jetty engines, TLS 1.3 only unless its `enabledProtocols`
+  names `TLSv1.2` and `TLSv1.3` ([Ktor server engine](server.md)).
 - **`EngineMain`.** Set `mainClass` to `io.kuicksilver.ktor.server.EngineMain`. The `ktor.deployment.*` keys keep their
   meaning, with two differences: a port without `ktor.deployment.host` listens on every interface, IPv6 and IPv4 (Netty
   and CIO: IPv4 `0.0.0.0`), and `ktor.deployment.connectionIdleTimeoutSeconds` is the engine's `tcp { idleTimeout }`

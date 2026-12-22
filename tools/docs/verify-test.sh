@@ -172,6 +172,7 @@ assert f["campaign"]["targets"]["quic.frameDecode"]["execs"] == 980000 and f["ca
 assert f["regression"]["tests"] == 2
 assert d["benchmarks"]["goodput"][0]["median_kbps"] == 9200 and d["benchmarks"]["handshakes"][0]["median"] == 1745
 html = {n: open(f"{v}/verify/{n}.html", encoding="utf-8").read() for n in ("interop", "fuzzing", "conformance", "benchmarks", "platforms", "index", "rfc")}
+assert "— : no test runs this pair." in html["interop"] and "engine-pairs.tsv" not in html["interop"]
 assert '<span class="fail">h2 ✗</span>' in html["interop"] and "OkHttpToServerH2Test.post1MiB()" in html["interop"]
 # the interop matrix: a grid per role, peer × case, a cell per result with its pair, case and lane; the per-peer N/M
 rc = {(c["role"], c["peer"], c["case"]): c["result"] for c in d["runner_cells"]}
@@ -197,7 +198,8 @@ assert "excerpt" not in cl[("server", "handshake")] and not cl[("server", "hands
 assert r[("quic-go", "client")]["succeeded"] == 1   # the rerun's handshake once, not twice
 assert '<td class="cell fail req" data-sort="2"><a href="#cell-client-quic-go-jvm-multiplexing"' in im, im
 assert '<details id="cell-client-quic-go-jvm-multiplexing" class="failed-cell">' in im and 'stream limit 1000' in im
-assert 'href="https://github.com/kuicksilver/kuicksilver/actions/runs/1001/artifacts/4242" title="kuicksilver → quic-go: handshake, succeeded' in im, im
+# the run's list of artifacts, never one artifact's address: GitHub answers 404 for it to a reader who is not signed in
+assert "/artifacts/4242" not in im and 'href="https://github.com/kuicksilver/kuicksilver/actions/runs/1001#artifacts" title="kuicksilver → quic-go: handshake, succeeded' in im, im
 assert 'run 2 times (the last result counts)' in im and '<td class="cell pass req"' in im
 assert "newest weekly run" not in im   # the commit's own run
 assert '<tr class="red"><th scope="row">quic-go</th><td>jvm</td><td class="num" data-sort="0.500">1/2</td>' in im, im
@@ -215,6 +217,20 @@ has "$v/verify/badges/engine-interop.svg" '#cf222e' && has "$v/verify/badges/eng
   && has "$v/verify/badges/platforms.svg" '#cf222e' \
   && pass "badges: a failing pair and a failing target turn them red" || fail "badges: a failing pair and a failing target turn them red"
 
+# what a reader outside the project can use: a page without an interop run links the weekly ones, and an artifact's name
+# carries no version (CI builds a release's commit as a -SNAPSHOT)
+python3 -I -B - <<'EOF' && pass "outsiders: no interop run links the weekly runs and dev; file names without a version" || fail "outsiders: weekly runs link, file names"
+import importlib.util
+spec = importlib.util.spec_from_file_location("v", "tools/docs/verify.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+en = m.i18n.load("tools/docs/messages")["en"]
+model = {"run": {"id": 1, "url": "u", "date": "2026-12-07"}, "ref": "r", "interop": [], "unmapped": [], "runner": [], "sizes": [
+    {"kind": "jar", "name": "kuicksilver-native-jvm-1.2.3-SNAPSHOT.jar", "target": "", "bytes": 1}]}
+m.has_data = lambda model: True
+page = m.page_interop(en, model)
+assert 'actions/workflows/build.yml?query=event%3Aschedule">The weekly runs on GitHub</a> <!--ksl:slink:dev-->' in page, page
+assert "<code>kuicksilver-native-jvm.jar</code>" in m.page_sizes(en, model)
+EOF
+
 # privacy: nothing of the runner (host and device names, paths, the interop log directory, a finding's file name)
 leaks=$(grep -rlE "fixture-private|fixture-log-dir|crash-0a1b2c3d|$tmp" "$out" || true)
 [ -z "$leaks" ] && pass "privacy: no host, device, path or finding name in the pages" || fail "privacy: no host, device, path or finding name in the pages" "$leaks"
@@ -229,7 +245,7 @@ printf '{"databaseId": 2002, "headSha": "%s", "createdAt": "2026-12-07T03:17:00Z
 ow="$tmp/withweekly"; site_dir "$ow"
 if build "$ow" --interop-meta "$wk/meta.json" --interop-data "$wk/data" > /dev/null 2>&1 \
    && has "$ow/0.3.0/verify/interop.html" "the cells below are from the newest weekly run, of commit ${OTHER:0:12} on 2026-12-07" \
-   && has "$ow/0.3.0/verify/interop.html" 'href="https://github.com/kuicksilver/kuicksilver/actions/runs/2002/artifacts/77"' \
+   && has "$ow/0.3.0/verify/interop.html" 'href="https://github.com/kuicksilver/kuicksilver/actions/runs/2002#artifacts"' \
    && has "$ow/0.3.0/verify/interop.html" '<td>2026-12-07, CI run 2002</td>' \
    && python3 -I -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); h = t.index("QUIC Interop Runner</h2>"); n = t.index("from the newest weekly run", h); assert n < t.index("<table", h), "the weekly note comes after the runner summary"; assert t.count("from the newest weekly run") == 1, "the weekly note twice"' "$ow/0.3.0/verify/interop.html"; then
   pass "weekly interop: a page without its own interop run shows the newest weekly run's cells, labelled with its commit and date"

@@ -4,12 +4,11 @@ SPDX-License-Identifier: Apache-2.0
 The Russian landing page of the documentation site (tools/docs/site.py index renders it as ru/index.html). It is a
 short translation; the full documentation is in English. en-quickstart below is the SHA-256 of docs/guide/quickstart.md
 this page was last checked against: when the quickstart changes, check this page and update the hash.
-en-quickstart: 6a7e63c5bcb736629a97543fb9cecb2e28762eeeee0e362c6114d467eae709ad
+en-quickstart: 888da07c26f3988dca82a41964e98612b83e1f703851f5d6d1cad4285ea2b29c
 -->
-<h1>Kuicksilver</h1>
-<p class="pitch">QUIC, HTTP/3 и TLS 1.3 для Kotlin Multiplatform, с готовыми движками Ktor для клиента и сервера.</p>
-<p class="note">Это краткое введение. Полная документация — руководство, справочник API и страницы о проверке — на английском языке.</p>
-<div class="buttons"><a class="button primary" href="@GUIDE@quickstart.html">Quickstart (англ.)</a><a class="button" href="@GUIDE@index.html">Руководство (англ.)</a><a class="button" href="@REPO@">GitHub</a></div>
+<h1>QUIC и HTTP/3 для Kotlin Multiplatform</h1>
+<p>В Kuicksilver также есть HTTP/2, TLS и движки Ktor для клиента и сервера. Один и тот же код работает на JVM, Android, iOS, macOS, Linux и Windows. Это краткое введение, полная документация — на английском языке.</p>
+<p><strong>Версия @VERSION@ экспериментальная. Пока не используйте её в продакшене.</strong> API может меняться между выпусками 0.x.</p>
 <h2 id="what">Что это</h2>
 <p>Kuicksilver — библиотека QUIC и HTTP/3 на Kotlin для Android, iOS, JVM и Kotlin/Native (Linux, macOS, Windows). Внутри — статически слинкованный OpenSSL 4.1, подпись которого проверяется при сборке. Поверх неё — движок клиента Ktor (<code>HttpClient(Kuicksilver)</code>) и движок сервера Ktor (<code>embeddedServer(Kuicksilver)</code>): оба говорят на HTTP/3, HTTP/2 и HTTP/1.1. Для своих протоколов есть прямой доступ к QUIC: потоки, датаграммы, миграция соединения.</p>
 <h2 id="install">Установка</h2>
@@ -19,6 +18,7 @@ dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:@VERSION@"))
     implementation(platform("io.ktor:ktor-bom:3.6.1"))
     implementation("io.kuicksilver:kuicksilver-ktor-client") // движок клиента
+    implementation("io.kuicksilver:kuicksilver-ktor-server") // движок сервера
 }</code></pre>
 <h2 id="client">Первый запрос</h2>
 <pre><code class="language-kotlin">import io.ktor.client.HttpClient
@@ -40,6 +40,9 @@ suspend fun main() {
 <h2 id="next">Дальше</h2>
 <ul>
 <li><a href="@GUIDE@quickstart.html">Quickstart</a>: первый сервер HTTP/3 с тестовым сертификатом и первый клиент.</li>
+<li><a href="@GUIDE@install.html">Файлы Gradle для каждой платформы</a>, <a href="@GUIDE@modules.html">модули</a>, <a href="@GUIDE@samples.html">примеры</a>.</li>
+<li><a href="@GUIDE@stability.html">Статус и стабильность API</a>, <a href="@GUIDE@changelog.html">изменения по выпускам</a>.</li>
+<li><a href="@GUIDE@android.html">Android</a>, <a href="@GUIDE@ios.html">iOS</a></li>
 <li><a href="@GUIDE@client.html">Движок клиента Ktor</a>, <a href="@GUIDE@server.html">движок сервера Ktor</a>, <a href="@GUIDE@configuration.html">справочник настроек</a>, <a href="@GUIDE@troubleshooting.html">решение проблем</a>.</li>
 <li>Вопросы — в <a href="@REPO@/discussions">GitHub Discussions</a>, ошибки — в <a href="@REPO@/issues">issues</a>.</li>
 </ul>

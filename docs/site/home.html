@@ -1,0 +1,37 @@
+<!--
+Copyright 2026 The Kuicksilver Authors
+SPDX-License-Identifier: Apache-2.0
+The English landing page of the documentation site (tools/docs/site.py index renders it as index.html): a row per "h2".
+@INSTALL@, @VERSIONS@ and @STATUS@ are written by site.py from the versions of the site; a guide link (@GUIDE@page.html) goes to
+the newest version's page, or to the development build's while that version lacks it. Every number here is in
+docs/spec/interop.md and every RFC in the README's feature table (tools/docs/site-test.sh checks both).
+-->
+<h1>QUIC and HTTP/3 for Kotlin Multiplatform</h1>
+<p>Kuicksilver also has HTTP/2, TLS and Ktor client and server engines. The same code runs on the JVM, Android, iOS, macOS, Linux and Windows (<a href="@GUIDE@platforms.html">versions and limits</a>).</p>
+<p>@STATUS@</p>
+<h2 id="install">Install</h2>
+@INSTALL@
+<h2 id="start">Start with</h2>
+<dl class="links">
+<dt><a href="@GUIDE@quickstart.html">Quickstart</a></dt><dd>Run an HTTP/3 server and a client on your machine.</dd>
+<dt><a href="@GUIDE@android.html">Android</a></dt><dd>From API 24: dependencies, permissions, trust and code shrinking.</dd>
+<dt><a href="@GUIDE@ios.html">iOS</a></dt><dd>From iOS 15, through Kotlin Multiplatform; and when Apple’s own HTTP/3 is enough.</dd>
+<dt><a href="@GUIDE@client.html">Ktor client</a></dt><dd><code>HttpClient(Kuicksilver)</code> moves to HTTP/3 when the server announces it.</dd>
+<dt><a href="@GUIDE@server.html">Ktor server</a></dt><dd><code>embeddedServer(Kuicksilver)</code> serves HTTP/3, HTTP/2 and HTTP/1.1 on one port.</dd>
+</dl>
+<h2 id="features">Protocols</h2>
+<table>
+<thead><tr><th scope="col">Protocol</th><th scope="col">Implemented</th><th scope="col">Checked with</th></tr></thead>
+<tbody>
+<tr><th scope="row"><a href="@GUIDE@quic.html">QUIC</a></th><td>v1 and v2 (RFC 9000, 9369), datagrams, connection migration</td><td><a href="@REPO@/blob/main/docs/spec/interop.md#interop-matrix-020-quic-interop-runner-740c05a-2026-10-13">Six other QUIC stacks</a>: 227 of 237 tests passed, with version 0.2.0</td></tr>
+<tr><th scope="row"><a href="@GUIDE@http3.html">HTTP/3</a></th><td>RFC 9114, with QPACK and priorities</td><td><a href="@REPO@/blob/main/docs/spec/interop.md#h3spec-the-http3-server-h3spec-v0115-2026-11-26">h3spec</a>: 85 of 86 cases passed</td></tr>
+<tr><th scope="row"><a href="@GUIDE@server.html#http2-on-the-server">HTTP/2</a></th><td>RFC 9113, with HPACK</td><td><a href="@REPO@/blob/main/docs/spec/interop.md#h2spec-the-http2-server-h2spec-260-2026-11-06">h2spec</a>: 146 of 146 cases passed</td></tr>
+<tr><th scope="row"><a href="@GUIDE@realtime.html">WebSocket</a></th><td>RFC 6455, over HTTP/1.1, HTTP/2 and HTTP/3</td><td><a href="@REPO@/blob/main/docs/spec/interop.md#autobahntestsuite-the-websocket-server-and-client-25101-2026-11-26">Autobahn|Testsuite</a>: 517 cases, the exceptions explained</td></tr>
+<tr><th scope="row"><a href="@GUIDE@realtime.html#webtransport-over-http3-experimental">WebTransport</a></th><td>Draft 17 over HTTP/3, experimental</td><td><a href="@REPO@/blob/main/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23">Chrome, Firefox and Safari</a></td></tr>
+<tr><th scope="row"><a href="@GUIDE@tls.html">TLS</a></th><td>1.3 (RFC 9846), and 1.2 over TCP; OpenSSL is built in</td><td><a href="@REPO@/blob/main/docs/spec/rfc-compliance.md">Tests named per requirement</a></td></tr>
+</tbody>
+</table>
+<p>Not supported: server push, QUIC multipath, JavaScript and Wasm targets, Alpine Linux on the JVM. iOS builds have run on the simulator, not yet on a physical device. The README has <a href="@REPO@#features">the full list of features and limits</a>.</p>
+<h2 id="versions">Versions</h2>
+@VERSIONS@
+<p>What changed in each release: the <a href="@GUIDE@changelog.html">changelog</a>.</p>

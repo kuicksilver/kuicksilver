@@ -5,12 +5,11 @@ The Simplified Chinese landing page of the documentation site (tools/docs/site.p
 is a short translation; the full documentation is in English. en-quickstart below is the SHA-256 of
 docs/guide/quickstart.md this page was last checked against: when the quickstart changes, check this page and update the
 hash.
-en-quickstart: 6a7e63c5bcb736629a97543fb9cecb2e28762eeeee0e362c6114d467eae709ad
+en-quickstart: 888da07c26f3988dca82a41964e98612b83e1f703851f5d6d1cad4285ea2b29c
 -->
-<h1>Kuicksilver</h1>
-<p class="pitch">面向 Kotlin Multiplatform 的 QUIC、HTTP/3 和 TLS 1.3，并提供可直接替换的 Ktor 客户端与服务器引擎。</p>
-<p class="note">本页是简要介绍。完整文档（指南、API 参考和验证页面）均为英文。</p>
-<div class="buttons"><a class="button primary" href="@GUIDE@quickstart.html">快速入门（英文）</a><a class="button" href="@GUIDE@index.html">指南（英文）</a><a class="button" href="@REPO@">GitHub</a></div>
+<h1>面向 Kotlin Multiplatform 的 QUIC 和 HTTP/3</h1>
+<p>Kuicksilver 还提供 HTTP/2、TLS 以及 Ktor 客户端与服务器引擎。同一套代码可运行在 JVM、Android、iOS、macOS、Linux 和 Windows 上。本页是简要介绍，完整文档为英文。</p>
+<p><strong>@VERSION@ 是实验性版本，请暂勿用于生产环境。</strong>各个 0.x 版本之间 API 可能会变化。</p>
 <h2 id="what">简介</h2>
 <p>Kuicksilver 是一个用 Kotlin 编写的 QUIC 和 HTTP/3 库，支持 Android、iOS、JVM 和 Kotlin/Native（Linux、macOS、Windows）。它静态链接 OpenSSL 4.1，构建时会校验其签名。在此之上提供 Ktor 客户端引擎（<code>HttpClient(Kuicksilver)</code>）和 Ktor 服务器引擎（<code>embeddedServer(Kuicksilver)</code>），两者都支持 HTTP/3、HTTP/2 和 HTTP/1.1。如需实现自己的协议，也可以直接使用 QUIC：流、数据报和连接迁移。</p>
 <h2 id="install">安装</h2>
@@ -20,6 +19,7 @@ dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:@VERSION@"))
     implementation(platform("io.ktor:ktor-bom:3.6.1"))
     implementation("io.kuicksilver:kuicksilver-ktor-client") // 客户端引擎
+    implementation("io.kuicksilver:kuicksilver-ktor-server") // 服务器引擎
 }</code></pre>
 <h2 id="client">第一个请求</h2>
 <pre><code class="language-kotlin">import io.ktor.client.HttpClient
@@ -41,6 +41,9 @@ suspend fun main() {
 <h2 id="next">下一步</h2>
 <ul>
 <li><a href="@GUIDE@quickstart.html">快速入门</a>：使用测试证书运行第一个 HTTP/3 服务器和第一个客户端。</li>
+<li><a href="@GUIDE@install.html">各平台的 Gradle 配置</a>、<a href="@GUIDE@modules.html">模块</a>、<a href="@GUIDE@samples.html">示例</a>。</li>
+<li><a href="@GUIDE@stability.html">状态与 API 稳定性</a>、<a href="@GUIDE@changelog.html">各版本的更新日志</a>。</li>
+<li><a href="@GUIDE@android.html">Android</a>、<a href="@GUIDE@ios.html">iOS</a></li>
 <li><a href="@GUIDE@client.html">Ktor 客户端引擎</a>、<a href="@GUIDE@server.html">Ktor 服务器引擎</a>、<a href="@GUIDE@configuration.html">配置参考</a>、<a href="@GUIDE@troubleshooting.html">故障排查</a>。</li>
 <li>问题请到 <a href="@REPO@/discussions">GitHub Discussions</a>，缺陷请提交 <a href="@REPO@/issues">issue</a>。</li>
 </ul>

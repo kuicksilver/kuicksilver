@@ -1,6 +1,6 @@
 # Kuicksilver — threat model
 
-Date: 2026-10-02; as of 0.3.0-rc1 (2026-12-08). Status: current document, updated with each change it describes; revised after a cross-check against RFC 9000 §21, RFC 9001/9002/9114/9204/9308/8899 and the CVEs of quinn, quic-go, quiche, ngtcp2, msquic, s2n-quic, OpenSSL, Netty, picoquic, quicly. Related: docs/architecture.md, the resource limits in docs/guide/quic.md ("Glitch protection", "Admission and endpoint limits"). Trust boundaries are in [section 6](#6-trust-boundaries), the threats mapped to CWE in [section 7](#7-weaknesses-by-cwe), and the assurance case in [section 8](#assurance-case) (added 2026-11-18).
+Date: 2026-10-02; as of 0.3.0-rc1 (2026-12-09). Status: current document, updated with each change it describes; revised after a cross-check against RFC 9000 §21, RFC 9001/9002/9114/9204/9308/8899 and the CVEs of quinn, quic-go, quiche, ngtcp2, msquic, s2n-quic, OpenSSL, Netty, picoquic, quicly. Related: docs/architecture.md, the resource limits in docs/guide/quic.md ("Glitch protection", "Admission and endpoint limits"). Trust boundaries are in [section 6](#6-trust-boundaries), the threats mapped to CWE in [section 7](#7-weaknesses-by-cwe), and the assurance case in [section 8](#assurance-case) (added 2026-11-18).
 
 ## 1. Assets
 

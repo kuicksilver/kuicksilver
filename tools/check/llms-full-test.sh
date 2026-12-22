@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Negative controls of tools/check/llms-full.sh on a fixture tree: written output passes the check; an edited guide, a
 # guide missing from the page order, a guide llms.txt does not link, a missing llms-full.txt and an llms.txt without the
-# llms-full.txt link, an llms.txt without its "Reporting a bug" section or link, and a CONTRIBUTING.md without "Reporting
+# llms-full.txt link, its size or llms-small.txt first, an llms.txt without its "Reporting a bug" section or link, and a CONTRIBUTING.md without "Reporting
 # bugs" each fail; headings, code fences and links convert as documented.
 # Usage: tools/check/llms-full-test.sh   (exit 1 when a control behaves wrongly)
 set -euo pipefail
@@ -29,7 +29,7 @@ val x = "[no](rewrite.md)"
 ```
 M
 printf '# Page B\n\n## Sec\n\nbody\n' > "$tmp/docs/guide/b.md"
-printf '# T\n\n- [A](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/a.md): a\n- [B](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/b.md): b\n- [Full](https://github.com/kuicksilver/kuicksilver/blob/main/llms-full.txt): all\n\n## Reporting a bug\n\n- [Bugs](https://github.com/kuicksilver/kuicksilver/blob/main/CONTRIBUTING.md#reporting-bugs): what to include\n' > "$tmp/llms.txt"
+printf '# T\n\n- [Small](https://github.com/kuicksilver/kuicksilver/blob/main/llms-small.txt): first\n- [A](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/a.md): a\n- [B](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/b.md): b\n- [Full](https://github.com/kuicksilver/kuicksilver/blob/main/llms-full.txt): all, about 0.0 MB\n\n## Reporting a bug\n\n- [Bugs](https://github.com/kuicksilver/kuicksilver/blob/main/CONTRIBUTING.md#reporting-bugs): what to include\n' > "$tmp/llms.txt"
 printf '# Contributing\n\n## Reporting bugs\n\nwhat to include\n' > "$tmp/CONTRIBUTING.md"
 export LLMS_FULL_ORDER=a.md,b.md
 run() { bash "$here/llms-full.sh" "$@" "$tmp" 2>&1; }
@@ -68,4 +68,7 @@ pat="CONTRIBUTING.md: no section '## Reporting bugs'"; expect fail negative_noCo
 cp "$tmp/contributing.keep" "$tmp/CONTRIBUTING.md"; expect pass restored --check
 grep -v 'llms-full' "$tmp/llms.txt" > "$tmp/l2" && mv "$tmp/l2" "$tmp/llms.txt"
 pat='no link to llms-full.txt'; expect fail no-full-link --check
+cp "$tmp/llms.keep" "$tmp/llms.txt"; sed 's/about 0.0 MB/big/' "$tmp/llms.keep" > "$tmp/llms.txt"
+pat="does not say its size, 'about 0.0 MB'"; expect fail negative_noSize --check
+grep -v 'llms-small' "$tmp/llms.keep" > "$tmp/llms.txt"; pat='its first link is not llms-small.txt'; expect fail negative_smallNotFirst --check
 [ "$fails" -eq 0 ] && echo "llms-full-test: all controls behave" || { echo "llms-full-test: $fails control(s) failed"; exit 1; }

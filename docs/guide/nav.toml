@@ -1,34 +1,80 @@
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
 # The guide's sidebar on the documentation site (tools/docs/site.py): its groups in reading order, each page by its file
-# name without .md. It is also the order of the guide's index page and of the previous / next links at the bottom of
-# every page. Every page of docs/guide must be in exactly one group and every name here must be a page, or the site
-# build fails (tools/docs/site-test.sh checks both). "platforms" is made from the "Platforms" section of docs/stability.md
-# (tools/docs/site.py GENERATED), which stays its one source.
+# name without .md; the first page of a group is the one to start with. It is also the order of the guide's index page
+# and of the previous / next links at the bottom of every page. Every page of docs/guide must be in exactly one group and
+# every name here must be a page, or the site build fails (tools/docs/site-test.sh checks both). install, modules,
+# samples, stability, platforms and changelog are made from documents outside docs/guide (tools/docs/site.py GENERATED),
+# which stay their one source. "was": the anchors of the index page that led to the group under earlier titles. The last
+# group also lists the RFC compliance pages, when the version has them.
 
 [[group]]
-title = "Getting started"
-pages = ["quickstart", "ktor", "migrating-ktor-engines", "migrating-from-okhttp"]
+title = "Get started"
+was = ["getting-started"]
+pages = ["quickstart", "install", "modules", "samples", "stability"]
 
 [[group]]
 title = "Ktor client"
-pages = ["client", "client-http3", "client-proxies"]
+pages = ["ktor", "client", "client-http3", "client-proxies"]
 
 [[group]]
 title = "Ktor server"
-pages = ["server", "server-config-file", "server-proxies", "deployment"]
+pages = ["server", "server-config-file", "server-proxies"]
+
+[[group]]
+title = "Platforms"
+pages = ["platforms", "android", "ios", "app-store"]
 
 [[group]]
 title = "Protocols"
-pages = ["realtime", "quic", "http3", "tls", "engine-tls", "zero-rtt"]
+pages = ["realtime", "http3", "quic", "tls", "engine-tls", "zero-rtt"]
 
 [[group]]
-title = "Operations and platforms"
-pages = ["observability", "troubleshooting", "platforms", "android", "ios", "app-store", "building"]
+title = "Operations"
+was = ["operations-and-platforms"]
+pages = ["deployment", "observability"]
+
+[[group]]
+title = "Migrating"
+pages = ["migrating-ktor-engines", "migrating-from-okhttp"]
 
 [[group]]
 title = "Reference"
-pages = ["configuration", "glossary"]
+pages = ["configuration", "troubleshooting", "glossary", "building", "changelog"]
+
+# What a page answers, one line each, on the guide's index page.
+[about]
+quickstart = "Run an HTTP/3 server and a client on your machine."
+install = "Gradle files for the JVM, Android, iOS and Kotlin/Native, and which versions exist."
+modules = "What each artifact is, and which one to depend on."
+samples = "Six projects to run, and what each one shows."
+stability = "What is stable, what is experimental, and the supported Kotlin, Ktor and OpenSSL versions."
+ktor = "The client and the server engine at a glance: first settings, imports, supported Ktor versions."
+client = "Timeouts, the connection pool, HTTP/2, name resolution."
+client-http3 = "How a client finds HTTP/3, when it falls back to TCP, and how to turn HTTP/3 off."
+client-proxies = "System proxies, PAC, HTTP and SOCKS proxies, HTTP/3 through a CONNECT-UDP proxy."
+server = "The TLS connector, limits, HTTP/3 and HTTP/2 on one port, stopping without cutting requests."
+server-config-file = "The application.conf keys of EngineMain."
+server-proxies = "Client addresses behind a load balancer (PROXY protocol) and misdirected requests."
+platforms = "Minimum versions, how each platform was tested, and its limits."
+android = "Permissions, trust, code shrinking, one client per process."
+ios = "The shared framework, and when Apple's own HTTP/3 is enough."
+app-store = "Privacy manifest, encryption export questions, notarization."
+realtime = "WebSockets, server-sent events, WebTransport sessions, request priorities."
+http3 = "HTTP/3 without Ktor."
+quic = "Your own protocol over QUIC: streams, datagrams, connection migration."
+tls = "Trust, pins and key logging, and TLS over any socket."
+engine-tls = "Certificates, pins, mutual TLS, reload and Encrypted Client Hello in the Ktor engines."
+zero-rtt = "When 0-RTT helps, what must not run early, and how to turn it on."
+deployment = "UDP and TCP on port 443, certificates, containers, load balancers, checking the result."
+observability = "Logs, events, qlog and metrics; why a request did not use HTTP/3."
+migrating-ktor-engines = "From CIO, OkHttp, Android, Darwin, Netty or Jetty."
+migrating-from-okhttp = "OkHttp and Retrofit settings, and what takes their place."
+configuration = "Every option with its type, default and status."
+troubleshooting = "By symptom and by the text of the error."
+glossary = "The terms these pages use."
+building = "Native build scripts, your own compiler and flags."
+changelog = "What changed in each release."
 
 # The long pages are shown on the site as an overview (what is above the first part) and parts, each from the "## "
 # heading `from` to the next part. The Markdown stays one file, so every link to it, llms-full.txt and the KDoc keep

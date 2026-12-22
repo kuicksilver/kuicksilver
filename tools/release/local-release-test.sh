@@ -56,7 +56,7 @@ new_repo() { # <dir>: a repository with what the script reads before the gate, a
 }
 git init -q --bare "$tmp/origin.git"; new_repo "$tmp/repo"
 
-tree_version() { # <X.Y.Z of every -SNAPSHOT fallback> <version the README, docs/install.md and the iOS guide name> [<file to leave behind>]
+tree_version() { # <X.Y.Z of every -SNAPSHOT fallback> <version the README and the documents name> [<file to leave behind>]
   local s="$1-SNAPSHOT" p="$2" f
   for f in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts build-logic/src/main/kotlin/kuicksilver.release.gradle.kts \
       kuicksilver-bom/build.gradle.kts samples/realtime-telemetry/build.gradle.kts samples/ios/shared/build.gradle.kts \
@@ -69,12 +69,13 @@ tree_version() { # <X.Y.Z of every -SNAPSHOT fallback> <version the README, docs
   printf '> The API can change between any two 0.x releases, and %s is on Maven Central.\n\n    implementation("io.kuicksilver:kuicksilver-ktor-client:%s")\n' "$p" "$p" > README.md
   printf '    implementation(platform("io.kuicksilver:kuicksilver-bom:%s"))\n.package(url: "https://github.com/kuicksilver/kuicksilver-swift", .upToNextMinor(from: "%s")),\n' "$p" "$p" > docs/install.md
   printf '    implementation(platform("io.kuicksilver:kuicksilver-bom:%s"))\n' "$p" > docs/guide/quickstart.md
+  printf '    implementation(platform("io.kuicksilver:kuicksilver-bom:%s"))\n' "$p" > llms-small.txt
   printf '        implementation("io.kuicksilver:kuicksilver-http3:%s")   // or -quic\n    .package(url: "https://github.com/kuicksilver/kuicksilver-swift", .upToNextMinor(from: "%s")),\n            url: "https://github.com/kuicksilver/kuicksilver/releases/download/v%s/Kuicksilver.xcframework.zip",\n' "$p" "$p" "$p" > docs/guide/ios.md
 }
 commit() { git add -A; git commit -qm "$1"; }
 
 # base: the 0.2.1 line prepared (the fork point of release/0.2.x); main then moves to 0.3.0
-printf '# Changelog\n\n## [0.18.0] - 2028-04-01\n\n## [0.17.0] - 2028-03-01\n\n## [0.16.0] - 2028-02-01\n\n## [0.15.0] - 2028-01-01\n\n## [0.14.0] - 2027-12-01\n\n## [0.13.0] - 2027-11-01\n\n## [0.12.0] - 2027-10-01\n\n## [0.11.0] - 2027-09-01\n\n## [0.10.0] - 2027-08-01\n\n## [0.9.0] - 2027-07-01\n\n## [0.8.0] - 2027-06-01\n\n## [0.7.0] - 2027-05-01\n\n## [0.6.0] - 2027-04-01\n\n## [0.5.0] - 2027-03-01\n\n## [0.4.0-rc1] - 2027-02-01\n\n## [0.3.1] - 2027-01-15\n\n## [0.3.0] - 2026-12-01\n\n## [0.2.2] - 2026-11-25\n\n## [0.2.2-rc1] - 2026-11-20\n\n## [0.2.1] - 2026-11-03\n\n## [1.2.1] - 2027-01-01\n\n## [0.2.9] - unreleased\n\n## [0.2.8]\n' > CHANGELOG.md
+printf '# Changelog\n\n## [0.21.0] - 2028-07-01\n\n## [0.20.0] - 2028-06-01\n\n## [0.19.0] - 2028-05-01\n\n## [0.18.0] - 2028-04-01\n\n## [0.17.0] - 2028-03-01\n\n## [0.16.0] - 2028-02-01\n\n## [0.15.0] - 2028-01-01\n\n## [0.14.0] - 2027-12-01\n\n## [0.13.0] - 2027-11-01\n\n## [0.12.0] - 2027-10-01\n\n## [0.11.0] - 2027-09-01\n\n## [0.10.0] - 2027-08-01\n\n## [0.9.0] - 2027-07-01\n\n## [0.8.0] - 2027-06-01\n\n## [0.7.0] - 2027-05-01\n\n## [0.6.0] - 2027-04-01\n\n## [0.5.0] - 2027-03-01\n\n## [0.4.0-rc1] - 2027-02-01\n\n## [0.3.1] - 2027-01-15\n\n## [0.3.0] - 2026-12-01\n\n## [0.2.2] - 2026-11-25\n\n## [0.2.2-rc1] - 2026-11-20\n\n## [0.2.1] - 2026-11-03\n\n## [1.2.1] - 2027-01-01\n\n## [0.2.9] - unreleased\n\n## [0.2.8]\n' > CHANGELOG.md
 tree_version 0.2.1 0.2.1; commit base
 git remote add origin "$tmp/origin.git"; git push -q origin main
 git branch release/0.2.x
@@ -97,6 +98,9 @@ git checkout -q -b release/0.15.x main; tree_version 0.15.0 0.15.0; printf '    
 git checkout -q -b release/0.16.x main; tree_version 0.16.0 0.16.0; printf 'val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")\n' > samples/http3-server/build.gradle.kts; commit "0.16 line, http3-server sample fallback not moved"
 git checkout -q -b release/0.17.x main; tree_version 0.17.0 0.17.0; printf 'val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")\n' > samples/webtransport-chat/build.gradle.kts; commit "0.17 line, webtransport-chat sample fallback not moved"
 git checkout -q -b release/0.18.x main; tree_version 0.18.0 0.18.0; mkdir -p samples/new-sample; printf 'val kuicksilver = providers.gradleProperty("kuicksilver.version").getOrElse("0.3.0-SNAPSHOT")\n' > samples/new-sample/build.gradle.kts; commit "0.18 line, a new sample's fallback not moved"
+git checkout -q -b release/0.19.x main; tree_version 0.19.0 0.19.0; printf '    implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0"))\n' > llms-small.txt; commit "0.19 line, llms-small.txt not moved"
+git checkout -q -b release/0.20.x main; tree_version 0.20.0 0.20.0; printf 'On Maven Central. 0.20.0 is in preparation: until it is there, use the candidate.\n' >> llms-small.txt; commit "0.20 line, llms-small.txt still in preparation"
+git checkout -q -b release/0.21.x main; tree_version 0.21.0 0.21.0; printf '> These pages describe **0.21.0**, the release\n> in preparation.\n' >> docs/install.md; commit "0.21 line, the note over two lines"
 git checkout -q main
 
 pass=0; fail=0
@@ -164,6 +168,9 @@ t "negative_installPageCoordinatesNotMoved"              "refuse:docs/install.md
 t "negative_installPageMissing"                          "refuse:docs/install.md names no version instead of 0.13.0" release/0.13.x 0.13.0
 t "negative_installPageSwiftLineNotMoved"                "refuse:docs/install.md names 0.14.0 0.3.0 instead of 0.14.0" release/0.14.x 0.14.0
 t "negative_installPageStillInPreparation"               "refuse:docs/install.md still calls 0.12.0 the release in preparation" release/0.12.x 0.12.0
+t "negative_llmsSmallCoordinatesNotMoved"                "refuse:llms-small.txt names 0.3.0 instead of 0.19.0" release/0.19.x 0.19.0
+t "negative_llmsSmallStillInPreparation"                 "refuse:llms-small.txt still calls 0.20.0 the release in preparation" release/0.20.x 0.20.0
+t "negative_inPreparationAcrossTwoLines"                 "refuse:docs/install.md still calls 0.21.0 the release in preparation" release/0.21.x 0.21.0
 # the Swift package (swift-package.sh prepare, before the gate): a tag of the version there means it is released already
 KSL_SWIFT_REPO="$tmp/swift-tagged.git" t "Swift package already tagged 0.2.1" "refuse:tag 0.2.1 is already in" release/0.2.x 0.2.1
 KSL_SWIFT_REPO="$tmp/no-such.git" t "Swift package repository unreachable" "refuse:Swift package cannot be prepared: cannot clone" release/0.2.x 0.2.1
@@ -923,30 +930,41 @@ else fail=$((fail+1)); echo "FAIL $L: rc=$tail_rc"; printf '%s\n' "$tail_out" | 
 
 # the repository's own version files, so a pattern that drifts from their real layout is caught: the tree passes for the
 # version of its fallbacks, except that before the release commit the README's status line names the last published
-# version ("X.Y.Z is on Maven Central") while its dependency blocks, docs/install.md and the iOS guide already name the line's version;
-# with no published version to name (0.2.x are withdrawn) only the "release in preparation" note remains
+# version ("X.Y.Z is on Maven Central") while its dependency block already names the line's version
 new_repo "$tmp/real"
 for f in build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts build-logic/src/main/kotlin/kuicksilver.release.gradle.kts \
     kuicksilver-bom/build.gradle.kts samples/realtime-telemetry/build.gradle.kts samples/ios/shared/build.gradle.kts \
     samples/ios/kuicksilver-swift/build.gradle.kts samples/compose-demo/build.gradle.kts samples/kq-cli/build.gradle.kts \
     samples/http3-server/build.gradle.kts samples/webtransport-chat/build.gradle.kts \
-    README.md docs/install.md docs/guide/ios.md docs/guide/quickstart.md; do
+    README.md docs/install.md docs/guide/ios.md docs/guide/quickstart.md llms-small.txt; do
   mkdir -p "$(dirname "$f")"; cp "$root/$f" "$f" || { echo "FAIL: $f is gone from the repository"; exit 2; }
 done
 line=$(sed -n 's/.*getOrElse("\([0-9]*\.[0-9]*\.[0-9]*\)-SNAPSHOT").*/\1/p' build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts)
 published=$(grep -v 'Until [0-9.]* is on Maven Central' README.md \
   | sed -n 's/.* \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\) is on Maven Central.*/\1/p' | head -1)
 printf '# Changelog\n\n## [%s] - 2026-01-01\n' "$line" > CHANGELOG.md; git add -A; git commit -qm real
-# before the release the README names both versions, and the README and docs/install.md call the line's version the release
-# in preparation
-prep=$(printf 'README.md still calls %s the release in preparation\ndocs/install.md still calls %s the release in preparation\ndocs/guide/quickstart.md still calls %s the release in preparation' "$line" "$line" "$line")
-want=""; if [ -z "$published" ]; then want="$prep"
-elif [ "$published" != "$line" ]; then want=$(printf 'README.md names %s instead of %s\n%s' \
-  "$(printf '%s\n%s\n' "$published" "$line" | sort -u | tr '\n' ' ' | sed 's/ $//')" "$line" "$prep"); fi
+# before the release the README names the line's version, says that it is in preparation, and may name the last published
+# one; the other documents' blocks have to resolve today, so each names the one version that can be installed
+# (tools/docs/published-version, or the final release the README calls published: that file moves for prereleases only)
+# or, the iOS guide's Swift package, the line's: any other version is a mistake
+installable=$(grep -v '^#' "$root/tools/docs/published-version"); want=""; wrong=""
+if [ "$published" != "$line" ]; then
+  want="README.md still calls $line the release in preparation"
+  [ -z "$published" ] || want=$(printf '%s\nREADME.md names %s instead of %s' "$want" "$(printf '%s\n%s\n' "$published" "$line" | sort -u | tr '\n' ' ' | sed 's/ $//')" "$line")
+fi
+for f in docs/install.md docs/guide/ios.md docs/guide/quickstart.md llms-small.txt; do
+  named=$(sed -nE 's/.*io\.kuicksilver:kuicksilver-[a-z0-9-]*:([0-9][-.A-Za-z0-9]*).*/\1/p; s/.*kuicksilver-swift", \.upToNextMinor\(from: "([^"]*)".*/\1/p; s/.*releases\/download\/v([^/]*)\/.*/\1/p' "$f" | sort -u)
+  for v in ${named:-none}; do [ "$v" = "$line" ] || [ "$v" = "$installable" ] || [ "$v" = "$published" ] || wrong="$wrong $f names $v, neither $line nor the published ${published:-$installable};"; done
+  named=$(tr '\n' ' ' <<< "$named" | sed 's/ $//')
+  [ "$named" = "$line" ] || want=$(printf '%s\n%s names %s instead of %s' "$want" "$f" "$named" "$line")
+  # a document may say that the line's version is in preparation (docs/install.md does): the release commit takes it out
+  [ "$f" = docs/guide/ios.md ] || ! tr '\n' ' ' < "$f" | grep -qE '(the release|is) in preparation' \
+    || want=$(printf '%s\n%s still calls %s the release in preparation' "$want" "$f" "$line")
+done
 want=$(grep . <<< "$want" | sort)
 out=$(bash tools/release/local-release.sh "$line" --dry-run 2>&1)
 have=$(grep 'WARN' <<< "$out" | sed -e 's/^ *WARN (a release would refuse): //' -e 's/ (the commit that prepares.*//' -e 's/ ("release in preparation".*//' | sort)
-if [ -n "$line" ] && [ "$have" = "$want" ]; then verdict=ok; pass=$((pass+1)); else verdict=FAIL; fail=$((fail+1)); fi
-printf '%-4s %-58s line=%s published=%s | %s\n' "$verdict" "the repository's own version files" "$line" "$published" "$(tr '\n' ' ' <<< "${have:-no warning}")"
+if [ -n "$line" ] && [ -z "$wrong" ] && [ "$have" = "$want" ]; then verdict=ok; pass=$((pass+1)); else verdict=FAIL; fail=$((fail+1)); fi
+printf '%-4s %-58s line=%s published=%s | %s\n' "$verdict" "the repository's own version files" "$line" "$published" "$wrong$(tr '\n' ' ' <<< "${have:-no warning}")"
 echo "passed $pass, failed $fail"
 [ "$fail" = 0 ]

@@ -11,7 +11,7 @@ timeouts, HTTP/2, h2c, the connection pool and coalescing, Happy Eyeballs and na
 **Before you start**
 
 - Words such as origin, alternative, route or race: the [glossary](glossary.md).
-- The first client: [Quickstart](quickstart.md#3-a-client). The options most clients set:
+- The first client: [Quickstart](quickstart.md#4-run-the-client). The options most clients set:
   [configuration: first screen](configuration.md#first-screen-ktor-client).
 - The imports of the code blocks: [Ktor engines: Imports](ktor.md#imports).
 - Related pages: how the client finds and uses HTTP/3 in [HTTP/3 in the Ktor client](client-http3.md); pins and client
@@ -23,7 +23,8 @@ timeouts, HTTP/2, h2c, the connection pool and coalescing, Happy Eyeballs and na
 The most common client configures nothing: `HttpClient(Kuicksilver)` ([Minimal example](ktor.md#minimal-example)). Its
 timeouts are OkHttp's: 10 s to connect (`engine { connectTimeout }`) and 10 s without progress on a call
 (`engine { socketTimeout }`, [Timeouts](#timeouts)), and no limit on a whole call. Ktor's `HttpTimeout` sets its own
-values, which win:
+values, which win. Create the client once and share it: it holds the connections, what it learned from `Alt-Svc` and the
+TLS session tickets:
 
 ```kotlin
 // guide:ktor:client
@@ -115,6 +116,23 @@ response body then has it on its own. `HttpTimeout`'s value wins when set, for t
   goes over TCP at once, any other work waits for the path up to `stall { abandonAfter }` and then fails with
   `QuicStalledException`; when the path comes back the socket timeout starts over. A socket timeout that runs out as a
   stall is being declared has the `QuicStalledException` as its `cause`.
+
+### What the connect timeout covers
+
+`HttpTimeout`'s `connectTimeoutMillis` when set, else `engine { connectTimeout }`. It counts per connection, so a call that
+sets up several can take a multiple of it:
+
+- **Without HTTPS records** an HTTP/3 race and its fallback to TCP each get it.
+- **With HTTPS records** ([experimental](client-http3.md#https-records-experimental)) their resolution and their endpoints
+  share twice the timeout, each endpoint gets at most the timeout, and the origin after them gets it again for each
+  setup. In all that is at most twice the timeout plus the origin's setups, by mode
+  ([endpoint selection](../spec/endpoint-selection.md#budgets)): up to 5 times for `Auto` and `H3Only`; 10 times for
+  `Preferred` (HTTP/3, then TCP); none for an origin whose every endpoint has `ech`; for a WebTransport session once for
+  all its connections, and 10 s each for SETTINGS and the CONNECT per try, up to five tries.
+- **To bound the whole call**, set `HttpTimeout`'s `requestTimeoutMillis`: it has no default.
+- **A WebSocket over HTTP/1.1** also waits at most this long for the answer to its opening handshake
+  (`ConnectTimeoutException`).
+- **The QUIC and TLS handshake deadline** is the same value: the engine derives it.
 
 ## Android and iOS
 

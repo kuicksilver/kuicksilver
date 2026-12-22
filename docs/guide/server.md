@@ -11,7 +11,7 @@ limits, HTTP/3 and HTTP/2 on the server, h2c, turning HTTP/3 off, the CONNECT-UD
 **Before you start**
 
 - Words such as origin, alternative, route or race: the [glossary](glossary.md).
-- The first server, with a local test certificate: [Quickstart](quickstart.md#2-a-server). The options most servers set:
+- The first server, with a local test certificate: [Quickstart](quickstart.md#3-run-the-server). The options most servers set:
   [configuration: first screen](configuration.md#first-screen-ktor-server).
 - The imports of the code blocks: [Ktor engines: Imports](ktor.md#imports).
 - Related pages: certificates, client certificates and reload in [TLS in the Ktor engines](engine-tls.md); a load balancer
@@ -144,6 +144,12 @@ server.start(wait = true)
   closed the TCP and UDP sockets of every connector when it throws, so the same process can start another server on them.
 - Optional whitespace around a response header value is trimmed before the value goes out over HTTP/3 (field values
   carry none); a value HTTP/3 cannot carry (a character above U+00FF, or a control character other than tab) fails the call and resets its stream.
+
+## The server's log
+
+The server logs through Ktor's application log, which is SLF4J: without a binding on the class path (`slf4j-simple`,
+Logback) SLF4J prints one "no providers" notice and the server logs nothing else, not "Responding at", not a failed
+certificate reload, not why HTTP/3 is not served. Unlike the client, the server has no standard-error fallback.
 
 ## Connection limits
 

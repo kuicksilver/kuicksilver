@@ -138,9 +138,9 @@ Decided on 2026-11-26:
 Moved to 0.3.0: a run of the iOS device checklist on a physical iPhone
 ([Device checklist](guide/ios.md#device-checklist)), and the server CPU work below.
 
-### 0.3.0 — client and server completeness, feature parity (release candidate 0.3.0-rc1, 2026-12-08)
+### 0.3.0 — client and server completeness, feature parity (release candidate 0.3.0-rc1, 2026-12-09)
 
-0.3.0-rc1 (2026-12-08) is its release candidate; 0.3.0 follows. Items marked done are in 0.3.0-rc1
+0.3.0-rc1 (2026-12-09) is its release candidate; 0.3.0 follows. Items marked done are in 0.3.0-rc1
 ([CHANGELOG](../CHANGELOG.md)); the others are still open.
 
 

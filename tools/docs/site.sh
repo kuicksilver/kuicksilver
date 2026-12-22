@@ -22,7 +22,8 @@
 #   python3 -m venv ~/.kuicksilver-tools/markdown-it
 #   ~/.kuicksilver-tools/markdown-it/bin/pip install --require-hashes -r tools/docs/requirements.txt
 # (DOCS_PYTHON=/path/to/python overrides that interpreter; CI installs the same file). GRADLE overrides the Gradle
-# command (default ./gradlew) and GRADLE_ARGS adds arguments to it (e.g. --offline).
+# command (default ./gradlew) and GRADLE_ARGS adds arguments to it (e.g. --offline). DOCS_BORROWED_NAV=1: docs/guide/nav.toml
+# is a later commit's (pages.yml, a tag without one): pages this guide does not have are left out.
 set -euo pipefail
 usage() { echo "usage: $0 <version> <outdir> [--dev <commit sha> <commit date>]" >&2; exit 2; }
 [ $# -eq 2 ] || [ $# -eq 5 ] || usage
@@ -57,10 +58,11 @@ api=build/dokka/html
 # for several source sets (common, jvmCommon, native, ...) counts once
 sed -n 's/^w: \[\(:[^]:]*\):[^]]*\] Undocumented: \(.*\) ([A-Za-z0-9]*)$/\1 \2/p' build/dokka/gradle.log | sort -u > build/dokka/undocumented.txt
 
-# a release's date on the landing page: its commit's (the tag's, in pages.yml)
-date_args=(); [ -n "$dev_sha" ] || date_args=(--date "$(git log -1 --format=%cI HEAD 2>/dev/null || true)")
+# a release's date on the landing page: DOCS_DATE (pages.yml has it from the tag), else the tag's, else (a version not
+# tagged yet) the commit's
+date_args=(); [ -n "$dev_sha" ] || date_args=(--date "${DOCS_DATE:-$(bash tools/docs/release-date.sh "$version" 2>/dev/null || git log -1 --format=%cI HEAD 2>/dev/null || true)}")
 "$py" -I tools/docs/site.py build --version "$version" --ref "$ref" --api "$api" --guide docs/guide --out "$out" \
-  ${dev_args[@]+"${dev_args[@]}"} ${date_args[@]+"${date_args[@]}"}
+  ${DOCS_BORROWED_NAV:+--borrowed-nav} ${dev_args[@]+"${dev_args[@]}"} ${date_args[@]+"${date_args[@]}"}
 # the guide and landing links must all resolve; the API reference's broken KDoc links and undocumented declarations must
 # equal tools/docs/api-baseline.properties (lowered with every fix), no top-level @InternalKuicksilverApi declaration of
 # the sources may have a page, and no type may be left unresolved (ERROR CLASS)
