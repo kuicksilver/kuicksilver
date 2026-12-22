@@ -841,6 +841,8 @@ jobs:
         run: |
           # shellcheck disable=SC2012   # library names are fixed ASCII
           bash tools/check/exports.sh "$(ls kuicksilver-native/build/jni/osx-aarch_64/libksl_*_osx_aarch_64.dylib | tail -1)" macos
+          # shellcheck disable=SC2012
+          bash tools/check/stays-mapped.sh "$(ls kuicksilver-native/build/jni/osx-aarch_64/libksl_*_osx_aarch_64.dylib | tail -1)" macos
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jni-osx-aarch_64
@@ -856,6 +858,7 @@ jobs:
           set -- build/jni-osx-x86_64/osx-x86_64/libksl_*_osx_x86_64.dylib
           [ "$(lipo -archs "$1")" = x86_64 ] || { echo "::error::$1 is $(lipo -archs "$1"), not x86_64"; exit 1; }
           bash tools/check/exports.sh "$1" macos
+          bash tools/check/stays-mapped.sh "$1" macos
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jni-osx-x86_64

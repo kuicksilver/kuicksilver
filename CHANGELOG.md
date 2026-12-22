@@ -1211,6 +1211,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - JVM: Kuicksilver works in several class loaders of one JVM (two web applications, two IDE plugins, a redeployment whose
   old class loader still lives). The JVM binds a library file to one class loader, so every one after the first failed with
   "already loaded in another classloader"; each now loads a copy of its own, verified like the first.
+- JVM: the native library stays mapped when the class loader that loaded it is collected (an undeployed application, an
+  unloaded plugin), as documented. The JVM closed it, although OpenSSL's thread destructors in it were still registered
+  with every thread that had used it and outlives the loader.
 
 ### Security
 

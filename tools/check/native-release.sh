@@ -5,7 +5,7 @@
 #   - the pinned OpenSSL is inside (the OpenSSL_version() text "OpenSSL <version> " of gradle/openssl.toml);
 #   - no sanitizer or coverage instrumentation (references to __asan_, __ubsan_, __tsan_, __msan_, __sanitizer_, __llvm_profile_,
 #     __gcov_) and no DWARF sections, so a debug or sanitizer build of OpenSSL or ksl cannot ship;
-#   - for a shared library the export whitelist (tools/check/exports.sh), for a Kotlin/Native archive directory the ksl_ prefix
+#   - for a shared library the export whitelist (tools/check/exports.sh) and that it stays mapped (tools/check/stays-mapped.sh), for a Kotlin/Native archive directory the ksl_ prefix
 #     of every OpenSSL symbol (tools/prefix/check-no-unprefixed.sh).
 # Usage: native-release.sh <file> <macos|linux|android|windows>     a JVM or Android shared library
 #        native-release.sh <dir> archives                           libcrypto.a, libssl.a, libksl.a of a Kotlin/Native target
@@ -39,6 +39,7 @@ shared_lib() { # <file> <platform>
   [ -f "$1" ] || { echo "FAIL: $1 missing"; fail=1; return; }
   carries_openssl "$1"; no_instrumentation "$1"; no_dwarf "$1" "$2"
   bash "$here/exports.sh" "$1" "$2" || fail=1
+  bash "$here/stays-mapped.sh" "$1" "$2" || fail=1
 }
 case "$kind" in
   macos|linux|android|windows) shared_lib "$target" "$kind" ;;

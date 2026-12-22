@@ -93,4 +93,31 @@ class KslClassLoadersTest {
         assertTrue("LoadFailed" in answer && "already loaded in another" in answer.lowercase(), answer)
         assertEquals(listOf(libraryName), libraries(dir))
     }
+
+    /**
+     * The library stays mapped when its class loader is collected: OpenSSL registered destructors with the threads that used
+     * it, and one that outlives the loader (a container's worker) runs them when it ends.
+     */
+    @Test fun aThreadOutlivesTheClassLoaderThatLoadedTheLibrary() {
+        val dir = workDir()
+        val log = Files.createTempFile("ksl-unload", ".log").toFile().apply { deleteOnExit() }
+        val java = File(System.getProperty("java.home"), "bin/java").path
+        val p =
+            ProcessBuilder(
+                java,
+                "-Xlog:library=info:file=${log.name}",
+                "-Dkuicksilver.native.workdir=$dir",
+                "-cp",
+                System.getProperty("java.class.path"),
+                "io.kuicksilver.native.ChildUnloadMain",
+                dir.path,
+                log.path,
+            ).directory(log.parentFile)
+                .redirectErrorStream(true)
+                .start()
+        val out = p.inputStream.bufferedReader().readText()
+        assertEquals(0, p.waitFor(), out)
+        assertTrue("thread ended" in out && "still mapped: false" !in out, out)
+        assertTrue("unloaded by the JVM: true" in out, "$out\n${log.readText()}")
+    }
 }
