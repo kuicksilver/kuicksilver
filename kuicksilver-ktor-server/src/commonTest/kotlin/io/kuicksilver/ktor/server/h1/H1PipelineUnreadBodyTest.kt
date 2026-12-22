@@ -16,6 +16,7 @@ import io.kuicksilver.ktor.server.failureIsNoEnd
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -30,9 +31,11 @@ import kotlinx.io.IOException
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -205,6 +208,48 @@ class H1PipelineUnreadBodyTest {
                 assertTrue(c.job.isCompleted, "the connection is still open after the linger")
                 assertNull(failure)
             }
+        }
+
+    /**
+     * A handler that gives a large body up and answers later than the send-stall deadline (5 minutes): the close is staged
+     * from its answer on, not from the moment it gave the body up, so what the client still sends is read then.
+     */
+    @Test fun negative_aLateAnswerBehindABodyGivenUpIsStagedToo() =
+        runTest {
+            val c =
+                pipeline {
+                    input.cancel(IOException("done"))
+                    delay(6.minutes)
+                }
+            c.send(post(64 * MIB))
+            val more = backgroundScope.launch { repeat(128) { c.send("x".repeat(64 * 1024)) } }
+            advanceTimeBy(6.minutes - 1.milliseconds)
+            assertEquals(listOf("Abandoned"), outcomes)
+            assertEquals(emptyList(), answered)
+            assertFalse(more.isCompleted, "the client's bytes are read before the answer")
+            advanceTimeBy(2.milliseconds)
+            assertEquals(listOf("/up close=true"), answered, "$failure")
+            assertTrue(more.isCompleted, "what the client still sends is not read after the answer")
+            assertTrue(c.job.isActive, "closed without a stage")
+            advanceTimeBy(2.seconds)
+            assertTrue(c.job.isCompleted, "the connection is still open after the linger")
+        }
+
+    /**
+     * A connection whose input ends with a cancellation, not its reader's own, inside a body is a client that is gone: the
+     * handler is cancelled with that cause, and the pipeline ends in order, not cancelled itself.
+     */
+    @Test fun negative_anInputCancelledInsideABodyIsAClientThatIsGone() =
+        runTest {
+            val c = pipeline { awaitCancellation() }
+            c.send(post(10) + "abcd")
+            runCurrent()
+            c.toServer.cancel(CancellationException("the selector closed"))
+            runCurrent()
+            assertTrue(outcomes.single().startsWith("ClientGone"), "$outcomes")
+            assertTrue(failure is CancellationException && "the client is gone" in "${failure?.message}", "$failure")
+            assertTrue(c.job.isCompleted)
+            assertFalse(c.job.isCancelled, "the client's end cancelled the pipeline")
         }
 
     /** A copy that times out inside ktor gives the body up with a cancellation: the handler still answers. */
