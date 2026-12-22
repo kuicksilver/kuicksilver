@@ -253,10 +253,11 @@ internal class WtSendTurns(
      * returns the count written. [wanted] tells how many bytes the stream still has to send and is asked in the turn, after
      * every wait: a stream that wants none any more writes nothing, and this returns 0. In the turn the transport gets only
      * what it takes at once ([transportRoom]: the peer's QUIC credit for the stream and the connection, and the send
-     * buffer's room), so [block] does not wait in the turn: one stream whose peer stopped reading it (without STOP_SENDING) would otherwise hold the turn, and with it every
-     * session of the connection. A stream without room waits outside the turn ([awaitTransport], which says 0 once the stream
-     * takes no more writes: [block] then fails with the reason). The share counts only bytes the transport took, all within
-     * the peer's credit: sent or about to be, released as acknowledged.
+     * buffer's room), so [block] does not wait in the turn: one stream whose peer stopped reading it (without STOP_SENDING)
+     * would otherwise hold the turn, and with it every session of the connection. A stream without room waits outside the
+     * turn ([awaitTransport], which says 0 once the stream takes no more writes: [block] then fails with the reason). The
+     * share counts only bytes the transport took, all within the peer's credit: sent or about to be, released as
+     * acknowledged.
      */
     suspend fun run(
         a: WtSendShare.Account,
