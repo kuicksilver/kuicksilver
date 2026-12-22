@@ -105,10 +105,10 @@ grep -q '<input type="checkbox" disabled checked> done' "$q" && grep -q '<input 
 grep -q 'Copyright 2026' "$q" && fail "licence comment is dropped" || pass "licence comment is dropped"
 grep -q '<title>QUIC with Kuicksilver - Kuicksilver 0.3.0</title>' "$q" && pass "page title from the h1" || fail "page title"
 [ -f "$out/0.3.0/api/mod/index.html" ] && pass "API copied under <version>/api" || fail "API copy"
-grep -q '<header class="navigation" id="navigation-wrapper"><a href="../../index.html">Kuicksilver</a><nav class="ksl-site" aria-label="Kuicksilver 0.3.0"><a href="../../../guide/index.html">Guide</a><a href="../../../../index.html">All versions</a><script defer src="../../../../versions.js" data-root="../../../../" data-version="0.3.0" data-page="api/mod/-codec/index.html"></script></nav><div class="navigation-controls">' "$out/0.3.0/api/mod/-codec/index.html" \
-  && grep -q '<nav class="ksl-site top" aria-label="Kuicksilver 0.3.0"><a href="../guide/index.html">Guide</a><a href="../../index.html">All versions</a><script defer src="../../versions.js" [^>]*data-page="api/index.html"></script></nav><a href="mod/index.html">' "$out/0.3.0/api/index.html" \
-  && [ "$(grep -o 'class="ksl-site"' "$out/0.3.0/api/mod/-codec/index.html" | wc -l | tr -d ' ')" = 1 ] \
-  && pass "API pages link back to the guide and all versions: in Dokka's header bar, else at the top, once" || fail "API back-links"
+grep -q '<body><div class="ksl-head"><header><a class="name" href="../../../../index.html">Kuicksilver</a><span class="version"><span>0.3.0</span><script defer src="../../../../versions.js" data-root="../../../../" data-version="0.3.0" data-page="api/mod/-codec/index.html"></script></span><nav class="site" aria-label="Site"><a href="../../../guide/index.html">Guide</a><a href="../../../api/index.html" aria-current="true">API</a><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav></header></div><header class="navigation"' "$out/0.3.0/api/mod/-codec/index.html" \
+  && grep -q '<div class="ksl-head"><header><a class="name" href="../../index.html">.*data-page="api/index.html"></script></span>.*<a href="../guide/index.html">Guide</a>.*</header></div><a href="mod/index.html">' "$out/0.3.0/api/index.html" \
+  && [ "$(grep -o 'class="ksl-head"' "$out/0.3.0/api/mod/-codec/index.html" | wc -l | tr -d ' ')" = 1 ] \
+  && pass "API pages have the site's header, above Dokka's own bar, once" || fail "API header"
 if "${site[@]}" check "$out" >/dev/null 2>&1; then pass "check passes (broken link inside the API is not counted)"; else fail "check of a good site"; fi
 
 # page structure: grouped sidebar from nav.toml, table of contents, previous / next, heading links, highlighting
@@ -479,17 +479,17 @@ for l in ru zh; do
   grep -q '<a href="../dev/index.html"' "$out/$l/index.html" && grep -q '<a href="../0.4.0-rc1/index.html"' "$out/$l/index.html" \
     && grep -q 'data-index="../latest/search-index.js" data-root="../latest/"' "$out/$l/index.html" && pass "landing $l: version menu and search" || fail "landing $l: version menu and search"
 done
-grep -q '0.4.0-rc1 (prerelease)\|\["0.4.0-rc1", "prerelease"\]' "$out/versions.js" && grep -q '\["dev", ""\]' "$out/versions.js" && ! grep -q "${SHA:0:7}" "$out/versions.js" \
+grep -q '0.4.0-rc1 (prerelease)\|\["0.4.0-rc1", "prerelease"\]' "$out/versions.js" && grep -q '\["dev", ""\]' "$out/versions.js" && ! grep -q "${SHA:0:7}" "$out/versions.js" && grep -q 'var verified = \[' "$out/versions.js" \
   && pass "API version menu: one file for every page, without the snapshot's commit (it changes with releases only)" || fail "versions.js" "$(head -5 "$out/versions.js")"
 # an API reference an older generator published: index gives it the way back, once, and leaves Dokka's fragments alone
 cp -R "$out" "$tmp/oldapi"; a="$tmp/oldapi/0.3.0/api"; rm -r "$a"; cp -R "$tmp/api" "$a"
-printf '<html><head></head><body><nav class="ksl-site" style="x"><a href="old">Guide</a></nav><p>Guide: <code class="lang-kotlin">docs/guide/tls.md</code>, <code class="lang-kotlin">docs/guide/gone.md</code></p></body></html>\n' > "$a/mod/guide.html"
+printf '<html><head><style class="ksl-api">old {}</style></head><body><nav class="ksl-site top" style="x"><a href="old">Guide</a></nav><p>Guide: <code class="lang-kotlin">docs/guide/tls.md</code>, <code class="lang-kotlin">docs/guide/gone.md</code></p></body></html>\n' > "$a/mod/guide.html"
 printf '<div class="toc--part">menu</div>\n' > "$a/navigation.html"; cp "$a/navigation.html" "$tmp/navigation.html"
 "${site[@]}" index "$tmp/oldapi" 2>/dev/null
-grep -q 'data-page="api/mod/guide.html"' "$a/mod/guide.html" && ! grep -q 'href="old"' "$a/mod/guide.html" && cmp -s "$a/navigation.html" "$tmp/navigation.html" \
+grep -q 'data-page="api/mod/guide.html"' "$a/mod/guide.html" && ! grep -q 'href="old"\|old {}' "$a/mod/guide.html" && cmp -s "$a/navigation.html" "$tmp/navigation.html" \
   && grep -q '<a href="../../guide/tls.html"><code class="lang-kotlin">docs/guide/tls.md</code></a>, <code class="lang-kotlin">docs/guide/gone.md</code>' "$a/mod/guide.html" \
   && grep -q 'versions.js"' "$tmp/oldapi/latest/api/mod/-codec/index.html" && cp -R "$tmp/oldapi" "$tmp/oldapi2" && "${site[@]}" index "$tmp/oldapi2" 2>/dev/null \
-  && diff -r "$tmp/oldapi" "$tmp/oldapi2" > /dev/null && pass "API reference published earlier: links back and guide links added by index, once" || fail "old API reference" "$(cat "$a/mod/guide.html")"
+  && diff -r "$tmp/oldapi" "$tmp/oldapi2" > /dev/null && pass "API reference published earlier: the site's header and guide links added by index, once" || fail "old API reference" "$(cat "$a/mod/guide.html")"
 grep -q '<style class="ksl-api">' "$out/dev/api/mod/index.html" && grep -q '<div class="snapshot" role="note"><strong>' "$out/dev/api/mod/index.html" && grep -q '.theme-dark .snapshot {' "$out/dev/api/mod/index.html" \
   && pass "dev API: the snapshot banner follows Dokka's dark theme" || fail "dev API banner"
 nf="$out/404.html"

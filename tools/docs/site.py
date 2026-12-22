@@ -683,46 +683,55 @@ def highlight(code, lang, _attrs=""):
 NOINDEX = '<meta name="robots" content="noindex">\n'
 
 
-API_NAV = re.compile(r'(<div class="navigation-controls">)')
-API_BAR = re.compile(r'<nav class="ksl-site".*?</nav>', re.S)
+API_BAR = re.compile(r'<nav class="ksl-site[" ].*?</nav>', re.S)   # what an older generator wrote
 API_GUIDE = re.compile(r'(<code class="lang-kotlin">docs/guide/([a-z0-9-]+)\.md</code>)(?!</a>)')
 VERSIONS_JS = "versions.js"
-# in the head of every API page: the bar, the snapshot banner in Dokka's dark theme (html.theme-dark), and the space
-# Dokka's phone header leaves out before the version
+API_HEAD = '<div class="ksl-head">'   # in every API page: the page has the site's header
+# in the head of every API page: the site's header (its look in STYLE, here with the colours of Dokka's own switch,
+# html.theme-dark), the snapshot banner, and what the header makes redundant in Dokka's bar: the name and the version.
+# Dokka's page is a column as high as the window (.root); under the header it takes the rest.
 API_STYLE = """<style class="ksl-api">
-.ksl-site { display: flex; gap: 12px; align-items: center; margin: 0 12px; font: 14px/1.5 sans-serif; flex-wrap: wrap; }
-.ksl-site.top { padding: 6px 16px; margin: 0; border-bottom: 1px solid #d1d9e0; }
-.ksl-site a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
-.ksl-site select { font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 2px 6px; }
-.ksl-site option { color: #1f2328; background: #ffffff; }
-.snapshot { background: #fff8c5; color: #3b2300; padding: 8px 16px; font: 14px/1.5 sans-serif; border-bottom: 1px solid #d4a72c; }
+:root { --ksl-bg: #ffffff; --ksl-fg: #1b1f23; --ksl-muted: #59626b; --ksl-line: #d6dbe0; --ksl-link: #005c87;
+  --color-background-nav: #353c43; --color-background-nav-dt: #1d2226; --color-key-blue: #0b6e9e; --color-key-blue-hover: #005c87; }
+.theme-dark { --ksl-bg: #14171a; --ksl-fg: #e3e7ea; --ksl-muted: #9aa4ad; --ksl-line: #353c43; --ksl-link: #72bfe4; }
+body { display: flex; flex-direction: column; } body > .root { flex: 1 1 auto; height: auto; min-height: 0; }
+body > .ksl-head, body > .snapshot { flex: none; }
+.ksl-head { background: var(--ksl-bg); color: var(--ksl-fg); border-bottom: 1px solid var(--ksl-line); padding: 10px 24px;
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+.ksl-head header, .ksl-head nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; } 
+.ksl-head header { gap: 8px 20px; padding: 0; margin: 0; width: auto; position: static; } .ksl-head nav { flex: 1 1 auto; }
+.ksl-head a { color: var(--ksl-fg); text-decoration: none; } .ksl-head a:hover { color: var(--ksl-link); text-decoration: underline; }
+.ksl-head .name { font-weight: 600; font-size: 18px; }
+.ksl-head a[aria-current] { font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.ksl-head .version, .ksl-head select { color: var(--ksl-muted); font: inherit; font-size: 14px; }
+.ksl-head select { background: var(--ksl-bg); border: 1px solid var(--ksl-line); border-radius: 4px; padding: 2px 4px; }
+.ksl-head :focus-visible { outline: 2px solid var(--ksl-link); outline-offset: 2px; }
+.navigation .library-name--link, .navigation #library-version, .navigation .navigation-controls--break { display: none; }
+.snapshot { background: #fff8c5; color: #3b2300; padding: 8px 24px; font: 14px/1.5 sans-serif; border-bottom: 1px solid #d4a72c; }
 .snapshot a { color: #0969da; } .snapshot code { color: inherit; background: none; }
 .theme-dark .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } .theme-dark .snapshot a { color: #79c0ff; }
-@media (max-width: 759px) { #library-version { padding-left: 16px; } .ksl-site:not(.top) { margin: 0; padding: 8px 16px; width: 100%; background: #000000; } }
+@media (max-width: 760px) { .ksl-head { padding: 10px 16px; } .ksl-head nav { flex-basis: 100%; } .snapshot { padding: 8px 16px; }
+  .navigation .navigation-controls { background: none; } .navigation .navigation-controls--btn_toc { margin-left: 0; } }
 </style>"""
 
 
 def api_page(text, vroot, version, page, guides):
-    """An API (Dokka) page with a way back to the site: the version's guide, all versions (the landing page) and a menu of
-    the versions (filled by VERSIONS_JS at the site's root, one small file, so a new release does not rewrite thousands
-    of API pages), in Dokka's own header bar before its controls (its theme and search buttons), else at the top of the
-    body; and its "docs/guide/<page>.md" linked to the page. vroot: the relative path from the page to the version
-    directory; page: its path under api/; guides: the names of the version's guide pages. A page that has them already is
-    left as it is; the bar of an older generator is replaced; a file that is no page (Dokka's navigation) stays."""
-    if f'{VERSIONS_JS}"' in text or not re.search(r"<body[^>]*>", text):
+    """An API (Dokka) page under the site's header, with a menu of the versions (filled by VERSIONS_JS at the site's root,
+    one small file, so a new release does not rewrite thousands of API pages), above Dokka's own bar, which keeps its
+    theme, target and search buttons; and its "docs/guide/<page>.md" linked to the page. vroot: the relative path from
+    the page to the version directory; page: its path under api/; guides: the names of the version's guide pages. A page
+    that has the header is left as it is; what an older generator added is replaced; a file that is no page (Dokka's
+    navigation) stays."""
+    if API_HEAD in text or not re.search(r"<body[^>]*>", text):
         return text
     esc = html.escape
-    text = API_BAR.sub("", text)
+    text = re.sub(r'<style class="ksl-api">.*?</style>\n?', "", API_BAR.sub("", text), flags=re.S)
     text = re.sub(r'(<div class="snapshot" role="note") style="[^"]*"', r"\1", text, count=1)
-
-    def bar(cls):
-        return (f'<nav class="ksl-site{cls}" aria-label="Kuicksilver {esc(version)}"><a href="{vroot}guide/index.html">Guide</a>'
-                f'<a href="{vroot}../index.html">All versions</a><script defer src="{vroot}../{VERSIONS_JS}" '
-                f'data-root="{vroot}../" data-version="{esc(version)}" data-page="api/{esc(page)}"></script></nav>')
-    if API_NAV.search(text):
-        text = API_NAV.sub(lambda m: bar("") + m.group(1), text, count=1)
-    else:
-        text = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + bar(" top"), text, count=1)
+    switcher = (f'<span class="version"><span>{esc(version)}</span><script defer src="{vroot}../{VERSIONS_JS}" '
+                f'data-root="{vroot}../" data-version="{esc(version)}" data-page="api/{esc(page)}"></script></span>')
+    head = header(f"{vroot}../", vroot, "api", verify=False, start="quickstart" in guides, changelog=HISTORY in guides,
+                  switcher=switcher, search=False).strip()
+    text = re.sub(r"(<body[^>]*>)", lambda m: f"{m.group(1)}{API_HEAD}{head}</div>", text, count=1)
     if "</head>" in text:
         text = text.replace("</head>", API_STYLE + "\n</head>", 1)
     else:
@@ -731,9 +740,10 @@ def api_page(text, vroot, version, page, guides):
                          else m.group(1), text)
 
 
-def versions_js(entries):
+def versions_js(entries, verified=()):
     """The version menu of the API reference: the versions of the site's own menu (and the page's own), each to the same
-    page where that version has it, else to its API reference's start."""
+    page where that version has it, else to its API reference's start. verified: the versions with verification pages,
+    which can come after the API reference: the script adds the header's link to them."""
     listed = [e for _, group in menu_groups(entries) for e in group]
     data = [[e["dir"], ", ".join([LABELS["badge." + e["kind"]]] * (e["kind"] != "dev")
                                  + [LABELS["badge.latest"]] * e["latest"])] for e in listed]
@@ -741,6 +751,13 @@ def versions_js(entries):
   "use strict";
   var s = document.currentScript, root = s.getAttribute("data-root"), own = s.getAttribute("data-version");
   var page = s.getAttribute("data-page"), versions = """ + json.dumps(data) + """;
+  var verified = """ + json.dumps(sorted(verified)) + """, site = document.querySelector(".ksl-head nav");
+  if (site && verified.indexOf(own) >= 0) {
+    var api = site.querySelector("[aria-current]"), v = document.createElement("a");
+    v.href = api.getAttribute("href").replace(/api\\/index\\.html$/, "verify/index.html");
+    v.textContent = """ + json.dumps(LABELS["nav.verify"]) + """;
+    site.insertBefore(v, api.nextSibling);
+  }
   if (!versions.some(function (v) { return v[0] === own; })) versions.unshift([own, ""]);
   var menu = document.createElement("select");
   menu.setAttribute("aria-label", "Version");
@@ -756,6 +773,7 @@ def versions_js(entries):
   });
   // back to this page from the browser's cache: the menu names its version again
   window.addEventListener("pageshow", function () { menu.value = own; });
+  if (s.previousSibling && s.parentNode.className === "version") s.parentNode.removeChild(s.previousSibling);   // the plain number
   s.parentNode.insertBefore(menu, s);
 })();
 """)
@@ -806,7 +824,7 @@ def header(root, vroot, section=None, label="", labels=LABELS, verify="region", 
     return (
         f'<header><a class="name" href="{root}index.html">Kuicksilver</a>{switcher}'
         f'<nav class="site" aria-label="Site">{start_link}<a href="{vroot}guide/index.html"{cur("guide")}>{esc(labels["nav.guide"])}</a>'
-        f'<a href="{vroot}api/index.html">{esc(labels["nav.api"])}</a>{verify_link}{changes_link}<a href="{REPO}">GitHub</a></nav>'
+        f'<a href="{vroot}api/index.html"{cur("api")}>{esc(labels["nav.api"])}</a>{verify_link}{changes_link}<a href="{REPO}">GitHub</a></nav>'
         + (f'<div class="search" id="ksl-search" role="search" data-index="{vroot}{SEARCH_INDEX}" data-root="{vroot}" hidden>'
         f'<label class="sr" for="ksl-q">{esc(labels["nav.search"])}</label>'
         f'<input id="ksl-q" type="search" placeholder="{esc(labels["nav.search"])}" autocomplete="off" spellcheck="false" '
@@ -1762,7 +1780,7 @@ def refresh_api(base, d):
     api = os.path.join(base, "api")
     try:
         with open(os.path.join(api, "index.html"), encoding="utf-8", errors="replace") as f:
-            if f'{VERSIONS_JS}"' in f.read():
+            if API_HEAD in f.read():
                 return
         guides = {f[:-5] for f in os.listdir(os.path.join(base, "guide")) if f.endswith(".html")}
     except OSError:
@@ -2064,7 +2082,7 @@ def landing(out):
         if os.path.isfile(os.path.join(SOURCE_ROOT, name)):
             with open(os.path.join(SOURCE_ROOT, name), encoding="utf-8") as f:   # main's text: the version of dev's pages
                 write(os.path.join(out, name), write_versions(f.read(), install_version(DEV, entries), FENCE))
-    write(os.path.join(out, VERSIONS_JS), versions_js(entries))
+    write(os.path.join(out, VERSIONS_JS), versions_js(entries, [e["dir"] for e in entries if os.path.isfile(os.path.join(out, e["dir"], "verify", "index.html"))]))
     write(os.path.join(out, "404.html"), not_found(out, entries, latest))
     write(os.path.join(out, ".nojekyll"), "")
     return latest

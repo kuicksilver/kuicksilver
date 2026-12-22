@@ -36,7 +36,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Documentation site: the sidebar is grouped by task (Get started, Ktor client, Ktor server, Platforms, Protocols, Operations, Migrating, Reference) and lists the RFC compliance pages; no page changed its address.
 - Documentation site: the development snapshot's banner names the short commit hash (the full one in its tooltip and, on guide and API pages, a link to the commit), so it fits a phone line.
 - Documentation site: when the latest release has no "How we verify" pages, the landing page links those of the development snapshot, marked "(dev)".
-- Documentation site: every API reference page links back to its version's guide and to all versions, in Dokka's header bar.
+- Documentation site: the API reference has the header of the other pages (get started, guide, verification, changelog, version menu) above Dokka's own bar.
 - Troubleshooting: "Find your symptom" now reaches every entry; new entries for `TlsException.Protocol` and
   `AlertReceived` and for musl (Alpine) Linux; an "Exception types" table names every public exception type.
 - OkHttp migration guide: a WebSockets section (`newWebSocket` and its listener as one coroutine block, the protocol,
