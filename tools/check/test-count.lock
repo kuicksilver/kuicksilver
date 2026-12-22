@@ -3269,6 +3269,12 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_aLengthThatIsNoNumberIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_aRequestWithoutContentNeverDeclaresAny
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_theRequestAfterOneWithoutContentArrivesWhole
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContinueWaitTest.aFinalResponseWithinTheSecondSendsNoContent
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContinueWaitTest.negative_aCallCancelledDuringTheWaitSendsNoContent
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContinueWaitTest.negative_anotherInterimResponseDoesNotHoldTheContent
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContinueWaitTest.negative_repeatedInterimResponsesDoNotExtendTheWait
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContinueWaitTest.negative_theBeginningOfAHeadDoesNotHoldTheContent
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContinueWaitTest.theContentGoesWithThe100OrAtOneSecond
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1FailedBodyTest.aBodyThatFailsAfterACompleteResponseIsLogged
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1FailedBodyTest.aChunkedBodyEndsWithItsLastChunk
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1FailedBodyTest.aCloseDelimitedBodyIsReadToTheClose

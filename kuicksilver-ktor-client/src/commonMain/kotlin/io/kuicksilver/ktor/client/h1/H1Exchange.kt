@@ -560,7 +560,8 @@ internal class InterimHeads(
  * the connection to the session (never reused). With [head], the connection's input under [input], every head is limited
  * to its size limit ([MAX_RESPONSE_HEAD_BYTES] for a pooled connection): a larger one fails with [ParserException],
  * which is not an IOException, so a pooled connection is not retried. With [continueBody] (a request with
- * `Expect: 100-continue` whose body waits) a 100 Continue sends the body; a final response before it is the answer, the
+ * `Expect: 100-continue` whose body waits) a 100 Continue sends the body, or the end of the wait for one
+ * ([ContinueWait]); a final response before it is the answer, the
  * body is never sent and the connection, which promised one, is closed after the response.
  *
  * [requestBodySent] is the request body sent while the response is read (a streamed or a large one), completed with whether all of
@@ -597,24 +598,22 @@ internal suspend fun readResponse(
     onBodyDone: (AfterResponse) -> Unit,
 ): HttpResponseData =
     withContext(callContext) {
-        var response: ResponseHead
         val interim = InterimHeads("the final response")
-        var unsentBody = continueBody
-        while (true) {
-            response =
-                readLimitedHead(input, head)
+        val waiting = continueBody?.let { ContinueWait(input, CoroutineScope(callContext), it) }
+        var response: ResponseHead
+        try {
+            while (true) {
+                response = readLimitedHead(waiting ?: input, head)
                     ?: throw ClosedReadChannelException(
                         PeerTruncation("Failed to parse HTTP response: the server prematurely closed the connection"),
                     )
-            // an interim 1xx (100 Continue, 103 Early Hints) is not the response: drop it and read the next head (RFC 9110 section 15.2)
-            if (response.status / 100 != 1 || response.status == HttpStatusCode.SwitchingProtocols.value) break
-            val continued = response.status == HttpStatusCode.Continue.value
-            interim.skipped(response.size)
-            val send = unsentBody
-            if (continued && send != null) {
-                unsentBody = null
-                send()
+                // an interim 1xx (100 Continue, 103 Early Hints) is not the response: drop it and read the next head (RFC 9110 section 15.2)
+                if (response.status / 100 != 1 || response.status == HttpStatusCode.SwitchingProtocols.value) break
+                interim.skipped(response.size)
+                if (response.status == HttpStatusCode.Continue.value) waiting?.continued()
             }
+        } finally {
+            waiting?.end()
         }
 
         val status = HttpStatusCode(response.status, response.reason)
@@ -643,7 +642,7 @@ internal suspend fun readResponse(
             version.handlesHttp11() && "close" !in responseOptions &&
                 "close" !in connectionOptions(request.headers.getAll(HttpHeaders.Connection).orEmpty()) &&
                 !framing.lengthAndEncoding &&
-                unsentBody == null &&
+                waiting?.unsent != true &&
                 // a 417 the pool repeats (its body made again, H1Pool): the answer is dropped unread, so its connection
                 // ends with it and the repeat takes a fresh one (one never sent closes by the unsent body above)
                 !(status.value == 417 && expectsContinue(request) && request.body.isReplayable())

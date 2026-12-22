@@ -172,6 +172,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client engine, HTTP/1.1: the body of a request with `Expect: 100-continue` waits for the server's `100 Continue` for
+  1 s at most, whatever else the server sends in that time (RFC 9110 section 10.1.1). A `102`, a `103` or the beginning
+  of a response head within that second made the body wait for a `100` without limit, until the socket timeout ended the
+  call.
 - Ktor client engine, HTTP/1.1: a request body of bytes or text above 64 KiB is sent while the response is read, as a
   streamed one is (RFC 9112 section 9.5). A server that answers early (413, 401) and stops reading now gives the call its
   answer; the call ended with a timeout or a write failure. Such a body also restarts the socket timeout as it moves, so

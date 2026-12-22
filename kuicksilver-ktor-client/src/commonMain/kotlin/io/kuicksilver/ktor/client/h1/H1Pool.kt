@@ -2001,11 +2001,10 @@ internal class H1Pool(
                             }
                         }
                         // `Expect: 100-continue` (RFC 9110 section 10.1.1): the body waits for the server's 100 Continue, or a
-                        // final response that refuses it (417, 401), up to CONTINUE_TIMEOUT; a server that says nothing in that
-                        // time gets the body anyway
-                        val answered = expectsContinue(data) && withTimeoutOrNull(CONTINUE_TIMEOUT) { input.awaitContent() } != null
-                        if (!answered) sendBody()
-                        val continueBody: (suspend () -> Unit)? = if (answered) ({ sendBody() }) else null
+                        // final response that refuses it (417, 401), up to CONTINUE_TIMEOUT, while the response is read
+                        // (ContinueWait); a server that says neither in that time gets the body anyway
+                        val continueBody: (suspend () -> Unit)? = if (expectsContinue(data)) ({ sendBody() }) else null
+                        if (continueBody == null) sendBody()
                         readResponse(
                             requestTime,
                             data,
