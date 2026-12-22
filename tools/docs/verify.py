@@ -1023,14 +1023,14 @@ def page_interop(m, model):
             grid.append(row)
         out.append(f"<h2>{esc(m('interop.grid'))}</h2>")
         out.append(table([esc(m("col.clientServer"))] + [esc(s) for s in servers], grid))
+        if any("—" in row for row in grid):
+            out.append(f'<p class="note">{esc(m("interop.dash"))}</p>')
         out.append(f"<h2>{esc(m('interop.pairs'))}</h2>")
         rows = [[esc(c["client"]), esc(c["server"]), esc(c["wire"]), num(c["tests"]), num(c["passed"]), num(c["failed"]),
                  num(c["skipped"]), mark(m, c["status"]) + ("<br><small>" + esc(", ".join(c["failures"])) + "</small>" if c["failures"] else "")]
                 for c in model["interop"]]
         out.append(table([esc(m(k)) for k in ("col.client", "col.server", "col.wire", "col.tests", "col.passed", "col.failed",
                                               "col.skipped", "col.status")], rows, nums=(3, 4, 5, 6)))
-        if model["unmapped"]:
-            out.append(f'<p class="warn">{esc(m("interop.unmapped", n=len(model["unmapped"])))}</p>')
     out.append(f"<h2>{esc(m('interop.runner'))}</h2>")
     out.append(runner_source_note(m, model))   # the summary below is of that run too, not of the provenance line's
     if model["runner"]:
@@ -1040,12 +1040,14 @@ def page_interop(m, model):
         out.append(table([esc(m(k)) for k in ("col.image", "col.peer", "col.role", "col.succeeded", "col.failed",
                                               "col.unsupported", "col.status")], rows, nums=(3, 4, 5)))
     else:
-        out.append(nodata(m, "interop.runnerNone"))
+        out.append(f'<p class="nodata">{esc(m("interop.runnerNone"))} <a href="{WEEKLY_RUNS}">{esc(m("interop.weeklyRuns"))}</a> '
+                   "<!--ksl:slink:dev--><!--/ksl:slink--></p>")
     if model.get("runner_cells"):
         out.append(runner_matrix(m, model))
     return "\n".join(out)
 
 
+WEEKLY_RUNS = f"{REPO_URL}/actions/workflows/build.yml?query=event%3Aschedule"   # GitHub's list, open to everyone
 RESULT_MARK = {"succeeded": ("pass", "✓"), "failed": ("fail", "✗"), "unsupported": ("nodata", "–")}
 
 
@@ -1088,8 +1090,10 @@ def runner_matrix(m, model):
            '<input type="radio" name="im-f" id="im-red"><label for="im-red">' + esc(m("interop.redRows")) + "</label>"]
 
     def logs_url(c):
+        """The run's list of artifacts, not the artifact: GitHub answers 404 for that one's address to a reader who is
+        not signed in, though anyone sees the list (and the job's artifact in it, named by the cell's lane)."""
         if c.get("artifact") and src.get("url"):
-            return f'{src["url"]}/artifacts/{c["artifact"]}'
+            return f'{src["url"]}#artifacts'
         return src.get("url", "")
     for role in ("client", "server"):
         mine = [c for c in cells if c["role"] == role]
@@ -1221,6 +1225,12 @@ def page_fuzzing(m, model):
     return "\n".join(out)
 
 
+def file_label(name):
+    """An artifact's file name without its version: CI builds a release's commit as the -SNAPSHOT of its line, and
+    that name on the pages of the release looks like another version's."""
+    return site._release_version().IN_FILE_NAME.sub("", name)
+
+
 def page_sizes(m, model):
     s = model["sizes"]
     out = [f"<p>{esc(m('sizes.intro'))}</p>"]
@@ -1232,7 +1242,7 @@ def page_sizes(m, model):
         out.append(f"<h2>{esc(m(key))}</h2>")
         if items:
             out.append(table([esc(m("col.file")), esc(m("col.platform")), esc(m("col.size"))],
-                             [[f"<code>{esc(x['name'])}</code>", esc(x["target"]), kib(x["bytes"])] for x in items], nums=(2,)))
+                             [[f"<code>{esc(file_label(x['name']))}</code>", esc(x["target"]), kib(x["bytes"])] for x in items], nums=(2,)))
         else:
             out.append(nodata(m, "nodata.lane"))
     out.append(f"<h2>{esc(m('sizes.klib'))}</h2>")
@@ -1249,7 +1259,7 @@ def page_sizes(m, model):
     ios = [x for x in s if x["kind"] == "framework" or (x["kind"] == "zip" and "xcframework" in x["name"])]
     if ios:
         out.append(table([esc(m("col.file")), esc(m("col.platform")), esc(m("col.size"))],
-                         [[f"<code>{esc(x['name'])}</code>", esc(x["target"]), kib(x["bytes"])] for x in ios], nums=(2,)))
+                         [[f"<code>{esc(file_label(x['name']))}</code>", esc(x["target"]), kib(x["bytes"])] for x in ios], nums=(2,)))
         out.append(f'<p class="note">{esc(m("sizes.iosNote"))}</p>')
     else:
         out.append(nodata(m, "sizes.iosNone"))

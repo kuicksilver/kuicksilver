@@ -174,6 +174,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   another; the published 0.3.0-rc1 pages are corrected too.
 - Documentation site, on a phone: option tables show each option as a card with its default and description, the Copy
   button no longer covers the code, and the page does not jump while it loads.
+- Documentation site: the version menu is on the Russian and Chinese start pages, names the version on every start page,
+  says when a version lacks the page and then leads to the nearest one, and is in the API reference, whose pages of
+  every version now lead back to the guide. An unknown address shows a page of the site; the sidebar shows the current
+  page; a search that could not load says so; logs of the interop matrix are linked where a signed-out reader can go.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and
