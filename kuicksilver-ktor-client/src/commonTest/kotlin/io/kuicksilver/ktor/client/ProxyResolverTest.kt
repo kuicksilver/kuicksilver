@@ -495,6 +495,65 @@ class ProxyResolverTest {
             }
         }
 
+    /**
+     * A cancellation the resolver throws while the request goes on (its own `withTimeout`, or work of a scope that ended)
+     * is a failed lookup: the request fails with [ProxyException], as for a `Dns` that does so. A cancellation would end
+     * the caller's coroutine without a word.
+     */
+    @Test fun negative_aCancellationTheResolverThrowsFailsTheCall() =
+        clientTest {
+            val resolvers =
+                listOf(
+                    ProxyResolver { throw kotlinx.coroutines.CancellationException("its own") },
+                    ProxyResolver { withTimeout(1) { kotlinx.coroutines.awaitCancellation() } },
+                    ProxyResolver {
+                        kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!.cancel()
+                        yield()
+                        null
+                    },
+                )
+            for ((i, r) in resolvers.withIndex()) {
+                testClient(engine = { proxies { resolver = r } }).use { c ->
+                    val e = assertFailsWith<ProxyException>("resolver $i") { c.get("https://x.test/") }
+                    assertTrue("cancelled by the resolver itself" in e.message!!, "resolver $i: ${e.message}")
+                    // and a coroutine that made the request sees a failure, not its own cancellation
+                    val failure = CompletableDeferred<Throwable?>()
+                    val job =
+                        kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch(
+                            kotlinx.coroutines.CoroutineExceptionHandler { _, t -> failure.complete(t) },
+                        ) { c.get("https://x.test/") }
+                    job.invokeOnCompletion { failure.complete(null) }
+                    assertTrue(failure.await() is ProxyException, "resolver $i: the launched request failed without a word")
+                }
+            }
+        }
+
+    /** The request's own cancellation while the resolver runs stays one. */
+    @Test fun negative_aCallCancelledDuringTheProxyLookupStaysCancelled() =
+        clientTest {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            try {
+                testClient(engine = {
+                    proxies {
+                        resolver =
+                            ProxyResolver {
+                                entered.complete(Unit)
+                                release.await()
+                                null
+                            }
+                    }
+                }).use { c ->
+                    val call = kotlinx.coroutines.CoroutineScope(Dispatchers.Default).async { c.get("https://x.test/") }
+                    entered.await()
+                    call.cancel()
+                    assertFailsWith<kotlinx.coroutines.CancellationException> { call.await() }
+                }
+            } finally {
+                release.complete(Unit)
+            }
+        }
+
     @Test fun cfAnswerPicked() {
         var warnings = 0
         val pac = listOf(CfProxy(CfProxy.Type.AutoConfiguration, null, null), CfProxy(CfProxy.Type.Http, "p", 1))

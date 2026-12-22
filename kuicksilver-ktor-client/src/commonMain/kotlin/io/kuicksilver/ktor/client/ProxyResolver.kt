@@ -16,9 +16,12 @@ import io.kuicksilver.ktor.network.isLocalhostName
 import io.kuicksilver.ktor.network.parseIpv4Literal
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,7 +31,9 @@ import kotlin.concurrent.atomics.AtomicInt
  * Chooses the proxy for each request the engine's explicit `proxy` does not cover: `engine { proxies { resolver = ... } }`.
  * [proxyFor] returns null for a direct connection. It may throw (UnsupportedOperationException for a proxy the engine
  * cannot use): the request then fails rather than going around the proxy. A request through a proxy uses HTTP/1.1 only
- * (HTTP/3 is UDP, which no supported proxy carries). The engine keeps an answer for 30 seconds per scheme, host and port.
+ * (HTTP/3 is UDP, which no supported proxy carries). A `CancellationException` it throws while the request goes on (a
+ * `withTimeout` of its own) is a failed lookup, not a cancellation: the request fails with [ProxyException]. The engine
+ * keeps an answer for 30 seconds per scheme, host and port.
  * [ResolvedProxy.https] is a proxy spoken to in TLS (an `https://` proxy).
  */
 @ExperimentalKuicksilverApi
@@ -909,11 +914,27 @@ internal class ProxyRouting(
         // completedWithin: an answer that came as the timeout fires is the answer, not a ProxyException
         val answer =
             io.kuicksilver.tls.completedWithin(timeout) {
-                listOf(callFor(resolver, key, url).await()).also { answeredForTest?.invoke() }
+                listOf(answerOf(callFor(resolver, key, url), url)).also { answeredForTest?.invoke() }
             }
                 ?: throw ProxyException("the proxy lookup for ${url.host} took longer than the connect timeout ($timeout)", null)
         return answer.single()
     }
+
+    /**
+     * [call]'s answer. Nothing here cancels a call, so one that ends cancelled while the caller is still active was
+     * cancelled by the resolver itself (its own `withTimeout`, say): a failed lookup, which must not pass for the request's
+     * cancellation (as `Dns`, whose lookups are treated so too).
+     */
+    private suspend fun answerOf(
+        call: kotlinx.coroutines.Deferred<ResolvedProxy?>,
+        url: Url,
+    ): ResolvedProxy? =
+        try {
+            call.await()
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw ProxyException("the proxy lookup for ${url.host} was cancelled by the resolver itself", null, e)
+        }
 
     /**
      * The call in flight for [key], or a new one once one of the [MAX_ROUTES] slots is free (a caller queues for it). It

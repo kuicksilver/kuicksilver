@@ -977,6 +977,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client, Windows (Kotlin/Native): when more than four hosts are looked up in a PAC or WPAD script at once, the
   others wait for their turn, within the same 5 seconds, instead of using the fixed proxy or a direct connection for 30
   seconds with a warning that the script failed.
+- Ktor client: a `ProxyResolver` that throws a `CancellationException` of its own (a `withTimeout` inside it) fails the
+  request with `ProxyException`, as a `Dns` that does so fails it; the caller's coroutine ended as if it had been
+  cancelled. `HttpsRecordSource.ProtectedSystem` takes such an exception from its check as "not protected", as any other.
 
 ### Security
 
