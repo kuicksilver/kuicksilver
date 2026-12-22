@@ -488,7 +488,8 @@ internal class PacketBuilder(
         c.testInjectCrypto?.let { if (it.first == level) return true }
         if (c.testInjectFrames.firstOrNull()?.first == level) return true
         if (space != SpaceId.Application) return false
-        return c.sendHandshakeDone || c.sendNewToken || c.path.challengePending || c.paths.hasResponseFor(c.path) ||
+        // path frames that wait for the window ([holdsPathFrames]) are no reason to build a packet: it would only acknowledge
+        return c.sendHandshakeDone || c.sendNewToken || (!pathFramesHeld && (c.path.challengePending || c.paths.hasResponseFor(c.path))) ||
             c.testInjectPathChallenges > 0 ||
             c.testInjectPathResponse != null ||
             c.streams.hasControlFrames() ||

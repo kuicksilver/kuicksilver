@@ -6,9 +6,13 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.CongestionController
 import io.kuicksilver.quic.ConnectionCore
+import io.kuicksilver.quic.ConnectionEvent
+import io.kuicksilver.quic.PathFailureReason
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.endpoint.EndpointPair
 import io.kuicksilver.quic.quicConfig
@@ -20,6 +24,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * PATH_CHALLENGE and PATH_RESPONSE leave with the congestion window full, up to a bound of unacknowledged packets per controller
@@ -36,8 +42,12 @@ class PathFrameBoundTest {
     /** The same with one controller in use, and the probes of the PTOs that back off meanwhile. */
     private val stored = perController + 24
 
-    private fun connected(serverQuic: QuicConfig = QuicConfig.Default): Triple<EndpointPair, ConnectionCore, ConnectionCore> {
+    private fun connected(
+        serverQuic: QuicConfig = QuicConfig.Default,
+        serverLocal: InetSocketAddress? = null,
+    ): Triple<EndpointPair, ConnectionCore, ConnectionCore> {
         val p = EndpointPair(serverQuic = serverQuic)
+        p.serverLocal = serverLocal
         val c = p.connect()
         assertTrue(p.confirmed(c))
         repeat(30) { p.step() }
@@ -96,6 +106,21 @@ class PathFrameBoundTest {
         return most
     }
 
+    private fun assertProtocolViolation(
+        p: EndpointPair,
+        s: ConnectionCore,
+    ) = assertEquals(TransportError.PROTOCOL_VIOLATION, assertIs<QuicException.ConnectionLost.TransportClosed>(p.closed(s)).code)
+
+    /** With 32 unacknowledged responses out and more waiting: the bound holds the active path's frames. */
+    private fun EndpointPair.untilHeld(
+        c: ConnectionCore,
+        s: ConnectionCore,
+    ) {
+        withoutClientAcks(s)
+        challenge(c, s, 40)
+        assertTrue(s.holdsPathFrames(s.path) && s.paths.responses > 0, "${s.paths.responses} responses wait")
+    }
+
     /** Challenges answered but never acknowledged: the packets kept are bounded, and the responses that wait then end the connection. */
     @Test fun negative_unacknowledgedPathResponsesStayBounded() {
         val (p, c, s) = connected()
@@ -103,7 +128,7 @@ class PathFrameBoundTest {
             p.withoutClientAcks(s)
             val most = p.challenge(c, s, 3000)
             assertTrue(most <= stored, "$most packets stored, ${s.pathResponsesSentForTest} responses sent")
-            assertEquals(TransportError.PROTOCOL_VIOLATION, assertIs<QuicException.ConnectionLost.TransportClosed>(p.closed(s)).code)
+            assertProtocolViolation(p, s)
             assertEquals(0, s.paths.responses, "nothing waits on a closing connection")
         }
     }
@@ -130,26 +155,118 @@ class PathFrameBoundTest {
         }
     }
 
-    /** Challenges from an address the connection does not use, and ones that reached another address of ours, count the same way. */
+    /** Challenges from an address the connection does not use count the same way. */
     @Test fun negative_unacknowledgedPathResponsesOnOtherPathsStayBounded() {
-        for (stray in listOf(false, true)) {
-            val (p, c, s) = connected()
+        val (p, c, s) = connected()
+        p.use { _ ->
+            p.withoutClientAcks(s)
+            p.clientListensOnSource = false
+            val most = p.challenge(c, s, 3000) { p.clientSource = InetSocketAddress("10.0.0.7", 40007) }
+            // the other path has a window and a count of its own
+            assertTrue(most <= 2 * stored, "$most packets stored, ${s.pathResponsesSentForTest} responses sent")
+        }
+    }
+
+    /** A response owed from another local address than its path's waits at the bound as well, and leaves from there afterwards. */
+    @Test fun negative_aResponseOwedFromAnotherLocalAddressWaitsAtTheBound() {
+        val other = InetSocketAddress("192.0.2.11", 443)
+        val (p, c, s) = connected(serverLocal = InetSocketAddress("192.0.2.10", 443))
+        p.use { _ ->
+            p.untilHeld(c, s)
+            assertTrue(s.cids.hasSparePeer() && s.cids.canRetireOneMore(), "only the bound may hold it")
+            p.serverLocal = other
+            c.testInjectPathChallenges = 1
+            p.step()
+            assertEquals(1, s.path.strayResponses, "it waits")
+            assertTrue(other !in p.serverSentLocal)
+            p.filterToServer = { _, _ -> true }
+            repeat(100) { p.step() }
+            assertEquals(0, s.paths.responses, "none waits")
+            assertTrue(other in p.serverSentLocal, "it left from the address the challenge reached")
+            assertNull(p.closed(s))
+        }
+    }
+
+    /**
+     * While the active path's frames wait, a packet of the client gets at most one ACK-only packet (RFC 9000 section 13.2.1: "MUST NOT
+     * send more than one such packet in response to receiving an ack-eliciting packet"), and the budget of a new address is left
+     * for its PATH_CHALLENGE. The window has some room, less than a full datagram, and the address's 3x budget less than that.
+     */
+    @Test fun negative_framesThatWaitAtTheBoundCauseNoAckOnlyPackets() {
+        for (room in listOf(300L, 600L, 1000L, 1199L)) {
+            val (p, c, s) = connected(quicConfig { congestionController = { FixedWindow() } })
             p.use { _ ->
-                p.withoutClientAcks(s)
+                p.untilHeld(c, s)
+                val id = c.openStream(true)
+                val cc = assertIs<FixedWindow>(s.cc)
+                cc.cwnd = cc.bytesInFlight + room
+                p.clientSource = InetSocketAddress("10.0.0.1", 45000)
                 p.clientListensOnSource = false
-                if (stray) p.serverLocal = InetSocketAddress("192.0.2.10", 443)
-                repeat(3) { p.step() }
-                val most =
-                    p.challenge(c, s, 3000) {
-                        if (stray) {
-                            p.serverLocal = InetSocketAddress("192.0.2.11", 443)
-                        } else {
-                            p.clientSource = InetSocketAddress("10.0.0.7", 40007)
-                        }
-                    }
-                // the other path has a window and a count of its own
-                assertTrue(most <= 2 * stored, "stray=$stray: $most packets stored, ${s.pathResponsesSentForTest} responses sent")
+                repeat(6) { k ->
+                    val before = p.serverSent.size
+                    c.writeStream(id, ByteArray(100), 0, 100, false)
+                    val packets = c.packetsSent
+                    p.step()
+                    val to =
+                        p.serverSent
+                            .drop(before)
+                            .filter { it.first == p.clientSource }
+                            .map { it.second.size }
+                    val ackOnly = to.count { it < 100 }
+                    assertTrue(ackOnly <= c.packetsSent - packets, "room $room, round $k: datagrams of $to bytes")
+                    // nor do they bring the ACK forward: the first packet's waits for the second (section 13.2.2)
+                    if (k == 0) assertEquals(emptyList(), to, "room $room")
+                }
+                assertTrue(s.holdsPathFrames(s.path) && s.path.challengePending, "room $room: the challenge waits")
+                assertTrue(s.path.amplification.budget() > 1200, "room $room: ${s.path.amplification.budget()} bytes of budget left")
             }
+        }
+    }
+
+    /** The active path's next PTO probe carries the responses that wait, though nothing was acknowledged. */
+    @Test fun negative_theNextProbeCarriesTheFramesThatWait() {
+        val (p, c, s) = connected()
+        p.use { _ ->
+            p.untilHeld(c, s)
+            val pto = s.loss.ptoCount
+            val waiting = s.paths.responses
+            val sent = s.pathResponsesSentForTest
+            while (s.loss.ptoCount == pto) {
+                assertEquals(waiting, s.paths.responses, "they wait until the probe")
+                p.step()
+            }
+            assertEquals(0, s.paths.responses, "the probe carried them")
+            assertEquals(sent + waiting, s.pathResponsesSentForTest)
+            assertTrue(s.holdsPathFrames(s.path), "the bound still holds")
+            // the challenge of a new address the same way
+            p.clientSource = InetSocketAddress("10.0.0.1", 45000)
+            c.writeStream(c.openStream(true), ByteArray(400), 0, 400, false)
+            p.step()
+            assertTrue(s.path.isRemote(p.clientSource) && s.path.challengePending, "it waits")
+            assertEquals(0, s.path.sentChallengeCount)
+            val next = s.loss.ptoCount
+            assertTrue(p.runUntil { s.loss.ptoCount > next }, "a probe is due")
+            assertEquals(1, s.path.sentChallengeCount)
+        }
+    }
+
+    /** A validation whose challenge waited for the whole period timed out: the anti-amplification limit was not what held it. */
+    @Test fun negative_aValidationHeldForItsWholePeriodIsATimeout() {
+        val (p, c, s) = connected()
+        p.use { _ ->
+            p.untilHeld(c, s)
+            // probes back off until the next one is further away than a validation period
+            assertTrue(p.runUntil(60_000.milliseconds) { s.loss.ptoCount >= 6 }, "probes back off")
+            p.clientSource = InetSocketAddress("10.0.0.1", 45000)
+            c.writeStream(c.openStream(true), ByteArray(400), 0, 400, false)
+            p.step()
+            val moved = s.path
+            assertTrue(moved.isRemote(p.clientSource) && moved.amplification.budget() >= 1200, "nothing but the bound holds the challenge")
+
+            fun failed() = p.events[s].orEmpty().filterIsInstance<ConnectionEvent.PathFailed>()
+            assertTrue(p.runUntil(60_000.milliseconds) { failed().isNotEmpty() }, "the validation ends")
+            assertEquals(0, moved.sentChallengeCount, "no challenge left")
+            assertEquals(listOf(moved.id to PathFailureReason.ValidationTimeout), failed().map { it.path to it.reason })
         }
     }
 
@@ -225,5 +342,51 @@ class PathFrameBoundTest {
             }
             assertTrue(s.cc.cwnd - s.cc.bytesInFlight < MIN_WINDOW_DATAGRAM, "the window is full")
         }
+    }
+
+    /** A window the test sets, with no growth, no pacing and no reaction to loss. */
+    private class FixedWindow : CongestionController {
+        override var cwnd: Long = 12_000L
+        override var bytesInFlight: Long = 0L
+        override val sendQuantum: Int get() = 12_000
+
+        override fun onPacketSent(
+            now: TimeMark,
+            bytes: Int,
+        ) {
+            bytesInFlight += bytes
+        }
+
+        override fun onAck(
+            now: TimeMark,
+            sentTime: TimeMark,
+            bytes: Int,
+            smoothedRtt: Duration,
+            appLimited: Boolean,
+        ) {
+            bytesInFlight -= bytes
+        }
+
+        override fun onLoss(
+            now: TimeMark,
+            lostBytes: Int,
+            largestLostSentTime: TimeMark,
+            persistentCongestion: Boolean,
+        ) {
+            bytesInFlight -= lostBytes
+        }
+
+        override fun onEcnCe(
+            now: TimeMark,
+            sentTime: TimeMark,
+        ) = Unit
+
+        override fun onMtuUpdate(maxDatagramSize: Int) = Unit
+
+        override fun onDiscarded(bytes: Int) {
+            bytesInFlight -= bytes
+        }
+
+        override fun pacingRate(smoothedRtt: Duration): Long = 100_000_000L
     }
 }
