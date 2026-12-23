@@ -182,6 +182,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: several collectors of `QuicConnection.datagrams` all keep receiving. When one took a datagram and ended (`first()`), was
+  cancelled, or worked on it for long, the others were not woken for the datagrams after it.
 - QUIC-LB (experimental): one `QuicLbNonceReservation` serves one key and nonce length (in clear, one nonce length), as its
   store holds one mark. An instance that another key or nonce length uses in the process is refused with
   `IllegalArgumentException`; the documentation suggested one file per key, with which a key used with two nonce lengths

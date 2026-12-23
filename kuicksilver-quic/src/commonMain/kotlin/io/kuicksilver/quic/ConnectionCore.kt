@@ -454,7 +454,6 @@ public class ConnectionCore internal constructor(
     public var datagramSender: DatagramSender? = null
     internal val datagramWriter = DatagramWriter()
     internal val datagramQueue = DatagramQueue(config.datagramReceiveQueue)
-    private var datagramsReadableSignalled = false
 
     /** Bytes kept free in a packet next to a full-size datagram, enough for an ACK of a few ranges; larger ACKs go in a packet without the datagram. */
     private val datagramAckReserve = 32
@@ -489,30 +488,23 @@ public class ConnectionCore internal constructor(
         return if (peer >= room) byPacket else minOf(largestDatagramPayload(peer.toInt()), byPacket)
     }
 
-    /** Copies the oldest received datagram into [into] at [offset]; -1 when the queue is empty. */
+    /**
+     * Copies the oldest received datagram into [into] at [offset]; -1 when the queue is empty. The next datagram to arrive
+     * raises [ConnectionEvent.DatagramsReadable] again once the queue has been read empty.
+     */
     public fun readDatagram(
         into: ByteArray,
         offset: Int,
-    ): Int {
-        val n = datagramQueue.poll(into, offset)
-        if (n <
-            0
-        ) {
-            datagramsReadableSignalled = false
-        }
-        return n
-    }
+    ): Int = datagramQueue.poll(into, offset)
 
     internal fun onDatagramFrame(
         data: PacketBuffer,
         off: Int,
         len: Int,
     ) {
+        val first = datagramQueue.size == 0
         if (datagramQueue.push(data, off, len)) datagramsDropped++
-        if (!datagramsReadableSignalled) {
-            datagramsReadableSignalled = true
-            events += ConnectionEvent.DatagramsReadable
-        }
+        if (first) events += ConnectionEvent.DatagramsReadable
     }
 
     internal val connFlow = RecvFlowController(config.initialConnectionWindow, config.maxConnectionWindow)

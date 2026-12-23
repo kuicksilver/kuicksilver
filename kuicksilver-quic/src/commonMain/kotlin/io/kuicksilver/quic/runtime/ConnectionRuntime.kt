@@ -689,7 +689,13 @@ internal class ConnectionRuntime(
     @ExperimentalKuicksilverApi
     override val resetStreamAtEnabled: Boolean get() = resetStreamAtBoth
     override val maxDatagramSize: StateFlow<Int> get() = maxDatagramSizeFlow
+
+    /**
+     * One wake-up for the collectors of [datagrams]: the core reports the first datagram of an empty queue only, and one of
+     * the collectors takes it. It passes it on while others may wait: after its read when more is queued, and when it leaves.
+     */
     private val datagramSignal = Channel<Unit>(Channel.CONFLATED)
+    private val datagramCollectors = kotlin.concurrent.atomics.AtomicInt(0)
 
     /**
      * Applies queued send commands on the loop and flushes; one coroutine per connection, woken per burst. Made and started by
@@ -836,23 +842,30 @@ internal class ConnectionRuntime(
     /** Pull-based: the core's own 128-entry queue is the only buffer, so what nobody collects is dropped there and counted. */
     override val datagrams: Flow<Datagram> get() =
         flow {
-            while (true) {
-                // read into the loop's scratch and copied out on the loop, in one task (EndpointLoop.scratch)
-                val d =
-                    withContext(loop.dispatcher) {
-                        if (finished) {
-                            CLOSED
-                        } else {
-                            val n = core.readDatagram(loop.scratch, 0)
-                            if (n >= 0) loop.scratch.copyOf(n) else null
+            datagramCollectors.fetchAndAdd(1)
+            try {
+                while (true) {
+                    // read into the loop's scratch and copied out on the loop, in one task (EndpointLoop.scratch)
+                    val d =
+                        withContext(loop.dispatcher) {
+                            if (finished) {
+                                CLOSED
+                            } else {
+                                val n = core.readDatagram(loop.scratch, 0)
+                                if (n >= 0 && core.datagramQueue.size > 0 && datagramCollectors.load() > 1) datagramSignal.trySend(Unit)
+                                if (n >= 0) loop.scratch.copyOf(n) else null
+                            }
                         }
+                    if (d === CLOSED) throw closedDeferred.await()
+                    if (d != null) {
+                        emit(Datagram(d))
+                    } else if (datagramSignal.receiveCatching().isClosed) {
+                        throw closedDeferred.await() // failed() closes the signal without a cause
                     }
-                if (d === CLOSED) throw closedDeferred.await()
-                if (d != null) {
-                    emit(Datagram(d))
-                } else if (datagramSignal.receiveCatching().isClosed) {
-                    throw closedDeferred.await() // failed() closes the signal without a cause
                 }
+            } finally {
+                // it may have taken the wake-up and not read (a cancellation); a collector that starts now reads before it waits
+                if (datagramCollectors.fetchAndAdd(-1) > 1) datagramSignal.trySend(Unit)
             }
         }
 

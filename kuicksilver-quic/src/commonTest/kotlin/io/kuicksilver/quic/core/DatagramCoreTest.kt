@@ -245,6 +245,25 @@ class DatagramCoreTest {
         }
     }
 
+    /** The event comes for each datagram that arrives in an empty queue, whether the reader asked once more or not. */
+    @Test fun readableIsRaisedAgainOnceTheQueueWasEmptied() {
+        val p = CorePair()
+        p.use { _ ->
+            assertTrue(p.handshake())
+            val s = Sender()
+            p.client.datagramSender = s
+            val server = p.server!!
+
+            fun raised() = p.serverEvents.count { it is ConnectionEvent.DatagramsReadable }
+            for (i in 1..3) {
+                s.queue += ByteArray(20) { i.toByte() } to i.toLong()
+                assertTrue(p.runUntil(2.seconds) { server.datagramQueue.size == 1 })
+                assertEquals(i, raised())
+                assertEquals(20, server.readDatagram(ByteArray(100), 0))
+            }
+        }
+    }
+
     @Test fun ackedCallback() {
         val p = CorePair()
         p.use { _ ->
