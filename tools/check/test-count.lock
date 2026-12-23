@@ -3910,6 +3910,9 @@ kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancell
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReleaseCoalescingTest.negative_manyClosesRunOneRoundAtATime
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReleaseWakerTest.negative_theWakerIsNotAPipeSink
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReleaseWakerTest.theWakerIsSelectedAtOnce
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ScopedSourceAddressTest.aDestinationKeepsItsZone
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ScopedSourceAddressTest.aLinkLocalDestinationHasTheSourceOfItsOwnInterface
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ScopedSourceAddressTest.negative_aZoneWithoutAnInterfaceHasNoSource
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedTest.aCloseOfTheSelectorIsNoDeath
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedTest.aFailedWaitOnALiveSelectorPassesAsItIs
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedTest.anAcceptOnAListenerClosedBeforeItsSelectorFailsWithAnIOException

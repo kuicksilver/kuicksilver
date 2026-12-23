@@ -620,6 +620,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   0, which the JDK and the Apple and Windows kernels refuse for a UDP connect, so on the desktop JVM, macOS, iOS and
   Windows every source read as undefined and Rules 1, 2, 3, 5, 7 and 9 never decided (an IPv4-only host tried the
   IPv6 answers first). The probe now uses the discard port when the destination carries none (RFC 8305 section 4).
+- Happy Eyeballs on the JVM and Android: the same sort asks for the source address of a link-local IPv6 destination with
+  its zone (`fe80::1%eth0`), as Kotlin/Native did. Without it the address could count as unreachable and was tried last
+  (RFC 6724 section 6, Rule 1), for a name that also has another address (mDNS on a local network).
 - Ktor client: a TLS handshake over TCP, with the origin or an `https://` proxy, is bounded by the connect timeout alone
   (`connectTimeout`, or `HttpTimeout`'s), as documented. It ended after 10 s (`TlsConfig.handshakeTimeout`'s default)
   under any longer connect timeout, and as a `TlsException` or `ProxyTlsException` instead of `ConnectTimeoutException`.
