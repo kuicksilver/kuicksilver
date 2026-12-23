@@ -221,6 +221,36 @@ class TlsDeliveringReadTest {
     @Test fun whatTheSessionHoldsWhenTheTcpSocketFailsIsReadBeforeTheFailure(): Unit =
         heldThenTransportFailure(Meets.TcpSocket, TlsException.Protocol(null, "the transport failed", null))
 
+    /**
+     * End to end, with the session's own input under the relay: the application has read nothing and the server's writes
+     * wait, so the application's channel and the session's input, 1 MiB each, are full when a write meets the peer's
+     * reset. Both are read, then the failure.
+     */
+    @Test fun allTheSessionDecryptedIsReadBeforeTheFailureOfAWrite(): Unit =
+        session { c, s ->
+            val r = c.openReadChannel()
+            s.fill(this, c)
+            s.resetTransport()
+            val w = c.openWriteChannel(autoFlush = true)
+            val chunk = ByteArray(64 shl 10)
+            val wrote = runCatching { withTimeout(20.seconds) { while (true) w.writeFully(chunk, 0, chunk.size) } }
+            assertTrue(wrote.exceptionOrNull() !is kotlinx.coroutines.TimeoutCancellationException, "the write met the reset")
+            var read = 0
+            val end =
+                runCatching {
+                    withTimeout(20.seconds) {
+                        while (true) {
+                            val n = r.readAvailable(chunk, 0, chunk.size)
+                            check(n >= 0) { "a clean end" }
+                            for (i in 0 until n) assertEquals(FILL, chunk[i])
+                            read += n
+                        }
+                    }
+                }.exceptionOrNull()
+            assertTrue(read >= 2 shl 20, "$read bytes read of the 2 MiB decrypted at least")
+            assertTrue(generateSequence(end) { it.cause }.any { it is TlsException }, "then the failure: $end")
+        }
+
     private enum class Meets { WritePump, TcpSocket }
 
     /** [end] null: the held input ends cleanly. */
@@ -530,6 +560,14 @@ class TlsDeliveringReadTest {
             t.output.flush()
         }
 
+        /** Sends [FILL] until its writes wait for [client], which reads nothing. */
+        suspend fun fill(
+            test: CoroutineScope,
+            client: TlsSocket,
+        ) {
+            test.fillUntilStuck(tls.await().output, FILL) { kernelBufferBytes(socket, client) }
+        }
+
         /** Ends the session's output with close_notify. */
         suspend fun closeNotify() {
             tls.await().output.flushAndClose()
@@ -555,6 +593,8 @@ class TlsDeliveringReadTest {
     }
 
     private companion object {
+        const val FILL: Byte = 7
+
         /** The plaintext before the failure: no line end, so a line reader waits past it. */
         val A = ByteArray(100) { 'a'.code.toByte() }
 
