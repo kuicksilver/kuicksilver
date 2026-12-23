@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: the time a device sleeps counts toward `pool { idleTimeout }` and `maxConnectionLifetime` on the JVM too, and
+  toward the 10 s of quiet after which an HTTP/2 connection is checked with a PING before it takes a request, on every
+  platform. A laptop that woke up used connections its servers had closed hours before.
 - Ktor client: with `http3 { earlyData { enabled } }` a resumed HTTP/3 connection no longer goes to an address that never
   answered. The first address of the name (IPv6 as a rule) could send 0-RTT and won the address race before the server had
   said anything, so on a host whose IPv6 leads nowhere every request after a reconnect waited for the connect timeout and

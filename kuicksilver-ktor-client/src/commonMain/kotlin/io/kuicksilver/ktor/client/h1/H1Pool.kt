@@ -2652,6 +2652,7 @@ internal class H1Pool(
                                     // sends is read and dropped, so its close_notify is not held behind it
                                     closeTransportGracefully = { closeOrderly(tls, rawOut, tcp, dropInput = true) },
                                     onChange = { h2.bump(key) },
+                                    idleClock = clock,
                                     // RFC 9113 section 9.2.1: "An endpoint MUST treat a TLS renegotiation as a connection error
                                     // (Section 5.4.1) of type PROTOCOL_ERROR"; the TLS layer ends the input of an h2 connection
                                     // at the server's HelloRequest (TLS 1.2 only) and says so. Section 9.2.3: "HTTP/2 clients MUST
@@ -2779,6 +2780,7 @@ internal class H1Pool(
                             // the last GOAWAY is in rawOut: it goes out, then the FIN (RFC 9113 sections 5.4.1 and 6.8)
                             closeTransportGracefully = { closeOrderly(null, rawOut, tcp) },
                             onChange = { h2.bump(key) },
+                            idleClock = clock,
                             prefaceTimeout =
                                 (data.baseConnectTimeoutMillis(config).milliseconds - connectStarted.elapsedNow())
                                     .coerceAtLeast(1.milliseconds),
@@ -2940,17 +2942,14 @@ internal fun ResolvedProxy.tunnels(data: HttpRequestData): Boolean =
         data.attributes.contains(io.ktor.client.plugins.websocket.WEBSOCKETS_KEY)
 
 /**
- * Milliseconds on the boot clock ([io.kuicksilver.ktor.client.bootTimeMillis]) since this call, for idle and lifetime
- * expiry: a connection ages while the device sleeps, as it does at the peer.
+ * Milliseconds since this call on [io.kuicksilver.ktor.client.AgeClock], for idle and lifetime expiry: a connection ages
+ * while the device sleeps, as it does at the peer.
  */
 internal fun monotonicMillis(): () -> Long {
-    val start =
+    val clock =
         io.kuicksilver.ktor.client
-            .bootTimeMillis()
-    return {
-        io.kuicksilver.ktor.client
-            .bootTimeMillis() - start
-    }
+            .AgeClock()
+    return { clock.millis() }
 }
 
 /** The pool limits of this configuration; validates them. */

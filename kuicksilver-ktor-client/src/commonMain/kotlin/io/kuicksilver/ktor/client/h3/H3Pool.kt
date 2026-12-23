@@ -729,9 +729,23 @@ internal class MonotonicMillis {
     @kotlin.concurrent.Volatile
     internal var aheadForTest: Long = 0
 
+    /** Where the boot clock stops in sleep (the JVM); null elsewhere, where one direct call does. */
+    private val age =
+        if (io.kuicksilver.ktor.client.bootClockCountsSleep) {
+            null
+        } else {
+            io.kuicksilver.ktor.client
+                .AgeClock()
+        }
+
     operator fun invoke(): Long =
-        io.kuicksilver.ktor.client
-            .bootTimeMillis() - origin + aheadForTest
+        (
+            age?.millis()
+                ?: (
+                    io.kuicksilver.ktor.client
+                        .bootTimeMillis() - origin
+                )
+        ) + aheadForTest
 }
 
 /**

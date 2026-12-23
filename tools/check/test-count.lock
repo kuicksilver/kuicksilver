@@ -3575,6 +3575,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.DnsMessage
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.anEntryEndsWhenItsClockPassesTheTtl
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.exchangeSourceBuildsRfc8484Query
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_aLocalhostNameIsAnsweredWithNoRecordsAndNeverAsked
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_aSleepTheBootClockMissedAgesAConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_aSleepTheBootClockMissedStillEndsAnEntry
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_cacheBytesAreBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_exchangeThatFailsOrAnswersAnotherQuestionIsAFailedLookup
