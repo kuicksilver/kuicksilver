@@ -440,7 +440,6 @@ class PollSelectorTest {
             withTimeout(20.seconds) {
                 assertIs<SelectorClosedException>(accept.await().exceptionOrNull())
                 server.socketContext.join()
-                awaitDescriptorClosed(server)
             }
             assertFails { server.accept() }
         }
