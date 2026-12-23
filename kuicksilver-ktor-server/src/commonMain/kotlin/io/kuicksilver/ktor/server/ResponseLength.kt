@@ -19,15 +19,17 @@ internal fun responseHasNoContent(
 /**
  * Makes the framing fields of a response head say the length of what goes out, on one line at most, before the head is
  * built; the same over HTTP/1.1, HTTP/2 and HTTP/3. Returns the length declared, null for none. Ktor appends its own
- * Content-Length (or `Transfer-Encoding: chunked`) next to whatever the application set, and [empty] is the content Ktor
- * committed when it has none.
+ * Content-Length (or `Transfer-Encoding: chunked`) next to whatever the application set. [content] is what Ktor committed the
+ * response with, null when the engine answers without any; [chunked] says that the protocol carries a Transfer-Encoding.
  *
  * - A 1xx and a 204 say none (RFC 9110 section 8.6: "A server MUST NOT send a Content-Length header field in any response
  *   with a status code of 1xx (Informational) or 204 (No Content)"). A 205 says 0: its content is dropped, and it is not one
  *   of the responses RFC 9112 section 6.3 ends with their head.
- * - Content Ktor gave a Transfer-Encoding has no length known ahead, whatever the application said before: a plugin may have
- *   changed it since (a compression), and HTTP/1.1 forbids both fields together (RFC 9112 section 6.2). No Content-Length
- *   goes out then, on HTTP/2 and HTTP/3 too, where the Transfer-Encoding itself is left out.
+ * - HTTP/1.1 forbids a Content-Length next to the Transfer-Encoding Ktor gives content without a length of its own (RFC
+ *   9112 section 6.2), so none goes out there. HTTP/2, HTTP/3 and an HTTP/1.0 client get no Transfer-Encoding: the length
+ *   the application said goes out (RFC 9110 section 8.6: "in the absence of Transfer-Encoding, an origin server SHOULD send
+ *   a Content-Length header field when the content size is known"), and the content is held to it. Not with a coding applied
+ *   to the content after the application said it (a compression, [lengthLostToACoding]): it is the length of something else.
  * - A response to HEAD and a 304 say the length the GET (or the 200) would have had, or none (RFC 9110 section 8.6). The
  *   `0` Ktor appends for an empty content of unknown length says neither: it goes. So does the application's length when a
  *   coding was applied to the content after it, and lines that do not say one length.
@@ -38,31 +40,36 @@ internal fun responseHasNoContent(
 internal fun HeadersBuilder.settleContentLength(
     status: Int,
     head: Boolean,
-    empty: OutgoingContent.NoContent? = null,
+    content: OutgoingContent?,
+    chunked: Boolean = false,
 ): Long? {
     if (responseHasNoContent(status, head = false)) remove(HttpHeaders.TransferEncoding)
     val length =
         when {
-            status in 100..199 || status == 204 || contains(HttpHeaders.TransferEncoding) -> null
+            status in 100..199 || status == 204 -> null
             status == 205 -> 0L
-            head || status == 304 -> oneLength(lengthsOfTheGet(status, empty))
+            (chunked && contains(HttpHeaders.TransferEncoding)) || content?.lengthLostToACoding() == true -> null
+            head || status == 304 -> oneLength(lengthsOfTheGet(status, content as? OutgoingContent.NoContent))
             else -> oneContentLength()
         }
     if (length == null) remove(HttpHeaders.ContentLength) else this[HttpHeaders.ContentLength] = length.toString()
     return length
 }
 
-/** The Content-Length lines of a response to HEAD or a 304 without what Ktor or a coding made of the application's. */
+/**
+ * A coding was applied to this content, and its length is not known since: Ktor's Compression leaves the length out of the
+ * content it wraps, and AutoHeadResponse keeps that content's fields.
+ */
+private fun OutgoingContent.lengthLostToACoding(): Boolean =
+    contentLength == null && headers.contains(HttpHeaders.ContentEncoding) && !headers.contains(HttpHeaders.ContentLength)
+
+/** The Content-Length lines of a response to HEAD or a 304 without the `0` Ktor appends for [empty] content. */
 private fun HeadersBuilder.lengthsOfTheGet(
     status: Int,
     empty: OutgoingContent.NoContent?,
 ): List<String> {
     val lines = getAll(HttpHeaders.ContentLength).orEmpty()
     val lengthUnknown = empty != null && empty.contentLength == null
-    // Ktor's Compression leaves the length out of the content it wraps, and AutoHeadResponse keeps that content's fields
-    if (lengthUnknown && empty.headers.contains(HttpHeaders.ContentEncoding) && !empty.headers.contains(HttpHeaders.ContentLength)) {
-        return emptyList()
-    }
     val ktorsZero = lines.lastOrNull()?.trim() == "0" && (lengthUnknown || lines.size > 1 || status == 304)
     return if (ktorsZero) lines.dropLast(1) else lines
 }

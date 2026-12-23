@@ -118,11 +118,16 @@ internal open class H2Response(
             }
         }
 
-    /** Sends the head; [endStream] when no content follows, [empty] the content Ktor committed when the response has none. */
-    private fun sendHead(
-        endStream: Boolean,
-        empty: OutgoingContent.NoContent? = null,
-    ) {
+    /** What Ktor committed the response with. */
+    private var committed: OutgoingContent? = null
+
+    override suspend fun respondOutgoingContent(content: OutgoingContent) {
+        committed = content
+        super.respondOutgoingContent(content)
+    }
+
+    /** Sends the head; [endStream] when no content follows. */
+    private fun sendHead(endStream: Boolean) {
         check(!answered) { "the response head was sent already" }
         if (statusCode.value in 100..199) {
             // RFC 9113 section 8.6: no 101 over HTTP/2, and a 1xx is interim, never a final response: an application that
@@ -138,7 +143,7 @@ internal open class H2Response(
         // one content-length at most, the content's; lines that disagree fail the call before the head goes out, and so does a
         // head that would end the stream after declaring content (RFC 9113 section 8.1.1)
         val declared =
-            headersBuilder.settleContentLength(statusCode.value, call.request.local.method == HttpMethod.Head, empty) ?: -1L
+            headersBuilder.settleContentLength(statusCode.value, call.request.local.method == HttpMethod.Head, committed) ?: -1L
         if (endStream && declared > 0 && !hasNoContent()) mismatch("no content, content-length $declared")
         // RFC 7838 section 3: "servers SHOULD instead send an ALTSVC frame (Section 4)", and "despite this recommendation,
         // Alt-Svc header fields remain valid in responses delivered over HTTP/2": the frame (once per origin and value)
@@ -232,7 +237,7 @@ internal open class H2Response(
     }
 
     override suspend fun respondNoContent(content: OutgoingContent.NoContent) {
-        sendHead(endStream = true, empty = content)
+        sendHead(endStream = true)
     }
 
     /**

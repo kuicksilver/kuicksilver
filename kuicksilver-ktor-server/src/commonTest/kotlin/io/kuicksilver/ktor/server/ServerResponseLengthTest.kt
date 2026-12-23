@@ -151,6 +151,18 @@ class ServerResponseLengthTest {
                 call.response.header(HttpHeaders.ContentLength, SIZE.toString())
                 call.respondBytesWriter { writeFully(ByteArray(SIZE) { it.toByte() }) }
             }
+            get("/streamed-too-short") {
+                call.response.header(HttpHeaders.ContentLength, "${SIZE + 1}")
+                call.respondBytesWriter { writeFully(ByteArray(SIZE)) }
+            }
+            get("/streamed-too-long") {
+                call.response.header(HttpHeaders.ContentLength, "${SIZE - 1}")
+                call.respondBytesWriter { writeFully(ByteArray(SIZE)) }
+            }
+            get("/streamed-disagree") {
+                for (n in listOf(SIZE, SIZE + 1)) call.response.header(HttpHeaders.ContentLength, "$n")
+                call.respondBytesWriter { writeFully(ByteArray(SIZE)) }
+            }
             get("/bytes-with-length") {
                 call.response.header(HttpHeaders.ContentLength, SIZE.toString())
                 call.respondBytes(ByteArray(SIZE) { it.toByte() })
@@ -370,15 +382,44 @@ class ServerResponseLengthTest {
                     assertEquals(SIZE / 2, a.content.size, what)
                 }
             }
-            each(port, "/streamed-with-length", protocols = Protocol.entries) { what, a ->
-                assertEquals(emptyList(), a.lengths, what)
-                assertTrue(a.complete, what)
-                assertEquals(SIZE, a.content.size, what)
-            }
             each(port, "/bytes-with-length") { what, a ->
                 assertEquals(listOf(SIZE.toString()), a.lengths, what)
                 assertEquals(SIZE, a.content.size, what)
             }
+        }
+
+    /**
+     * RFC 9110 section 8.6: "in the absence of Transfer-Encoding, an origin server SHOULD send a Content-Length header field
+     * when the content size is known prior to sending the complete header section". The application says it in a header, next
+     * to content without a length of its own and without a coding: it goes out where Ktor's `chunked` does not.
+     */
+    @Test fun aLengthTheApplicationSaysOfStreamedContentGoesOut() =
+        lengthTest { port ->
+            each(port, "/streamed-with-length", protocols = Protocol.entries) { what, a ->
+                assertEquals(if (what.startsWith("H1 ")) emptyList() else listOf(SIZE.toString()), a.lengths, what)
+                assertTrue(a.complete, what)
+                assertEquals(SIZE, a.content.size, what)
+            }
+            // the length says where the content ends, so an HTTP/1.0 connection goes on after it (RFC 9112 section 9.3)
+            val request = "GET /streamed-with-length HTTP/1.0\r\nHost: server.test\r\n"
+            val two = rawHttp(port, "${request}Connection: keep-alive\r\n\r\n${request}Connection: close\r\n\r\n")
+            assertEquals(2, Regex("HTTP/1.1 200 OK\r\n").findAll(two).count())
+            assertFalse("transfer-encoding" in two.lowercase())
+        }
+
+    /** The content is held to it then, and lines that disagree fail the response, as with a length of the content's own. */
+    @Test fun negative_aWrongLengthTheApplicationSaysOfStreamedContentIsNoCompleteResponse() =
+        lengthTest { port ->
+            val protocols = listOf(Protocol.H2, Protocol.H3)
+            for (path in listOf("/streamed-too-short", "/streamed-too-long", "/streamed-disagree")) {
+                each(port, path, protocols = protocols) { what, a -> assertFalse(a.complete, what) }
+                // `chunked` says where the content ends, and the header does not go out
+                each(port, path, protocols = listOf(Protocol.H1)) { what, a ->
+                    assertEquals(emptyList(), a.lengths, what)
+                    assertTrue(a.complete, what)
+                }
+            }
+            each(port, "/streamed-disagree", protocols = protocols) { what, a -> assertEquals(null, a.lengths, what) }
         }
 
     /**
@@ -396,6 +437,7 @@ class ServerResponseLengthTest {
                     Triple("/bytes-with-length", Halves.name, emptyList()),
                     Triple("/streamed-with-length", Halves.name, emptyList()),
                     Triple("/bytes-with-length", null, listOf(SIZE.toString())),
+                    Triple("/streamed-with-length", null, listOf(SIZE.toString())),
                     Triple("/head-length", null, listOf("1234")),
                     Triple("/head-disagree", null, emptyList()),
                 )

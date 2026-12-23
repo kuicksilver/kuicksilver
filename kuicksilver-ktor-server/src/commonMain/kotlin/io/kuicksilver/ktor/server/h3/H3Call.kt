@@ -305,14 +305,17 @@ internal open class H3Response(
 
     private fun hasNoContent(): Boolean = responseHasNoContent(statusCode.value, call.request.local.method == HttpMethod.Head)
 
-    /** Sends the head, once; [empty] is the content Ktor committed when the response has none. */
-    private suspend fun start(empty: OutgoingContent.NoContent? = null): Http3ResponseWriter =
+    /** What Ktor committed the response with. */
+    private var committed: OutgoingContent? = null
+
+    /** Sends the head, once. */
+    private suspend fun start(): Http3ResponseWriter =
         writer ?: run {
             // an alternative is authoritative for its origin and may clear it (RFC 7838 section 2.2): the engine's `clear`
             // on every response that does not carry its own Alt-Svc, a 421 excepted, as on HTTP/1.1
             if (headersBuilder["Alt-Svc"] == null && statusCode.value != 421) altSvc()?.let { headersBuilder.append("Alt-Svc", it) }
             // one content-length at most, the content's; lines that disagree fail the call before the head goes out
-            headersBuilder.settleContentLength(statusCode.value, call.request.local.method == HttpMethod.Head, empty)
+            headersBuilder.settleContentLength(statusCode.value, call.request.local.method == HttpMethod.Head, committed)
             @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
             val marked = call.attributes.getOrNull(io.kuicksilver.ktor.server.NeverIndexKey).orEmpty()
             h3.respond(statusCode.value, h3Headers().let { if (marked.isEmpty()) it else it.withNeverIndexed(*marked.toTypedArray()) })
@@ -333,6 +336,7 @@ internal open class H3Response(
      * writing or wait was cancelled (the handler's own timeout, the call's end) is cut at once, as over HTTP/2.
      */
     override suspend fun respondOutgoingContent(content: OutgoingContent) {
+        committed = content
         try {
             super.respondOutgoingContent(content)
         } catch (e: Throwable) {
@@ -357,7 +361,7 @@ internal open class H3Response(
     }
 
     override suspend fun respondNoContent(content: OutgoingContent.NoContent) {
-        start(content).finish()
+        start().finish()
     }
 
     /**

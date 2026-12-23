@@ -220,7 +220,7 @@ internal class H1Response(
             // as bytes in hand: a length other than 0 is not this content's, and nothing of it goes out ([refuseWrongLength])
             requireLength(0)
         }
-        sendResponseMessage(contentReady = true, empty = content)
+        sendResponseMessage(contentReady = true)
         output.flushAndClose()
     }
 
@@ -273,6 +273,7 @@ internal class H1Response(
             upgraded?.complete(false)
         }
 
+        committed = sent
         try {
             super.respondOutgoingContent(sent)
         } catch (cause: Throwable) {
@@ -319,11 +320,10 @@ internal class H1Response(
         this.statusCode = statusCode
     }
 
-    /** Sends the head; [empty] is the content Ktor committed when the response has none. */
-    private suspend fun sendResponseMessage(
-        contentReady: Boolean,
-        empty: OutgoingContent.NoContent? = null,
-    ) {
+    /** What Ktor committed the response with. */
+    private var committed: OutgoingContent? = null
+
+    private suspend fun sendResponseMessage(contentReady: Boolean) {
         if (statusCode.value in 100..199 && !switching) replaceFinalInterim()
         if (call.request.local.method.value == "CONNECT" && statusCode.value in 200..299) refuseTunnel()
         // HTTP/3 on the same port is announced (or withdrawn with `clear`, RFC 7838 section 3) on every response that does not
@@ -347,21 +347,19 @@ internal class H1Response(
         ) {
             announceClose()
         }
-        // one Content-Length at most, the content's; lines that disagree fail the response before its head goes out. Before the
-        // HTTP/1.0 case below takes the Transfer-Encoding out: content Ktor frames with `chunked` has no length known ahead
-        // for an HTTP/1.0 client either
-        contentLength =
-            orRefuse { headersBuilder.settleContentLength(statusCode.value, call.request.local.method == HttpMethod.Head, empty) }
+        // one Content-Length at most, the content's; lines that disagree fail the response before its head goes out
+        val http10 = HttpProtocolVersion.parse(call.request.local.version) == HttpProtocolVersion.HTTP_1_0
+        val head = call.request.local.method == HttpMethod.Head
+        contentLength = orRefuse { headersBuilder.settleContentLength(statusCode.value, head, committed, chunked = !http10) }
         // RFC 9110 section 6.6.1: an origin server with a clock MUST send Date (2xx to 4xx; MAY in 5xx)
         if (statusCode.value >= 200 && !headersBuilder.contains(HttpHeaders.Date)) headersBuilder.append(HttpHeaders.Date, httpDateNow())
-        if (HttpProtocolVersion.parse(call.request.local.version) == HttpProtocolVersion.HTTP_1_0 &&
-            headersBuilder.contains(HttpHeaders.TransferEncoding)
-        ) {
+        if (http10 && headersBuilder.contains(HttpHeaders.TransferEncoding)) {
             // HTTP/1.0 request: a server MUST NOT send Transfer-Encoding (RFC 9112 section 6.1). A body of unknown length
-            // (Ktor asked for chunked) goes out raw and the close delimits it (section 6.3 item 8), which `Connection:
-            // close` announces (section 9.6), whatever the request's keep-alive; a response without content needs no close
+            // (Ktor asked for chunked, and the application said none) goes out raw and the close delimits it (section 6.3
+            // item 8), which `Connection: close` announces (section 9.6), whatever the request's keep-alive; a response
+            // without content needs no close
             headersBuilder.remove(HttpHeaders.TransferEncoding)
-            if (!hasNoContent()) announceClose()
+            if (!hasNoContent() && contentLength == null) announceClose()
         }
         // a server that sends the "close" option MUST initiate the close after this response and MUST NOT process any
         // further request on the connection (RFC 9112 section 9.6); a 101 hands the connection to the new protocol

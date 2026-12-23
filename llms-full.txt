@@ -2148,9 +2148,9 @@ than `websocket`; WebSockets come over HTTP/2 too ([WebSockets over HTTP/2](http
 `Expect: 100-continue` gets an interim 100 as the handler starts (RFC 9110 §10.1.1: immediate), unless the request has no
 content; another expectation is answered 417 when the handler reads the body. Content that does not match the
 response's `Content-Length` is never sent as a complete response (the stream is reset). For content streamed with a known
-length, pass it as `contentLength` (`call.respondBytesWriter(contentLength = n) { }`): a `Content-Length` header set on the
-call next to content without one is left out, on every protocol, since a plugin (Compression) may have changed the
-content. A streamed response returns to the handler once its content has gone out, and throws if it could not (over HTTP/3
+length, pass it as `contentLength` (`call.respondBytesWriter(contentLength = n) { }`). A `Content-Length` header set on the
+call next to content without one goes out over HTTP/2 and HTTP/3 only (Ktor frames such content with `chunked` over
+HTTP/1.1, which excludes it), and not when Compression changed the content. A streamed response returns to the handler once its content has gone out, and throws if it could not (over HTTP/3
 too, as over HTTP/1.1). A 1xx as the final status goes out as a 500. A call that ends without a response resets its stream; one
 stream's failure (a client's reset, a handler's exception) never affects the others on the connection.
 
