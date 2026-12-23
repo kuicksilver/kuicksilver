@@ -4149,6 +4149,7 @@ kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNa
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.readBackoffDoublesToEightTimesAndStartsOverAfterData
 kuicksilver-ktor-network/src/posixTest	io.kuicksilver.ktor.network.CloseOnExecTest.everyDescriptorIsNonBlockingAndCloseOnExec
 kuicksilver-ktor-network/src/posixTest	io.kuicksilver.ktor.network.HardStopCloseTest.aSocketWhoseJobWasCancelledStillClosesItsDescriptor
+kuicksilver-ktor-server/src/appleTest	io.kuicksilver.ktor.server.StopSignalAppleTest.sigtermStopsTheServerWhileEveryHandlerBlocks
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.AcceptFailureReporterTest.firstFailureIsLoggedThenAtMostOncePerInterval
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.AcceptFailureReporterTest.refusalLineSaysHowManyWereLeftOut
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.AcceptLoopTest.cancellationDuringTheBackoffEndsTheLoop
@@ -4253,6 +4254,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeaders
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeadersTest.ownHostFieldKeptAndNoneWithoutAuthority
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.RequestHeadersTest.splitCookiesJoinedTheSameOnEveryPath
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerBlockedHandlersTest.bodiesReachHandlersThatBlockEveryThread
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerBlockedHandlersTest.embeddedServerStopsWhileEveryHandlerBlocks
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerBlockedHandlersTest.framesReachWebSocketHandlersThatBlockEveryThread
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerBlockedHandlersTest.framesReachWebSocketHandlersThatBlockEveryThreadOverHttp2
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerBlockedHandlersTest.framesReachWebSocketHandlersThatBlockEveryThreadOverHttp3

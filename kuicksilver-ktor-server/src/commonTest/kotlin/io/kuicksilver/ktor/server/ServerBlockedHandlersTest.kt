@@ -55,7 +55,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlinx.io.IOException
 import kotlin.test.BeforeTest
@@ -81,8 +83,19 @@ class ServerBlockedHandlersTest {
     /** Ends every blocked handler: a test that failed must not leave the process without its threads. */
     private val over = Job()
 
-    /** Blocks the calling thread for [wait], as a blocking stream or driver does. */
-    private fun <T> blocking(wait: suspend () -> T): T {
+    /**
+     * Blocks the calling thread for [wait], as a blocking stream or driver does. Where calls have threads beside
+     * `Dispatchers.IO` ([callDispatcher]) it blocks one of `Dispatchers.IO` as well: neither may hold up the engine.
+     */
+    private fun <T> blocking(wait: suspend () -> T): T =
+        if (callDispatcher === Dispatchers.IO) {
+            blockingCallThread(wait)
+        } else {
+            runBlocking { withContext(Dispatchers.IO) { blockingCallThread(wait) } }
+        }
+
+    /** Blocks the calling thread only. */
+    private fun <T> blockingCallThread(wait: suspend () -> T): T {
         blocked.update { it + 1 }
         try {
             return runBlocking {
@@ -446,6 +459,72 @@ class ServerBlockedHandlersTest {
             }
         }
 
+    /**
+     * `EmbeddedServer.stop`, which Ktor's shutdown hook calls too, while handlers block every thread calls have: it reaches
+     * the engine in spite of what Ktor does before that.
+     */
+    @Test fun embeddedServerStopsWhileEveryHandlerBlocks() = stopsWhileEveryHandlerBlocks { it.stop(GRACE, TIMEOUT) }
+
+    /**
+     * [stop], a stop with [GRACE] and [TIMEOUT] that blocks its thread, while handlers block every thread calls have: the
+     * client gets GOAWAY and the end of its connection, the stop returns and new connections are refused, all while the
+     * handlers still block. A stop that hangs ends with the handlers, which fails the test.
+     */
+    internal fun stopsWhileEveryHandlerBlocks(stop: (Server) -> Unit) =
+        serverTest {
+            val release = Job()
+            val deadlines: KuicksilverApplicationEngine.Configuration.() -> Unit = {
+                shutdownGracePeriod = GRACE
+                shutdownTimeout = TIMEOUT
+            }
+            val (server, port) =
+                h2TlsServer(deadlines) {
+                    routing { get("/") { call.respondText(blockingCallThread { release.join().let { "done" } }) } }
+                }
+            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+            try {
+                RawH2Client.connect(port).use { client ->
+                    client.preface()
+                    repeat(IO_THREADS) { client.headers(1 + 2 * it, RawH2Client.get()) }
+                    awaitAllBlocked()
+                    val stopped = CompletableDeferred<Unit>()
+                    scope.launch {
+                        withTimeoutOrNull(20.seconds) { stopped.await() } ?: over.complete()
+                    }
+                    scope.launch {
+                        stop(server)
+                        stopped.complete(Unit)
+                    }
+                    assertNotNull(client.await(20.seconds) { it.type == RawFrame.GOAWAY })
+                    client.readToEnd(20.seconds)
+                    withTimeout(20.seconds) {
+                        stopped.await()
+                        awaitRefused(port)
+                    }
+                    assertEquals(IO_THREADS, blocked.value, "the handlers still block")
+                }
+            } finally {
+                over.complete()
+                scope.cancel()
+                server.stopSuspend(100, 2_000)
+            }
+        }
+
+    /** Until nothing listens on the TCP [port] any more. */
+    private suspend fun awaitRefused(port: Int) {
+        val selector = engineSelector(Dispatchers.IO)
+        try {
+            while (true) {
+                val refused = runCatching { connectTcp(selector, InetSocketAddress("127.0.0.1", port)).close() }.exceptionOrNull()
+                if (refused is IOException) return
+                refused?.let { throw it }
+                yield()
+            }
+        } finally {
+            selector.close()
+        }
+    }
+
     /** Until both a TCP listener and a UDP socket bind [port]. */
     private suspend fun awaitPortFree(port: Int) {
         val selector = engineSelector(Dispatchers.IO)
@@ -466,3 +545,7 @@ class ServerBlockedHandlersTest {
 
 /** The threads plain `Dispatchers.IO` has (a JVM on a host with more cores has as many as cores). */
 private const val IO_THREADS = 64
+
+/** The deadlines of a stop while handlers block, in milliseconds. */
+private const val GRACE = 500L
+private const val TIMEOUT = 1_500L

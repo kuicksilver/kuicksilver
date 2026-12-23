@@ -686,13 +686,14 @@ public class KuicksilverApplicationEngine(
     /**
      * The engine's own work: the server's job and its stop, the accept loops, the HTTP/1.1 pipelines with their deadlines, the
      * HTTP/2 connections, the dispatch of requests. A view of `Dispatchers.IO` with a limit of its own, not counted among the
-     * 64 threads the calls run on ([userDispatcher]): handlers may block every one of those, and may block them until the
-     * engine delivers a request's body or its deadline. Nothing the application may block in is run here.
+     * 64 threads of `Dispatchers.IO` nor those the calls run on ([userDispatcher]): handlers may block every one of those,
+     * and may block them until the engine delivers a request's body or its deadline. Nothing the application may block in is
+     * run here.
      */
     internal val engineDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(ENGINE_THREADS, "kuicksilver-server")
 
-    /** Where calls run: handlers may block. */
-    internal val userDispatcher: CoroutineDispatcher = Dispatchers.IO
+    /** Where calls run: handlers may block ([callDispatcher]). */
+    internal val userDispatcher: CoroutineDispatcher = callDispatcher
     private val startupJob: CompletableDeferred<Unit> = CompletableDeferred()
     private val stopRequest: CompletableJob = Job()
 
@@ -1193,6 +1194,14 @@ public class KuicksilverApplicationEngine(
     /** TCP connections closed at accept because their address held `tcp { maxConnectionsPerIp }` ([TcpLimits]). */
     internal val refusedPerIp = kotlinx.coroutines.flow.MutableStateFlow(0L)
 }
+
+/**
+ * Where the calls of every engine run. On the JVM and Android `Dispatchers.IO` itself, as in Ktor's own engines, so a
+ * handler's `withContext(Dispatchers.IO)` stays on its thread and `kotlinx.coroutines.io.parallelism` raises the number of
+ * handlers that may block at once. On Kotlin/Native a view beside it: Ktor's `EmbeddedServer.stop` there, which its signal
+ * handler runs too, needs a thread of `Dispatchers.IO` before it calls the engine, and must not wait for handlers to end.
+ */
+internal expect val callDispatcher: CoroutineDispatcher
 
 /** `EngineSSLConnectorConfig` (JVM `sslConnector {}`) as a Kuicksilver connector; null on platforms without it. */
 internal expect fun platformTlsConnector(c: EngineConnectorConfig): KuicksilverTlsConnector?

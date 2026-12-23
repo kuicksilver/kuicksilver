@@ -370,8 +370,8 @@ and `observability { }`. Values are checked when the server starts. Guide: [Serv
 | `shutdownGracePeriod`, `shutdownTimeout` (Ktor) | | Ktor's | 0.2.0 | stable | | `stop` sends GOAWAY and shuts the HTTP/3 endpoints down with the grace period ([Graceful stop](server.md#graceful-stop)) |
 
 Ktor's `connectionGroupSize`, `workerGroupSize` and `callGroupSize` are not used: calls run on `Dispatchers.IO`
-(64 threads, or as many as the JVM has cores if that is more), and the engine's own work (sockets, protocols, deadlines, the
-stop) on threads that are not counted among those, so handlers that block all of them hold up only other calls. Ktor's
+(64 threads, or as many as the JVM has cores if that is more; on Kotlin/Native on 64 threads beside those of
+`Dispatchers.IO`), and the engine's own work (sockets, protocols, deadlines, the stop) on threads that are not counted among those, so handlers that block all of them hold up only other calls. Ktor's
 own connectors (`port = …`, `connector { }`) serve TLS once `tls { }` has an identity, and bind as Ktor says (`0.0.0.0`
 by default). The deployment port of `EngineMain` without `ktor.deployment.host` (or `-host`) binds every interface as a
 `tlsConnector { }` without a `host` does ([HOCON keys](#hocon-keys)). A connector bound to `::` is reported with that

@@ -519,9 +519,17 @@ after it began at most. As in Ktor's CIO engine, a stop with the timeout equal t
 while the sockets cut at the grace deadline are still closing, so pass a `timeoutMillis` above the grace period where a
 restart binds the same port at once.
 
-Handlers that block all the threads calls run on (`Dispatchers.IO`) do not hold up `EmbeddedServer.stop` or its deadlines.
-Ktor's `EmbeddedServer.stopSuspend` needs one of those threads before it reaches the engine: use `stop` where handlers
-may block them all.
+Handlers that block all the threads calls run on do not hold up `EmbeddedServer.stop` or its deadlines. Ktor itself needs a
+thread of `Dispatchers.IO` before some stops reach the engine, though:
+
+- **JVM and Android:** `EmbeddedServer.stopSuspend` does, and calls run on `Dispatchers.IO`. Use `stop`, which needs none,
+  where handlers may block all of its threads.
+- **Kotlin/Native:** `stop` and `stopSuspend` both do. Calls have 64 threads of their own there, so handlers that block those
+  do not matter, but code that blocks all of `Dispatchers.IO` itself (`withContext(Dispatchers.IO) { … }` around blocking
+  calls) holds both up until it ends, and the stop on SIGTERM with them. The engine's own stop,
+  `server.engine.stop(gracePeriodMillis, timeoutMillis)`, needs no such thread: call it first where that can happen.
+
+A blocked thread cannot be cancelled: once the stop has returned, `start(wait = true)` still waits for the handlers that block.
 
 ### Stopping on SIGTERM
 
