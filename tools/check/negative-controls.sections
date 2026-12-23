@@ -829,6 +829,8 @@
 3.25 negative_keysOutOfOrderIsMalformed
 3.6 negative_ktorsOpenReadChannelOnATlsSocketIsRefused
 3.25 negative_labelOver63IsMalformed
+3.2 negative_largeBytesResponseOverHttp1FitsAHeapWithoutRoomForACopy
+3.2 negative_largeBytesResponseOverHttp3FitsAHeapWithoutRoomForACopy
 3.23 negative_largeDeclaredFrameIsBufferedAsItArrives
 3.17 negative_latin1UpperBoundary
 3.7 negative_lbKeyClosedOrMisused

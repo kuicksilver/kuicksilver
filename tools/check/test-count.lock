@@ -5199,6 +5199,8 @@ kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.LoopbackSquatterT
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.NodeH2WebSocketInteropTest.nodeClientAgainstOurServer
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.NodeH2WebSocketInteropTest.ourClientAgainstNodeServer
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.RespondBytesHeapJvmTest.negative_largeBytesResponseFitsAHeapWithoutRoomForACopy
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.RespondBytesHeapJvmTest.negative_largeBytesResponseOverHttp1FitsAHeapWithoutRoomForACopy
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.RespondBytesHeapJvmTest.negative_largeBytesResponseOverHttp3FitsAHeapWithoutRoomForACopy
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerDefaultAlpnJvmTest.alpnOrderIsH2ThenHttp11
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerDefaultAlpnJvmTest.defaultTlsConnectorNegotiatesH2
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.ServerH2JdkClientTest.jdkClientOverH2

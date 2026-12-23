@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>127 controls in 47 test classes</summary>
+<details><summary>129 controls in 48 test classes</summary>
 
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
@@ -61,6 +61,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `QuicSniTest`: `negative_aHotSetOfAnswersSurvivesManyOthers`, `negative_answersNeverEvictTheBaseConfigurationsContexts`, `negative_selectionsThatAreNeverAppliedLeakNoContext`, `negative_theAnswerCacheIsBounded`
 - `ReassemblerTest`: `negative_bufferSizesStayWithinOneBufferAtTheBoundOfTheWindow`
 - `RefusalReportTest`: `negative_aFloodOfRefusalsIsBoundedPerSecond`, `negative_anUnknownVersionIsNotReported`, `negative_noListenerKeepsNothing`
+- `RespondBytesHeapJvmTest`: `negative_largeBytesResponseOverHttp1FitsAHeapWithoutRoomForACopy`, `negative_largeBytesResponseOverHttp3FitsAHeapWithoutRoomForACopy`
 - `ResumptionBackoffTest`: `negative_theHostListIsBounded`
 - `RetiredFinalSizesTest`: `negative_keepsNoMoreThanItsBoundAndForgetsTheOldestFirst`, `negative_removedStreamsAreForgottenAndTheRestKeepTheirAge`, `negative_removingEverythingLeavesAnEmptyRecordThatStillWorks`
 - `SendReleasedTest`: `negative_anUnreadStreamHoldsNothingPastItsCredit`

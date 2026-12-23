@@ -29,7 +29,6 @@ import io.ktor.util.cio.use
 import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3ResponseWriter
 import io.kuicksilver.http3.Http3ServerRequest
@@ -46,6 +45,7 @@ import io.kuicksilver.ktor.server.copyContentFrom
 import io.kuicksilver.ktor.server.h1.dropKtorsEmptyLengthNextToTheApplications
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.uriHost
+import io.kuicksilver.ktor.server.writeInPieces
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.tls.Certificate
 import kotlinx.coroutines.CoroutineScope
@@ -338,7 +338,7 @@ internal open class H3Response(
 
     override suspend fun respondFromBytes(bytes: ByteArray) {
         val w = start()
-        w.output.writeFully(bytes)
+        if (!hasNoContent()) w.output.writeInPieces(bytes)
         w.finish()
     }
 

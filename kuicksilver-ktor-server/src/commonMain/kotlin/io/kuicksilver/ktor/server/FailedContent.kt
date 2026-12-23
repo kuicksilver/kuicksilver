@@ -9,6 +9,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.discard
+import io.ktor.utils.io.writeFully
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.copyToKeepingCause
 import kotlinx.coroutines.CancellationException
@@ -98,3 +99,20 @@ internal suspend fun ByteWriteChannel.copyContentFrom(
         }
     if (more) throw BaseApplicationResponse.BodyLengthIsTooLong(length)
 }
+
+/**
+ * Writes [bytes] in pieces of [BYTES_PIECE], each flushed but the last, which goes with the channel's end, so that no more of them than the channel lets queue (about 1 MiB,
+ * and as much again with its reader) is copied before the client took the rest. Ktor's `writeFully` copies the whole array
+ * into the channel at once, and only then waits: every response held its content a second time until the client had read it.
+ */
+internal suspend fun ByteWriteChannel.writeInPieces(bytes: ByteArray) {
+    var off = 0
+    while (off < bytes.size) {
+        val end = minOf(off + BYTES_PIECE, bytes.size)
+        writeFully(bytes, off, end)
+        if (end < bytes.size) flush()
+        off = end
+    }
+}
+
+private const val BYTES_PIECE = 16_384

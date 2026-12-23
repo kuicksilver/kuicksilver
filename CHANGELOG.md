@@ -189,6 +189,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor server, HTTP/3: `respondBytesWriter`, `respondOutputStream` and other written content do not run for a response
   without content (to HEAD, a 204, a 304), as over HTTP/1.1 and HTTP/2: the response ends after its head. What they
   wrote was dropped, but the call lasted until they were done.
+- Ktor server, HTTP/3 and HTTP/1.1: the memory a `respondBytes` holds besides the application's array is bounded: the
+  array goes out in pieces of 16 KiB, with about 2 MiB queued at most, as over HTTP/2. The whole array was copied for each
+  response and kept until the client had taken it.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

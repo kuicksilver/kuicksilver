@@ -38,6 +38,7 @@ import io.kuicksilver.ktor.server.copyContentFrom
 import io.kuicksilver.ktor.server.releaseHeldEndOnStop
 import io.kuicksilver.ktor.server.startServerWebSocket
 import io.kuicksilver.ktor.server.webSocketHandshakeRefusal
+import io.kuicksilver.ktor.server.writeInPieces
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -200,7 +201,7 @@ internal class H1Response(
         if (hasNoContent()) return output.flushAndClose()
         val channel = preparedBodyChannel()
         return withContext(Dispatchers.Unconfined) {
-            channel.writeFully(bytes)
+            channel.writeInPieces(bytes)
             channel.flushAndClose()
         }
     }
