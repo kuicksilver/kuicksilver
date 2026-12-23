@@ -17,10 +17,12 @@ import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -32,6 +34,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlin.concurrent.Volatile
@@ -208,6 +213,15 @@ class TlsRefusalAlertTest {
         return assertIs(generateSequence(cause) { it.cause }.firstOrNull { it is TlsException }, "$cause")
     }
 
+    /** The transport's owner sees its end, and nothing to reset it for. */
+    private fun assertClosedCleanly(
+        out: ByteWriteChannel,
+        message: String = "",
+    ) {
+        assertTrue(out.isClosedForWrite, "$message: the transport is still open")
+        assertEquals(null, out.closedCause, message)
+    }
+
     /**
      * A client gives up once its handshake completed for OpenSSL, before [TlsConnection.client] returned: the server's is
      * complete too, and it reads no clean end. [giveUp] gets the job the client runs in and the connection's own parent.
@@ -338,10 +352,8 @@ class TlsRefusalAlertTest {
     }
 
     @Test fun negative_aServersContextCancelledBeforeTheClientsFinishedFailsTheTransport() {
-        abandonedServer { call, context, _ ->
-            context.cancel()
-            call.cancel()
-        }
+        val e = abandonedServer { _, context, _ -> context.cancel() }
+        assertIs<TlsException.Protocol>(e, "the call was not cancelled itself")
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -375,6 +387,131 @@ class TlsRefusalAlertTest {
             resetCause(pair.serverOut)
         }
 
+    /**
+     * A server that waits for the first byte of the ClientHello and is ended by [end], in virtual time: its transport is
+     * closed at once, as for any idle peer (no TLS session began that its end could cut), and nothing of the call stays on
+     * its context's job. After [received] bytes of a ClientHello it fails instead. Returns what the call threw.
+     */
+    private fun endedBeforeTheClientHello(
+        received: Int = 0,
+        end: suspend TestScope.(call: Job, context: Job) -> Unit,
+    ): Throwable? {
+        var thrown: Throwable? = null
+        runTest {
+            val pair = ChannelPair()
+            val context = Job()
+            val config = TcpFixtures.server { handshakeTimeout = 60.seconds }
+            val call =
+                launch {
+                    thrown = runCatching { TlsConnection.server(pair.serverIn, pair.serverOut, config, context) }.exceptionOrNull()
+                }
+            if (received > 0) {
+                pair.clientOut.writeFully(byteArrayOf(22, 3, 1, 2, 0), 0, received) // of a handshake record's header
+                pair.clientOut.flush()
+            }
+            testScheduler.runCurrent()
+            assertTrue(!pair.serverOut.isClosedForWrite && call.isActive, "it waits for the ClientHello")
+            end(call, context)
+            testScheduler.runCurrent()
+            assertTrue(call.isCompleted, "the call goes on")
+            if (received > 0) resetCause(pair.serverOut) else assertClosedCleanly(pair.serverOut)
+            assertEquals(0, context.children.count(), "left on the context's job")
+        }
+        return thrown
+    }
+
+    @Test fun negative_aServersDeadlineBeforeTheClientHelloClosesTheTransport() {
+        val e = endedBeforeTheClientHello { _, _ -> testScheduler.advanceTimeBy(60.seconds) }
+        assertTrue(assertIs<TlsException.Protocol>(e).isHandshakeTimeout)
+    }
+
+    @Test fun negative_aServerCancelledBeforeTheClientHelloClosesTheTransport() {
+        assertIs<CancellationException>(endedBeforeTheClientHello { call, _ -> call.cancel() }, "the caller's own cancellation stays one")
+    }
+
+    @Test fun negative_aServersContextCancelledBeforeTheClientHelloClosesTheTransport() {
+        assertIs<TlsException.Protocol>(endedBeforeTheClientHello { _, context -> context.cancel() })
+    }
+
+    /** The session begins with the ClientHello's first byte: from then on the transport fails. */
+    @Test fun negative_aServerEndedAfterTheFirstByteOfTheClientHelloFailsTheTransport() {
+        assertIs<CancellationException>(endedBeforeTheClientHello(received = 1) { call, _ -> call.cancel() })
+        assertIs<TlsException.Protocol>(endedBeforeTheClientHello(received = 1) { _, context -> context.cancel() })
+    }
+
+    /** A peer that connects and leaves (a probe of the port) gets a clean end too. */
+    @Test fun negative_aPeerThatLeavesBeforeItsClientHelloFailsTheCallAndClosesTheTransport(): Unit =
+        runBlocking {
+            val pair = ChannelPair()
+            pair.clientOut.flushAndClose()
+            assertFailsWith<TlsException.Protocol> {
+                withTimeout(10.seconds) { TlsConnection.server(pair.serverIn, pair.serverOut, TcpFixtures.server()) }
+            }
+            assertClosedCleanly(pair.serverOut)
+        }
+
+    /** The context's job ends the wait as it is cancelled, though it completes only after the children it still waits for. */
+    @Test fun negative_aServersContextCancelledUnderItsOtherWorkClosesTheTransportAtOnce() {
+        val release = CompletableDeferred<Unit>()
+        val e =
+            endedBeforeTheClientHello { _, context ->
+                val scope = CoroutineScope(context + StandardTestDispatcher(testScheduler))
+                val other = scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { release.await() } }
+                context.cancel()
+                testScheduler.runCurrent()
+                assertTrue(!context.isCompleted, "it waits for its other child")
+                release.complete(Unit)
+                other.join()
+            }
+        assertIs<TlsException.Protocol>(e)
+    }
+
+    /** A context that ended before the call began. */
+    @Test fun negative_aServerOnAnEndedContextClosesTheTransport(): Unit =
+        runBlocking {
+            val pair = ChannelPair()
+            val ended = Job().apply { cancel() }
+            assertFailsWith<TlsException.Protocol> {
+                withTimeout(10.seconds) { TlsConnection.server(pair.serverIn, pair.serverOut, TcpFixtures.server(), ended) }
+            }
+            assertClosedCleanly(pair.serverOut)
+        }
+
+    /** The context's end reaches a client that waits for the server's flight, and a server in its application's own code. */
+    @Test fun negative_aContextCancelledWhileTheHandshakeWaitsFailsTheTransport(): Unit =
+        runBlocking {
+            val pair = ChannelPair()
+            val (clientContext, serverContext) = Job() to Job()
+            val asked = CompletableDeferred<Unit>()
+            val waiting =
+                TcpFixtures.server {
+                    sniSelector = {
+                        asked.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            val client =
+                refusing.async { TlsConnection.client(pair.clientIn, pair.clientOut, TcpFixtures.client(), clientContext, caches.new()) }
+            val server = refusing.async { TlsConnection.server(pair.serverIn, pair.serverOut, waiting, serverContext) }
+            withTimeout(10.seconds) { asked.await() }
+            clientContext.cancel()
+            assertFailsWith<TlsException.Protocol> { withTimeout(5.seconds) { client.await() } }
+            resetCause(pair.clientOut)
+            serverContext.cancel()
+            assertFailsWith<TlsException.Protocol> { withTimeout(5.seconds) { server.await() } }
+            resetCause(pair.serverOut)
+        }
+
+    /** A session that cannot be built (no reference identifier) leaves no transport behind that nobody ends. */
+    @Test fun negative_aSessionThatCannotBeBuiltFailsTheTransport(): Unit =
+        runBlocking {
+            val pair = ChannelPair()
+            assertFailsWith<TlsException.Config> {
+                TlsConnection.client(pair.clientIn, pair.clientOut, TcpFixtures.client { serverName = null })
+            }
+            assertIs<TlsException.Config>(resetCause(pair.clientOut))
+        }
+
     /** A handshake that ended with an alert, sent or received, ends the transport cleanly: a reset could erase the alert. */
     @Test fun negative_aHandshakeEndedByAnAlertClosesBothTransportsCleanly(): Unit =
         runBlocking {
@@ -386,10 +523,7 @@ class TlsRefusalAlertTest {
                 val (sender, receiver) = if (refusedBy == "the client") cd to sd else sd to cd
                 assertFails(refusedBy) { withTimeout(10.seconds) { sender.await() } }
                 assertFailsWith<TlsException.AlertReceived>(refusedBy) { withTimeout(10.seconds) { receiver.await() } }
-                for (out in listOf(pair.clientOut, pair.serverOut)) {
-                    assertTrue(out.isClosedForWrite, refusedBy)
-                    assertEquals(null, out.closedCause, refusedBy)
-                }
+                for (out in listOf(pair.clientOut, pair.serverOut)) assertClosedCleanly(out, refusedBy)
             }
         }
 

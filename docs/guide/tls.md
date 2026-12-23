@@ -511,10 +511,14 @@ all at the latest, also when the peer stopped reading. `close()` ends the connec
 without a `close()`. When the transport fails (a reset), the `TlsException.Protocol` of the handshake or of the input
 carries the transport's failure as its cause; what the peer sent before a write failed is read first.
 
-A handshake that fails with an alert, sent or received, closes `transportOut` after it. When there was none (the call was
-cancelled, reached its deadline or failed otherwise, at any point; or it refused the peer and could send no alert: the
-pins of a TLS 1.3 client over a trust OpenSSL verifies, those of a TLS 1.2 server), `transportOut` is cancelled with a `TlsException` instead: reset the transport then, so
-that the peer does not take its end for a complete stream.
+A handshake that fails with an alert, sent or received, closes `transportOut` after it. When there was none (the call or
+its `context` was cancelled, it reached its deadline or failed otherwise, at any point; or it refused the peer and could
+send no alert: the pins of a TLS 1.3 client over a trust OpenSSL verifies, those of a TLS 1.2 server), `transportOut` is
+cancelled with a `TlsException` instead: reset the transport then, so that the peer does not take its end for a complete
+stream. The sockets of the Kuicksilver engines do. A socket of ktor-network itself (`aSocket(selector).tcp()`, as under
+`Socket.tls` above) may still end with a FIN: its writer decides that, and its peer then has only the missing
+`close_notify` to tell the two apart. A server that ends before the first byte of a ClientHello came closes
+`transportOut`, whatever ended it: no TLS session had begun.
 
 ## Key logging
 

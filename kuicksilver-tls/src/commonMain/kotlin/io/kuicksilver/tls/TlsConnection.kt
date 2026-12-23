@@ -26,10 +26,13 @@ import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -621,9 +624,6 @@ public class TlsConnection private constructor(
      */
     private suspend fun cancelledItself(e: Throwable): Boolean =
         e is CancellationException && (!currentCoroutineContext().isActive || callerJob?.isCancelled == true)
-
-    private fun failureOf(e: Throwable): TlsException =
-        e as? TlsException ?: TlsException.Protocol(null, e.message ?: "transport failure", e)
 
     /** What ended this side's writes ([writesFailed]); the reader pump ends [input] with it. */
     @Volatile private var writeFailure: TlsException? = null
@@ -1602,10 +1602,11 @@ public class TlsConnection private constructor(
          * Throws [TlsException]: [TlsException.Config] for a server configuration or a client without a reference identifier,
          * [TlsException.Verify], [TlsException.AlertReceived], or [TlsException.Protocol] (also after
          * [TlsConfig.handshakeTimeout]). A failure that sent an alert, or received one, closes `transportOut` once the alert
-         * is flushed. Any other (the call or its [context] cancelled, the deadline, a [TofuStore] that fails, the transport's
-         * end) can send none, and `transportOut` is cancelled with a [TlsException] instead: reset the transport then, so that
-         * the server does not take the end for a complete stream (RFC 9846 section 6.1). A server refused once the handshake
-         * had completed (its pins, over a trust OpenSSL verifies) gets its alert under TLS 1.2 only.
+         * is flushed. Any other (the call or its [context] cancelled, the deadline, a [TofuStore] that fails, the
+         * transport's end) can send none, and `transportOut` is cancelled with a [TlsException] instead: reset the
+         * transport then, so that the server does not take the end for a complete stream (RFC 9846 section 6.1). A server
+         * refused once the handshake had completed (its pins, over a trust OpenSSL verifies) gets its alert under TLS 1.2
+         * only. A configuration for the other role is refused before the transport is touched.
          */
         public suspend fun client(
             transportIn: ByteReadChannel,
@@ -1632,7 +1633,8 @@ public class TlsConnection private constructor(
          * (through [TlsConfig.sniSelector] when set) and a client certificate, when requested, passed [TlsConfig.trust]
          * and the pins. Same [context], errors and failure handling as [client]; here the alert after a completed
          * handshake (a client certificate that misses the pins) goes out under TLS 1.3, and `transportOut` is cancelled
-         * instead under TLS 1.2.
+         * instead under TLS 1.2. A server that ends before the first byte of a ClientHello came closes `transportOut`,
+         * whatever ended it: no TLS session had begun that a client could take the end for.
          */
         public suspend fun server(
             transportIn: ByteReadChannel,
@@ -1652,82 +1654,116 @@ public class TlsConnection private constructor(
             sessionCache: SessionCache,
         ): TlsConnection {
             val started = TimeSource.Monotonic.markNow()
-            if (config.role == TlsRole.Server) awaitClientHello(transportIn, transportOut, config)
-            // a server takes its identity and client CA bundle now, when the ClientHello is there, not at accept: a connection
-            // accepted before a reload whose ClientHello arrives after it gets the reloaded ones
-            val ctx = KslContext.acquire(config, quic = false)
-            val c =
-                try {
-                    TlsConnection(ctx, transportIn, transportOut, context, sessionCache)
-                } catch (t: Throwable) {
-                    ctx.close() // a connection that could not be built never owned it
-                    throw t
-                }
+            var made: TlsConnection? = null
+            var begun = config.role == TlsRole.Client // a server's begins with the first byte of the ClientHello
             val failure =
-                try {
+                failureUnder(context) {
+                    if (config.role == TlsRole.Server) begun = awaitClientHello(transportIn, config)
+                    // a server takes its identity and client CA bundle now, when the ClientHello is there, not at accept: a
+                    // connection accepted before a reload whose ClientHello arrives after it gets the reloaded ones
+                    val ctx = KslContext.acquire(config, quic = false)
+                    val c =
+                        try {
+                            TlsConnection(ctx, transportIn, transportOut, context, sessionCache)
+                        } catch (t: Throwable) {
+                            ctx.close() // a connection that could not be built never owned it
+                            throw t
+                        }
+                    made = c
                     c.handshake(config.handshakeTimeout - started.elapsedNow()) // one deadline for the wait and the handshake
-                    null
-                } catch (t: Throwable) {
-                    t
                 }
-            if (failure == null && c.handshakeOver()) return c
-            c.close()
-            if (failure != null) c.handshakeOver() // the close during the handshake marked it: freed now
+            val c = made
+            if (failure == null && c != null && c.handshakeOver()) return c
+            c?.close()
+            if (failure != null) c?.handshakeOver() // the close during the handshake marked it: freed now
+            // the job of [context] ended under the handshake; a CancellationException is an IllegalStateException, and so is
+            // ksl's "connection closed" of a session that its job's end closed
+            val stopped = failure == null || failure is IllegalStateException
+            val reported =
+                when {
+                    failure == null || (stopped && context[Job]?.isActive == false) -> {
+                        TlsException.Protocol(null, "connection closed during the TLS handshake (its context was cancelled)", failure)
+                    }
+
+                    failure is CancellationException && currentCoroutineContext().isActive -> {
+                        TlsException.Protocol(null, "the transport was cancelled during the TLS handshake", failure)
+                    }
+
+                    else -> {
+                        failureOf(failure)
+                    }
+                }
             // RFC 9846 section 6.1: "Each party MUST send a 'close_notify' alert before closing its write side of the
-            // connection, unless it has already sent some error alert". A peer that got no alert (OpenSSL can send none, or the
-            // caller or the deadline cut it short) may take the end of the transport for the end of a complete stream, once
-            // its own handshake completed: that may be before ours (a TLS 1.3 client's, by our Finished), which this side
-            // cannot tell. So without an alert of either side the transport fails, at any point of the handshake, and its
-            // owner resets it. Never with a cancellation: a socket's writer takes one for its own end, which is a FIN
-            if (!c.mayEndTransport) transportOut.cancel(c.refusal ?: abandoned(c, failure))
+            // connection, unless it has already sent some error alert". A peer that got no alert (OpenSSL can send none, or
+            // the caller or the deadline cut it short) may take the end of the transport for the end of a complete stream,
+            // once its own handshake completed: that may be before ours (a TLS 1.3 client's, by our Finished), which this
+            // side cannot tell. So without an alert of either side the transport fails, at any point of the handshake, and its
+            // owner resets it. Never with a cancellation: a socket's writer takes one for its own end, which is a FIN. A
+            // server that has read nothing yet has no session to cut: its transport is closed, as for any idle peer
+            if (begun && (c == null || !c.mayEndTransport)) transportOut.cancel(c?.refusal ?: reported)
             // clean close: the alert already written stays readable for the peer. Under the drain lock, as every end of the
             // transport's output (closeTransportOutput); no pump holds it after a failed handshake (they start only after
             // one that succeeded, and the session is closed), so it waits only for room, within the caller's bound on start
-            runCatching { c.closeTransportOutput() }
-            // the connection's job ended under the handshake (the caller's context cancelled, a close): the caller's own
-            // cancellation if it is cancelled, else the connection closed, never ksl's "connection closed" state error
-            if (failure == null || (failure is IllegalStateException && c.closed)) {
-                currentCoroutineContext().ensureActive()
-                throw TlsException.Protocol(null, "connection closed during the TLS handshake (its context was cancelled)", failure)
-            }
-            if (failure is CancellationException) {
-                // the caller's own stays one; the transport's (its owner was cancelled) is a failure of the handshake
-                currentCoroutineContext().ensureActive()
-                throw TlsException.Protocol(null, "the transport was cancelled during the TLS handshake", failure)
-            }
-            throw failure
+            runCatching { if (c != null) c.closeTransportOutput() else transportOut.flushAndClose() }
+            if (failure != null && !stopped) throw failure
+            currentCoroutineContext().ensureActive() // the caller's own cancellation stays one
+            throw reported
         }
 
-        /** What the transport fails with when a handshake ends without an alert in [failure], or by the end of its context. */
-        private fun abandoned(
-            c: TlsConnection,
-            failure: Throwable?,
-        ): TlsException = c.failureOf(failure ?: CancellationException("the connection's context was cancelled during the handshake"))
+        /**
+         * Runs [block], cancelled with the caller and, whatever it waits for, as soon as the job of [context] is. Returns what
+         * [block] failed with, or null when it returned, also when a cancellation came just then: a handshake that completed is
+         * a connection.
+         */
+        private suspend fun failureUnder(
+            context: CoroutineContext,
+            block: suspend () -> Unit,
+        ): Throwable? {
+            val contextEnds = Job(context[Job]) // ends as that one is cancelled, which itself may still wait for its children
+            var failure: Throwable? = null
+            try {
+                coroutineScope {
+                    val stop =
+                        launch(start = CoroutineStart.UNDISPATCHED) {
+                            contextEnds.join()
+                            this@coroutineScope.cancel()
+                        }
+                    try {
+                        block()
+                    } catch (t: Throwable) {
+                        failure = t
+                    } finally {
+                        stop.cancel()
+                    }
+                }
+            } catch (_: CancellationException) {
+                // the scope's own end: the block's is in failure
+            } finally {
+                contextEnds.cancel()
+            }
+            return failure
+        }
+
+        private fun failureOf(e: Throwable): TlsException =
+            e as? TlsException ?: TlsException.Protocol(null, e.message ?: "transport failure", e)
 
         /**
-         * Waits, within the handshake deadline, for the first bytes of the client's flight (its ClientHello). A transport that
-         * ends or fails first is left to the handshake, which reports it as before; the deadline passing fails here.
+         * Waits, within the handshake deadline, for the first bytes of the client's flight (its ClientHello): true once there
+         * are any. A transport that ends or fails first (false) is left to the handshake, which reports it as before; the
+         * deadline passing fails here.
          */
         private suspend fun awaitClientHello(
             transportIn: ByteReadChannel,
-            transportOut: ByteWriteChannel,
             config: TlsConfig,
-        ) {
-            val waited =
-                withTimeoutOrNull(config.handshakeTimeout) {
-                    try {
-                        transportIn.awaitContent(1)
-                    } catch (_: Throwable) {
-                        currentCoroutineContext().ensureActive() // the caller's cancellation, or the deadline
-                        // a failed transport: the handshake reads it and fails the way it always did
-                    }
-                    true
+        ): Boolean =
+            withTimeoutOrNull(config.handshakeTimeout) {
+                try {
+                    transportIn.awaitContent(1)
+                } catch (_: Throwable) {
+                    currentCoroutineContext().ensureActive() // a cancellation, or the deadline
+                    false // a failed transport: the handshake reads it and fails the way it always did
                 }
-            if (waited == null) {
-                runCatching { transportOut.flushAndClose() }
-                throw handshakeTimedOut(config)
-            }
-        }
+            } ?: throw handshakeTimedOut(config)
 
         private fun handshakeTimedOut(config: TlsConfig) =
             TlsException.Protocol(null, "TLS handshake timed out after ${config.handshakeTimeout}", HandshakeTimedOut())
@@ -1769,8 +1805,9 @@ public enum class TlsVersion {
 }
 
 /**
- * Client session cache: keyed by SNI, reference identifier, trust configuration, client identity and whether a staple was asked for; tickets are single-use;
- * entries expire after 7 days, whatever the wall clock does meanwhile, and the cache holds at most [maxEntries] sessions (the least recently stored one goes first).
+ * Client session cache: keyed by SNI, reference identifier, trust configuration, client identity and whether a staple was
+ * asked for; tickets are single-use; entries expire after 7 days, whatever the wall clock does meanwhile, and the cache
+ * holds at most [maxEntries] sessions (the least recently stored one goes first).
  * A session is a native `ksl_session` handle: the ticket and its resumption secret stay in native memory and are cleansed
  * when the entry is used, replaced, evicted, expired or [clear]ed (threat model 3.7). Each engine owns an instance and clears
  * it when it closes; [TlsConnection.client] without an explicit cache uses [Default]. A cache the caller creates is the

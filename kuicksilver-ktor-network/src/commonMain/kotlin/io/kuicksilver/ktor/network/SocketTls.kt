@@ -927,11 +927,11 @@ public class TlsSocket private constructor(
                     }
                 } catch (t: Throwable) {
                     try {
-                        // no session came out of the handshake, so no pump of one writes rawOut: a session that was built has
-                        // ended it already under its drain lock (TlsConnection.closeTransportOutput), and this ends it for a
-                        // handshake that failed before one was (a context that could not be made, a ClientHello not in time)
-                        runCatching { rawOut.flushAndClose() }
-                        // not after the handshake's own deadline (a silent peer has nothing in flight to protect the alert
+                        // the handshake has ended rawOut: closed after an alert and where no byte of a ClientHello came, else
+                        // cancelled with a TlsException, which the write loop of an engine's own socket (connectTcp, bindTcp)
+                        // answers with a reset. The writer of a ktor-network socket under Socket.tls may send a FIN then as
+                        // well: its API offers no reset.
+                        // Not after the handshake's own deadline (a silent peer has nothing in flight to protect the alert
                         // from) nor when the caller was cancelled (a stop, its own deadline)
                         if (t !is CancellationException && !t.isHandshakeTimeout) {
                             rawIn.lingerAfterAlert(if (config.role == TlsRole.Client) CLIENT_ALERT_LINGER else ALERT_LINGER)
