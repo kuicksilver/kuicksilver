@@ -3891,10 +3891,13 @@ kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.GuideSamplesTes
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.GuideSamplesTest.serverConfigSample
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.GuideSamplesTest.socketSample
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.GuideSamplesTest.trustSample
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.anotherArtifactsJarIsUnknown
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.noManifestIsUnknown
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.otherVersionFailsFastUnlessTurnedOff
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.propertyTurnsTheCheckOff
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.readsTheJarManifest
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.theManifestIsThatOfTheJarNextToTheClass
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.theVersionOfTheApplicationsOwnJarIsNotKtors
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJvmTest.aScopedAddressKeepsItsScope
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJvmTest.anAcceptGivenUpLeavesTheListenerUsable
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJvmTest.anAcceptedSocketIsAWholeSocket

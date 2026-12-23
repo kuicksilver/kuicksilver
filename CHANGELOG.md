@@ -980,6 +980,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   listens on is still refused.
 - Ktor server on Kotlin/Native and the JVM: accepting fails only for the listener's own failures. A connection that cannot
   be set up is closed at once, its descriptor with it, and the next one is accepted without a pause.
+- Ktor engines on the JVM: an application packed into one jar with a version of its own in the manifest starts. The check
+  of the Ktor version reads `Implementation-Version` only where `Implementation-Title` names the Ktor artifact; before, it
+  took the application's version for Ktor's and refused to start unless `kuicksilver.ktor.versionCheck` was off.
 
 ### Security
 

@@ -148,8 +148,8 @@ when it links. The check (in `kuicksilver-ktor-network`):
   `ktor-client-core`, `ktor-http-cio`, `ktor-network`, `ktor-io` and `ktor-websockets`; starting a server engine
   (`start()`, not its construction) checks `ktor-server-core`, `ktor-http-cio`, `ktor-network` and `ktor-io`.
 - **How, on the JVM and Android.** For a class of each artifact it reads `Implementation-Version` from the manifest
-  of the jar that holds the class (falling back to the package's implementation version) and compares the first two
-  components with `3.6`; patch and qualifier are ignored. A version that cannot be read (Android after dexing, shaded
+  of the jar that holds the class (falling back to the package's implementation version), when the title next to it
+  (`Implementation-Title`) is that artifact's, and compares the first two components with `3.6`; patch and qualifier are ignored. A version that cannot be read (Android after dexing, shaded
   or repackaged jars, classes from a directory) passes silently.
 - **On a mismatch** the engine fails with an `IllegalStateException`: "Kuicksilver's Ktor engines support Ktor 3.6.x,
   but <artifact> <version> is on the classpath. Align every io.ktor artifact to 3.6.x (for example with
