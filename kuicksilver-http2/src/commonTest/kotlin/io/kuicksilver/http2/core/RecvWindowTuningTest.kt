@@ -94,18 +94,20 @@ class RecvWindowTuningTest {
             val alone = RecvWindow(initial, max)
             val withRoom = RecvWindow(initial, max)
             var now = 0L
+            val rtt = (if (seed % 2 == 0) 50 else 1) * MS
+            var granted = initial
             repeat(400) {
                 now += random.nextLong(30 * MS)
                 repeat(random.nextInt(20)) {
                     val n = minOf(alone.limit - alone.received, random.nextLong(1, 16_385)).toInt()
                     assertTrue(alone.onData(n))
                     assertTrue(withRoom.onData(n))
-                    withRoom.makeRoom()
+                    granted += withRoom.makeRoom()
                 }
                 val read = random.nextLong(alone.received - alone.consumed + 1)
-                alone.onConsumed(read, now, 50 * MS)
-                withRoom.onConsumed(read, now, 50 * MS)
-                withRoom.makeRoom()
+                alone.onConsumed(read, now, rtt)
+                granted += maxOf(withRoom.onConsumed(read, now, rtt) + withRoom.makeRoom(), 0)
+                assertEquals(granted, withRoom.limit, "seed $seed: the limit is what the peer was given")
                 assertEquals(alone.window, withRoom.window, "seed $seed: the window")
                 assertTrue(withRoom.limit >= alone.limit, "seed $seed: never less credit than for the reading alone")
                 assertTrue(withRoom.limit <= withRoom.consumed + max, "seed $seed: credit and unread content within the largest window")
