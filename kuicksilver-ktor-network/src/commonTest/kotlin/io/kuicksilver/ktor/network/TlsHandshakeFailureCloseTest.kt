@@ -162,6 +162,28 @@ class TlsHandshakeFailureCloseTest {
             assertIs<TlsException.Protocol>(handshake.await())
         }
 
+    /** The context was cancelled, before a byte of the ClientHello came and after some: a stop waits for no peer. */
+    @Test fun negative_aCancelledContextClosesWithoutWaitingForThePeer() =
+        runTest {
+            for (received in listOf(0, 3)) {
+                val peer = PeerSocket(coroutineContext[ContinuationInterceptor]!!)
+                val context = Job()
+                val handshake = async { runCatching { peer.tlsServer(serverConfig(), context) }.exceptionOrNull() }
+                peer.toServer.writeFully(byteArrayOf(0x16, 0x03, 0x01), 0, received)
+                peer.toServer.flush()
+                testScheduler.runCurrent()
+                assertTrue(handshake.isActive, "it waits for the peer")
+                val start = currentTime
+                context.cancel()
+                peer.closed.await()
+                assertIs<TlsException.Protocol>(handshake.await())
+                assertEquals(start, currentTime, "closed at once with $received bytes received")
+                val sent = peer.fromServer.readBuffer().readByteArray()
+                val cancelled = listOf<Byte>(21, 3, 3, 0, 2, 1, 90, 21, 3, 3, 0, 2, 1, 0) // user_canceled, close_notify
+                assertEquals(cancelled, sent.toList(), "what went out before the FIN")
+            }
+        }
+
     /** When a client whose own work holds the handshake past its 1 s deadline closed its socket, the server's end never coming. */
     private suspend fun TestScope.closedAfterOwnWork(trust: TrustConfig): Long {
         val peer = PeerSocket(coroutineContext[ContinuationInterceptor]!!)

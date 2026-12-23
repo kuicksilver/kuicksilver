@@ -380,7 +380,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the peer of a complete, empty stream. The transport ended in order with neither an alert nor `close_notify` in all of
   these cases. The engines' own sockets are reset; ktor-network's (`aSocket(...).tcp()` under `Socket.tls`) may still end
   with a FIN. The end waits for room on the transport for 1 s at most, and `Socket.tls` reads what the peer still sends
-  before it closes unless the deadline passed waiting for a silent peer.
+  before it closes unless the deadline passed waiting for a silent peer or the call or its `context` was cancelled.
 - TLS over TCP: cancelling the `context` of `TlsConnection.client` or `server` ends a handshake at once, whatever it waits
   for: the peer, a verifier, a `TofuStore`, an `sniSelector`, room on the transport. Code of the application that must
   finish there needs `NonCancellable`, as under a cancelled call.

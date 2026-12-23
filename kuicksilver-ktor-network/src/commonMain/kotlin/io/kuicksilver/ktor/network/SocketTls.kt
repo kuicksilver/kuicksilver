@@ -1064,9 +1064,10 @@ public class TlsSocket private constructor(
                         // What was sent is protected from what the peer still sends, also when the deadline passed over this
                         // side's own work (a verdict, a store, a completed handshake's peer sending its request already). Not
                         // after a deadline spent waiting for the peer (a silent one has nothing in flight), nor when the
-                        // caller was cancelled (a stop, its own deadline), nor when nothing could be sent: the output has
-                        // failed then, and the socket resets
-                        if (t !is CancellationException && !t.isSilentPeerTimeout && rawOut.closedCause == null) {
+                        // caller or the context was cancelled (a stop, the caller's own deadline), nor when nothing could be
+                        // sent: the output has failed then, and the socket resets
+                        val stopped = t is CancellationException || session[Job]?.isActive == false
+                        if (!stopped && !t.isSilentPeerTimeout && rawOut.closedCause == null) {
                             rawIn.lingerAfterAlert(if (config.role == TlsRole.Client) CLIENT_ALERT_LINGER else ALERT_LINGER)
                         }
                     } catch (_: CancellationException) {
