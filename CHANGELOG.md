@@ -182,6 +182,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor engines, TCP: the sockets' read and write loops and their selectors run on threads that are not counted among
+  `Dispatchers.IO`'s 64, so an application that blocks all of those delays no connection's bytes.
 - QUIC: an application that blocks every thread of `Dispatchers.IO` no longer delays the receive of its endpoints: a
   socket an endpoint reads has a receive thread of its own, so its packets are acknowledged and restart the idle timer
   (RFC 9000 sections 13.2.1 and 10.1). A socket from `DatagramIo.open` shares 64 threads with the others of its kind.

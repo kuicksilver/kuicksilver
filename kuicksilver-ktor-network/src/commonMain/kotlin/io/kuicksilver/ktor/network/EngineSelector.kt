@@ -16,6 +16,9 @@ import kotlin.coroutines.CoroutineContext
  * writes to), so it keeps selecting and every select flushes the deferred closes. Kotlin/Native's selector closes the
  * descriptor itself: nothing is added there.
  *
+ * The selection loop runs on threads of the selector's own ([TcpThreads.ofOneSelector]), whatever dispatcher [context] has:
+ * it blocks one, and work that blocks the threads of [context]'s dispatcher does not hold the sockets up.
+ *
  * [onDeath] is told when the selector's selection loop ended by itself, with what ended it (JVM and Android): ktor-network's
  * `ActorSelectorManager` catches any failure of its loop, closes the selector and hands the failure only to the waits
  * registered then, so without it the cause was lost and every later wait saw a bare `ClosedSelectorException`. Such a
@@ -27,7 +30,7 @@ import kotlin.coroutines.CoroutineContext
 public fun engineSelector(
     context: CoroutineContext,
     onDeath: ((Throwable) -> Unit)? = null,
-): SelectorManager = SelectorManager(context).also { keepSelecting(it, onDeath) }
+): SelectorManager = SelectorManager(context + TcpThreads.ofOneSelector()).also { keepSelecting(it, onDeath) }
 
 /** Keeps [selector] selecting for as long as it is open (see [engineSelector]); [onDeath] as there. */
 internal expect fun keepSelecting(
