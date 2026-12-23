@@ -636,8 +636,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>118 controls in 34 test classes</summary>
+<details><summary>120 controls in 35 test classes</summary>
 
+- `(no test)`: `negative_aMarkWhileTheRouteIsRefusedDoesNotProlongThePeriod`, `negative_theStreamsOfOneRefusalMarkTheRouteOnce`
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`
 - `ContentQueueTest`: `negative_smallPiecesDoNotEachHoldAnArray`

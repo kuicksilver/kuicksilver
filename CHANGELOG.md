@@ -1699,6 +1699,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `loops` above 1 without a usable accelerated socket: the `UnsupportedOperationException` of `bind` (and the Ktor server's
   "HTTP/3 is not served" line) ends with the reason, and no line about a fallback to the portable socket is logged, which
   several loops do not have. An address that does not resolve is an `IOException`, as a port in use is.
+- Ktor client: a server that answers HTTP_1_1_REQUIRED keeps its route on HTTP/1.1 for the documented time, 5 minutes
+  after the first refusal, however many requests met that refusal. Each of them counted as a new one, so a refusal of a
+  whole connection could keep the route on HTTP/1.1 for up to 2 days.
 
 ### Security
 
