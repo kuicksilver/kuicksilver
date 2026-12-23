@@ -71,19 +71,19 @@ public class H2ClientConnection private constructor(
      */
     public val serverPrefaceMissed: Boolean get() = rt.peerPrefaceMissed
 
-    /** When the last of [reservedStreams] was done, on the connection's monotonic clock (milliseconds). */
-    public val idleSinceMillis: Long get() = rt.idleSince / 1_000_000
+    /** When the last of [reservedStreams] was done, on the `idleClock` of [start] (milliseconds). */
+    public val idleSinceMillis: Long get() = rt.idleSince
 
-    /** The connection's monotonic clock, in milliseconds. */
-    public fun nowMillis(): Long = rt.clock() / 1_000_000
+    /** The `idleClock` of [start], in milliseconds. */
+    public fun nowMillis(): Long = rt.idleClock()
 
     /** Suspends until the connection ended and its transport was closed. */
     public suspend fun awaitClosed() {
         rt.closed.await()
     }
 
-    /** Milliseconds since anything arrived from the server. */
-    public val receivedIdleMillis: Long get() = (rt.clock() - rt.lastReceived) / 1_000_000
+    /** Milliseconds since anything arrived from the server, on the `idleClock` of [start]. */
+    public val receivedIdleMillis: Long get() = rt.idleClock() - rt.lastReceived
 
     /**
      * Sends a PING and waits at most [timeoutMillis] for its acknowledgement (a connection health check); false when none
@@ -160,6 +160,18 @@ public class H2ClientConnection private constructor(
     public fun shutdown(): Unit = rt.shutdown()
 
     /**
+     * Takes no new streams from now on: those reserved already may still be opened and finish, then the connection ends as
+     * with [shutdown] (at once when there are none).
+     */
+    public fun retire(): Unit = rt.retire()
+
+    /**
+     * Takes the connection out of use when no stream is reserved or open on it: true, and [tryReserve] fails from now on; the
+     * caller ends it with [shutdown]. False when a request has a stream on it, or it takes none anyway.
+     */
+    public fun retireIfIdle(): Boolean = rt.retireIfIdle()
+
+    /**
      * Closes the connection now, for a transport that is lost (failed, or gone under it): running streams fail with
      * [cause], and the transport is closed hard, nothing more is written. A sound transport ends with [abortInOrder].
      */
@@ -187,7 +199,9 @@ public class H2ClientConnection private constructor(
          * streams fail with it ([serverPrefaceMissed]); [Duration.INFINITE] for no bound. [scope] owns the connection's
          * coroutines; [closeTransport] closes the socket under the channels; [onChange] hears that capacity or usability
          * changed (from any thread, without suspending). [pingInterval]: a PING that often, and the connection ends when
-         * one is still unanswered at the next; [Duration.INFINITE] for none. [clock] gives monotonic nanoseconds.
+         * one is still unanswered at the next; [Duration.INFINITE] for none. [clock] gives monotonic nanoseconds, for the
+         * protocol's timers. [idleClock] gives milliseconds for [idleSinceMillis] and [receivedIdleMillis]: a clock that goes on
+         * while the device sleeps, as the server's does; null: [clock].
          * [connectionErrorOf] maps a failure of [input] to the code of a connection error (RFC 9113 section 5.4.1) when the
          * transport reports something the protocol makes one, a TLS 1.2 renegotiation (section 9.2.1: PROTOCOL_ERROR): GOAWAY
          * with that code goes out on [output] and the streams fail with it; null (the default) takes the failure for a lost
@@ -211,6 +225,7 @@ public class H2ClientConnection private constructor(
             closeTransportGracefully: (() -> Unit)? = null,
             prefaceTimeout: Duration = Duration.INFINITE,
             onAltSvc: ((origin: String?, value: String) -> Unit)? = null,
+            idleClock: (() -> Long)? = null,
         ): H2ClientConnection {
             val rt =
                 H2Runtime(
@@ -226,6 +241,7 @@ public class H2ClientConnection private constructor(
                     connectionErrorOf = connectionErrorOf,
                     closeTransportGracefully = closeTransportGracefully,
                     onAltSvc = onAltSvc,
+                    idleClock = idleClock ?: { clock() / 1_000_000 },
                 )
             rt.expectPeerPrefaceWithin(prefaceTimeout.nanosOrMax())
             rt.start()
