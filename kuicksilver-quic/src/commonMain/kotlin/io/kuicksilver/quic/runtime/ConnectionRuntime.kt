@@ -1374,6 +1374,7 @@ internal class ConnectionRuntime(
                 try {
                     while (true) {
                         if (finished) throw closedDeferred.await()
+                        val reports = core.streams.blockedOpenReports
                         val id = core.openStream(bidi, priority)
                         if (id >= 0) {
                             val s = stream(id, priority)
@@ -1382,6 +1383,10 @@ internal class ConnectionRuntime(
                             openedForTest?.invoke(s)
                             return@withContext s
                         }
+                        // the STREAMS_BLOCKED this attempt queued leaves now (RFC 9000 section 4.6: the peer may give credit on it):
+                        // a quiet connection has no other packet to carry it. Only the attempt that queued one flushes, once per
+                        // limit: every flush wakes all the waiters ([tick])
+                        if (core.streams.blockedOpenReports != reports) loop.flush(core)
                         ticker.receive()
                     }
                     @Suppress("UNREACHABLE_CODE")

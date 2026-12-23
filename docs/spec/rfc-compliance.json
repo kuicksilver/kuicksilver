@@ -6692,6 +6692,12 @@
        ]
       },
       {
+       "name": "StreamsBlockedReportTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamsBlockedReportTest.kt"
+       ]
+      },
+      {
        "name": "aBlockedConnectionWithAShortIdleTimeoutDoesNotIdleOut",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/BlockedBackoffTest.kt"
