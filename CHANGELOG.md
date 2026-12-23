@@ -200,6 +200,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   connection it waited for the next packet, and so did the opener when the peer held credit back.
 - QUIC: the congestion controller a path starts anew with (after a NAT rebinding that did not validate, after a Version
   Negotiation) counts in the datagram size the path has, not in 1200 bytes (RFC 9002 section 7.2).
+- QUIC: a connection that moves off a dead path probes the new one after one PTO. The backoff of the old path's unanswered
+  probes went along, and the first probe on the new path could come after the idle timeout.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

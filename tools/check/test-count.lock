@@ -6291,6 +6291,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.negative_v
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathGapsTest.theDcidDecisionTheFuzzerJudgesIsTheOneSendingTakes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathSeenRecentlyTest.negative_aRevertToAnAddressHeardJustNowSkipsItsValidation
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathSeenRecentlyTest.negative_anAddressValidatedJustNowWithNoPacketSinceCountsAsSeenRecently
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.aMoveOffADeadPathStartsTheProbeTimeoutOver
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.aNewClientAddressTakesTheLocalAddressItsDatagramReached
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.aNewClientAddressWithAnUnknownDestinationKeepsTheServersSource
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.aPathAtTheBaseSizeTellsItsNewControllerNothing
@@ -6373,6 +6374,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_migra
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_mirroredFlightCarriesNoAcknowledgement
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_mirroredFlightChangesNothingSentToTheClientsAddress
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_mirroredFlightToARacedAddressStaysWithinItsBudget
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_movesBetweenDeadPathsSendNoMoreThanTheProbes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_offPathForwardRevalidatesOldPath
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_owedPathResponsesGoWhenTheConnectionCloses
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.negative_owedPathResponsesGoWithAStatelessReset
@@ -6409,6 +6411,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.serverNoLonger
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.serverRepliesFromTheLocalAddressTheClientUsed
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.serverSeesActiveMigrationAsPeerMigration
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.serverWithoutSpareCidDoesNotReuseItTowardAMigratingClient
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.theProbeTimeoutStartsOverWithTheRttEstimate
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.transferSurvivesNatRebindThatLosesPacketsInFlight
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.unansweredHandshakeTimeChallengeDoesNotCloseTheConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.validationTimeoutFollowsInitialRtt

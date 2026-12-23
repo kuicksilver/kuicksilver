@@ -17,7 +17,8 @@ import kotlin.time.Duration
  * @property cwnd Congestion window of the active path in bytes.
  * @property bytesInFlight Bytes sent on the active path and not yet acknowledged or declared lost.
  * @property lostPackets Packets declared lost (RFC 9002 section 6.1).
- * @property ptoCount Probe timeouts in a row without an acknowledgement (RFC 9002 section 6.2); 0 once an ACK arrives.
+ * @property ptoCount Probe timeouts in a row without an acknowledgement (RFC 9002 section 6.2); 0 once an ACK
+ *   arrives, and when the connection moves to another path.
  * @property pathMtu Largest UDP payload in bytes the active path carries now: 1200 (or `pathMtu { initial }`) until PMTUD
  *   finds more (RFC 8899).
  * @property currentPath The path the connection sends on now.

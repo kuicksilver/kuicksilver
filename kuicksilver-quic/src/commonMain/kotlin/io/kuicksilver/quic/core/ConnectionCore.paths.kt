@@ -396,6 +396,7 @@ private fun ConnectionCore.resetForNewIp(
     if (p === paths.active) {
         loss.rtt = p.rtt
         loss.rttEpochFrom = p.rttEpoch
+        loss.resetPtoBackoff() // it measured the old address ([switchPath])
     }
     setMtu(p, 1200)
     p.pmtud?.let { p.pmtud = newPmtud(1200) }
@@ -1011,6 +1012,9 @@ internal fun ConnectionCore.switchPath(
     old.waitDcidSeq = -1L
     // old.revalidateOnceSending stays: the address was not heard from recently, and is validated when the path is active again
     p.peerProbed = false
+    // the PTO backoff measured the path the connection leaves: on a path with an RTT estimator of its own it starts over (as
+    // ngtcp2's; a NAT rebinding, [Path.inheritFrom], keeps both)
+    if (loss.rtt !== p.rtt) loss.resetPtoBackoff()
     loss.rtt = p.rtt
     loss.activePath = p.id.value
     loss.rttEpochFrom = p.rttEpoch
