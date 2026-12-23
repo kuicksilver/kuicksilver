@@ -24,9 +24,10 @@ import io.kuicksilver.tls.TokenKey
  * one closed again. [live] lists the ones still open, by kind and where they came from: after a connection reached its
  * terminal state it must be empty, whatever ended it. Closing twice counts once (the protectors' close is idempotent).
  *
- * [failInitialProtectors] (the call number from which [QuicCrypto.initialProtectors] fails), [failTransportParameters]
- * (the role whose sessions fail [QuicTlsSession.setTransportParameters]) and [failNext] stand for a native failure, an
- * allocation that fails, on the paths that build a connection or derive its next keys.
+ * [failInitialProtectors] (the call number from which [QuicCrypto.initialProtectors] fails), [failInitialKeysOf] (the
+ * role it fails for), [failNewSession] (the role whose sessions cannot be made), [failTransportParameters] (the role whose
+ * sessions fail [QuicTlsSession.setTransportParameters]) and [failNext] stand for a native failure, an allocation that
+ * fails, on the paths that build a connection or derive its next keys.
  */
 @OptIn(DelicateKuicksilverApi::class, InternalKuicksilverApi::class, ExperimentalKuicksilverApi::class)
 internal class LeakTrackingCrypto(
@@ -35,6 +36,10 @@ internal class LeakTrackingCrypto(
     var failTransportParameters: TlsRole? = null,
     /** The call number of [PacketProtector.next] (counted over every protector) from which it fails. */
     var failNext: Int = Int.MAX_VALUE,
+    var failNewSession: TlsRole? = null,
+    var failInitialKeysOf: TlsRole? = null,
+    /** How many calls of [failTransportParameters]'s role still succeed before it takes effect. */
+    var transportParametersToPass: Int = 0,
 ) : QuicCrypto by inner {
     private var nextCalls = 0
 
@@ -87,7 +92,11 @@ internal class LeakTrackingCrypto(
         val closed = opened("session $role")
         return object : QuicTlsSession by s {
             override fun setTransportParameters(encoded: ByteArray) {
-                if (failTransportParameters == role) throw IllegalStateException("transport parameters refused (test)")
+                if (failTransportParameters == role &&
+                    transportParametersToPass-- <= 0
+                ) {
+                    throw IllegalStateException("transport parameters refused (test)")
+                }
                 s.setTransportParameters(encoded)
             }
 
@@ -104,19 +113,29 @@ internal class LeakTrackingCrypto(
         }
     }
 
-    override fun newSession(config: TlsConfig): QuicTlsSession = track(inner.newSession(config), config.role)
+    private fun refuseSession(role: TlsRole) {
+        if (failNewSession == role) throw IllegalStateException("session refused (test)")
+    }
+
+    override fun newSession(config: TlsConfig): QuicTlsSession {
+        refuseSession(config.role)
+        return track(inner.newSession(config), config.role)
+    }
 
     override fun newSession(
         config: TlsConfig,
         earlyData: Boolean,
-    ): QuicTlsSession = track(inner.newSession(config, earlyData), config.role)
+    ): QuicTlsSession {
+        refuseSession(config.role)
+        return track(inner.newSession(config, earlyData), config.role)
+    }
 
     override fun initialProtectors(
         dcid: ByteArray,
         version: Int,
         role: TlsRole,
     ): Pair<PacketProtector, PacketProtector> {
-        if (++initialCalls >= failInitialProtectors) throw IllegalStateException("initial keys refused (test)")
+        if (++initialCalls >= failInitialProtectors || failInitialKeysOf == role) throw IllegalStateException("initial keys refused (test)")
         val (r, w) = inner.initialProtectors(dcid, version, role)
         return track(r, "$role initial read v$version") to track(w, "$role initial write v$version")
     }

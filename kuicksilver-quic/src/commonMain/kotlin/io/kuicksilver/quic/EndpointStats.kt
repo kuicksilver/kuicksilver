@@ -11,7 +11,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
  * read without a lock and may lag the loops by a few events.
  */
 public class EndpointStats internal constructor(
-    /** Initials discarded by the endpoint: queue overflow, hard limits (`maxConnections`, `maxConnectionsPerIp`), reflective source ports and [AdmissionDecision.Drop]. */
+    /** Initials discarded by the endpoint: queue overflow, hard limits (`maxConnections`, `maxConnectionsPerIp`), reflective source ports, [AdmissionDecision.Drop] and connections that could not be set up. */
     public val initialsDropped: Long,
     /** Retry packets sent (RFC 9000 section 8.1.2). */
     public val retriesSent: Long,

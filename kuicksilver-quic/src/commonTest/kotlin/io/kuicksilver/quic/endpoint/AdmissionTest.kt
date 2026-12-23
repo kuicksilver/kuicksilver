@@ -9,25 +9,23 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
 import io.kuicksilver.quic.AdmissionDecision
+import io.kuicksilver.quic.CapturingLogger
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.ConnectionAttempt
-import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.ConnectionState
-import io.kuicksilver.quic.CoreFixtures
-import io.kuicksilver.quic.EndpointCore
+import io.kuicksilver.quic.LeakTrackingCrypto
+import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.NullCryptoProvider
 import io.kuicksilver.quic.PacketBatch
-import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
-import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
 import io.kuicksilver.quic.wire.PacketType
 import io.kuicksilver.tls.KslQuicCrypto
-import kotlin.random.Random
+import io.kuicksilver.tls.TlsRole
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -387,6 +385,98 @@ class AdmissionTest {
                 p.remove(p.server, it)
             }
             assertNotNull(p.feed(p.server, firstInitial(p), ip), "a removed connection frees its IP slot")
+        }
+    }
+
+    /**
+     * A connection that cannot be set up (its TLS session, its transport parameters or its first keys fail) costs its own
+     * Initial: the client is told CONNECTION_REFUSED, nothing of it stays, the other connections and the next client go on.
+     */
+    @Test fun negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial() {
+        for (failing in listOf("session", "transport parameters", "initial keys", "transport parameters again")) {
+            for (retry in listOf(false, true)) {
+                val crypto = LeakTrackingCrypto(KslQuicCrypto)
+                val log = CapturingLogger()
+                val p =
+                    EndpointPair(crypto = crypto) {
+                        if (retry) admission = ConnectionAdmission.AlwaysRetry
+                        observability { logger = log }
+                    }
+                p.use { _ ->
+                    val first = p.connect()
+                    assertTrue(p.confirmed(first))
+                    val routed = p.server.registry.size
+                    val second = p.connect()
+                    when (failing) {
+                        "session" -> {
+                            crypto.failNewSession = TlsRole.Server
+                        }
+
+                        "transport parameters" -> {
+                            crypto.failTransportParameters = TlsRole.Server
+                        }
+
+                        "initial keys" -> {
+                            crypto.failInitialKeysOf = TlsRole.Server
+                        }
+
+                        else -> {
+                            // the parameters are encoded a second time once the connection is attached and routes
+                            if (!retry) return@use
+                            p.server.testForgeRetryScidInTp = true
+                            crypto.transportParametersToPass = 1
+                            crypto.failTransportParameters = TlsRole.Server
+                        }
+                    }
+                    val told = p.runUntil(1.seconds) { p.closed(second) != null }
+                    // the refusal is protected with the server's initial keys too: without them it cannot be made either
+                    assertEquals(failing != "initial keys", told, "$failing, retry $retry")
+                    if (told) {
+                        val lost = assertIs<QuicException.ConnectionLost.TransportClosed>(p.closed(second))
+                        assertEquals(TransportError.CONNECTION_REFUSED, lost.code)
+                    }
+                    assertEquals(1, p.server.connectionCount, "$failing: only the first connection")
+                    assertEquals(1, p.server.slots.total, "$failing: its slot is back")
+                    assertEquals(routed, p.server.registry.size, "$failing: none of its IDs routes")
+                    assertTrue(p.server.stats.initialsDropped >= 1, "${p.server.stats}")
+                    log.assertLogged(LogLevel.Warn, "could not be set up", "(test)")
+                    assertEquals(1, log.lines.size, "one line for the refused datagrams: ${log.lines}")
+                    crypto.failNewSession = null
+                    crypto.failTransportParameters = null
+                    crypto.failInitialKeysOf = null
+                    p.server.testForgeRetryScidInTp = false
+                    assertNull(p.closed(first), "the first connection goes on")
+                    val id = first.openStream(bidi = true)
+                    assertEquals(4, first.writeStream(id, "ping".encodeToByteArray(), 0, 4, fin = true))
+                    val s = p.server.connections().first()
+                    assertTrue(p.runUntil { p.events[s]!!.any { it is ConnectionEvent.StreamReadable && it.id == id } })
+                    val third = p.connect()
+                    assertTrue(p.runUntil { third.state == ConnectionState.Confirmed }, "$failing: the next client is served")
+                }
+            }
+        }
+    }
+
+    /** One batch with a client that cannot be set up between two that can: the other two are served by the same call. */
+    @Test fun negative_aFailedSetUpDoesNotStopTheBatch() {
+        val crypto = LeakTrackingCrypto(NullCryptoProvider)
+        var asked = 0
+        val p =
+            EndpointPair(crypto = crypto) {
+                // the policy runs right before the connection is made
+                admission =
+                    ConnectionAdmission {
+                        crypto.failNewSession = if (asked++ == 1) TlsRole.Server else null
+                        AdmissionDecision.Allow
+                    }
+                observability { logger = CapturingLogger() }
+            }
+        p.use { _ ->
+            repeat(3) { p.feedNoAdmit(p.server, firstInitial(p), addr(it)) }
+            assertEquals(2, p.server.processPending(p.now))
+            assertEquals(0, p.server.pendingInitials)
+            assertEquals(2, p.server.connectionCount)
+            assertEquals(2, p.server.slots.total)
         }
     }
 

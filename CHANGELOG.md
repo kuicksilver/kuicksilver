@@ -182,6 +182,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a client's connection that cannot be set up on a server (its TLS session cannot be made, for example because the
+  `TlsIdentity` was closed; its keys or an allocation fail) costs only that attempt. The client is refused with
+  CONNECTION_REFUSED (RFC 9000 section 5.2.2), `EndpointStats.initialsDropped` counts it, the logger gets a warning with
+  the cause at most once per 5 minutes, and the endpoint, its connections and the clients behind it go on, as
+  `TlsIdentity.close` says ("running connections are not affected").
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and
