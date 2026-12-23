@@ -29,7 +29,6 @@ import io.ktor.util.cio.use
 import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3ResponseWriter
 import io.kuicksilver.http3.Http3ServerRequest
@@ -51,6 +50,7 @@ import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.responseHasNoContent
 import io.kuicksilver.ktor.server.settleContentLength
 import io.kuicksilver.ktor.server.uriHost
+import io.kuicksilver.ktor.server.writeInPieces
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.tls.Certificate
 import kotlinx.coroutines.CancellationException
@@ -286,8 +286,9 @@ internal open class H3Response(
     /**
      * The fields of the final response head, as HTTP/3 carries them. Every head the call sends is built here (a plain
      * response, the 200 that opens a WebSocket or a WebTransport session), so this is where it gets its `Date` when the
-     * application set none: RFC 9110 section 6.6.1, "An origin server with a clock MUST generate a Date header field if
-     * the response status code is 2xx, 3xx or 4xx" (MAY in a 5xx; sent there too, as over HTTP/1.1 and HTTP/2).
+     * application set none: RFC 9110 section 6.6.1, "An origin server with a clock (as defined in Section 5.6.7) MUST
+     * generate a Date header field in all 2xx (Successful), 3xx (Redirection), and 4xx (Client Error) responses" (MAY in a
+     * 5xx; sent there too, as over HTTP/1.1 and HTTP/2).
      */
     protected fun h3Headers(): Http3Headers {
         if (!headersBuilder.contains(HttpHeaders.Date)) headersBuilder.append(HttpHeaders.Date, httpDateNow())
@@ -363,7 +364,16 @@ internal open class H3Response(
 
     override suspend fun respondFromBytes(bytes: ByteArray) {
         val w = start()
-        if (!hasNoContent()) w.output.writeFully(bytes)
+        if (!hasNoContent()) {
+            try {
+                w.output.writeInPieces(bytes)
+            } catch (e: Throwable) {
+                // the head is out, and the engine resets only a stream without an answer: the writer resets this one with
+                // H3_REQUEST_CANCELLED (RFC 9114 section 4.1.1), as Ktor's `use` has it do for the other contents
+                w.output.cancel(e)
+                throw e
+            }
+        }
         w.finish()
     }
 

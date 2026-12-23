@@ -729,7 +729,10 @@ public class ServerEndpointConfig internal constructor() {
     public var admission: ConnectionAdmission = ConnectionAdmission.default()
 
     /**
-     * A server connection older than this is closed with NO_ERROR, whatever its activity; null (the default) for no limit.
+     * A server connection older than this gets GOAWAY (RFC 9114 section 5.2): its requests in flight finish, and clients
+     * send new ones on another connection. What still runs on it as long again after that, at most 5 minutes (a long
+     * response, a WebSocket or WebTransport session), is cut: the connection closes with NO_ERROR. Null (the default) for
+     * no limit.
      *
      * @throws IllegalArgumentException when set to zero, a negative duration or [Duration.INFINITE].
      */

@@ -371,6 +371,22 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/3: a 205 (Reset Content) goes out without content (RFC 9110 section 15.3.6: "a server MUST NOT generate content in a
   205 response"): what the application writes to its `Http3ResponseWriter` is dropped, as for a 204 or a 304, and a 205
   with a `content-length` other than 0 is refused.
+- Ktor server, HTTP/3: a response, a WebSocket or a CONNECT-UDP tunnel waits for a client that takes nothing of it no
+  longer than the send-stall time HTTP/1.1 and HTTP/2 have (the longer of `http3 { idleTimeout }` and 5 minutes without
+  progress): the stream is then reset with `H3_REQUEST_CANCELLED` (RFC 9114 section 4.1.1) and the call ends. The time
+  also bounds the answers the HTTP/3 layer makes itself; any progress starts it again.
+- Ktor server, HTTP/3: `respondBytesWriter`, `respondOutputStream` and other written content do not run for a response
+  without content (to HEAD, a 204, a 304), as over HTTP/1.1 and HTTP/2: the response ends after its head.
+- Ktor server, HTTP/3 and HTTP/1.1: the memory a `respondBytes` holds besides the application's array is bounded: the
+  array goes out in pieces of 16 KiB, with about 2 MiB queued at most, as over HTTP/2.
+- HTTP/3: a response or a tunnel whose application gives it up (its output cancelled with a cause, a handler cancelled in
+  `respondBytes`) resets its stream with `H3_REQUEST_CANCELLED` at once (RFC 9114 section 4.1.1), also while the client
+  takes nothing of it.
+- Ktor server and `Http3Endpoint`: an HTTP/3 connection that reaches `maxConnectionLifetime` gets GOAWAY (RFC 9114 section
+  5.2), so its requests in flight finish and clients send new ones on another connection. It was cut at that age with its
+  requests on it. What still runs as long again after it, 5 minutes at most, is cut as before.
+- Ktor server: the HTTP/3 answers written below a call carry `Date` too (RFC 9110 section 6.6.1): the 431 for a field section
+  over the limits, the 425 for early data, the 400 for a malformed CONNECT, and the 200 or refusal of a CONNECT-UDP tunnel.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

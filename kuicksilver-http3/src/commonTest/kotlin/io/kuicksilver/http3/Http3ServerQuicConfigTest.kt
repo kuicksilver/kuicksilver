@@ -16,6 +16,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The QUIC configuration an HTTP/3 server runs with. A request stream the QUIC layer gives up without the server ever seeing it
@@ -71,6 +75,24 @@ class Http3ServerQuicConfigTest {
         assertEquals(7L, q.maxBidiStreams, "the rest of the configuration is kept")
         val own = quicConfig { expert { cancelErrorCode = Http3ErrorCode.INTERNAL_ERROR } }
         assertEquals(Http3ErrorCode.INTERNAL_ERROR, own.forHttp3Client(Http3Settings.Default).defaultStreamErrorCode)
+    }
+
+    /**
+     * The transport's lifetime is the bound behind the GOAWAY the endpoint sends at `maxConnectionLifetime`: later by as
+     * long again, at most 5 minutes, which the requests in flight have to finish.
+     */
+    @Test fun theTransportsLifetimeLeavesTimeForTheGoAway() {
+        fun transport(lifetime: Duration?) =
+            endpoint(null)
+                .toBuilder()
+                .apply { maxConnectionLifetime = lifetime }
+                .build()
+                .forHttp3Server(Http3Settings.Default)
+                .maxConnectionLifetime
+        assertEquals(12.hours + 5.minutes, transport(12.hours))
+        assertEquals(6.seconds, transport(3.seconds))
+        assertEquals(Duration.INFINITE, transport(Duration.INFINITE))
+        assertNull(transport(null))
     }
 
     @Test fun aClientOnlyEndpointIsUnchanged() {

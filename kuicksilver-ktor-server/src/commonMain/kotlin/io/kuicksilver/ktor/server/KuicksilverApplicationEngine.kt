@@ -209,7 +209,7 @@ public class KuicksilverApplicationEngine(
         /** Tests: what a TCP connector uses in place of the selector the engine made for it. */
         internal var tcpSelectorForTest: (SelectorManager) -> SelectorManager = { it }
 
-        /** Tests shorten the HTTP/1.1 send-stall deadline with this; null keeps the engine's own. */
+        /** Tests shorten the send-stall deadline (HTTP/1.1, HTTP/2 and HTTP/3) with this; null keeps the engine's own. */
         internal var sendStallTimeoutForTest: Duration? = null
 
         /**

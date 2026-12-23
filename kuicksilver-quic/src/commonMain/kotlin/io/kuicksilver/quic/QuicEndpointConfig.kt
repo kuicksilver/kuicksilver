@@ -426,7 +426,10 @@ public class QuicEndpointConfig private constructor(
          */
         public var acceptQueue: Int = 128
 
-        /** Default null (no limit); positive otherwise: a server connection older than this is closed with NO_ERROR, whatever its activity. */
+        /**
+         * Default null (no limit); positive otherwise: a server connection older than this is closed with NO_ERROR, whatever
+         * its activity. An `Http3Endpoint` sends GOAWAY at this age first and closes later.
+         */
         public var maxConnectionLifetime: Duration? = null
 
         /**

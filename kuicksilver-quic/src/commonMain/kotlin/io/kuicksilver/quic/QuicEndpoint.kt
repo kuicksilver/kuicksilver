@@ -395,6 +395,27 @@ public suspend fun QuicStream.awaitSendCredit(): Long =
     (this as? io.kuicksilver.quic.runtime.StreamRuntime)?.awaitSendCredit() ?: Long.MAX_VALUE
 
 /**
+ * Bounds how long a write to [this] stream waits for the peer: when the peer lets nothing more go out for [timeout] (it
+ * raises neither MAX_STREAM_DATA nor MAX_DATA for a write held at its credit, and acknowledges nothing for one held by a
+ * full send buffer), both directions are abandoned with application error [code], as [io.kuicksilver.quic.runtime.stopSendingAndReset]
+ * does, and the write fails with an IOException. Any progress starts the time again, and a stream with nothing to write is
+ * never timed. A null [timeout], the default, waits as long as the connection lives. Counts for waits that begin after the
+ * call; ignored for streams of other implementations.
+ */
+@InternalKuicksilverApi
+public fun QuicStream.boundSendStall(
+    timeout: kotlin.time.Duration?,
+    code: Long,
+) {
+    require(timeout == null || timeout.isPositive()) { "timeout must be positive, or null, got $timeout" }
+    (this as? io.kuicksilver.quic.runtime.StreamRuntime)?.sendStall =
+        timeout?.let {
+            io.kuicksilver.quic.runtime.StreamRuntime
+                .SendStall(it, code)
+        }
+}
+
+/**
  * True once the peer's FIN and every byte before it have arrived on [this] stream (RFC 9000 section 3.2, the receiving
  * part's "Data Recvd" state, or "Data Read" once the application read them): reading [QuicStream.input] needs nothing more
  * from the network, so it ends whole even after the connection is lost. It turns true once the endpoint's loop processed

@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
@@ -260,6 +261,7 @@ internal class StreamOutput(
      */
     private suspend fun drain() {
         var unsent = false
+        var expired: StreamRuntime.SendStall? = null
         while (!buffer.exhausted()) {
             closedCause?.let { throw ClosedWriteChannelException(it) }
             // the head segment's bytes go to the core straight from the buffer, and only what the core accepted leaves it, so a
@@ -271,7 +273,10 @@ internal class StreamOutput(
                 }
             if (w > 0) {
                 unsent = true
+                expired = null
             } else {
+                // only after another look at the core: room that came as the bound fired is progress
+                expired?.let { throw ClosedWriteChannelException(stream.sendStalled(it)) }
                 // only a flush that sends what was handed over since the last one, or the report that this writer is blocked,
                 // which a quiet connection sends for nobody else: a flush that sends nothing would only spin.
                 // The core registered this writer for what held it back (buffer room, the stream's or the connection's credit)
@@ -281,7 +286,7 @@ internal class StreamOutput(
                     unsent = false
                 }
                 try {
-                    stream.ticker.receive()
+                    expired = awaitRoom()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -290,6 +295,25 @@ internal class StreamOutput(
                 }
             }
         }
+    }
+
+    /**
+     * Waits until the core may take more of this stream; returns the stream's [StreamRuntime.sendStall] once the peer let
+     * nothing move for that long, null otherwise (always without a bound). The core wakes every writer held back by the credit or
+     * the buffer room that comes, so a wait that ends with nothing is the peer's doing, not another stream's turn.
+     */
+    private suspend fun awaitRoom(): StreamRuntime.SendStall? {
+        val bound = stream.sendStall
+        if (bound == null) {
+            stream.ticker.receive()
+            return null
+        }
+        val woken =
+            withTimeoutOrNull(bound.timeout) {
+                stream.ticker.receive()
+                true
+            }
+        return if (woken == null) bound else null
     }
 
     /**

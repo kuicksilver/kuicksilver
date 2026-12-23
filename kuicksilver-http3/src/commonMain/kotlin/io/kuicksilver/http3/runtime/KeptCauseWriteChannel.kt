@@ -21,6 +21,8 @@ import kotlinx.io.Sink
 @OptIn(InternalAPI::class)
 public class KeptCauseWriteChannel(
     private val inner: ByteWriteChannel,
+    /** Called after each [cancel], for a pump that waits elsewhere than in [inner] and would meet the failure late. */
+    private val onCancel: () -> Unit = {},
 ) : ByteWriteChannel {
     override val autoFlush: Boolean get() = inner.autoFlush
     override val isClosedForWrite: Boolean get() = inner.isClosedForWrite
@@ -31,5 +33,8 @@ public class KeptCauseWriteChannel(
 
     override suspend fun flushAndClose(): Unit = inner.flushAndClose()
 
-    override fun cancel(cause: Throwable?): Unit = inner.cancel(keptCause(cause))
+    override fun cancel(cause: Throwable?) {
+        inner.cancel(keptCause(cause))
+        onCancel()
+    }
 }

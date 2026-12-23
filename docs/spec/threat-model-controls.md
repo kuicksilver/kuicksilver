@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>133 controls in 48 test classes</summary>
+<details><summary>145 controls in 52 test classes</summary>
 
 - `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`, `negative_limitRefusalsAreRateLimited`, `negative_theHardLimitsRefuseStatelessly`, `negative_theLastPlacesKeepThePolicysRefusal`, `negative_unvalidatedHandshakesGiveTheirPlacesBack`, `negative_unvalidatedHandshakesNeverFillALimit`
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
@@ -39,6 +39,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ConnectionIdRegistryTest`: `negative_removingAConnectionLeavesOthersAndTheTableShrinksAfterAPeak`
 - `ConnectionIdTest`: `negative_retiredIdsThatKeepRoutingNeverExceedTheCap`, `negative_rotationWithAFullRetirementBacklogWaits`
 - `ConnectionInvariantControlsTest`: `negative_aCloseAfterARefusedHeldPacketIsCaught`, `negative_aCountOfOwedResponsesThatDriftedFromTheQueueIsCaught`, `negative_aPathResponseKeptWithAnIdToSendItIsCaught`, `negative_aRefusedHeldPacketIsJudgedApartFromTheReplayAroundIt`, `negative_aResponseKeptOnTheActivePathIsCaught`, `negative_aTokenSpentAfterARefusedHeldPacketIsCaught`, `negative_aTokenSpentInsideTheGateOnARefusalIsCaught`
+- `ConnectionLifetimeTest`: `negative_aConnectionClosedEarlierIsNotWaitedFor`, `negative_aConnectionPastItsLifetimeFinishesItsRequests`
 - `ConnectionSlotsTest`: `negative_sharedLimitsHoldUnderContention`
 - `CryptoLevelTest`: `negative_initialBytesTlsLeftUnreadCloseTheConnectionOnceItReadsHandshake`
 - `DatagramApiTest`: `negative_endedGroupsLeaveNothingOnTheConnection`
@@ -64,11 +65,14 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ReassemblerTest`: `negative_bufferSizesStayWithinOneBufferAtTheBoundOfTheWindow`
 - `RefusalReportTest`: `negative_aFloodOfRefusalsIsBoundedPerSecond`, `negative_anUnknownVersionIsNotReported`, `negative_noListenerKeepsNothing`
 - `ReloadIdentityQuicTest`: `negative_aClosedIdentityFailsOnlyNewHandshakes`
+- `RespondBytesHeapJvmTest`: `negative_largeBytesResponseOverHttp1FitsAHeapWithoutRoomForACopy`, `negative_largeBytesResponseOverHttp3FitsAHeapWithoutRoomForACopy`
 - `ResumptionBackoffTest`: `negative_theHostListIsBounded`
 - `RetiredFinalSizesTest`: `negative_keepsNoMoreThanItsBoundAndForgetsTheOldestFirst`, `negative_removedStreamsAreForgottenAndTheRestKeepTheirAge`, `negative_removingEverythingLeavesAnEmptyRecordThatStillWorks`
 - `SendReleasedTest`: `negative_anUnreadStreamHoldsNothingPastItsCredit`
+- `SendStallTest`: `negative_aCancelledWriteIsNotTimedAnyMore`, `negative_aResponseHeadTheClientTakesNothingOfEndsAtTheBound`, `negative_aTunnelTheClientTakesNothingOfEndsAtTheBound`, `negative_anAnswerOfThisLayerEndsAtTheBound`, `negative_anInterimResponseTheClientTakesNothingOfEndsAtTheBound`, `negative_contentTheClientTakesNothingOfEndsAtTheBound`, `negative_trailersTheClientTakesNothingOfEndAtTheBound`
 - `SentPacketsTest`: `negative_appendingIsAmortizedConstantWork`
 - `ServerH3CallLifecycleTest`: `negative_clientThatOnlyPingsGetsGoAwayWhenIdle`
+- `ServerH3ContentTest`: `negative_aWriterDoesNotRunForAResponseWithoutContent`
 - `ServerQuicLimitsTest`: `negative_perIpLimitOfTwoRefusesTheThirdConnection`
 - `ServerWebSocketCloseOrderTest`: `negative_h3ClientWithoutFinIsStoppedWithNoErrorAfterTheCloseWait`
 - `StreamManagerGapsTest`: `negative_closingOurStreamGrantsThePeerNoStreams`
@@ -472,7 +476,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>198 controls in 55 test classes</summary>
+<details><summary>209 controls in 61 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
@@ -482,6 +486,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ClientSocksProxyTest`: `negative_aHostPlatformsReadDifferentlyIsNotSentThroughSocks5h`, `negative_aNumericHostGoesToSocks5hAsItsAddress`, `negative_absoluteFormHasNoUserinfoOrFragment`, `negative_absoluteFormWithDefaultPortAndEmptyPathHasNoUserinfo`, `negative_socksReplyFailsTheRequest`, `negative_theSocksTargetTakesTheConnectPathsLiterals`
 - `ClientWebTransportTest`: `negative_proxyRefused`
 - `DeclaredLengthOutputTest`: `negative_aFlushPastTheLengthHandsNothingOn`, `negative_aNegativeLengthIsRefused`, `negative_anEndBeforeTheLengthFailsTheInnerChannel`, `negative_anEndPastTheLengthFails`, `negative_anEndWithUnflushedBytesShortOfTheLengthFails`, `negative_zeroLengthTakesNoByte`
+- `EarlyDataTest`: `negative_the425CarriesTheServersOwnFields`
 - `FieldListsTest`: `negative_elementsSurviveEmptyElementsOwsAndLineSplits`
 - `H1AfterResponseTest`: `negative_connectionListsFollowTheListRules`
 - `H1CancelledBodyCopyTest`: `negative_aChunkedRequestBodyCutInsideAChunkFailsForTheHandler`, `negative_aContentLengthRequestBodyCutByACancellationFailsForTheHandler`
@@ -502,6 +507,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H1ResponseHeadTest`: `negative_connectHeadCutBeforeTheEmptyLineFails`, `negative_endlessInterimResponsesToTheConnectFail`, `negative_fieldNameMustBeAToken`, `negative_foldRightAfterTheStatusLineFails`, `negative_headCutBeforeTheEmptyLineFails`, `negative_nulInFieldValueFails`, `negative_statusCodeNotThreeDigitsFails`, `negative_theFieldLinesOfAHeadAreBounded`, `negative_unicodeSpaceBeforeAFramingValueIsInvalid`
 - `H3AuthorityTest`: `negative_hostFieldDropsUserinfo`
 - `JobCancellationCauseTest`: `negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH1`, `negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH3`, `negative_aCancelledCallsBodyFailsInAnotherReaderH1`, `negative_aCancelledCallsBodyFailsInAnotherReaderH3`, `negative_aChunkedUploadCutByAJobCancellationGetsNoLastChunk`, `negative_aChunkedUploadCutByAJobCancellationKeepsItsCauseAgainstTheEncodersCancellation`, `negative_anUploadCutByAJobCancellationIsNotCompleteH1`, `negative_anUploadCutByAJobCancellationIsResetH3`
+- `OwnResponseFieldsTest`: `negative_a400OfThisLayerCarriesThem`, `negative_a431OfThisLayerCarriesThem`, `negative_theApplicationsFieldIsNotDoubled`
 - `ProxyBasicCredentialsTest`: `negative_colonInUserIdOrControlCharactersAreRefusedForBasic`
 - `ProxyResolverTest`: `negative_aDotlessNumericHostIsNotLocalToWinInet`, `negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules`, `negative_aMappedHostMeetsItsIpv4Entries`, `negative_brokenPercentEncodingInUserInfoKeepsTheSecretOutOfTheMessage`, `negative_isIpLiteralTakesTheOneParser`, `negative_textBeforeColonSlashSlashThatIsNoSchemeIsNotRepeated`, `negative_theLoopbackRuleTakesTheResolutionsLocalhostNames`, `negative_theProxyRulesTakeTheConnectPathsLiterals`
 - `ReadEndAfterSendFailureTest`: `negative_anEndReadAfterAFailedSendFailsTheReadChannelAfterItsBytes`, `negative_anEndReadDuringTheFailingSendWaitsForIt`
@@ -509,7 +515,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ReadSideFailureTest`: `negative_aResetTheReadGetsKeepsTheBytesReceivedBefore`, `negative_anAbortSendsNoFinAheadOfItsReset`
 - `RequestFieldsTest`: `negative_aCopiedContentLengthDoesNotReplaceTheContents`, `negative_aLowerCaseContentLengthIsSentOnce`, `negative_aLowerCaseContentLengthNeverComesWithTransferEncoding`, `negative_anApplicationsHostFieldIsNotSent`, `negative_bytesThatSayNoLengthAreMadeOnceAndMeasured`, `negative_hostFieldDiffersComparesTheAuthorityThatIsSent`, `negative_onlyAMethodWithContentDeclaresNone`, `negative_teGoesOutOnlyAsTrailers`, `negative_teOverHttp1ComesWithItsConnectionOption`
 - `RequestTargetTest`: `negative_aControlCharacterInTheTargetIsRefused`, `negative_aTargetHoldsOnlyUriCharacters`, `negative_aTargetSetAsEncodedHoldsOnlyUriCharacters`, `negative_anUnsendableRequestFailsBeforeAConnection`
+- `RequestTest`: `negative_a205IsSentWithoutContent`
 - `SendFailuresTest`: `negative_anEndReadDuringAFailingSendGetsItsFailure`
+- `SendStallTest`: `negative_aTunnelCancelledWhileTheClientTakesNothingResetsAtOnce`, `negative_anOutputCancelledWhileTheClientTakesNothingResetsAtOnce`
 - `SentFieldsTest`: `negative_onlyFieldContentIsAValue`, `negative_onlyTokensAreMethods`, `negative_onlyTokensAreNames`, `negative_theMessageNamesTheFieldAndNotItsValue`, `negative_withoutNonAsciiValuesOnlyAsciiIsAValue`
 - `ServerH1BodyTest`: `negative_aCutBufferedWithTheHeadCancelsTheHandlerBeforeItRuns`, `negative_aCutUploadFailsTheHandlersReadAvailable`
 - `ServerH1ClientGoneTest`: `negative_aTlsTruncationCancelsAnUnansweredHandler`
@@ -520,7 +528,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerH1MalformedChunkTest`: `negative_aBodyTheClientCutShortGetsNo400`, `negative_aMalformedChunkGets400WhenTheHandlerIgnoresTheBody`, `negative_aMalformedChunkGets400WhenTheHandlerReadsTheBody`, `negative_aResponseBegunBeforeTheMalformedChunkIsCutWhenItsHandlerReturns`
 - `ServerH1ResponseFramingTest`: `negative_2xxToConnectIsAnswered501`, `negative_2xxToConnectReports501`, `negative_aTransferCodingOfTheApplicationsIsFramed`, `negative_closeIsAddedToTheApplicationsConnectionOptions`, `negative_invalidReasonPhraseIsReplaced`, `negative_noContentForHeadAnd204And304`, `negative_noContentLengthWithTransferEncoding`, `negative_noFramingFieldsOn204And304`, `negative_unicodeSpaceInTheApplicationsConnectionIsNoOws`
 - `ServerH1UpgradeResponseTest`: `negative_anUpgradeTheRequestDidNotOfferIsA500`
+- `ServerH3ContentTest`: `negative_aRespondBytesCancelledMidwayResetsItsStream`
 - `ServerNonAsciiFieldValuesTest`: `negative_aClientWithoutThemSendsNone`, `negative_aServerWithoutThemSendsNone`, `negative_aWebSocketHandshakeIsHeldToTheOption`
+- `ServerResetContentTest`: `negative_a205CarriesNoContentOverHttp1`, `negative_a205CarriesNoContentOverHttp2`, `negative_a205CarriesNoContentOverHttp3`
 - `ServerResponseLengthTest`: `negative_aLengthWithoutItsContentIsNoCompleteResponse`, `negative_lengthsThatDisagreeNeverGoOut`, `negative_noResponseWithoutALengthOnAConnectionThatGoesOn`
 - `ServerSentFieldsTest`: `negative_aClientSendsNoFieldAgainstTheGrammar`, `negative_aClientSendsNoMethodAgainstTheGrammar`, `negative_aServerSendsNoFieldAgainstTheGrammar`
 - `Socks5Test`: `negative_authReplyVersionMustBe1`, `negative_socksEmptyPasswordRejected`, `negative_socksNoAcceptableMethodFails`, `negative_socksReplyNonZeroReservedFails`, `negative_socksUnofferedMethodFails`, `negative_truncatedReplyFails`
