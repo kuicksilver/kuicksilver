@@ -198,6 +198,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: `QuicEndpoint.closeAndJoin()` and `shutdown()` called while another call closes the endpoint return once the endpoint
   is closed and its port is free, as the first call does; they could return just before the work began. With several loops,
   the second call no longer closes some connections with code 0 in place of the first call's code.
+- Ktor server: a response whose source is cancelled while the call goes on (a `ByteReadChannel` of a cancelled upstream call,
+  a writer that cancels its own channel) fails the call with an `IOException` that carries the cancellation, over HTTP/1.1,
+  HTTP/2 and HTTP/3 alike. Over HTTP/2 it looked like a cancelled call; a writer that cancelled its channel over HTTP/1.1 was
+  reported nowhere. The response is cut, as before.
 - Ktor client: with `http3 { earlyData { enabled } }` a resumed HTTP/3 connection no longer goes to an address that never
   answered. The first address of the name (IPv6 as a rule) could send 0-RTT and won the address race before the server had
   said anything, so on a host whose IPv6 leads nowhere every request after a reconnect waited for the connect timeout and

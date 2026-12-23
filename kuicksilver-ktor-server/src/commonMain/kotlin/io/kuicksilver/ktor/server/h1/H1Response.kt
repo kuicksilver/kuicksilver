@@ -42,6 +42,7 @@ import io.kuicksilver.ktor.server.UpgradeDispatcher
 import io.kuicksilver.ktor.server.awaitWebSocketHeldEnd
 import io.kuicksilver.ktor.server.checkSentFields
 import io.kuicksilver.ktor.server.checkWebSocketRsvConflicts
+import io.kuicksilver.ktor.server.contentFailure
 import io.kuicksilver.ktor.server.copyContentFrom
 import io.kuicksilver.ktor.server.oneContentLength
 import io.kuicksilver.ktor.server.releaseHeldEndOnStop
@@ -314,6 +315,12 @@ internal class H1Response(
             return
         }
         super.respondWriteChannelContent(content)
+        // a writer that ended its channel with a failure and returned: the response is cut, and the call fails with it as with
+        // one the writer throws; a cancellation of the channel is none of this call
+        (chunkedChannel ?: output).closedCause?.let {
+            currentCoroutineContext().ensureActive()
+            throw contentFailure(it)
+        }
     }
 
     /**

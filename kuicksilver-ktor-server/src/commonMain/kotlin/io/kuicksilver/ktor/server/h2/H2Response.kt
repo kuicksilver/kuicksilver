@@ -25,6 +25,7 @@ import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.checkSentField
 import io.kuicksilver.ktor.server.NeverIndexKey
 import io.kuicksilver.ktor.server.checkSentFields
+import io.kuicksilver.ktor.server.failureIsNoEnd
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.responseHasNoContent
 import io.kuicksilver.ktor.server.settleContentLength
@@ -34,6 +35,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -262,7 +265,7 @@ internal open class H2Response(
             // cut as a response of bytes in hand is (sendBody): the stream is reset with CANCEL, unless it had ended
             pump?.cancel(e)
             withContext(NonCancellable) { pump?.join() }
-            if (call.coroutineContext.isActive) throw e // the handler's own, a timeout
+            if (call.coroutineContext.isActive || writerCancelled) throw e // the handler's own, a timeout
             if (!contentSent) throw contentError ?: e
         }
         contentError?.let { throw it }
@@ -281,9 +284,16 @@ internal open class H2Response(
                 content.writeTo(channel)
             } catch (e: IOException) {
                 throw wrongLength ?: h2.failure ?: e
+            } catch (e: CancellationException) {
+                // the call goes on until the stream fails for this: its cancellation then came of the writer's, not before it
+                writerCancelled = call.coroutineContext.isActive
+                throw e
             }
         }
     }
+
+    /** The application's writer ended with a cancellation while the call went on. */
+    private var writerCancelled = false
 
     /** All of the content handed to [responseChannel] went to the stream, its end included. */
     @Volatile private var contentSent = false
@@ -294,13 +304,32 @@ internal open class H2Response(
     /** The content did not match its length, and the engine reset the stream for it ([mismatch]). */
     @Volatile private var wrongLength: IOException? = null
 
+    /**
+     * As on HTTP/1.1 and HTTP/3 ([failureIsNoEnd]): a channel that failed cuts the response, and one that was cancelled while
+     * the call goes on fails the call with an IOException, which is no cancellation of the call.
+     */
     override suspend fun respondFromChannel(readChannel: ByteReadChannel) {
         if (hasNoContent()) {
             readChannel.cancel(null)
             return sendHead(endStream = true)
         }
         sendHead(endStream = false)
-        send(readChannel)
+        sendSource(readChannel)
+    }
+
+    /**
+     * [send] of an application's channel. One that was cancelled while the call goes on fails it with an IOException
+     * ([failureIsNoEnd]); one cancelled together with its call ends with the call's cancellation. The stream's failure cancels
+     * the call too, and [send] fails the stream for the source: that cancellation is the failure's consequence.
+     */
+    private suspend fun sendSource(source: ByteReadChannel) {
+        try {
+            send(source.failureIsNoEnd())
+        } catch (e: IOException) {
+            val end = runCatching { currentCoroutineContext().ensureActive() }.exceptionOrNull() ?: throw e
+            val streamFailure = h2.failure
+            throw if (generateSequence(end) { it.cause }.take(CAUSES).any { it === streamFailure }) e else end
+        }
     }
 
     /**
@@ -318,7 +347,7 @@ internal open class H2Response(
         pump =
             CoroutineScope(call.coroutineContext).launch {
                 try {
-                    send(channel)
+                    sendSource(channel)
                     contentSent = true
                 } catch (e: Throwable) {
                     // a cancellation says nothing, the pump's or one the writer ended the channel with: the stream's failure
@@ -352,6 +381,9 @@ internal open class H2Response(
         this.statusCode = statusCode
     }
 }
+
+/** How far down a cancellation's causes the stream's failure is looked for. */
+private const val CAUSES = 8
 
 /** The largest piece of content handed to the stream at a time (one DATA frame of the default size). */
 private const val SEND_CHUNK = 16_384

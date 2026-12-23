@@ -290,7 +290,7 @@ response's `Content-Length` is never sent as a complete response (the stream is 
 length, pass it as `contentLength` (`call.respondBytesWriter(contentLength = n) { }`). A `Content-Length` header set on the
 call next to content without one goes out over HTTP/2 and HTTP/3 only (Ktor frames such content with `chunked` over
 HTTP/1.1, which excludes it), and not when Compression changed the content. A streamed response returns to the handler once its content has gone out, and throws if it could not (over HTTP/3
-too, as over HTTP/1.1). A 1xx as the final status goes out as a 500. A call that ends without a response resets its stream; one
+too, as over HTTP/1.1); a source that is cancelled while the call goes on fails it with an `IOException`. A 1xx as the final status goes out as a 500. A call that ends without a response resets its stream; one
 stream's failure (a client's reset, a handler's exception) never affects the others on the connection.
 
 Never-indexed fields (RFC 7541 sections 6.2.3 and 7.1.3, experimental): `call.request.neverIndexedHeaders` lists the
