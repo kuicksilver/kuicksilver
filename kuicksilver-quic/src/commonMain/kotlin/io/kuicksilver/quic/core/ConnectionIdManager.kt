@@ -385,7 +385,8 @@ internal class ConnectionIdManager(
 
     /**
      * How new local IDs are made; the endpoint sets its route (the routing byte, or QUIC-LB), clients keep random bytes. A
-     * generator that returns null has no more to give: nothing is issued (the endpoint went unroutable, [stopIssuing]).
+     * generator that returns null has no more to give: nothing is issued (the endpoint went unroutable, [stopIssuing]), or
+     * nothing until later ([keepFillPending]).
      */
     var generator: ((Random) -> ConnectionId?)? = null
 
@@ -475,15 +476,31 @@ internal class ConnectionIdManager(
     /** Test hook: a configuration change's ID went out. */
     var reissuedForTest: (() -> Unit)? = null
 
-    /** Called by [reissueSource] that could not make the ID just now (a nonce reservation not stored): the change waits ([retryPendingReissue]). */
+    /** Called by [reissueSource] that could not make the ID just now (a nonce reservation not stored): the change waits ([retryPendingIssue]). */
     fun keepReissuePending() {
         reissuePending = true
     }
 
-    /** Tries a waiting configuration change again (the endpoint calls it once per receive batch); true while it still waits. */
-    fun retryPendingReissue(): Boolean {
+    /** The [generator] refused [fill] an ID for now (a nonce reservation not stored): the missing ones wait ([retryPendingIssue]). */
+    private var fillPending = false
+
+    /** Called by a [generator] that cannot make an ID just now but will again: [fill] goes on at [retryPendingIssue]. */
+    fun keepFillPending() {
+        fillPending = true
+    }
+
+    /**
+     * Tries again what waits for the endpoint to have IDs to give: a configuration change, then the IDs still missing up to
+     * [target] (RFC 9000 section 5.1.1: "An endpoint SHOULD ensure that its peer has a sufficient number of available and
+     * unused connection IDs"). The endpoint calls it once per receive batch; true while something still waits.
+     */
+    fun retryPendingIssue(): Boolean {
         if (reissuePending && !retiringOutstanding()) fireReissue()
-        return reissuePending
+        if (fillPending && !reissuePending) {
+            fillPending = false // the generator sets it again when it has none left
+            fill()
+        }
+        return reissuePending || fillPending
     }
 
     /** Every ID of ours this connection holds, live or still routing after retirement. */

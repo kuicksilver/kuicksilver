@@ -182,6 +182,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC-LB (experimental): a connection that was short of connection IDs because the nonce reservation could not be stored gets
+  the missing ones once the store works again (RFC 9000 section 5.1.1). It kept what it had, so a client left with no
+  spare ID could not migrate.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

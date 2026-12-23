@@ -75,7 +75,9 @@ Stateless Resets.
   reuse is prepared again; a caller cancelled after the commit leaves it in force). A failed store is retried after a
   back-off counted in receive batches of every loop (requests do not count: a flood cannot drive it), scaled by the number of
   loops (about one store try a round for the group), and counted apart (`loadBalancerReservationFailures`); while no
-  nonce is reserved nothing is drawn, and a request gets an unroutable ID for itself only. The derivation blocks end in
+  nonce is reserved nothing is drawn, and a request gets an unroutable ID for itself only. A connection that could not be
+  given all its IDs meanwhile (up to the client's `active_connection_id_limit`, or the replacement of a retired one) gets the
+  missing ones once nonces are reserved again, at the next receive batch (RFC 9000 section 5.1.1). The derivation blocks end in
   0x80..0x82, never a Feistel pass number, so none is an `expand` block under the same key. Once 2^(8 x nonce length) values are drawn the endpoint
   issues unroutable IDs, counts it in `loadBalancerNoncesExhausted` and logs it.
 - `endpoint/CidRoute.kt`: `QuicLbRoute` makes every ID (server connections under the current configuration; unroutable
@@ -118,6 +120,7 @@ output, round trips of lengths 4..19, `nonceCounterNeverRepeats`, `noncesArePerm
 `negative_nonceUnder4Rejected`, `negative_plaintextWithoutReservationRejected`,
 `negative_encryptedWithoutReservationRejected`), `EndpointCoreTest.quicLbIssuedCidsDecodeToServerId`,
 `.quicLbOwnerLoopMatchesIssuingLoop`, `.quicLbOwnerOfAnOlderConfigurationsId`, `.quicLbRotationKeepsOldConnectionsRouting`,
+`.quicLbConnectionGetsItsMissingIdsAfterAStoreOutage`, `.quicLbRetiredIdsAreReplacedAfterAStoreOutage`,
 `.quicLbBackToBackUpdatesWaitForRetirements`, `.quicLbExhaustionGoesUnroutable`, `.quicLbExhaustionAfterHandshakeStopsIssuing`,
 `.quicLbPlaintextHandsOutOneCid`, `.quicLbUnroutableUpdateStopsIssuing`, `.negative_lengthMismatchWithEndpointRejected`,
 `.negative_updateLoadBalancerRefused`, `.negative_quicLbGroupCoresWithoutSharedState`,

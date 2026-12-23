@@ -163,12 +163,12 @@ class CidGapsTest {
         m.adoptInitialLocalCid(cid(4))
         m.setPeerLimit(2)
         sendAll(m)
-        assertFalse(m.retryPendingReissue())
+        assertFalse(m.retryPendingIssue())
         m.issueRetiringOlder() // sequence 2 asks the peer to retire 0 and 1
         sendAll(m)
         m.onPeerRetired(0, t0)
         m.onNewCidLost(1, t0) // the last retirement outstanding goes: nothing was requested, so nothing is reissued
-        assertFalse(m.retryPendingReissue())
+        assertFalse(m.retryPendingIssue())
         assertEquals(0, calls, "reissue source asked without a request")
     }
 

@@ -489,7 +489,13 @@ public class EndpointCore internal constructor(
                 val i = route.issue(r, client = false)
                 when {
                     i.issuance == CidIssuance.SingleNoMigration && cids.localCount > 0 -> {
-                        if (!i.temporary) cids.stopIssuing() // spent; a reservation not stored skips this one only
+                        if (i.temporary) {
+                            // a reservation not stored: the missing IDs go out once nonces are reserved again
+                            cids.keepFillPending()
+                            issueRetry += core
+                        } else {
+                            cids.stopIssuing() // spent
+                        }
                         null
                     }
 
@@ -520,7 +526,7 @@ public class EndpointCore internal constructor(
                     CidIssuance.SingleNoMigration -> {
                         if (i.temporary) {
                             cids.keepReissuePending()
-                            reissueRetry += core
+                            issueRetry += core
                         } else {
                             cids.stopIssuing()
                         }
@@ -881,7 +887,7 @@ public class EndpointCore internal constructor(
         max: Int = 64,
     ): Int {
         noteClock(now)
-        retryPendingReissues()
+        retryPendingIssues()
         val q = queue ?: return 0
         if (q.size == 0) return 0
         // one scan per batch, not per attempt: handshakes in flight and the bytes they hold
@@ -975,23 +981,32 @@ public class EndpointCore internal constructor(
     /** The QUIC-LB configuration change ([QuicLbState.generation]) this loop's connections were last moved to. */
     private var lbGeneration = 0L
 
-    /** Server connections whose QUIC-LB configuration change waits for a nonce reservation that could not be stored. */
-    private val reissueRetry = LinkedHashSet<ConnectionCore>()
+    /**
+     * Server connections that wait for a nonce reservation that could not be stored: with a QUIC-LB configuration change to
+     * send, or with fewer IDs than the peer takes ([io.kuicksilver.quic.core.ConnectionIdManager.retryPendingIssue]).
+     */
+    private val issueRetry = LinkedHashSet<ConnectionCore>()
 
     /**
      * Once per receive batch: the route's reservation may try a failed store again (at most one a batch), and the waiting
-     * configuration changes go out once nonces are reserved; while none are, nothing is drawn for them.
+     * configuration changes and missing IDs go out once nonces are reserved; while none are, nothing is drawn for them.
      */
-    private fun retryPendingReissues() {
+    private fun retryPendingIssues() {
         route.tick() // every loop: the back-off is scaled by the group's size, so a quiet loop 0 cannot stall the retries
         // a change this loop has not moved its connections to (the group's fan-out missed it): now (section 3.1)
         lb?.let { if (it.generation != lbGeneration) reissueForLoadBalancer() }
-        if (reissueRetry.isEmpty() || !route.canIssueRoutable()) return
-        val it = reissueRetry.iterator()
-        while (it.hasNext()) {
+        if (issueRetry.isEmpty()) return
+        val it = issueRetry.iterator()
+        while (it.hasNext() && route.canIssueRoutable()) { // asked for each: the ones before may have drawn the last nonce
             val c = it.next()
-            if (!c.cids.retryPendingReissue()) it.remove() else continue
-            markDirty(c)
+            if (c.state == ConnectionState.Closing || c.state == ConnectionState.Draining || c.state == ConnectionState.Closed) {
+                it.remove() // it needs no more IDs
+                continue
+            }
+            val before = c.cids.localCount
+            val waits = c.cids.retryPendingIssue() // still refused, it adds itself to the set again: it is in it, no change
+            if (!waits) it.remove()
+            if (!waits || c.cids.localCount != before) markDirty(c)
         }
     }
 
@@ -1193,7 +1208,7 @@ public class EndpointCore internal constructor(
             core.cids.peerTokens = null
             core.cids.forEachPeerToken(sink::removed)
         }
-        reissueRetry.remove(core)
+        issueRetry.remove(core)
         if (core.leftOriginalAddress) for (cid in core.registeredCids) rememberLeftAddress(cid, core)
         registry.removeAll(core)
         connections.remove(core)

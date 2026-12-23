@@ -4984,6 +4984,18 @@
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/EarlyMigrationTest.kt"
        ]
+      },
+      {
+       "name": "EndpointCoreTest.quicLbConnectionGetsItsMissingIdsAfterAStoreOutage",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/EndpointCoreTest.kt"
+       ]
+      },
+      {
+       "name": "EndpointCoreTest.quicLbRetiredIdsAreReplacedAfterAStoreOutage",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/EndpointCoreTest.kt"
+       ]
       }
      ],
      "verify": [],

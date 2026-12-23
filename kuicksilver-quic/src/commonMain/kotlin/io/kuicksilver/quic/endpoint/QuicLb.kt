@@ -280,8 +280,8 @@ internal class QuicLbNonceSpace(
     /** Test hook: every nonce drawn. */
     internal fun spendForTest() = drawn.store(limit)
 
-    /** Test hook: the reserved nonces are used up (the next draw needs a store). */
-    internal fun useUpReservationForTest() = reservedUpTo.store(drawn.load())
+    /** Test hook: the reserved nonces are used up but for [left] (the draw after them needs a store). */
+    internal fun useUpReservationForTest(left: Long = 0) = reservedUpTo.store(drawn.load() + left)
 
     /** Test hook: the counter. */
     internal val drawnForTest: Long get() = drawn.load()

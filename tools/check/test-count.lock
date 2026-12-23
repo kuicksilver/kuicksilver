@@ -6730,6 +6730,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.ow
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.preferredMoveAllowedWithAllowMigrationFalse
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbAtMostOnePlaintextIdPerChange
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbBackToBackUpdatesWaitForRetirements
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbConnectionGetsItsMissingIdsAfterAStoreOutage
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbExhaustionAfterHandshakeStopsIssuing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbExhaustionGoesUnroutable
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbFullOwnerExceptionsNeverDropALiveOne
@@ -6740,6 +6741,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.qu
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbOwnerOfAnOlderConfigurationsId
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbPendingChangeRetriedAfterAStoreOutage
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbPlaintextHandsOutOneCid
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbRetiredIdsAreReplacedAfterAStoreOutage
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbRetriedConnectionKeepsTheRetryScid
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbRetryScidOfThePreviousConfigurationIsRetired
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.quicLbRotationKeepsOldConnectionsRouting
