@@ -3,6 +3,9 @@
 package io.kuicksilver.quic.api
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.native.Ksl
+import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.QuicClientConfig
@@ -19,6 +22,7 @@ import io.kuicksilver.tls.VerifyResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -175,6 +179,33 @@ class ResumptionDeadlineTest {
                     // the next connection is a full handshake, whose own verification answers
                     v.onResumption = {}
                     p.client.connect(p.server.localAddress, config).close()
+                }
+            } finally {
+                p.close()
+            }
+        }
+
+    /** A caller cancelled as the verifier accepts the chain leaves nothing behind: the ticket is out of the cache already. */
+    @OptIn(InternalKuicksilverApi::class)
+    @Test
+    fun negative_aCallerCancelledAsTheVerificationEndsReleasesTheTicket(): Unit =
+        runBlocking {
+            val v = Verifier()
+            val p = ApiPair.open(crypto = ksl, serverEarlyData = true)
+            try {
+                withTimeout(20.seconds) {
+                    val config = config(v)
+                    ticket(p, config)
+                    val withTicket = Ksl.liveObjects()[KslConst.LIVE_SESSION]
+                    var failure: Throwable? = null
+                    lateinit var job: Job
+                    v.onResumption = { job.cancel() } // the verdict still comes: nothing here suspends
+                    job = launch { failure = runCatching { p.client.connect(p.server.localAddress, config) }.exceptionOrNull() }
+                    job.join()
+                    assertEquals(2, v.calls)
+                    assertIs<kotlinx.coroutines.CancellationException>(failure)
+                    assertEquals(0, (p.client as EndpointLoop).sessions.size())
+                    assertEquals(withTicket - 1, Ksl.liveObjects()[KslConst.LIVE_SESSION], "the ticket's native session")
                 }
             } finally {
                 p.close()
