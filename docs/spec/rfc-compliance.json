@@ -5510,6 +5510,12 @@
        ]
       },
       {
+       "name": "PreferredSocketRefusalTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PreferredSocketRefusalTest.kt"
+       ]
+      },
+      {
        "name": "NioDatagramIoTest.appleJdkOptionCoversV4MappedTrafficFromMacOs15Only",
        "files": [
         "kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/NioDatagramIoTest.kt"

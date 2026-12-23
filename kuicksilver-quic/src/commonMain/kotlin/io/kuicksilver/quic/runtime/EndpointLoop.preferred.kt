@@ -15,6 +15,7 @@ import io.kuicksilver.quic.PREFERRED_SOCKET
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PathId
 import io.kuicksilver.quic.core.AddressClass
+import io.kuicksilver.quic.core.Path
 import io.kuicksilver.quic.core.preferredSocketDown
 import io.kuicksilver.quic.emit
 import io.kuicksilver.quic.runtime.EndpointLoop.Companion.SLOT_SIZE
@@ -63,6 +64,12 @@ internal fun EndpointLoop.ioFor(
     } else {
         (rt.paths.firstOrNull { it.id == path } as? PathRuntime)?.io ?: io
     }
+
+/** The socket [p]'s datagrams go out on ([ioFor]): the one of its [Path.socket], which on a server's path is not its id. */
+internal fun EndpointLoop.ioOf(
+    rt: ConnectionRuntime,
+    p: Path,
+): DatagramIo? = ioFor(rt, p.socket, p.remote)
 
 /** The preferred-address socket of [to]'s family (a v4 and a v6 socket at most). */
 private fun EndpointLoop.preferredIoFor(to: InetSocketAddress?): DatagramIo? {
