@@ -127,6 +127,13 @@ class RequestBodyEndTest {
                         .await()
                 assertEquals(TimeoutKind.Idle, assertIs<QuicException.ConnectionLost.Timeout>(end).kind)
                 assertFalse(body.isClosedForWrite, "the body of a request never sent stays open for a retry")
+                // requests that were handed this connection with the first one find it ended: nothing of them left either
+                p.client.closed.await()
+                val late = ByteChannel()
+                val behind = assertFailsWith<Http3Exception.RequestNotProcessed> { p.client.request(post(late)) }
+                @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                assertTrue(behind.neverSent && behind.retrySafe, "nothing went out: $behind")
+                assertFalse(late.isClosedForWrite, "its body stays open too")
             }
         }
 

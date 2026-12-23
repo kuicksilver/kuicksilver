@@ -96,7 +96,7 @@ public sealed class Http3Exception(
         /**
          * True when nothing of the request left this client: it was refused before its HEADERS were written (this client
          * had sent GOAWAY, the server's GOAWAY was already known, the connection turned out idle past its timeout or
-         * dropped by the server as the request asked for a stream, or, for an Extended CONNECT and a WebTransport session,
+         * dropped by the server before the request had a stream, or, for an Extended CONNECT and a WebTransport session,
          * the connection had ended or ended before the server's SETTINGS came, which the CONNECT waits for), so its body,
          * if any, was never read and it can be sent again whatever the body and the method. False when the server refused
          * a request it may have received in part.

@@ -246,8 +246,17 @@ private suspend fun H3Session.requestOnDispatcher(
         // first: after a GOAWAY the client closes an idle connection itself, and a request then was still never sent
         if (goAwayReceived.value != null) throw Http3Exception.RequestNotProcessed.peerGoAway()
         // an Extended CONNECT (RFC 9220 section 3) on a connection that ended: none of it went out, another connection may
-        // carry it; a request's own end is the connection's error, which the callers judge as before
-        if (closed.isCompleted) throw if (r.protocol != null) connectNotSent("Extended CONNECT", connectionError()) else connectionError()
+        // carry it. Any other request says so when nobody had noticed the end ([endedUnnoticed]: the first request after it is
+        // told while it asks for its stream below, those behind it here); else the end is the connection's error, which the
+        // callers judge
+        if (closed.isCompleted) {
+            val e = connectionError()
+            throw when {
+                r.protocol != null -> connectNotSent("Extended CONNECT", e)
+                e.endedUnnoticed() -> Http3Exception.RequestNotProcessed.connectionGone(e)
+                else -> e
+            }
+        }
         // this client sent GOAWAY and issues no new requests: one handed this connection just before is provably unsent
         if (goAwaySentId != null) throw Http3Exception.RequestNotProcessed.ownGoAway()
         // before a stream is opened: a refused section costs no stream credit (the id is not known yet: -1)
@@ -375,7 +384,7 @@ private suspend fun H3Session.openUnlessGoAway(priority: io.kuicksilver.quic.Str
  * Whether the connection ended with nothing said about it: idle past its timeout, "silently closed and its state is
  * discarded" (RFC 9000 section 10.1), or gone at the server, whose Stateless Reset says no more than that (section 10.3).
  */
-private fun QuicException.endedUnnoticed(): Boolean =
+private fun Throwable.endedUnnoticed(): Boolean =
     (this is QuicException.ConnectionLost.Timeout && kind == TimeoutKind.Idle) || this is QuicException.ConnectionLost.StatelessReset
 
 /** A request that has not opened its stream yet when a GOAWAY was received or sent: never sent (RFC 9114 section 5.2). */
