@@ -994,7 +994,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   fails alone. A selector that fails is logged on Kotlin/Native too, and a listener on it closes, as on the JVM.
 - `TlsSocket`: when a write meets the connection's failure while the application is still behind with its reading, all the
   plaintext the session holds reaches the application before the failure, and the peer's `close_notify` among it still
-  ends the stream cleanly. Only what the read channel itself had room for did.
+  ends the stream cleanly. Only what the read channel itself had room for did. A write that fails with the connection
+  reports that failure, never this side's end (`ConnectionEndedException.LocalClose`), whichever is seen first.
 
 ### Security
 

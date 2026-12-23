@@ -292,7 +292,7 @@ public class TlsSocket private constructor(
         // that an abort cancels before the coroutine ran, never runs, and ktor fails its channel with that cancellation
         // ("Parent job is Completed", a JobCancellationException) before this side's end could name itself. The socket's
         // end reaches the relay through [endRelay] (close, abort) or the end of the session's input instead
-        if (coroutineContext[Job]?.isActive == false) return closedForReading(channel, ended() ?: readEnd())
+        if (coroutineContext[Job]?.isActive == false) return closedForReading(channel, readFailure())
         val relayParent = Job()
         val job =
             try {
@@ -339,17 +339,39 @@ public class TlsSocket private constructor(
     private fun isTransportFailure(cause: Throwable): Boolean =
         cause !is CancellationException && coroutineContext[Job] === raw.socketContext
 
-    /** The socket's job ended with the transport's failure ([isTransportFailure]). */
-    @Volatile private var jobFailedWithTransport = false
-
     /**
      * The socket's job is being cancelled (its scope cancelled, an abort): the pumps' cancellations come from that end. Not
-     * when it failed with the transport.
+     * when it failed with the transport. Asked of the job itself: a pump may come here once the job has failed and before
+     * its handlers ran.
      */
-    private fun socketCancelling(): Boolean = this.coroutineContext[Job]?.isCancelled == true && !jobFailedWithTransport
+    private fun socketCancelling(): Boolean {
+        if (this.coroutineContext[Job]?.isCancelled != true) return false
+        var byTransport = false
+        onSocketCancelled { byTransport = isTransportFailure(it) }?.dispose() // cancelled already: runs here, at once
+        return !byTransport
+    }
 
     /** Why the socket ended, once it did: this side's end ([readEnd]) or the transport's failure; null while it stands. */
     private fun ended(): Throwable? = if (closeBegun || localEnd) readEnd() else transportFailure
+
+    /**
+     * The failure the TCP socket ended with, also before anything of the TLS socket met it; null while it stands and when it
+     * was closed or cancelled. Its job may complete normally after a failure: its loops keep that in their channels.
+     */
+    @OptIn(InternalCoroutinesApi::class)
+    private fun rawFailure(): Throwable? {
+        if (raw.socketContext.isActive) return null
+        var failure: Throwable? = null
+        // ended already: runs here, at once
+        raw.socketContext.invokeOnCompletion(onCancelling = true, invokeImmediately = true, handler = { failure = it }).dispose()
+        return (failure ?: rawOut.closedCause ?: rawIn.closedCause).takeIf { it !is CancellationException }
+    }
+
+    /** What the application's read channel fails with as the socket ends: this side's end unless the transport failed. */
+    private fun readFailure(): Throwable = ended() ?: rawFailure() ?: readEnd()
+
+    /** [readFailure] of the write channel. */
+    private fun writeFailure(): Throwable = writeEnded() ?: rawFailure() ?: writeEnd()
 
     /**
      * The application's channel of a socket that ended: it fails at once with [cause], nothing is read for it. The channel
@@ -420,7 +442,7 @@ public class TlsSocket private constructor(
             // socket's end cancels the relay: the channel takes this side's end, not that cancellation
             // (the session's input pump can be cancelled with the socket, and reach an idle relay before the link above runs)
             if (localEnd || socketCancelling()) {
-                readDelivery.fail(channel, ended() ?: readEnd())
+                readDelivery.fail(channel, readFailure())
             } else {
                 // the relay's own job cancelled: Ktor's writer {} would cancel the channel with the JobCancellationException,
                 // which ktor-io drops on Android and a JVM without -ea, and flushAndClose it: the reader saw a clean end
@@ -434,7 +456,7 @@ public class TlsSocket private constructor(
             // well: it ends the session, whose input may fail with "connection closed" (the session closed as well), and a
             // relay that met that before the link to the cancellation reported it as the session's failure
             if (localEnd || socketCancelling()) {
-                readDelivery.fail(channel, ended() ?: readEnd())
+                readDelivery.fail(channel, readFailure())
                 throw CancellationException("the TLS socket is closed", e)
             }
             val failure = if (e is ClosedByteChannelException) e.sessionFailure() else e
@@ -548,7 +570,7 @@ public class TlsSocket private constructor(
         writeEnded()?.let { return closedForWriting(channel, it) }
         // as for the read relay: the pump runs under a job of its own, ended by [endPump] (close, abort), its channel's end
         // or the session's output
-        if (coroutineContext[Job]?.isActive == false) return closedForWriting(channel, writeEnded() ?: writeEnd())
+        if (coroutineContext[Job]?.isActive == false) return closedForWriting(channel, writeFailure())
         val pumpParent = Job()
         beforeWriteAttachForTest?.invoke()
         val pump =
@@ -672,7 +694,7 @@ public class TlsSocket private constructor(
     }
 
     /** The cause the write channel fails with for the socket's end, [pumpEnd] once one was chosen. */
-    private fun pumpEndCause(): Throwable = pumpEnd ?: (writeEnded() ?: writeEnd()).also { pumpEnd = it }
+    private fun pumpEndCause(): Throwable = pumpEnd ?: writeFailure().also { pumpEnd = it }
 
     /**
      * Graceful: pending plaintext is encrypted and flushed, `close_notify` is sent, then the raw socket closes; on a server
@@ -863,8 +885,8 @@ public class TlsSocket private constructor(
         if (local) localEnd = true
         closing = true
         // the application's pumps first, so that their channels take this end before the closed session's own failure
-        attachedWriter?.let { endPump(it, writeEnded() ?: writeEnd()) }
-        attachedReader?.let { endRelay(it, ended() ?: readEnd()) }
+        attachedWriter?.let { endPump(it, writeFailure()) }
+        attachedReader?.let { endRelay(it, readFailure()) }
         // the raw socket first: the session's close ends its output, and a raw writer still draining would send a FIN
         // ahead of the reset
         @OptIn(InternalKuicksilverApi::class)
@@ -872,8 +894,8 @@ public class TlsSocket private constructor(
         tls.close()
         // and the application's pumps once more (an attach that published meanwhile): the write pump waits for the
         // application's next bytes, the read relay for room in its channel; neither would end otherwise
-        attachedWriter?.let { endPump(it, writeEnded() ?: writeEnd()) }
-        attachedReader?.let { endRelay(it, ended() ?: readEnd()) }
+        attachedWriter?.let { endPump(it, writeFailure()) }
+        attachedReader?.let { endRelay(it, readFailure()) }
     }
 
     /**
@@ -927,17 +949,20 @@ public class TlsSocket private constructor(
     }
 
     init {
-        // last in the class: the TCP socket may have ended already, and the handlers run here then. The first of the links
-        // to its job: the relay's and the pump's find [jobFailedWithTransport] set
+        // last in the class: the TCP socket may have ended already, and the handlers run here then
         onSocketCancelled { c ->
             if (isTransportFailure(c)) {
-                jobFailedWithTransport = true
                 if (transportFailure == null) transportFailure = c
                 endAfterInput()
             }
         }
-        // closed under the session, without a failure of its own: the session's input ends as well
-        raw.socketContext.invokeOnCompletion { c -> if (c == null && !closing) endAfterInput() }
+        // ended under the session, its job without a failure: the session's input ends as well
+        raw.socketContext.invokeOnCompletion { c ->
+            if (c == null && !closing) {
+                if (transportFailure == null) transportFailure = rawFailure()
+                endAfterInput()
+            }
+        }
     }
 
     /** The factory behind [Socket.tls] and [Socket.tlsServer]; internal, so no empty companion is part of the public ABI. */
