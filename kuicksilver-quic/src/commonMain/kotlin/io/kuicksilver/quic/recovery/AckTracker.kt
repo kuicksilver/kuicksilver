@@ -101,11 +101,16 @@ internal class AckTracker(
         refused[refusedCount++] = pn
     }
 
-    /** [ce]: the packet arrived marked Congestion Experienced (RFC 9000 section 13.2.1: acknowledged immediately). */
+    /**
+     * [arrivedAt]: when the packet came in, for one held until its decryption keys were available too. "endpoints SHOULD include
+     * buffering delays caused by unavailability of decryption keys" in the ACK Delay (RFC 9000 section 13.2.5), and the ACK of a packet
+     * held for longer than max_ack_delay is due at once (section 13.2.1: acknowledged "when the requisite keys become available").
+     * [ce]: the packet arrived marked Congestion Experienced (section 13.2.1: acknowledged immediately).
+     */
     fun onPacketReceived(
         pn: Long,
         ackEliciting: Boolean,
-        now: TimeMark,
+        arrivedAt: TimeMark,
         ce: Boolean = false,
     ) {
         if (pn <= floor || pn <= evictedBelow) return
@@ -113,12 +118,12 @@ internal class AckTracker(
         insert(pn)
         if (pn > largest) {
             largest = pn
-            largestTime = now
+            largestTime = arrivedAt
         }
         if (ackEliciting) {
             unserved = false // a new packet to acknowledge: the timer asks the poll again
             pending++
-            if (pending == 1) firstPendingTime = now
+            if (pending == 1) firstPendingTime = arrivedAt
             if (immediate || pending >= 2 || reordered || ce || atOnce) required = true
         }
         atOnce = false

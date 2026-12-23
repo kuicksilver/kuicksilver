@@ -270,15 +270,15 @@ class AckTrackerTest {
     /** A PATH_CHALLENGE's acknowledge-at-once mark ends with its packet: a refused one (never acknowledged) leaves nothing behind. */
     @Test fun acknowledgeAtOnceDoesNotOutliveARefusedPacket() {
         val a = AckTracker(64)
-        a.onPacketReceived(1, ackEliciting = false, now = t0)
+        a.onPacketReceived(1, ackEliciting = false, arrivedAt = t0)
         a.acknowledgeAtOnce()
         a.onPacketRefused(9) // the packet that carried the challenge ran into a full reassembly buffer
-        a.onPacketReceived(2, ackEliciting = true, now = t0)
+        a.onPacketReceived(2, ackEliciting = true, arrivedAt = t0)
         assertFalse(a.ackRequired, "the next ack-eliciting packet waits for max_ack_delay as usual")
         a.acknowledgeAtOnce()
-        a.onPacketReceived(3, ackEliciting = false, now = t0)
+        a.onPacketReceived(3, ackEliciting = false, arrivedAt = t0)
         a.acknowledgeAtOnce()
-        a.onPacketReceived(4, ackEliciting = true, now = t0)
+        a.onPacketReceived(4, ackEliciting = true, arrivedAt = t0)
         assertTrue(a.ackRequired)
     }
 
@@ -442,5 +442,18 @@ class AckTrackerTest {
         ackFrame(a, t0 + 6.milliseconds)
         assertFalse(a.unserved, "written: nothing is unserved")
         assertEquals(TimeMark.NEVER, a.timerDeadline(25.milliseconds))
+    }
+
+    /** RFC 9000 section 13.2.5: the ACK Delay counts from the arrival of the largest packet, a wait for its keys included. */
+    @Test fun theAckDelayCountsFromTheArrivalOfTheLargestPacket() {
+        val a = AckTracker(64)
+        a.onPacketReceived(3, true, t0) // held; fed at t0 + 300 ms
+        assertEquals(300_000L, ackFrame(a, t0 + 300.milliseconds, exponent = 0).ackDelay)
+        // a packet processed as it came in behind it: the delay is that packet's
+        a.onPacketReceived(4, true, t0 + 300.milliseconds)
+        assertEquals(2_000L, ackFrame(a, t0 + 302.milliseconds, exponent = 0).ackDelay)
+        // a held packet below the largest changes nothing
+        a.onPacketReceived(2, true, t0)
+        assertEquals(5_000L, ackFrame(a, t0 + 305.milliseconds, exponent = 0).ackDelay)
     }
 }

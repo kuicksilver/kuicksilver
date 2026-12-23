@@ -1200,6 +1200,18 @@ public class ConnectionCore internal constructor(
         now: TimeMark,
         socket: PathId,
         local: InetSocketAddress?,
+    ): Unit = handleDatagram(data, length, from, ecn, now, socket, local, arrivedAt = now)
+
+    /** [handleDatagram] for a datagram the endpoint kept since [arrivedAt], until the connection it belongs to existed. */
+    internal fun handleDatagram(
+        data: PacketBuffer,
+        length: Int,
+        from: InetSocketAddress,
+        ecn: Ecn,
+        now: TimeMark,
+        socket: PathId,
+        local: InetSocketAddress?,
+        arrivedAt: TimeMark,
     ) {
         if (state == ConnectionState.Closed) return
         testInjectFailure?.let {
@@ -1215,7 +1227,7 @@ public class ConnectionCore internal constructor(
         ) {
             receiver.countOnly(length, from, socket)
         } else {
-            receiver.onDatagram(data, length, from, socket, ecn, now, local)
+            receiver.onDatagram(data, length, from, socket, ecn, now, local, arrivedAt)
         }
         if (state ==
             ConnectionState.Closing

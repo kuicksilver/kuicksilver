@@ -197,6 +197,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   every loop of a group, and when its caller is cancelled after the change (draft-ietf-quic-load-balancers-21 section
   3.1). They waited for the connection's next packet or timer; a loop that was busy for longer than 5 s, for its next
   datagram.
+- QUIC: the ACK Delay of a packet that waited for its decryption keys counts from its arrival, 0-RTT held until the
+  client's Initial came included (RFC 9000 section 13.2.5), and its acknowledgement is due `max_ack_delay` after that.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

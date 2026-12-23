@@ -71,6 +71,7 @@ internal class PacketReceiver(
     /**
      * When the packet being processed arrived: [now], or for a packet held for its keys and fed again ([replayBuffered]) the
      * time it came in. An ACK it carries is an RTT sample from then: the wait for keys is a local delay (RFC 9002 section 5.3).
+     * The ACK Delay we report for the packet counts from then too (RFC 9000 section 13.2.5).
      */
     internal var arrivedAt = TimeMark(0)
     internal var space = SpaceId.Initial
@@ -179,9 +180,10 @@ internal class PacketReceiver(
         ecn: io.kuicksilver.quic.Ecn,
         now: TimeMark,
         local: InetSocketAddress? = null,
+        arrivedAt: TimeMark = now,
     ) {
         this.now = now
-        arrivedAt = now
+        this.arrivedAt = arrivedAt
         this.socket = socket
         this.local = local
         this.from = from
@@ -424,7 +426,7 @@ internal class PacketReceiver(
             val start = headerStart()
             data.copyTo(bytes, start, 0, bytes.size)
             val counted = datagramCredited || c.handshakeCounted(from, creditSeq)
-            buffered += Buffered(level, bytes, from, socket, local, datagramEcn, datagramLength, now, creditSeq, counted)
+            buffered += Buffered(level, bytes, from, socket, local, datagramEcn, datagramLength, arrivedAt, creditSeq, counted)
             // a 1-RTT packet held for the handshake's end counts as handled: its datagram is no Stateless Reset candidate (RFC 9000
             // section 10.3.1; the client's reset tokens come in 1-RTT frames the server has not processed yet)
             return beforeFinished
@@ -645,7 +647,7 @@ internal class PacketReceiver(
             c.fail(TransportError.PROTOCOL_VIOLATION, 0, "${c.loss.pathFramePackets} path validation packets unacknowledged", null)
             return true
         }
-        sp.ack.onPacketReceived(pn, ackEliciting, now, ce = datagramEcn == io.kuicksilver.quic.Ecn.Ce)
+        sp.ack.onPacketReceived(pn, ackEliciting, arrivedAt, ce = datagramEcn == io.kuicksilver.quic.Ecn.Ce)
         if (type == PacketType.Handshake &&
             c.role == TlsRole.Server
         ) {
