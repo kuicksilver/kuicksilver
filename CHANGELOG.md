@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: `QuicEndpoint.closeAndJoin()` and `shutdown()` called while another call closes the endpoint return once the endpoint
+  is closed and its port is free, as the first call does; they could return just before the work began. With several loops,
+  the second call no longer closes some connections with code 0 in place of the first call's code.
 - Ktor client: with `http3 { earlyData { enabled } }` a resumed HTTP/3 connection no longer goes to an address that never
   answered. The first address of the name (IPv6 as a rule) could send 0-RTT and won the address race before the server had
   said anything, so on a host whose IPv6 leads nowhere every request after a reconnect waited for the connect timeout and

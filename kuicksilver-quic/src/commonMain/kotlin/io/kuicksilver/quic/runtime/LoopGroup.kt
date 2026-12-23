@@ -115,7 +115,7 @@ internal class LoopGroup private constructor(
 
     override suspend fun closeAndJoin() {
         close()
-        for (l in loops) l.closeAndJoin()
+        awaitClosed()
     }
 
     private val lbLock = kotlinx.coroutines.sync.Mutex()
@@ -206,7 +206,15 @@ internal class LoopGroup private constructor(
         for (l in loops) l.beginShutdown()
         kotlinx.coroutines.withTimeoutOrNull(grace) { for (l in loops) l.awaitDrained() }
         closeWith(code, reason)
-        for (l in loops) l.closeAndJoin()
+        awaitClosed()
+    }
+
+    /**
+     * Waits for the call that closes the group, which closes every loop with its own code and reason: closing one here
+     * (`EndpointLoop.closeAndJoin`) could come before it, and that loop's connections would end with code 0.
+     */
+    private suspend fun awaitClosed() {
+        for (l in loops) l.awaitClosed()
     }
 
     /**
