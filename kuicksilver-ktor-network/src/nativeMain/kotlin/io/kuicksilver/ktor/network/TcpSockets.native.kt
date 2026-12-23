@@ -881,9 +881,9 @@ internal class NativeTcpSocket(
      * connection [lost]. Without the bound, a writer on Windows waited for ever on a reset connection: ktor-network's
      * selector there (`WSAEventSelect`) waits for `FD_WRITE`, which a reset never brings (it is reported as `FD_CLOSE`,
      * once), where `poll`/`select` on POSIX report a reset socket as writable. The engines' [PollSelector] ends the wait at
-     * an error of the socket on Windows too; a reset reported as a mere hang-up is still found by the bound. The select outlives a wait that gave up and
-     * serves the next one, so a peer that reads nothing for long leaves one select behind, not one per recheck. Internal for
-     * the tests.
+     * an error of the socket on Windows too; a reset reported as a mere hang-up is still found by the bound. The select
+     * outlives a wait that gave up and serves the next one, so a peer that reads nothing for long leaves one select behind,
+     * not one per recheck. Internal for the tests.
      */
     internal inner class RoomWait(
         private val scope: CoroutineScope,

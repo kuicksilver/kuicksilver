@@ -14,7 +14,8 @@ import kotlin.reflect.KClass
  * On the JVM and Android the version comes from the `Implementation-Version` in the manifest of the jar that holds the
  * given Ktor class, when that manifest is the artifact's own (its `Implementation-Title` names it): the manifest of an
  * application packed into one jar tells the application's version. Where no version can be read (Android's dex, a shaded or
- * repackaged jar, classes from a directory) the check passes. Kotlin/Native resolves klibs at link time, so a different Ktor fails the link; nothing is checked there.
+ * repackaged jar, classes from a directory) the check passes. Kotlin/Native resolves klibs at link time, so a different
+ * Ktor fails the link; nothing is checked there.
  */
 @InternalKuicksilverApi
 public object KtorVersionPolicy {
