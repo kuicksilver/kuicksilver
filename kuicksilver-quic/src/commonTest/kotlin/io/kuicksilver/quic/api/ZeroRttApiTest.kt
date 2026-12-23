@@ -499,12 +499,6 @@ class ZeroRttApiTest {
             }
         }
 
-    /**
-     * RFC 9001 section 4.6.2: the server restarted with another configuration and rejects the ticket's 0-RTT; the stream
-     * opened early fails with [QuicException.StreamError.EarlyDataRejected] (the client "MUST reset the state of all
-     * streams"), nothing of it reaches the server, and the connection serves a new stream.
-     */
-
     /** Datagrams of a connection in 0-RTT: the ticket remembers the server's support and size, and they leave with the first flight. */
     @Test fun datagramsLeaveIn0Rtt(): Unit =
         runBlocking {
@@ -585,6 +579,11 @@ class ZeroRttApiTest {
             }
         }
 
+    /**
+     * RFC 9001 section 4.6.2: the server restarted with another configuration and rejects the ticket's 0-RTT; the stream
+     * opened early fails with [QuicException.StreamError.EarlyDataRejected] (the client "MUST reset the state of all
+     * streams"), nothing of it reaches the server, and the connection serves a new stream.
+     */
     @Test fun rejectedZeroRttFailsEarlyStreamsAndTheConnectionGoesOn(): Unit =
         runBlocking {
             ApiPair.open(crypto = KslQuicCrypto, serverEarlyData = true).use { p ->

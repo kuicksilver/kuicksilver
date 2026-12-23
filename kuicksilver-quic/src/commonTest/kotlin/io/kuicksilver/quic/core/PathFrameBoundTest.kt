@@ -493,9 +493,7 @@ class PathFrameBoundTest {
         }
     }
 
-    /** A window the test sets, with no growth, no pacing and no reaction to loss. */
-
-    /** A window that moves only when the test sets it. */
+    /** A window that moves only when the test sets it: no growth, no pacing and no reaction to loss. */
     internal class FixedWindow : CongestionController {
         override var cwnd: Long = 12_000L
         override var bytesInFlight: Long = 0L
