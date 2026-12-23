@@ -117,7 +117,10 @@ class ServerTcpSlotTest {
         }
     }
 
-    /** Sends a GET for [path] on a connection of its own, reads the answer in full, and leaves without a word. */
+    /**
+     * Sends a GET for [path] on a connection of its own, reads the answer in full, and leaves without a word: from `/work`
+     * once its handler is past its answer, since one whose client goes before the answer has ended is cancelled.
+     */
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
     private suspend fun request(
         wire: Wire,
@@ -129,6 +132,7 @@ class ServerTcpSlotTest {
                 raw.preface()
                 raw.headers(1, RawH2Client.get(path))
                 assertNotNull(raw.await(within = 20.seconds) { it.stream == 1 && it.endStream }, "no answer to $path")
+                if (path == "/work") awaitEvent("working")
             }
             return
         }
@@ -147,6 +151,7 @@ class ServerTcpSlotTest {
                 if (n < 0) fail("the connection ended before the answer to $path: $answer")
                 answer.append(b.decodeToString(0, n))
             }
+            if (path == "/work") awaitEvent("working")
         } finally {
             socket?.abort()
             withContext(NonCancellable) { socket?.socketContext?.join() } // released before the selector goes
