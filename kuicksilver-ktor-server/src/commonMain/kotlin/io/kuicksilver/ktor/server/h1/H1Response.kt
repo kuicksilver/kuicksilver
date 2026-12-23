@@ -32,6 +32,7 @@ import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.network.fieldListElements
 import io.kuicksilver.ktor.network.isWebSocketFrameCut
 import io.kuicksilver.ktor.server.ServerWebSocket
+import io.kuicksilver.ktor.server.UpgradeDispatcher
 import io.kuicksilver.ktor.server.awaitWebSocketHeldEnd
 import io.kuicksilver.ktor.server.checkWebSocketRsvConflicts
 import io.kuicksilver.ktor.server.copyContentFrom
@@ -139,7 +140,8 @@ internal class H1Response(
             // a stop lets the end held for Pongs after the server's Close go at once, and ends a session still waiting for
             // the client's Close
             stopWatch = sessionOutput?.let { releaseHeldEndOnStop(it, stopping, engineDispatcher) { guard.cancel() } }
-            val upgradedJob = upgrade.upgrade(upgradedInput, upgradedOutput, engineDispatcher, userDispatcher)
+            val sessionDispatcher = UpgradeDispatcher(engineDispatcher, userDispatcher)
+            val upgradedJob = upgrade.upgrade(upgradedInput, upgradedOutput, sessionDispatcher, userDispatcher)
             upgradedJob.join()
             sessionEnded = true
         } finally {

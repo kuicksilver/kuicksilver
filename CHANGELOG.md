@@ -182,6 +182,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: handlers that block their threads (JDBC, `runBlocking`, a blocking stream over the request body) hold up
+  only other calls. Calls run on `Dispatchers.IO` (64 threads) as before; the protocols, the deadlines, the frame loops
+  of WebSocket sessions and the stop have threads that are not counted among those. With every call thread blocked,
+  request bodies and their deadlines still reach the handlers, connections are accepted and kept alive, and `stop` keeps
+  to its timeout.
 - Ktor engines, TCP: the sockets' read and write loops and their selectors run on threads that are not counted among
   `Dispatchers.IO`'s 64, so an application that blocks all of those delays no connection's bytes.
 - QUIC: an application that blocks every thread of `Dispatchers.IO` no longer delays the receive of its endpoints: a

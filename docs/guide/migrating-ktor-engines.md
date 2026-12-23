@@ -98,7 +98,7 @@ embeddedServer(Kuicksilver, configure = {
 
   | Netty / CIO setting | Kuicksilver |
   |---|---|
-  | `connectionGroupSize`, `workerGroupSize`, `callGroupSize` | not used: the engine runs on `Dispatchers.IO` |
+  | `connectionGroupSize`, `workerGroupSize`, `callGroupSize` | not used: calls run on `Dispatchers.IO`, the engine's own work on threads beside it |
   | `shutdownGracePeriod`, `shutdownTimeout` | the same Ktor options and `ktor.deployment.*` keys ([Stopping on SIGTERM](server.md#stopping-on-sigterm)) |
   | CIO `connectionIdleTimeoutSeconds` (`ktor.deployment.connectionIdleTimeoutSeconds`) | `tcp { idleTimeout }` (45 s), set from the same key by `EngineMain` |
   | Netty `requestReadTimeoutSeconds` | `requestHeaderTimeout` (30 s) for the request head; a request body that sends nothing for `tcp { idleTimeout }` fails the handler's read |

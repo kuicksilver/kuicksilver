@@ -41,6 +41,7 @@ import io.kuicksilver.tls.TrustConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -682,8 +683,16 @@ public class KuicksilverApplicationEngine(
     @Volatile
     internal var stopWasForcedForTest = false
 
-    internal val engineDispatcher = Dispatchers.IO
-    internal val userDispatcher = Dispatchers.IO
+    /**
+     * The engine's own work: the server's job and its stop, the accept loops, the HTTP/1.1 pipelines with their deadlines, the
+     * HTTP/2 connections, the dispatch of requests. A view of `Dispatchers.IO` with a limit of its own, not counted among the
+     * 64 threads the calls run on ([userDispatcher]): handlers may block every one of those, and may block them until the
+     * engine delivers a request's body or its deadline. Nothing the application may block in is run here.
+     */
+    internal val engineDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(ENGINE_THREADS, "kuicksilver-server")
+
+    /** Where calls run: handlers may block. */
+    internal val userDispatcher: CoroutineDispatcher = Dispatchers.IO
     private val startupJob: CompletableDeferred<Unit> = CompletableDeferred()
     private val stopRequest: CompletableJob = Job()
 
@@ -1033,7 +1042,9 @@ public class KuicksilverApplicationEngine(
                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                     for (c in l.live()) launch { runCatching { stopGoAway(c) } }
                 }
-                withContext(userDispatcher) { raiseGuarded(ApplicationStopPreparing) }
+                // application code, which may block: neither on the engine's threads nor behind handlers that block the calls'
+                // (a stop would wait for them, past its grace period too: work queued on a dispatcher ends only once it ran)
+                withContext(Dispatchers.IO.limitedParallelism(1, "kuicksilver-server-stop")) { raiseGuarded(ApplicationStopPreparing) }
                 servers.map { it.rootJob }.joinAll()
                 h3.forEach { l ->
                     l.acceptJob.join()
@@ -1198,3 +1209,6 @@ internal val KTOR_ARTIFACTS: List<Pair<String, kotlin.reflect.KClass<*>>> =
         "ktor-network" to io.ktor.network.selector.SelectorManager::class,
         "ktor-io" to io.ktor.utils.io.ByteReadChannel::class,
     )
+
+/** As many as plain `Dispatchers.IO` has ([KuicksilverApplicationEngine.engineDispatcher]). */
+private const val ENGINE_THREADS = 64

@@ -519,6 +519,10 @@ after it began at most. As in Ktor's CIO engine, a stop with the timeout equal t
 while the sockets cut at the grace deadline are still closing, so pass a `timeoutMillis` above the grace period where a
 restart binds the same port at once.
 
+Handlers that block all the threads calls run on (`Dispatchers.IO`) do not hold up `EmbeddedServer.stop` or its deadlines.
+Ktor's `EmbeddedServer.stopSuspend` needs one of those threads before it reaches the engine: use `stop` where handlers
+may block them all.
+
 ### Stopping on SIGTERM
 
 `embeddedServer(...).start(wait = true)` and `EngineMain` register Ktor's shutdown hook (on the JVM a
