@@ -134,7 +134,6 @@ class QuicReachabilityTest {
             assertFalse(paths.mayGoEarly(ip4(2)))
         }
 
-    /** The expected address counts only from the source it answered to, for its own origin, and while it is trusted. */
     /** The latest handshake's address counts, not the first one's. */
     @Test fun theOriginsLastAddressIsTheLatestOne() {
         val (first, second) = address(1) to address(2)
@@ -156,6 +155,7 @@ class QuicReachabilityTest {
         }
     }
 
+    /** The expected address counts only from the source it answered to, for its own origin, and while it is trusted. */
     @Test fun negative_theTicketWaitsForNoAddressOfAnotherNetworkOrOrigin() =
         runTest {
             val v4 = QuicPath(ip4(1), ip4(1).withPort(0))
