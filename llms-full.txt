@@ -589,7 +589,8 @@ that binds and connects the address `getaddrinfo` returned. So on every platform
   QUIC.
 - Name lookups block a thread (`getaddrinfo`): at most 8 of each address family run at once, on their own share of
   `Dispatchers.IO`, and a name has one lookup per address family in flight however many requests wait for it, so a stalled resolver cannot take the
-  threads the sockets run on (threat model 3.21). An address literal is never looked up.
+  threads the sockets run on (threat model 3.21). A lookup that still waits for a thread when the last request that wanted
+  it gave up never runs, so names nobody waits for any more do not hold up the next one. An address literal is never looked up.
 
 HTTP/3 uses the accelerated `ksl` UDP socket, which carries the full address on every platform (the Ktor client's endpoint
 is dual-stack, ADR-0006). The portable Kotlin/Native UDP socket (`IoPreference.Portable`, or a sandbox that refuses the
@@ -930,14 +931,15 @@ val client = HttpClient(Kuicksilver) {
 The limits are CIO's, so moving from CIO changes nothing; they guard against a runaway caller rather than shape traffic
 (OkHttp's lower numbers limit requests, and HTTP/2 multiplexes behind them). The idle timeout is OkHttp's: long enough
 to reuse a connection across bursts, short enough that a forgotten client does not hold sockets for long. A connection
-the server closed meanwhile is detected when it is taken from the pool and replaced.
+the server closed meanwhile is detected when it is taken from the pool and replaced. When the close is only seen after a
+request went out on it, an idempotent request goes once more, on a new connection: the route's other idle ones are closed.
 
 - **HTTP/1.1.** A request beyond `maxConnectionsPerRoute` or `maxConnections` waits, in arrival order, for a
   connection to come back or close; waiting and connecting share the connect timeout, so a request that waits too long
   fails with `ConnectTimeoutException`, as with CIO (`HttpTimeout`'s request timeout, if shorter, ends it first with
   `HttpRequestTimeoutException`). A full route does not hold up requests to other routes, and when only the total is
-  exhausted the oldest idle connection of another route is closed to make room. A cancelled or timed-out waiter leaves
-  the queue without taking or losing a slot. WebSocket connections hold their slot while open.
+  exhausted the oldest idle connection of another route, HTTP/1.1 or HTTP/2, is closed to make room. A cancelled or
+  timed-out waiter leaves the queue without taking or losing a slot. WebSocket connections hold their slot while open.
 - **HTTP/2.** One connection per route while it has a free stream under the server's SETTINGS_MAX_CONCURRENT_STREAMS;
   it counts once toward `maxConnectionsPerRoute` and `maxConnections` however many requests it carries. When it is
   full a second one opens, within those limits; at the limits a request waits for a free stream within the connect
@@ -1060,7 +1062,8 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   attempts silently costs 250 ms, not the request's connect timeout, which bounds all attempts together.
   `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another.
 - **HTTP/3.** QUIC handshakes race over the addresses in the same way, so a family that drops UDP costs one attempt
-  delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. With `http3 { earlyData { enabled } }`
+  delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. An address the host has no route
+  to costs no delay: the next one does not wait for it. With `http3 { earlyData { enabled } }`
   the engine remembers which addresses completed a QUIC handshake on this network. Such an address goes before new ones that
   the rules above rank the same up to the longest prefix, so a new address of a higher rank (IPv6 beside IPv4) is still
   tried first. When its turn comes and there is a session ticket for the server, it can send 0-RTT at once and wins the race
@@ -1089,8 +1092,8 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   `Http3ConnectionMigration.followDefaultNetwork(connectivity)` or `HttpsRecordSource.followingPrivateDns(connectivity)`;
   otherwise, where it runs no 464XLAT, the `ipv4only.arpa` query goes through its resolver.
 - **Caching.** An answer is kept as long as the JDK's own cache would keep it (`networkaddress.cache.ttl`, 30 s, and
-  `networkaddress.cache.negative.ttl`, 10 s by default; 2 s on Android), at most 1000 names and families; on
-  Kotlin/Native the system resolver's cache does it.
+  `networkaddress.cache.negative.ttl`, 10 s by default; 2 s on Android), at most 1000 names and families, and no longer when the
+  host slept meanwhile; on Kotlin/Native the system resolver's cache does it.
 
 ### Name resolution (experimental)
 
@@ -1392,10 +1395,13 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   alternative's own HTTPS records are looked up too (RFC 9460 section 9.3), and when it has some, HTTP/3 goes to their
   targets and ports that offer `h3`, and not to the alternative at all when none does (`Alt-Used` still names the
   alternative);
-- the request waits for the records while the origin's addresses resolve and at most `network { httpsRecordWait }`
-  (50 ms) longer; a lookup that answers later, fails or times out leaves the request on the origin as without records,
+- the request waits for the records while the origin's addresses resolve (one address family is enough: the other one is
+  waited for 50 ms at most) and at most `network { httpsRecordWait }` (50 ms) longer; a lookup that answers later, fails or times out leaves the request on the origin as without records,
   and a late answer is cached for the next request (`httpsRecordWait` is 50 ms to 1 s: RFC 9460 section 5.1 asks for at
-  least 50 ms before connecting without the records). While an AliasMode chain is followed, the addresses of each
+  least 50 ms before connecting without the records). With ECH from the records it waits for the lookup itself instead, up to
+  the connect timeout. Those waits are for a new connection: an open HTTP/3 connection to an endpoint of the records or
+  to the `Alt-Svc` alternative takes a request at once, and beside an open connection to the origin itself, HTTP/3 or TCP,
+  the request waits for the records `httpsRecordWait` at most, whatever the source and `ech`, then goes there; if that connection turns out closed, the request waits as for a new one. While an AliasMode chain is followed, the addresses of each
   alias target are looked up in parallel (section 5). A malformed answer always counts as "no records". With
   `HttpsRecordSource.Exchange(secure = true) { ... }` (an exchange whose answers are protected: DNS over HTTPS or TLS, or
   validated DNSSEC) the request waits for the records instead, up to the connect timeout, and a failed lookup (an error
@@ -1632,7 +1638,8 @@ What the engine does:
 - a migration itself neither marks the alternative broken nor forgets marks, but while `network { networkId }` is not set the
   network the factories follow (`Http3ConnectionMigration.networks`) is the engine's network: a new one gives
   alternatives marked broken on the old one a fresh chance, drops the alternatives without `persist=1` (RFC 7838 section
-  2.2) and flushes the HTTPS record cache, as a `networkId` change does, within the limits of the platform's handle
+  2.2), flushes the HTTPS record cache and moves new requests to new TCP connections (idle HTTP/1.1 and HTTP/2 connections
+  are closed, those in use finish their calls and are not reused), as a `networkId` change does, within the limits of the platform's handle
   ([Discovery and Alt-Svc](#discovery-and-alt-svc)). A `networkId` that is set wins.
 
 A WebSocket over HTTP/3 (RFC 9220) is one stream of a pooled connection, so it moves with it: the session carries on
@@ -3218,7 +3225,8 @@ val client =
   to a connection without it: not to the origin's own address, not to the endpoint an AliasMode chain appends, not to an
   `Alt-Svc` alternative whose own records have none (RFC 9848 sections 5.1 and 6); when no endpoint can be reached the
   request fails. With ECH from the records the engine also sends no ClientHello before the records resolved (section 5.3),
-  within the connect timeout: `httpsRecordWait` does not apply then.
+  within the connect timeout: `httpsRecordWait` does not apply then. A request that an open connection takes needs no
+  ClientHello and does not wait for them.
 - **0-RTT.** With `http3 { earlyData { enabled } }` the early data goes under the inner ClientHello's session. A server that rejects ECH
   ignores it (RFC 9849 section 6.1; RFC 8446 section 4.2.10), and the engine sends the request again on the retry; it is
   processed once.
@@ -5837,7 +5845,7 @@ limits `webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initialMaxDa
 | `httpsRecords` | `HttpsRecordSource` | `HttpsRecordSource.Off` | 0.3.0 | experimental | | HTTPS resource records (RFC 9460) as a source of HTTP/3 and of ECH in `Auto`: `System` (the OS resolver) or `Exchange { query -> response }` (your DNS-over-HTTPS client); an `http://` request to an origin with usable records gets a `307` to its `https` URL ([HTTPS records](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#https-records-experimental)) |
 | `httpsRecordWait` | `Duration` | 50 ms | 0.3.0 | experimental | | how long a request waits for the HTTPS records after the origin's addresses resolved; 50 ms (RFC 9460 section 5.1) to 1 s |
 | `happyEyeballsDelay` | `Duration?` | 250 ms | 0.3.0 | stable | | Happy Eyeballs (RFC 8305) for the TCP and QUIC connects: the delay before the next address is tried while earlier attempts are pending; 100 ms..2 s, or `null` to try one address after another ([Happy Eyeballs](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#happy-eyeballs)) |
-| `networkId` | `(() -> String?)?` | `null` (not set) | 0.3.0 | stable | | identifies the current network; a change forgets broken marks, QUIC confirmation, HTTPS records and alternatives without `persist=1`; while it is not set, the networks `http3 { migration }` follows take its place, and without either the engine sees no network change; called at the start of every request, one at a time: return quickly and make no request with this client from it (it would wait for itself) |
+| `networkId` | `(() -> String?)?` | `null` (not set) | 0.3.0 | stable | | identifies the current network; a change forgets broken marks, QUIC confirmation, HTTPS records and alternatives without `persist=1`, closes idle TCP connections and reuses none of those in use; while it is not set, the networks `http3 { migration }` follows take its place, and without either the engine sees no network change; called at the start of every request, one at a time: return quickly and make no request with this client from it (it would wait for itself) |
 
 #### `engine { proxies { } }`
 
