@@ -435,6 +435,13 @@ int ksl_ssl_get(ksl_ssl *s, int what, uint8_t *out, size_t cap, size_t *len) {
         uint8_t b = (uint8_t)ksl_cert_compressors();
         return copy_out(out, cap, len, &b, 1);
     }
+    case KSL_GET_HANDSHAKE_PLAINTEXT: {
+        /* TLS 1.3 protects from the ServerHello on, TLS 1.2 from our ChangeCipherSpec (app_keys_out); SSL_WRITING: OpenSSL holds the
+           rest of a record whose start is already out */
+        uint8_t b = s->mode == KSL_MODE_TCP && !s->done && !s->fatal && !s->app_keys_out &&
+                    !(s->server_hello && SSL_version(s->ssl) >= TLS1_3_VERSION) && SSL_want(s->ssl) != SSL_WRITING;
+        return copy_out(out, cap, len, &b, 1);
+    }
     case KSL_GET_CERT_COMPRESSION: {
         uint8_t b[2] = {(uint8_t)(s->peer_cert_comp >> 8), (uint8_t)s->peer_cert_comp};
         return copy_out(out, cap, len, b, 2);
@@ -713,6 +720,19 @@ int ksl_ssl_sni_resume(ksl_ssl *s, ksl_ctx *override, int alert) {
     return KSL_OK;
 }
 
+/* RFC 9846 section 6.1: user_canceled "MUST be followed by a "close_notify"", and a receiver reads on "until a "close_notify" is
+   received": the end is that of any close_notify. SSL_get_error reports SSL_ERROR_ZERO_RETURN only while the last warning alert was
+   close_notify, and in TLS 1.3 OpenSSL records user_canceled there and not the close_notify after it (ssl3_read_bytes): it answers
+   SSL_ERROR_SYSCALL without an error, as for a transport that ended without one. A fatal alert sets SSL_RECEIVED_SHUTDOWN too, and
+   leaves an error and its code (last_alert). */
+int ksl_ssl_get_error(ksl_ssl *s, int r) {
+    int e = SSL_get_error(s->ssl, r);
+    if (e == SSL_ERROR_SYSCALL && !ERR_peek_error() && (SSL_get_shutdown(s->ssl) & SSL_RECEIVED_SHUTDOWN) &&
+        (s->last_alert & 0xff) == 0)
+        return SSL_ERROR_ZERO_RETURN;
+    return e;
+}
+
 /* Drives the handshake, then post-handshake messages. The verify name rule (ADR-0011: the host name is always checked by the shared matcher, also after a platform verdict) is enforced here. */
 int ksl_drive(ksl_ssl *s) {
     if (s->fatal)
@@ -776,7 +796,7 @@ int ksl_drive(ksl_ssl *s) {
         if (r == 1)
             return KSL_OK;
     }
-    switch (SSL_get_error(s->ssl, r)) {
+    switch (ksl_ssl_get_error(s, r)) {
     case SSL_ERROR_WANT_READ:
     case SSL_ERROR_WANT_WRITE:
         ERR_clear_error();
@@ -934,14 +954,16 @@ void ksl_msg_cb(int write_p, int version, int content_type, const void *buf, siz
     if (!write_p && content_type == SSL3_RT_HANDSHAKE && len >= 1 && m[0] == SSL3_MT_NEWSESSION_TICKET &&
         s->owner->role == KSL_CLIENT)
         s->nst_early_data = ksl_nst_has_early_data(m, len);
-    /* a HelloRetryRequest (RFC 9846 section 4.2.3: a ServerHello whose random is the SHA-256 of "HelloRetryRequest") to a QUIC client
-       that offered 0-RTT: its second ClientHello offers none (KSL_SET_EARLY_DATA) */
+    /* a HelloRetryRequest is a ServerHello whose random is the SHA-256 of "HelloRetryRequest" (RFC 9846 section 4.2.3) */
     static const uint8_t hrr_random[32] = {0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c,
                                            0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb,
                                            0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c};
-    if (!write_p && content_type == SSL3_RT_HANDSHAKE && len >= 38 && m[0] == SSL3_MT_SERVER_HELLO &&
-        s->early_session && SSL_get_session(ssl) == s->early_session &&
-        memcmp(m + 6, hrr_random, sizeof hrr_random) == 0)
+    int server_hello = content_type == SSL3_RT_HANDSHAKE && len >= 38 && m[0] == SSL3_MT_SERVER_HELLO;
+    int retry = server_hello && memcmp(m + 6, hrr_random, sizeof hrr_random) == 0;
+    if (server_hello && !retry)
+        s->server_hello = 1; /* either side's: what follows it is protected in TLS 1.3 (KSL_GET_HANDSHAKE_PLAINTEXT) */
+    /* a retry to a QUIC client that offered 0-RTT: its second ClientHello offers none (KSL_SET_EARLY_DATA) */
+    if (!write_p && retry && s->early_session && SSL_get_session(ssl) == s->early_session)
         (void)SSL_SESSION_set_max_early_data(s->early_session, 0);
     /* RFC 8879 section 4: the peer's certificate came as a CompressedCertificate; its algorithm (2 bytes after the 4-byte message
        header) is noted before OpenSSL processes it, and a message OpenSSL refuses ends the session (KSL_GET_CERT_COMPRESSION is

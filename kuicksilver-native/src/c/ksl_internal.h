@@ -174,6 +174,7 @@ struct ksl_ssl {
     int nst_early_data; /* client: the NewSessionTicket just read carried early_data (ksl_msg_cb), for new_session_cb */
     int server_hello_ems,
         ems_refused; /* client: the ServerHello carried extended_master_secret; the handshake was refused for its lack (RFC 7627 section 5.2) */
+    int server_hello; /* a ServerHello that is no HelloRetryRequest was written or read (ksl_msg_cb): the handshake keys follow it */
     uint64_t records_sent,
         key_update_records; /* records written under the current key; the bound for a KeyUpdate (ksl_tcp_write) */
     int app_keys_out;       /* our application keys are in use (ksl_msg_cb): records count from here */
@@ -238,6 +239,7 @@ uint32_t ksl_pack_openssl_error(unsigned long e);
 void ksl_ctx_set_error(ksl_ctx *c, uint32_t fallback, const char *msg);
 void ksl_ssl_set_error(ksl_ssl *s, uint32_t fallback, const char *msg);
 int ksl_ssl_fail(ksl_ssl *s, uint32_t code, const char *msg); /* records, marks fatal, returns KSL_ERROR */
+int ksl_ssl_get_error(ksl_ssl *s, int r); /* SSL_get_error; ZERO_RETURN for every close_notify (ksl_ssl.c) */
 
 /* event queue (ksl_quic.c) */
 ksl_event *ksl_push_event(ksl_ssl *s, int type, const uint8_t *copy_from, size_t len);

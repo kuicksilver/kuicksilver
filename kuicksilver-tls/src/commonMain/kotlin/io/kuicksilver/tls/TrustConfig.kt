@@ -148,7 +148,8 @@ public sealed interface TrustConfig {
      *
      * The chain is not validated against any CA: the first connection to a name trusts whatever key it meets, so an attacker
      * present at that moment is trusted from then on. The host name is still checked; a later key change fails with
-     * [VerifyReason.PinMismatch]. Clients only in v1. An Encrypted Client Hello rejection is no first contact: its
+     * [VerifyReason.PinMismatch], also when two connections make their first contact at once: the first to complete stores its
+     * key, and the other must have the same. Clients only in v1. An Encrypted Client Hello rejection is no first contact: its
      * `public_name` must have a stored key (from a direct connection to it), or the rejection fails ([TlsException.Verify]).
      *
      * @property store where the leaf SPKI hash of each name is kept.
@@ -377,9 +378,18 @@ public class VerificationContext internal constructor(
     override fun toString(): String = "VerificationContext(hiddenName=$hiddenName, echPublicName=$echPublicName)"
 }
 
-/** Storage for [TrustConfig.Tofu]. */
+/**
+ * Storage for [TrustConfig.Tofu].
+ *
+ * Within a process, connections that share an instance take turns for a name: one [get] and, when it answers null, the [put],
+ * with no other in between. A storage with several writers (processes, or several instances over one file) must keep the first
+ * key itself: a [put] for a name that has another pin by then must throw and change nothing.
+ */
 public interface TofuStore {
-    /** The pin stored for [name] (a normalized host name), or null on first contact; may be called concurrently. */
+    /**
+     * The pin stored for [name] (a normalized host name), or null on first contact; may be called concurrently. A first contact
+     * asks twice: when it verifies the server's key and again right before [put].
+     */
     public suspend fun get(name: String): SpkiSha256?
 
     /**

@@ -160,10 +160,11 @@ class VerificationBoundaryTest {
             val cache = caches.new()
             fullHandshake(client, cache)
             fail = true
-            val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = cache)
+            val (cd, server) = connectServerFirst(client, TcpFixtures.server(), cache)
             val e = assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { cd.await() } }
             assertIs<VerifyReason.Custom>(e.reason)
-            sd.closeIfMade()
+            server.assertNoCleanEnd() // a TLS 1.3 client can send no alert there
+            server.close()
         }
 
     /** And one that waits (a responder that never answers) ends at the handshake's deadline. */
@@ -178,10 +179,11 @@ class VerificationBoundaryTest {
             val cache = caches.new()
             fullHandshake(client, cache)
             hang = true
-            val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = cache)
+            val (cd, server) = connectServerFirst(client, TcpFixtures.server(), cache)
             val e = assertFailsWith<TlsException.Protocol> { withTimeout(20.seconds) { cd.await() } }
             assertTrue(e.isHandshakeTimeout, "$e")
-            sd.closeIfMade()
+            server.assertNoCleanEnd() // a TLS 1.3 client can send no alert there
+            server.close()
         }
 
     private class Store(

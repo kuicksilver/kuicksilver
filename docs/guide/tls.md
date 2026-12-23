@@ -323,8 +323,12 @@ a server and for a client certificate alike.
 | JVM | the default `X509TrustManager`: the JDK's `cacerts` or `javax.net.ssl.trustStore`, not the OS store | as the JDK is configured (off by default) |
 | Android | the platform `TrustManager`, including the app's Network Security Config (whose `cleartextTrafficPermitted` the Ktor client also honours for `http://`) | the platform's policy |
 | Apple (macOS, iOS) | `SecTrust` with the SSL policy for the host name: the keychain and the system roots | the platform's policy; an incomplete required check is `UnknownRevocationStatus` |
-| Windows (mingwX64) | CryptoAPI: `CertGetCertificateChain` for the `serverAuth` (or, for a client certificate, `clientAuth`) usage with the presented intermediates, then `CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL)` with the host name: the Windows root store, missing intermediates fetched through AIA | the leaf's status is checked; a revoked leaf is `Revoked`, an unknown status is ignored (soft fail, as browsers); network fetches share a 10 s budget and run off the handshake's thread |
+| Windows (mingwX64) | CryptoAPI: `CertGetCertificateChain` for the `serverAuth` (or, for a client certificate, `clientAuth`) usage with the presented intermediates, then `CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL)` with the host name: the Windows root store, missing intermediates fetched through AIA | the leaf's status is checked; a revoked leaf is `Revoked`, an unknown status is ignored (soft fail, as browsers); the revocation fetches share a 10 s budget, the fetch of an intermediate has Windows' own limits; both run off the handshake's thread |
 | Linux (Native) | OpenSSL inside `ksl` with the system CA bundle ([Linux trust store](#linux-trust-store)) | none |
+
+A platform verifier may wait for the network. The handshake does not wait for it past its deadline
+(`handshakeTimeout`), nor after a cancellation: the attempt fails at once, and the verifier's call ends by itself on a
+thread kept for such calls. The same holds for a trust manager given to `TrustConfig.fromTrustManager` (JVM).
 
 Windows errors map to `VerifyReason`: `CERT_E_UNTRUSTEDROOT` and chaining failures to `UnknownIssuer`, `CERT_E_EXPIRED` to
 `Expired` or `NotYetValid`, `CERT_E_CN_NO_MATCH` to `HostnameMismatch`, `CRYPT_E_REVOKED` and `CERT_E_REVOKED` to `Revoked`,
@@ -359,7 +363,12 @@ invalid TLS configuration: ksl: no CA certificates for TrustConfig.Platform; sea
 Install the distribution's `ca-certificates` package, copy a bundle into the image and point `SSL_CERT_FILE` at it, or
 ship your roots with `TrustConfig.AnchoredCa`.
 
-`TrustConfig.Tofu` stores the first key seen for a name; `TrustConfig.Custom` hands trust to your verifier and still
+`TrustConfig.Tofu` stores the first key seen for a name. When several connections reach a new name at once, the first to
+complete its handshake stores its key and the others must have the same, or they fail with `PinMismatch`. Within a process
+Kuicksilver sees to that for each `TofuStore` instance; a store that several processes or instances write to must refuse
+(throw from) a `put` for a name that has another pin by then.
+
+`TrustConfig.Custom` hands trust to your verifier and still
 runs the shared name check afterwards (it is marked `@DelicateKuicksilverApi` for that reason).
 
 ### Certificate revocation
@@ -655,7 +664,8 @@ a resumption's re-verification under ECH too:
   (`CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL`, `CERT_CHAIN_REVOCATION_CHECK_CACHE_ONLY`); an uncached status is unknown, which
   is a soft fail as always, and a missing intermediate that is not cached fails the chain.
 - **Apple**: `SecTrustSetNetworkFetchAllowed(false)`: no OCSP, CRL or intermediate fetch.
-- **JVM**: the path is built from the presented certificates alone, up to one of the default trust manager's anchors,
+- **JVM**: the path is built from the presented certificates alone, whatever their order and whichever of them are
+  extra, up to one of the default trust manager's anchors,
   and checked with the JDK's PKIX `CertPathValidator` with revocation checking off: no OCSP or CRL request goes out even
   where the process set `com.sun.net.ssl.checkRevocation` (the status is then unchecked, as a cache-only check that finds
   nothing), and no missing intermediate is fetched from the AIA extension even where it set

@@ -361,14 +361,17 @@ public class TlsConnection private constructor(
         // passes while its alert is being written ([refuse]).
         completedWithin(timeout) {
             handshakeLoop()
-            handshakeDone = true
             handshakeLoopEndedForTest?.invoke(this)
             handshakeCompletedForTest?.invoke(this)
             afterHandshake()
             // a Tofu first contact is remembered only now: CertificateVerify, Finished and the checks above passed
-            verification.commitTrust()
+            try {
+                verification.commitTrust()
+            } catch (e: TlsException.Verify) {
+                refuse(e) // another connection's first contact stored another key meanwhile
+            }
             true
-        } ?: throw (refusal ?: handshakeTimedOut(config))
+        } ?: throw (refusal ?: handshakeTimedOut(config, silentPeer = !handshakeDone && !awaitsVerdict && !asksSelector))
         pumpsStarted = true
         readerJob =
             scope.launch {
@@ -388,9 +391,12 @@ public class TlsConnection private constructor(
                 } catch (e: KslException.Internal) {
                     presented =
                         chain()
-                    drainToTransport()
+                    drainToTransport() // the alert leaves before we give up
+                    noteAlertOf(e)
                     failWith(e)
-                } // the alert leaves before we give up
+                }
+            // before the drain, which may wait for room past the deadline: a server's tickets go out with this last drive
+            if (rc == KslConst.OK) handshakeDone = true
             val sent = drainToTransport()
             when (rc) {
                 KslConst.OK -> {
@@ -412,6 +418,7 @@ public class TlsConnection private constructor(
                     if (n <
                         0
                     ) {
+                        peerEnded = true
                         // a failed transport (a reset) answers -1 too: its failure stays the cause
                         throw TlsException.Protocol(null, "transport closed during the TLS handshake", transportIn.closedCause)
                     }
@@ -422,12 +429,21 @@ public class TlsConnection private constructor(
                     presented = chain()
                     // after an ECH rejection the certificate is the public_name's (RFC 9849 section 6.1.7)
                     val v = verifyNameOf(s(), reference!!, echOffered)
+                    awaitsVerdict = true // what ends the wait for the verdict ends the pause too ([giveUp])
                     val r = verification.verify(presented, v.name, echPublicName = v.publicName, hiddenName = v.hidden)
                     lock.withLock { resume(r) }
+                    awaitsVerdict = false
                 }
 
                 KslConst.WANT_SNI -> {
+                    asksSelector = true
                     selectIdentity()
+                    asksSelector = false
+                }
+
+                KslConst.EOF -> {
+                    peerEnded = true
+                    throw TlsException.Protocol(null, "the peer ended the TLS handshake with close_notify", null)
                 }
 
                 else -> {
@@ -455,7 +471,7 @@ public class TlsConnection private constructor(
             }
 
             is VerifyResult.Rejected -> {
-                Ksl.sslVerifyResume(s(), false, if (config.genericAlerts) 40 else r.reason.alertCode)
+                Ksl.sslVerifyResume(s(), false, config.refusalAlert(r.reason))
                 rejection =
                     r.reason
             }
@@ -463,6 +479,21 @@ public class TlsConnection private constructor(
     }
 
     private var rejection: VerifyReason? = null
+
+    /** The peer ended its side during the handshake, with close_notify or without. */
+    private var peerEnded = false
+
+    /** The handshake stands at ksl's pause for the certificate's verdict. */
+    private var awaitsVerdict = false
+
+    /** The handshake stands at ksl's pause for the application's [TlsConfig.sniSelector]. */
+    private var asksSelector = false
+
+    /** The handshake failed with [e], whose alert, if it has one, was drained: this side's, or the peer's (0 is close_notify). */
+    private fun noteAlertOf(e: KslException.Internal) {
+        if (e.alert and 0xff == 0) return
+        if (e.alert and 0x100 != 0) peerAlerted = true else alertSent = true
+    }
 
     /**
      * The application's selector failed, or the context of its answer could not be built: the handshake ends with
@@ -581,7 +612,10 @@ public class TlsConnection private constructor(
         }
     }
 
-    /** The handshake completed for OpenSSL: the peer's may have too, whatever this side still decides or waits for. */
+    /**
+     * The handshake completed for OpenSSL, its last flight perhaps still waiting for room: the peer's may have too, whatever
+     * this side still decides or waits for.
+     */
     private var handshakeDone = false
 
     /** What [refuse] refused the completed handshake with, kept for a deadline that passes while its alert leaves. */
@@ -593,16 +627,78 @@ public class TlsConnection private constructor(
      * can send one ([canSendFailureAlert]). Elsewhere nothing is sent, and [start] fails the transport. Never close_notify: the
      * peer, whose handshake may have succeeded, would read a complete, empty stream.
      */
-    private suspend fun refuse(reason: VerifyReason): Nothing {
-        val e = TlsException.Verify(reason, presented)
+    private suspend fun refuse(reason: VerifyReason): Nothing = refuse(TlsException.Verify(reason, presented))
+
+    private suspend fun refuse(e: TlsException.Verify): Nothing {
         refusal = e
-        val alert = if (config.genericAlerts) 40 else reason.alertCode
-        if (lock.withLock { canSendFailureAlert() && Ksl.tcpAbort(s(), alert) }) {
+        if (lock.withLock { canSendFailureAlert() && Ksl.tcpAbort(s(), config.refusalAlert(e.reason)) }) {
             drainToTransport()
             alertSent = true
         }
         close()
         throw e
+    }
+
+    /**
+     * The last this side says when [start] gives the connection up for [failure] (null: its context ended with the handshake).
+     * RFC 9846 section 6.1: "Each party MUST send a "close_notify" alert before closing its write side of the connection,
+     * unless it has already sent some error alert"; for a handshake cancelled "for some reason unrelated to a protocol
+     * failure", user_canceled before it. OpenSSL has no call for either during a handshake, so what is sent depends on where
+     * it stopped:
+     * - the certificate's verdict is awaited: the verdict becomes a refusal with internal_error, OpenSSL's to send;
+     * - what this side writes is still plaintext: the records are written here ([closureRecords]);
+     * - the handshake keys are in use, or a record is half written: nothing can be sent;
+     * - the handshake completed: internal_error where OpenSSL can send one (`ksl_tcp_abort`). From a TLS 1.3 client and a
+     *   TLS 1.2 server it can send close_notify alone, which is withheld: a peer whose handshake succeeded reads a complete,
+     *   empty stream in it, from a side that failed or never took the connection into use.
+     * Where nothing is sent the transport fails instead of ending ([mayEndTransport]).
+     * What ksl still holds goes out first: it needs the room, and the peer the bytes before the alert. A refusal whose own
+     * alert was cut short ([refuse]) is not tried again.
+     */
+    private suspend fun giveUp(failure: Throwable?) {
+        if (mayEndTransport || refusal != null) return
+        drainToTransport()
+        val queued =
+            lock.withLock {
+                when {
+                    ssl == 0L -> {
+                        return
+                    }
+
+                    handshakeDone -> {
+                        Ksl.tcpAbort(ssl)
+                    }
+
+                    awaitsVerdict -> {
+                        Ksl.sslVerifyResume(ssl, false, ALERT_INTERNAL_ERROR)
+                        try {
+                            Ksl.drive(ssl)
+                            false
+                        } catch (e: KslException.Internal) {
+                            e.alert and 0x100 == 0 && e.alert and 0xff != 0
+                        }
+                    }
+
+                    Ksl.sslGet(ssl, KslConst.GET_HANDSHAKE_PLAINTEXT)[0].toInt() != 1 -> {
+                        return
+                    }
+
+                    else -> {
+                        false
+                    }
+                }
+            }
+        if (queued) {
+            drainToTransport()
+            alertSent = true
+        } else if (!handshakeDone && !awaitsVerdict) {
+            val records = closureRecords(failure, peerEnded)
+            drainLock.withLock {
+                transportOut.writeFully(records)
+                transportOut.flush()
+            }
+            if (records === FATAL_INTERNAL_ERROR) alertSent = true else closeNotifySent = true
+        }
     }
 
     // ---- pumps ----
@@ -1480,7 +1576,7 @@ public class TlsConnection private constructor(
             inputChannel.cancel(end)
             outputChannel.cancel(end)
         }
-        if (phase.compareAndSet(HANDSHAKING, ENDED_IN_HANDSHAKE)) return // [handshakeOver] frees it
+        if (phase.compareAndSet(HANDSHAKING, ENDED_IN_HANDSHAKE)) return // [start] frees it
         launchFree()
     }
 
@@ -1491,13 +1587,9 @@ public class TlsConnection private constructor(
 
     /**
      * [start]'s handshake has returned or failed: from now on the end of the pumps' job frees the native session. False when
-     * it ended during the handshake (a close, the caller's job cancelled); the native session is then freed now.
+     * it ended during the handshake (a close, the caller's job cancelled): [start] then frees it, once it needs it no more.
      */
-    private fun handshakeOver(): Boolean {
-        if (phase.compareAndSet(HANDSHAKING, ESTABLISHED)) return true
-        launchFree()
-        return false
-    }
+    private fun handshakeOver(): Boolean = phase.compareAndSet(HANDSHAKING, ESTABLISHED)
 
     /** Whether the native session was freed (tests). */
     internal val nativeFreedForTest: Boolean get() = ssl == 0L
@@ -1617,11 +1709,15 @@ public class TlsConnection private constructor(
          * (the channels fail, the native session is freed).
          * Throws [TlsException]: [TlsException.Config] for a server configuration or a client without a reference identifier,
          * [TlsException.Verify], [TlsException.AlertReceived], or [TlsException.Protocol] (also after
-         * [TlsConfig.handshakeTimeout]). On failure the alert is flushed and `transportOut` is closed. A server refused
-         * once the handshake had completed (its pins, over a trust OpenSSL verifies) gets its alert under TLS 1.2 only;
-         * under TLS 1.3 OpenSSL can send none there, and `transportOut` is cancelled with a [TlsException] instead: reset
-         * the transport then, so that the server does not take the end for a complete stream. The same holds for a call
-         * that is cancelled, or fails otherwise, once the handshake had completed (a [TofuStore] that fails).
+         * [TlsConfig.handshakeTimeout]). On failure `transportOut` ends behind what RFC 9846 section 6.1 asks for: the
+         * alert, or for a call that is cancelled or runs out its deadline while the handshake is in plaintext,
+         * user_canceled and close_notify. Elsewhere `transportOut` is cancelled with a [TlsException] instead: reset the
+         * transport then, so that the server does not take the end for a complete stream. That is so where OpenSSL can send
+         * neither: under TLS 1.3 from the ServerHello to the end of the handshake, a certificate under verification excepted,
+         * and under TLS 1.2 from this side's ChangeCipherSpec to there. It is so too under TLS 1.3 once the handshake had
+         * completed (a server refused for its pins over a trust OpenSSL verifies, a [TofuStore] that fails): OpenSSL can
+         * send close_notify there and no alert, and close_notify alone would tell the server of a complete, empty stream.
+         * The wait for room on `transportOut` is bounded: a server that reads nothing gets the failed transport.
          */
         public suspend fun client(
             transportIn: ByteReadChannel,
@@ -1646,9 +1742,9 @@ public class TlsConnection private constructor(
         /**
          * Runs a server handshake over `transportIn`/`transportOut` and returns once it completed: the identity is chosen
          * (through [TlsConfig.sniSelector] when set) and a client certificate, when requested, passed [TlsConfig.trust]
-         * and the pins. Same [context], errors and failure handling as [client]; here the alert after a completed
-         * handshake (a client certificate that misses the pins) goes out under TLS 1.3, and `transportOut` is cancelled
-         * instead under TLS 1.2.
+         * and the pins. Same [context], errors and failure handling as [client]; here an alert after a completed handshake (a
+         * client certificate that misses the pins) goes out under TLS 1.3, and `transportOut` is cancelled instead under TLS
+         * 1.2, and under TLS 1.3 between the ServerHello and the client's Finished.
          */
         public suspend fun server(
             transportIn: ByteReadChannel,
@@ -1668,15 +1764,30 @@ public class TlsConnection private constructor(
             sessionCache: SessionCache,
         ): TlsConnection {
             val started = TimeSource.Monotonic.markNow()
-            if (config.role == TlsRole.Server) awaitClientHello(transportIn, transportOut, config)
-            // a server takes its identity and client CA bundle now, when the ClientHello is there, not at accept: a connection
-            // accepted before a reload whose ClientHello arrives after it gets the reloaded ones
-            val ctx = KslContext.acquire(config, quic = false)
             val c =
                 try {
-                    TlsConnection(ctx, transportIn, transportOut, context, sessionCache)
+                    if (config.role == TlsRole.Server) awaitClientHello(transportIn, config)
+                    // a server takes its identity and client CA bundle now, when the ClientHello is there, not at accept: a
+                    // connection accepted before a reload whose ClientHello arrives after it gets the reloaded ones
+                    val ctx = KslContext.acquire(config, quic = false)
+                    try {
+                        TlsConnection(ctx, transportIn, transportOut, context, sessionCache)
+                    } catch (t: Throwable) {
+                        ctx.close() // a connection that could not be built never owned it
+                        throw t
+                    }
                 } catch (t: Throwable) {
-                    ctx.close() // a connection that could not be built never owned it
+                    // no session yet: this side has said nothing, and says why it ends in plaintext (as [giveUp] later does)
+                    var ended = false
+                    runCatching {
+                        withTimeoutOrNull(GIVE_UP_TIMEOUT) {
+                            transportOut.writeFully(closureRecords(t, peerEnded = false))
+                            transportOut.flush()
+                            transportOut.flushAndClose()
+                            ended = true
+                        }
+                    }
+                    if (!ended) transportOut.cancel(t as? TlsException ?: TlsException.Protocol(null, "the TLS handshake did not start", t))
                     throw t
                 }
             val failure =
@@ -1687,18 +1798,21 @@ public class TlsConnection private constructor(
                     t
                 }
             if (failure == null && c.handshakeOver()) return c
+            // RFC 9846 section 6.1: the transport ends in order only behind an alert or close_notify ([giveUp]; the alert of a
+            // refusal has left already): a peer that got neither may take the end for the end of a complete stream, so the
+            // transport fails instead and its owner resets it. Never with a cancellation: a socket's writer takes one for its
+            // own end, which is a FIN. The end is written under the drain lock, as every end of the transport's output; no pump
+            // holds it after a failed handshake. Room on the transport is waited for at most [GIVE_UP_TIMEOUT], and not at all
+            // by a cancelled caller: a peer that reads nothing does not hold the end
+            runCatching {
+                withTimeoutOrNull(GIVE_UP_TIMEOUT) {
+                    c.giveUp(failure)
+                    if (c.mayEndTransport) c.closeTransportOutput()
+                }
+            }
+            if (!c.transportOutputClosed) transportOut.cancel(c.refusal ?: abandoned(c, failure))
             c.close()
-            if (failure != null) c.handshakeOver() // the close during the handshake marked it: freed now
-            // RFC 9846 section 6.1: "Each party MUST send a 'close_notify' alert before closing its write side of the
-            // connection, unless it has already sent some error alert". Once the handshake completed, a peer that got no
-            // alert (OpenSSL can send none, or the caller or the deadline cut it short) may take the end of the transport
-            // for the end of a complete stream: the transport fails, and its owner resets it. Never with a cancellation: a
-            // socket's writer takes one for its own end, which is a FIN
-            if (c.handshakeDone && !c.alertSent) transportOut.cancel(c.refusal ?: abandoned(c, failure))
-            // clean close: the alert already written stays readable for the peer. Under the drain lock, as every end of the
-            // transport's output (closeTransportOutput); no pump holds it after a failed handshake (they start only after
-            // one that succeeded, and the session is closed), so it waits only for room, within the caller's bound on start
-            runCatching { c.closeTransportOutput() }
+            if (!c.handshakeOver()) c.launchFree() // it ended during the handshake: nothing else frees it
             // the connection's job ended under the handshake (the caller's context cancelled, a close): the caller's own
             // cancellation if it is cancelled, else the connection closed, never ksl's "connection closed" state error
             if (failure == null || (failure is IllegalStateException && c.closed)) {
@@ -1725,7 +1839,6 @@ public class TlsConnection private constructor(
          */
         private suspend fun awaitClientHello(
             transportIn: ByteReadChannel,
-            transportOut: ByteWriteChannel,
             config: TlsConfig,
         ) {
             val waited =
@@ -1738,14 +1851,36 @@ public class TlsConnection private constructor(
                     }
                     true
                 }
-            if (waited == null) {
-                runCatching { transportOut.flushAndClose() }
-                throw handshakeTimedOut(config)
-            }
+            if (waited == null) throw handshakeTimedOut(config, silentPeer = true)
         }
 
-        private fun handshakeTimedOut(config: TlsConfig) =
-            TlsException.Protocol(null, "TLS handshake timed out after ${config.handshakeTimeout}", HandshakeTimedOut())
+        /** How long a connection given up waits for room on its transport: a peer that reads nothing is not waited for longer. */
+        internal val GIVE_UP_TIMEOUT: Duration = 1.seconds
+
+        /** Plaintext alert records (RFC 9846 sections 5.1 and 6): the level, then the description. */
+        private val CLOSE_NOTIFY = byteArrayOf(21, 3, 3, 0, 2, 1, 0)
+        private val USER_CANCELED_CLOSE_NOTIFY = byteArrayOf(21, 3, 3, 0, 2, 1, 90) + CLOSE_NOTIFY
+        private val FATAL_INTERNAL_ERROR = byteArrayOf(21, 3, 3, 0, 2, 2, ALERT_INTERNAL_ERROR.toByte())
+
+        /**
+         * What a side whose handshake is still in plaintext writes when it gives it up for [failure] (null: its context
+         * ended): user_canceled and the close_notify that MUST follow it (RFC 9846 section 6.1) when the caller cancelled or
+         * the deadline passed, close_notify alone to a peer that ended its own side, internal_error (section 6.2) otherwise.
+         */
+        private fun closureRecords(
+            failure: Throwable?,
+            peerEnded: Boolean,
+        ): ByteArray =
+            when {
+                failure == null || failure is CancellationException || failure.isHandshakeTimeout -> USER_CANCELED_CLOSE_NOTIFY
+                peerEnded -> CLOSE_NOTIFY
+                else -> FATAL_INTERNAL_ERROR
+            }
+
+        private fun handshakeTimedOut(
+            config: TlsConfig,
+            silentPeer: Boolean,
+        ) = TlsException.Protocol(null, "TLS handshake timed out after ${config.handshakeTimeout}", HandshakeTimedOut(silentPeer))
 
         internal fun parseAlpn(wire: ByteArray): List<String> {
             val out = ArrayList<String>()
@@ -2267,15 +2402,27 @@ internal class RecordFraming {
     }
 }
 
-/** The cause of the [TlsException.Protocol] a handshake fails with at its own deadline ([TlsConfig.handshakeTimeout]). */
-private class HandshakeTimedOut : kotlinx.io.IOException("no handshake within its deadline")
-
 /**
- * Whether this failure is a handshake that ran out its own deadline ([TlsConfig.handshakeTimeout]): the peer has been
- * silent, so its owner need not wait for anything more from it before closing the transport.
+ * The cause of the [TlsException.Protocol] a handshake fails with at its own deadline ([TlsConfig.handshakeTimeout]);
+ * [silentPeer]: it was the peer's turn, not a verdict's, a selector's or, once the handshake had completed, a store's.
  */
+private class HandshakeTimedOut(
+    val silentPeer: Boolean,
+) : kotlinx.io.IOException("no handshake within its deadline")
+
+/** Whether this failure is a handshake that ran out its own deadline ([TlsConfig.handshakeTimeout]). */
 @InternalKuicksilverApi
 public val Throwable.isHandshakeTimeout: Boolean get() = this is TlsException.Protocol && cause is HandshakeTimedOut
+
+/**
+ * Whether this failure is a handshake that ran out its own deadline waiting for the peer: silent, it has nothing on its way
+ * that a close would answer with a reset, so the transport's owner need not wait for it before closing. Not so when the
+ * deadline passed over this side's own work, a certificate's verdict, a server's [TlsConfig.sniSelector] or what follows a
+ * completed handshake: the peer had sent its flight, and perhaps application data behind it.
+ */
+@InternalKuicksilverApi
+public val Throwable.isSilentPeerTimeout: Boolean
+    get() = this is TlsException.Protocol && (cause as? HandshakeTimedOut)?.silentPeer == true
 
 /** Ends a client's reader pump once it dropped more than [TlsConnection.INPUT_DROP_LIMIT] after [TlsConnection.cancelInput]. */
 private class InputDropLimitReached : Exception("the dropped input passed its bound")

@@ -188,6 +188,12 @@ public object KslConst {
      * (RFC 8879; the bundled OpenSSL of Android and iOS: zlib only, ADR-0025). Additive in ABI 7.
      */
     public const val GET_CERT_COMPRESSORS: Int = 18
+
+    /**
+     * 1 byte, TCP: 1 while the handshake runs, no record is half written and what this side writes is not protected yet: a
+     * caller that gives the handshake up then writes its alerts itself, as plaintext records. Additive in ABI 7.
+     */
+    public const val GET_HANDSHAKE_PLAINTEXT: Int = 20
     public const val SET_SNI: Int = 1
     public const val SET_VERIFY_NAME: Int = 2
     public const val SET_QUIC_VERSION: Int = 3

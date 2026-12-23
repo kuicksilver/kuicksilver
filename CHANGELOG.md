@@ -185,6 +185,31 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS, JVM with ECH: the offline check of a server whose name ECH hid finds a valid chain whatever the order of the
+  certificates the server sent and whichever of them are extra (an old and a new certificate of one intermediate,
+  cross-certificates; RFC 9846 section 4.5.1), within a fixed bound on its work. It followed the first issuer that fitted
+  and refused the server when that one led nowhere.
+- TLS and QUIC, `TrustConfig.Tofu`: connections that make their first contact with a name at the same time end with one
+  key for it. The first to complete its handshake stores its key; another must have the same key, or it fails with
+  `VerifyReason.PinMismatch`, and the stored key stays. `TofuStore.get` is therefore called a second time right before
+  `put`. A store that several processes or instances write to must refuse a `put` for a name that has another pin.
+- TLS: the handshake's deadline and a cancellation no longer wait for a platform verifier that is waiting for the network
+  (Windows' chain building, a JDK trust manager that checks revocation, a manager given to
+  `TrustConfig.fromTrustManager`). The attempt fails when its time is up, and the verifier's call ends by itself, on
+  threads that platform verifications have apart from all other work. The guide also said that the 10 s budget on Windows
+  covers every fetch: it covers those of revocation, not of a missing intermediate.
+- TLS, JVM: `TlsIdentity.fromKeyStore` and `fromPkcs12` leave the password array as it was. They zeroed it, so a second
+  alias, or a renewed bundle loaded with the same array, failed with a wrong password. Code that relied on the wipe must
+  now zero the array itself.
+- TLS, Android and JVM: why the platform's trust manager refused a chain is read from the exceptions it throws, not from
+  the words of the message. On Android an expired or not yet valid certificate now fails with `VerifyReason.Expired` or
+  `NotYetValid` and the alert `certificate_expired` (RFC 9846 section 6.2), a revoked one with `Revoked`; they were
+  `UnknownIssuer`. A certificate's own text, its subject for example, has no say in the reason on either platform.
+- TLS: `Certificate.matchesHost` no longer drops a trailing dot from a certificate's dNSName entry. It now gives the answer
+  a new handshake with that host would give for every certificate, which a connection used for a further host must meet
+  (RFC 9113 section 9.1.1): no host matched only there any more.
+- TLS: `Certificate.matchesHost` ignores the case of ASCII letters only (RFC 9525 section 6.3). A dNSName entry with a
+  character outside ASCII matches no host, as in OpenSSL's matcher, which decides during the handshake.
 - HTTP/2, both engines: where the peer's connection-level flow-control window limits the sending, the window it gives
   back goes to the streams in the order of RFC 9218 section 10, as over HTTP/3: the most urgent first, incremental ones
   in turn, a tunnel with its share. A stream that waits behind others there is not taken for one the peer holds up.
@@ -249,8 +274,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   handshake (RFC 9846 section 6.2), or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose
   handshake had succeeded read an empty, complete stream. OpenSSL can send no alert there for a TLS 1.3 client and a TLS
   1.2 server: `transportOut` is cancelled with a `TlsException` instead of closed, and its owner resets the transport. The
-  same holds when the alert is cut short, or the call is cancelled or fails once the handshake completed (RFC 9846
-  section 6.1).
+  same holds when the alert is cut short.
+- TLS over TCP: a handshake given up says so (RFC 9846 section 6.1): when its deadline passes or its caller is cancelled,
+  the peer gets `user_canceled` and `close_notify` while the handshake is in plaintext, `internal_error` while the
+  certificate is under verification or, once the handshake completed, from a TLS 1.3 server and a TLS 1.2 client; a
+  `TofuStore` that fails is reported the same way. In the other states `transportOut` is cancelled and its owner resets the
+  transport: between the ServerHello and the end of a TLS 1.3 handshake, and between this side's ChangeCipherSpec and the
+  end of a TLS 1.2 one, OpenSSL can send nothing; from a TLS 1.3 client and a TLS 1.2 server whose handshake completed it
+  can send `close_notify` but no alert, and that alone would tell the peer of a complete, empty stream. The transport ended
+  in order with neither an alert nor `close_notify` in all of these cases. The end waits for room on the transport for 1 s
+  at most, and `Socket.tls` reads what the peer still sends before it closes unless the deadline passed waiting for a
+  silent peer.
+- TLS over TCP: a peer's `close_notify` after a `user_canceled` (RFC 9846 section 6.1) ends `TlsConnection.input` cleanly
+  under TLS 1.3, and a handshake it cancels fails with a message that says so; both were reported as a truncation.
 - TLS over TCP: what the peer sent before this side's writes failed stays readable: `TlsConnection.input` delivers it, then
   the failure. A server that answers early and closes under a request body still being written (413, 401) had its answer
   dropped with the first failed write. An output the application cancels with a cause ends `input` with that cause; where

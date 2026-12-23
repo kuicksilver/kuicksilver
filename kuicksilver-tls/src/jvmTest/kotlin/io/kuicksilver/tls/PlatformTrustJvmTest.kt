@@ -69,7 +69,7 @@ class PlatformTrustJvmTest {
                 -1,
                 java.security.cert.CertPathValidatorException.BasicReason.UNDETERMINED_REVOCATION_STATUS,
             )
-        assertEquals(VerifyReason.UnknownRevocationStatus, JvmTrust.reasonOf(java.security.cert.CertificateException(cause)))
+        assertEquals(VerifyReason.UnknownRevocationStatus, trustRefusalReason(java.security.cert.CertificateException(cause)))
     }
 
     @Test fun platformAcceptsTrustStoreRoot() {

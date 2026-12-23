@@ -2838,6 +2838,78 @@ static void test_shutdown_without_room_says_so(void) {
     END();
 }
 
+static int handshake_plaintext(ksl_ssl *s) {
+    uint8_t b = 9;
+    size_t n = 0;
+    CHECK(ksl_ssl_get(s, KSL_GET_HANDSHAKE_PLAINTEXT, &b, 1, &n) == KSL_OK && n == 1, "one byte");
+    return b;
+}
+/* A handshake of [version], a HelloRetryRequest in it with [hrr], stopped after [turns] drives (client first, what each wrote handed
+   over): '1' or '0' for the side that drove last. Where '1', the plaintext records a caller writes then (user_canceled, close_notify)
+   are what the peer ends on: 'x' when they are not. */
+static char plaintext_after(int version, int hrr, int turns) {
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+    ksl_ctx_set_option(cc, KSL_OPT_MAX_VERSION, version);
+    ksl_ctx_set_option(cc, KSL_OPT_MIN_VERSION, KSL_TLS1_2);
+    ksl_ctx_set_option(sc, KSL_OPT_MIN_VERSION, KSL_TLS1_2);
+    if (hrr)
+        ksl_ctx_set_groups(sc, "secp384r1");
+    ksl_ssl *side[2] = {tcp_client(cc, "server.test"), ksl_ssl_new(sc, KSL_MODE_TCP)};
+    for (int i = 0; i < turns; i++) {
+        CHECK(ksl_drive(side[i % 2]) != KSL_ERROR, "the handshake goes on");
+        shuttle(side[i % 2], side[1 - i % 2]);
+    }
+    ksl_ssl *us = side[(turns + 1) % 2], *peer = side[turns % 2];
+    char answer = (char)('0' + handshake_plaintext(us));
+    if (answer == '1') {
+        static const uint8_t end[] = {21, 3, 3, 0, 2, 1, 90, 21, 3, 3, 0, 2, 1, 0};
+        size_t used = 0;
+        int rc = KSL_OK;
+        CHECK(ksl_tcp_feed(peer, end, sizeof end, &used) == KSL_OK && used == sizeof end, "fed");
+        for (int i = 0; i < 3 && (rc == KSL_OK || rc == KSL_WANT_READ); i++)
+            rc = ksl_drive(peer);
+        /* close_notify ends it, not a failure: a peer still in plaintext itself can then say its own */
+        if (rc != KSL_EOF)
+            answer = 'x';
+    }
+    ksl_ssl_free(side[0]);
+    ksl_ssl_free(side[1]);
+    ksl_ctx_free(cc);
+    ksl_ctx_free(sc);
+    return answer;
+}
+static void test_handshake_plaintext_stage(void) {
+    SECTION("tcp_handshake_plaintext_stage");
+    /* RFC 9846 section 6.1: a caller that gives a handshake up owes the peer close_notify, and OpenSSL sends none during a handshake.
+       KSL_GET_HANDSHAKE_PLAINTEXT says when the caller may write it itself; each answer of 1 is tried on the peer. */
+    static const struct {
+        int version, hrr;
+        const char *stages; /* before the first drive, then after each */
+    } cases[] = {
+        /* ClientHello; the server's flight; the client's (its ChangeCipherSpec); the server's last */
+        {KSL_TLS1_2, 0, "11100"},
+        /* ClientHello; ServerHello to Finished; the client is done; the server too */
+        {KSL_TLS1_3, 0, "11000"},
+        /* ClientHello; HelloRetryRequest; the second ClientHello; the server's flight; the client is done; the server too */
+        {KSL_TLS1_3, 1, "1111000"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        char got[16] = {0};
+        for (int t = 0; cases[i].stages[t]; t++)
+            got[t] = plaintext_after(cases[i].version, cases[i].hrr, t);
+        if (strcmp(got, cases[i].stages))
+            printf("TLS %x, retry %d: %s, expected %s\n", (unsigned)cases[i].version, cases[i].hrr, got,
+                   cases[i].stages);
+        CHECK(!strcmp(got, cases[i].stages), "the stages in which the handshake is unprotected");
+    }
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL);
+    ksl_ssl *quic = ksl_ssl_new(cc, KSL_MODE_QUIC);
+    CHECK(quic && handshake_plaintext(quic) == 0, "negative: never for QUIC, which has no records");
+    ksl_ssl_free(quic);
+    ksl_ctx_free(cc);
+    END();
+}
+
 static void test_shutdown_sends_what_is_queued_first(void) {
     SECTION("tcp_shutdown_sends_what_is_queued_first");
     /* RFC 9846 section 6.1: "Each party MUST send a "close_notify" alert before closing its write side of the connection, unless it
@@ -3799,6 +3871,7 @@ void run_tcp(void) {
     test_shutdown_without_room_says_so();
     test_shutdown_sends_what_is_queued_first();
     test_shutdown_waiting_for_the_peer_says_so();
+    test_handshake_plaintext_stage();
     test_client_keeps_every_ticket();
     test_default_versions_and_tls12_profile();
     test_tls12_server_suite_choice();

@@ -61,6 +61,7 @@ import io.kuicksilver.native.cinterop.KSL_GET_ECH_RETRY_CONFIGS
 import io.kuicksilver.native.cinterop.KSL_GET_ECH_STATUS
 import io.kuicksilver.native.cinterop.KSL_GET_EMS
 import io.kuicksilver.native.cinterop.KSL_GET_GROUP
+import io.kuicksilver.native.cinterop.KSL_GET_HANDSHAKE_PLAINTEXT
 import io.kuicksilver.native.cinterop.KSL_GET_KEYLOG
 import io.kuicksilver.native.cinterop.KSL_GET_OCSP_STATUS
 import io.kuicksilver.native.cinterop.KSL_GET_QUIC_PENDING
@@ -260,6 +261,7 @@ class KslConstNativeTest {
         pin("GET_GROUP", KslConst.GET_GROUP, KSL_GET_GROUP)
         pin("GET_CERT_COMPRESSION", KslConst.GET_CERT_COMPRESSION, KSL_GET_CERT_COMPRESSION)
         pin("GET_CERT_COMPRESSORS", KslConst.GET_CERT_COMPRESSORS, KSL_GET_CERT_COMPRESSORS)
+        pin("GET_HANDSHAKE_PLAINTEXT", KslConst.GET_HANDSHAKE_PLAINTEXT, KSL_GET_HANDSHAKE_PLAINTEXT)
         pin("SET_SNI", KslConst.SET_SNI, KSL_SET_SNI)
         pin("SET_VERIFY_NAME", KslConst.SET_VERIFY_NAME, KSL_SET_VERIFY_NAME)
         pin("SET_QUIC_VERSION", KslConst.SET_QUIC_VERSION, KSL_SET_QUIC_VERSION)

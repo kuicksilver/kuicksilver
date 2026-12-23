@@ -205,4 +205,49 @@ class TofuRuntimeTest {
                 p.close()
             }
         }
+
+    /**
+     * Another connection stored its key between this one's verification and its completion: the first key seen for the name is
+     * that one, so this connection is refused as one whose chain is refused, with the TLS alert (RFC 9001 section 4.8), and
+     * the store keeps what it has.
+     */
+    @Test fun negative_aConnectionWithAnotherKeyThanTheOneStoredMeanwhileIsRefused(): Unit =
+        runBlocking {
+            val others = SpkiSha256.parse("sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+            for (generic in listOf(false, true)) {
+                val looks = kotlin.concurrent.atomics.AtomicInt(0)
+                val store =
+                    object : TofuStore {
+                        override suspend fun get(name: String): SpkiSha256? = if (looks.fetchAndAdd(1) == 0) null else others
+
+                        override suspend fun put(
+                            name: String,
+                            pin: SpkiSha256,
+                        ) = error("the stored key was replaced")
+                    }
+                val p = ApiPair.open(crypto = ksl)
+                try {
+                    val tls = CoreFixtures.client(trust = TrustConfig.Tofu(store)) { expert { genericAlerts = generic } }
+                    val accepted = async { runCatching { p.server.accept() } }
+                    val e =
+                        runCatching {
+                            withTimeout(10.seconds) { p.client.connect(p.server.localAddress, QuicClientConfig.Builder(tls).build()) }
+                        }.exceptionOrNull()
+                    val lost = assertIs<QuicException.ConnectionLost.TransportClosed>(e, "refused: $e")
+                    assertEquals(
+                        io.kuicksilver.quic.TransportError
+                            .crypto(if (generic) 40 else 42),
+                        lost.code,
+                    )
+                    val verify = assertIs<io.kuicksilver.tls.TlsException.Verify>(lost.cause)
+                    assertIs<VerifyReason.PinMismatch>(verify.reason)
+                    // the server learns it at once: its connection ends with the alert, not at the idle timeout
+                    val served = withTimeout(10.seconds) { accepted.await() }.getOrThrow()
+                    val end = withTimeout(10.seconds) { served.closed.await() }
+                    assertEquals(lost.code, assertIs<QuicException.ConnectionLost.TransportClosed>(end, "$end").code)
+                } finally {
+                    p.close()
+                }
+            }
+        }
 }
