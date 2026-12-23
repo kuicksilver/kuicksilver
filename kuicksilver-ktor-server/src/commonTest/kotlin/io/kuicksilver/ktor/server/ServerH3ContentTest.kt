@@ -46,8 +46,7 @@ class ServerH3ContentTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     /**
-     * A client whose request streams have [credit] bytes for a response it does not read, and which keeps its connection
-     * alive with PINGs.
+     * A client whose request streams have [credit] bytes for a response it does not read, on a connection that stays open.
      */
     private suspend fun <T> h3(
         port: Int,

@@ -275,8 +275,9 @@ internal open class H3Response(
     /**
      * The fields of the final response head, as HTTP/3 carries them. Every head the call sends is built here (a plain
      * response, the 200 that opens a WebSocket or a WebTransport session), so this is where it gets its `Date` when the
-     * application set none: RFC 9110 section 6.6.1, "An origin server with a clock MUST generate a Date header field if
-     * the response status code is 2xx, 3xx or 4xx" (MAY in a 5xx; sent there too, as over HTTP/1.1 and HTTP/2).
+     * application set none: RFC 9110 section 6.6.1, "An origin server with a clock (as defined in Section 5.6.7) MUST
+     * generate a Date header field in all 2xx (Successful), 3xx (Redirection), and 4xx (Client Error) responses" (MAY in a
+     * 5xx; sent there too, as over HTTP/1.1 and HTTP/2).
      */
     protected fun h3Headers(): Http3Headers {
         if (!headersBuilder.contains(HttpHeaders.Date)) headersBuilder.append(HttpHeaders.Date, httpDateNow())

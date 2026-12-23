@@ -187,15 +187,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   progress): the stream is then reset with `H3_REQUEST_CANCELLED` (RFC 9114 section 4.1.1) and the call ends. The time
   also bounds the answers the HTTP/3 layer makes itself; any progress starts it again.
 - Ktor server, HTTP/3: `respondBytesWriter`, `respondOutputStream` and other written content do not run for a response
-  without content (to HEAD, a 204, a 304), as over HTTP/1.1 and HTTP/2: the response ends after its head. What they
-  wrote was dropped, but the call lasted until they were done.
+  without content (to HEAD, a 204, a 304), as over HTTP/1.1 and HTTP/2: the response ends after its head.
 - Ktor server, HTTP/3 and HTTP/1.1: the memory a `respondBytes` holds besides the application's array is bounded: the
-  array goes out in pieces of 16 KiB, with about 2 MiB queued at most, as over HTTP/2. The whole array was copied for each
-  response and kept until the client had taken it.
+  array goes out in pieces of 16 KiB, with about 2 MiB queued at most, as over HTTP/2.
 - HTTP/3: a response or a tunnel whose application gives it up (its output cancelled with a cause, a handler cancelled in
   `respondBytes`) resets its stream with `H3_REQUEST_CANCELLED` at once (RFC 9114 section 4.1.1), also while the client
-  takes nothing of it. The reset waited for the client to take what was under way, and a cancelled `respondBytes` left
-  its stream without an end.
+  takes nothing of it.
 - Ktor server: a 205 carries no content over any HTTP version (RFC 9110 section 15.3.6): what the application gives for one
   is dropped, a writer does not run, and the response says `Content-Length: 0`. It went out with that content.
   `Http3ServerRequest.respond` drops the content of a 205 too, and refuses one whose `content-length` is not 0.

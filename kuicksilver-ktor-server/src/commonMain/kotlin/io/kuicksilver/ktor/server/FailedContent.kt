@@ -101,9 +101,8 @@ internal suspend fun ByteWriteChannel.copyContentFrom(
 }
 
 /**
- * Writes [bytes] in pieces of [BYTES_PIECE], each flushed but the last, which goes with the channel's end, so that no more of them than the channel lets queue (about 1 MiB,
- * and as much again with its reader) is copied before the client took the rest. Ktor's `writeFully` copies the whole array
- * into the channel at once, and only then waits: every response held its content a second time until the client had read it.
+ * Writes [bytes] in pieces of [BYTES_PIECE], each flushed but the last, which goes with the channel's end: the copies a
+ * response holds of them are bounded by what the channel lets queue (about 1 MiB, and as much again with its reader).
  */
 internal suspend fun ByteWriteChannel.writeInPieces(bytes: ByteArray) {
     var off = 0

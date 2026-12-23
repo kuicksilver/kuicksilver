@@ -97,8 +97,7 @@ private suspend fun readRequestStream(
     // nothing of the request head is taken from the stream's flow-control window before the connection's header budget
     // granted it (RFC 9114 section 10.5); RFC 9204 section 2.2.1: with blocked sections possible, nor before it may decode
     st.readAhead = RequestFrames.FRAME_HEADER_AHEAD
-    // every write on the stream, whoever makes it: a client that takes nothing holds no handler, and no answer of ours,
-    // past the engine's bound, also one that keeps the connection alive with PINGs (RFC 9000 section 21.6)
+    // every write on the stream, whoever makes it, a handler or this layer, waits for the client at most the engine's bound
     host?.sendStallTimeout?.let { st.boundSendStall(it, Http3ErrorCode.REQUEST_CANCELLED) }
     // the stream's head (a request's HEADERS, decoded; a WebTransport stream's signal and Session ID) must be read within
     // maxHeaderBlockTime of its first byte, or the stream is rejected: a stream that never completes it would otherwise hold

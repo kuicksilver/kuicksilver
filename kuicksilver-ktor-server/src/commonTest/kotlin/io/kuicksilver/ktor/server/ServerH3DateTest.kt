@@ -43,8 +43,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * RFC 9110 section 6.6.1: "An origin server with a clock [...] MUST generate a Date header field if the response status
- * code is 2xx (Successful), 3xx (Redirection), or 4xx (Client Error)". Over HTTP/3, as over HTTP/1.1 and HTTP/2, the
+ * RFC 9110 section 6.6.1: "An origin server with a clock (as defined in Section 5.6.7) MUST generate a Date header field
+ * in all 2xx (Successful), 3xx (Redirection), and 4xx (Client Error) responses". Over HTTP/3, as over HTTP/1.1 and HTTP/2, the
  * engine adds it to every final response the application left without one.
  */
 class ServerH3DateTest {

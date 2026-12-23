@@ -30,7 +30,7 @@ import kotlin.test.fail
 class RespondBytesHeapJvmTest {
     @Test fun negative_largeBytesResponseFitsAHeapWithoutRoomForACopy() = respondIn(HEAP, "HTTP/2.0")
 
-    /** The same over HTTP/3, whose response channel took a copy of the whole array until the client had read it. */
+    /** The same over HTTP/3. */
     @Test fun negative_largeBytesResponseOverHttp3FitsAHeapWithoutRoomForACopy() = respondIn(HEAP, "HTTP/3.0")
 
     /** The same over HTTP/1.1. */

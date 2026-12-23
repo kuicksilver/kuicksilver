@@ -395,9 +395,8 @@ public suspend fun QuicStream.awaitSendCredit(): Long =
  * raises neither MAX_STREAM_DATA nor MAX_DATA for a write held at its credit, and acknowledges nothing for one held by a
  * full send buffer), both directions are abandoned with application error [code], as [io.kuicksilver.quic.runtime.stopSendingAndReset]
  * does, and the write fails with an IOException. Any progress starts the time again, and a stream with nothing to write is
- * never timed. A null [timeout], the default, waits as long as the connection lives, which the idle timeout does not end
- * while the peer sends anything (RFC 9000 sections 10.1 and 21.6). Counts for waits that begin after the call; ignored
- * for streams of other implementations.
+ * never timed. A null [timeout], the default, waits as long as the connection lives. Counts for waits that begin after the
+ * call; ignored for streams of other implementations.
  */
 @InternalKuicksilverApi
 public fun QuicStream.boundSendStall(
