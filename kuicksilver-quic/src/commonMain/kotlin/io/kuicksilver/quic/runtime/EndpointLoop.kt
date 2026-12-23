@@ -46,6 +46,7 @@ import io.kuicksilver.quic.tokenStoreKey
 import io.kuicksilver.quic.withLiteralHost
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.SessionCache
+import io.kuicksilver.tls.bootNanos
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -70,7 +71,6 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.time.Duration
-import kotlin.time.TimeSource
 
 /**
  * The endpoint loop (docs/architecture.md, `kuicksilver-quic`): one single-threaded dispatcher owns the [EndpointCore] and every [ConnectionCore].
@@ -226,8 +226,14 @@ internal class EndpointLoop private constructor(
     internal val scratch = ByteArray(SCRATCH)
 
     /** The origin of [now]: the group's own when this loop is one of a [LoopGroup], so marks of its loops compare ([LoopGroup.clockOrigin]). */
-    internal val clockOrigin: TimeSource.Monotonic.ValueTimeMark = group?.clockOrigin ?: TimeSource.Monotonic.markNow()
-    private val start = clockOrigin
+    internal val clockOrigin: Long = group?.clockOrigin ?: bootNanos()
+
+    /** Test hook: nanoseconds the device slept since: the clock went on, and nothing else did (no wait of the loop ended). */
+    @Volatile private var sleptForTest: Long = 0
+
+    /** Test hook: the device sleeps for [time] between two tasks of the loop. */
+    internal suspend fun sleepForTest(time: Duration): Unit = withContext(dispatcher) { sleptForTest += time.inWholeNanoseconds }
+
     private val closingFlag = AtomicInt(0) // set once, by compare-and-set: two concurrent close() calls must not both tear down
     internal val closing: Boolean get() = closingFlag.load() != 0
     override val localAddress: InetSocketAddress get() = io.localAddress
@@ -268,7 +274,12 @@ internal class EndpointLoop private constructor(
     /** Test hook: every datagram received on this socket is handed to loop [testMisrouteTo] as if the kernel had hashed it there. */
     @Volatile internal var testMisrouteTo: Int = -1
 
-    internal fun now(): TimeMark = TimeMark(1_000_000_000L + start.elapsedNow().inWholeNanoseconds)
+    /**
+     * The time every deadline of the loop is set on and compared with. [bootNanos], not `TimeSource.Monotonic`, which stands
+     * still while the device sleeps on Android, Linux and most JVMs: the peer's idle timer runs on, so the time asleep is
+     * time without a packet (RFC 9000 section 10.1).
+     */
+    internal fun now(): TimeMark = TimeMark(1_000_000_000L + bootNanos() - clockOrigin + sleptForTest)
 
     /** [now] for the receivers, read without boxing. */
     internal val clock = BatchReceiver.LoopClock { now() }

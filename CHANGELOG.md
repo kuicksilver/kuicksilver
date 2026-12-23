@@ -182,6 +182,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC and Ktor client: the time a device sleeps counts as idle (RFC 9000 section 10.1). The endpoint's timers ran on a clock
+  that stands still in deep sleep on Android and while a Linux or macOS host is suspended, so a connection the server had
+  dropped long ago looked alive after the wake-up: the next request went into it, waited, and could mark HTTP/3 broken for
+  5 minutes. They run on the clock that goes on now (Android `elapsedRealtimeNanos`, Linux `CLOCK_BOOTTIME`, Apple
+  `mach_continuous_time`, Windows the performance counter; on the JVM the host's, through `libksl`), and `openBidi` and
+  `openUni` on a connection past its idle timeout wait for the endpoint's decision instead of handing out a stream that
+  is never sent. An HTTP/3 request that finds its connection ended so fails with `RequestNotProcessed` with `neverSent`,
+  and the Ktor engine sends it on a new connection, whatever its method and body. The client's pools age their
+  connections on the same clock, on the JVM still on `System.nanoTime`.
 - QUIC on Kotlin/Native: `QuicEndpoint.connect`, `connectEarly` and `bind` with a host name no longer hold the calling thread
   while the system resolver looks the name up (on iOS, the main thread for the resolver's whole timeout), and a cancelled
   call, a `withTimeout` or the endpoint's close ends the wait at once.
@@ -724,7 +733,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   avoided after it failed while HTTP/1.1 worked), the resumption backoff after `ServerConnectionIdChanged`, the
   HTTP_1_1_REQUIRED routes, and the TTLs of the HTTPS records, the NAT64 prefix, the proxy answers and a WPAD detection
   that found nothing run on a boot clock, never stepped and counting sleep (Android `elapsedRealtimeNanos`, Linux
-  `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`); on the JVM on `System.nanoTime`, never
+  `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows the performance counter); on the JVM on `System.nanoTime`, never
   stepped, so on a desktop that slept a backoff can only last longer, and a TTL also reads the wall clock and ends once
   either clock has seen it pass (RFC 1035 section 3.2.1). Before, a period ended on whichever of a monotonic clock and
   the wall clock passed it first, so a wall clock stepped forward (NTP, a user) ended it early: the alternative was

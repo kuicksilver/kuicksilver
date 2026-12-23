@@ -415,6 +415,23 @@ public suspend fun QuicStream.awaitReceivedAllForTest() {
 }
 
 /**
+ * Test hook: the device of [this] connection's endpoint sleeps for [time]: the endpoint's clock goes on by as much, and
+ * nothing else does, no wait of it ends. It falls asleep once neither end, [peer] being the other one, has anything under
+ * way on the connection, so no packet of before the sleep arrives after it. Fails for connections of another implementation.
+ */
+@InternalKuicksilverApi
+public suspend fun QuicConnection.sleepForTest(
+    time: kotlin.time.Duration,
+    peer: QuicConnection,
+) {
+    val ends =
+        listOf(this, peer).map { it as? io.kuicksilver.quic.runtime.ConnectionRuntime ?: error("not a runtime connection: ${it::class}") }
+    // twice in turn: an end found with nothing in flight and nothing owed, before and after the other one was, sends no more
+    while (!(ends + ends).all { it.quietForTest() }) kotlinx.coroutines.yield()
+    ends[0].sleepForTest(time)
+}
+
+/**
  * Suspends until [receivedAll] is true for [this] stream (RFC 9000 section 3.2, "Data Recvd"), without polling. A stream
  * that never gets there (the peer reset it, the connection ended first) never returns: the caller bounds or cancels the
  * wait. On a stream of another implementation it returns once [StreamTransportHooks.receivedAllHook] is true when called,

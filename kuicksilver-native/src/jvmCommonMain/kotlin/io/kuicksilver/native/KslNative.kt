@@ -13,6 +13,9 @@ internal object KslNative {
 
     @JvmStatic external fun version(): String
 
+    /** ksl_boot_nanos: nanoseconds on the boot clock, or -1 when the host has none */
+    @JvmStatic external fun bootNanos(): Long
+
     @JvmStatic external fun ctxNew(role: Int): Long
 
     @JvmStatic external fun ctxFree(ctx: Long)

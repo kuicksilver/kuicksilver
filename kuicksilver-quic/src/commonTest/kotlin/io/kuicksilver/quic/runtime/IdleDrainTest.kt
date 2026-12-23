@@ -1,6 +1,11 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(
+    InternalKuicksilverApi::class,
+    ExperimentalKuicksilverApi::class,
+    DelicateKuicksilverApi::class,
+    kotlinx.coroutines.ExperimentalCoroutinesApi::class,
+)
 
 package io.kuicksilver.quic.runtime
 
@@ -9,6 +14,8 @@ import io.ktor.utils.io.readByte
 import io.ktor.utils.io.writeByte
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.native.BootClock
 import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.MemoryDatagramIo
@@ -20,21 +27,26 @@ import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.Volatile
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -584,6 +596,162 @@ class IdleDrainTest {
                     e.client.close()
                     e.server.close()
                 }
+            }
+        }
+
+    /** Until [c] has nothing under way: no acknowledgment or probe is due that would wake the timer coroutine by itself. */
+    private suspend fun quiet(c: QuicConnection) {
+        while (!(c as ConnectionRuntime).quietForTest()) kotlinx.coroutines.yield()
+    }
+
+    /**
+     * The client's device sleeps for [time]: its clock went on, and nothing else did (the timer coroutine's wait has as much
+     * left as before). Returns the datagrams the client had sent until then.
+     */
+    private suspend fun doze(
+        e: Endpoints,
+        time: Duration,
+    ): Int =
+        kotlinx.coroutines.withContext(e.client.dispatcher) {
+            e.client.sleepForTest(time)
+            clientSends
+        }
+
+    /** The time a device sleeps counts as idle (section 10.1): the peer's timer ran on, and nothing reaches it any more. */
+    @Test fun negative_aStreamOpenedAfterASleepPastTheDeadlineIsNeverSent(): Unit =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val idle = 10.minutes // the timer coroutine waits as long: only the opened stream can wake it here
+                val e = endpoints(idle)
+                try {
+                    val (c, _) = connect(e, idle)
+                    quiet(c)
+                    val sent = doze(e, 1.hours)
+                    idleTimeout(assertFails { c.openBidi() })
+                    idleTimeout(c.closed.await())
+                    assertEquals(sent, clientSends, "nothing was sent past the deadline")
+                } finally {
+                    e.client.close()
+                    e.server.close()
+                }
+            }
+        }
+
+    @Test fun negative_aWriteAfterASleepPastTheDeadlineEndsTheConnection(): Unit =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val idle = 10.minutes
+                val e = endpoints(idle)
+                try {
+                    val (c, _) = connect(e, idle)
+                    val up = c.openUni()
+                    quiet(c)
+                    val sent = doze(e, 1.hours)
+                    runCatching {
+                        up.output.writeByte(3)
+                        up.output.flush()
+                    }
+                    idleTimeout(c.closed.await())
+                    assertEquals(sent, clientSends, "nothing was sent past the deadline")
+                } finally {
+                    e.client.close()
+                    e.server.close()
+                }
+            }
+        }
+
+    /** What came in while the device slept waits in the socket: read first, it keeps the connection, and the stream opens. */
+    @Test fun aPacketThatWaitedThroughASleepKeepsTheConnection(): Unit =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val idle = 10.minutes
+                val e = endpoints(idle)
+                try {
+                    val (c, s) = connect(e, idle)
+                    quiet(c)
+                    val down = s.openUni()
+                    val (kept) = verdicts(e, c)
+                    e.cio.stalled = true
+                    val packet = captureNext(e, s)
+                    down.output.writeByte(7)
+                    down.output.flush()
+                    queue(e, packet.await())
+                    doze(e, 1.hours)
+                    val up = c.openUni()
+                    assertTrue(kept.await(), "the drain kept it")
+                    up.output.writeByte(8)
+                    up.output.flush()
+                    assertEquals(8, s.acceptStream().input.readByte())
+                    assertEquals(7, c.acceptStream().input.readByte())
+                } finally {
+                    e.client.close()
+                    e.server.close()
+                }
+            }
+        }
+
+    @Test fun aSleepShorterThanTheTimeoutLeavesTheConnectionOpen(): Unit =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val idle = 10.minutes
+                val e = endpoints(idle)
+                try {
+                    val (c, s) = connect(e, idle)
+                    quiet(c)
+                    doze(e, 5.minutes)
+                    val up = c.openUni()
+                    up.output.writeByte(8)
+                    up.output.flush()
+                    assertEquals(8, s.acceptStream().input.readByte())
+                    assertEquals(0, e.client.idleDrainRoundsForTest, "nothing was held")
+                } finally {
+                    e.client.close()
+                    e.server.close()
+                }
+            }
+        }
+
+    /** An opener that gives up while the drain decides leaves no stream and no waiter behind, and the drain goes on. */
+    @Test fun negative_anOpenerCancelledDuringTheDrainLeavesNothingBehind(): Unit =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val idle = 10.minutes
+                val e = endpoints(idle)
+                try {
+                    val (c, _) = connect(e, idle)
+                    quiet(c)
+                    e.cio.stalled = true
+                    val gate = holdDrains(e)
+                    val held = heldAtOnce(e, 1)
+                    val sent = doze(e, 1.hours)
+                    val opener = async { runCatching { c.openBidi() } }
+                    held.await()
+                    opener.cancelAndJoin()
+                    val waiting = kotlinx.coroutines.withContext(e.client.dispatcher) { (c as ConnectionRuntime).openWaitersForTest }
+                    assertEquals(0, waiting, "no waiter is left")
+                    gate.complete(Unit)
+                    idleTimeout(c.closed.await())
+                    assertEquals(sent, clientSends)
+                } finally {
+                    e.client.close()
+                    e.server.close()
+                }
+            }
+        }
+
+    /** The clock itself: a loop reads the one that goes on while the device sleeps, from its own origin. */
+    @Test fun theLoopRunsOnTheBootClock(): Unit =
+        runBlocking {
+            val e = endpoints(10.seconds)
+            try {
+                val from = BootClock.nanos()
+                val now = e.client.now()
+                val to = BootClock.nanos()
+                val read = e.client.clockOrigin + (now - TimeMark(1_000_000_000L)).inWholeNanoseconds
+                assertTrue(read in from..to, "$read is not in $from..$to")
+            } finally {
+                e.client.close()
+                e.server.close()
             }
         }
 }

@@ -1,10 +1,11 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(ExperimentalKuicksilverApi::class)
+@file:OptIn(ExperimentalKuicksilverApi::class, InternalKuicksilverApi::class)
 
 package io.kuicksilver.native
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import java.io.File
 import java.net.URLClassLoader
 import java.nio.file.Files
@@ -29,6 +30,14 @@ class KslAvailabilityTest {
         assertSame(NativeAvailability.Available, KslLoader.availability())
         assertTrue(KslLoader.isAvailable())
         KslLoader.ensureLoaded() // the same cached outcome: no throw
+    }
+
+    /** With the library, the JVM's boot clock is the host's own: the JDK has none that counts the time asleep. */
+    @Test fun theBootClockIsTheHostsWithTheLibrary() {
+        assertTrue(BootClock.countsSleep)
+        val from = KslNative.bootNanos()
+        val read = BootClock.nanos()
+        assertTrue(read in from..KslNative.bootNanos())
     }
 
     @Test fun missingExplicitPathIsUnavailableWithoutThrowing() {

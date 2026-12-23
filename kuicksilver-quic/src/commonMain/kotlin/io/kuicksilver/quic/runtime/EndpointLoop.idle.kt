@@ -20,6 +20,10 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 // wakes with its timer overdue while the peer's datagrams wait in the socket's queue, or in a receive whose thread has not
 // handed them back yet. Fired first, the timer would close a connection those datagrams keep alive.
 //
+// Overdue, because the loop's clock goes on while the device sleeps ([EndpointLoop.now]). The timer coroutine's wait does not:
+// what the application does first after the wake-up (a write, a new stream) wakes it ([EndpointLoop.flush], ConnectionRuntime's
+// open), and a flush sends nothing for a connection past its deadline.
+//
 // So a connection whose idle deadline has passed is held instead ([holdForDrain]): none of its timers run, and the loop asks
 // every receiver of its sockets for a drain round ([startDrainRound], BatchReceiver.requestDrain): a receive in flight is
 // interrupted, and the receiver takes what its socket holds without waiting, at most BatchReceiver.DRAIN_BUDGET datagrams, and

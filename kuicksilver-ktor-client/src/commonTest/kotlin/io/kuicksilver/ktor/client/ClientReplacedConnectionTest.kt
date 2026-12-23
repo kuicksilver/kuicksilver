@@ -6,12 +6,16 @@ package io.kuicksilver.ktor.client
 
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
+import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
+import io.ktor.http.content.OutgoingContent
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3ServerRequest
@@ -21,6 +25,7 @@ import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.sleepForTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -139,6 +144,34 @@ class ClientReplacedConnectionTest {
             held.release.complete(Unit)
             assertEquals("ab", slow.await())
             assertClosedByTheClient(server.connection(0).ended())
+        }
+
+    /**
+     * The device slept past the idle timeout, so the server dropped the pooled connection long ago (RFC 9000 section 10.1):
+     * the next request goes on a new one at once, not into the old one, whatever its method and body.
+     */
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+    @Test
+    fun negative_noRequestGoesOnAConnectionTheDeviceSleptThrough() =
+        test { server, c, _ ->
+            val origin = "https://server.test:${server.port}"
+            assertEquals("0", c.text("$origin/x"))
+            c.pool
+                .connectionsForTest()
+                .single()
+                .quic
+                .sleepForTest(1.hours, server.connection(0).quic)
+            assertEquals("1", c.text("$origin/x"))
+            c.pool
+                .connectionsForTest()
+                .single { !it.quic.closed.isCompleted }
+                .quic
+                .sleepForTest(1.hours, server.connection(1).quic)
+            val streamed =
+                object : OutgoingContent.WriteChannelContent() {
+                    override suspend fun writeTo(channel: ByteWriteChannel) = channel.writeFully("once".encodeToByteArray())
+                }
+            assertEquals("2", c.post("$origin/x") { setBody(streamed) }.bodyAsText(), "a body that can be read once goes too")
         }
 
     /** A rejected request of an origin that shares another origin's connection (ADR-0018) leaves that connection to its own. */

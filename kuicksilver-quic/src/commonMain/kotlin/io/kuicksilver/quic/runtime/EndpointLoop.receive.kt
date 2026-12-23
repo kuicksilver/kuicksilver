@@ -236,4 +236,4 @@ private suspend fun EndpointLoop.timerTicks() {
 }
 
 /** A timer wake-up this late lets the loop's queued work (received datagrams) run before the due timers fire. */
-private val LATE_TIMER: Duration = Duration.parse("1ms")
+internal val LATE_TIMER: Duration = Duration.parse("1ms")

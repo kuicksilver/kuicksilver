@@ -391,5 +391,7 @@ private inline fun EndpointLoop.flushBody(
     if (core.pollStateless(outBatch) > 0) sendStateless(io, outBatch)
     if (core.dirtyConnections.isNotEmpty()) flushesEndingDirtyForTest++
     val newHead = timers.peek()?.heapDeadline ?: TimeMark.NEVER
-    if (signalTimer && newHead < head) wake.trySend(Unit)
+    // overdue as well: after the device slept the timer coroutine still waits for the rest of its wait, which stood still
+    // meanwhile, while the deadline passed on the loop's clock
+    if (signalTimer && (newHead < head || now - newHead >= LATE_TIMER)) wake.trySend(Unit)
 }

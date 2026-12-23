@@ -69,6 +69,11 @@ static jint j_init(JNIEnv *e, jclass c) {
     (void)c;
     return ksl_init();
 }
+static jlong j_boot_nanos(JNIEnv *e, jclass c) {
+    (void)e;
+    (void)c;
+    return (jlong)ksl_boot_nanos();
+}
 static jstring j_version(JNIEnv *e, jclass c) {
     (void)c;
     return (*e)->NewStringUTF(e, ksl_version());
@@ -1091,6 +1096,7 @@ static const JNINativeMethod methods[] = {
     {"abiVersion", "()I", (void *)j_abi},
     {"init", "()I", (void *)j_init},
     {"version", "()" S_STR, (void *)j_version},
+    {"bootNanos", "()J", (void *)j_boot_nanos},
     {"ctxNew", "(I)J", (void *)j_ctx_new},
     {"ctxFree", "(J)V", (void *)j_ctx_free},
     {"ctxSetAlpn", "(J[B)I", (void *)j_ctx_set_alpn},

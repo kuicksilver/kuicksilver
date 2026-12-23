@@ -7,13 +7,11 @@ package io.kuicksilver.ktor.client
  * on while the device sleeps: the clock of a backoff, which must neither end early when the wall clock jumps forward nor
  * last longer by the time a phone spent asleep.
  *
- * - Android: `SystemClock.elapsedRealtimeNanos` (the time since boot, sleep included);
- * - Linux: `CLOCK_BOOTTIME` (`CLOCK_MONOTONIC` plus the time suspended);
- * - Apple: `mach_continuous_time`, read as `CLOCK_MONOTONIC_RAW` (`mach_absolute_time` stops while the device sleeps);
- * - Windows: `GetTickCount64` (the interrupt time, sleep and hibernation included; 10 to 16 ms resolution);
+ * - Android and Kotlin/Native: [io.kuicksilver.native.BootClock], the clock of the QUIC endpoints too;
  * - the JVM: `System.nanoTime`, the only clock the JDK has that is never stepped. Whether it counts sleep is the JVM's
  *   choice per host (HotSpot reads `CLOCK_MONOTONIC` on Linux and `mach_absolute_time` on macOS, which stop while the
- *   host is suspended): a desktop that slept can only make what it times last longer, never shorter.
+ *   host is suspended): a desktop that slept can only make what it times last longer, never shorter. Not `BootClock`
+ *   there, which counts sleep but loads `libksl`: a client is built, and speaks plain HTTP/1.1, without the library.
  */
 internal expect fun bootTimeMillis(): Long
 

@@ -434,7 +434,8 @@ per-loop ring; ktor-network's channel), and `interruptReceive` ends a receive in
 ring's signal, a select clause beside ktor-network's channel, and on `ksl` a flag looked at between the 100 ms wait
 slices). The endpoint loop holds a connection whose idle deadline passed, with all its timers, until each receiver ran a
 drain round (at most 64 datagrams) begun after the hold, and processed it; then the idle timer decides
-(`runtime/EndpointLoop.idle.kt`).
+(`runtime/EndpointLoop.idle.kt`). The loop's clock counts the time the device sleeps (`BootClock`,
+[ADR-0003](0003-ksl-single-c-shim.md)), so a sleep past the deadline is such a wake-up too.
 
 The receiver itself drains, on the loop's thread, after its receive in flight returned: the socket keeps a single reader,
 which `ksl_udp` requires (one receiving thread; the GRO scratch and its leftover segments belong to it), and no datagram

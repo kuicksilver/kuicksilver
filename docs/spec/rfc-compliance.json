@@ -4301,6 +4301,10 @@
       {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionCore.kt",
        "symbol": "ConnectionCore.idleHeld"
+      },
+      {
+       "path": "kuicksilver-native/src/commonMain/kotlin/io/kuicksilver/native/BootClock.kt",
+       "symbol": "BootClock"
       }
      ],
      "tests": [
@@ -4308,6 +4312,30 @@
        "name": "LifecycleTest.negative_nothingIsSentPastTheIdleDeadline",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.negative_aStreamOpenedAfterASleepPastTheDeadlineIsNeverSent",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.negative_aWriteAfterASleepPastTheDeadlineEndsTheConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.aPacketThatWaitedThroughASleepKeepsTheConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.theLoopRunsOnTheBootClock",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
        ]
       },
       {

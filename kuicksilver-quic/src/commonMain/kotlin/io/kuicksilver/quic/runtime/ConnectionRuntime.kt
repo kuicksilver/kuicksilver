@@ -37,6 +37,7 @@ import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.core.fail
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.handshakeTimeout
+import io.kuicksilver.quic.core.idleDeadline
 import io.kuicksilver.quic.core.localCidBySeq
 import io.kuicksilver.quic.core.localCidSeqOn
 import io.kuicksilver.quic.core.probeUnsettledNow
@@ -1342,6 +1343,16 @@ internal class ConnectionRuntime(
     /** The peer's limit on our unidirectional streams in total (its last MAX_STREAMS or transport parameter), read on the loop. */
     internal suspend fun uniStreamLimit(): Long = withContext(loop.dispatcher) { core.streams.localMaxStreamsAllowed(bidi = false) }
 
+    /** Test hook: [EndpointLoop.sleepForTest] of this connection's loop. */
+    internal suspend fun sleepForTest(time: kotlin.time.Duration): Unit = loop.sleepForTest(time)
+
+    /** Whether nothing is under way: no acknowledgment, probe or other timer of the connection is due before its idle deadline (tests). */
+    internal suspend fun quietForTest(): Boolean =
+        withContext(loop.dispatcher) { core.nextTimeoutOrNever() >= core.idleDeadline() && core.sendsSettled() }
+
+    /** Openers waiting in [open] (tests, on the loop). */
+    internal val openWaitersForTest: Int get() = openWaiters.size
+
     /** Test hook: runs on the loop right after [open] made its stream, before it is handed to the caller. */
     internal var openedForTest: ((QuicStream) -> Unit)? = null
 
@@ -1363,6 +1374,14 @@ internal class ConnectionRuntime(
                 try {
                     while (true) {
                         if (finished) throw closedDeferred.await()
+                        // the idle deadline passed and nothing closed the connection yet (the device slept, and the timer
+                        // coroutine sleeps on): the loop decides first, after it read what its sockets hold. A stream of
+                        // ours would never leave (RFC 9000 section 10.1), and its opener would take it for one that did
+                        if (core.idleDeadline() <= loop.now()) {
+                            loop.wake.trySend(Unit)
+                            ticker.receive()
+                            continue
+                        }
                         val id = core.openStream(bidi, priority)
                         if (id >= 0) {
                             val s = stream(id, priority)

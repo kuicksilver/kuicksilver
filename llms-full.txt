@@ -4708,12 +4708,14 @@ server with many idle clients pays for). The Ktor client closes HTTP/3 connectio
 `ktor.deployment.connectionIdleTimeoutSeconds` with `EngineMain`, closes idle HTTP/1.1 connections first).
 
 A process that was frozen (an Android app frozen in the background or in Doze, a laptop that slept, a debugger stopped
-at a breakpoint) wakes with its idle timers overdue. Before an idle timer closes a connection, the endpoint reads what
+at a breakpoint) wakes with its idle timers overdue: they count the time the device slept too (on the JVM through
+`libksl`, since the JDK's clock may stand still meanwhile). Before an idle timer closes a connection, the endpoint reads what
 its sockets hold, without waiting, and processes it: a packet the peer sent meanwhile keeps the connection, and only a
 connection none of whose packets arrived closes (RFC 9000 section 10.1). Such a close can come up to about 100 ms after
 the deadline on the accelerated socket, which ends its receive in flight with its current wait. A `DatagramIo` of your own
 is not read this way. After a long freeze the peer has usually closed its side by its own idle timer, so keep-alive
-still decides whether a quiet connection survives.
+still decides whether a quiet connection survives. A request of the Ktor client that finds its connection ended so goes
+on a new one.
 
 #### Reply addresses
 
@@ -7380,7 +7382,7 @@ Every exception type of Kuicksilver, and where this page or the guides cover it.
 | `QuicException.EndpointClosing` | `connect` or `accept` after the endpoint's `close()` | [QUIC](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md) |
 | `QuicException.DontFragmentUnavailable`, `QuicStalledException` | QUIC unusable on this socket; a stalled connection | [Don't Fragment](#quic-is-not-used-dontfragmentunavailable), [stalled](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
 | `MigrationRefusedException`, `PathValidationException` | a new path refused before anything was sent; a path that did not validate | [`migrate` throws](#migrate-throws-pathvalidationexception) |
-| `Http3Exception.RequestNotProcessed` | the server did not process the request (GOAWAY, H3_REQUEST_REJECTED), or, with `neverSent`, nothing of it was sent (an Extended CONNECT or WebTransport session on a connection that ended before the server's SETTINGS or the CONNECT); safe to send again on a new connection | [HTTP/3](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/http3.md) |
+| `Http3Exception.RequestNotProcessed` | the server did not process the request (GOAWAY, H3_REQUEST_REJECTED), or, with `neverSent`, nothing of it was sent (the connection was idle past its timeout or dropped by the server before the request opened a stream, an Extended CONNECT or WebTransport session on a connection that ended before the server's SETTINGS or the CONNECT); safe to send again on a new connection | [HTTP/3](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/http3.md) |
 | `Http3Exception.MessageError` | a malformed message: the stream was reset with H3_MESSAGE_ERROR, the connection lives on | [HTTP/3](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/http3.md) |
 | `Http3Exception.Qpack`, `Settings`, `ConnectRejected` | a QPACK error (the connection closes); a setting the operation needs is missing; an Extended CONNECT answered with a non-2xx `status` | [HTTP/3](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/http3.md) |
 | `Http2Exception`, `Http11RequiredException` | HTTP/2 failures | [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |
@@ -10188,7 +10190,7 @@ Failures surface as `Http3Exception`:
 |---|---|
 | `Http3Exception.Protocol(h3Code, initiator, streamId)` | an HTTP/3 error code closed the connection (`streamId == null`) or reset a stream; unknown codes read as `H3_NO_ERROR` |
 | `Http3Exception.Qpack(code)` | a QPACK error (0x200-0x202) |
-| `Http3Exception.RequestNotProcessed(retrySafe)` | the server did not process the request (`GOAWAY`, its stream reset with `H3_REQUEST_REJECTED`); safe to retry on a new connection. `neverSent` (*experimental*): nothing of it left this client, after a known `GOAWAY`, or an Extended CONNECT or WebTransport session on a connection that ended, or ended before the server's SETTINGS came |
+| `Http3Exception.RequestNotProcessed(retrySafe)` | the server did not process the request (`GOAWAY`, its stream reset with `H3_REQUEST_REJECTED`); safe to retry on a new connection. `neverSent` (*experimental*): nothing of it left this client, after a known `GOAWAY`, on a connection found idle past its timeout (the device slept) or dropped by the server as the request asked for a stream, or an Extended CONNECT or WebTransport session on a connection that ended, or ended before the server's SETTINGS came |
 | `Http3Exception.MessageError(streamId, reason)` | the peer's message on this stream was malformed |
 | `Http3Exception.FieldSectionTooLarge(streamId, limit)` | headers or trailers above `maxFieldSectionSize` once decoded, or above the peer's limit when sending (`streamId` -1: no stream was opened) |
 | `Http3Exception.Settings(message)` | an operation needs a setting the peer did not send (Extended CONNECT) |

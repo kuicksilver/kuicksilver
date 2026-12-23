@@ -2,8 +2,12 @@
  * SPDX-License-Identifier: Apache-2.0 */
 /* ksl_live_objects: every object ksl makes is counted while it lives and only then (the soak harness reads these counters;
  * docs/spec/threat-model.md, resource exhaustion). The counters are process-wide, so each check compares deltas. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1 /* clock_gettime, CLOCK_BOOTTIME under -std=c11 on glibc */
+#endif
 #include "test_common.h"
 #include "ksl_internal.h" /* KSL_HAS_ECH */
+#include <time.h>
 
 static int64_t live(int which) {
     int64_t v[KSL_LIVE_COUNT];
@@ -16,6 +20,20 @@ static void set_str(ksl_ssl *s, int what, const char *v) {
 
 static void test_counters_shape(void) {
     SECTION("live_counters_shape");
+    int64_t boot = ksl_boot_nanos(), later = ksl_boot_nanos();
+    CHECK(boot > 0 && later >= boot, "the boot clock is there and never goes back");
+#ifndef _WIN32
+    /* it holds the time awake plus the time asleep, so it is never behind the clock that stops in sleep */
+#ifdef __APPLE__
+    const clockid_t awake = CLOCK_UPTIME_RAW;
+#else
+    const clockid_t awake = CLOCK_MONOTONIC;
+#endif
+    struct timespec up;
+    CHECK(clock_gettime(awake, &up) == 0, "the clock of the time awake");
+    CHECK(ksl_boot_nanos() >= (int64_t)up.tv_sec * 1000000000LL + up.tv_nsec,
+          "the boot clock counts at least the time awake");
+#endif
     CHECK(ksl_live_objects(NULL, 0) == KSL_LIVE_COUNT, "the count of counters without writing any");
     int64_t one[1] = {-7};
     ksl_live_objects(one, 1);
