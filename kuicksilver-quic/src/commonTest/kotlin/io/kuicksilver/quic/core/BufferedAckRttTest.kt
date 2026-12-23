@@ -7,7 +7,10 @@ import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.Dgram
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.TestFrame
+import io.kuicksilver.quic.nullOneRttFrames
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -106,6 +109,49 @@ class BufferedAckRttTest {
                 val delay = delays.seen.first()
                 assertTrue(delay in wait..maxOf(wait, 25.milliseconds), "held for $wait, ACK Delay $delay")
             }
+        }
+    }
+
+    /**
+     * RFC 9000 section 13.2.5: "endpoints SHOULD include buffering delays caused by unavailability of decryption keys, since these
+     * delays can be large and are likely to be non-repeating." The ACK of a packet held until the handshake completed reports
+     * the time since the packet arrived.
+     */
+    @Test fun theAckDelayOfAHeldPacketCountsFromItsArrival() {
+        val p = CorePair()
+        p.use { _ ->
+            var finished: Dgram? = null
+            for (i in 0 until 50) {
+                p.step()
+                finished = p.toServer.firstOrNull { shortPacketOffset(it.bytes) > 0 }
+                if (finished != null) break
+                p.advance(5.milliseconds)
+            }
+            val d = assertNotNull(finished, "the client coalesced a 1-RTT packet behind its Handshake packet")
+            p.toServer.clear() // the client's Finished is late
+            val id = p.client.openStream(true)
+            p.client.writeStream(id, ByteArray(100), 0, 100, false)
+            p.step()
+            val request = p.toServer.single { shortPacketOffset(it.bytes) == 0 }
+            p.toServer.clear()
+            p.advance(5.milliseconds)
+            p.toServer.add(request)
+            p.step()
+            val s = assertNotNull(p.server)
+            assertTrue(s.receiver.bufferedCount > 0, "the 1-RTT packet waits for the handshake")
+            p.toServer.clear()
+            val acks = ArrayList<TestFrame.Ack>()
+            p.filterToClient = { _, b ->
+                val at = shortPacketOffset(b)
+                if (at >= 0) nullOneRttFrames(b.copyOfRange(at, b.size))!!.filterIsInstance<TestFrame.Ack>().forEach { acks += it }
+                true
+            }
+            p.advance(200.milliseconds)
+            p.toServer.add(d)
+            p.step()
+            assertTrue(s.receiver.bufferedCount == 0, "the held packet was processed")
+            val delay = assertNotNull(acks.firstOrNull(), "acknowledged as its key became available (section 13.2.1)").ackDelay
+            assertEquals(200_000L, delay shl s.config.ackDelayExponent, "microseconds since the packet arrived")
         }
     }
 }

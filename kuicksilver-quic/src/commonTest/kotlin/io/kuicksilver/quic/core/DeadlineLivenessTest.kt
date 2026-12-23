@@ -225,7 +225,7 @@ class DeadlineLivenessTest {
                 c.initialToken = ByteArray(ConnectionCore.MAX_KEPT_TOKEN) { 7 }
                 val ack = c.loss.space(SpaceId.Initial).ack
                 // 64 ranges with gaps of two-byte varints: the whole frame takes more than the room beside the token
-                for (i in 0 until 64) ack.onPacketReceived(i * 100L, ackEliciting = true, now = p.now)
+                for (i in 0 until 64) ack.onPacketReceived(i * 100L, ackEliciting = true, arrivedAt = p.now)
                 val whole = ack.ackOverhead(p.now, c.config.ackDelayExponent)
                 assertTrue(ack.ackDeadline(c.config.maxAckDelay) <= p.now, "Initial packets are acknowledged at once")
                 batch.clear()

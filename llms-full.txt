@@ -6818,7 +6818,9 @@ carry the receiving stack). Look at its type and fields before its message.
 `QuicException.ConnectionLost.Timeout` with `kind = TimeoutKind.Handshake`: nothing the handshake needed came back
 within `QuicConfig.handshakeTimeout` (10 s).
 
-**Which timeout fired.** A raw QUIC `connect` has one timer, `QuicConfig.handshakeTimeout`. The Ktor client has two for an
+**Which timeout fired.** A raw QUIC `connect` has one timer, `QuicConfig.handshakeTimeout`, which on a resumption also
+covers the check of the remembered certificate chain before the first packet (the message says so when it did not finish
+in time). The Ktor client has two for an
 HTTP/3 setup, and the earlier one ends it: the connect timeout (`HttpTimeout`'s `connectTimeoutMillis`, else the engine's
 `connectTimeout`, 10 s) and the QUIC handshake timer, which the engine sets to its own `connectTimeout` (since 0.3.0;
 `http3 { quic { handshakeTimeout } }` is refused as derived). Either way the response's diagnostics say
@@ -7082,8 +7084,9 @@ unused connections on the client side.
 | 0x0f `AEAD_LIMIT_REACHED` | "AEAD integrity limit reached", "AEAD confidentiality limit reached without a possible key update" | too many forged packets, or a peer that never allowed a key update |
 | 0x0100 + alert | the TLS message | see [certificate errors](#the-handshake-fails-with-a-certificate-error) |
 
-`ConnectionLost.Internal` is a bug or a failing endpoint loop: the connection is dropped without CONNECTION_CLOSE (the
-peer sees an idle timeout). A loop that died is logged at `Error` ("endpoint <address> loop <n>: <what>; closing the
+`ConnectionLost.Internal` is a bug, a `TofuStore` that failed to store a key, or a failing endpoint loop. The peer gets a
+CONNECTION_CLOSE with `INTERNAL_ERROR` (0x01, reason "internal error"); the exception itself stays on your side. When the
+loop itself died nothing is sent, and the peer sees an idle timeout. A loop that died is logged at `Error` ("endpoint <address> loop <n>: <what>; closing the
 endpoint"), and exceptions that escaped a loop coroutine are counted in `EndpointStats.uncaughtFailures`. Please report
 it with the stack trace of its `cause`.
 
@@ -9021,7 +9024,7 @@ update builds the new configuration on `Dispatchers.IO` (a reservation's first `
 endpoint's loops, and switches to it on them, one update at a time; a caller cancelled after the switch leaves it in force. The call cannot be
 cancelled while it waits for the reservation's `store` or for a loop: a store that hangs, or a wedged loop, holds it (a
 group switches on loop 0 and the other loops move their connections in the background, after the call returned; one
-that does not within 5 s is logged and moves them at its next receive batch).
+that does not within 5 s is logged and moves them once it runs again).
 Later stores run on the loop that draws past half a block; after a failed store the retries are paced by the receive
 batches of every loop (never by the requests themselves, so a flood of them cannot drive it), with the back-off scaled
 by the number of loops, so

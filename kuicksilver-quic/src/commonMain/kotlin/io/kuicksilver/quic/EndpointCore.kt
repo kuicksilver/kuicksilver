@@ -259,7 +259,7 @@ public class EndpointCore internal constructor(
             if (now - e.at > EARLY_PENDING_TTL) continue
             val buf = PacketBuffer.of(e.bytes)
             try {
-                deliver(core, buf, e.bytes.size, e.from, e.ecn, now, local = e.local)
+                deliver(core, buf, e.bytes.size, e.from, e.ecn, now, local = e.local, arrivedAt = e.at)
             } finally {
                 buf.close()
             }
@@ -963,15 +963,16 @@ public class EndpointCore internal constructor(
         now: TimeMark,
         socket: PathId = PathId.Initial,
         local: InetSocketAddress? = rxLocal,
+        arrivedAt: TimeMark = now,
     ) {
         markDirty(core)
         try {
-            core.handleDatagram(data, length, from, ecn, now, socket, local)
+            core.handleDatagram(data, length, from, ecn, now, socket, local, arrivedAt)
         } catch (
             e: Throwable,
         ) {
             // sans-IO and not suspending: a CancellationException here came out of code the connection calls (a crypto provider)
-            core.failInternal(e)
+            core.failInternal(e, now)
         }
     }
 

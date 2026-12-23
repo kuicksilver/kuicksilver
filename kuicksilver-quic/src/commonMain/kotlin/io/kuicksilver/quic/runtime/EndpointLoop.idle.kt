@@ -172,7 +172,7 @@ internal fun EndpointLoop.releaseHeld(now: TimeMark) {
         try {
             c.onTimeout(now) // the idle timer first: it closes the connection if nothing restarted it
         } catch (e: Throwable) {
-            c.failInternal(e) // sans-IO, not suspending: even a CancellationException is the connection's failure
+            c.failInternal(e, now) // sans-IO, not suspending: even a CancellationException is the connection's failure
         }
         onIdleReleasedForTest?.invoke(c)
     }

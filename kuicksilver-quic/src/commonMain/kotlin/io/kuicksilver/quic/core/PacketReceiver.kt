@@ -180,9 +180,10 @@ internal class PacketReceiver(
         ecn: io.kuicksilver.quic.Ecn,
         now: TimeMark,
         local: InetSocketAddress? = null,
+        arrivedAt: TimeMark = now,
     ) {
         this.now = now
-        arrivedAt = now
+        this.arrivedAt = arrivedAt
         this.socket = socket
         this.local = local
         this.from = from
@@ -218,16 +219,11 @@ internal class PacketReceiver(
                 continue
             }
             if (hv.isVersionNegotiation) {
-                if (c.localCid.contentEquals(data, hv.dcidOff, hv.dcidLen) &&
+                val offered = VersionNegotiationPacket.versions(data, hv.scidOff + hv.scidLen, length)
+                if (offered != null && c.localCid.contentEquals(data, hv.dcidOff, hv.dcidLen) &&
                     c.odcid.contentEquals(data, hv.scidOff, hv.scidLen)
                 ) {
-                    c.onVersionNegotiation(
-                        VersionNegotiationPacket.versions(
-                            data,
-                            hv.scidOff + hv.scidLen,
-                            length,
-                        ),
-                    )
+                    c.onVersionNegotiation(offered)
                 } else {
                     c.datagramsDropped++
                 }
@@ -425,7 +421,7 @@ internal class PacketReceiver(
             val start = headerStart()
             data.copyTo(bytes, start, 0, bytes.size)
             val counted = datagramCredited || c.handshakeCounted(from, creditSeq)
-            buffered += Buffered(level, bytes, from, socket, local, datagramEcn, datagramLength, now, creditSeq, counted)
+            buffered += Buffered(level, bytes, from, socket, local, datagramEcn, datagramLength, arrivedAt, creditSeq, counted)
             // a 1-RTT packet held for the handshake's end counts as handled: its datagram is no Stateless Reset candidate (RFC 9000
             // section 10.3.1; the client's reset tokens come in 1-RTT frames the server has not processed yet)
             return beforeFinished

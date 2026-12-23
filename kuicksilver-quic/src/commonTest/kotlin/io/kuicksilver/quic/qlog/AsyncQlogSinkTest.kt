@@ -12,12 +12,18 @@ import io.kuicksilver.quic.api.ApiPair
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -172,5 +178,124 @@ class AsyncQlogSinkTest {
             sink.close() // b is still open: closed with the sink, its record kept
             withTimeout(10.seconds) { while (mem.closed.load() < 2) kotlinx.coroutines.delay(10) }
             assertEquals("x", mem.traces[1].toString())
+        }
+
+    /** A sink whose first trace throws [failure] out of the call [failing] names; every trace records what reached it. */
+    private class ThrowingSink(
+        private val failing: String,
+        private val failure: Throwable,
+    ) : QlogSink {
+        val records = HashMap<String, String>()
+        val closed = ArrayList<String>()
+
+        override fun open(
+            odcidHex: String,
+            role: TlsRole,
+        ): QlogTrace {
+            val bad = odcidHex == "aa"
+            if (bad && failing == "open") throw failure
+            return object : QlogTrace {
+                override fun write(record: String) {
+                    if (bad && failing == "write") throw failure
+                    records[odcidHex] = (records[odcidHex] ?: "") + record
+                }
+
+                override fun close() {
+                    closed += odcidHex
+                    if (bad && failing == "close") throw failure
+                }
+            }
+        }
+    }
+
+    /**
+     * What a delegate throws ends the trace of its connection only ([AsyncQlogSink.failures]), a CancellationException (a sink
+     * that uploads under a timeout of its own) included: the other traces go on, [AsyncQlogSink.flush] answers and
+     * [AsyncQlogSink.close] closes what is open. Unconfined: the writer runs inside the calls.
+     */
+    @Test fun negative_aCancellationOutOfTheDelegateEndsItsTraceOnly() =
+        runTest {
+            for (failing in listOf("open", "write", "close")) {
+                val delegate = ThrowingSink(failing, kotlinx.coroutines.CancellationException("upload timed out"))
+                val sink = AsyncQlogSink(delegate, dispatcher = Dispatchers.Unconfined)
+                val a = assertNotNull(sink.open("aa", TlsRole.Server))
+                val b = assertNotNull(sink.open("bb", TlsRole.Server))
+                a.write("x")
+                a.write("x")
+                a.close()
+                b.write("y")
+                withTimeout(10.seconds) { sink.flush() }
+                assertEquals("y", delegate.records["bb"], failing)
+                assertEquals(1L, sink.failures, failing)
+                withTimeout(10.seconds) { sink.flush() }
+                assertEquals(if (failing == "open") emptyList() else listOf("aa"), delegate.closed, failing)
+                sink.close()
+                assertTrue("bb" in delegate.closed, "$failing: the open trace is closed with the sink")
+            }
+        }
+
+    /**
+     * A dispatcher that refuses tasks once [closed], as a closed `ExecutorCoroutineDispatcher` does: the task's job is cancelled
+     * and the task runs elsewhere to see it (here: at once).
+     */
+    private class ClosableDispatcher : CoroutineDispatcher() {
+        var closed = false
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            if (closed) context[Job]!!.cancel(kotlinx.coroutines.CancellationException("The task was rejected"))
+            block.run()
+        }
+    }
+
+    /** The application closed the dispatcher it gave the sink: the writer is over, and nothing waits for it or queues behind it. */
+    @Test fun negative_aClosedDispatcherEndsTheSink() =
+        runTest {
+            val mem = MemorySink()
+            val dispatcher = ClosableDispatcher()
+            val sink = AsyncQlogSink(mem, dispatcher = dispatcher)
+            val a = assertNotNull(sink.open("aa", TlsRole.Server))
+            a.write("x")
+            dispatcher.closed = true
+            withTimeout(10.seconds) { sink.flush() } // this call's own task is the one refused
+            withTimeout(10.seconds) { sink.flush() }
+            assertEquals(1, mem.closed.load(), "the open trace was closed")
+            a.write("y")
+            a.close()
+            assertEquals("x", mem.traces.single().toString())
+            assertNull(sink.open("bb", TlsRole.Server), "nothing would write the trace")
+            sink.close()
+        }
+
+    /** The same for a dispatcher that was closed before the sink was made: the writer never ran. */
+    @Test fun negative_aDispatcherClosedFromTheStartLeavesNothingWaiting() =
+        runTest {
+            val sink = AsyncQlogSink(MemorySink(), dispatcher = ClosableDispatcher().also { it.closed = true })
+            withTimeout(10.seconds) { sink.flush() }
+            assertNull(sink.open("aa", TlsRole.Server))
+            sink.close()
+        }
+
+    /** The platform's own dispatcher, closed by the application under the sink. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.DelicateCoroutinesApi::class)
+    @Test
+    fun negative_aClosedThreadEndsTheSink(): Unit =
+        runBlocking {
+            val mem = MemorySink()
+            val thread = kotlinx.coroutines.newSingleThreadContext("qlog-test")
+            val sink = AsyncQlogSink(mem, dispatcher = thread)
+            val a = assertNotNull(sink.open("aa", TlsRole.Server))
+            a.write("x")
+            withTimeout(10.seconds) { sink.flush() }
+            thread.close()
+            withTimeout(10.seconds) { sink.flush() }
+            withTimeout(10.seconds) { sink.flush() }
+            assertEquals("x", mem.traces.single().toString())
+            assertEquals(1, mem.closed.load(), "the open trace was closed")
+            assertNull(sink.open("bb", TlsRole.Server), "nothing would write the trace")
+            a.close()
+            sink.close()
         }
 }

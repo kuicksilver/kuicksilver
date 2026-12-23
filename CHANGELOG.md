@@ -306,8 +306,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: the closing period of a connection that ends with a certificate verdict, a refused server name or the loss of a
   preferred-address socket runs from that moment, at least three PTOs (RFC 9000 section 10.2), so the CONNECTION_CLOSE is
   repeated for a peer that missed it.
-- QUIC: the ACK Delay of a packet that waited for its keys counts from the packet's arrival (RFC 9000 section 13.2.5), so a slow
-  certificate check, choice of identity or handshake does not raise the peer's RTT estimate and PTO.
+- QUIC: the ACK Delay of a packet that waited for its decryption keys counts from its arrival, 0-RTT held until the
+  client's Initial came included (RFC 9000 section 13.2.5), and its acknowledgement is due `max_ack_delay` after that.
 - QUIC: a preferred-address socket that refuses a datagram of 1200 bytes, or has lost Don't Fragment, ends the connection that
   moved there with NO_VIABLE_PATH at once, as the endpoint's own socket does (RFC 9000 section 14); a path still being
   validated there is given up and the connection goes on where it was. A failed ECN validation there turns the marking off on
@@ -318,6 +318,24 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Negotiation) counts in the datagram size the path has, not in 1200 bytes (RFC 9002 section 7.2).
 - QUIC: a connection that moves off a dead path probes the new one after one PTO. The backoff of the old path's unanswered
   probes went along, and the first probe on the new path could come after the idle timeout.
+- QUIC: a connection that fails inside (`ConnectionLost.Internal`), or whose trust-on-first-use key was not stored (the
+  `TofuStore` failed or did not answer within the handshake timeout), tells its peer with a CONNECTION_CLOSE of
+  `INTERNAL_ERROR` (RFC 9000 sections 10.3 and 11.1). The peer kept the connection until its idle timeout. The exception's
+  text is not sent.
+- QUIC: a `CancellationException` out of the application's `DatagramPolicy.LatestWins` key ends the connection with
+  `ConnectionLost.Internal`, as any other exception does. The connection stayed open and sent no datagram any more.
+- QUIC client: the check of the remembered certificate chain before a resumption (a custom verifier, a revocation check,
+  the platform's trust) ends with `QuicConfig.handshakeTimeout`, as in a full handshake and over TCP, and its time comes
+  out of the handshake's. `connect` and `connectEarly` end with `ConnectionLost.Timeout`; they waited as long as the
+  verifier did.
+- `AsyncQlogSink`: a `delegate` that throws a `CancellationException` ends the trace of its connection only, as with any
+  other exception, and a `dispatcher` the application closed ends the sink: open traces are closed, `open` returns null,
+  nothing queues any more and `flush` returns. The writer stopped for good, while records queued and `flush` waited.
+- QUIC-LB: `updateLoadBalancer` sends the new connection IDs at once also on connections without traffic of their own, on
+  every loop of a group, and when its caller is cancelled after the change (draft-ietf-quic-load-balancers-21 section
+  3.1). They waited for the connection's next packet or timer; a loop that was busy for longer than 5 s, for its next
+  datagram.
+- QUIC client: a Version Negotiation packet that lists no version, or a truncated one, is ignored (RFC 8999 section 6).
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

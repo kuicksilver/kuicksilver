@@ -749,13 +749,14 @@ class EndpointCoreTest {
         val s2 = feed(srv, firstInitial(c2), InetSocketAddress("10.0.0.3", 3333))!!
         s1.testInjectFailure = IllegalStateException("boom")
         assertEquals(s1, feed(srv, d1, a1), "the (duplicate) datagram still routes to its connection")
-        assertEquals(io.kuicksilver.quic.ConnectionState.Closed, s1.state)
+        assertEquals(io.kuicksilver.quic.ConnectionState.Closing, s1.state)
         assertIs<io.kuicksilver.quic.QuicException.ConnectionLost.Internal>(
             generateSequence {
                 s1.nextEvent()
             }.filterIsInstance<ConnectionEvent.Closed>().first().reason,
         )
-        assertTrue(s2.state != io.kuicksilver.quic.ConnectionState.Closed)
+        assertTrue(s1 in srv.dirtyConnections, "polled next: its CONNECTION_CLOSE goes out")
+        assertEquals(io.kuicksilver.quic.ConnectionState.Handshaking, s2.state)
         assertEquals(2, srv.connectionCount)
     }
 

@@ -126,7 +126,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>218 controls in 62 test classes</summary>
+<details><summary>220 controls in 63 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -163,6 +163,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ReloadableCaResumptionTest`: `negative_quicTicketFromBeforeCaReloadIsNotResumed`, `negative_tls12TicketFromBeforeCaReloadIsNotResumed`
 - `ReloadableCaTest`: `negative_bundleWithoutAValidCertificateRefused`, `negative_caReissuedOnTheSameKeyVoidsTickets`, `negative_connectionAcceptedBeforeReloadUsesTheBundleOfItsClientHello`, `negative_quicCertificateArrivingAfterReloadIsCheckedAgainstTheNewBundle`, `negative_recheckChecksCaPinsOnTheNewPath`, `negative_recheckRefusesAnAnchorBelowTheSecurityLevel`
 - `ReloadableIdentityTest`: `negative_clientTicketOfAnotherClientIdentityNotResumed`, `negative_reloadRejectsExpiredLeaf`, `negative_reloadRejectsLeafExpiredOnTheClock`, `negative_reloadRejectsLeafNotYetValid`, `negative_ticketIssuedBeforeReloadIsNotResumed`
+- `ResumptionDeadlineTest`: `negative_aVerifierThatNeverAnswersOnResumptionEndsConnectAtTheHandshakeTimeout`, `negative_aVerifierThatNeverAnswersOnResumptionEndsConnectEarlyAtTheHandshakeTimeout`
 - `ServerConfigMappingTest`: `negative_clientAuthWithoutTrustIsRefused`
 - `ServerSniHttp3Test`: `negative_aNameRestrictedToTcpIsNeitherServedNorAdvertisedOverHttp3`, `negative_unknownNameRefusedOverHttp3`
 - `SessionCacheTest`: `negative_dropQuicDropsEveryTicketOfTheNameWithoutVerifying`
@@ -249,13 +250,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-9"></a>3.9 Version and protocol downgrade
 
-<details><summary>27 controls in 16 test classes</summary>
+<details><summary>29 controls in 16 test classes</summary>
 
 - `CioToServerTlsTest`: `negative_tls12OnlyClientGetsProtocolVersionAlert`
 - `ClientTls12DowngradeTest`: `negative_tls13OnlyClientNeverSpeaksTls12`
 - `ClientTls12KslServerTest`: `negative_tls12ServerWithoutEmsIsRefused`
 - `ClientVersionLatchTest`: `negative_aSpoofedInitialOfTheOriginalVersionDoesNotSwitchBack`, `negative_anInitialThatFailsToDecryptChangesNoVersion`
-- `ClientVersionNegotiationTest`: `negative_secondVnIgnored`, `negative_theRestartedAttemptPresentsNoTokenOfTheFirstVersion`, `negative_versionNegotiationAfterRetryIgnored`
+- `ClientVersionNegotiationTest`: `negative_secondVnIgnored`, `negative_theRestartedAttemptPresentsNoTokenOfTheFirstVersion`, `negative_versionNegotiationAfterRetryIgnored`, `negative_versionNegotiationWithATruncatedVersionIsIgnored`, `negative_versionNegotiationWithoutVersionsIsIgnored`
 - `ConnectionCoreHandshakeGapsTest`: `negative_versionNegotiationAfterAServerPacketIsIgnored`
 - `EndpointCoreTest`: `negative_aServerConnectionIgnoresVersionNegotiation`
 - `KeyExchangeGroupsCoreTest`: `negative_noCommonGroupCloses0x0128`

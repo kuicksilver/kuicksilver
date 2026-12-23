@@ -450,7 +450,7 @@ internal class EndpointLoop private constructor(
                 if (!closing &&
                     isActive
                 ) {
-                    core.failInternal(e)
+                    core.failInternal(e, now())
                     flush(core)
                 }
             } finally {
@@ -656,7 +656,10 @@ internal class EndpointLoop private constructor(
             // kept under the version it came from, taken for the version this connection starts in (RFC 9369 section 5)
             val token = config.tokenStore?.let { takeToken(it, tokenStoreKey(config.tls.serverName, remote, config.quic.firstVersion)) }
             // a resumable ticket of this TLS configuration whose chain still passes the current trust (single use)
-            val ticket = if (config.earlyData == EarlyDataState.Disabled) null else sessions.takeQuic(config.tls)
+            // the verification runs under the handshake's deadline and the handshake gets what it left
+            val resuming = config.earlyData != EarlyDataState.Disabled
+            val handshakeEnd = if (resuming) now() + config.quic.handshakeTimeout else TimeMark.NEVER
+            val ticket = if (resuming) takeTicket(config, remote) else null
             if (early && ticket == null && config.earlyData == EarlyDataState.Required) {
                 throw QuicException.ConnectionLost.ZeroRttRejected()
             }
@@ -674,6 +677,7 @@ internal class EndpointLoop private constructor(
                         }
                         checkPayloadSize(config.quic)
                         val c = core.connect(config, remote, timeAwake(), ticket)
+                        if (resuming) c.timers.handshakeDeadline = handshakeEnd
                         c.initialToken = token
                         val rt = adopt(c)
                         // the caller that asked for it learns its handle, by identity (ConnectionCreated)
@@ -753,6 +757,16 @@ internal class EndpointLoop private constructor(
 
     /** Test hook: runs on the loop right after a configuration was committed (a caller cancelled there must not undo it). */
     internal var afterLbCommitForTest: (() -> Unit)? = null
+
+    /**
+     * The loop's server connections move to the QUIC-LB configuration in force ([EndpointCore.reissueForLoadBalancer]) and their
+     * NEW_CONNECTION_ID frames leave now: a quiet connection has nothing else to flush it (draft-ietf-quic-load-balancers-21
+     * section 3.1). Through [wake], so the frames go whatever becomes of the caller. Loop dispatcher only.
+     */
+    internal fun moveToLoadBalancer() {
+        core.reissueForLoadBalancer()
+        if (core.dirtyConnections.isNotEmpty()) wake.trySend(Unit)
+    }
 
     /** [block] on the loop's dispatcher while the endpoint is open (the core is alive there); [QuicException.EndpointClosing] once it closes. */
     internal suspend fun <T> runOnLoop(block: () -> T): T {
@@ -1147,6 +1161,7 @@ internal suspend fun applyLoadBalancer(
             loop.runOnLoop {
                 loop.core.commitLoadBalancer(prepared)
                 committed = true
+                loop.moveToLoadBalancer()
                 loop.afterLbCommitForTest?.invoke()
             }
             return

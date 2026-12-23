@@ -396,7 +396,7 @@ public interface TofuStore {
      * Stores [pin] for [name] after a first contact; must persist across restarts, or every restart is a new first contact.
      *
      * Called once the handshake completed, within what is left of the handshake timeout; a call still running then is
-     * cancelled and the connection fails. One that returns as the timeout fires counts as stored. The exception: a `put`
+     * cancelled and the connection fails, which the server is told. One that returns as the timeout fires counts as stored. The exception: a `put`
      * that ends in a scope builder (`withContext(Dispatchers.IO) { ... }`, `coroutineScope`) can finish its write just as
      * the timeout fires and still end with the cancellation (the builder throws instead of returning), so the pin is
      * stored while the connection fails with the timeout. The pin is the key the completed handshake authenticated, and the

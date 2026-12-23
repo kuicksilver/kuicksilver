@@ -1981,6 +1981,24 @@
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ClientVersionNegotiationTest.kt"
        ]
+      },
+      {
+       "name": "ClientVersionNegotiationTest.negative_versionNegotiationWithoutVersionsIsIgnored",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ClientVersionNegotiationTest.kt"
+       ]
+      },
+      {
+       "name": "ClientVersionNegotiationTest.negative_versionNegotiationWithATruncatedVersionIsIgnored",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ClientVersionNegotiationTest.kt"
+       ]
+      },
+      {
+       "name": "ClientVersionNegotiationTest.aWellFormedVersionNegotiationAfterAnIgnoredOneCounts",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ClientVersionNegotiationTest.kt"
+       ]
       }
      ],
      "verify": [
@@ -4359,6 +4377,36 @@
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"
        ]
+      },
+      {
+       "name": "InternalFailureTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/InternalFailureTest.kt"
+       ]
+      },
+      {
+       "name": "TofuRuntimeTest.negative_theServerLearnsOfAStoreThatFailed",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/TofuRuntimeTest.kt"
+       ]
+      },
+      {
+       "name": "TofuRuntimeTest.negative_theServerLearnsOfAStoreThatNeverAnswered",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/TofuRuntimeTest.kt"
+       ]
+      },
+      {
+       "name": "QuicApiTest.aFailureWhileSendingReachesThePeer",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicApiTest.kt"
+       ]
+      },
+      {
+       "name": "QuicApiTest.aFailureWhileQueueingDatagramsReachesThePeer",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicApiTest.kt"
+       ]
       }
      ],
      "verify": [
@@ -5270,6 +5318,24 @@
        "name": "AckTrackerTest.acknowledgedAckFramesRetireOldRanges",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/recovery/AckTrackerTest.kt"
+       ]
+      },
+      {
+       "name": "AckTrackerTest.theAckDelayCountsFromTheArrivalOfTheLargestPacket",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/recovery/AckTrackerTest.kt"
+       ]
+      },
+      {
+       "name": "BufferedAckRttTest.theAckDelayOfAHeldPacketCountsFromItsArrival",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/BufferedAckRttTest.kt"
+       ]
+      },
+      {
+       "name": "ZeroRttEndpointTest.earlyDatagramsHeldForTheirInitialKeepTheirArrivalTime",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/ZeroRttEndpointTest.kt"
        ]
       },
       {
@@ -6333,6 +6399,24 @@
        "name": "ZeroRttTest.aSlowChoiceOfIdentityStaysOutOfTheClientsRtt",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ZeroRttTest.kt"
+       ]
+      },
+      {
+       "name": "BufferedAckRttTest.theAckDelayOfAHeldPacketCountsFromItsArrival",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/BufferedAckRttTest.kt"
+       ]
+      },
+      {
+       "name": "ZeroRttEndpointTest.earlyDatagramsHeldForTheirInitialKeepTheirArrivalTime",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/ZeroRttEndpointTest.kt"
+       ]
+      },
+      {
+       "name": "AckTrackerTest.theAckDelayCountsFromTheArrivalOfTheLargestPacket",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/recovery/AckTrackerTest.kt"
        ]
       }
      ],
