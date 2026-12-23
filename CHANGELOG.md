@@ -185,6 +185,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- JVM and Android: the descriptor of a TCP socket, of a listener and of the portable UDP socket is closed only while no
+  thread is inside a system call on it: a close that meets one takes effect as that call returns, and no further call
+  starts. A cancelled receive on the portable UDP socket leaves the socket open.
 - HTTP/2, both engines: where the peer's connection-level flow-control window limits the sending, the window it gives
   back goes to the streams in the order of RFC 9218 section 10, as over HTTP/3: the most urgent first, incremental ones
   in turn, a tunnel with its share. A stream that waits behind others there is not taken for one the peer holds up.

@@ -5,11 +5,18 @@ package io.kuicksilver.quic
 import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.toByteArray
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -87,6 +94,92 @@ class NioDatagramIoTest {
             } finally {
                 into.close()
                 a.close()
+            }
+        }
+
+    /**
+     * A receive cancelled as it takes datagrams off the socket: the cancellation does not interrupt the thread that reads
+     * the channel (NIO as JDK 8 and Android 7 have it closes a channel whose reader is interrupted, also a non-blocking
+     * one), so the socket stays open for the next receive.
+     */
+    @Test fun negative_aReceiveCancelledWhileItReadsLeavesTheSocketOpen() =
+        runBlocking {
+            val (a, b) = pair()
+            b as NioDatagramIo
+            val out = batchOf(byteArrayOf(1), to = b.localAddress)
+            val into = PacketBatch(1, 2048)
+            try {
+                val reads = AtomicInteger()
+                val waits = CompletableDeferred<Unit>()
+                val interrupted = CompletableDeferred<Boolean>()
+                lateinit var receiving: Job
+                b.calls.insideForTest = {
+                    // the first read finds nothing and the receive waits; the second follows the wait
+                    if (reads.incrementAndGet() == 1) {
+                        waits.complete(Unit)
+                    } else {
+                        receiving.cancel()
+                        interrupted.complete(Thread.currentThread().isInterrupted)
+                    }
+                }
+                receiving = launch(Dispatchers.Default, CoroutineStart.LAZY) { b.receive(into) }
+                receiving.start()
+                withTimeout(5.seconds) { waits.await() }
+                assertEquals(1, a.send(out))
+                withTimeout(5.seconds) { receiving.join() }
+                assertEquals(2, reads.get())
+                assertFalse(interrupted.await(), "the cancellation interrupted the thread that reads the channel")
+                b.calls.insideForTest = null
+                assertFalse(b.receiveEnded, "the cancelled receive closed the socket")
+                assertEquals(1, a.send(out))
+                into.clear()
+                assertEquals(1, withTimeout(5.seconds) { b.receive(into) })
+            } finally {
+                out.close()
+                a.close()
+                b.close()
+                into.close()
+            }
+        }
+
+    /** The socket closed while another thread is inside a receive or a send: closed after it, and a waiting receive then ends. */
+    @Test fun negative_theChannelIsNotClosedUnderACall() =
+        runBlocking {
+            for (sends in listOf(false, true)) {
+                val (a, b) = pair()
+                b as NioDatagramIo
+                val batch = if (sends) batchOf(byteArrayOf(1), to = a.localAddress) else PacketBatch(1, 2048)
+                val into = PacketBatch(1, 2048)
+                val go = CountDownLatch(1)
+                try {
+                    // the receive's own read is the first call, and finds nothing: it waits from then on. The next call is held
+                    val waits = CompletableDeferred<Unit>()
+                    val inside = CompletableDeferred<Unit>()
+                    b.calls.insideForTest = {
+                        if (!waits.complete(Unit)) {
+                            inside.complete(Unit)
+                            check(go.await(30, TimeUnit.SECONDS)) { "the call was never released" }
+                        }
+                    }
+                    val waiting = async(Dispatchers.Default) { runCatching { b.receive(into) } }
+                    withTimeout(5.seconds) { waits.await() }
+                    val call = async(Dispatchers.IO) { if (sends) b.trySend(batch) else b.receiveQueued(batch) }
+                    withTimeout(5.seconds) { inside.await() }
+                    b.close()
+                    b.close()
+                    assertFalse(b.receiveEnded, "closed under a call (sends=$sends)")
+                    go.countDown()
+                    assertEquals(if (sends) 1 else 0, withTimeout(5.seconds) { call.await() })
+                    assertTrue(b.receiveEnded, "the call that ended left the socket open (sends=$sends)")
+                    assertTrue(withTimeout(5.seconds) { waiting.await() }.isFailure, "a receive outlived its socket (sends=$sends)")
+                    if (sends) assertFails { b.trySend(batch) } else assertEquals(0, b.receiveQueued(batch))
+                } finally {
+                    go.countDown()
+                    a.close()
+                    b.close()
+                    batch.close()
+                    into.close()
+                }
             }
         }
 

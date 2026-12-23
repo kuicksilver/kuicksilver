@@ -24,6 +24,7 @@ import io.ktor.utils.io.read
 import io.ktor.utils.io.reader
 import io.ktor.utils.io.write
 import io.ktor.utils.io.writer
+import io.kuicksilver.io.ChannelCalls
 import io.kuicksilver.io.ConnectionEndedException
 import io.kuicksilver.io.keptCancellation
 import kotlinx.coroutines.CancellationException
@@ -73,6 +74,8 @@ import kotlin.time.Duration.Companion.seconds
  * by the socket's job) or fails (a reset, or a failed channel) closes the descriptor itself, so a socket never stays open
  * behind a stalled write, and with a reset, so the peer sees the stream cut, not ended: a FIN goes out only for output the
  * application ended and the writer sent in full.
+ * Whoever closes the descriptor, it is never closed under a read or a write of the other loop: the close then waits for the
+ * loop to leave its call, which closes the descriptor on the way out ([ChannelCalls]).
  * Writing after [close] fails with an IOException, as with ktor's sockets. The local and remote addresses are taken at
  * construction and stay readable after [close].
  *
@@ -119,6 +122,9 @@ internal class KslNioSocket(
         nio.getOption(java.net.StandardSocketOptions.SO_SNDBUF) to nio.getOption(java.net.StandardSocketOptions.SO_RCVBUF)
 
     private val closing = AtomicBoolean(false)
+
+    /** The loops' reads and writes on [nio], and its closes, which run outside them. */
+    internal val calls = ChannelCalls()
 
     /** Set by [abort] before it cancels the writer: the writer then ends without shutting the output down. */
     @Volatile private var aborted = false
@@ -230,7 +236,7 @@ internal class KslNioSocket(
             withContext(Dispatchers.IO) {
                 while (!channel.isClosedForWrite) {
                     var rc = 0
-                    channel.write { buffer -> rc = nio.read(buffer) }
+                    channel.write { buffer -> rc = calls.call { nio.read(buffer) } }
                     if (rc < 0) {
                         atReadEndForTest?.invoke()
                         sendFailures.settled()?.let { throw it }
@@ -317,7 +323,7 @@ internal class KslNioSocket(
                         writesInFlight.incrementAndGet()
                         val n =
                             try {
-                                nio.write(buffer)
+                                calls.call { nio.write(buffer) }
                             } catch (e: IOException) {
                                 // the system's verdict on the connection (a reset, a timeout), not this socket's own close
                                 if (e !is ClosedChannelException) refused = e
@@ -373,11 +379,19 @@ internal class KslNioSocket(
      * server reset the connection before its ClientHello went out (a refusal at accept), and whose write then failed on the
      * reset first, waited out its whole handshake timeout.
      */
-    private fun closeDescriptor() {
-        runCatching { nio.close() }
-        runCatching { selector.notifyClosed(selectable) }
-        selector.releaseClosedChannels()
-    }
+    private fun closeDescriptor() =
+        calls.close {
+            runCatching { nio.close() }
+            runCatching { selector.notifyClosed(selectable) }
+            selector.releaseClosedChannels()
+        }
+
+    /** Closes the ktor socket, and the descriptor with it. A loop whose attach the close crossed may still be in a call. */
+    private fun closeKtorSocket() =
+        calls.close {
+            delegate.close()
+            selector.releaseClosedChannels()
+        }
 
     override fun close() {
         if (!closing.compareAndSet(false, true)) return
@@ -419,22 +433,18 @@ internal class KslNioSocket(
     private fun closeAfterReader() {
         val r = reader
         if (r == null) {
-            delegate.close()
-            selector.releaseClosedChannels()
+            closeKtorSocket()
             return
         }
         r.job.cancel()
-        r.job.invokeOnCompletion {
-            delegate.close()
-            selector.releaseClosedChannels()
-        }
+        r.job.invokeOnCompletion { closeKtorSocket() }
     }
 
     override fun dispose(): Unit = close()
 
     /**
      * [abort]: closes at once, dropping what is queued with a reset (`SO_LINGER` 0): the writer is cancelled, which closes
-     * the descriptor, and the ktor socket then closes as after any writer.
+     * the descriptor (as soon as neither loop is inside a call on it), and the ktor socket then closes as after any writer.
      */
     internal fun abort() {
         aborted = true
@@ -484,6 +494,12 @@ internal class KslNioServerSocket(
     /** A selector still knows the channel, so its descriptor is open behind the closed channel. */
     internal val isRegisteredForTest: Boolean get() = nio.isRegistered
 
+    /** The accepts on [nio], and its close, which runs outside them (as [KslNioSocket]'s). */
+    internal val calls = ChannelCalls()
+
+    /** Completed once the channel is closed, which an accept that was inside its call may do after [close] returned. */
+    private val channelClosed = Job()
+
     /** An accept was asked for, so the channel may be registered with the selector. */
     @Volatile private var accepts = false
 
@@ -492,6 +508,7 @@ internal class KslNioServerSocket(
      * once a selection deregistered it ([releaseClosedChannels] has the JDK's rule).
      */
     internal suspend fun released() {
+        channelClosed.join()
         if (!accepts) return
         selectOnce(selector, ReleaseState())
         while (nio.isRegistered) delay(1.milliseconds) // no selection: a selector that is closing deregisters as it goes
@@ -509,7 +526,7 @@ internal class KslNioServerSocket(
     override suspend fun accept(): Socket {
         accepts = true
         while (true) {
-            val channel = nio.accept()
+            val channel = calls.call { nio.accept() }
             if (channel != null) {
                 val socket =
                     try {
@@ -530,7 +547,7 @@ internal class KslNioServerSocket(
             try {
                 selectorClosedAsIo(selector) { selector.select(selectable, SelectInterest.ACCEPT) }
             } catch (e: SelectorClosedException) {
-                runCatching { delegate.close() }
+                runCatching { close() }
                 throw e
             } finally {
                 selectable.interestOp(SelectInterest.ACCEPT, false)
@@ -538,7 +555,16 @@ internal class KslNioServerSocket(
         }
     }
 
-    override fun dispose(): Unit = delegate.close()
+    override fun close(): Unit =
+        calls.close {
+            try {
+                delegate.close()
+            } finally {
+                channelClosed.complete()
+            }
+        }
+
+    override fun dispose(): Unit = close()
 }
 
 /**

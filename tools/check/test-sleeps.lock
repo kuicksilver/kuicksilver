@@ -71,6 +71,7 @@ kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/Socke
 kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/TcpSocketContractTest.kt	4
 kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/TlsSocketCloseTest.kt	1
 kuicksilver-ktor-network/src/jvmCommonTest/kotlin/io/kuicksilver/ktor/network/DescriptorClosed.jvmCommon.kt	1
+kuicksilver-ktor-network/src/jvmCommonTest/kotlin/io/kuicksilver/ktor/network/NioCloseOutsideCallsTest.kt	8
 kuicksilver-ktor-network/src/jvmTest/kotlin/io/kuicksilver/ktor/network/ListenerAcceptJvmTest.kt	1
 kuicksilver-ktor-network/src/jvmTest/kotlin/io/kuicksilver/ktor/network/ReleaseCoalescingTest.kt	2
 kuicksilver-ktor-network/src/jvmTest/kotlin/io/kuicksilver/ktor/network/TcpWriterTest.kt	4
