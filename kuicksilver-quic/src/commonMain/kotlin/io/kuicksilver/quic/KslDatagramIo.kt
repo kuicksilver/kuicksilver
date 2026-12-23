@@ -9,8 +9,6 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.tls.KslUdpSocket
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -19,7 +17,7 @@ import kotlinx.coroutines.withContext
  * The accelerated transport (ADR-0006): one [KslUdpSocket] of `ksl` on Linux, Android, Apple and Windows. Batches go to C as the
  * slots' own [PacketBuffer]s (no copy in Kotlin); GSO runs, GRO splitting, per-datagram ECN and DF probe mode happen there.
  *
- * `receive` blocks a `Dispatchers.IO` thread in 100 ms slices, returning it between slices, until a datagram arrives or the socket is closed
+ * `receive` blocks a thread of [receiveThreads] ([UdpThreads]) in 100 ms slices, returning it between slices, until a datagram arrives or the socket is closed
  * ([receiveNow] takes datagrams on the caller's thread instead, for the loop while datagrams keep coming); peers' addresses
  * come back as the same [InetSocketAddress] instance for the same 20 address bytes (a 64-entry cache), so the core's path lookup
  * compares by reference. [capabilities] follow the kernel: GSO or ECN the kernel refused mid-way (EIO/EINVAL, handled in C
@@ -38,7 +36,7 @@ import kotlinx.coroutines.withContext
 internal class KslDatagramIo private constructor(
     private val socket: KslUdpSocket,
     granted: Int = socket.grantedFlags,
-) : DatagramIo,
+) : BlockingReceive(),
     UnreachableReports,
     DirectReceive,
     QueuedReceive,
@@ -247,7 +245,7 @@ internal class KslDatagramIo private constructor(
         val s = rxSlots(into)
         val n =
             receiveInSlices(
-                Dispatchers.IO,
+                receiveThreads,
                 { socket.isClosed },
                 stop = { interrupted.exchange(0) != 0 },
             ) { defunctAware { socket.receive(s.bufs, s.lens, s.addrs, s.ecn, s.n, 100, if (pktinfo) s.locals else null) } }
@@ -266,7 +264,7 @@ internal class KslDatagramIo private constructor(
         interrupted.store(1)
     }
 
-    /** On the calling thread: the loop's direct path (runtime.BatchReceiver), so no hand-off to `Dispatchers.IO` and back. */
+    /** On the calling thread: the loop's direct path (runtime.BatchReceiver), so no hand-off to [receiveThreads] and back. */
     override fun receiveNow(
         into: PacketBatch,
         waitMs: Int,
@@ -592,8 +590,8 @@ internal class KslDatagramIo private constructor(
         /**
          * Runs blocking [slice]s (each waits at most ~100 ms and answers 0 when nothing arrived) on [blocking] until one returns
          * a count, or answers 0 once [stop] says so between slices. Each slice is its own dispatch, so an idle socket hands its
-         * thread back between slices instead of pinning one `Dispatchers.IO` thread for its lifetime (past ~64 endpoints new
-         * receivers never ran).
+         * thread back between slices instead of pinning one of the shared threads ([UdpThreads.shared]) for its lifetime (past
+         * 64 such sockets new receivers never ran).
          */
         internal suspend fun receiveInSlices(
             blocking: kotlinx.coroutines.CoroutineDispatcher,

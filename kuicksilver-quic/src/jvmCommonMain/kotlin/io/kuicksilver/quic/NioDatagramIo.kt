@@ -8,7 +8,6 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.toJavaAddress
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.LeakRegistry
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runInterruptible
@@ -19,7 +18,7 @@ import java.nio.channels.Selector
 
 /**
  * Portable JVM/Android transport (ADR-0006): a non-blocking [DatagramChannel]; `receive` waits on a selector on
- * `Dispatchers.IO` and then drains as many datagrams as the batch holds, so bursts on fast links are not dropped
+ * a thread of [receiveThreads] ([UdpThreads]) and then drains as many datagrams as the batch holds, so bursts on fast links are not dropped
  * at the socket buffer one datagram at a time. [open] puts DF on through `ksl` on the JVM ([dfProbe]), so it loads the
  * native library (once per process) where it is not loaded yet; without it the socket still opens.
  */
@@ -34,7 +33,7 @@ internal class NioDatagramIo private constructor(
     private val channel4: DatagramChannel? = null,
     /** The wildcard asked for, reported as the local address of a split socket (its channels are bound to `::` and 0.0.0.0). */
     askedHost: String? = null,
-) : DatagramIo,
+) : BlockingReceive(),
     QueuedReceive,
     DfFamilyRestricted {
     override val localAddress: InetSocketAddress =
@@ -201,7 +200,7 @@ internal class NioDatagramIo private constructor(
         interrupted.set(false) // left by a receive that returned with datagrams before it looked
         val immediate = drain(into)
         if (immediate > 0) return immediate
-        return runInterruptible(Dispatchers.IO) {
+        return runInterruptible(receiveThreads) {
             while (true) {
                 if (channels.any { !it.isOpen }) throw java.io.IOException("datagram channel closed")
                 if (interrupted.getAndSet(false)) return@runInterruptible 0
@@ -246,7 +245,7 @@ internal class NioDatagramIo private constructor(
         if (sent < batch.count && full != null && channels.all { it.isOpen }) {
             // the send buffer is full: wait once, briefly, for room and send the rest; what still does not fit is lost (counted by the
             // loop). A split socket waits for the channel that was full only: the other one being writable says nothing about it
-            runInterruptible(Dispatchers.IO) {
+            runInterruptible(UdpThreads.sends) {
                 for (c in channels) c.keyFor(writeSelector)?.interestOps(if (c === full) SelectionKey.OP_WRITE else 0)
                 writeSelector.select(WRITE_WAIT_MS)
                 writeSelector.selectedKeys().clear()

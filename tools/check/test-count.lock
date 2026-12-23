@@ -5511,6 +5511,11 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.TimeMarkTest.plusMinusRoundT
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.TimeMarkTest.plusSaturatesInsteadOfWrapping
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.TransportErrorTest.codesMatchTheRfcRegistry
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.TransportErrorTest.cryptoErrorRange
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.aGroupOfLoopsReceivesWhileTheIoThreadsAreBlocked
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.aGroupOnAPortableSocketReceivesWhileTheIoThreadsAreBlocked
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.aPortableSocketReceivesWhileTheIoThreadsAreBlocked
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.anEndpointReceivesWhileTheIoThreadsAreBlocked
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.onlyAnEndpointsSocketHasAThreadOfItsOwn
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.negative_localResetEndsTheWait
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.negative_peerStopEndsTheWait
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.CloseOrderTest.connectionCloseIsSentBeforeTheApplicationHearsOfTheClose

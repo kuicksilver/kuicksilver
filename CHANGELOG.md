@@ -182,6 +182,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: an application that blocks every thread of `Dispatchers.IO` no longer delays the receive of its endpoints: a
+  socket an endpoint reads has a receive thread of its own, so its packets are acknowledged and restart the idle timer
+  (RFC 9000 sections 13.2.1 and 10.1). A socket from `DatagramIo.open` shares 64 threads with the others of its kind.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and
