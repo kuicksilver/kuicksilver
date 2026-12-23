@@ -415,8 +415,8 @@ public suspend fun QuicStream.awaitReceivedAllForTest() {
 }
 
 /**
- * Test hook: the device of [this] connection's endpoint sleeps for [time]: the endpoint's clock goes on by as much, and
- * nothing else does, no wait of it ends. It falls asleep once neither end, [peer] being the other one, has anything under
+ * Test hook: the device of [this] connection's endpoint sleeps for [time]: the clock that counts sleep goes on by as
+ * much, and nothing else does, no wait of the endpoint ends. It falls asleep once neither end, [peer] being the other one, has anything under
  * way on the connection, so no packet of before the sleep arrives after it. Fails for connections of another implementation.
  */
 @InternalKuicksilverApi

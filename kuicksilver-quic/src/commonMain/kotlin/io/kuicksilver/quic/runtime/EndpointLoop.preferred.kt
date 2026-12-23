@@ -87,7 +87,7 @@ internal suspend fun EndpointLoop.receivePreferred(p: DatagramIo) {
             batch.clear()
             receiver.receive(batch, untilTimer)
             observer.datagramsReceived += batch.count
-            val now = now()
+            val now = timeAwake()
             for (i in 0 until batch.count) {
                 onDatagram(
                     batch.buffer(i),

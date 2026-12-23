@@ -4,6 +4,7 @@ package io.kuicksilver.quic.runtime
 
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.readByte
 import io.ktor.utils.io.readFully
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
@@ -32,6 +33,7 @@ import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.endpoint.LbNullCrypto
 import io.kuicksilver.quic.endpoint.QuicLbFixtures
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.sleepForTest
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +57,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -62,6 +65,7 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(
     ExperimentalKuicksilverApi::class,
     DelicateKuicksilverApi::class,
+    io.kuicksilver.annotations.InternalKuicksilverApi::class,
     kotlin.concurrent.atomics.ExperimentalAtomicApi::class,
     kotlinx.coroutines.ExperimentalCoroutinesApi::class,
 )
@@ -511,6 +515,14 @@ class LoopGroupTest {
                             .readByteArray()
                     assertEquals(20_000, got.size, "data over the forwarded preferred path")
                     assertTrue(group.forwardedForTest(1) > 0, "loop 0 forwarded the preferred-socket datagrams to loop 1")
+                    // the server's device sleeps past the idle timeout, and the first thing loop 1 does then is to take a
+                    // forwarded packet the client sent meanwhile: it keeps the connection
+                    val after = c.openUni()
+                    s.sleepForTest(1.hours, c)
+                    after.output.writeFully(ByteArray(1) { 7 })
+                    after.output.flush()
+                    assertEquals(7, s.acceptStream().input.readByte())
+                    s.openUni()
                     assertEquals(1, group.connectionsPerLoopForTest()[1])
                     assertEquals(
                         io.kuicksilver.quic.PREFERRED_SOCKET,

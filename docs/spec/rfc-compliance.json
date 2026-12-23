@@ -4333,7 +4333,31 @@
        ]
       },
       {
-       "name": "IdleDrainTest.theLoopRunsOnTheBootClock",
+       "name": "IdleDrainTest.aPacketReadAfterASleepKeepsTheConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.aConnectionMadeAfterASleepIsNotChargedForIt",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.aSleepWithAnAcknowledgmentOutstandingStretchesNoTimer",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.aSleepPastTheKeepAliveIntervalSendsThePing",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.theLoopMeasuresSleepOnTheBootClock",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
        ]

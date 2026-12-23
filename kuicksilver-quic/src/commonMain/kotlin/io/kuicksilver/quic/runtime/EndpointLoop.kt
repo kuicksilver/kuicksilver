@@ -46,6 +46,7 @@ import io.kuicksilver.quic.tokenStoreKey
 import io.kuicksilver.quic.withLiteralHost
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.SessionCache
+import io.kuicksilver.tls.awakeNanos
 import io.kuicksilver.tls.bootNanos
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -226,13 +227,19 @@ internal class EndpointLoop private constructor(
     internal val scratch = ByteArray(SCRATCH)
 
     /** The origin of [now]: the group's own when this loop is one of a [LoopGroup], so marks of its loops compare ([LoopGroup.clockOrigin]). */
-    internal val clockOrigin: Long = group?.clockOrigin ?: bootNanos()
+    internal val clockOrigin: Long = group?.clockOrigin ?: awakeNanos()
 
-    /** Test hook: nanoseconds the device slept since: the clock went on, and nothing else did (no wait of the loop ended). */
+    /** Test hook: nanoseconds the device slept since: only the clock that counts sleep went on (no wait of the loop ended). */
     @Volatile private var sleptForTest: Long = 0
 
     /** Test hook: the device sleeps for [time] between two tasks of the loop. */
     internal suspend fun sleepForTest(time: Duration): Unit = withContext(dispatcher) { sleptForTest += time.inWholeNanoseconds }
+
+    /** The time asleep up to now, from an arbitrary origin: how far the clock that counts it is ahead of the loop's ([timeAwake]). */
+    internal fun asleepNanos(): Long = bootNanos() + sleptForTest - awakeNanos()
+
+    /** The part of [asleepNanos] charged to the connections already ([noticeSleep]). */
+    internal var asleepCharged: Long = asleepNanos()
 
     private val closingFlag = AtomicInt(0) // set once, by compare-and-set: two concurrent close() calls must not both tear down
     internal val closing: Boolean get() = closingFlag.load() != 0
@@ -275,11 +282,24 @@ internal class EndpointLoop private constructor(
     @Volatile internal var testMisrouteTo: Int = -1
 
     /**
-     * The time every deadline of the loop is set on and compared with. [bootNanos], not `TimeSource.Monotonic`, which stands
-     * still while the device sleeps on Android, Linux and most JVMs: the peer's idle timer runs on, so the time asleep is
-     * time without a packet (RFC 9000 section 10.1).
+     * The time every deadline of the loop is set on and compared with: the time awake, which stands still while the device
+     * sleeps. What loss recovery, congestion control and the pacer measure is the network, not the sleep: an acknowledgment
+     * that waited in the socket through one must not become an RTT sample of its length, which would stretch the PTO and the
+     * idle timeout (at least 3 PTO, RFC 9000 section 10.1) by a multiple of it. The two timers that do count the time asleep
+     * are charged with it by [timeAwake].
      */
-    internal fun now(): TimeMark = TimeMark(1_000_000_000L + bootNanos() - clockOrigin + sleptForTest)
+    internal fun now(): TimeMark = TimeMark(1_000_000_000L + awakeNanos() - clockOrigin)
+
+    /**
+     * [now], after the time the device slept since the last call was charged to the connections ([noticeSleep]). The loop takes
+     * its time from here wherever a connection's idle or keep-alive timer is set (a datagram processed, a connection made, a
+     * flush) or decides (the timers, a new stream): set on a time before the charge, a timer would be charged for a sleep it
+     * began after. Loop dispatcher only.
+     */
+    internal fun timeAwake(): TimeMark {
+        noticeSleep()
+        return now()
+    }
 
     /** [now] for the receivers, read without boxing. */
     internal val clock = BatchReceiver.LoopClock { now() }
@@ -403,7 +423,7 @@ internal class EndpointLoop private constructor(
                     batch.clear()
                     receiver.receive(batch, untilTimer)
                     observer.datagramsReceived += batch.count
-                    val now = now()
+                    val now = timeAwake()
                     for (i in 0 until batch.count) {
                         this@EndpointLoop.core.handleDatagram(
                             batch.buffer(i),
@@ -654,7 +674,7 @@ internal class EndpointLoop private constructor(
                             )
                         }
                         checkPayloadSize(config.quic)
-                        val c = core.connect(config, remote, now(), ticket)
+                        val c = core.connect(config, remote, timeAwake(), ticket)
                         c.initialToken = token
                         val rt = adopt(c)
                         // the caller that asked for it learns its handle, by identity (ConnectionCreated)

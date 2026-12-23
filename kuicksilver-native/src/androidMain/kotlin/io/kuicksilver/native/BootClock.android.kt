@@ -9,4 +9,7 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 public actual object BootClock {
     /** The time since boot, deep sleep included. */
     public actual fun nanos(): Long = SystemClock.elapsedRealtimeNanos()
+
+    /** `CLOCK_MONOTONIC`: deep sleep not included. */
+    public actual fun awakeNanos(): Long = System.nanoTime()
 }

@@ -24,4 +24,7 @@ public actual object BootClock {
             }
 
     public actual fun nanos(): Long = if (countsSleep) KslNative.bootNanos() else System.nanoTime()
+
+    /** Stops in sleep where HotSpot's `System.nanoTime` does ([countsSleep]). */
+    public actual fun awakeNanos(): Long = System.nanoTime()
 }

@@ -70,7 +70,7 @@ internal suspend fun EndpointLoop.receiveLoop() {
             val direct = receiver.receiveDirect(inBatch, untilTimer)
             if (direct < 0) receiver.receive(inBatch, untilTimer, directTried = direct == BatchReceiver.NOTHING)
             observer.datagramsReceived += inBatch.count
-            val now = now()
+            val now = timeAwake()
             for (i in 0 until inBatch.count) {
                 onDatagram(
                     inBatch.buffer(i),
@@ -141,7 +141,7 @@ internal suspend fun EndpointLoop.forwardLoop() {
         for (f in forwarded) {
             forwardedCount.incrementAndFetch()
             buf.copyFrom(f.bytes, 0, 0, f.bytes.size)
-            val now = now()
+            val now = timeAwake()
             if (f.asReceived) {
                 onDatagram(
                     buf,
@@ -214,7 +214,7 @@ private suspend fun EndpointLoop.timerTicks() {
             lateTimerYieldsForTest++
             yield()
         }
-        val now = now()
+        val now = timeAwake()
         timerRoundsForTest++
         releaseHeld(now)
         while (true) {
@@ -236,4 +236,4 @@ private suspend fun EndpointLoop.timerTicks() {
 }
 
 /** A timer wake-up this late lets the loop's queued work (received datagrams) run before the due timers fire. */
-internal val LATE_TIMER: Duration = Duration.parse("1ms")
+private val LATE_TIMER: Duration = Duration.parse("1ms")

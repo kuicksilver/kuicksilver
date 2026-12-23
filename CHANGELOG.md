@@ -185,12 +185,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC and Ktor client: the time a device sleeps counts as idle (RFC 9000 section 10.1). The endpoint's timers ran on a clock
   that stands still in deep sleep on Android and while a Linux or macOS host is suspended, so a connection the server had
   dropped long ago looked alive after the wake-up: the next request went into it, waited, and could mark HTTP/3 broken for
-  5 minutes. They run on the clock that goes on now (Android `elapsedRealtimeNanos`, Linux `CLOCK_BOOTTIME`, Apple
-  `mach_continuous_time`, Windows the performance counter; on the JVM the host's, through `libksl`), and `openBidi` and
-  `openUni` on a connection past its idle timeout wait for the endpoint's decision instead of handing out a stream that
-  is never sent. An HTTP/3 request that finds its connection ended so fails with `RequestNotProcessed` with `neverSent`,
-  and the Ktor engine sends it on a new connection, whatever its method and body. The client's pools age their
-  connections on the same clock, on the JVM still on `System.nanoTime`.
+  5 minutes. The idle and keep-alive timers now count the time a second clock says the device slept (Android
+  `elapsedRealtimeNanos`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows the performance counter; on the JVM
+  the host's, through `libksl`); round trips and retransmission timeouts are still measured on the time awake, on
+  Kotlin/Native for Apple too now. `openBidi` and `openUni` on a connection past its idle timeout wait for the endpoint's
+  decision instead of handing out a stream that is never sent. An HTTP/3 request that finds its connection ended so fails
+  with `RequestNotProcessed` with `neverSent`, and the Ktor engine sends it on a new connection, whatever its method and
+  body. The client's pools age their connections on the same clock, on the JVM still on `System.nanoTime`.
 - QUIC on Kotlin/Native: `QuicEndpoint.connect`, `connectEarly` and `bind` with a host name no longer hold the calling thread
   while the system resolver looks the name up (on iOS, the main thread for the resolver's whole timeout), and a cancelled
   call, a `withTimeout` or the endpoint's close ends the wait at once.

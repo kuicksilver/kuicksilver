@@ -323,7 +323,7 @@ private inline fun EndpointLoop.flushBody(
 ) {
     if (released) return // a coroutine resumed after the close job freed the batches
     if (touched != null) core.markDirty(touched)
-    val now = now()
+    val now = timeAwake()
     val dirty = core.dirtyConnections
     if (dirty.isEmpty() && !core.hasStateless) return
     val head = timers.peek()?.heapDeadline ?: TimeMark.NEVER
@@ -391,7 +391,5 @@ private inline fun EndpointLoop.flushBody(
     if (core.pollStateless(outBatch) > 0) sendStateless(io, outBatch)
     if (core.dirtyConnections.isNotEmpty()) flushesEndingDirtyForTest++
     val newHead = timers.peek()?.heapDeadline ?: TimeMark.NEVER
-    // overdue as well: after the device slept the timer coroutine still waits for the rest of its wait, which stood still
-    // meanwhile, while the deadline passed on the loop's clock
-    if (signalTimer && (newHead < head || now - newHead >= LATE_TIMER)) wake.trySend(Unit)
+    if (signalTimer && newHead < head) wake.trySend(Unit)
 }

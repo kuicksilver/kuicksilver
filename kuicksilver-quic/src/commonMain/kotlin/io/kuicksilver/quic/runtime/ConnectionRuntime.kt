@@ -1377,7 +1377,8 @@ internal class ConnectionRuntime(
                         // the idle deadline passed and nothing closed the connection yet (the device slept, and the timer
                         // coroutine sleeps on): the loop decides first, after it read what its sockets hold. A stream of
                         // ours would never leave (RFC 9000 section 10.1), and its opener would take it for one that did
-                        if (core.idleDeadline() <= loop.now()) {
+                        val now = loop.timeAwake() // first: it moves the deadline by a sleep nobody noticed yet
+                        if (core.idleDeadline() <= now) {
                             loop.wake.trySend(Unit)
                             ticker.receive()
                             continue

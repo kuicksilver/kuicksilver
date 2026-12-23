@@ -12,3 +12,9 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 public fun bootNanos(): Long =
     io.kuicksilver.native.BootClock
         .nanos()
+
+/** Nanoseconds of the time awake ([io.kuicksilver.native.BootClock.awakeNanos]): the clock that stands still while the device sleeps. */
+@InternalKuicksilverApi
+public fun awakeNanos(): Long =
+    io.kuicksilver.native.BootClock
+        .awakeNanos()

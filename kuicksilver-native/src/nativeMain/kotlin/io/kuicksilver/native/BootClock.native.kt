@@ -11,4 +11,9 @@ import io.kuicksilver.native.cinterop.ksl_boot_nanos
 public actual object BootClock {
     /** `ksl_boot_nanos`; every system a Kotlin/Native target runs on has the clock. */
     public actual fun nanos(): Long = ksl_boot_nanos()
+
+    public actual fun awakeNanos(): Long = hostAwakeNanos()
 }
+
+/** [BootClock.awakeNanos] of this system. */
+internal expect fun hostAwakeNanos(): Long

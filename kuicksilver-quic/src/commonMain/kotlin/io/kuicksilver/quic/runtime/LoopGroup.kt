@@ -18,7 +18,7 @@ import io.kuicksilver.quic.Releaser
 import io.kuicksilver.quic.emit
 import io.kuicksilver.quic.endpoint.SipKey
 import io.kuicksilver.quic.withLiteralHost
-import io.kuicksilver.tls.bootNanos
+import io.kuicksilver.tls.awakeNanos
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -65,7 +65,7 @@ internal class LoopGroup private constructor(
      * and key rotation, RFC 9000 section 8.1.3; the NEW_TOKEN replay register; the per-IP warning) compares marks taken on
      * different loops, which only means something on one origin. Taken before any loop is built.
      */
-    internal val clockOrigin: Long = bootNanos()
+    internal val clockOrigin: Long = awakeNanos()
 
     /** The client's session tickets, shared by every loop: `connect` picks loops round-robin (ADR-0015). */
     private val sessions = config.sessionCache ?: io.kuicksilver.tls.SessionCache()
