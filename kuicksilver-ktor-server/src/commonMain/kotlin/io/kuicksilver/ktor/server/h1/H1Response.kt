@@ -353,14 +353,14 @@ internal class H1Response(
         contentLength = orRefuse { headersBuilder.settleContentLength(statusCode.value, head, committed, chunked = !http10) }
         // RFC 9110 section 6.6.1: an origin server with a clock MUST send Date (2xx to 4xx; MAY in 5xx)
         if (statusCode.value >= 200 && !headersBuilder.contains(HttpHeaders.Date)) headersBuilder.append(HttpHeaders.Date, httpDateNow())
-        if (http10 && headersBuilder.contains(HttpHeaders.TransferEncoding)) {
-            // HTTP/1.0 request: a server MUST NOT send Transfer-Encoding (RFC 9112 section 6.1). A body of unknown length
-            // (Ktor asked for chunked, and the application said none) goes out raw and the close delimits it (section 6.3
-            // item 8), which `Connection: close` announces (section 9.6), whatever the request's keep-alive; a response
-            // without content needs no close
-            headersBuilder.remove(HttpHeaders.TransferEncoding)
-            if (!hasNoContent() && contentLength == null) announceClose()
-        }
+        // HTTP/1.0 request: a server MUST NOT send Transfer-Encoding (RFC 9112 section 6.1)
+        if (http10) headersBuilder.remove(HttpHeaders.TransferEncoding)
+        // content that neither a length nor a final `chunked` delimits goes out raw and the close delimits it (RFC 9112
+        // section 6.3 items 4 and 8), which `Connection: close` announces (section 9.6), whatever the request's keep-alive:
+        // content of unknown length to an HTTP/1.0 client, or with a transfer coding of the application's alone (section
+        // 6.1: "either apply chunked as the final transfer coding or terminate the message by closing the connection"). A
+        // response without content needs no close
+        if (!hasNoContent() && contentLength == null && !chunkedIsFinal()) announceClose()
         // a server that sends the "close" option MUST initiate the close after this response and MUST NOT process any
         // further request on the connection (RFC 9112 section 9.6); a 101 hands the connection to the new protocol
         endsConnection?.complete(statusCode != HttpStatusCode.SwitchingProtocols && saysClose())
@@ -547,15 +547,18 @@ internal class H1Response(
      */
     private var bodyDiscarded = false
 
+    /** Whether the head says that the content goes out chunked (RFC 9112 section 6.3 item 4), whatever coding is under that. */
+    private fun chunkedIsFinal(): Boolean =
+        fieldListElements(headersBuilder.getAll(HttpHeaders.TransferEncoding).orEmpty()).lastOrNull().equals("chunked", ignoreCase = true)
+
     private fun preparedBodyChannel(): ByteWriteChannel {
         if (hasNoContent()) {
             // a keep-alive client would read what the application writes as the start of the next response
             bodyDiscarded = true
             return discardingSink().asByteWriteChannel()
         }
-        val chunked = headers[HttpHeaders.TransferEncoding] == "chunked"
         // content delimited by its Content-Length is held to it; without one the close delimits it (RFC 9112 section 6.3)
-        if (!chunked) return contentLength?.let { DeclaredLengthOutput(output, it) } ?: output
+        if (!chunkedIsFinal()) return contentLength?.let { DeclaredLengthOutput(output, it) } ?: output
 
         val encoderJob = encodeChunked(output, Dispatchers.Unconfined)
         val chunkedOutput = encoderJob.channel

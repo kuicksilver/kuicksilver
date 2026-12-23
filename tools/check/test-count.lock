@@ -4422,6 +4422,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Malfor
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_2xxToConnectIsAnswered501
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_2xxToConnectReports501
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_aFinalInterimStatusIs500
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_aTransferCodingOfTheApplicationsIsFramed
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_closeIsAddedToTheApplicationsConnectionOptions
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_invalidReasonPhraseIsReplaced
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1ResponseFramingTest.negative_noContentForHeadAnd204And304

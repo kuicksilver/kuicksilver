@@ -200,6 +200,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   uncompressed content without a length of its own (`respondBytesWriter` without `contentLength`) it still goes out over
   HTTP/2, HTTP/3 and HTTP/1.0, where an HTTP/1.0 connection can now go on after it; pass `contentLength` to declare the
   length over HTTP/1.1 too.
+- Ktor server, HTTP/1.1: content with a transfer coding the application applied itself (`Transfer-Encoding` appended with
+  `safeOnly = false`) is framed: streamed content is chunked over that coding, other content ends with the connection, which
+  the head announces (RFC 9112 section 6.1). It went out raw and the connection went on.
 - Ktor server: with AutoHeadResponse, the response to HEAD for a streamed or compressed resource has no `Content-Length`
   (RFC 9110 section 8.6); it said `Content-Length: 0`, over every protocol.
 - Ktor server: a 205 (Reset Content) goes out with `Content-Length: 0` and without content over HTTP/1.1, HTTP/2 and HTTP/3,

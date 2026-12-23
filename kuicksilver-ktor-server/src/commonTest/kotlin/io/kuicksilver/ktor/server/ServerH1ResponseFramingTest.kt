@@ -86,6 +86,14 @@ class ServerH1ResponseFramingTest {
                 call.response.header(HttpHeaders.ContentLength, "5")
                 call.respondBytesWriter { writeStringUtf8("hello") }
             }
+            get("/own-coding") {
+                call.response.headers.append(HttpHeaders.TransferEncoding, "x-own", safeOnly = false)
+                call.respondText("hello")
+            }
+            get("/own-coding-stream") {
+                call.response.headers.append(HttpHeaders.TransferEncoding, "x-own", safeOnly = false)
+                call.respondBytesWriter { writeStringUtf8("hello") }
+            }
             head("/head-heavy") {
                 call.respondBytesWriter {
                     producedForNothing.incrementAndFetch()
@@ -379,6 +387,34 @@ class ServerH1ResponseFramingTest {
                 assertFalse(head.contains("Content-Length", ignoreCase = true), resp)
                 assertTrue(resp.contains("\r\n\r\n5\r\nhello\r\n0\r\n\r\nHTTP/1.1 200 "), resp)
                 assertTrue(resp.endsWith("root"), resp)
+            }
+        }
+
+    /**
+     * RFC 9112 section 6.1: "If any transfer coding other than chunked is applied to a response's content, the sender MUST
+     * either apply chunked as the final transfer coding or terminate the message by closing the connection." A coding the
+     * application put on content of a known length ends with the close, which the head announces; on streamed content,
+     * where Ktor adds `chunked`, the content is chunked and the connection goes on.
+     */
+    @Test fun negative_aTransferCodingOfTheApplicationsIsFramed() =
+        serverTest {
+            plainServer { port ->
+                suspend fun two(path: String) =
+                    withTimeout(10.seconds) {
+                        rawHttp(
+                            port,
+                            "GET $path HTTP/1.1\r\nHost: s\r\n\r\nGET / HTTP/1.1\r\nHost: s\r\nConnection: close\r\n\r\n",
+                            tls = null,
+                        )
+                    }
+                val closed = two("/own-coding")
+                assertTrue("\r\nConnection: close\r\n" in closed.substringBefore("\r\n\r\n") + "\r\n", closed)
+                assertFalse("Content-Length" in closed, closed)
+                assertTrue(closed.endsWith("\r\n\r\nhello"), closed)
+                val chunked = two("/own-coding-stream")
+                assertFalse("\r\nConnection: close" in chunked.substringBefore("\r\n\r\n"), chunked)
+                assertTrue("\r\n\r\n5\r\nhello\r\n0\r\n\r\nHTTP/1.1 200 " in chunked, chunked)
+                assertTrue(chunked.endsWith("root"), chunked)
             }
         }
 
