@@ -331,6 +331,9 @@ public interface Http3ServerRequest {
      * deserve 501 instead. A request that enables the Capsule Protocol (`Capsule-Protocol: ?1`) with `content-length`,
      * `content-type` or `transfer-encoding` is malformed (RFC 9297 section 3.2): it is answered 400 and stopped with
      * H3_MESSAGE_ERROR instead (RFC 9114 section 4.1.2), and [Http3Exception.MessageError] is thrown.
+     *
+     * A client that stops reading fails the writes of the stream's output and leaves its own half open: a CONNECT proxy
+     * then calls [reset], which ends both directions (RFC 9114 section 4.4).
      */
     public suspend fun acceptConnect(headers: Http3Headers = Http3Headers.Empty): Http3Stream
 
