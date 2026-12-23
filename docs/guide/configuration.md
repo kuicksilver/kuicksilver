@@ -535,7 +535,7 @@ RESET_STREAM_AT and needs QUIC datagrams.
 | `maxConnectionsPerIp` | `Int?` | 256 | 0.3.0 | stable | 🔒 | QUIC connections of one client IP on each listener, over all its loops, ports ignored; `null` turns the limit off. Beyond it a new client gets no answer and times out, and a warning is logged. Raise it when many clients share one address (NAT, kube-proxy, a UDP load balancer): [QUIC connection limits](deployment.md#quic-connection-limits) |
 | `acceptQueue` | `Int` | 128 | 0.3.0 | stable | | handshaken QUIC connections waiting for the HTTP/3 accept loop on each listener; while full, a new client is refused with CONNECTION_REFUSED (`EndpointStats.connectionsRefusedAcceptQueue`) |
 | `admission` | `ConnectionAdmission` | `ConnectionAdmission.default()` | 0.3.0 | stable | 🔒 | admission of new QUIC connections: the default asks for a Retry above 256 handshakes in flight or 8 MiB of their buffers; `ConnectionAdmission.AlwaysRetry` validates every address first |
-| `maxConnectionLifetime` | `Duration?` | `null` (no limit) | 0.3.0 | stable | | a server connection older than this closes with NO_ERROR, whatever its activity |
+| `maxConnectionLifetime` | `Duration?` | `null` (no limit) | 0.3.0 | stable | | a server connection older than this gets GOAWAY: its requests in flight finish, new ones go to another connection; what still runs on it as long again after that, at most 5 minutes, is cut (NO_ERROR) |
 | `loadBalancer` | `QuicLbConfig?` | `null` | 0.3.0 | experimental | | QUIC-LB connection IDs of every listener (draft-ietf-quic-load-balancers-21); `engine.updateLoadBalancer(next)` changes it on the running engine ([Behind a load balancer](quic.md#behind-a-load-balancer)) |
 
 ### `configure { http3 { endpoint { expert { } } } }`
@@ -792,7 +792,7 @@ client-only endpoint), `toBuilder()`. The one place for the connection ID length
 | `maxConnections` | `Int` | 10 000 | 0.2.0 | stable | 🔒 | beyond this many connections new Initials are dropped silently, counted over the whole endpoint, all loops; at least 1 |
 | `maxConnectionsPerIp` | `Int?` | 256 | 0.2.0 | stable | 🔒 | connections one client IP may hold, ports ignored, over the whole endpoint; `null` for no limit; the excess is dropped silently, and the first refusal logs one warning (then at most one every 5 minutes) |
 | `acceptQueue` | `Int` | 128 | 0.2.0 | stable | | handshaken connections waiting for `accept()`, over all loops, at least 1; while full, a new client is refused statelessly with CONNECTION_REFUSED |
-| `maxConnectionLifetime` | `Duration?` | `null` (none) | 0.2.0 | stable | | server connections older than this close with NO_ERROR |
+| `maxConnectionLifetime` | `Duration?` | `null` (none) | 0.2.0 | stable | | server connections older than this close with NO_ERROR; over HTTP/3 (`Http3Endpoint`) they get GOAWAY at this age and close as long again after it, 5 minutes at most |
 | `admission` | `ConnectionAdmission` | `ConnectionAdmission.default()` | 0.2.0 | stable | 🔒 | decides per new client Initial: `Allow`, `Retry`, `Drop` or `Close(code)`; `default(maxInflightHandshakes = 256, maxHandshakeBufferBytes = 8 MiB)` asks an unvalidated client for a Retry above either |
 | `loadBalancer` | `QuicLbConfig?` | `null` | 0.3.0 | experimental | | QUIC-LB server connection IDs (draft-ietf-quic-load-balancers-21); needs a `server`, `connectionIdLength` = 1 + server ID + nonce and at least 8; change with `QuicEndpoint.updateLoadBalancer` ([Behind a load balancer](quic.md#behind-a-load-balancer)) |
 

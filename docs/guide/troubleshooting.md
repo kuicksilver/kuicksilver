@@ -356,7 +356,8 @@ CONNECTION_CLOSE is sent.
   `ptoCount`) and the qlog; report the trace if the connection stopped sending with credit available.
 
 `maxConnectionLifetime` on the server endpoint ends connections deliberately: `TransportClosed(code = 0)` with the
-reason "connection lifetime reached". The Ktor client's `idleTimeout` (5 minutes) is a separate pool timer that closes
+reason "connection lifetime reached". Over HTTP/3 the connection gets GOAWAY at that age, and this close only ends what is
+still running as long again after it (5 minutes at most). The Ktor client's `idleTimeout` (5 minutes) is a separate pool timer that closes
 unused connections on the client side.
 
 ### `StatelessReset` or `ApplicationClosed`

@@ -24,9 +24,11 @@ import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.TlsConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * HTTP/3 over a bound QUIC endpoint: the transport surface the Ktor engines use (layer rule, ADR-0005). TLS
@@ -42,6 +44,8 @@ import kotlin.time.Duration
 public class Http3Endpoint private constructor(
     private val endpoint: QuicEndpoint,
     private val serverSettings: Http3Settings,
+    /** The age at which a server connection gets GOAWAY (`QuicEndpointConfig.maxConnectionLifetime`); null for none. */
+    private val lifetime: Duration? = null,
 ) : AutoCloseable {
     /** Guards [live] and [stopping]; held for a set operation or a copy, never over a call into a connection. */
     private val lock = SpinLock()
@@ -66,6 +70,20 @@ public class Http3Endpoint private constructor(
     /** GOAWAY on [c], in its own scope: whatever becomes of the caller, and no longer than the connection. */
     private fun tell(c: Http3Connection) {
         c.session.scope.launch { runCatching { c.goAway() } }
+    }
+
+    /**
+     * [c] gets GOAWAY when its lifetime is over (RFC 9114 section 5.2: "Servers SHOULD send a GOAWAY frame when the closing
+     * of a connection is known in advance"): its requests in flight finish, new ones go to another connection, and it closes
+     * once it is idle. The transport cuts what is left later ([transportLifetime]). In the connection's own scope: the timer
+     * ends with it.
+     */
+    private fun endAtItsLifetime(c: Http3Connection) {
+        val age = lifetime ?: return
+        c.session.scope.launch {
+            delay(age)
+            runCatching { c.goAway() }
+        }
     }
 
     /** What the server engine above settles for the connections [accept] returns from now on; null without an engine. */
@@ -232,7 +250,7 @@ public class Http3Endpoint private constructor(
                 continue
             }
             try {
-                return track(Http3Connection.start(c, Http3Role.Server, serverSettings, host = serverHost))
+                return track(Http3Connection.start(c, Http3Role.Server, serverSettings, host = serverHost)).also(::endAtItsLifetime)
             } catch (e: Throwable) {
                 closeUnstarted(c) // nobody else has it, also when it is this call that was cancelled
                 if (e is CancellationException) throw e
@@ -301,7 +319,10 @@ public class Http3Endpoint private constructor(
         /**
          * Binds [local]; with `config.server` set the endpoint accepts HTTP/3 connections using [settings]. The server's
          * `QuicConfig.defaultStreamErrorCode`, when left at 0, becomes H3_REQUEST_REJECTED (RFC 9114 section 4.1.1): it is the
-         * code of a request stream given up before the server saw it.
+         * code of a request stream given up before the server saw it. A server connection older than the configuration's
+         * `maxConnectionLifetime` gets GOAWAY (RFC 9114 section 5.2), so its requests in flight finish and clients send new
+         * ones on another connection; what still runs on it as long again after that, at most 5 minutes, is cut by the
+         * transport's close with NO_ERROR.
          */
         public suspend fun bind(
             local: InetSocketAddress,
@@ -327,7 +348,8 @@ public class Http3Endpoint private constructor(
                 if (!allowFewerBidiStreams) requireRequestStreams(it.quic)
             }
             val server = config.server?.let { settings.withTransport(it.quic) } ?: settings
-            return Http3Endpoint(QuicEndpoint.bind(local, config.forHttp3Server(server)), server)
+            val lifetime = if (config.server != null) config.maxConnectionLifetime else null
+            return Http3Endpoint(QuicEndpoint.bind(local, config.forHttp3Server(server)), server, lifetime)
         }
 
         /**
@@ -336,15 +358,17 @@ public class Http3Endpoint private constructor(
          * cancelled) is reset with the QuicConfig `expert { cancelErrorCode }`: QUIC's default 0 is no HTTP/3 code (a client reads it as
          * H3_NO_ERROR, section 9), so it becomes H3_REQUEST_REJECTED, which says the request was not processed and may be
          * retried (sections 4.1.1 and 8.1). A code set explicitly is kept. Every stream the HTTP/3 layer handled is reset with a
-         * code of its own, never this default.
+         * code of its own, never this default. A `maxConnectionLifetime` becomes the transport's [transportLifetime].
          */
         @OptIn(ExperimentalKuicksilverApi::class)
         internal fun QuicEndpointConfig.forHttp3Server(settings: Http3Settings): QuicEndpointConfig {
             val s = server ?: return this
             val quic = s.quic.forWebTransport(settings).orCancelCode(Http3ErrorCode.REQUEST_REJECTED)
-            if (!s.acceptEarlyData && quic === s.quic) return this
+            if (!s.acceptEarlyData && quic === s.quic && maxConnectionLifetime == null) return this
+            val cut = maxConnectionLifetime?.let(::transportLifetime)
             return toBuilder()
                 .apply {
+                    maxConnectionLifetime = cut
                     server =
                         QuicServerConfig
                             .Builder(s.tls)
@@ -360,6 +384,12 @@ public class Http3Endpoint private constructor(
                             }.build()
                 }.build()
         }
+
+        /**
+         * When the transport ends a connection whose GOAWAY went out at [lifetime], whatever still runs on it (a long
+         * response, a WebSocket or WebTransport session): as much later again, at most 5 minutes.
+         */
+        private fun transportLifetime(lifetime: Duration): Duration = lifetime + minOf(lifetime, 5.minutes)
 
         /**
          * The client side: WebTransport's needs, and H3_REQUEST_CANCELLED for a request stream the QUIC layer gives up by

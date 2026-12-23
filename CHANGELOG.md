@@ -199,6 +199,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor server: a 205 carries no content over any HTTP version (RFC 9110 section 15.3.6): what the application gives for one
   is dropped, a writer does not run, and the response says `Content-Length: 0`. It went out with that content.
   `Http3ServerRequest.respond` drops the content of a 205 too, and refuses one whose `content-length` is not 0.
+- Ktor server and `Http3Endpoint`: an HTTP/3 connection that reaches `maxConnectionLifetime` gets GOAWAY (RFC 9114 section
+  5.2), so its requests in flight finish and clients send new ones on another connection. It was cut at that age with its
+  requests on it. What still runs as long again after it, 5 minutes at most, is cut as before.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

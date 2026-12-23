@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>129 controls in 48 test classes</summary>
+<details><summary>131 controls in 49 test classes</summary>
 
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
@@ -38,6 +38,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ConnectionIdRegistryTest`: `negative_removingAConnectionLeavesOthersAndTheTableShrinksAfterAPeak`
 - `ConnectionIdTest`: `negative_retiredIdsThatKeepRoutingNeverExceedTheCap`, `negative_rotationWithAFullRetirementBacklogWaits`
 - `ConnectionInvariantControlsTest`: `negative_aCloseAfterARefusedHeldPacketIsCaught`, `negative_aCountOfOwedResponsesThatDriftedFromTheQueueIsCaught`, `negative_aPathResponseKeptWithAnIdToSendItIsCaught`, `negative_aRefusedHeldPacketIsJudgedApartFromTheReplayAroundIt`, `negative_aResponseKeptOnTheActivePathIsCaught`, `negative_aTokenSpentAfterARefusedHeldPacketIsCaught`, `negative_aTokenSpentInsideTheGateOnARefusalIsCaught`
+- `ConnectionLifetimeTest`: `negative_aConnectionClosedEarlierIsNotWaitedFor`, `negative_aConnectionPastItsLifetimeFinishesItsRequests`
 - `ConnectionSlotsTest`: `negative_sharedLimitsHoldUnderContention`
 - `CryptoLevelTest`: `negative_initialBytesTlsLeftUnreadCloseTheConnectionOnceItReadsHandshake`
 - `DatagramDrainerLatencyJvmTest`: `negative_fourGroupedFloodersDoNotHoldTheLoop`, `negative_fourUngroupedFloodersDoNotHoldTheLoop`, `negative_twoGroupedFloodersDoNotHoldTheLoop`

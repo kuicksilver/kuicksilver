@@ -317,7 +317,11 @@ internal suspend fun ByteReadChannel.readAllBytes(): ByteArray {
 
 /** A server's and a client's [Http3Endpoint] over a [MemoryNet] with null crypto, for what the endpoint itself does. */
 @OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
-internal suspend fun withHttp3Endpoints(block: suspend (server: Http3Endpoint, client: Http3Endpoint) -> Unit) {
+internal suspend fun withHttp3Endpoints(
+    dispatcher: kotlinx.coroutines.CoroutineDispatcher? = null,
+    serverConfig: QuicEndpointConfig.Builder.() -> Unit = {},
+    block: suspend (server: Http3Endpoint, client: Http3Endpoint) -> Unit,
+) {
     val net = MemoryNet()
 
     suspend fun endpoint(
@@ -329,10 +333,14 @@ internal suspend fun withHttp3Endpoints(block: suspend (server: Http3Endpoint, c
             QuicEndpointConfig
                 .Builder()
                 .apply {
-                    if (serves) server = QuicServerConfig.Builder(H3Fixtures.server()).build()
                     runtime {
                         crypto = NullCryptoProvider
                         io = { socket }
+                        this.dispatcher = dispatcher
+                    }
+                    if (serves) {
+                        server = QuicServerConfig.Builder(H3Fixtures.server()).build()
+                        serverConfig()
                     }
                 }.build()
         return Http3Endpoint.bind(at, config)
