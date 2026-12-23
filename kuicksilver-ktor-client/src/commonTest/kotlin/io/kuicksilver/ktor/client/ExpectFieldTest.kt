@@ -14,6 +14,7 @@ import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.content.OutgoingContent
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.readByteArray
@@ -21,6 +22,7 @@ import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.ktor.client.h1.ExpectationFailedKey
 import io.kuicksilver.ktor.client.h1.expectsContinue
+import io.kuicksilver.ktor.client.h1.prepareFirstContact
 import io.kuicksilver.ktor.client.h1.writeHeaders
 import io.kuicksilver.ktor.client.h3.H3Pool
 import io.kuicksilver.native.KslLoader
@@ -46,13 +48,22 @@ class ExpectFieldTest {
         expect: List<String>,
         body: String? = "abc",
         afterA417: Boolean = false,
+        declared: String? = null,
+        streamed: Boolean = false,
     ): HttpRequestData =
         HttpRequestBuilder()
             .apply {
                 url("http://127.0.0.1:8080/")
                 method = HttpMethod.Post
                 expect.forEach { headers.append("Expect", it) }
-                if (body != null) {
+                declared?.let { headers.append("Content-Length", it) }
+                if (body != null && streamed) {
+                    setBody(
+                        object : OutgoingContent.WriteChannelContent() {
+                            override suspend fun writeTo(channel: ByteWriteChannel) = channel.writeStringUtf8(body)
+                        },
+                    )
+                } else if (body != null) {
                     setBody(
                         io.ktor.http.content
                             .ByteArrayContent(body.encodeToByteArray()),
@@ -154,6 +165,29 @@ class ExpectFieldTest {
                 assertEquals(row.sent, hxFields(first), "${row.name}: HTTP/2 and HTTP/3")
                 assertEquals(row.repeated, h1Lines(again), "${row.name}: HTTP/1.1, repeated")
                 assertEquals(row.repeated, hxFields(again), "${row.name}: HTTP/2 and HTTP/3, repeated")
+            }
+        }
+
+    /**
+     * A body of unknown length: whether it is empty shows once it was read for its Content-Length, for a server not known to
+     * handle HTTP/1.1 (RFC 9112 section 6.1), or when the application declared that it is.
+     */
+    @Test fun negative_aStreamedBodyKnownToBeEmptyExpectsNoContinue() =
+        runTest {
+            for ((body, waits) in listOf("" to false, "abc" to true)) {
+                val r = request(listOf("x-guarantee, 100-continue"), body, streamed = true)
+                assertEquals(true, expectsContinue(r), "'$body', not read yet")
+                prepareFirstContact(r, 60_000)
+                assertEquals(waits, expectsContinue(r), "'$body', read")
+                val sent = listOf(if (waits) "x-guarantee, 100-continue" else "x-guarantee")
+                assertEquals(sent, h1Lines(r), "'$body', read: HTTP/1.1")
+                assertEquals(sent, hxFields(r), "'$body', read: HTTP/2 and HTTP/3")
+            }
+            for ((declared, waits) in listOf("0" to false, "00" to false, "3" to true)) {
+                val r = request(listOf("100-continue"), "", declared = declared, streamed = true)
+                assertEquals(waits, expectsContinue(r), "declared $declared")
+                assertEquals(if (waits) listOf("100-continue") else emptyList(), h1Lines(r), "declared $declared: HTTP/1.1")
+                assertEquals(if (waits) listOf("100-continue") else emptyList(), hxFields(r), "declared $declared: HTTP/2 and HTTP/3")
             }
         }
 

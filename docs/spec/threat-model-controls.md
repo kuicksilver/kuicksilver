@@ -481,7 +481,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>215 controls in 63 test classes</summary>
+<details><summary>216 controls in 63 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientBodyCancellationTest`: `negative_aBodyThatCancelsItselfFailsTheCallWithItsReasonH1`, `negative_aCancelledCallWithABodyStaysCancelledH1`
@@ -493,7 +493,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ClientWebTransportTest`: `negative_proxyRefused`
 - `DeclaredLengthOutputTest`: `negative_aFlushPastTheLengthHandsNothingOn`, `negative_aNegativeLengthIsRefused`, `negative_anEndBeforeTheLengthFailsTheInnerChannel`, `negative_anEndPastTheLengthFails`, `negative_anEndWithUnflushedBytesShortOfTheLengthFails`, `negative_zeroLengthTakesNoByte`
 - `EarlyDataTest`: `negative_the425CarriesTheServersOwnFields`
-- `ExpectFieldTest`: `negative_h1A417ToAnotherExpectationIsTheAnswer`, `negative_h2A417ToAnotherExpectationIsTheAnswer`, `negative_h3A417ToAnotherExpectationIsTheAnswer`, `negative_onlyTheContinueExpectationIsWaitedForAndDropped`
+- `ExpectFieldTest`: `negative_aStreamedBodyKnownToBeEmptyExpectsNoContinue`, `negative_h1A417ToAnotherExpectationIsTheAnswer`, `negative_h2A417ToAnotherExpectationIsTheAnswer`, `negative_h3A417ToAnotherExpectationIsTheAnswer`, `negative_onlyTheContinueExpectationIsWaitedForAndDropped`
 - `FieldListsTest`: `negative_elementsSurviveEmptyElementsOwsAndLineSplits`
 - `H1AfterResponseTest`: `negative_connectionListsFollowTheListRules`
 - `H1CancelledBodyCopyTest`: `negative_aChunkedRequestBodyCutInsideAChunkFailsForTheHandler`, `negative_aContentLengthRequestBodyCutByACancellationFailsForTheHandler`

@@ -188,12 +188,13 @@ internal suspend fun writeHeaders(
  * Whether the request goes out with a 100-continue expectation: only with content, which then waits for the server's
  * answer, and not on the request sent again after a 417 to it. That expectation alone: "The only expectation defined by
  * this specification is "100-continue"" (RFC 9110 section 10.1.1, in any case), so for another one the content does not
- * wait and a 417 is the call's answer.
+ * wait and a 417 is the call's answer. The content's length is the one the head carries ([framingLength]), so a body
+ * [prepareFirstContact] read and found empty expects nothing.
  */
 internal fun expectsContinue(request: HttpRequestData): Boolean =
     request.headers.getAll(HttpHeaders.Expect)?.any { line -> expectationsOf(line).any(::isContinue) } == true &&
         !request.attributes.contains(ExpectationFailedKey) &&
-        declaredContentLength(request) != "0"
+        framingLength(request)?.toLongOrNull() != 0L
 
 /**
  * The Expect value [value] of [request] as it goes out, over every protocol: as given, but without its 100-continue member
