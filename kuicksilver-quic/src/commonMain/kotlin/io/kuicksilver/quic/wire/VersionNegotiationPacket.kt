@@ -33,12 +33,16 @@ internal object VersionNegotiationPacket {
         return w.pos
     }
 
-    /** The versions listed after the CIDs of a VN packet. */
+    /**
+     * The versions listed after the CIDs of a VN packet, or null for a packet the receiver ignores: "An endpoint MUST ignore a packet
+     * that contains no Supported Version fields or contains a truncated Supported Version value" (RFC 8999 section 6).
+     */
     fun versions(
         buf: PacketBuffer,
         off: Int,
         end: Int,
-    ): IntArray {
+    ): IntArray? {
+        if (end <= off || (end - off) % 4 != 0) return null
         val n = (end - off) / 4
         val r = WireReader(buf, off, end)
         return IntArray(n) { r.u32().toInt() }

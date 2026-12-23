@@ -236,13 +236,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-9"></a>3.9 Version and protocol downgrade
 
-<details><summary>27 controls in 16 test classes</summary>
+<details><summary>29 controls in 16 test classes</summary>
 
 - `CioToServerTlsTest`: `negative_tls12OnlyClientGetsProtocolVersionAlert`
 - `ClientTls12DowngradeTest`: `negative_tls13OnlyClientNeverSpeaksTls12`
 - `ClientTls12KslServerTest`: `negative_tls12ServerWithoutEmsIsRefused`
 - `ClientVersionLatchTest`: `negative_aSpoofedInitialOfTheOriginalVersionDoesNotSwitchBack`, `negative_anInitialThatFailsToDecryptChangesNoVersion`
-- `ClientVersionNegotiationTest`: `negative_secondVnIgnored`, `negative_theRestartedAttemptPresentsNoTokenOfTheFirstVersion`, `negative_versionNegotiationAfterRetryIgnored`
+- `ClientVersionNegotiationTest`: `negative_secondVnIgnored`, `negative_theRestartedAttemptPresentsNoTokenOfTheFirstVersion`, `negative_versionNegotiationAfterRetryIgnored`, `negative_versionNegotiationWithATruncatedVersionIsIgnored`, `negative_versionNegotiationWithoutVersionsIsIgnored`
 - `ConnectionCoreHandshakeGapsTest`: `negative_versionNegotiationAfterAServerPacketIsIgnored`
 - `EndpointCoreTest`: `negative_aServerConnectionIgnoresVersionNegotiation`
 - `KeyExchangeGroupsCoreTest`: `negative_noCommonGroupCloses0x0128`

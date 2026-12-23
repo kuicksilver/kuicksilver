@@ -219,16 +219,11 @@ internal class PacketReceiver(
                 continue
             }
             if (hv.isVersionNegotiation) {
-                if (c.localCid.contentEquals(data, hv.dcidOff, hv.dcidLen) &&
+                val offered = VersionNegotiationPacket.versions(data, hv.scidOff + hv.scidLen, length)
+                if (offered != null && c.localCid.contentEquals(data, hv.dcidOff, hv.dcidLen) &&
                     c.odcid.contentEquals(data, hv.scidOff, hv.scidLen)
                 ) {
-                    c.onVersionNegotiation(
-                        VersionNegotiationPacket.versions(
-                            data,
-                            hv.scidOff + hv.scidLen,
-                            length,
-                        ),
-                    )
+                    c.onVersionNegotiation(offered)
                 } else {
                     c.datagramsDropped++
                 }

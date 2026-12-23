@@ -1974,6 +1974,24 @@
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ClientVersionNegotiationTest.kt"
        ]
+      },
+      {
+       "name": "ClientVersionNegotiationTest.negative_versionNegotiationWithoutVersionsIsIgnored",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ClientVersionNegotiationTest.kt"
+       ]
+      },
+      {
+       "name": "ClientVersionNegotiationTest.negative_versionNegotiationWithATruncatedVersionIsIgnored",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ClientVersionNegotiationTest.kt"
+       ]
+      },
+      {
+       "name": "ClientVersionNegotiationTest.aWellFormedVersionNegotiationAfterAnIgnoredOneCounts",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ClientVersionNegotiationTest.kt"
+       ]
       }
      ],
      "verify": [
