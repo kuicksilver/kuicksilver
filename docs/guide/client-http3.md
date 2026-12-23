@@ -423,7 +423,8 @@ What the engine does:
 - a migration itself neither marks the alternative broken nor forgets marks, but while `network { networkId }` is not set the
   network the factories follow (`Http3ConnectionMigration.networks`) is the engine's network: a new one gives
   alternatives marked broken on the old one a fresh chance, drops the alternatives without `persist=1` (RFC 7838 section
-  2.2) and flushes the HTTPS record cache, as a `networkId` change does, within the limits of the platform's handle
+  2.2), flushes the HTTPS record cache and moves new requests to new TCP connections (idle HTTP/1.1 and HTTP/2 connections
+  are closed, those in use finish their calls and are not reused), as a `networkId` change does, within the limits of the platform's handle
   ([Discovery and Alt-Svc](#discovery-and-alt-svc)). A `networkId` that is set wins.
 
 A WebSocket over HTTP/3 (RFC 9220) is one stream of a pooled connection, so it moves with it: the session carries on

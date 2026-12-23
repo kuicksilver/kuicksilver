@@ -538,6 +538,33 @@ class ConnectionPoolTest {
             assertEquals(0, p.routeCount)
         }
 
+    @Test fun negative_connectionsOfAnEarlierNetworkAreNotReused() =
+        test {
+            val p = pool(maxPerRoute = 2)
+            val idle = p.get("a")
+            val used = p.get("a")
+            p.release(idle)
+            val before = p.network
+            p.onNetworkChanged()
+            assertTrue(idle.closed)
+            assertTrue(!used.closed, "its exchange goes on")
+            // dialled before the change, adopted after it
+            assertNull(p.acquire("a"))
+            val late = FakeConn("a", now).also { p.adopt(it, before) }
+            val waiter = async { p.acquire("a") }
+            while (p.waiterCount < 1) yield()
+            assertEquals(false, p.release(used))
+            assertTrue(used.closed)
+            assertNull(waiter.await(), "a waiter gets a permit, not the old connection")
+            assertEquals(false, p.release(late))
+            assertTrue(late.closed)
+            val fresh = FakeConn("a", now).also { p.adopt(it) }
+            assertEquals(true, p.release(fresh))
+            assertSame(fresh, p.acquire("a"))
+            fresh.close()
+            assertEquals(0, p.liveCount)
+        }
+
     @Test fun closingTheIdleConnectionsOfARouteLeavesTheOthers() =
         test {
             val p = pool()

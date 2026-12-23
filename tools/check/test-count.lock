@@ -2970,6 +2970,14 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.slowConsumerOverH2
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.slowConsumerOverH3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTcpPoolTest.aRequestWaitsForTheHttp2ConnectionThatGoesIdle
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTcpPoolTest.negative_aConnectionDialledBeforeANetworkChangeServesOneRequest
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTcpPoolTest.negative_aConnectionInUseAcrossANetworkChangeIsNotKept
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTcpPoolTest.negative_aDialToOneEndpointDoesNotHoldUpAnother
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTcpPoolTest.negative_aNetworkChangeEndsTheIdleHttp11Connections
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTcpPoolTest.negative_aNetworkChangeMovesNewRequestsToANewHttp2Connection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTcpPoolTest.negative_aRequestOfTheNewNetworkDoesNotWaitForAnOldDial
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTcpPoolTest.negative_aSilentPooledConnectionTakesTheIdleOnesWithIt
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTcpPoolTest.negative_anOldDialThatFailsAfterANetworkChangeFailsOnlyItsRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTcpPoolTest.negative_connectionsInUseMakeNoRoom
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTcpPoolTest.negative_idleHttp2ConnectionsMakeRoomForANewOrigin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTcpPoolTest.negative_theRepeatOfAStaleConnectionGoesOnANewOne
@@ -3140,6 +3148,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPool
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.negative_aWaiterGetsNoExpiredIdleConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.negative_anIdleConnectionPastTheIdleTimeoutIsNotHandedOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.negative_connectionsIdleElsewhereMakeRoom
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.negative_connectionsOfAnEarlierNetworkAreNotReused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.permitWhoseConnectFailedComesBack
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.releaseWithWaitersOfOtherRoutesFreesTheSlot
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.shutdownFailsWaitersAndClosesIdle
@@ -3802,6 +3811,9 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2ParallelU
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2PoolTest.aConnectionWithoutTheServersSettingsIsNotTaken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2PoolTest.aDialMayStartWhenOnlyAnExpiredConnectionIsLeft
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2PoolTest.negative_aConnectionIdlePastTheTimeoutIsNotUsed
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2PoolTest.negative_aConnectionOfAnEarlierNetworkIsNotRegistered
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2PoolTest.negative_aNetworkChangeRetiresTheConnectionsAndLetsGoOfTheDials
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2PoolTest.negative_onlyADialToTheSameTargetIsJoined
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2PoolTest.theOldestIdleConnectionIsTakenAndNoneInUse
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2RefusedRoutesTest.aMarkIsItsRoutesAlone
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h2.H2RefusedRoutesTest.aRefusalAfterThePeriodDoublesIt

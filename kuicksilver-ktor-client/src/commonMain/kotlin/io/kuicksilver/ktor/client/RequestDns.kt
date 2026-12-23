@@ -113,6 +113,19 @@ internal class RequestDns private constructor(
     ): RequestDns = RequestDns(resolveFamily, nat64, newSort, lock, answers, null, familyEvents, ech, host to port, echRoutes)
 
     /**
+     * Where a connection through this view goes when that is not [host] and [port] themselves: the endpoint of the origin's
+     * HTTPS records ([connectTo], [tunnelTo]); null: the origin.
+     */
+    fun targetOf(
+        host: String,
+        port: Int,
+    ): String? {
+        val (h, p) = endpoint ?: tunnelTarget ?: return null
+        val name = asciiLowercase(h).removeSuffix(".")
+        return if (p == port && name == asciiLowercase(host).removeSuffix(".")) null else "$name:$p"
+    }
+
+    /**
      * The ECH route of a connection through this view for [originHost]: the endpoint's ([connectTo]), else the one of the
      * request for that origin, made once from [initial] (the configured list of the host) and shared by the request's
      * connections, so the request retries after a rejection once (RFC 9849 section 6.1.6, [EchRoute]).

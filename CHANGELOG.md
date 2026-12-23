@@ -191,6 +191,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: after a network change the engine sees (`network { networkId }`, or the networks `http3 { migration }`
+  follows) new requests go on new TCP connections. Idle HTTP/1.1 and HTTP/2 connections are closed, those in use finish
+  their calls and are not reused, and no request waits for a connect that began on the old network. Before, requests went
+  on the old network's connections and waited for the socket timeout, one connection after another. A pooled HTTP/1.1
+  connection that stays silent for a whole socket timeout now takes the route's other idle connections with it.
+- Ktor client: a request that an HTTPS record sends to one endpoint of an origin no longer waits for, or fails with, another
+  request's connect to a different endpoint of it.
 - Ktor client: when `pool { maxConnections }` is reached, the connection idle for longest is closed to make room whether it
   carries HTTP/1.1 or HTTP/2. Idle HTTP/2 connections kept their slots for `idleTimeout`, and requests to a new origin
   failed with `ConnectTimeoutException` meanwhile. With thousands of routes waiting, a freed connection no longer costs a

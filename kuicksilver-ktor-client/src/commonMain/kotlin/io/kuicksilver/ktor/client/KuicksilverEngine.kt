@@ -1137,7 +1137,7 @@ internal class KuicksilverEngine(
     /**
      * A new network (`networkId`, else the networks `http3 { migration }` follows) forgets broken marks, QUIC confirmation,
      * the resumption backoff, the HTTP_1_1_REQUIRED routes, the HTTPS records, the NAT64 prefixes ([Nat64]), the kept name lookups and, if asked, non-persistent alternatives (RFC
-     * 7838 section 2.2). The first network the engine sees
+     * 7838 section 2.2), and takes no new request on a TCP connection of the old one ([H1Pool.onNetworkChanged]). The first network the engine sees
      * is compared with the one the store's entries were learned on ([AltSvcStore.networkId], kept across restarts by
      * [FileAltSvcStore]) when it comes from `networkId`. A network of the followed source has no identity that is stable
      * across restarts (an Android network handle is a number the system reuses, an Apple path key an interface), so it is
@@ -1225,6 +1225,8 @@ internal class KuicksilverEngine(
                         proxies.onNetworkChanged() // the answers (a PAC script's included) and a WPAD detection that found nothing
                         httpsRecords?.onNetworkChanged()
                         Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
+                        // last: a request that waited for one of these connections dials with nothing of the old network left
+                        h1.onNetworkChanged()
                     }
                 } else if (flushRecords) {
                     withContext(NonCancellable) {

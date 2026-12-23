@@ -17,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -118,5 +119,69 @@ class H2PoolTest {
             val p = pool()
             connect("a", p, server = false)
             assertNull(p.takeOldest(Long.MAX_VALUE))
+        }
+
+    @Test fun negative_aNetworkChangeRetiresTheConnectionsAndLetsGoOfTheDials() =
+        runTest {
+            val p = pool()
+            val idle = connect("a", p)
+            val used = connect("b", p)
+            assertTrue(used.client.tryReserve()) // a request that has its stream but did not open it yet
+            val old = assertIs<H2Pool.DialStart.Dialer>(p.tryStartDial("c", p.version("c"))).dial
+            val join = assertIs<H2Pool.DialStart.Join>(p.tryStartDial("c", p.version("c")))
+            val signal = p.watch("b")
+            val seen = signal.value
+            p.onNetworkChanged()
+            assertEquals(0, p.connectionCount)
+            assertTrue(signal.value > seen, "whoever waits for a stream looks again")
+            assertTrue(join.dial.isCompleted)
+            assertNull(join.dial.await(), "no failure: it looks again and dials itself")
+            runCurrent()
+            assertTrue(idle.client.isClosed)
+            assertFalse(used.client.tryReserve())
+            val stream = used.client.open("GET", "https", "b", "/", emptyList(), endStream = true)
+            runCurrent()
+            assertFalse(used.client.isClosed, "the request it was reserved for goes on")
+            stream.release()
+            runCurrent()
+
+            // the new network's dial of the route is not ended by the old one's end
+            val new = assertIs<H2Pool.DialStart.Dialer>(p.tryStartDial("c", p.version("c"))).dial
+            p.endDial(old, null, IllegalStateException("late"))
+            val joined = assertIs<H2Pool.DialStart.Join>(p.tryStartDial("c", p.version("c")))
+            assertSame(new.outcome, joined.dial)
+            assertFalse(joined.dial.isCompleted)
+            p.endDial(new, null, IllegalStateException("new"))
+            assertEquals("new", joined.dial.await()?.message)
+            p.unwatch("b")
+            assertEquals(0, p.routeCount)
+        }
+
+    @Test fun negative_aConnectionOfAnEarlierNetworkIsNotRegistered() =
+        runTest {
+            val p = pool()
+            val c = connect("a")
+            assertFalse(p.register(c) { false })
+            assertNull(p.reserve("a"))
+            assertEquals(0, p.routeCount)
+            assertTrue(p.register(c) { true })
+            assertNotNull(p.reserve("a"))
+        }
+
+    /** Dials of one route are told apart by where they go: only a dial to the same target is waited for. */
+    @Test fun negative_onlyADialToTheSameTargetIsJoined() =
+        runTest {
+            val p = pool()
+
+            fun start(target: String?) = p.tryStartDial("a", p.version("a"), target)
+            val origin = assertIs<H2Pool.DialStart.Dialer>(start(null)).dial
+            val one = assertIs<H2Pool.DialStart.Dialer>(start("svc1:443")).dial
+            assertSame(origin.outcome, assertIs<H2Pool.DialStart.Join>(start(null)).dial)
+            assertSame(one.outcome, assertIs<H2Pool.DialStart.Join>(start("svc1:443")).dial)
+            p.endDial(one, null, IllegalStateException("one"))
+            assertFalse(origin.outcome.isCompleted)
+            assertIs<H2Pool.DialStart.Dialer>(start("svc1:443"))
+            p.endDial(origin, null)
+            assertIs<H2Pool.DialStart.Dialer>(start(null))
         }
 }

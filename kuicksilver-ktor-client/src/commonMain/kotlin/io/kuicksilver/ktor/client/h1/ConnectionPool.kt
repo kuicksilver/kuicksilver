@@ -52,6 +52,9 @@ internal abstract class PooledConnection(
     internal var idleOlder: PooledConnection? = null
     internal var idleNewer: PooledConnection? = null
 
+    /** The network it was dialled on ([ConnectionPool.network]); set by [ConnectionPool.adopt]. */
+    internal var network: Long = 0
+
     /** Whether [close] ran. */
     val closed: Boolean get() = closedFlag.load() != 0
 
@@ -181,7 +184,7 @@ internal fun interface IdleElsewhere {
  * idle connections ([IdleElsewhere] included), the oldest idle one is closed to make room. Idle connections expire after
  * [PoolLimits.idleTimeoutMillis] ([evictExpired]) and are never reused past it or past [PoolLimits.maxLifetimeMillis]; a
  * route without connections or waiters is dropped from the map at once, so the map is bounded by the live connections and
- * waiters.
+ * waiters. Connections dialled before the network changed ([onNetworkChanged]) finish what they carry and are not reused.
  *
  * Every state change runs under a [SpinLock] and never suspends; connections are closed and waiters resumed outside it
  * (a waiter on `Dispatchers.Unconfined` resumes inline and may enter the pool again at once).
@@ -228,6 +231,14 @@ internal class ConnectionPool<C : PooledConnection>(
     /** The ends of the list of every route's idle connections in the order they went idle ([PooledConnection.idleNewer]). */
     private var idleOldest: PooledConnection? = null
     private var idleNewest: PooledConnection? = null
+
+    /**
+     * Counts the network changes ([onNetworkChanged]). A dial reads it as it begins and gives it to [adopt]: a connection
+     * dialled on an earlier network serves the request it was opened for and is not kept.
+     */
+    @kotlin.concurrent.Volatile
+    var network: Long = 0
+        private set
 
     /** Waiters and idle connections looked at under the lock so far (tests: what a release costs). */
     internal var examinedForTest: Long = 0
@@ -322,10 +333,30 @@ internal class ConnectionPool<C : PooledConnection>(
     /**
      * Accounts [c], opened under a permit from [acquire]; from now on its [PooledConnection.close] gives the slot back. It
      * may be of another kind than [C] (an HTTP/2 connection in the HTTP/1.1 pool): such a one holds its slot until it is
-     * closed and is never released to the idle list.
+     * closed and is never released to the idle list. [network] is the pool's [ConnectionPool.network] as its dial began.
      */
-    fun adopt(c: PooledConnection) {
+    fun adopt(
+        c: PooledConnection,
+        network: Long = this.network,
+    ) {
+        c.network = network
         c.pool = this
+    }
+
+    /**
+     * The device moved to another network: the idle connections are closed, and those in use are not reused once their
+     * exchange is over ([release]). Requests that wait are served with what that frees.
+     */
+    fun onNetworkChanged() {
+        val toClose = ArrayList<PooledConnection>()
+        val served = ArrayList<Waiter<C>>()
+        lock.withLock {
+            network++
+            for (r in routes.values.toList()) dropIdle(r, toClose)
+            dispatch(toClose, served)
+        }
+        resumeAll(served)
+        closeAll(toClose)
     }
 
     /**
@@ -369,7 +400,7 @@ internal class ConnectionPool<C : PooledConnection>(
 
     /**
      * [c] finished an exchange and may be reused: it goes to the first waiter of its route, else to the idle list; it is
-     * closed instead when it is no longer open, past its lifetime, beyond the idle limit, or when
+     * closed instead when it is no longer open, past its lifetime, of an earlier network, beyond the idle limit, or when
      * other routes wait for room under the total limit. Returns whether it stays open (handed to a waiter or kept idle).
      */
     fun release(c: C): Boolean {
@@ -385,7 +416,7 @@ internal class ConnectionPool<C : PooledConnection>(
         val kept =
             lock.withLock {
                 val r = routes[c.route]
-                if (shutDown || r == null || !openAtRelease || !c.isOpen || pastLifetime(c, now())) {
+                if (shutDown || r == null || !openAtRelease || !c.isOpen || c.network != network || pastLifetime(c, now())) {
                     toClose += c
                     return@withLock false
                 }

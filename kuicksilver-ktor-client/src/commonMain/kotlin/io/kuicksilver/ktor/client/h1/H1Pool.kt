@@ -839,6 +839,15 @@ internal class H1Pool(
     /** Limits, keep-alive and idle expiry; internal for tests. */
     internal val pool = ConnectionPool<H1Connection>(config.poolLimits(), idleWatchers, h2, clock)
 
+    /**
+     * The device moved to another network: connections over the old one may be dead without a word. Idle ones are closed,
+     * those in use finish what they carry and are not reused, and a new request waits for no dial of the old network.
+     */
+    fun onNetworkChanged() {
+        pool.onNetworkChanged() // first: it tells the networks apart, which registering an HTTP/2 connection asks for
+        h2.onNetworkChanged()
+    }
+
     /** An HTTP/2 connection of [route] changed: whoever watches the route is told, then a request that waits for its slot. */
     private fun h2Changed(route: String) {
         h2.bump(route)
@@ -1336,8 +1345,15 @@ internal class H1Pool(
                             beforeDialForTest?.invoke()
                             // the dial in flight is taken with the decision, under one lock (rv-plat15 MINOR-1): read after
                             // it, a dial that failed between would be missed, and the request would dial the dead address
-                            val start = if (offerH2 && signal != null) h2.tryStartDial(key, seen!!) else null
-                            if (start != null && start !== H2Pool.DialStart.Dialer) {
+                            val start =
+                                if (offerH2 &&
+                                    signal != null
+                                ) {
+                                    h2.tryStartDial(key, seen!!, dns.targetOf(data.url.host, data.url.port))
+                                } else {
+                                    null
+                                }
+                            if (start != null && start !is H2Pool.DialStart.Dialer) {
                                 pool.releasePermit(key)
                                 waitingFor = io.kuicksilver.ktor.client.ConnectStage.H2DialWait
                                 afterDialRefusedForTest?.invoke()
@@ -1349,7 +1365,8 @@ internal class H1Pool(
                                 waitingFor = null
                                 continue
                             }
-                            val dialer = start != null
+                            val dial = start?.dial
+                            val network = pool.network
                             val opened =
                                 try {
                                     connect(
@@ -1363,7 +1380,7 @@ internal class H1Pool(
                                         connectStarted,
                                         TcpProgress().also { progress = it },
                                     ).also {
-                                        pool.adopt(it)
+                                        pool.adopt(it, network)
                                     }
                                 } catch (e: Throwable) {
                                     pool.releasePermit(key)
@@ -1371,9 +1388,9 @@ internal class H1Pool(
                                     // failure the waiting requests take; a cancellation of this request, an enclosing
                                     // withTimeout's included, abandons the dial, and the next one dials (as H3Pool's
                                     // SetupAbandoned)
-                                    if (dialer) {
+                                    if (dial != null) {
                                         h2.endDial(
-                                            key,
+                                            dial,
                                             null,
                                             e.takeIf {
                                                 it !is CancellationException ||
@@ -1384,7 +1401,7 @@ internal class H1Pool(
                                     throw e
                                 }
                             if (opened is H1Connection) {
-                                if (dialer) h2.endDial(key, false) // the waiting requests connect on their own now
+                                if (dial != null) h2.endDial(dial, false) // the waiting requests connect on their own now
                                 conn = opened
                                 return@attempt
                             }
@@ -1408,7 +1425,8 @@ internal class H1Pool(
                                 }
                                 // our stream first, then the pool: another request cannot take the one stream this request opened for
                                 if (c.client.tryReserve()) {
-                                    h2.register(c)
+                                    // dialled on an earlier network: this request's alone, and it ends with it
+                                    if (!h2.register(c) { pool.network == network }) c.client.retire()
                                     stream = c
                                     return@attempt
                                 }
@@ -1447,7 +1465,7 @@ internal class H1Pool(
                                     )
                                 }
                             } finally {
-                                if (dialer) h2.endDial(key, true)
+                                if (dial != null) h2.endDial(dial, true)
                             }
                         }
                     } finally {
@@ -2274,6 +2292,10 @@ internal class H1Pool(
                 // nor is a WebSocket handshake the server did not answer within the connect timeout.
                 // `failure !is TlsException` is intentionally not reached for a TLS failure read through the connection's channel
                 // (it arrives wrapped): a TLS failure on a reused connection is the stale-connection case this retry is for
+                // a pooled connection that stayed silent for the whole socket timeout may be on a path that is gone without a
+                // word (a NAT that forgot it): the route's other idle connections went over the same one. The call fails as
+                // before, the next does not meet them one after another
+                if (reused && failure is SocketTimeoutException && !hold.given) pool.closeIdle(key)
                 // It is the call's one repeat of a request that went out (claimSentRepeat): after another one (HTTP/3's
                 // fallback, an endpoint's repeat) the closed connection is the call's failure (RFC 9110 section 9.2.2)
                 // A connection already given back was not closed: the response came, and the failure is of its hand-over

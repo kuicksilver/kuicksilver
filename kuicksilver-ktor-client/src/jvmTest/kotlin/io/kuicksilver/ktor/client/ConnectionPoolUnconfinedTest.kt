@@ -85,7 +85,19 @@ class ConnectionPoolUnconfinedTest {
             val p =
                 io.kuicksilver.ktor.client.h2
                     .H2Pool(PoolLimits(10, 1, 1, 300_000, Long.MAX_VALUE)) { 0L }
-            for (change in listOf<(io.kuicksilver.ktor.client.h2.H2Pool) -> Unit>({ it.bump("r") }, { it.endDial("r", null) })) {
+            val dial =
+                io.kuicksilver.ktor.client.h2.H2Pool
+                    .Dial("r", null)
+            val changes =
+                listOf<(io.kuicksilver.ktor.client.h2.H2Pool) -> Unit>(
+                    { it.bump("r") },
+                    { it.endDial(dial, null) },
+                    {
+                        it.tryStartDial("r", it.version("r"))
+                        it.onNetworkChanged()
+                    },
+                )
+            for (change in changes) {
                 val signal = p.watch("r")
                 val seen = p.version("r")
                 val waiter =

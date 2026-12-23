@@ -16,6 +16,8 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.http2.runtime.H2ServerStream
+import io.kuicksilver.ktor.client.dns.SvcbRecord
+import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -24,7 +26,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.fetchAndIncrement
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -34,8 +38,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The engine's TCP connections when the pool is full and when the server closed pooled ones: which connection a request
- * gets, against servers on loopback.
+ * The engine's TCP connections when the network changes, when the pool is full, and when the server closed pooled ones:
+ * which connection a request gets, against servers on loopback.
  */
 class ClientTcpPoolTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -60,6 +64,198 @@ class ClientTcpPoolTest {
             output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: ${text.length}\r\n\r\n$text")
         }
     }
+
+    // ---- a network change ----
+
+    /** An idle HTTP/1.1 connection of the old network is closed, not reused; the same network again keeps it. */
+    @Test fun negative_aNetworkChangeEndsTheIdleHttp11Connections() =
+        clientTest {
+            tlsH1WithSilentUdp(silentUdp = false, handler = { i, input, output -> answerAll(input, output, "c$i") }) { port ->
+                val network = AtomicReference("wifi")
+                testClient(engine = { network { networkId = { network.load() } } }).use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    assertEquals(listOf("c0", "c0"), List(2) { c.get(url).bodyAsText() })
+                    network.store("cellular")
+                    assertEquals(listOf("c1", "c1"), List(2) { c.get(url).bodyAsText() })
+                    network.store("wifi") // back again is another change
+                    assertEquals("c2", c.get(url).bodyAsText())
+                    assertEquals(1, h1(c).pool.liveCount)
+                }
+            }
+        }
+
+    /** A connection in use when the network changes finishes its exchange and is not kept. */
+    @Test fun negative_aConnectionInUseAcrossANetworkChangeIsNotKept() =
+        clientTest {
+            val arrived = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            tlsH1WithSilentUdp(silentUdp = false, handler = { i, input, output ->
+                while (readRequest(input).isNotEmpty()) {
+                    if (i == 0 && !gate.isCompleted) {
+                        arrived.complete(Unit)
+                        gate.await()
+                    }
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nc$i")
+                }
+            }) { port ->
+                val network = AtomicReference("wifi")
+                testClient(engine = { network { networkId = { network.load() } } }).use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    coroutineScope {
+                        val running = async { c.get(url).bodyAsText() }
+                        arrived.await()
+                        network.store("cellular")
+                        assertEquals("c1", c.get(url).bodyAsText())
+                        gate.complete(Unit)
+                        assertEquals("c0", running.await(), "the running exchange is not cut")
+                    }
+                    assertEquals("c1", c.get(url).bodyAsText())
+                    assertEquals(1, h1(c).pool.liveCount, "the old network's connection was not kept")
+                }
+            }
+        }
+
+    /** An HTTP/2 connection of the old network finishes its streams, takes no new one and closes with the last. */
+    @Test fun negative_aNetworkChangeMovesNewRequestsToANewHttp2Connection() =
+        clientTest {
+            val arrived = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            tlsH2WithSilentUdp(onRequest = { i, r ->
+                if (r.path == "/slow") {
+                    arrived.complete(Unit)
+                    gate.await()
+                }
+                ok(r, "c$i")
+            }) { port, log ->
+                val network = AtomicReference("wifi")
+                testClient(engine = { network { networkId = { network.load() } } }).use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    assertEquals("c0", c.get(url).bodyAsText())
+                    coroutineScope {
+                        val running = async { c.get(url + "slow").bodyAsText() }
+                        arrived.await()
+                        network.store("cellular")
+                        assertEquals(listOf("c1", "c1"), List(2) { c.get(url).bodyAsText() })
+                        assertTrue(log.ended.tryReceive().isFailure, "the running stream keeps the old connection open")
+                        gate.complete(Unit)
+                        assertEquals("c0", running.await())
+                    }
+                    assertEquals(0, withTimeout(10.seconds) { log.ended.receive() }, "it closed with its last stream")
+                    assertEquals(1, h1(c).h2.connectionCount)
+                    assertEquals("c1", c.get(url).bodyAsText())
+                }
+            }
+        }
+
+    /**
+     * A request of the new network does not wait for a dial that began before the change: it dials at once, and the old
+     * dial's request, when that comes late, takes the new network's connection.
+     */
+    @Test fun negative_aRequestOfTheNewNetworkDoesNotWaitForAnOldDial() =
+        clientTest {
+            tlsH2WithSilentUdp(onRequest = { i, r -> ok(r, "c$i") }) { port, log ->
+                val network = AtomicReference("wifi")
+                testClient(engine = { network { networkId = { network.load() } } }).use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    val dialling = CompletableDeferred<Unit>()
+                    val gate = CompletableDeferred<Unit>()
+                    val dials = AtomicInt(0)
+                    h1(c).afterH2StartForTest = { _, _ ->
+                        if (dials.fetchAndIncrement() == 0) {
+                            dialling.complete(Unit)
+                            gate.await()
+                        }
+                    }
+                    val waiting = CompletableDeferred<Unit>()
+                    h1(c).afterDialRefusedForTest = { waiting.complete(Unit) }
+                    coroutineScope {
+                        val old = async { c.get(url).bodyAsText() }
+                        dialling.await()
+                        val joined = async { c.get(url).bodyAsText() }
+                        waiting.await() // it waits for the old network's dial
+                        network.store("cellular")
+                        assertEquals("c1", c.get(url).bodyAsText(), "a request of the new network")
+                        assertEquals("c1", joined.await(), "the one that waited looks again")
+                        gate.complete(Unit)
+                        assertEquals("c1", old.await())
+                    }
+                    assertEquals(0, withTimeout(10.seconds) { log.ended.receive() }, "the old dial's connection is closed")
+                    assertEquals("c1", c.get(url).bodyAsText())
+                    assertEquals(1, h1(c).h2.connectionCount)
+                    assertEquals(2, log.acceptCount)
+                }
+            }
+        }
+
+    /** A connection whose dial began before the change serves the request that began it, and nothing after it. */
+    @Test fun negative_aConnectionDialledBeforeANetworkChangeServesOneRequest() =
+        clientTest {
+            tlsH2WithSilentUdp(onRequest = { i, r -> ok(r, "c$i") }) { port, log ->
+                tlsH1WithSilentUdp(silentUdp = false, handler = { _, input, output -> answerAll(input, output, "other") }) { other ->
+                    val network = AtomicReference("wifi")
+                    testClient(engine = { network { networkId = { network.load() } } }).use { c ->
+                        val url = "https://127.0.0.1:$port/"
+                        val dialling = CompletableDeferred<Unit>()
+                        val gate = CompletableDeferred<Unit>()
+                        val dials = AtomicInt(0)
+                        h1(c).afterH2StartForTest = { _, _ ->
+                            if (dials.fetchAndIncrement() == 0) {
+                                dialling.complete(Unit)
+                                gate.await()
+                            }
+                        }
+                        coroutineScope {
+                            val old = async { c.get(url).bodyAsText() }
+                            dialling.await()
+                            network.store("cellular")
+                            assertEquals("other", c.get("https://127.0.0.1:$other/").bodyAsText()) // the engine sees the change
+                            gate.complete(Unit)
+                            assertEquals("c0", old.await(), "the old dial still serves its request")
+                        }
+                        assertEquals(0, withTimeout(10.seconds) { log.ended.receive() }, "and its connection ends with it")
+                        assertEquals(listOf("c1", "c1"), List(2) { c.get(url).bodyAsText() })
+                    }
+                }
+            }
+        }
+
+    /** The old dial fails after the change: only its own request fails, and the newer dial of the route stays the one to wait for. */
+    @Test fun negative_anOldDialThatFailsAfterANetworkChangeFailsOnlyItsRequest() =
+        clientTest {
+            tlsH2WithSilentUdp(onRequest = { i, r -> ok(r, "c$i") }) { port, log ->
+                val network = AtomicReference("wifi")
+                testClient(engine = { network { networkId = { network.load() } } }).use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    val dialling = List(2) { CompletableDeferred<Unit>() }
+                    val gates = List(2) { CompletableDeferred<Unit>() }
+                    val dials = AtomicInt(0)
+                    h1(c).afterH2StartForTest = { _, _ ->
+                        val n = dials.fetchAndIncrement()
+                        if (n < 2) {
+                            dialling[n].complete(Unit)
+                            gates[n].await()
+                        }
+                        if (n == 0) throw kotlinx.io.IOException("the old path is gone")
+                    }
+                    val waiting = CompletableDeferred<Unit>()
+                    coroutineScope {
+                        val old = async { runCatching { c.get(url).bodyAsText() } }
+                        dialling[0].await()
+                        network.store("cellular")
+                        val new = async { c.get(url).bodyAsText() }
+                        dialling[1].await()
+                        gates[0].complete(Unit)
+                        assertEquals("the old path is gone", old.await().exceptionOrNull()?.message)
+                        h1(c).afterDialRefusedForTest = { waiting.complete(Unit) }
+                        val joined = async { c.get(url).bodyAsText() }
+                        waiting.await() // not a third dial: the new network's is still in flight
+                        gates[1].complete(Unit)
+                        assertEquals(listOf("c1", "c1"), listOf(new, joined).awaitAll())
+                    }
+                    assertEquals(2, log.acceptCount)
+                }
+            }
+        }
 
     // ---- a full pool ----
 
@@ -204,6 +400,98 @@ class ClientTcpPoolTest {
                     assertEquals(1, retries.load())
                     assertEquals("c2", c.post(url).bodyAsText(), "nothing stale is left for a request that is never repeated")
                     assertEquals(1, h1(c).pool.liveCount)
+                }
+            }
+        }
+
+    /** A pooled connection that stays silent until the socket timeout takes the route's other idle ones with it. */
+    @Test fun negative_aSilentPooledConnectionTakesTheIdleOnesWithIt() =
+        clientTest {
+            val arrived = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            val gate = CompletableDeferred<Unit>()
+            tlsH1WithSilentUdp(silentUdp = false, handler = { i, input, output ->
+                readRequest(input)
+                arrived.send(Unit)
+                if (i < 2) gate.await()
+                output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nc$i")
+                while (readRequest(input).isNotEmpty()) arrived.send(Unit) // never answers again
+            }) { port ->
+                testClient { install(HttpTimeout) }.use { c ->
+                    val url = "https://127.0.0.1:$port/"
+                    coroutineScope {
+                        val two = List(2) { async { c.get(url).bodyAsText() } }
+                        repeat(2) { arrived.receive() }
+                        gate.complete(Unit)
+                        two.awaitAll()
+                    }
+                    assertEquals(2, h1(c).pool.idleCount)
+                    assertFailsWith<io.ktor.client.network.sockets.SocketTimeoutException> {
+                        c.get(url) { timeout { socketTimeoutMillis = 200 } }
+                    }
+                    assertEquals("c2", c.get(url).bodyAsText())
+                }
+            }
+        }
+
+    // ---- dials to the endpoints of the HTTPS records ----
+
+    /**
+     * A request whose HTTPS records send it to one endpoint does not wait for another request's dial to another endpoint of
+     * the origin (RFC 9113 section 9.1 counts connections by host and port); to the same endpoint it does.
+     */
+    @Test fun negative_aDialToOneEndpointDoesNotHoldUpAnother() =
+        clientTest {
+            tlsH2WithSilentUdp(onRequest = { _, r -> ok(r, "slow") }) { slow, slowLog ->
+                tlsH2WithSilentUdp(onRequest = { _, r -> ok(r, "fast") }) { fast, fastLog ->
+                    val endpoint = AtomicReference(slow)
+                    testClient(Http3Discovery.Auto, engine = {
+                        resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                        connectTimeout = 30.seconds
+                        network {
+                            httpsRecords =
+                                HttpsRecordsForTest { name ->
+                                    listOf(
+                                        SvcbRecord(
+                                            1,
+                                            "svc.server.test",
+                                            listOf("h2"),
+                                            false,
+                                            endpoint.load(),
+                                            emptyList(),
+                                            emptyList(),
+                                            60,
+                                            name,
+                                        ),
+                                    )
+                                }
+                        }
+                    }).use { c ->
+                        val dialling = CompletableDeferred<Unit>()
+                        val gate = CompletableDeferred<Unit>()
+                        val dials = AtomicInt(0)
+                        h1(c).afterH2StartForTest = { _, _ ->
+                            if (dials.fetchAndIncrement() == 0) {
+                                dialling.complete(Unit)
+                                gate.await()
+                            }
+                        }
+                        val waiting = CompletableDeferred<Unit>()
+                        h1(c).afterDialRefusedForTest = { waiting.complete(Unit) }
+                        coroutineScope {
+                            val first = async { c.get("https://server.test/").bodyAsText() }
+                            dialling.await()
+                            val same = async { c.get("https://server.test/").bodyAsText() }
+                            waiting.await() // the same endpoint: it waits for the dial in flight
+                            endpoint.store(fast)
+                            assertEquals("fast", c.get("https://server.test/").bodyAsText())
+                            gate.complete(Unit)
+                            // the first finds the route's connection made meanwhile and closes its own
+                            assertEquals(listOf("fast", "fast"), listOf(first, same).awaitAll())
+                        }
+                        assertEquals(1, slowLog.acceptCount)
+                        assertEquals(1, fastLog.acceptCount)
+                        assertEquals(1, h1(c).h2.connectionCount)
+                    }
                 }
             }
         }
