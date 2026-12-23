@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.tls
 
+import io.ktor.utils.io.readAvailable
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -17,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -209,7 +211,12 @@ class TofuOverlapTest {
             val e = assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { cd.await() } }
             assertIs<VerifyReason.PinMismatch>(e.reason)
             assertTrue(e.chain.isNotEmpty())
-            sd.closeIfMade()
+            // the server's handshake is complete, and what ends its connection is close_notify: a TLS 1.3 client on OpenSSL
+            // can send no error alert after its Finished (docs/spec/rfc/9846.md, section 6.2)
+            val server = withTimeout(10.seconds) { sd.await() }
+            assertEquals(-1, withTimeout(10.seconds) { server.input.readAvailable(ByteArray(1), 0, 1) })
+            assertNull(server.input.closedCause)
+            server.close()
             cache.close()
         }
 }

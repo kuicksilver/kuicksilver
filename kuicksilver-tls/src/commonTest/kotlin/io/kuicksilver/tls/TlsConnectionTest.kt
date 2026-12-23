@@ -1256,8 +1256,12 @@ class TlsServerTest {
                     },
                 )
             val e = assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { pinBad.await() } }
-            pinBadClient.closeIfMade()
             assertIs<VerifyReason.PinMismatch>(e.reason)
+            // refused after the handshake: the client's connection ends with close_notify (docs/spec/rfc/9846.md, section 6.2)
+            val refused = withTimeout(10.seconds) { pinBadClient.await() }
+            assertEquals(-1, withTimeout(10.seconds) { refused.input.readAvailable(ByteArray(1), 0, 1) })
+            assertNull(refused.input.closedCause)
+            refused.close()
         }
 
     /**

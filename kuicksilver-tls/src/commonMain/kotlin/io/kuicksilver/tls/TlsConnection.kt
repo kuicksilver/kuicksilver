@@ -345,7 +345,7 @@ public class TlsConnection private constructor(
         // What follows the last flight is under the same deadline: the re-verification of a resumed session and a Tofu
         // first contact's store run the platform's or the application's code, which may wait on the network, and a
         // server's tickets wait for room on the transport. A refusal decided there stays the failure when the deadline
-        // passes while its alert is being written ([abort]).
+        // passes while its close_notify is being written ([abort]).
         completedWithin(timeout) {
             handshakeLoop()
             handshakeLoopEndedForTest?.invoke(this)
@@ -571,9 +571,15 @@ public class TlsConnection private constructor(
         }
     }
 
-    /** What [abort] refused the completed handshake with, kept for a deadline that passes while its alert leaves. */
+    /** What [abort] refused the completed handshake with, kept for a deadline that passes while its close_notify leaves. */
     private var refusal: TlsException? = null
 
+    /**
+     * Refuses the peer after the handshake completed. The connection ends with `close_notify`, not with the error alert RFC
+     * 9846 section 6.2 asks for (SHOULD): OpenSSL has no way to send one on the established connection of a TLS 1.3 client or
+     * a TLS 1.2 server, and on the other two only internal_error, which does not name a refused certificate
+     * ([canSendFailureAlert]). The peer sees a clean end; the reason is in [e], on this side.
+     */
     private suspend fun abort(e: TlsException): Nothing {
         refusal = e
         lock.withLock { runCatching { Ksl.tcpShutdown(s()) } }
