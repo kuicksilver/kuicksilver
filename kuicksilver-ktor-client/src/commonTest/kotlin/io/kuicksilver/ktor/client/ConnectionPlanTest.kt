@@ -1543,6 +1543,46 @@ class ConnectionPlanTest {
                 sends = 1,
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
+            // a mark says HTTP/3 failed where another path worked: an endpoint whose two setups failed is marked once a later
+            // attempt or the origin served the call, not when nothing did (this device's network may be down), and not for a
+            // name that gave no address
+            Row(
+                "A2 Auto, a dead dual endpoint and a dead origin: no mark",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Dead, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Fails(Throwable::class)),
+                originDead = true,
+                connectTimeout = 500.milliseconds,
+                unmarked = listOf("ep.test"),
+            ),
+            Row(
+                "A2 Auto, a dual endpoint whose TargetName does not resolve: the origin serves, no mark",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.UnresolvedOnce, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                unmarked = listOf("ep.test"),
+            ),
+            Row(
+                "A2 Auto, a dead dual endpoint: the origin serves, one mark for both calls",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Dead, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                connectTimeout = 1500.milliseconds,
+                calls = 2,
+                marked = mapOf("ep.test" to 0),
+            ),
+            Row(
+                "A2 Auto, a dead dual endpoint and one that works: the second serves, the first is marked",
+                Http3Discovery.Auto,
+                listOf(
+                    Endpoint("ep1.test", Ep.Dead, listOf("h3", "h2"), quicOnly = false),
+                    Endpoint("ep2.test", Ep.Live, listOf("h3", "h2"), quicOnly = false),
+                ),
+                listOf(Outcome.Served(null)),
+                connectTimeout = 1500.milliseconds,
+                marked = mapOf("ep1.test" to 0),
+                unmarked = listOf("ep2.test"),
+            ),
             Row(
                 "A3 Auto, reliant, a cached Alt-Svc alternative whose 421 comes after the records phase: no endpoint is tried, and the phase's timeout is the cause (rv-plat12 o_lastfail)",
                 Http3Discovery.Auto,

@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, HTTPS records: an endpoint whose HTTP/3 and TCP connections both failed is marked broken only once another
+  endpoint or the origin served the call, as an endpoint with HTTP/3 alone, and not when its name did not resolve. A call
+  made while the device had no network marked it, and HTTP/3 stayed off for 5 minutes and more after the network was back.
 - Ktor client, HTTPS records: while a cached HTTP/3 alternative is marked broken, a call goes to the records' endpoints in
   their order (RFC 9460 section 3) and over HTTP/3 where they offer it. It went over TCP to the first endpoint with TCP, or
   to the origin, past endpoints whose HTTP/3 worked.

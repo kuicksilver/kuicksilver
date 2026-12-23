@@ -1548,8 +1548,12 @@ internal class KuicksilverEngine(
                 // openOrUnreachable, not a failed endpoint (endpoint-selection.md, row CC); TCP's first, the call's failure
                 if (!setupFailures || e.isCredentialRefusal()) throw e
                 if (h3Failure != null && h3Failure !is CancellationException && h3Failure.isCredentialRefusal()) throw h3Failure
-                settleLostQuic(h3Attempt, network, origin, alt, capped) // both failed: QUIC's failure still marks the endpoint broken
-                throw EndpointUnreachable(e)
+                // no mark yet: nothing worked, so HTTP/3's failure says nothing of the endpoint until another path serves
+                // the call (autoWithRecords)
+                val marks =
+                    h3Failure != null && h3Failure !is CancellationException && !isTransientRefusal(h3Failure) &&
+                        !resumptionOnly(h3Failure) && !timeoutUnderCap(h3Failure, capped)
+                throw EndpointUnreachable(e, marks, h3Failure)
             }
         // the TCP side is HTTP/2 when the server picked h2 in ALPN
         val winner =
@@ -2086,7 +2090,7 @@ internal class KuicksilverEngine(
         // with one (TCP, or H3Only's HTTP/3 to the origin), it is skipped as an alternative (the engine's mark rule, docs/spec/endpoint-selection.md). Every
         // caller without TCP (H3Only) passes a toOrigin, so a request that is not SVCB-reliant always has the origin
         val noOtherPath = echReliant
-        // the endpoints over QUIC alone that failed in this call, marked broken once another way served it (BrokenAltSvc:
+        // the endpoints over QUIC alone, and those with TCP too whose setups both failed, in this call: marked broken once another way served it (BrokenAltSvc:
         // HTTP/3 failed where another path worked), so the next calls do not wait on them again: only for a failure that
         // says the endpoint does not work (EndpointUnreachable.marks), not for a TargetName that did not resolve
         val failedAlone = ArrayList<Pair<String, Throwable>>()
@@ -2195,12 +2199,15 @@ internal class KuicksilverEngine(
                 // section 3: the non-SVCB connection is never starved)
                 if (a.tcpToOrigin) triedTcp -= ""
                 val cause = e.cause
-                // what h3Alone judged a failure of the endpoint itself (marksAlternativeBroken), never on the origin's own
-                // key, which the origin's own connections are judged under, and not for a name that did not resolve
-                if (h3t != null && tcpDns == null && cause != null && e.marks && altKey(h3t.host, h3t.port) != altKey(url.host, url.port) &&
+                // what h3Alone, or the race whose two setups failed, judged a failure of the endpoint itself
+                // (marksAlternativeBroken), never on the origin's own key, which the origin's own connections are judged
+                // under (but a raced alternative there is marked as without records), and not for a name that did not resolve
+                val h3Failure = if (tcpDns == null) cause else e.h3Failure
+                if (h3t != null && h3Failure != null && e.marks &&
+                    (altKey(h3t.host, h3t.port) != altKey(url.host, url.port) || (a.altSvc && tcpDns != null)) &&
                     dns.resolvedSome(h3t.host)
                 ) {
-                    failedAlone += altKey(h3t.host, h3t.port) to cause
+                    failedAlone += altKey(h3t.host, h3t.port) to h3Failure
                 }
             }
         }
@@ -2921,6 +2928,8 @@ internal class EndpointUnreachable(
     cause: Throwable,
     /** The failure says the endpoint does not work (the engine's mark rule, docs/spec/endpoint-selection.md): it is marked once another way served the call. */
     val marks: Boolean = false,
+    /** HTTP/3's own failure where [cause] is TCP's: both setups of an endpoint with both failed. */
+    val h3Failure: Throwable? = null,
 ) : Exception(cause.message, cause)
 
 /** The shortest `network { httpsRecordWait }` allowed (RFC 9460 section 5.1). */
