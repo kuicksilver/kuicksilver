@@ -17,7 +17,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSecure
 import io.ktor.util.date.GMTDate
 import io.ktor.utils.io.InternalAPI
-import io.ktor.utils.io.discard
 import io.ktor.websocket.RawWebSocket
 import io.kuicksilver.http2.runtime.H2ClientStream
 import io.kuicksilver.http2.runtime.H2StreamOutput
@@ -26,6 +25,7 @@ import io.kuicksilver.ktor.client.EngineEvents
 import io.kuicksilver.ktor.client.HeldTransportEnd
 import io.kuicksilver.ktor.client.WEBSOCKET_CLOSE_WAIT_MILLIS
 import io.kuicksilver.ktor.client.WebSocketLifetime
+import io.kuicksilver.ktor.client.discardToEnd
 import io.kuicksilver.ktor.client.explicitSocketTimeoutMillis
 import io.kuicksilver.ktor.client.h3.H3Pool
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.authority
@@ -330,14 +330,3 @@ private fun isHttp11Required(
             (e is Http2Exception.StreamReset || e is Http2Exception.ConnectionClosed) &&
                 conn.client.goAwayCode == io.kuicksilver.http2.Http2ErrorCode.HTTP_1_1_REQUIRED
         )
-
-/** Reads and drops [input] to its end; a failed input (a reset) ends it too. */
-private suspend fun discardToEnd(input: io.ktor.utils.io.ByteReadChannel) {
-    try {
-        input.discard()
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-        // the stream failed: awaitServerEnd says so
-    }
-}

@@ -3116,6 +3116,10 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPool
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.waiterCancelledDuringShutdownGetsCancellation
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.waitersAreServedInArrivalOrder
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.waitersOfManyRoutesAllComplete
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DiscardToEndTest.negative_aDeadlineThatFiresWithTheInputsCancellationIsTheDeadline
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DiscardToEndTest.negative_anInputSomebodyElseCancelsEndsTheWaitOfAWebSocketsClose
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DiscardToEndTest.negative_somebodyElsesCancellationIsTheInputsFailure
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DiscardToEndTest.negative_theCallersOwnCancellationIsNotTheInputsEnd
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.aCancelledCallerCancelsTheLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.aFamilyDnsIsAskedPerFamily
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.aPlainDnsIsAskedOncePerNameForBothFamilies

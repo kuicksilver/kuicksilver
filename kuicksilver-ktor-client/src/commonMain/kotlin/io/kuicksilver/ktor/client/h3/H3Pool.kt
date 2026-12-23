@@ -22,7 +22,6 @@ import io.ktor.util.AttributeKey
 import io.ktor.util.date.GMTDate
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
-import io.ktor.utils.io.discard
 import io.ktor.utils.io.writer
 import io.ktor.websocket.RawWebSocket
 import io.kuicksilver.http3.Http3Connection
@@ -70,6 +69,7 @@ import io.kuicksilver.ktor.client.coalescingRetired
 import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.connectTimeoutMillis
 import io.kuicksilver.ktor.client.countRepeat
+import io.kuicksilver.ktor.client.discardToEnd
 import io.kuicksilver.ktor.client.echRejectionIn
 import io.kuicksilver.ktor.client.h1.ExpectationFailedKey
 import io.kuicksilver.ktor.client.h1.ORDERLY_CLOSE_TIMEOUT
@@ -4455,17 +4455,6 @@ internal fun quicRaceFailure(attempts: List<Throwable>): Throwable =
 /** This timeout with every failed attempt of the race it ended attached, so the report says what each address did. */
 internal fun <T : Throwable> T.withAttempts(attempts: List<Throwable>): T =
     also { t -> attempts.distinct().forEach { t.addSuppressed(it) } }
-
-/** Reads and drops [input] to its end: true at the peer's FIN, false when it failed (a reset). */
-private suspend fun discardToEnd(input: ByteReadChannel): Boolean =
-    try {
-        input.discard()
-        input.closedCause == null
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-        false
-    }
 
 /**
  * How an HTTP/3 WebSocket's stream ends once its session did, as an HTTP/1.1 connection does

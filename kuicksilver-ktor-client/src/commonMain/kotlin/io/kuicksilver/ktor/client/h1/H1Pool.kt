@@ -52,6 +52,7 @@ import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.connectTimeoutMillis
 import io.kuicksilver.ktor.client.connectTimeoutWhat
 import io.kuicksilver.ktor.client.countRepeat
+import io.kuicksilver.ktor.client.discardToEnd
 import io.kuicksilver.ktor.client.evictEldest
 import io.kuicksilver.ktor.client.h2.H2Conn
 import io.kuicksilver.ktor.client.h2.H2Http11Required
@@ -446,7 +447,7 @@ internal class H1Connection(
             val serverClosed =
                 within(left().milliseconds) {
                     inputDone.join()
-                    drainToEnd(input)
+                    discardToEnd(input)
                     serverClosedForTest?.invoke()
                 }
             onEvent(
@@ -463,7 +464,7 @@ internal class H1Connection(
                 // (the server's input ended without close_notify, or the shutdown above did not wait for the peer)
                 val pumpsStopped = withTimeoutOrNull(ORDERLY_CLOSE_TIMEOUT) { tls.closeAndAwaitPumps() } != null
                 if (serverClosed && pumpsStopped && tcpIn != null) {
-                    within(left().milliseconds) { drainToEnd(tcpIn) }
+                    within(left().milliseconds) { discardToEnd(tcpIn) }
                 }
             }
             // this side's FIN after everything written, then the close
@@ -540,17 +541,6 @@ private val PENDING_ALERT_TIMEOUT = 1.seconds
 
 /** Where a connection made without a pool (a test's) ends a session that owes an alert: nothing waits for it. */
 private val UnpooledEnders = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineName("kuicksilver-end"))
-
-/** Reads and drops [input] to its end; a failed input (a reset, a TLS truncation) ends it too. */
-private suspend fun drainToEnd(input: ByteReadChannel) {
-    try {
-        input.discard()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-        // the input failed: it has ended all the same
-    }
-}
 
 /** The ALPN of the TLS configuration another origin's certificate check uses for an HTTP/2 connection (as a new one offers). */
 private val H2_ALPN = listOf("h2", "http/1.1")

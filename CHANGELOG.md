@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, WebSockets over HTTP/1.1, HTTP/2 and HTTP/3: a connection whose input is cancelled while the close waits for
+  the server's end counts as ended, so the close goes on in order (over TLS with close_notify). The cancellation was taken
+  for the close's own, and the connection was reset.
 - TLS, JVM with ECH: the offline check of a server whose name ECH hid finds a valid chain whatever the order of the
   certificates the server sent and whichever of them are extra (an old and a new certificate of one intermediate,
   cross-certificates; RFC 9846 section 4.5.1), within a fixed bound on its work. It followed the first issuer that fitted
