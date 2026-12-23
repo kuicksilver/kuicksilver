@@ -277,9 +277,12 @@ class ServerWebSocketStopTest {
             endsInOrder(protocol, peer.input) // the session's own answer to that Close is no second one
         }
 
-    /** `ApplicationEngine.stop()`'s defaults leave no time after the grace period. */
+    /**
+     * `ApplicationEngine.stop()`'s defaults leave no time after the grace period: 500 ms both. Longer here, which leaves the
+     * Close a second to arrive in before the cut, not 125 ms; [theCloseGoesOutWithinTheGracePeriod] has the defaults.
+     */
     @Test fun aStopWithoutTimeAfterItsGracePeriodClosesTheSessionToo() =
-        atStop("/ws", grace = 500, timeout = 500) { protocol, peer -> assertEquals(goingAway, frame(peer.input), protocol) }
+        atStop("/ws", grace = 4_000, timeout = 4_000) { protocol, peer -> assertEquals(goingAway, frame(peer.input), protocol) }
 
     @Test fun negative_aClientThatNeverAnswersStillSeesAnEndInOrder() =
         atStop("/ws") { protocol, peer ->
