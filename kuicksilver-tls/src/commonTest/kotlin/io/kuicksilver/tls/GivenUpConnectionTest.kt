@@ -54,15 +54,18 @@ class GivenUpConnectionTest {
     private val ca = TrustConfig.AnchoredCa(listOf(Fixtures.testCa))
     private val otherPins by lazy { TrustConfig.Pinned(setOf(Certificate(TestCerts.proxy).spkiSha256), base = ca) }
 
+    /** Empty at first; asked again as the first contact is stored, it has [stored], another connection's key. */
     private class Store(
+        val stored: SpkiSha256? = null,
         val again: suspend () -> Unit = {},
         val onPut: suspend () -> Unit = {},
     ) : TofuStore {
         private var looks = 0
 
         override suspend fun get(name: String): SpkiSha256? {
-            if (looks++ > 0) again()
-            return null
+            if (looks++ == 0) return null
+            again()
+            return stored
         }
 
         override suspend fun put(
@@ -195,6 +198,19 @@ class GivenUpConnectionTest {
             assertIs<VerifyReason.PinMismatch>(assertIs<TlsException.Verify>(it).reason)
         }
         val (_, read) = run(client(otherPins) { expert { genericAlerts = true } }, KslConst.TLS1_2)
+        assertEquals(HANDSHAKE_FAILURE, read, "genericAlerts")
+    }
+
+    /**
+     * `TrustConfig.Tofu`, and another connection's first contact stored another key while this one's handshake ran: refused as
+     * its pin would be, only later.
+     */
+    @Test fun negative_aFirstContactRefusedAsItIsStoredNamesItsAlertWhereItCan() {
+        val other = Certificate(TestCerts.proxy).spkiSha256
+        bothVersions(BAD_CERTIFICATE, FAILED, { client(TrustConfig.Tofu(Store(other))) }) {
+            assertIs<VerifyReason.PinMismatch>(assertIs<TlsException.Verify>(it).reason)
+        }
+        val (_, read) = run(client(TrustConfig.Tofu(Store(other))) { expert { genericAlerts = true } }, KslConst.TLS1_2)
         assertEquals(HANDSHAKE_FAILURE, read, "genericAlerts")
     }
 

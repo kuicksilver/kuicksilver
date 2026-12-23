@@ -366,7 +366,11 @@ public class TlsConnection private constructor(
             handshakeCompletedForTest?.invoke(this)
             afterHandshake()
             // a Tofu first contact is remembered only now: CertificateVerify, Finished and the checks above passed
-            verification.commitTrust()
+            try {
+                verification.commitTrust()
+            } catch (e: TlsException.Verify) {
+                refuse(e) // another connection's first contact stored another key meanwhile
+            }
             true
         } ?: throw (refusal ?: handshakeTimedOut(config, silentPeer = !handshakeDone && !awaitsVerdict))
         pumpsStarted = true
@@ -614,10 +618,11 @@ public class TlsConnection private constructor(
      * can send one ([canSendFailureAlert]). Elsewhere nothing is sent, and [start] fails the transport. Never close_notify: the
      * peer, whose handshake may have succeeded, would read a complete, empty stream.
      */
-    private suspend fun refuse(reason: VerifyReason): Nothing {
-        val e = TlsException.Verify(reason, presented)
+    private suspend fun refuse(reason: VerifyReason): Nothing = refuse(TlsException.Verify(reason, presented))
+
+    private suspend fun refuse(e: TlsException.Verify): Nothing {
         refusal = e
-        if (lock.withLock { canSendFailureAlert() && Ksl.tcpAbort(s(), config.refusalAlert(reason)) }) {
+        if (lock.withLock { canSendFailureAlert() && Ksl.tcpAbort(s(), config.refusalAlert(e.reason)) }) {
             drainToTransport()
             alertSent = true
         }
