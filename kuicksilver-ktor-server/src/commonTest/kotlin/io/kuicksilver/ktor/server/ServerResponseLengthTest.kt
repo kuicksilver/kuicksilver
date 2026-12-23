@@ -276,7 +276,8 @@ class ServerResponseLengthTest {
                 val request = listOf(":method" to method) + RawH2Client.get(path).drop(1)
                 val st = c.quic.openBidi()
                 st.output.writeFully(rawHeadersFrame(rawFieldSection(request + listOfNotNull(coding?.let { "accept-encoding" to it }))))
-                st.output.flushAndClose()
+                // a server that answered already stops the request's stream (RFC 9114 section 4.1)
+                runCatching { st.output.flushAndClose() }
                 val got = kotlinx.io.Buffer()
                 val b = ByteArray(16_384)
                 val whole =

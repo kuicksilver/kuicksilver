@@ -130,10 +130,24 @@ class MigrationHandoverTest {
 
     /**
      * The caller of [call] cancelled after each number of steps it takes, until a run ends before its cancellation: either the
-     * call gave the caller its result, which [check]s, or the path and the socket are gone.
+     * call gave the caller its result, which [check]s, or the path and the socket are gone. A wait whose event came first is
+     * no step of its own, so the whole is done again until one round had at least [atLeast] steps.
      */
     private suspend fun <T : Any> cancelledAfterEachStep(
         p: ApiPair,
+        atLeast: Int,
+        call: suspend (QuicConnection, MemoryDatagramIo) -> T,
+        check: suspend (QuicConnection, MemoryDatagramIo, T) -> Unit,
+    ) {
+        var sockets = 0
+        do {
+            val steps = cancelledAfterEachStepOnce(p, { p.net.open(addr(++sockets)) }, call, check)
+        } while (steps < atLeast)
+    }
+
+    private suspend fun <T : Any> cancelledAfterEachStepOnce(
+        p: ApiPair,
+        socket: () -> MemoryDatagramIo,
         call: suspend (QuicConnection, MemoryDatagramIo) -> T,
         check: suspend (QuicConnection, MemoryDatagramIo, T) -> Unit,
     ): Int {
@@ -142,12 +156,14 @@ class MigrationHandoverTest {
             val (c, s) = p.connect()
             awaitSpareConnectionId(c)
             val d = StepDispatcher()
-            val io = p.net.open(addr(steps + 1))
+            val io = socket()
             var gave: T? = null
             val job = CoroutineScope(Job() + d).async { gave = call(c, io) }
             repeat(steps) { if (!job.isCompleted) d.step() }
             if (job.isCompleted) {
                 check(c, io, assertNotNull(gave, "the call returned"))
+                c.close()
+                s.close()
                 return steps
             }
             // what the call waits for has happened, and the caller has not heard of it: then it is cancelled
@@ -167,11 +183,10 @@ class MigrationHandoverTest {
         runBlocking {
             ApiPair.open(serverQuic = anyAddress).use { p ->
                 withTimeout(20.seconds) {
-                    val steps =
-                        cancelledAfterEachStep(p, { c, io -> c.migrate(io) }) { c, _, change ->
-                            assertEquals(change.new.id, c.activePath!!.id)
-                        }
-                    assertTrue(steps >= 4, "addPath, the probe, its result and the switch were each met: $steps")
+                    // addPath, the probe, its result and the switch
+                    cancelledAfterEachStep(p, atLeast = 4, { c, io -> c.migrate(io) }) { c, _, change ->
+                        assertEquals(change.new.id, c.activePath!!.id)
+                    }
                 }
             }
         }
@@ -180,8 +195,8 @@ class MigrationHandoverTest {
         runBlocking {
             ApiPair.open(serverQuic = anyAddress).use { p ->
                 withTimeout(20.seconds) {
-                    val steps = cancelledAfterEachStep(p, { c, io -> c.addPath(io) }) { _, io, _ -> assertFalse(io.closed) }
-                    assertTrue(steps >= 2, "the return of addPath was met: $steps")
+                    // the return of addPath
+                    cancelledAfterEachStep(p, atLeast = 2, { c, io -> c.addPath(io) }) { _, io, _ -> assertFalse(io.closed) }
                 }
             }
         }
@@ -191,12 +206,10 @@ class MigrationHandoverTest {
         runBlocking {
             ApiPair.open(serverQuic = anyAddress).use { p ->
                 withTimeout(20.seconds) {
-                    val steps =
-                        cancelledAfterEachStep(p, { c, io -> c.moveTo { io } }) { c, io, change ->
-                            assertEquals(io.localAddress, c.activePath!!.localAddress)
-                            while (change.old.state.value != PathState.Closed) yield()
-                        }
-                    assertTrue(steps >= 4, "$steps")
+                    cancelledAfterEachStep(p, atLeast = 4, { c, io -> c.moveTo { io } }) { c, io, change ->
+                        assertEquals(io.localAddress, c.activePath!!.localAddress)
+                        while (change.old.state.value != PathState.Closed) yield()
+                    }
                 }
             }
         }

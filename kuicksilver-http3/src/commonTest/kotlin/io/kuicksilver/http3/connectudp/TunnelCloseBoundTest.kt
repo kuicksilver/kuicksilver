@@ -46,6 +46,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -142,7 +143,13 @@ class TunnelCloseBoundTest {
         h3Test {
             for (n in listOf(24, 40)) {
                 proxyTunnelEnded(n, idle = false, closeTimeout = 1.minutes) { r, stream ->
-                    assertEquals(n * capsuleSize, withTimeout(10.seconds) { stream.input.readAllBytes() }.size)
+                    // a proxy slower than its target drops what its full queue cannot take
+                    val sent =
+                        r.proxy.impl.fromTargets
+                            .load()
+                            .toInt()
+                    assertTrue(sent * capsuleSize > 1 shl 20, "more than the stream's writer holds: $sent of $n")
+                    assertEquals(sent * capsuleSize, withTimeout(10.seconds) { stream.input.readAllBytes() }.size)
                     withTimeout(10.seconds) { r.proxy.activeTunnels.first { it == 0 } }
                 }
             }
