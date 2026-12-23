@@ -41,6 +41,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -335,6 +336,40 @@ class SendStallTest {
         now { tunnel.output.cancel(IOException("the session failed")) }
         assertReset(st)
         assertEquals(Http3ErrorCode.REQUEST_CANCELLED, now { st.awaitSendStopped() })
+    }
+
+    /**
+     * A tunnel whose client stopped our half goes on in the other one until the application ends that too, also when it
+     * reacts to its failed write by cancelling the output, once or again: whether that write waited for the client as the
+     * stop came, or was made after it.
+     */
+    @Test fun aTunnelTheClientStoppedKeepsTheClientsHalfWhenItsOutputIsCancelled() {
+        for (cause in listOf(IOException("the write failed"), CancellationException("given up"))) {
+            for (waiting in listOf(true, false)) {
+                open(stall = null, settings = http3Settings { enableConnectProtocol = true })
+                val (st, req) = request(WEBSOCKET)
+                val tunnel = now { req.acceptConnect() }
+                val write: suspend () -> Unit = {
+                    tunnel.output.writeFully(ByteArray(100_000))
+                    tunnel.output.flush()
+                }
+                if (waiting) now(write)
+                now { st.stopSending(Http3ErrorCode.NO_ERROR) }
+                if (!waiting) now(write)
+                now { assertFailsWith<IOException> { tunnel.output.writeFully(ByteArray(1)) } }
+                val stopped = scope.async { st.awaitSendStopped() }
+                repeat(2) { now { tunnel.output.cancel(cause) } }
+                assertFalse(stopped.isCompleted, "the client's half was stopped ($cause, waiting: $waiting)")
+                now {
+                    st.output.writeFully(raw.data("upload".encodeToByteArray()))
+                    st.output.flushAndClose()
+                }
+                assertEquals("upload", now { tunnel.input.readBuffer().readString() })
+                assertTrue(server.session.activeServerRequests.isEmpty(), "both halves ended, the request is over")
+                stopped.cancel()
+                pair.close()
+            }
+        }
     }
 
     /** An output cancelled after its end ends nothing: the response already went out in order. */

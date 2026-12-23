@@ -1232,8 +1232,8 @@ internal class ResponseWriterImpl(
 
     /**
      * The application cancelled [output]: the response is abandoned now (RFC 9114 section 4.1.1), also when the pump waits
-     * for the peer. It would meet the failure only after the peer took the piece it holds, so a peer that takes nothing
-     * kept the stream open after the application had given it up.
+     * for the peer. No effect once the pump's write failed: the pump then ended the exchange itself, or left a tunnel the
+     * client stopped its other direction.
      */
     private fun outputCancelled() {
         if (channel.closedCause == null) return // it ended in order before
@@ -1312,10 +1312,13 @@ internal class ResponseWriterImpl(
                             throw ContentLengthMismatch(declaredLength, sent + n, more = true)
                         }
                         sending = true
-                        st.output.writeFrame(FrameType.DATA, buf, 0, n)
-                        session.qlog { it.frameCreated(st.id, FrameType.DATA, n.toLong(), H3Qlog.DATA) }
-                        st.output.flush()
-                        sending = false
+                        try {
+                            st.output.writeFrame(FrameType.DATA, buf, 0, n)
+                            session.qlog { it.frameCreated(st.id, FrameType.DATA, n.toLong(), H3Qlog.DATA) }
+                            st.output.flush()
+                        } finally {
+                            sending = false // a write that failed settles below what else ends: a later cancel changes nothing
+                        }
                         sent += n
                         handed.value = sent
                     }
