@@ -620,7 +620,10 @@ internal class EndpointLoop private constructor(
             // kept under the version it came from, taken for the version this connection starts in (RFC 9369 section 5)
             val token = config.tokenStore?.let { takeToken(it, tokenStoreKey(config.tls.serverName, remote, config.quic.firstVersion)) }
             // a resumable ticket of this TLS configuration whose chain still passes the current trust (single use)
-            val ticket = if (config.earlyData == EarlyDataState.Disabled) null else sessions.takeQuic(config.tls)
+            // the verification runs under the handshake's deadline and the handshake gets what it left
+            val resuming = config.earlyData != EarlyDataState.Disabled
+            val handshakeEnd = if (resuming) now() + config.quic.handshakeTimeout else TimeMark.NEVER
+            val ticket = if (resuming) takeTicket(config, remote) else null
             if (early && ticket == null && config.earlyData == EarlyDataState.Required) {
                 throw QuicException.ConnectionLost.ZeroRttRejected()
             }
@@ -638,6 +641,7 @@ internal class EndpointLoop private constructor(
                         }
                         checkPayloadSize(config.quic)
                         val c = core.connect(config, remote, now(), ticket)
+                        if (resuming) c.timers.handshakeDeadline = handshakeEnd
                         c.initialToken = token
                         val rt = adopt(c)
                         // the caller that asked for it learns its handle, by identity (ConnectionCreated)

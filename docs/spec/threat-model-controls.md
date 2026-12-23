@@ -122,7 +122,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>170 controls in 53 test classes</summary>
+<details><summary>172 controls in 54 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -154,6 +154,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ReloadableCaResumptionTest`: `negative_quicTicketFromBeforeCaReloadIsNotResumed`, `negative_tls12TicketFromBeforeCaReloadIsNotResumed`
 - `ReloadableCaTest`: `negative_bundleWithoutAValidCertificateRefused`, `negative_caReissuedOnTheSameKeyVoidsTickets`, `negative_connectionAcceptedBeforeReloadUsesTheBundleOfItsClientHello`, `negative_quicCertificateArrivingAfterReloadIsCheckedAgainstTheNewBundle`, `negative_recheckChecksCaPinsOnTheNewPath`, `negative_recheckRefusesAnAnchorBelowTheSecurityLevel`
 - `ReloadableIdentityTest`: `negative_clientTicketOfAnotherClientIdentityNotResumed`, `negative_reloadRejectsExpiredLeaf`, `negative_reloadRejectsLeafExpiredOnTheClock`, `negative_reloadRejectsLeafNotYetValid`, `negative_ticketIssuedBeforeReloadIsNotResumed`
+- `ResumptionDeadlineTest`: `negative_aVerifierThatNeverAnswersOnResumptionEndsConnectAtTheHandshakeTimeout`, `negative_aVerifierThatNeverAnswersOnResumptionEndsConnectEarlyAtTheHandshakeTimeout`
 - `ServerConfigMappingTest`: `negative_clientAuthWithoutTrustIsRefused`
 - `ServerSniHttp3Test`: `negative_aNameRestrictedToTcpIsNeitherServedNorAdvertisedOverHttp3`, `negative_unknownNameRefusedOverHttp3`
 - `SessionCacheTest`: `negative_dropQuicDropsEveryTicketOfTheNameWithoutVerifying`

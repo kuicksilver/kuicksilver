@@ -124,7 +124,9 @@ carry the receiving stack). Look at its type and fields before its message.
 `QuicException.ConnectionLost.Timeout` with `kind = TimeoutKind.Handshake`: nothing the handshake needed came back
 within `QuicConfig.handshakeTimeout` (10 s).
 
-**Which timeout fired.** A raw QUIC `connect` has one timer, `QuicConfig.handshakeTimeout`. The Ktor client has two for an
+**Which timeout fired.** A raw QUIC `connect` has one timer, `QuicConfig.handshakeTimeout`, which on a resumption also
+covers the check of the remembered certificate chain before the first packet (the message says so when it did not finish
+in time). The Ktor client has two for an
 HTTP/3 setup, and the earlier one ends it: the connect timeout (`HttpTimeout`'s `connectTimeoutMillis`, else the engine's
 `connectTimeout`, 10 s) and the QUIC handshake timer, which the engine sets to its own `connectTimeout` (since 0.3.0;
 `http3 { quic { handshakeTimeout } }` is refused as derived). Either way the response's diagnostics say

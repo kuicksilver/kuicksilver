@@ -186,6 +186,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `TofuStore` failed or did not answer within the handshake timeout), tells its peer with a CONNECTION_CLOSE of
   `INTERNAL_ERROR` (RFC 9000 sections 10.3 and 11.1). The peer kept the connection until its idle timeout. The exception's
   text is not sent.
+- QUIC client: the check of the remembered certificate chain before a resumption (a custom verifier, a revocation check,
+  the platform's trust) ends with `QuicConfig.handshakeTimeout`, as in a full handshake and over TCP, and its time comes
+  out of the handshake's. `connect` and `connectEarly` end with `ConnectionLost.Timeout`; they waited as long as the
+  verifier did.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and
