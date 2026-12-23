@@ -643,8 +643,7 @@ internal class StreamRuntime(
      * peer nor the connection ended the stream.
      */
     internal suspend fun sendStalled(stall: SendStall): Throwable {
-        outChannel?.closeWith(IOException("the peer took nothing of stream $id for ${stall.timeout}"))
-        inChannel?.closeWith(QuicException.StreamError.Stopped(id, stall.code, Initiator.Local))
+        end(input = stopped(stall.code), output = IOException("the peer took nothing of stream $id for ${stall.timeout}"))
         if (live()) {
             conn.core.stopSending(id, stall.code)
             conn.core.resetStream(id, stall.code)

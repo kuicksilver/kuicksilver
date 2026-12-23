@@ -24,6 +24,12 @@ internal object UdpThreads {
      */
     val shared: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(SHARED, "ksl-udp-receive-shared")
 
+    /**
+     * The threads of the selector a portable socket of Kotlin/Native waits on: its loop blocks one, the other is for what else
+     * runs in the selector's scope.
+     */
+    fun ofOneSelector(): CoroutineDispatcher = Dispatchers.IO.limitedParallelism(2, "ksl-udp-selector")
+
     /** Where a portable socket waits, a moment at most, for room in a full send buffer. */
     val sends: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(SHARED, "ksl-udp-send")
 
