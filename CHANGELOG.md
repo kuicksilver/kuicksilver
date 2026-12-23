@@ -185,6 +185,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - TLS and QUIC clients: a cached session ticket ends 7 days after it came (RFC 9846 section 4.7.1), whatever the wall clock
   does meanwhile: its age is counted on the boot clock too, and a clock set back by more than a minute ends the ticket.
   `QuicTlsSession.resume` refuses an older ticket its holder kept.
+- TLS over TCP: a handshake that ends without an alert of either side (the call cancelled, its deadline, the peer's transport
+  ended) fails the transport with a `TlsException`, at any point, so its owner resets it (RFC 9846 section 6.1). Before, only one that
+  had completed did; a TLS 1.3 server that stopped between its Finished and the client's closed the transport as if its
+  stream were complete.
 - TLS and QUIC clients that share a session cache: a session made under `RevocationPolicy.Off`, for which no staple was
   asked, resumes only under `Off`. A client with another policy makes a full handshake and checks the server's staple.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
