@@ -171,8 +171,8 @@ public sealed class KnownServers {
 /**
  * The TLS of the engine's connections, HTTP/3 and TCP alike (the fallback keeps the same trust and pins, threat-model 3.18),
  * and the base of the proxies' TLS ([ProxiesConfig.tls]). ALPN and the server name come from the request (`h3`, or `h2` and
- * `http/1.1`; the URL's host); verify another name with [TrustConfig.ExpectedName]. The handshake's deadline is the
- * engine's `connectTimeout`.
+ * `http/1.1`; the URL's host); verify another name with [TrustConfig.ExpectedName]. The connect timeout of the call
+ * (`HttpTimeout`'s, else the engine's `connectTimeout`) bounds the handshake.
  */
 @KuicksilverDsl
 public class ClientTlsConfig {
@@ -302,6 +302,10 @@ public class ClientTlsConfig {
         b.revocation = revocation
         b.certificateCompression = certificateCompression
         b.keylog = keylog
+        // the call's connect timeout bounds the whole TCP setup, TLS with the origin and with an https:// proxy included
+        // (H1Pool.obtain; HttpTimeout's own value may differ from the engine's), and says so with a ConnectTimeoutException:
+        // no second deadline here, which would end a longer one early as a TLS failure. QUIC has its own (resolveQuic)
+        b.handshakeTimeout = Duration.INFINITE
     }
 
     /** A copy of these settings (ECH: the GREASE switch only; no [pins], which are the origin's). */

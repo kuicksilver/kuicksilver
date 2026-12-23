@@ -81,6 +81,26 @@ class EngineTlsConfigTest {
     }
 
     /**
+     * The connect timeout of the request (`HttpTimeout`'s, else the engine's) bounds the whole TCP setup, the TLS handshakes
+     * with the origin and with an `https://` proxy included, and is the one deadline: their configurations have none of their
+     * own, which would end a handshake earlier, as a TLS failure, under any connect timeout above it.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    @Test
+    fun negative_noTlsDeadlineOfItsOwnUnderTheConnectTimeout() {
+        val infinite = kotlin.time.Duration.INFINITE
+        val inherited = KuicksilverEngineConfig()
+        val own = KuicksilverEngineConfig().apply { proxies { tls { versions = io.kuicksilver.tls.TlsVersions.Tls13 } } }
+        for (config in listOf(inherited, own)) {
+            assertEquals(infinite, config.tlsConfigFor("origin.example", listOf("h2", "http/1.1"), quic = false).handshakeTimeout)
+            // the one retry after an ECH rejection is another handshake within the same connect timeout
+            val retry = EchRoute.Offer(null, retry = true)
+            assertEquals(infinite, config.tlsConfigFor("origin.example", listOf("h2"), quic = false, ech = retry).handshakeTimeout)
+            assertEquals(infinite, config.proxyTlsConfigFor("proxy.example").handshakeTimeout)
+        }
+    }
+
+    /**
      * The default offers TLS 1.2 next to 1.3 over TCP (and the QUIC side ignores it, RFC 9001 section 4.2); key-exchange groups
      * TLS 1.2 cannot use (no elliptic curve: TLS 1.2 has no hybrid) then fail the engine's creation, with what to change,
      * instead of every request; with `versions = Tls13` the same groups are taken.

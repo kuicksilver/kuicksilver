@@ -2335,6 +2335,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsFai
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.contentLengthOnConnectResponseIsIgnoredOverTls
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.httpsOriginGoesThroughTlsToTheProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.interimResponsesBeforeTheConnectAnswerAreSkippedOverTls
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.negative_aCallCancelledInASilentHandshakeClosesTheConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.negative_altSvcIsNotLearnedThroughAnHttpsProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.negative_anOriginsLateRefusalInsideTheTunnelIsNotTheProxys
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.negative_h3OnlyThroughAnHttpsProxyFails
@@ -2793,6 +2794,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfi
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.everyOptionOfTheBlockApplies
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.negative_groupsWithoutACurveNeedTls13Only
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.negative_h2OverTls12NeedsP256
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.negative_noTlsDeadlineOfItsOwnUnderTheConnectTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.negative_proxyTlsBlockIsCheckedWhenTheEngineIsCreated
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.negative_quicConfigurationsAreTls13OnlyUnderTheDefault
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.negative_serverNameIsLowerCaseOnEveryTransport

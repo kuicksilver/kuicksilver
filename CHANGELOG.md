@@ -620,6 +620,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   0, which the JDK and the Apple and Windows kernels refuse for a UDP connect, so on the desktop JVM, macOS, iOS and
   Windows every source read as undefined and Rules 1, 2, 3, 5, 7 and 9 never decided (an IPv4-only host tried the
   IPv6 answers first). The probe now uses the discard port when the destination carries none (RFC 8305 section 4).
+- Ktor client: a TLS handshake over TCP, with the origin or an `https://` proxy, is bounded by the connect timeout alone
+  (`connectTimeout`, or `HttpTimeout`'s), as documented. It ended after 10 s (`TlsConfig.handshakeTimeout`'s default)
+  under any longer connect timeout, and as a `TlsException` or `ProxyTlsException` instead of `ConnectTimeoutException`.
 - TLS: the code that decides trust and is not the library's (the platform's verifier, a `CertificateVerifier`, a
   `TofuStore`, a server's `sniSelector`) sits behind one boundary. An exception from it is a refusal: the handshake
   ends with its alert (RFC 9846 section 4.5.2.4; `internal_error` for a selector) and fails with a `TlsException`, over

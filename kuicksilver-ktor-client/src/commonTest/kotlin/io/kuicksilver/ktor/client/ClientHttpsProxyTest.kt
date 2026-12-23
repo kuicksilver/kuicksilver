@@ -45,6 +45,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import io.ktor.server.websocket.webSocket as serverWebSocket
@@ -692,6 +693,43 @@ class ClientHttpsProxyTest {
             } finally {
                 listener.close()
                 selector.close()
+            }
+        }
+
+    /**
+     * A call cancelled while its TLS handshake waits for a server, or for an `https://` proxy, that never answers ends then
+     * and closes the connection: no deadline of the handshake's own is waited for (the connect timeout here is an hour).
+     */
+    @Test fun negative_aCallCancelledInASilentHandshakeClosesTheConnection() =
+        clientTest {
+            for (viaProxy in listOf(false, true)) {
+                val selector = SelectorManager(Dispatchers.IO)
+                val listener = bindTcp(selector, "127.0.0.1", 0)
+                try {
+                    val port = (listener.localAddress as InetSocketAddress).port
+                    testClient(engine = {
+                        connectTimeout = 1.hours
+                        if (viaProxy) through(ResolvedProxy.https("proxy.internal", port))
+                    }).use { c ->
+                        coroutineScope {
+                            val call =
+                                async { runCatching { c.get(if (viaProxy) "https://server.test:1/" else "https://127.0.0.1:$port/") } }
+                            val s = listener.accept()
+                            val input = s.openReadChannel()
+                            assertEquals(22, input.readByte().toInt(), "the ClientHello")
+                            call.cancel()
+                            // the rest of the ClientHello, then the end of the connection (a reset where the close left bytes unread)
+                            val rest = ByteArray(4096)
+                            runCatching { while (input.readAvailable(rest) >= 0) { } }
+                            assertTrue(input.isClosedForRead, "the connection is still open")
+                            call.join()
+                            s.close()
+                        }
+                    }
+                } finally {
+                    listener.close()
+                    selector.close()
+                }
             }
         }
 
