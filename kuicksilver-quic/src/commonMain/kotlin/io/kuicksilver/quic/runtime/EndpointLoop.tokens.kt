@@ -37,16 +37,23 @@ internal suspend fun EndpointLoop.takeTicket(
     remote: InetSocketAddress,
 ): QuicSessionTicket? {
     val timeout = config.quic.handshakeTimeout
-    // completedWithin: a verdict that came as the deadline fired is kept, and its ticket with it (boxed: null is no ticket, a
-    // missing box the deadline)
-    val taken =
-        completedWithin(timeout) { listOf(sessions.takeQuic(config.tls)) }
-            ?: throw QuicException.ConnectionLost.Timeout(
-                TimeoutKind.Handshake,
-                timeout,
-                "to $remote, the certificate chain of the session to resume was not verified in time",
-            )
-    return taken.single()
+    // set inside the block: the ticket is out of the cache by then, so a cancellation of the caller that lands as the block
+    // returns must release it here. completedWithin: a verdict that came as the deadline fired is kept
+    var taken: QuicSessionTicket? = null
+    try {
+        completedWithin(timeout) {
+            taken = sessions.takeQuic(config.tls)
+            true
+        } ?: throw QuicException.ConnectionLost.Timeout(
+            TimeoutKind.Handshake,
+            timeout,
+            "to $remote, the certificate chain of the session to resume was not verified in time",
+        )
+    } catch (e: Throwable) {
+        taken?.close()
+        throw e
+    }
+    return taken
 }
 
 /** A client connection received a ticket: kept for a later 0-RTT connection with the same TLS configuration. */

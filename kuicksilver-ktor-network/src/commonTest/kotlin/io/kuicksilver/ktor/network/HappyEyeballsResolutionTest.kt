@@ -61,13 +61,113 @@ class HappyEyeballsResolutionTest {
     private fun TestScope.race(
         r: AddressResolution,
         log: Log,
+        unreachable: Set<TcpAddress> = emptySet(),
         behaviour: suspend (TcpAddress) -> TcpAddress,
     ) = backgroundScope.async {
         raceAddresses("example.test", r, 250.milliseconds, order, connect = { a ->
             log.started += a to currentTime
             behaviour(a)
-        }, close = {})
+        }, close = {}, unreachable = { it in unreachable })
     }
+
+    /** RFC 6724 section 6, Rule 1: an address known to be unreachable goes after one that is not, whichever answer is first. */
+    @Test fun anUnreachableIpv6AddressGoesAfterIpv4() =
+        runTest {
+            val r = Fake()
+            val log = Log()
+            val won = race(r, log, setOf(v6a)) { a -> a }
+            r.aaaa.complete(listOf(v6a))
+            testScheduler.advanceTimeBy(30.milliseconds)
+            testScheduler.runCurrent()
+            r.a.complete(listOf(v4a))
+            assertSame(v4a, won.await())
+            assertEquals(listOf(v4a to 30L), log.started)
+        }
+
+    /** Another IPv6 address of the same answer is not held back. */
+    @Test fun aReachableIpv6AddressStartsAtOnceBeforeAnUnreachableOne() =
+        runTest {
+            val r = Fake()
+            val log = Log()
+            val won = race(r, log, setOf(v6a)) { a -> a }
+            r.aaaa.complete(listOf(v6a, v6b))
+            assertSame(v6b, won.await())
+            assertEquals(listOf(v6b to 0L), log.started)
+        }
+
+    /** What the caller knows may change while the race runs: each address keeps the answer given for it as it arrived. */
+    @Test fun negative_anAddressReportedUnreachableDuringTheRaceHoldsNothingBack() =
+        runTest {
+            val r = Fake()
+            val asked = mutableListOf<TcpAddress>()
+            val won =
+                backgroundScope.async {
+                    raceAddresses("example.test", r, 250.milliseconds, order, connect = { it }, close = {}, unreachable = { a ->
+                        asked += a
+                        asked.count { it == a } > 1
+                    })
+                }
+            r.aaaa.complete(listOf(v6a)) // the A answer never comes
+            testScheduler.advanceTimeBy(1_000.milliseconds)
+            testScheduler.runCurrent()
+            assertTrue(won.isCompleted, "nothing was started")
+            assertSame(v6a, won.await())
+            assertEquals(listOf(v6a), asked)
+        }
+
+    @Test fun negative_aChangingAnswerDoesNotDisturbTheOrder() =
+        runTest {
+            val many = List(200) { TcpAddress(byteArrayOf(10, 0, 0, it.toByte()), 443) }
+            var asked = 0
+            val started = mutableListOf<TcpAddress>()
+            val last =
+                raceAddresses("", null, 250.milliseconds, { it }, connect = { a ->
+                    started += a
+                    if (started.size == many.size) a else throw IOException("refused")
+                }, close = {}, known = many, unreachable = { asked++ % 3 == 0 })
+            val (after, first) = many.withIndex().partition { it.index % 3 == 0 }
+            assertEquals((first + after).map { it.value }, started)
+            assertSame(started.last(), last)
+        }
+
+    /** Known to be unreachable is a preference, never a refusal: with nothing else to try, or nothing else that works. */
+    @Test fun negative_anUnreachableAddressIsStillTriedWhenNothingElseWorks() =
+        runTest {
+            val slow = Fake()
+            val slowLog = Log()
+            val first = race(slow, slowLog, setOf(v6a)) { a -> a }
+            slow.aaaa.complete(listOf(v6a))
+            assertSame(v6a, first.await())
+            assertEquals(listOf(v6a to 50L), slowLog.started) // the A answer never came: the Resolution Delay bounds the wait
+
+            val none = Fake()
+            val noneLog = Log()
+            val t0 = currentTime
+            val second = race(none, noneLog, setOf(v6a)) { a -> a }
+            none.aaaa.complete(listOf(v6a))
+            none.a.complete(emptyList())
+            assertSame(v6a, second.await())
+            assertEquals(listOf(v6a to t0), noneLog.started)
+
+            val both = Fake()
+            val bothLog = Log()
+            val third = race(both, bothLog, setOf(v6a)) { a -> if (a.isIpv6) a else throw kotlinx.io.IOException("refused") }
+            both.aaaa.complete(listOf(v6a))
+            both.a.complete(listOf(v4a))
+            assertSame(v6a, third.await())
+            assertEquals(listOf(v4a, v6a), bothLog.started.map { it.first })
+        }
+
+    /** An IPv6-only network has no IPv4 answer to wait for (section 7). */
+    @Test fun negative_anUnreachableAddressDoesNotWaitOnAnIpv6OnlyNetwork() =
+        runTest {
+            val r = Fake(ipv6Only = true)
+            val log = Log()
+            val won = race(r, log, setOf(v6a)) { a -> a }
+            r.aaaa.complete(listOf(v6a))
+            assertSame(v6a, won.await())
+            assertEquals(listOf(v6a to 0L), log.started)
+        }
 
     @Test fun aaaaFirstStartsIpv6AtOnceWithoutWaitingForA() =
         runTest {

@@ -86,6 +86,41 @@ class AddressSelectionTest {
         assertEquals(listOf("2001:db8:1::1", "2001:db8:3ffe::1"), s.order("2001:db8:3ffe::1", "2001:db8:1::1"))
     }
 
+    /** RFC 8305 section 4: "between the RTT rule and rule 9, which prefers used addresses over unused ones". */
+    @Test fun aUsedAddressGoesBeforeUnusedOnesOfALongerPrefix() {
+        val s = sorter(mapOf("2001:db8:1::1" to "2001:db8:1::2", "2001:db8:3ffe::1" to "2001:db8:3f44::2"))
+        val list = listOf(ip("2001:db8:1::1"), ip("2001:db8:3ffe::1"))
+        assertEquals(list, s.sort(list))
+        assertEquals(list.reversed(), s.sort(list) { it == ip("2001:db8:3ffe::1") })
+        assertEquals(list, s.sort(list) { true }, "both used: Rule 9")
+        // without a source for either
+        assertEquals(list.reversed(), sorter(emptyMap()).sort(list) { it == ip("2001:db8:3ffe::1") })
+    }
+
+    @Test fun negative_aUsedAddressDoesNotOverruleRules1To8() {
+        val scope = sorter(mapOf("2001:db8:1::1" to "2001:db8:1::2", "fe80::1" to "fe80::2"))
+        assertEquals(
+            listOf("fe80::1", "2001:db8:1::1").map(::ip),
+            scope.sort(listOf("2001:db8:1::1", "fe80::1").map(::ip)) {
+                it ==
+                    ip("2001:db8:1::1")
+            },
+        )
+        val family = sorter(mapOf("2001:db8:1::1" to "2001:db8:1::2", "10.1.2.3" to "10.1.2.4"))
+        assertEquals(
+            listOf("2001:db8:1::1", "10.1.2.3").map(::ip),
+            family.sort(listOf("10.1.2.3", "2001:db8:1::1").map(::ip)) { !it.isIpv6 },
+        )
+        val route = sorter(mapOf("192.0.2.1" to "192.0.2.9"))
+        assertEquals(
+            listOf("192.0.2.1", "192.0.2.2").map(::ip),
+            route.sort(listOf("192.0.2.2", "192.0.2.1").map(::ip)) {
+                it ==
+                    ip("192.0.2.2")
+            },
+        )
+    }
+
     @Test fun rule9StopsAtTheSourcesPrefixLength() {
         // both share at least 48 bits with their source and the prefixes are /48: no rule decides, the order stays
         val s =

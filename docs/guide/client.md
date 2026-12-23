@@ -464,13 +464,21 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   attempts silently costs 250 ms, not the request's connect timeout, which bounds all attempts together.
   `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another.
 - **HTTP/3.** QUIC handshakes race over the addresses in the same way, so a family that drops UDP costs one attempt
-  delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. With `http3 { earlyData { enabled } }` and a
-  session ticket for the server, the first address of the order can send 0-RTT at once and is used without a race:
-  its requests go out early, and if its handshake then fails they fail and fall back as any HTTP/3 failure does; the
-  other addresses are not tried for that setup. When every address fails, a server's CONNECTION_REFUSED counts as a
-  refusal (no broken mark) only when every address refused. The [h3/h1 race](client-http3.md#racing-and-fallback) runs on top: each
-  side races the addresses of the request's one resolution. An `Alt-Svc` alternative's host and an HTTPS record's
-  endpoint are raced the same way, and [connection migration](client-http3.md#connection-migration) follows the connection that won.
+  delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. With `http3 { earlyData { enabled } }`
+  the engine remembers which addresses completed a QUIC handshake on this network. Such an address goes before new ones that
+  the rules above rank the same up to the longest prefix, so a new address of a higher rank (IPv6 beside IPv4) is still
+  tried first. When its turn comes and there is a session ticket for the server, it can send 0-RTT at once and wins the race
+  there: its requests go out early, and if its handshake then fails they fail and fall back as any HTTP/3 failure does, and
+  the next setup races the addresses again. Any other address has to complete its handshake to win, and does not use the
+  ticket while the race has one that completed a handshake, or while the lookup that may bring the address of the server's
+  last handshake has not answered (it starts all the same, with a full handshake). A name that answers with a new address
+  resumes there, but its first requests wait for the handshake. One that sent nothing back while another answered goes last for
+  5 minutes. Both are forgotten on a network change the engine sees (`network { networkId }` or `http3 { migration }`), and
+  hold only while the system sends to the address from the same source address, so not through another interface. When
+  every address fails, a server's CONNECTION_REFUSED counts as a refusal (no broken mark) only when every address refused.
+  The [h3/h1 race](client-http3.md#racing-and-fallback) runs on top: each side races the addresses of the request's one
+  resolution. An `Alt-Svc` alternative's host and an HTTPS record's endpoint are raced the same way, and
+  [connection migration](client-http3.md#connection-migration) follows the connection that won.
 - **IPv6-only networks (NAT64).** When the host has a global IPv6 address and no IPv4 route (464XLAT, as Android's
   clatd and iOS on cellular run it, gives one, and the engine then leaves IPv4 to the platform), an IPv4 address the
   host has no route to (an IPv4 literal, or a name with IPv4 addresses only) is reached through the network's NAT64:

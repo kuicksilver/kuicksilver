@@ -66,6 +66,20 @@ class LeakSentinelTest {
         assertNull(LeakSentinel.end(scope, "C", "t", allow = emptyList(), wait = short))
     }
 
+    /** The first test of a JVM starts before the native library is loaded: what it then leaves open is its leak all the same. */
+    @Test fun negative_aNativeKeyLeftOpenByTheTestThatLoadedTheLibraryIsCounted() {
+        KslLoader.ensureLoaded()
+        // as begin() makes it while the library is not loaded: no counters to read, and no shared fixture made yet
+        val scope = LeakSentinel.Scope(LeakRegistry.mark(), native = null, sharedNative = LongArray(KslConst.LIVE_COUNT))
+        val key = Ksl.keyRandom(KslConst.EKEY_TOKEN)
+        try {
+            assertContains(assertNotNull(LeakSentinel.end(scope, "C", "t", allow = emptyList(), wait = short)), "ksl.key x1")
+        } finally {
+            Ksl.keyFree(key)
+        }
+        assertNull(LeakSentinel.end(scope, "C", "t", allow = emptyList(), wait = short))
+    }
+
     /** Opened before the scope began: a class's fixture, not the test's. */
     @Test fun anObjectOpenedBeforeTheTestIsNotItsLeak() {
         val fixture = LeakRegistry.open("test.fixture")

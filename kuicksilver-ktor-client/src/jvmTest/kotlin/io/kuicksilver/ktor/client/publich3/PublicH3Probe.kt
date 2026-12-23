@@ -26,6 +26,7 @@ import io.kuicksilver.ktor.client.KuicksilverEngine
 import io.kuicksilver.ktor.client.KuicksilverEngineConfig
 import io.kuicksilver.ktor.client.KuicksilverEventListener
 import io.kuicksilver.ktor.client.QuicConnectionSnapshot
+import io.kuicksilver.ktor.client.QuicHandshakeProgress
 import io.kuicksilver.ktor.client.TcpConnectionSnapshot
 import io.kuicksilver.ktor.client.dns.DnsMessage
 import io.kuicksilver.ktor.client.kuicksilverDiagnostics
@@ -38,6 +39,7 @@ import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.ZeroRttOutcome
+import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.quic.qlog.DirectoryQlogSink
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.EchConfigList
@@ -46,6 +48,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -163,13 +166,105 @@ internal fun stalledAfterHandshake(
         null -> openAfterHandshake
     }
 
+/**
+ * [j] with the addresses the attempt's QUIC connections went to ([tried], in order) when it did not pass: a connection that
+ * got no packet back says nothing about the server until it is known which address was silent.
+ */
+internal fun withAddresses(
+    j: Judged,
+    tried: List<String>,
+): Judged =
+    if (tried.isEmpty() || j.verdict == Verdict.Pass || j.verdict == Verdict.NotApplicable) {
+        j
+    } else {
+        j.copy(reason = "${j.reason}; QUIC went to ${tried.joinToString(", ")}")
+    }
+
+/** What an attempt at [address] was allowed to do: use the server's ticket, and send its request before the handshake was over. */
+internal data class ResumptionAttempt(
+    val address: String,
+    val mayResume: Boolean,
+    val mayGoEarly: Boolean,
+)
+
+/** How long the 0-RTT check waits for the session ticket after its second response. */
+private val TICKET_WAIT = 3.seconds
+
+/**
+ * What the resumed connection says: the [outcome] of its 0-RTT (null: none was attempted), the [tickets] the client had
+ * before it, the [attempts] of its address race and the address of the connection ([winner]). Without an attempt the
+ * reason is the server's (no ticket, or one that allows no early data: "n/a") or our client's use of the ticket (a warning).
+ */
+internal fun judgeZeroRtt(
+    outcome: ZeroRttOutcome?,
+    tickets: Int,
+    attempts: List<ResumptionAttempt>,
+    winner: String?,
+): Judged {
+    val won = attempts.lastOrNull { it.address == winner }
+    val waited =
+        if (won?.mayGoEarly == false) "; the request waited for the handshake, $winner had not answered on this network before" else ""
+    val other = attempts.firstOrNull { it.address != winner && it.mayResume }
+    return when {
+        outcome == ZeroRttOutcome.Accepted -> {
+            Judged.pass("early data accepted$waited")
+        }
+
+        outcome == ZeroRttOutcome.Rejected -> {
+            Judged.notApplicable("the server rejected 0-RTT (its choice, RFC 9001 section 4.6.2); 1-RTT retry fine$waited")
+        }
+
+        tickets == 0 -> {
+            Judged.notApplicable("no 0-RTT attempt: no session ticket came within $TICKET_WAIT of the second response")
+        }
+
+        won == null -> {
+            Judged.warn("no 0-RTT attempt: the connection went to $winner, which is no address of its race")
+        }
+
+        !won.mayResume -> {
+            Judged.warn("no 0-RTT attempt: the ticket was kept for an address that answered before, and $winner won")
+        }
+
+        other != null -> {
+            Judged.warn("no 0-RTT attempt: the ticket went to ${other.address}, which lost the race to $winner")
+        }
+
+        else -> {
+            Judged.notApplicable("no 0-RTT attempt: the server's ticket allows no early data")
+        }
+    }
+}
+
 /** What the client's connections did during one attempt ([ConnectionListener]: callbacks on the endpoint loop, kept short). */
 internal class Recorder : ConnectionListener {
     val opened = MutableStateFlow(0)
     val handshakes = CopyOnWriteArrayList<HandshakeSeen>()
     val handshakeCount = MutableStateFlow(0)
     val zeroRtt = CopyOnWriteArrayList<ZeroRttOutcome>()
-    val closed = CopyOnWriteArrayList<QuicException.ConnectionLost>()
+
+    /** Every connection of the attempt, in the order they were opened. */
+    private val legs = CopyOnWriteArrayList<Leg>()
+
+    /** What each attempt at an address was allowed to do with a session ticket, in order. */
+    val resumptions = CopyOnWriteArrayList<ResumptionAttempt>()
+
+    /** One connection: [lost] when another one's handshake completed first, so its own end says nothing. */
+    private class Leg(
+        val info: ConnectionInfo,
+    ) {
+        @Volatile var completed = false
+
+        @Volatile var lost = false
+
+        @Volatile var end: QuicException.ConnectionLost? = null
+
+        /** Whether the server sent it anything, opened or not. */
+        val answered: Boolean get() = info.connection.stats.bytesReceived > 0
+    }
+
+    /** The address of every QUIC connection attempt, in order. */
+    val tried = CopyOnWriteArrayList<String>()
 
     /** Each connection by its id, while it is open: whether its handshake completed. */
     private val open = ConcurrentHashMap<String, Boolean>()
@@ -219,12 +314,20 @@ internal class Recorder : ConnectionListener {
 
     override fun onOpened(connection: ConnectionInfo) {
         open[connection.id] = false
+        legs += Leg(connection)
         opened.update { it + 1 }
     }
 
     override fun onHandshakeCompleted(connection: ConnectionInfo) {
         val c = connection.connection
         handshakes += HandshakeSeen(c.negotiatedAlpn, c.core.version.version, c)
+        for (l in legs) {
+            if (l.info.id == connection.id) {
+                l.completed = true
+            } else if (!l.completed) {
+                l.lost = true
+            }
+        }
         open.replace(connection.id, true)
         completed += connection.id
         handshakeCount.update { it + 1 }
@@ -242,7 +345,23 @@ internal class Recorder : ConnectionListener {
         reason: QuicException.ConnectionLost,
     ) {
         open.remove(connection.id)
-        closed += reason
+        legs.firstOrNull { it.info.id == connection.id }?.end = reason
+    }
+
+    /** How the connection [c] ended, null while it is open. */
+    fun endOf(c: QuicConnection): QuicException.ConnectionLost? = legs.firstOrNull { it.info.connection === c }?.end
+
+    /** [e] with what the server sent to the handshakes that did not complete ([correctedBy]). */
+    fun corrected(e: Evidence): Evidence = correctedBy(e, legs.any { !it.completed && !it.lost && it.answered })
+
+    /**
+     * Why the attempt's background setups brought no HTTP/3: the end of one of its connections, of one the server answered
+     * first; null when none was opened, or the only one is still in use.
+     */
+    fun setupFailure(): Evidence? {
+        val ended = legs.filter { !it.lost && (it.end != null || !it.completed) }
+        val leg = ended.firstOrNull { it.answered } ?: ended.firstOrNull { it.end != null } ?: return null
+        return evidenceOfEnd(leg.end, leg.answered, leg.completed, stalledAfterHandshake)
     }
 
     /** Waits until [n] handshakes completed, at most [limit]; whether they did. */
@@ -260,6 +379,10 @@ internal class Recorder : ConnectionListener {
 internal class PublicH3Probe(
     private val out: Path,
     private val attemptTimeout: Duration = 60.seconds,
+    /** How long the Alt-Svc check waits for the background handshake between two requests. */
+    private val handshakeWait: Duration = 10.seconds,
+    /** Applied to the engine of every attempt's client last (tests). */
+    private val engine: KuicksilverEngineConfig.() -> Unit = {},
 ) {
     /** The client of an attempt: no redirect followed (any status is an answer), the deadlines below [attemptTimeout]. */
     private fun client(
@@ -282,7 +405,12 @@ internal class PublicH3Probe(
                     qlog = DirectoryQlogSink(qlogDir.toString())
                 }
                 configure()
+                this@PublicH3Probe.engine(this)
             }
+        }.also { c ->
+            val h3 = (c.engine as KuicksilverEngine).h3
+            h3.endpointChosenForTest = { to, _ -> rec.tried += to.ipLiteral() }
+            h3.resumptionForTest = { to, resume, early -> rec.resumptions += ResumptionAttempt(to.ipLiteral(), resume, early) }
         }
 
     private suspend fun HttpResponse.drain(): HttpResponse = also { bodyAsBytes() }
@@ -313,10 +441,10 @@ internal class PublicH3Probe(
                     }
                 }
             } catch (e: Throwable) {
-                classify(evidenceOf(e, stalledAfterHandshake = rec.stalledAfterHandshake))
+                classify(rec.corrected(evidenceOf(e, stalledAfterHandshake = rec.stalledAfterHandshake)))
             }
         if (judged.verdict == Verdict.Pass || judged.verdict == Verdict.NotApplicable) dir.toFile().deleteRecursively()
-        return judged
+        return withAddresses(judged, rec.tried)
     }
 
     /** The QUIC facts of the attempt's first handshake, or the failure that their absence or content is. */
@@ -384,27 +512,23 @@ internal class PublicH3Probe(
 
                     // HTTP/1.1 or HTTP/2 was ready first (the pooled TCP connection): the QUIC setup goes on for later calls
                     FallbackReason.H3NotReady, null -> {
-                        rec.awaitHandshakes(1, 10.seconds)
+                        rec.awaitHandshakes(1, handshakeWait)
                     }
 
                     // an earlier request's HTTP/3 setup of this attempt failed in the background: its end says why
                     FallbackReason.BrokenAlternative -> {
-                        val end = rec.closed.firstOrNull()
-                        return if (end != null) {
-                            classify(evidenceOf(end, null, rec.stalledAfterHandshake))
-                        } else {
-                            Judged.warn("the h3 alternative was marked broken by a setup that never opened a connection")
-                        }
+                        return rec.setupFailure()?.let(::classify)
+                            ?: Judged.warn("the h3 alternative was marked broken by a setup that never opened a connection")
                     }
 
                     else -> {
                         val failure = d.h3Failure
                         return if (failure != null) {
-                            classify(evidenceOf(failure, d, rec.stalledAfterHandshake))
+                            classify(rec.corrected(evidenceOf(failure, d, rec.stalledAfterHandshake)))
                         } else {
                             val progress = d.connectFailures.lastOrNull { it.quicProgress != null }?.quicProgress
                             if (why == FallbackReason.HandshakeTimeout) {
-                                classify(Evidence.ConnectTimeout(progress))
+                                classify(rec.corrected(Evidence.ConnectTimeout(progress ?: QuicHandshakeProgress.NoPacketReceived)))
                             } else {
                                 Judged.warn("HTTP/3 not used: $why")
                             }
@@ -423,26 +547,26 @@ internal class PublicH3Probe(
         client(Http3Discovery.H3Only, rec, dir, configure = { http3 { earlyData { enabled = true } } }).use { c ->
             // two requests on the first connection: the session ticket follows the handshake, the second gives it time
             repeat(2) { c.get(t.url).drain() }
-            (c.engine as KuicksilverEngine).h3.dropConnectionsForTest().forEach { it.close() }
+            val h3 = (c.engine as KuicksilverEngine).h3
+            withTimeoutOrNull(TICKET_WAIT) { while (h3.ticketsForTest() == 0) yield() } // a ticket has no event to wait for
+            val tickets = h3.ticketsForTest()
+            rec.resumptions.clear()
+            h3.dropConnectionsForTest().forEach { it.close() }
             val r = c.get(t.url).drain()
             if (r.version != HttpProtocolVersion.HTTP_3_0) return Judged.fail("H3Only answered over ${r.version}")
             if (rec.opened.value < 2) return Judged.fail("the request after the connection was dropped opened no new connection")
             if (!rec.awaitHandshakes(2, 15.seconds)) return Judged.fail("the resumed connection answered but never completed its handshake")
-            when (rec.zeroRtt.lastOrNull()) {
-                ZeroRttOutcome.Accepted -> {
-                    Judged.pass("early data accepted")
-                }
-
-                ZeroRttOutcome.Rejected -> {
-                    Judged.notApplicable(
-                        "the server rejected 0-RTT (its choice, RFC 9001 section 4.6.2); 1-RTT retry fine",
-                    )
-                }
-
-                null -> {
-                    Judged.notApplicable("no 0-RTT attempt: no session ticket that allows early data")
-                }
-            }
+            val winner =
+                h3
+                    .connectionsForTest()
+                    .lastOrNull()
+                    ?.quic
+                    ?.info
+                    ?.paths
+                    ?.firstOrNull()
+                    ?.remoteAddress
+                    ?.ipLiteral()
+            judgeZeroRtt(rec.zeroRtt.lastOrNull(), tickets, rec.resumptions.toList(), winner)
         }
 
     private suspend fun migration(
@@ -480,7 +604,7 @@ internal class PublicH3Probe(
                 }
 
                 snapshot == null || !snapshot.reused -> {
-                    val end = rec.closed.firstOrNull()
+                    val end = rec.endOf(conn)
                     if (pooled?.goAwayReceived?.value != null) {
                         Judged.warn("the server sent GOAWAY after the move: the next request went on a new connection")
                     } else if (end != null) {

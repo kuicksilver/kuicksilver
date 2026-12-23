@@ -215,6 +215,11 @@ private enum class FamilyState { NotAsked, Pending, Positive, Negative }
  *   negative or failed, or as the last resort [lastResortDelay] after the last attempt started without a connection (or
  *   at once when all of them failed); the resolution synthesizes the answer.
  *
+ * [unreachable] tells the addresses the caller knows to be unreachable (RFC 6724 section 6, Rule 1: "If DB is known to be
+ * unreachable ... prefer DA"): they go after every other address, and an IPv6 answer of nothing else waits for the IPv4
+ * one as an IPv4 answer waits for the IPv6 one, at most [resolutionDelay]. They are still tried when the others fail. It
+ * is asked once for each address, as it arrives: what the caller knows may change while the race runs.
+ *
  * [known] (with no [resolution]): a list given up front, both families settled. [failures] collects every attempt's failure
  * as it comes (a caller whose own timeout ends the race still has them); when every attempt failed, [chooseFailure] picks
  * the one thrown, the others suppressed in it (each attempt's failure is its own; a lookup's failure, which a request's
@@ -234,6 +239,7 @@ public suspend fun <S> raceAddresses(
     known: List<TcpAddress> = emptyList(),
     failures: MutableList<Throwable>? = null,
     chooseFailure: (List<Throwable>) -> Throwable = { it.last() },
+    unreachable: (TcpAddress) -> Boolean = { false },
 ): S {
     require(attemptDelay.isPositive()) { "attemptDelay must be positive, was $attemptDelay" }
     require(resolution != null || known.isNotEmpty()) { "no address to connect to" }
@@ -243,6 +249,7 @@ public suspend fun <S> raceAddresses(
         coroutineScope {
             val events = Channel<RaceEvent>(Channel.UNLIMITED)
             val received = ArrayList<TcpAddress>(known.distinct())
+            val avoided = received.filterTo(HashSet(), unreachable)
             val attempted = HashSet<TcpAddress>()
             val errors = ArrayList<Throwable>()
             val lookupErrors = ArrayList<Throwable>()
@@ -294,10 +301,16 @@ public suspend fun <S> raceAddresses(
 
             // the whole list in order, then the addresses not tried yet: a late answer is sorted in among those, and the
             // families keep alternating from where the attempts got to
-            fun pending(): List<TcpAddress> = order(received).filter { it !in attempted }
+            fun pending(): List<TcpAddress> {
+                val (last, first) = order(received).filter { it !in attempted }.partition { it in avoided }
+                return first + last
+            }
+
+            // Rule 1 needs the other family's addresses to put before unreachable ones
+            fun ipv6WaitsForIpv4(): Boolean = v4 == FamilyState.Pending && received.all { it.isIpv6 && it in avoided }
 
             fun firstAllowed(): Boolean =
-                started > 0 || v6 == FamilyState.Positive ||
+                started > 0 || (v6 == FamilyState.Positive && (resolutionDelayOver || !ipv6WaitsForIpv4())) ||
                     (v4 == FamilyState.Positive && (v6 == FamilyState.Negative || resolutionDelayOver))
 
             fun startNext() {
@@ -379,6 +392,7 @@ public suspend fun <S> raceAddresses(
                                         .filter { it !in received }
                                 e.result.exceptionOrNull()?.let { lookupErrors += it }
                                 received += found
+                                found.filterTo(avoided, unreachable)
                                 val state =
                                     if (e.result
                                             .getOrNull()
@@ -391,6 +405,9 @@ public suspend fun <S> raceAddresses(
                                     }
                                 if (e.ipv6) {
                                     v6 = state
+                                    if (state == FamilyState.Positive && started == 0 && resolutionTimer == null && ipv6WaitsForIpv4()) {
+                                        resolutionTimer = timer(resolutionDelay, RaceEvent.ResolutionDelayOver)
+                                    }
                                     if (state == FamilyState.Negative && ipv6Only) askIpv4()
                                 } else {
                                     v4 = state

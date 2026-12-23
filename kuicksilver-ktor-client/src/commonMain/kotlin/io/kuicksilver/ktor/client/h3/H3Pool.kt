@@ -64,6 +64,7 @@ import io.kuicksilver.ktor.client.WebSocketLifetimeKey
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
 import io.kuicksilver.ktor.client.bodyGoesAgain
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
+import io.kuicksilver.ktor.client.bootTimeMillis
 import io.kuicksilver.ktor.client.budgetCapped
 import io.kuicksilver.ktor.client.checkCoalescing
 import io.kuicksilver.ktor.client.coalescingRetired
@@ -800,6 +801,12 @@ internal class H3Pool(
      * handshake, whose ClientHello fits 2 datagrams, instead of the alternative being marked broken ([ResumptionBackoff]).
      */
     internal val noResumption = ResumptionBackoff() // on the boot clock: no wall clock step ends it, sleep counts
+
+    /** Which addresses answered QUIC on the current network ([QuicReachability]); a new network starts a new one. */
+    private val reachability = kotlin.concurrent.atomics.AtomicReference(QuicReachability(::bootTimeMillis))
+
+    /** Tests: what is known of the addresses now. */
+    internal val reachabilityForTest: QuicReachability get() = reachability.load()
 
     /** The number of session tickets the pool holds (tests: a 0-RTT test waits for its ticket before it drops the connection). */
     internal suspend fun ticketsForTest(): Int = tickets.size()
@@ -1539,13 +1546,14 @@ internal class H3Pool(
         // set inside the timeout: a handshake that completes as the timeout fires still lands here, never orphaned
         var made: Http3Connection? = null
         val failures = ArrayList<Throwable>()
+        val paths = pathsOf(dns, originHost)
         try {
             // withTimeoutOrNull: only this setup's own timeout is a connect timeout. The caller's (an application's
             // withTimeout around the session) cancels the call, and the sessions waiting for it set up another
             withTimeoutOrNull(left) {
                 extraConnectForTest?.invoke()
                 made =
-                    raceQuic(originHost, port, dns, failures) { remote ->
+                    raceQuic(originHost, port, dns, failures, { _, a -> paths?.answered(a) }, paths = paths) { remote, _ ->
                         connectFrom(remote) { ep, to ->
                             // ECH (RFC 9849), retried once on a new connection after a rejection (section 6.1.6)
                             withEchRetry(
@@ -1573,13 +1581,23 @@ internal class H3Pool(
             ).withAttempts(failures)
     }
 
+    /** What a setup knows of the addresses, kept where a connection may be handed out before its handshake (0-RTT). */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private fun pathsOf(
+        dns: RequestDns,
+        originHost: String,
+    ): QuicPaths? = if (config.http3.earlyData.enabled) QuicPaths(reachability.load(), dns.sort(), originHost) else null
+
     /**
      * Happy Eyeballs over QUIC (RFC 8305, [raceAddresses]): the handshakes to [host]'s addresses, as [dns] resolves them
      * one family at a time, sorted by RFC 6724 with the families alternating, one `network { happyEyeballsDelay }` apart or as soon
      * as one failed; the first handshake to complete wins, the others are cancelled (a cancelled QUIC connect closes the
-     * connection it started) or, when they completed too, closed. With `earlyData` an attempt returns as soon as it can
-     * send 0-RTT (a resumed session): the first address of the order then wins at once and the other addresses are not
-     * tried for that setup; its handshake failing later fails the requests sent on it, which then fall back as before.
+     * connection it started) or, when they completed too, closed. With `earlyData` ([paths] is given then) the addresses
+     * that completed a handshake on this network go before the others of their rank (RFC 8305 section 4), those that were
+     * silent last ([QuicReachability]). An attempt at one that completed a handshake returns as soon as it can send 0-RTT (a
+     * resumed session) and wins at once; its handshake failing later fails the requests sent on it, which then fall back as
+     * before, and the next setup races that address again. An attempt at any other address wins with its handshake only, and
+     * resumes only when the race has no address that answered and awaits none ([QuicPaths.mayResume]).
      * When every attempt failed, the failure reported is a refusal (CONNECTION_REFUSED, no broken mark) only when every
      * attempt was refused, else the last attempt's other failure ([quicRaceFailure]).
      */
@@ -1590,19 +1608,21 @@ internal class H3Pool(
         failures: MutableList<Throwable>,
         connected: (Http3Connection, TcpAddress) -> Unit = { _, _ -> },
         chooseFailure: (List<Throwable>) -> Throwable = ::quicRaceFailure,
-        connect: suspend (InetSocketAddress) -> Http3Connection,
+        paths: QuicPaths? = null,
+        connect: suspend (InetSocketAddress, TcpAddress) -> Http3Connection,
     ): Http3Connection {
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         val delay = config.network.happyEyeballsDelay ?: kotlin.time.Duration.INFINITE
         return raceAddresses(
             host,
-            dns.resolution(host, port),
+            dns.resolution(host, port).let { paths?.watching(it) ?: it },
             delay,
-            dns.order(),
-            connect = { a -> connect(InetSocketAddress(a.hostText, a.port)).also { connected(it, a) } },
+            paths?.let { it::order } ?: dns.order(),
+            connect = { a -> connect(InetSocketAddress(a.hostText, a.port), a).also { connected(it, a) } },
             close = ::goAwayAndClose,
             failures = failures,
             chooseFailure = chooseFailure,
+            unreachable = { a -> paths?.unreachable(a) == true },
         )
     }
 
@@ -2462,6 +2482,8 @@ internal class H3Pool(
             val attempts = kotlin.concurrent.atomics.AtomicReference(emptyList<Pair<Http3Connection, Destination>>())
             // every attempt the race started, for the report of a connect timeout (those it cancelled)
             val started = kotlin.concurrent.atomics.AtomicReference(emptyList<QuicAttemptProgress>())
+
+            val paths = pathsOf(dns, t.originHost)
             try {
                 beforeSetupForTest?.invoke()
                 // a connection the race made as the connect timeout fires is the connection: made is set as the race
@@ -2477,15 +2499,20 @@ internal class H3Pool(
                         } else {
                             raceQuic(t.host, t.port, dns, failures, { won, a ->
                                 attempts.update { it + (won to Destination.of(a)) }
-                            }) { destination ->
-                                val a = QuicAttemptProgress(destination)
+                            }, paths = paths) { destination, address ->
+                                val a = QuicAttemptProgress(destination, address = address)
                                 started.update { it + a }
                                 try {
-                                    quicAttempt(t, a, data, wt, route).also { c -> if (!wt) reportEarlyHandshake(c, a, data) }
+                                    quicAttempt(t, a, data, wt, route, paths, address).also { c ->
+                                        if (c.quic.isHandshakeComplete) paths?.answered(address)
+                                        if (!wt) reportEarlyHandshake(c, a, data, paths)
+                                    }
                                 } catch (x: CancellationException) {
+                                    a.ran = a.startedAt.elapsedNow()
                                     a.cancelled = true // a lost race or the connect timeout; only the timeout is reported (below)
                                     throw x
                                 } catch (x: Throwable) {
+                                    a.failed = true
                                     // each address whose handshake failed, as it failed
                                     events.connectFailed(data, a.failure(x))
                                     throw x
@@ -2498,6 +2525,7 @@ internal class H3Pool(
                     made ?: throw io.kuicksilver.ktor.client
                         .SetupTimedOut(data.budgetCapped())
                 e.connectedTo = addressOfWinner(c, attempts.load())
+                paths?.let { noteSilent(it, c, started.load()) }
                 e.idleSince.store(clock())
                 // the connection's ECH offer: connectEarly returned before any packet of the server's, so no rejection can
                 // have ended the connection yet
@@ -2660,7 +2688,7 @@ internal class H3Pool(
             raceQuic(p.host, p.port, dns, failures, { c, a ->
                 val at = InetSocketAddress(a.hostText, a.port)
                 reached.update { it + (c to at) }
-            }, chooseFailure = ::proxyRaceFailure) { destination ->
+            }, chooseFailure = ::proxyRaceFailure) { destination, _ ->
                 val step = QuicAttemptProgress(destination, viaProxy = true).also { a -> raced.update { it + a } }
                 proxyStep(step, data, started) { a ->
                     try {
@@ -2782,19 +2810,57 @@ internal class H3Pool(
     }
 
     /**
-     * With `earlyData` a connection is handed out before its handshake completed: a handshake that fails after that (0-RTT
-     * already started) is reported as a failed setup of [data] too, when it fails. Watched in the pool's scope, which the
-     * engine's close cancels; nothing for a connection whose handshake is done.
+     * The addresses of a won race's other attempts that got no packet while they had a connection attempt delay for it
+     * ([QuicAttemptProgress.wasSilent]): known to be unreachable once [winner]'s handshake completed. One handed out before
+     * that proves nothing yet: on a host that lost its network every address is silent.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private fun noteSilent(
+        paths: QuicPaths,
+        winner: Http3Connection,
+        started: List<QuicAttemptProgress>,
+    ) {
+        val delay = config.network.happyEyeballsDelay ?: kotlin.time.Duration.INFINITE
+        val silent = started.filter { it.wasSilent(delay) }.mapNotNull { it.address }
+        if (silent.isEmpty()) return
+        if (winner.quic.isHandshakeComplete) return silent.forEach(paths::wasSilent)
+        (migrationScope ?: CoroutineScope(kotlinx.coroutines.Dispatchers.Default)).launch {
+            if (runCatching { winner.quic.awaitHandshake() }.isSuccess) silent.forEach(paths::wasSilent)
+        }
+    }
+
+    /**
+     * With `earlyData` a connection is handed out before its handshake completed: a handshake that fails after that (0-RTT
+     * already started) is reported as a failed setup of [data] too, when it fails, and the next setup races its address
+     * again ([QuicReachability.failed]), except after an ECH rejection: that is the server's answer, and the retry goes to
+     * the same server (RFC 9849 section 6.1.6). Watched in the pool's scope, which the engine's close cancels; nothing for
+     * a connection whose handshake is done.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun reportEarlyHandshake(
         c: Http3Connection,
         a: QuicAttemptProgress,
         data: HttpRequestData,
+        paths: QuicPaths?,
     ) {
         if (c.quic.isHandshakeComplete) return
+        // `closed` completes before a request on the connection fails, so the setup after that failure knows of it
+        val end = c.quic.closed
+        val early =
+            a.address?.let {
+                paths?.handedOutEarly(it) {
+                    end.isCompleted && !c.quic.isHandshakeComplete && (end.isCancelled || echRejectionIn(end.getCompleted()) == null)
+                }
+            }
         (migrationScope ?: CoroutineScope(kotlinx.coroutines.Dispatchers.Default)).launch {
-            val failure = runCatching { c.quic.awaitHandshake() }.exceptionOrNull() ?: return@launch
+            val failure = runCatching { c.quic.awaitHandshake() }.exceptionOrNull()
+            earlyHandshakeOverForTest?.invoke()
+            // the address keeps no reference to the connection once its handshake is over
+            if (early != null) {
+                val answer = failure == null || echRejectionIn(failure) != null
+                if (answer) paths?.answered(a.address, early) else paths?.failed(a.address, early)
+            }
+            if (failure == null) return@launch
             if (failure !is CancellationException) events.connectFailed(data, a.failure(failure))
         }
     }
@@ -2913,7 +2979,8 @@ internal class H3Pool(
     }
 
     /**
-     * Forgets [host]'s resumption backoff (every host's when null: a new network) and drops the QUIC tickets of the hosts that
+     * Forgets [host]'s resumption backoff (every host's when null: a new network, whose addresses' reachability is not known
+     * yet either, [QuicReachability]) and drops the QUIC tickets of the hosts that
      * had one: a ticket stored during a backoff (a connection set up before its mark) must not outlive it unsettled.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
@@ -2923,6 +2990,7 @@ internal class H3Pool(
                 io.kuicksilver.ktor.client
                     .asciiLowercase(it)
             } // as an [H3Target] names it
+        if (named == null) reachability.exchange(QuicReachability(::bootTimeMillis)).end()
         val hosts = if (named == null) noResumption.onNetworkChanged() else listOfNotNull(named.takeIf { noResumption.clear(it) })
         if (hosts.isNotEmpty()) settleLock.withLock { for (h in hosts) runCatching { tickets.dropQuic(h) } }
     }
@@ -2956,13 +3024,18 @@ internal class H3Pool(
         data: HttpRequestData,
         wt: Boolean,
         route: EchRoute,
+        paths: QuicPaths?,
+        address: TcpAddress,
     ): Http3Connection =
         connectFrom(checkNotNull(a.destination) { "a direct attempt has its address" }) { ep, remote ->
+            val mayGoEarly = paths?.mayGoEarly(address) == true
+            val mayResume = mayGoEarly || paths?.mayResume(address) == true
+            resumptionForTest?.invoke(remote, mayResume, mayGoEarly)
             connectNoting(a) {
                 // ECH (RFC 9849): the endpoint's configuration (RFC 9848) or the origin's; a rejection is retried on a new
                 // connection to the same address with the retry configurations, or without ECH when the server sent none
                 // (section 6.1.6), and a retry securely disabled once more without ECH
-                withEchRetry(route) { offer -> connectAttempt(t, ep, remote, data, wt, route, offer) }
+                withEchRetry(route) { offer -> connectAttempt(t, ep, remote, data, wt, route, offer, mayResume, mayGoEarly) }
             }
         }
 
@@ -2992,9 +3065,26 @@ internal class H3Pool(
         }
     }
 
+    /** Test hook: what each attempt at an address may do: resume, and go early ([QuicPaths]). */
+    @kotlin.concurrent.Volatile
+    internal var resumptionForTest: ((InetSocketAddress, mayResume: Boolean, mayGoEarly: Boolean) -> Unit)? = null
+
+    /** Test hook: runs as a resumed attempt that may not go early starts to wait for its handshake. */
+    @kotlin.concurrent.Volatile
+    internal var raceAwaitsHandshakeForTest: (() -> Unit)? = null
+
+    /** Test hook: runs as an early connection's handshake is over, before its address is told ([reportEarlyHandshake]). */
+    @kotlin.concurrent.Volatile
+    internal var earlyHandshakeOverForTest: (suspend () -> Unit)? = null
+
     /** Test hook: runs once a QUIC attempt's connect returned its connection, still inside [connectNoting]'s context. */
     internal var attemptConnectedForTest: (suspend (Http3Connection) -> Unit)? = null
 
+    /**
+     * One connection of an attempt. With `earlyData` it resumes when [mayResume] ([QuicPaths.mayResume]) and, when
+     * [mayGoEarly] (the address answered before on this network), returns as soon as 0-RTT keys exist; else at the
+     * handshake's completion.
+     */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private suspend fun connectAttempt(
         t: H3Target,
@@ -3004,6 +3094,8 @@ internal class H3Pool(
         wt: Boolean,
         route: EchRoute,
         offer: EchRoute.Offer,
+        mayResume: Boolean,
+        mayGoEarly: Boolean,
     ): Http3Connection {
         val tls = config.tlsConfigFor(t.originHost, listOf(Http3Endpoint.H3), quic = true, ech = offer)
         // a resumed connection of the host that ended with a server SCID change marks it before the backoff is read below,
@@ -3012,9 +3104,9 @@ internal class H3Pool(
         return if (wt) {
             // never 0-RTT: a WebTransport CONNECT does not go early (draft-17 section 3.2)
             ep.connect(remote, tls, quic, wtSettings)
-        } else if (config.http3.earlyData.enabled && !noResumption.avoids(t.originHost)) {
-            // returns as soon as 0-RTT keys exist: the connect timeout still bounds the setup, through
-            // the handshake timer (a request sent early then fails, and falls back, at that time).
+        } else if (config.http3.earlyData.enabled && mayResume && !noResumption.avoids(t.originHost)) {
+            // returns as soon as 0-RTT keys exist, at an address that answered before: the connect timeout still bounds the
+            // setup, through the handshake timer (a request sent early then fails, and falls back, at that time).
             // With ECH the early data goes under the inner ClientHello's PSK; a server that rejects
             // ECH ignores it (RFC 9849 section 6.1, rule 7; RFC 8446 section 4.2.10) and the
             // handshake fails with the rejection after this returned: the request's next connection
@@ -3046,6 +3138,15 @@ internal class H3Pool(
             }.also { c ->
                 noteLateEchRejection(c, route, offer)
                 noteServerCidChange(c, t.originHost)
+                if (!mayGoEarly) {
+                    try {
+                        raceAwaitsHandshakeForTest?.invoke()
+                        c.quic.awaitHandshake()
+                    } catch (e: Throwable) {
+                        goAwayAndClose(c) // a lost race, or a failed handshake: nobody else has it
+                        throw e
+                    }
+                }
             }
         } else {
             ep.connect(remote, tls, quic, h3Settings)
@@ -4504,7 +4605,22 @@ internal class QuicAttemptProgress(
     val viaProxy: Boolean = false,
     /** What it is: a QUIC handshake, or the CONNECT-UDP request to the proxy (`ProxyHandshake`). */
     val stage: io.kuicksilver.ktor.client.ConnectStage = io.kuicksilver.ktor.client.ConnectStage.QuicHandshake,
+    /** [destination] as the race knows it, for [QuicReachability]; null for a step through a proxy. */
+    val address: TcpAddress? = null,
 ) {
+    val startedAt =
+        kotlin.time.TimeSource.Monotonic
+            .markNow()
+
+    /** It failed on its own, before the race was over. */
+    @kotlin.concurrent.Volatile var failed = false
+
+    /** How long it had when it was cancelled; null when it was not. */
+    @kotlin.concurrent.Volatile var ran: kotlin.time.Duration? = null
+
+    /** Whether nothing came back from its address though it had [delay] for it, or it failed on its own. */
+    fun wasSilent(delay: kotlin.time.Duration): Boolean = countsAsSilent(progress(), failed, ran, delay)
+
     val info = kotlin.concurrent.atomics.AtomicReference<io.kuicksilver.quic.ConnectionInfo?>(null)
 
     @kotlin.concurrent.Volatile var cancelled = false
@@ -4531,6 +4647,18 @@ internal class QuicAttemptProgress(
             info.load()?.id,
         )
 }
+
+/**
+ * Whether an attempt that ended without a connection counts as unanswered: no packet of the server's came, and it either
+ * failed on its own or was cancelled after it [ran] for a connection attempt [delay]. One cut sooner says nothing, and
+ * neither does one that never opened a connection ([progress] null).
+ */
+internal fun countsAsSilent(
+    progress: io.kuicksilver.ktor.client.QuicHandshakeProgress?,
+    failed: Boolean,
+    ran: kotlin.time.Duration?,
+    delay: kotlin.time.Duration,
+): Boolean = progress == io.kuicksilver.ktor.client.QuicHandshakeProgress.NoPacketReceived && (failed || (ran != null && ran >= delay))
 
 /**
  * The address [winner] went to, from what every attempt of a race [reached] (a connection and its address, in the order they

@@ -101,7 +101,7 @@ wall served over HTTP/3 still checks the protocol.
 |---|---|---|
 | HTTP/3 | `Http3Discovery.H3Only` GET | the response is `HTTP_3_0`, its `ProtocolDiagnostics.connection` is a `QuicConnectionSnapshot`, the connection listener heard a completed handshake with ALPN `h3` on a QUIC version we offered (the summary names it, v1 or v2); on Cloudflare the trace also says `http=http/3` (`http/1.1`, `http/2` or `h2` there fail; a missing or unknown value warns) |
 | Alt-Svc | `Auto`, a new client | the first answer came over TCP (HTTP/2 expected; HTTP/1.1 is a warning) with `h3` in `Alt-Svc`, and a later request went over HTTP/3 with `alternativeSource = AltSvc` |
-| 0-RTT | `http3 { earlyData { enabled = true } }`, the connection dropped after two requests | the new connection's `onZeroRtt` reports `Accepted`; `Rejected` or no early-data ticket is "n/a" (the server's choice, RFC 9001 section 4.6.2) |
+| 0-RTT | `http3 { earlyData { enabled = true } }`, the connection dropped after two requests | the new connection's `onZeroRtt` reports `Accepted` (it goes to the address that answered the first one, whatever else the name resolves to); `Rejected`, no session ticket within 3 s of the second response, or a ticket that allows no early data is "n/a" (the server's choice, RFC 9001 section 4.6.2), each named as such; a ticket our client gave to an address that lost the race, or kept from the one that won, is a warning; a pass says when the address had not answered before and the request therefore waited for the handshake |
 | Migration | `QuicConnection.migrate` to a new socket on a new local port | the next request goes on the same connection (`reused`) and `pathChanges` is at least 1; a server that sent `disable_active_migration` or uses zero-length connection IDs is "n/a"; a GOAWAY after the move, a path that did not validate, or no unused connection ID of the server's for the new path warns; any other failure of `migrate` fails |
 | ECH | Cloudflare only: the `ech` of the HTTPS record (DNS over HTTPS), `tls { ech { configLists } }`, `H3Only` | `/cdn-cgi/trace` says both `sni=encrypted` and `http=http/3`; `sni=plaintext` or a known other `http=` fails; a missing `http=` or `sni=` line, or a value the check does not know, warns |
 
@@ -147,7 +147,8 @@ The job fails when the client is wrong:
   is no transport closure (an unexpected ksl state, a resumed session without a cached chain, refused ciphertext, a
   renegotiation, a failure of the ksl shim, a "transport closed" over our own close, the "transport failure" wrapper over
   anything but a transport failure);
-- a server that answered our Initial but whose handshake never completed; a stall on a connection whose own handshake
+- a server that answered our Initial but whose handshake never completed (any byte of the server's counts as an answer,
+  also a packet our client could not open; of several addresses the one that answered is judged); a stall on a connection whose own handshake
   had completed (the attempt's deadline, or the engine's stall detection). The stalled connection is the one the
   stalled call's diagnostics name (the engine's event listener notes it at the call's end or failure); a call that
   stalled before any connection was its is judged by the attempt's connections still open, the limit of what the
