@@ -4398,4 +4398,59 @@ class PathTest {
             assertEquals(1, sent, "the budget the client's next packets gave was left for it")
         }
     }
+
+    /** A NewReno that remembers the datagram size it was last told ([io.kuicksilver.quic.CongestionController.onMtuUpdate]). */
+    private class Sized(
+        private val inner: NewReno = NewReno(),
+    ) : io.kuicksilver.quic.CongestionController by inner {
+        var size = 1200
+
+        override fun onMtuUpdate(maxDatagramSize: Int) {
+            size = maxDatagramSize
+            inner.onMtuUpdate(maxDatagramSize)
+        }
+    }
+
+    /**
+     * RFC 9002 section 7.2 counts the windows in max_datagram_size, the path's current one. A NAT rebinding takes the controller along and
+     * leaves the old path a fresh one; when the new port does not validate, the connection is back on the old path (RFC 9000 section
+     * 9.3.2), whose datagrams kept their size: its controller knows it.
+     */
+    @Test fun aPathLeftByARebindingKeepsItsDatagramSizeInItsNewController() {
+        val (p, c) = connected(serverQuic = quicConfig { congestionController = { Sized() } })
+        p.use { _ ->
+            val s = p.server()
+            s.setMtu(s.path, 1452)
+            val old = s.path
+            val first = old.cc
+            p.clientListensOnSource = false
+            p.clientSource = InetSocketAddress("10.0.0.1", 40002)
+            send(c)
+            p.step()
+            p.clientSource = p.clientAddr
+            assertSame(first, s.path.cc, "the rebound path has the controller")
+            assertEquals(1452, s.path.mtu)
+            val fresh = assertIs<Sized>(old.cc)
+            assertNotSame(first, fresh)
+            assertEquals(1452, old.mtu)
+            assertEquals(1452, fresh.size)
+            assertTrue(p.runUntil(10.seconds) { s.path === old }, "back on the validated path")
+            assertEquals(s.path.mtu, (s.path.cc as Sized).size)
+        }
+    }
+
+    /** A path at the base size leaves its controller alone: it starts there. */
+    @Test fun aPathAtTheBaseSizeTellsItsNewControllerNothing() {
+        var told = 0
+        val fresh =
+            object : io.kuicksilver.quic.CongestionController by NewReno() {
+                override fun onMtuUpdate(maxDatagramSize: Int) {
+                    told++
+                }
+            }
+        val path = Path(PathId(1), other, PathId.Initial, NewReno(), 100.milliseconds)
+        path.startController(fresh)
+        assertSame<Any>(fresh, path.cc)
+        assertEquals(0, told)
+    }
 }
