@@ -49,7 +49,8 @@ extern "C" {
    KSL_OPT_ECH_ALPN_PAD (16), KSL_SET_ECH_CONFIG_LIST, KSL_GET_ECH_STATUS, KSL_GET_ECH_RETRY_CONFIGS, KSL_GET_VERIFY_NAME,
    ksl_ech_config_list_check,
    ksl_ech_keys_new, ksl_ech_keys_free, ksl_ctx_set_ech_keys (15 to 17) and KSL_LIVE_ECH_KEYS (7; KSL_LIVE_COUNT is 8);
-   ksl_udp_waiter_new, ksl_udp_wait, ksl_udp_waiter_wake and ksl_udp_waiter_free (one thread waits for many UDP sockets) */
+   ksl_udp_waiter_new, ksl_udp_wait, ksl_udp_waiter_wake and ksl_udp_waiter_free (one thread waits for many UDP sockets);
+   KSL_GET_HANDSHAKE_PLAINTEXT (20: a handshake given up while its caller may still write the alerts itself, RFC 9846 section 6.1) */
 
 /* return codes */
 #define KSL_OK 0
@@ -192,6 +193,11 @@ extern "C" {
 #define KSL_GET_CERT_COMPRESSORS 18 /* 1 byte, the same for every session: the algorithms this OpenSSL compresses certificates with,
                                       bit 0 zlib, bit 1 brotli (RFC 8879). A build with either decompresses both; the bundled
                                       OpenSSL of Android and iOS compresses with zlib only (ADR-0025). Additive in ABI 7 */
+#define KSL_GET_HANDSHAKE_PLAINTEXT 20 /* 1 byte, TCP: 1 while the handshake runs, no record is half written and what this side writes
+                                      is not protected yet (before a TLS 1.3 server's ServerHello, before a TLS 1.3 client has read
+                                      it, before a TLS 1.2 side's ChangeCipherSpec), else 0. A caller that gives the handshake up
+                                      then writes its alerts itself, as plaintext records behind what ksl_tcp_drain gave: OpenSSL
+                                      has no call that sends one (SSL_shutdown refuses during a handshake). Additive in ABI 7 */
 /* clang-format on */
 /* KSL_GET_ECH_STATUS values */
 #define KSL_ECH_NONE                                                                                                   \

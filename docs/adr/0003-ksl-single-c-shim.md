@@ -216,3 +216,7 @@ timeout_ms)`, which polls the descriptors of up to `KSL_UDP_WAIT_MAX` (1024) soc
 the Linux error queue's reports off for the socket that has them and marks the sockets to look at; `ksl_udp_waiter_wake(w)` from
 any thread; `ksl_udp_waiter_free(w)`. Its wake descriptors count in `KSL_LIVE_WAKE`. JNI `KslNative.udpWaiterNew` / `udpWait` /
 `udpWaiterWake` / `udpWaiterFree`, Kotlin the same names in `Ksl`. 105 functions.
+
+A handshake given up (RFC 9846 section 6.1), additive under 7: `KSL_GET_HANDSHAKE_PLAINTEXT` (20), whether what this side writes is
+still unprotected. OpenSSL has no call that sends an alert during a handshake (`SSL_shutdown` refuses one), so the caller writes
+the plaintext records itself where they are what the peer expects, and fails the transport where they are not. No function added.
