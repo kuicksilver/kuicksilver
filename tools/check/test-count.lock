@@ -6507,6 +6507,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PreferredAddressTest.st
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PreferredAddressTest.theMoveToThePreferredAddressKeepsTheSearchsWaitForData
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PreferredAddressTest.userMigrationAbandonsPendingPreferredProbe
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PreferredAddressTest.withoutAnIdleTimeoutAnIdIsKeptForTheFallback
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PtoProbeContentTest.negative_probeCarriesALostFinBeforeDatagrams
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PtoProbeContentTest.probeCarriesTheRetransmissionBeforeDatagrams
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PtoProbeContentTest.probesResendDataBehindPingOnlyPackets
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PtoProbeSpacesTest.aHandshakePtoAlsoProbesApplicationDataInFlight
@@ -7334,10 +7335,14 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.sta
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.staleDataBlockedIsAnsweredWithTheCurrentMaxData
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.staleStreamDataBlockedIsAnsweredWithTheCurrentMaxStreamData
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.aLostFinNeedsNoCredit
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.aLostFinWaitsForMoreUrgentData
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.negative_aFinWhoseCopyWasAcknowledgedIsNotSentAgain
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.negative_aLostFinGoesBeforeNewDataOfTheSameUrgency
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.negative_aResetDropsALostFin
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.negative_anAcknowledgedFinIsNotSentAgain
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.negative_anAcknowledgedFinLeavesNoScheduledStream
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.negative_lostBytesOfAStreamWhoseFinArrivedGoWithoutIt
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.negative_theRetransmissionPassTakesALostFinOnly
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.ReassemblerTest.aFrameAtTheReadOffsetIsTakenAtTheGapLimit
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.ReassemblerTest.aSmallStreamGetsASmallWindow
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.ReassemblerTest.drainedLargeWindowShrinks

@@ -144,7 +144,7 @@ class SendStreamModelTest {
         s: SendStream,
         m: Model,
     ) {
-        assertEquals(m.lost.isNotEmpty(), s.hasRetransmit, "retransmission queue ${m.lost}")
+        assertEquals(m.lost.isNotEmpty() || (m.finDue && m.finEverSent), s.hasRetransmit, "retransmission queue ${m.lost}")
         assertEquals(m.lost.isNotEmpty() || m.sentEnd < m.data.size || m.finDue, s.hasPending, "pending")
         assertEquals(m.released.toLong(), s.releasedUpTo)
         assertEquals((m.data.size - m.released).toLong(), s.buffered)

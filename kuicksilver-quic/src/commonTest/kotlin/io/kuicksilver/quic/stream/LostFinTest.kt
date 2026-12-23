@@ -18,8 +18,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A FIN that was acknowledged is never sent again (RFC 9000 section 3.3: "A sender MUST NOT send any of these frames from a terminal
- * state ("Data Recvd" or "Reset Recvd")").
+ * A FIN that was sent and lost is a retransmission (RFC 9000 section 13.3: "Endpoints SHOULD prioritize retransmission of data over
+ * sending new data, unless priorities specified by the application indicate otherwise"), and one that was acknowledged is never sent
+ * again (section 3.3: "A sender MUST NOT send any of these frames from a terminal state ("Data Recvd" or "Reset Recvd")").
  */
 class LostFinTest {
     private fun manager(): StreamManager =
@@ -31,11 +32,14 @@ class LostFinTest {
             StreamLimits(TlsRole.Client, 100, 100),
         ).also { it.applyPeerParameters(1L shl 30, 1L shl 30, 1L shl 30, 100, 100) }
 
-    private fun sendOnce(m: StreamManager): SentFrames? {
+    private fun sendOnce(
+        m: StreamManager,
+        retransmitOnly: Boolean = false,
+    ): SentFrames? {
         val b = PacketBuffer.allocate(1200)
         try {
             val f = SentFrames()
-            return if (m.writeStreamFrame(WireWriter(b, 0, 1200), f)) f else null
+            return if (m.writeStreamFrame(WireWriter(b, 0, 1200), f, retransmitOnly = retransmitOnly)) f else null
         } finally {
             b.close()
         }
@@ -52,7 +56,8 @@ class LostFinTest {
         bytes: Int,
         fin: Boolean,
         bidi: Boolean = true,
-    ): Long = m.open(bidi, StreamPriority.Default).also { m.write(it, ByteArray(bytes), 0, bytes, fin) }
+        priority: StreamPriority = StreamPriority.Default,
+    ): Long = m.open(bidi, priority).also { m.write(it, ByteArray(bytes), 0, bytes, fin) }
 
     @Test fun negative_anAcknowledgedFinIsNotSentAgain() {
         for (bytes in listOf(0, 10)) {
@@ -103,6 +108,51 @@ class LostFinTest {
         assertEquals("DataRecvd", m.sendStateForTest(id))
     }
 
+    @Test fun negative_aLostFinGoesBeforeNewDataOfTheSameUrgency() {
+        for (incremental in listOf(false, true)) {
+            for (bytes in listOf(0, 10)) {
+                val m = manager()
+                val p = StreamPriority(3, incremental)
+                val first = m.open(bidi = true, p)
+                val second = open(m, bytes, fin = true, priority = p)
+                val f = sendOnce(m)!!
+                assertEquals(listOf<Any>(second, 0L, bytes, true), f.frame())
+                m.write(first, ByteArray(100_000), 0, 100_000, fin = false)
+                m.onFramesLost(f)
+                if (bytes > 0) assertEquals(listOf<Any>(second, 0L, bytes, false), sendOnce(m)!!.frame())
+                assertEquals(listOf<Any>(second, bytes.toLong(), 0, true), sendOnce(m)!!.frame(), "incremental $incremental, $bytes bytes")
+                assertEquals(first, sendOnce(m)!!.streamId[0])
+            }
+        }
+    }
+
+    /** Priorities the application set still come first (section 13.3, "unless priorities specified by the application ..."). */
+    @Test fun aLostFinWaitsForMoreUrgentData() {
+        val m = manager()
+        val urgent = m.open(bidi = true, StreamPriority(1))
+        val other = open(m, 0, fin = true, priority = StreamPriority(5))
+        val f = sendOnce(m)!!
+        m.write(urgent, ByteArray(10), 0, 10, fin = false)
+        m.onFramesLost(f)
+        assertEquals(urgent, sendOnce(m)!!.streamId[0])
+        assertEquals(other, sendOnce(m)!!.streamId[0])
+    }
+
+    /** The probe's pass over retransmissions takes a FIN that has to go again, and never one that was not sent yet. */
+    @Test fun negative_theRetransmissionPassTakesALostFinOnly() {
+        val m = manager()
+        val id = open(m, 0, fin = true)
+        assertNull(sendOnce(m, retransmitOnly = true), "a first FIN is new")
+        val f = sendOnce(m)!!
+        assertNull(sendOnce(m, retransmitOnly = true), "in flight")
+        m.onFramesLost(f)
+        assertEquals(listOf<Any>(id, 0L, 0, true), sendOnce(m, retransmitOnly = true)!!.frame())
+        assertNull(sendOnce(m, retransmitOnly = true), "once")
+        m.onFramesLost(f)
+        m.onFramesAcked(f)
+        assertNull(sendOnce(m, retransmitOnly = true), "acknowledged")
+    }
+
     /** A FIN needs no credit: it goes again with the stream's and the connection's credit used up. */
     @Test fun aLostFinNeedsNoCredit() {
         val m =
@@ -118,6 +168,22 @@ class LostFinTest {
         m.onFramesLost(f)
         assertEquals(listOf<Any>(id, 0L, 10, false), sendOnce(m)!!.frame())
         assertEquals(listOf<Any>(id, 10L, 0, true), sendOnce(m)!!.frame())
+    }
+
+    /** A reset after the loss takes the FIN with it: neither RESET_STREAM nor RESET_STREAM_AT is followed by one. */
+    @Test fun negative_aResetDropsALostFin() {
+        for (at in listOf(false, true)) {
+            val m = manager()
+            m.peerResetStreamAt = true
+            val id = open(m, 10, fin = true)
+            val f = sendOnce(m)!!
+            m.onFramesLost(f)
+            if (at) m.resetAt(id, 7, 0) else m.reset(id, 7)
+            assertNull(sendOnce(m), "at=$at")
+            m.onFramesLost(f)
+            assertNull(sendOnce(m), "at=$at: lost again")
+            assertNull(sendOnce(m, retransmitOnly = true), "at=$at")
+        }
     }
 
     /** The stream leaves the schedule with its FIN acknowledged, also as a tunnel or a group's only member. */

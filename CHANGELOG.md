@@ -883,6 +883,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   after the acknowledgment went out a third time.
 - QUIC: the end of a stream (FIN) is not sent again once it was acknowledged (RFC 9000 section 3.3: no STREAM frame
   from "Data Recvd"). A FIN queued again by a PTO or a loss still went out after the acknowledgment of another copy.
+- QUIC: a lost end of a stream (FIN) is sent again ahead of new data of the same urgency, and in a PTO probe ahead of
+  datagrams, as lost bytes are (RFC 9000 section 13.3 SHOULD). It was queued as new data, so a peer that had every byte
+  could wait for the end of the stream as long as a stream with a lower ID had data.
 - QUIC: data beyond the final size of a stream, or a reset with another final size, is FINAL_SIZE_ERROR also after
   the stream was closed (RFC 9000 section 4.5 SHOULD), for the 64 streams retired most recently; such frames were
   ignored. Late retransmissions within the final size are still ignored.

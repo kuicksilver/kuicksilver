@@ -118,7 +118,12 @@ internal class SendStream(
     internal var rangeStepsForTest: Long = 0
         private set
 
-    val hasRetransmit: Boolean get() = lostCount > 0
+    /**
+     * Something that was sent once has to go again: lost bytes, or a lost FIN (only a sent FIN makes the state [SendState.DataSent]).
+     * RFC 9000 section 13.3: "Endpoints SHOULD prioritize retransmission of data over sending new data", and the end of the stream
+     * is what a reader of all its bytes still waits for.
+     */
+    val hasRetransmit: Boolean get() = lostCount > 0 || (finDue && state == SendState.DataSent)
 
     /** Bytes written but never sent are waiting. */
     val hasUnsent: Boolean get() = sentEnd < written
