@@ -10,6 +10,7 @@ package io.kuicksilver.http3.runtime
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
+import io.kuicksilver.http3.H3Fixtures
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Headers
@@ -18,9 +19,16 @@ import io.kuicksilver.http3.Http3ServerHost
 import io.kuicksilver.http3.Http3ServerRequest
 import io.kuicksilver.http3.Http3Settings
 import io.kuicksilver.http3.QuicPair
+import io.kuicksilver.http3.acceptWebTransport
 import io.kuicksilver.http3.http3Settings
+import io.kuicksilver.http3.readAllBytes
+import io.kuicksilver.http3.webtransport.wtBidi
+import io.kuicksilver.http3.webtransport.wtClientSettings
+import io.kuicksilver.http3.webtransport.wtConnect
+import io.kuicksilver.http3.webtransport.wtOn
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Initiator
+import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
@@ -97,11 +105,14 @@ class SendStallTest {
         credit: Long = 1024,
         stall: Duration? = STALL,
         settings: Http3Settings = Http3Settings.Default,
+        webTransport: Boolean = false,
     ) {
         now {
-            pair = QuicPair.open(dispatcher = dispatcher)
+            // RESET_STREAM_AT on both sides, which WebTransport needs
+            pair = QuicPair.open(if (webTransport) H3Fixtures.quic else QuicConfig.Default, dispatcher = dispatcher)
             val quic =
                 quicConfig {
+                    expert { resetStreamAt = webTransport }
                     flowControl {
                         initialStreamWindow = credit
                         maxStreamWindow = credit
@@ -111,7 +122,7 @@ class SendStallTest {
             client = c
             server = Http3Connection.start(s, Http3Role.Server, settings, host = Http3ServerHost(stall))
             raw = RawPeer(c)
-            raw.openControl()
+            raw.openControl(if (webTransport) wtClientSettings else emptyList())
         }
     }
 
@@ -259,6 +270,32 @@ class SendStallTest {
             w.finish()
         }
         assertFalse(assertNotNull(st.receiveAborted).isCompleted)
+    }
+
+    /**
+     * The bound is for requests: a WebTransport session's stream waits for the client as long as its application lets it,
+     * and goes on once the client takes something.
+     */
+    @Test fun aWebTransportStreamHasNoBound() {
+        open(settings = wtOn, webTransport = true)
+        val session =
+            now {
+                val st = client.openBidi()
+                st.output.writeFully(raw.wtConnect(st))
+                server.acceptRequest().acceptWebTransport()
+            }
+        val st = now { client.wtBidi(session.sessionId, fin = false) }
+        val size = 100_000
+        val write =
+            scope.async {
+                val out = session.acceptBidi().output
+                out.writeFully(ByteArray(size))
+                out.flushAndClose()
+            }
+        pass(STALL * 3)
+        assertFalse(assertNotNull(st.receiveAborted).isCompleted, "the stream is reset")
+        assertEquals(size, now { st.input.readAllBytes() }.size)
+        assertEquals(null, write.getCompletionExceptionOrNull())
     }
 
     /** Without the engine's bound (the raw API) the write waits for as long as the connection lives. */
