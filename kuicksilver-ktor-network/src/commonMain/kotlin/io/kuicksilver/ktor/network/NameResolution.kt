@@ -208,10 +208,11 @@ internal expect fun platformOpensIpv6(): Boolean
 
 /**
  * How many name lookups of one address family run at once, process-wide (so at most twice this in all). `getaddrinfo`
- * blocks its thread for as long as the system resolver takes (a stalled DNS server: tens of seconds), and
- * [Dispatchers.IO] (64 threads by default) also runs the engines' socket loops; 8 per family leaves those loops most of it
- * while lookups of different names still proceed in parallel (Chromium runs 6 system lookups at once). Each family has
- * its own budget: on a network that drops AAAA queries, stalled IPv6 lookups never hold up the IPv4 ones of other names.
+ * blocks its thread for as long as the system resolver takes (a stalled DNS server: tens of seconds). The lookups have
+ * views of [Dispatchers.IO] with limits of their own, so they take none of its 64 threads from the application; 8 per
+ * family bounds the threads a stalled resolver holds, while lookups of different names still proceed in parallel
+ * (Chromium runs 6 system lookups at once). Each family has its own budget: on a network that drops AAAA queries, stalled
+ * IPv6 lookups never hold up the IPv4 ones of other names.
  */
 internal const val MAX_CONCURRENT_LOOKUPS: Int = 8
 

@@ -1147,8 +1147,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   application's exchange.
 - Kotlin/Native TCP (Apple, Linux): the last close of a socket whose connect never completed, which 0.3.0-rc1 moved
   off the selector's thread, no longer runs on `Dispatchers.IO`. On macOS and iOS with a network content filter each
-  such close waits 1 s in the kernel, and the read and write loops of every socket run on the 64 threads of
-  `Dispatchers.IO`: 64 connects given up at once (the parallel requests of a client whose connect timeout fires) held
+  such close waits 1 s in the kernel, and the read and write loops of every socket ran on the 64 threads of
+  `Dispatchers.IO` then: 64 connects given up at once (the parallel requests of a client whose connect timeout fires) held
   all of them, and no socket of the process read or wrote for that second. These closes now wait on up to 64 threads
   of their own. The descriptor they close is on the leak sentinel's record (`tcp.last-close`) until the system's close
   returned; it was on none between the socket's end and that close.
