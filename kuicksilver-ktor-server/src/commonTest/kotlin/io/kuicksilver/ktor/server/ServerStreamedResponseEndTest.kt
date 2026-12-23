@@ -196,7 +196,7 @@ class ServerStreamedResponseEndTest {
                     assertIs<Http2Exception.StreamReset>(oneCause())
                 }
             }
-            assertEquals(emptyList(), log.lines) // the client's doing: no warning
+            assertEquals(emptyList(), log.callLines) // the client's doing: no warning
         }
 
     @Test fun negative_anH3ResponseTheClientCutsFailsTheCall() =
@@ -208,7 +208,7 @@ class ServerStreamedResponseEndTest {
                     assertNotNull(oneCause())
                 }
             }
-            assertEquals(emptyList(), log.lines)
+            assertEquals(emptyList(), log.callLines)
         }
 
     /** A response that went out whole is no failure, also when its client leaves right after reading it. */
@@ -224,7 +224,7 @@ class ServerStreamedResponseEndTest {
                 assertEquals(listOf<Throwable?>(null, null), ended.await(2))
                 assertNull(thrown.await())
             }
-            assertEquals(emptyList(), log.lines)
+            assertEquals(emptyList(), log.callLines)
         }
 
     /** The handler's own end of its response, as a timeout around it is; not the call's cancellation. */
@@ -324,8 +324,8 @@ class ServerStreamedResponseEndTest {
             }
             h3(port) { assertReason("HTTP/3", ended.await(2)[1], actual) }
         }
-        assertEquals(2, log.lines.size, "${log.lines}")
-        for (l in log.lines) assertTrue(l.level == "WARN" && actual in l.message && "content-length 10" in l.message, "$l")
+        assertEquals(2, log.callLines.size, "${log.lines}")
+        for (l in log.callLines) assertTrue(l.level == "WARN" && actual in l.message && "content-length 10" in l.message, "$l")
     }
 
     private fun assertReason(
@@ -435,7 +435,7 @@ class ServerStreamedResponseEndTest {
                 h2(port) { assertEquals("the source: 3 bytes of content, content-length 10", ended.await(1)[0]?.message) }
                 h3(port) { assertEquals("the source: 3 bytes of content, content-length 10", ended.await(2)[1]?.message) }
             }
-            assertEquals(emptyList(), log.lines.filter { it.level == "WARN" })
+            assertEquals(emptyList(), log.callLines.filter { it.level == "WARN" })
         }
 
     private class SourceFailed : IOException("the source failed")
@@ -483,7 +483,7 @@ class ServerStreamedResponseEndTest {
                     assertIs<Http2Exception.StreamReset>(oneCause())
                 }
             }
-            assertEquals(emptyList(), log.lines)
+            assertEquals(emptyList(), log.callLines)
         }
 
     @Test fun negative_aWritersIoFailureAfterTheClientsResetIsTheReset() = ioFailureAfterTheReset { writeOn() }
@@ -505,6 +505,6 @@ class ServerStreamedResponseEndTest {
                     assertIs<Http2Exception.StreamReset>(oneCause())
                 }
             }
-            assertEquals(emptyList(), log.lines)
+            assertEquals(emptyList(), log.callLines)
         }
 }

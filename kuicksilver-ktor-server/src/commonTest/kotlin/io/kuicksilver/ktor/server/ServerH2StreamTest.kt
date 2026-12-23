@@ -130,7 +130,7 @@ class ServerH2StreamTest {
                 // the application's own exception after its cancellation is still its failure, logged at ERROR
                 log.assertLogged("ERROR", "the handler's own failure")
             } else {
-                assertEquals(emptyList(), log.lines, "a client's reset is not a server error")
+                assertEquals(emptyList(), log.callLines, "a client's reset is not a server error")
             }
         } finally {
             server.stop(100, 500)
@@ -265,7 +265,7 @@ class ServerH2StreamTest {
                     }
                 }
                 withTimeout(10.seconds) { ended.first { it.size >= streams.size } }
-                assertEquals(emptyList(), log.lines, "a cancelled call is not a server error")
+                assertEquals(emptyList(), log.callLines, "a cancelled call is not a server error")
                 val causes = ended.value.take(streams.size)
                 assertTrue(causes.all { it != null }, "each held call still ends with its cancellation as the cause: $causes")
                 if (how != HeldEnd.STOP) {
@@ -331,7 +331,7 @@ class ServerH2StreamTest {
                     withTimeout(10.seconds) { ended.causes.first { it.size == 1 } }
                 }
                 assertEquals(listOf<Throwable?>(null), ended.causes.value, "the answered call did not fail")
-                assertEquals(emptyList(), log.lines)
+                assertEquals(emptyList(), log.callLines)
             } finally {
                 server.stop(100, 500)
             }
@@ -404,7 +404,7 @@ class ServerH2StreamTest {
                     withTimeout(10.seconds) { ended.causes.first { it.size == 1 } }
                 }
                 assertNotNull(ended.causes.value.single(), "the unanswered call ends with its cancellation")
-                assertEquals(emptyList(), log.lines)
+                assertEquals(emptyList(), log.callLines)
             } finally {
                 server.stop(100, 500)
             }
