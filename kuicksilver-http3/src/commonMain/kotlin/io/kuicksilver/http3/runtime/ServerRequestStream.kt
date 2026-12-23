@@ -453,13 +453,22 @@ internal suspend fun H3Session.wtAdmits(): Boolean {
 }
 
 /**
+ * [headers] of a final response with the fields its server adds to each ([io.kuicksilver.http3.Http3ServerHost.ownResponseFields],
+ * the engine's `date`: RFC 9110 section 6.6.1); a field [headers] already have is the application's and stays the only one.
+ */
+private fun H3Session.withOwnFields(headers: Http3Headers): Http3Headers {
+    val missing = host?.ownResponseFields?.invoke()?.filter { headers[it.first] == null }
+    return if (missing.isNullOrEmpty()) headers else headers + Http3Headers(missing)
+}
+
+/**
  * 425 Too Early for a request that came in 0-RTT and the policy does not run early (RFC 8470 section 5.2): the request is
  * not read (STOP_SENDING H3_NO_ERROR) and the client may send it again after the handshake.
  */
 private suspend fun H3Session.reject425(st: QuicStream) {
     runCatching {
         st.stopSending(Http3ErrorCode.NO_ERROR)
-        writeHeadersFrame(st, PseudoHeaders.buildResponse(425, Http3Headers.Empty))
+        writeHeadersFrame(st, PseudoHeaders.buildResponse(425, withOwnFields(Http3Headers.Empty)))
         st.output.flushAndClose()
     }
     runCatching { cancelSections(st) }
@@ -478,7 +487,7 @@ private suspend fun H3Session.reject431(
     runCatching {
         st.stopSending(stopCode)
         turn.withLock {
-            writeHeadersFrame(st, PseudoHeaders.buildResponse(431, Http3Headers.Empty))
+            writeHeadersFrame(st, PseudoHeaders.buildResponse(431, withOwnFields(Http3Headers.Empty)))
             afterReject431HeadersForTest?.invoke(st)
             st.output.flushAndClose()
         }
@@ -1157,7 +1166,7 @@ internal class ServerRequestImpl(
         headers: Http3Headers,
     ) {
         validateFields(status, headers)
-        val fields = PseudoHeaders.buildResponse(status, headers)
+        val fields = PseudoHeaders.buildResponse(status, if (status >= 200) session.withOwnFields(headers) else headers)
         session.checkPeerFieldLimit(st.id, fields)
         try {
             session.writeHeadersFrame(st, fields, headers.neverIndexNames())

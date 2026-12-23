@@ -456,7 +456,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>172 controls in 53 test classes</summary>
+<details><summary>176 controls in 55 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
@@ -466,6 +466,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ClientSocksProxyTest`: `negative_aHostPlatformsReadDifferentlyIsNotSentThroughSocks5h`, `negative_aNumericHostGoesToSocks5hAsItsAddress`, `negative_absoluteFormHasNoUserinfoOrFragment`, `negative_absoluteFormWithDefaultPortAndEmptyPathHasNoUserinfo`, `negative_socksReplyFailsTheRequest`, `negative_theSocksTargetTakesTheConnectPathsLiterals`
 - `ClientWebTransportTest`: `negative_proxyRefused`
 - `DeclaredLengthOutputTest`: `negative_aFlushPastTheLengthHandsNothingOn`, `negative_aNegativeLengthIsRefused`, `negative_anEndBeforeTheLengthFailsTheInnerChannel`, `negative_anEndPastTheLengthFails`, `negative_anEndWithUnflushedBytesShortOfTheLengthFails`, `negative_zeroLengthTakesNoByte`
+- `EarlyDataTest`: `negative_the425CarriesTheServersOwnFields`
 - `FieldListsTest`: `negative_elementsSurviveEmptyElementsOwsAndLineSplits`
 - `H1AfterResponseTest`: `negative_connectionListsFollowTheListRules`
 - `H1CancelledBodyCopyTest`: `negative_aChunkedRequestBodyCutInsideAChunkFailsForTheHandler`, `negative_aContentLengthRequestBodyCutByACancellationFailsForTheHandler`
@@ -485,6 +486,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H1ResponseHeadTest`: `negative_connectHeadCutBeforeTheEmptyLineFails`, `negative_endlessInterimResponsesToTheConnectFail`, `negative_fieldNameMustBeAToken`, `negative_foldRightAfterTheStatusLineFails`, `negative_headCutBeforeTheEmptyLineFails`, `negative_nulInFieldValueFails`, `negative_statusCodeNotThreeDigitsFails`, `negative_unicodeSpaceBeforeAFramingValueIsInvalid`
 - `H3AuthorityTest`: `negative_hostFieldDropsUserinfo`
 - `JobCancellationCauseTest`: `negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH1`, `negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH3`, `negative_aCancelledCallsBodyFailsInAnotherReaderH1`, `negative_aCancelledCallsBodyFailsInAnotherReaderH3`, `negative_aChunkedUploadCutByAJobCancellationGetsNoLastChunk`, `negative_aChunkedUploadCutByAJobCancellationKeepsItsCauseAgainstTheEncodersCancellation`, `negative_anUploadCutByAJobCancellationIsNotCompleteH1`, `negative_anUploadCutByAJobCancellationIsResetH3`
+- `OwnResponseFieldsTest`: `negative_a400OfThisLayerCarriesThem`, `negative_a431OfThisLayerCarriesThem`, `negative_theApplicationsFieldIsNotDoubled`
 - `ProxyBasicCredentialsTest`: `negative_colonInUserIdOrControlCharactersAreRefusedForBasic`
 - `ProxyResolverTest`: `negative_aDotlessNumericHostIsNotLocalToWinInet`, `negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules`, `negative_aMappedHostMeetsItsIpv4Entries`, `negative_brokenPercentEncodingInUserInfoKeepsTheSecretOutOfTheMessage`, `negative_isIpLiteralTakesTheOneParser`, `negative_textBeforeColonSlashSlashThatIsNoSchemeIsNotRepeated`, `negative_theLoopbackRuleTakesTheResolutionsLocalhostNames`, `negative_theProxyRulesTakeTheConnectPathsLiterals`
 - `ReadEndAfterSendFailureTest`: `negative_anEndReadAfterAFailedSendFailsTheReadChannelAfterItsBytes`, `negative_anEndReadDuringTheFailingSendWaitsForIt`

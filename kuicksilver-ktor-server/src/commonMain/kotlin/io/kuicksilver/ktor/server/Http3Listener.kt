@@ -224,12 +224,14 @@ private val REFUSED = AdmissionDecision.Close(TransportError.CONNECTION_REFUSED)
 
 /**
  * What the engine settles for its HTTP/3 connections: a response the client takes nothing of ends after the same time as
- * over HTTP/1.1 and HTTP/2 ([sendStallTimeout]), whatever PINGs keep its connection alive.
+ * over HTTP/1.1 and HTTP/2 ([sendStallTimeout]), whatever PINGs keep its connection alive; every final response has a
+ * `date` (RFC 9110 section 6.6.1), one that kuicksilver-http3 answers itself too.
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 private fun KuicksilverApplicationEngine.http3ServerHost(): Http3ServerHost =
     Http3ServerHost(
         sendStallTimeout = configuration.sendStallTimeoutForTest ?: sendStallTimeout(configuration.http3.idleTimeout ?: Duration.ZERO),
+        ownResponseFields = { listOf("date" to httpDateNow()) },
     )
 
 /** Serves HTTP/3 on [endpoint], already bound on [port] next to the TCP socket of [tls]. */

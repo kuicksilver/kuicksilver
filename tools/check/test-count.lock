@@ -927,6 +927,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.nega
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_rejectedZeroRttLeavesNoHeaderState
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_rejectionWithFewerUniStreamsDuringTheAttemptGetsTheDeadline
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_settingsIncompatibleWithTheStoredOnesAreSettingsError
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_the425CarriesTheServersOwnFields
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_unsafeMethodNotProcessedInEarlyData
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_webTransportConnectAnswered425LeavesNoSlot
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_webTransportConnectHeldWhenTheConnectionIsLostIsDropped
@@ -1093,6 +1094,10 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.LimitsTest.respons
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.LimitsTest.responseHeadersTooLargeOnClient
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.LimitsTest.singleOversizedResponseFieldFailsOnlyItsRequest
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.LimitsTest.trailersAbovePeerLimitResetTheStream
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.OwnResponseFieldsTest.negative_a400OfThisLayerCarriesThem
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.OwnResponseFieldsTest.negative_a431OfThisLayerCarriesThem
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.OwnResponseFieldsTest.negative_theApplicationsFieldIsNotDoubled
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.OwnResponseFieldsTest.withoutAHostNothingIsAdded
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.PriorityTest.badElementIdIsIdError
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.PriorityTest.clientRejectsPriorityUpdate
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.PriorityTest.clientUpdatePriorityReachesServer
@@ -4571,6 +4576,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Conten
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3ContentTest.negative_aResponseTheClientTakesNothingOfEndsAtTheDeadline
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3ContentTest.negative_aWriterDoesNotRunForAResponseWithoutContent
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3ContentTest.theSendStallDeadlineIsThatOfTheTcpConnections
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3DateTest.connectUdpAnswersCarryDate
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3DateTest.everyFinalResponseOfTheApplicationCarriesDate
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3DateTest.extendedConnectAnswersCarryDate
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3DateTest.negative_theApplicationsDateIsNotDoubled

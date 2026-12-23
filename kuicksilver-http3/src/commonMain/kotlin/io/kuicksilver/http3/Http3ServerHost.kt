@@ -18,6 +18,12 @@ public class Http3ServerHost(
      * processing") and the write fails. Positive; null for no bound.
      */
     public val sendStallTimeout: Duration? = null,
+    /**
+     * Fields every final response gets that does not have them, asked for each: the application's responses and the answers
+     * this layer makes itself (a 431, a 425, a 400, a CONNECT-UDP proxy's). A server with a clock gives its `date` here (RFC
+     * 9110 section 6.6.1). Lowercase names; an interim response gets none.
+     */
+    public val ownResponseFields: () -> List<Pair<String, String>> = { emptyList() },
 ) {
     init {
         require(sendStallTimeout == null || sendStallTimeout.isPositive()) { "sendStallTimeout must be positive, or null" }

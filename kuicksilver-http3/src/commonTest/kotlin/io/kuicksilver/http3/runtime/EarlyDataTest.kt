@@ -1679,6 +1679,26 @@ class EarlyDataTest {
             }
         }
 
+    /** The 425 this layer answers itself carries the server's own response fields (its `date`, RFC 9110 section 6.6.1). */
+    @Test fun negative_the425CarriesTheServersOwnFields(): Unit =
+        runBlocking {
+            Fixture(Http3EarlyDataPolicy.Reject425(), wtClient, { r, _ -> r.acceptWebTransport() }, settings = wtServer).use { f ->
+                withTimeout(20.seconds) {
+                    f.start()
+                    f.server.serverHost = io.kuicksilver.http3.Http3ServerHost(ownResponseFields = { listOf("date" to "now") })
+                    f.warmUp()
+                    f.net.delay = 50.milliseconds
+                    val c = f.connectEarly()
+                    val head =
+                        io.kuicksilver.http3.webtransport
+                            .readHeaders(earlyWebTransportConnect(c))
+                    assertEquals("425", head[":status"])
+                    assertEquals("now", head["date"])
+                    c.close()
+                }
+            }
+        }
+
     @Test fun reject425PolicyAndOneRetry(): Unit =
         runBlocking {
             Fixture(Http3EarlyDataPolicy.Reject425()).use { f ->

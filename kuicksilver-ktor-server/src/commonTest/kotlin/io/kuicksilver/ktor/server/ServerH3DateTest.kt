@@ -22,10 +22,16 @@ import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3Headers
+import io.kuicksilver.http3.UdpProxy
+import io.kuicksilver.http3.UdpProxyConfig
+import io.kuicksilver.http3.UdpProxyTemplate
+import io.kuicksilver.http3.UdpTargetFilter
+import io.kuicksilver.http3.connectUdp
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.http3Settings
 import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.DatagramIo
 import kotlinx.coroutines.withTimeout
 import kotlin.math.abs
 import kotlin.test.BeforeTest
@@ -139,6 +145,38 @@ class ServerH3DateTest {
                             .filter { it.first == "date" }
                             .map { it.second },
                     )
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /** The answers a CONNECT-UDP proxy writes below the call: the 200 of a tunnel and the refusal of a target. */
+    @Test fun connectUdpAnswersCarryDate() =
+        h3ServerTest {
+            val template = UdpProxyTemplate.wellKnown("server.test")
+            val loopback = InetSocketAddress("127.0.0.1", 0)
+            val proxy =
+                UdpProxy(
+                    UdpProxyConfig(
+                        targetFilter = UdpTargetFilter.addresses("127.0.0.1"),
+                        refuseOwnAddresses = false,
+                        packetTooBig = false,
+                        socketFactory = { DatagramIo.open(loopback) },
+                    ),
+                )
+            val (server, port) = tlsServer({ http3 { connectUdp = true } }) { routing { connectUdp(proxy) } }
+            try {
+                h3(port) { c ->
+                    val tunnel = withTimeout(10.seconds) { c.connectUdp(template, "127.0.0.1", 9) }
+                    assertDateNow(tunnel.stream.stream.headers, "the tunnel's 200")
+                    tunnel.close()
+                    val refused =
+                        assertFailsWith<Http3Exception.ConnectRejected> {
+                            withTimeout(10.seconds) { c.connectUdp(template, "127.0.0.2", 9) }
+                        }
+                    assertEquals(403, refused.status)
+                    assertDateNow(refused.headers, "a refused target")
                 }
             } finally {
                 server.stop(100, 500)
