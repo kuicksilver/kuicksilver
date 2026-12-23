@@ -229,11 +229,15 @@ class ConnectionPlanTest {
 
     /** What a call ended with. */
     sealed class Outcome {
-        /** Served over [protocol]; through an endpoint of the records when [viaRecord], for [reason] (null: any). */
+        /**
+         * Served over [protocol]; through an endpoint of the records when [viaRecord], for [reason], with [fallback] as the
+         * diagnostics' (null: any).
+         */
         data class Served(
             val protocol: HttpProtocolVersion?,
             val viaRecord: Boolean? = null,
             val reason: ProtocolReason? = null,
+            val fallback: FallbackReason? = null,
         ) : Outcome()
 
         /**
@@ -336,7 +340,10 @@ class ConnectionPlanTest {
         val misdirectsConnectsOnly: Boolean = false,
         /** The cached alternative is marked broken before the first call. */
         val altSvcMarked: Boolean = false,
-        /** Whether the alternative is still cached after the calls (null: not checked). */
+        /**
+         * Whether the alternative is still cached after the calls (null: not checked). When set, the origin announces no
+         * alternative of its own: its list would replace the cached one (RFC 7838 section 3), whatever the 421 did.
+         */
         val altSvcKept: Boolean? = null,
         /** A cached Alt-Svc alternative `h3=alt.test:Q` whose HTTP/3 server takes each request and crashes ([Ep.Crashes]). */
         val crashingAltSvc: Boolean = false,
@@ -1548,7 +1555,10 @@ class ConnectionPlanTest {
                 "A5 WebSocket, no records, a cached Alt-Svc alternative that answers the CONNECT with 421: the origin over TCP serves, the alternative goes",
                 Http3Discovery.Auto,
                 emptyList(),
-                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0), Outcome.Served(null, viaRecord = false)),
+                listOf(
+                    Outcome.Served(HttpProtocolVersion.HTTP_3_0),
+                    Outcome.Served(null, viaRecord = false, fallback = FallbackReason.MisdirectedRequest),
+                ),
                 sequence = listOf(Call.Get, Call.WebSocket),
                 records = Records.Off,
                 misdirectingAltSvc = Duration.ZERO,
@@ -1560,7 +1570,10 @@ class ConnectionPlanTest {
                 "A5 WebSocket, records with a TCP endpoint, a cached Alt-Svc alternative that answers the CONNECT with 421: the alternative goes",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Live, listOf("h2"), quicOnly = false)),
-                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0), Outcome.Served(null, viaRecord = false)),
+                listOf(
+                    Outcome.Served(HttpProtocolVersion.HTTP_3_0),
+                    Outcome.Served(null, viaRecord = false, fallback = FallbackReason.MisdirectedRequest),
+                ),
                 sequence = listOf(Call.Get, Call.WebSocket),
                 misdirectingAltSvc = Duration.ZERO,
                 misdirectsConnectsOnly = true,
@@ -2302,6 +2315,7 @@ class ConnectionPlanTest {
                 overHttp3 = row.originExtendedConnect,
                 webTransport = Call.WebTransport in kindsOfCalls,
                 earlyData = row.earlyData,
+                altSvc = row.altSvcKept == null,
             )
         val serving = CoroutineScope(Dispatchers.Default + SupervisorJob())
         val extras = ArrayList<suspend () -> Unit>()
@@ -2847,7 +2861,6 @@ class ConnectionPlanTest {
                     }
                     row.after?.invoke(engine)
                     row.altSvcKept?.let {
-                        // the origin over TCP announces one of its own
                         val cached = engine.altSvcSnapshot(Url("https://server.test:$port/")).any { e -> e.host == "alt.test" }
                         assertEquals(it, cached, "the alternative is cached")
                     }
@@ -2923,6 +2936,7 @@ class ConnectionPlanTest {
         val failure: Throwable?,
         val took: Duration,
         val attempts: Int? = null,
+        val fallback: FallbackReason? = null,
     )
 
     private suspend fun timed(
@@ -2938,15 +2952,18 @@ class ConnectionPlanTest {
                 Call.Get -> {
                     val r = c.get(row.target?.invoke(port) ?: "https://server.test:$port/")
                     assertEquals("ok", r.bodyAsText())
-                    Result(r.version, r.kuicksilverDiagnostics?.reason, null, m.elapsedNow(), r.kuicksilverDiagnostics?.attempts)
+                    val d = r.kuicksilverDiagnostics
+                    Result(r.version, d?.reason, null, m.elapsedNow(), d?.attempts, d?.fallback)
                 }
 
                 Call.WebSocket -> {
                     var protocol: HttpProtocolVersion? = null
                     var reason: ProtocolReason? = null
+                    var fallback: FallbackReason? = null
                     c.webSocket("wss://server.test:$port/ws") {
                         protocol = call.response.kuicksilverDiagnostics?.protocol
                         reason = call.response.kuicksilverDiagnostics?.reason
+                        fallback = call.response.kuicksilverDiagnostics?.fallback
                         send(
                             io.ktor.websocket.Frame
                                 .Text("x"),
@@ -2954,7 +2971,7 @@ class ConnectionPlanTest {
                         val back = withTimeout(10.seconds) { incoming.receive() } as io.ktor.websocket.Frame.Text
                         assertEquals("x", back.readText())
                     }
-                    Result(protocol, reason, null, m.elapsedNow())
+                    Result(protocol, reason, null, m.elapsedNow(), fallback = fallback)
                 }
 
                 Call.WebTransport -> {
@@ -3051,6 +3068,7 @@ class ConnectionPlanTest {
                 if (r.failure != null) throw AssertionError("$at failed: ${r.failure}", r.failure)
                 want.protocol?.let { assertEquals(it, r.protocol, "$at (${r.reason}, after ${r.took})") }
                 want.reason?.let { assertEquals(it, r.reason, at) }
+                want.fallback?.let { assertEquals(it, r.fallback, "$at: the fallback's reason") }
                 when (want.viaRecord) {
                     true -> {
                         assertTrue(

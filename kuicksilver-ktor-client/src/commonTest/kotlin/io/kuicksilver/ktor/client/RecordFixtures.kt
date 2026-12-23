@@ -50,10 +50,13 @@ internal suspend fun echServer(
     overHttp3: Boolean = true,
     // the origin field and the :authority host of each WebTransport CONNECT
     wtSeen: (origin: String?, authority: String) -> Unit = { _, _ -> },
+    // the responses over TCP announce this server's HTTP/3
+    altSvc: Boolean = true,
 ): Pair<TestServer, Int> {
     val server =
         embeddedServer(KuicksilverServer, configure = {
             http3 {
+                this.altSvc = altSvc
                 earlyData { enabled = earlyData }
                 if (webTransport) this.webTransport { enabled = true }
             }
