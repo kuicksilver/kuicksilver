@@ -83,6 +83,40 @@ class ClientHappyEyeballsTest {
         }
 
     /**
+     * The first address has no route: the QUIC packets sent there are lost without a word, and the next address does not wait
+     * for that attempt (RFC 8305 section 5), here with no attempt delay at all that would start it. With 0-RTT, which keeps
+     * what it learned of the addresses, and without.
+     */
+    @Test fun negative_quicDoesNotWaitForAnAddressWithoutARoute() =
+        h3Test {
+            val nowhere = TcpAddress(ByteArray(16).also { "20010db8".hexToByteArray().copyInto(it) }, 0) // RFC 3849's prefix
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                for (early in listOf(false, true)) {
+                    val attempted = CompletableDeferred<Unit>()
+                    testClient(Http3Discovery.H3Only, engine = {
+                        connectTimeout = 300.seconds
+                        network { happyEyeballsDelay = null }
+                        http3 { earlyData { enabled = early } }
+                        sourceForTest = { if (it.isIpv6) null else it }
+                        familyResolverForTest = { _, v6 ->
+                            if (!v6) attempted.await() // the A answer comes when the attempt to the other address is under way
+                            listOf(if (v6) nowhere else loopback4)
+                        }
+                    }).use { c ->
+                        (c.engine as KuicksilverEngine).h3.endpointChosenForTest =
+                            { remote, _ -> if (':' in remote.ipLiteral()) attempted.complete(Unit) }
+                        val r = kotlinx.coroutines.withTimeout(30.seconds) { c.get("https://server.test:$port/") }
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
+                    }
+                    assertTrue(attempted.isCompleted, "the address was tried")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * RFC 8305 section 3: an A answer does not wait for a AAAA answer that never comes beyond the Resolution Delay, and the
      * IPv4 connection is made while the AAAA query is still out.
      */

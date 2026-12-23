@@ -1623,7 +1623,7 @@ internal class H3Pool(
     /**
      * Happy Eyeballs over QUIC (RFC 8305, [raceAddresses]): the handshakes to [host]'s addresses, as [dns] resolves them
      * one family at a time, sorted by RFC 6724 with the families alternating, one `network { happyEyeballsDelay }` apart or as soon
-     * as one failed; the first handshake to complete wins, the others are cancelled (a cancelled QUIC connect closes the
+     * as one failed or has no route; the first handshake to complete wins, the others are cancelled (a cancelled QUIC connect closes the
      * connection it started) or, when they completed too, closed. With `earlyData` ([paths] is given then) the addresses
      * that completed a handshake on this network go before the others of their rank (RFC 8305 section 4), those that were
      * silent last ([QuicReachability]). An attempt at one that completed a handshake returns as soon as it can send 0-RTT (a
@@ -1645,16 +1645,19 @@ internal class H3Pool(
     ): Http3Connection {
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         val delay = config.network.happyEyeballsDelay ?: kotlin.time.Duration.INFINITE
+        val sort = paths?.sort ?: dns.sort()
         return raceAddresses(
             host,
             dns.resolution(host, port).let { paths?.watching(it) ?: it },
             delay,
-            paths?.let { it::order } ?: dns.order(),
+            paths?.let { it::order } ?: io.kuicksilver.ktor.network
+                .defaultOrder(sort),
             connect = { a -> connect(InetSocketAddress(a.hostText, a.port), a).also { connected(it, a) } },
             close = ::goAwayAndClose,
             failures = failures,
             chooseFailure = chooseFailure,
             unreachable = { a -> paths?.unreachable(a) == true },
+            noRoute = { a -> sort.sourceOf(a) == null },
         )
     }
 

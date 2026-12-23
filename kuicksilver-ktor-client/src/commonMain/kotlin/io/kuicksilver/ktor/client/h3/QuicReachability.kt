@@ -156,12 +156,12 @@ internal class QuicReachability(
 
 /**
  * What one setup's address race to [origin] takes from [reachable]: the order of its addresses ([sort] is the race's own), which of
- * them go last, and what the attempt at each may do. [order] and [unreachable] are for the race's own coroutine, the rest
+ * them go last, and what the attempt at each may do. [sort], [order] and [unreachable] are for the race's own coroutine, the rest
  * for any thread.
  */
 internal class QuicPaths(
     private val reachable: QuicReachability,
-    private val sort: DestinationSort,
+    val sort: DestinationSort,
     private val origin: String,
 ) {
     /** An address of the race: its path (null: the system has no source for it) and whether it was a used one when it came. */

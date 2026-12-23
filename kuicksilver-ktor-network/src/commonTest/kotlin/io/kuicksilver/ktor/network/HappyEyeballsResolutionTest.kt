@@ -84,6 +84,58 @@ class HappyEyeballsResolutionTest {
             assertEquals(listOf(v4a to 30L), log.started)
         }
 
+    /**
+     * An attempt at an address without a route is as good as failed (RFC 8305 section 5): the next address starts as it
+     * comes, 10 ms after that attempt at the soonest, also when only a failure starts the next one ([Duration.INFINITE]).
+     */
+    @Test fun negative_anAddressWithoutARouteHoldsBackNoOther() =
+        runTest {
+            for (attemptDelay in listOf(250.milliseconds, kotlin.time.Duration.INFINITE)) {
+                for (late in listOf(3L, 40L)) {
+                    val r = Fake()
+                    val started = mutableListOf<Pair<TcpAddress, Long>>()
+                    val asked = mutableListOf<TcpAddress>()
+                    val from = currentTime
+                    val won =
+                        backgroundScope.async {
+                            raceAddresses("example.test", r, attemptDelay, order, connect = { a ->
+                                started += a to currentTime - from
+                                if (a.isIpv6) awaitCancellation() else a
+                            }, close = {}, noRoute = { a ->
+                                asked += a
+                                a.isIpv6
+                            })
+                        }
+                    r.aaaa.complete(listOf(v6a, v6b))
+                    testScheduler.advanceTimeBy(late.milliseconds)
+                    testScheduler.runCurrent()
+                    r.a.complete(listOf(v4a))
+                    assertSame(v4a, won.await())
+                    val expected = if (late < 10) listOf(v6a to 0L, v4a to 10L) else listOf(v6a to 0L, v6b to 10L, v4a to 40L)
+                    assertEquals(expected, started, "$attemptDelay, the A answer after $late ms")
+                    assertEquals(started.map { it.first }, asked, "asked once for each")
+                }
+            }
+        }
+
+    /** The attempt itself goes on: it wins when a route appears, and the race does not end while it runs. */
+    @Test fun anAttemptWithoutARouteMayStillWin() =
+        runTest {
+            val r = Fake()
+            val won =
+                backgroundScope.async {
+                    raceAddresses("example.test", r, 250.milliseconds, order, connect = { a ->
+                        if (!a.isIpv6) throw IOException("refused")
+                        delay(5_000.milliseconds)
+                        a
+                    }, close = {}, noRoute = { it.isIpv6 })
+                }
+            r.aaaa.complete(listOf(v6a))
+            r.a.complete(listOf(v4a))
+            assertSame(v6a, won.await())
+            assertEquals(5_000L, currentTime)
+        }
+
     /** Another IPv6 address of the same answer is not held back. */
     @Test fun aReachableIpv6AddressStartsAtOnceBeforeAnUnreachableOne() =
         runTest {
