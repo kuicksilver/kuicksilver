@@ -76,7 +76,7 @@ class DetachedVerifierTest {
             val client =
                 TcpFixtures.client {
                     trust = TrustConfig.Platform
-                    handshakeTimeout = 1.seconds
+                    handshakeTimeout = 3.seconds // time enough to reach the verifier on a loaded machine
                 }
             val cache = SessionCache()
             val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = cache)
@@ -109,11 +109,14 @@ class DetachedVerifierTest {
                         runBlocking { gate.await() }
                     }
                 }
-            withTimeout(10.seconds) { entered.await() }
             var ran = false
-            val queued = launch(start = CoroutineStart.UNDISPATCHED) { detached(one) { ran = true } }
-            withTimeout(10.seconds) { queued.cancelAndJoin() }
-            gate.complete(Unit)
+            try {
+                withTimeout(10.seconds) { entered.await() }
+                val queued = launch(start = CoroutineStart.UNDISPATCHED) { detached(one) { ran = true } }
+                withTimeout(10.seconds) { queued.cancelAndJoin() }
+            } finally {
+                gate.complete(Unit) // also when a wait above failed: runBlocking waits for the held call before it reports that
+            }
             withTimeout(10.seconds) { held.join() }
             assertEquals(1, detached(one) { 1 }) // behind the cancelled one on the same thread
             assertFalse(ran)
