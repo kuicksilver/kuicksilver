@@ -191,7 +191,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Kotlin/Native for Apple too now. `openBidi` and `openUni` on a connection past its idle timeout wait for the endpoint's
   decision instead of handing out a stream that is never sent. An HTTP/3 request that finds its connection ended so fails
   with `RequestNotProcessed` with `neverSent`, and the Ktor engine sends it on a new connection, whatever its method and
-  body. The client's pools age their connections on the same clock, on the JVM still on `System.nanoTime`.
+  body. The client's HTTP/3 and HTTP/1.1 pools count sleep in both the idle time and the lifetime of a connection, the
+  HTTP/2 pool in the lifetime only; on the JVM all of them stay on `System.nanoTime`.
 - QUIC on Kotlin/Native: `QuicEndpoint.connect`, `connectEarly` and `bind` with a host name no longer hold the calling thread
   while the system resolver looks the name up (on iOS, the main thread for the resolver's whole timeout), and a cancelled
   call, a `withTimeout` or the endpoint's close ends the wait at once.
