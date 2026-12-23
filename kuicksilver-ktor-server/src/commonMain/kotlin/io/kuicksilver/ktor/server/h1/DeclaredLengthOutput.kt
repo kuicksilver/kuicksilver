@@ -28,6 +28,10 @@ import kotlinx.io.Sink
  * - a flush that would pass [length] sends nothing of what it holds and fails the response;
  * - an end ([flushAndClose]) before [length] fails it instead of ending it.
  *
+ * The flush that reaches [length] ends the response ([CountedOutput.flushLastBytes]): the client has all of it, whatever the
+ * application does with this channel afterwards. More bytes, or a failure, then fail this channel only: nothing of them goes
+ * out, and the response on the wire stays whole.
+ *
  * Writes gather in a buffer of this channel and are counted as they are handed on; as every ktor-io channel, it has one
  * writer. Once it failed, or was cancelled, every later write and flush fails and a later end is quiet (Ktor's `use`
  * ends a channel it has just closed with a cause).
@@ -46,12 +50,18 @@ internal class DeclaredLengthOutput(
     /** The bytes handed to [inner]: at most [length]. */
     private var handed = 0L
 
+    /** The last of the [length] bytes went out: [inner] has ended. */
+    private var complete = false
+
+    /** The application ended this channel. */
+    @kotlin.concurrent.Volatile private var ended = false
+
     /** Why the content does not match its declared length, once it does not. */
     @kotlin.concurrent.Volatile private var mismatch: Throwable? = null
 
     override val autoFlush: Boolean get() = inner.autoFlush
 
-    override val isClosedForWrite: Boolean get() = mismatch != null || inner.isClosedForWrite
+    override val isClosedForWrite: Boolean get() = mismatch != null || ended || (!complete && inner.isClosedForWrite)
 
     override val closedCause: Throwable? get() = mismatch ?: inner.closedCause
 
@@ -63,7 +73,10 @@ internal class DeclaredLengthOutput(
 
     override suspend fun flush() {
         handOn()
-        inner.flush()
+        if (complete) return
+        if (handed < length) return inner.flush()
+        inner.flushLastBytes()
+        complete = true
     }
 
     override suspend fun flushAndClose() {
@@ -75,6 +88,7 @@ internal class DeclaredLengthOutput(
         val total = handed + pending.size
         if (total < length) fail(BaseApplicationResponse.BodyLengthIsTooSmall(length, total))
         handOn()
+        ended = true
         inner.flushAndClose()
     }
 
@@ -98,4 +112,11 @@ internal class DeclaredLengthOutput(
         inner.cancel(why)
         throw why
     }
+}
+
+/** Flushes the last bytes of a response, which end it ([CountedOutput.flushLastBytes]). */
+internal suspend fun ByteWriteChannel.flushLastBytes() {
+    if (this is CountedOutput) return flushLastBytes()
+    flush()
+    flushAndClose()
 }

@@ -15,6 +15,7 @@ import kotlinx.io.readString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -39,6 +40,40 @@ class DeclaredLengthOutputTest {
             assertNull(inner.closedCause)
             assertEquals("abcdef", inner.readBuffer().readString())
             out.flushAndClose() // twice: quiet
+        }
+
+    /** The flush that reaches the length ends the response; the application's own end, and more flushes, are quiet. */
+    @Test fun theLastByteEndsTheInnerChannel() =
+        runTest {
+            val inner = ByteChannel()
+            val out = DeclaredLengthOutput(inner, 3)
+            out.writeStringUtf8("ab")
+            out.flush()
+            assertFalse(inner.isClosedForWrite)
+            out.writeStringUtf8("c")
+            out.flush()
+            assertTrue(inner.isClosedForWrite, "the response goes on after its last byte")
+            assertNull(inner.closedCause)
+            assertFalse(out.isClosedForWrite, "the application's channel is its own to end")
+            out.flush()
+            out.flushAndClose()
+            assertTrue(out.isClosedForWrite)
+            assertEquals("abc", inner.readBuffer().readString())
+        }
+
+    /** Bytes past the length once it went out fail the application's channel; the response stays whole. */
+    @Test fun negative_moreAfterTheLastByteLeavesTheResponseWhole() =
+        runTest {
+            val inner = ByteChannel()
+            val out = DeclaredLengthOutput(inner, 3)
+            out.writeStringUtf8("abc")
+            out.flush()
+            out.writeStringUtf8("d")
+            assertFailsWith<BaseApplicationResponse.BodyLengthIsTooLong> { out.flush() }
+            out.flushAndClose()
+            out.cancel(IOException("a cleanup"))
+            assertNull(inner.closedCause)
+            assertEquals("abc", inner.readBuffer().readString())
         }
 
     @Test fun zeroLengthWithNoWriteEndsCleanly() =
