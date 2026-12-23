@@ -169,6 +169,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS: the handshake's deadline and a cancellation no longer wait for a platform verifier that is waiting for the network
+  (Windows' chain building, a JDK trust manager that checks revocation, a manager given to
+  `TrustConfig.fromTrustManager`). The attempt fails when its time is up, and the verifier's call ends by itself, on
+  threads that platform verifications have apart from all other work. The guide also said that the 10 s budget on Windows
+  covers every fetch: it covers those of revocation, not of a missing intermediate.
 - TLS, JVM: `TlsIdentity.fromKeyStore` and `fromPkcs12` leave the password array as it was. They zeroed it, so a second
   alias, or a renewed bundle loaded with the same array, failed with a wrong password. Code that relied on the wipe must
   now zero the array itself.

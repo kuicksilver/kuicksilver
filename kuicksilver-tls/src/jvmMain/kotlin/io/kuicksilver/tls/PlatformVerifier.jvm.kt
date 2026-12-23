@@ -251,5 +251,6 @@ public fun TrustConfig.Companion.fromTrustManager(trustManager: X509TrustManager
         _,
         role,
         ->
-        JvmTrust.verifyWith(trustManager, chain, role)
+        // a manager blocks its thread, perhaps on the network (revocation): as the platform's verifier
+        detached { JvmTrust.verifyWith(trustManager, chain, role) }
     }

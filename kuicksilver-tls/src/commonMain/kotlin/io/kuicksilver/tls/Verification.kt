@@ -9,10 +9,8 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.Ksl
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 
 /**
  * The platform's own verifier (ADR-0011, ADR-0012): JDK/Android TrustManager, Apple SecTrust, Windows CertVerify. Only trust and
@@ -138,11 +136,11 @@ internal class Verification(
     private val config: TlsConfig,
     /**
      * The platform verifier ([PlatformVerifier.evaluate], the last argument its `offline`); tests put one in that says yes
-     * with a path of their choosing.
+     * with a path of their choosing. [detached]: it may block its thread on the network, for as long as a host the peer
+     * named takes, and neither the handshake's deadline nor a cancellation waits for that.
      */
     private val platform: suspend (List<Certificate>, HostName, TlsRole, Boolean) -> PlatformVerdict = { chain, host, role, offline ->
-        platformForTest?.invoke(chain, host, role, offline)
-            ?: withContext(Dispatchers.Default) { PlatformVerifier.evaluate(chain, host, role, offline) }
+        detached { platformForTest?.invoke(chain, host, role, offline) ?: PlatformVerifier.evaluate(chain, host, role, offline) }
     },
 ) {
     private val trust get() = config.trust
