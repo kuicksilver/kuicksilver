@@ -14,6 +14,7 @@ import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslException
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -32,6 +33,7 @@ import kotlinx.io.Buffer
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -157,8 +159,8 @@ class GivenUpHandshakeTest {
 
     /**
      * [config] against a raw peer of [version] that follows [script] and is silent after it; this side then gives up by its
-     * deadline and, in a second and a third run, because its caller or the job of its context is cancelled. [ownWork]: the deadline passes over this side's work, not
-     * over a silent peer. [check] gets the peer and what the peer can still read.
+     * deadline and, in a second and a third run, because its caller or the job of its context is cancelled. [ownWork]: the
+     * deadline passes over this side's work, not over a silent peer. [check] gets the peer and what the peer can still read.
      */
     private fun givesUp(
         config: TlsConfig.Builder.() -> Unit = {},
@@ -478,6 +480,28 @@ class GivenUpHandshakeTest {
                 assertTrue(currentTime <= 5_000, "no longer than the context: $currentTime ms")
                 assertEquals(FAILED, rest(pair.clientIn))
             }
+        }
+
+    /** A transport cancelled under a handshake whose caller and context live on fails the call and names the transport, not them. */
+    @Test fun negative_aCancelledTransportFailsTheCallAndNamesTheTransport() =
+        runTest {
+            val p = ChannelPair()
+            val context = Job()
+            val cache = SessionCache()
+            val start =
+                async {
+                    assertFailsWith<TlsException.Protocol> {
+                        TlsConnection.client(p.clientIn, p.clientOut, TcpFixtures.client(), context, cache)
+                    }
+                }
+            runCurrent() // the ClientHello is out, the answer awaited
+            p.clientIn.cancel(CancellationException("the socket is gone"))
+            val failure = start.await()
+            assertTrue("the transport was cancelled" in failure.message.orEmpty(), "$failure")
+            assertTrue(context.isActive)
+            assertEquals(0, context.children.count(), "left on the context's job")
+            cache.close()
+            context.cancel()
         }
 
     /**
