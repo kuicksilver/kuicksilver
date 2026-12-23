@@ -494,8 +494,8 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   `Http3ConnectionMigration.followDefaultNetwork(connectivity)` or `HttpsRecordSource.followingPrivateDns(connectivity)`;
   otherwise, where it runs no 464XLAT, the `ipv4only.arpa` query goes through its resolver.
 - **Caching.** An answer is kept as long as the JDK's own cache would keep it (`networkaddress.cache.ttl`, 30 s, and
-  `networkaddress.cache.negative.ttl`, 10 s by default; 2 s on Android), at most 1000 names and families; on
-  Kotlin/Native the system resolver's cache does it.
+  `networkaddress.cache.negative.ttl`, 10 s by default; 2 s on Android), at most 1000 names and families, and no longer when the
+  host slept meanwhile; on Kotlin/Native the system resolver's cache does it.
 
 ## Name resolution (experimental)
 

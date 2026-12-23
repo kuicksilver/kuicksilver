@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Name lookups through the system's resolver (`HttpClient(Kuicksilver)` and the engine's proxies): one that still waits for
+  a thread when its last request gave up never runs, so names nobody waits for hold up no other. On the JVM a kept answer
+  also ages while the host sleeps.
 - Ktor client: after a network change the engine sees (`network { networkId }`, or the networks `http3 { migration }`
   follows) new requests go on new TCP connections. Idle HTTP/1.1 and HTTP/2 connections are closed, those in use finish
   their calls and are not reused, and no request waits for a connect that began on the old network. Before, requests went

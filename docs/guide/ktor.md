@@ -430,7 +430,8 @@ that binds and connects the address `getaddrinfo` returned. So on every platform
   QUIC.
 - Name lookups block a thread (`getaddrinfo`): at most 8 of each address family run at once, on their own share of
   `Dispatchers.IO`, and a name has one lookup per address family in flight however many requests wait for it, so a stalled resolver cannot take the
-  threads the sockets run on (threat model 3.21). An address literal is never looked up.
+  threads the sockets run on (threat model 3.21). A lookup that still waits for a thread when the last request that wanted
+  it gave up never runs, so names nobody waits for any more do not hold up the next one. An address literal is never looked up.
 
 HTTP/3 uses the accelerated `ksl` UDP socket, which carries the full address on every platform (the Ktor client's endpoint
 is dual-stack, ADR-0006). The portable Kotlin/Native UDP socket (`IoPreference.Portable`, or a sandbox that refuses the

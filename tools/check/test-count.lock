@@ -4165,6 +4165,9 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTe
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.ipv4LiteralsAreStrict
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.localhostNamesAreLoopbackWithoutALookup
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_aLookupFromBeforeAClearIsNotJoinedNorKept
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_aLookupLetGoOfByAClearEndsWithItsLastCaller
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_aLookupNobodyWaitsForDoesNotRun
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_anAnswerIsNotKeptThroughSleep
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_invalidIpv6LiteralIsNotLookedUp
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_namesThatOnlyLookLikeLocalhostAreLookedUp
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ResolveTcpTest.negative_stalledAaaaLookupsDoNotBlockALookupsOfOtherNames
