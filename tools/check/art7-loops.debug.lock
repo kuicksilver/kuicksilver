@@ -191,6 +191,7 @@ io.kuicksilver.http3.webtransport.WtSessionImpl$start$3.invokeSuspend | kotlinx.
 io.kuicksilver.http3.webtransport.WtStreamImpl.pumpIn | io.kuicksilver.quic.QuicStream.getInput | 1
 io.kuicksilver.http3.webtransport.WtStreamImpl.pumpIn | java.lang.Number.intValue | 1
 io.kuicksilver.http3.webtransport.WtStreamImpl.pumpOut | io.ktor.utils.io.ByteWriteChannel.flush | 2
+io.kuicksilver.http3.webtransport.WtStreamImpl.pumpOut | io.ktor.utils.io.ByteWriteChannel.getAutoFlush | 2
 io.kuicksilver.http3.webtransport.WtStreamImpl.pumpOut | io.ktor.utils.io.ByteWriteChannel.getWriteBuffer | 2
 io.kuicksilver.http3.webtransport.WtStreamImpl.pumpOut | io.kuicksilver.quic.QuicStream.getOutput | 4
 io.kuicksilver.http3.webtransport.WtStreamImpl.pumpOut | java.lang.Number.intValue | 3
@@ -651,7 +652,6 @@ io.kuicksilver.ktor.server.TcpListenerKt.acceptLoop | kotlin.jvm.functions.Funct
 io.kuicksilver.ktor.server.TcpListenerKt.acceptLoop | kotlin.jvm.functions.Function3.invoke | 1
 io.kuicksilver.ktor.server.TcpListenerKt.acceptLoop | kotlinx.coroutines.sync.Semaphore.acquire | 1
 io.kuicksilver.ktor.server.TcpListenerKt.acceptLoop | kotlinx.coroutines.sync.Semaphore.release | 1
-io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | io.ktor.network.sockets.ServerSocket.close | 4
 io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | io.ktor.network.sockets.ServerSocket.getLocalAddress | 1
 io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | io.ktor.server.engine.EngineConnectorConfig.getHost | 2
 io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | io.ktor.server.engine.EngineConnectorConfig.getPort | 2
