@@ -346,6 +346,95 @@ class FileAltSvcStoreTest {
         assertTrue(again.get("https://a:443").isEmpty() && again.get("https://b:443").isEmpty())
     }
 
+    private fun text(p: Path): String = SystemFileSystem.source(p).buffered().use { it.readString() }
+
+    private fun write(
+        p: Path,
+        vararg lines: String,
+    ) = SystemFileSystem.sink(p).buffered().use { it.writeString(lines.joinToString("\n", postfix = "\n")) }
+
+    /**
+     * RFC 7838 section 9.4: "any alternative service information MUST be removed when origin-specific data is cleared". That
+     * is what the file holds, not only the records the store took from it: an expired record, one that is not valid and one
+     * past the 8 of an origin go too, although the store has nothing in memory to remove.
+     */
+    @Test fun negative_clearRemovesTheRecordsTheLoadLeftOut() {
+        val dead = "https://a:443\th3\t\t443\t${now - 1}\t1"
+        val invalid = "https://b:443\th3\t\t443\t${now + 60_000}\t2"
+        for (lines in listOf(listOf(dead), listOf(invalid), listOf(dead, invalid, "https://c:443\th3\t\t443\t${now + 60_000}\t0"))) {
+            val p = tmp()
+            write(p, *lines.toTypedArray())
+            FileAltSvcStore(p) { now }.clear()
+            assertEquals("", text(p), "$lines")
+        }
+    }
+
+    /** As [negative_clearRemovesTheRecordsTheLoadLeftOut], for one origin: its records go, the other origins' stay. */
+    @Test fun negative_removeRemovesTheRecordsTheLoadLeftOut() {
+        val p = tmp()
+        val kept = "https://b:443\th3\t\t443\t${now + 60_000}\t0"
+        write(p, "https://a:443\th3\t\t443\t${now - 1}\t1", kept)
+        FileAltSvcStore(p) { now }.remove("https://a:443")
+        assertEquals("$kept\n", text(p))
+        // the ninth record of an origin and what follows it are not taken either
+        val many = tmp()
+        write(many, *Array(9) { "https://a:443\th3\t\t${443 + it}\t${now + 60_000}\t0" })
+        FileAltSvcStore(many) { now }.remove("https://a:443")
+        assertEquals("", text(many))
+    }
+
+    /** What a write that failed left on disk is not forgotten: the next `clear()` or `remove()` writes again. */
+    @Test fun negative_aRemovalWhoseWriteFailedIsWrittenByTheNextOne() {
+        val removals: List<(FileAltSvcStore) -> Unit> = listOf({ it.clear() }, { it.remove("https://a:443") })
+        for (remove in removals) {
+            val p = tmp()
+            val s = FileAltSvcStore(p) { now }
+            s.warn = {}
+            s.put("https://a:443", listOf(entry(443, persist = true)))
+            val move = s.atomicMove
+            s.atomicMove = { _, _ -> throw kotlinx.io.IOException("no space") }
+            remove(s)
+            assertTrue(s.get("https://a:443").isEmpty())
+            assertTrue("https://a:443" in text(p), "the write failed")
+            s.atomicMove = move
+            remove(s)
+            assertEquals("", text(p), "the file still held it")
+            SystemFileSystem.delete(p)
+            remove(s)
+            assertFalse(SystemFileSystem.exists(p), "nothing left to remove: nothing is written")
+        }
+    }
+
+    /**
+     * An alternative whose write failed is written when the origin repeats it, at most once a minute while the file cannot be
+     * written: every response repeats the header, and none of them should wait for a disk that refuses.
+     */
+    @Test fun negative_anUnchangedPutIsWrittenAgainAfterAFailedWrite() {
+        val p = tmp()
+        val s = FileAltSvcStore(p) { now }
+        s.warn = {}
+        val move = s.atomicMove
+        var tries = 0
+        s.atomicMove = { _, _ ->
+            tries++
+            throw kotlinx.io.IOException("no space")
+        }
+        val e = listOf(entry(443, ttl = 86_400_000))
+        repeat(5) { s.put("https://a:443", e) }
+        assertEquals(1, tries)
+        now += 60_000
+        repeat(5) { s.put("https://a:443", e) }
+        assertEquals(2, tries, "a minute later")
+        now -= 3_600_000 // a wall clock stepped back does not hold the next try off for an hour
+        s.atomicMove = move
+        s.put("https://a:443", e)
+        assertEquals(e, FileAltSvcStore(p) { now }.get("https://a:443"))
+        SystemFileSystem.delete(p)
+        now += 60_000
+        s.put("https://a:443", e)
+        assertFalse(SystemFileSystem.exists(p), "the file holds it: nothing is written")
+    }
+
     /**
      * The network the alternatives were learned on is kept with them (RFC 7838 section 2.2), so an engine started later can
      * tell whether the network changed meanwhile; a file without it (an older version's) or with a damaged one has none.

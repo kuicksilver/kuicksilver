@@ -1120,26 +1120,32 @@ internal class KuicksilverEngine(
      */
     internal suspend fun clearAlternativeServices(origin: io.ktor.http.Url?): Boolean {
         val key = origin?.let(::originKey)
-        val complete =
-            altSvcUpdate {
+        val (complete, written) =
+            altSvcUpdateWritten {
                 brokenAltSvc.clear(key)
                 if (key == null) srtt.clear() else srtt.remove(key)
                 altSvc.clear(key)
             }
         h3.clearResumptionBackoff(origin?.host)
-        if (!complete) {
+        if (!complete || !written) {
             runCatching {
                 if (events.logger.isEnabled(LogLevel.Warn)) {
                     events.logger.log(
                         LogLevel.Warn,
-                        "clearAlternativeServices: the AltSvcStore does not implement clear(); the origins seen since the client " +
-                            "started were removed, entries of other origins it kept from earlier may remain (RFC 7838 section 9.4)",
+                        if (!complete) {
+                            "clearAlternativeServices: the AltSvcStore does not implement clear(); the origins seen since the " +
+                                "client started were removed, entries of other origins it kept from earlier may remain (RFC " +
+                                "7838 section 9.4)"
+                        } else {
+                            "clearAlternativeServices: the file of the FileAltSvcStore could not be written, so it may still " +
+                                "hold what was to be removed (RFC 7838 section 9.4)"
+                        },
                         null,
                     )
                 }
             }
         }
-        return complete
+        return complete && written
     }
 
     /**
@@ -1429,10 +1435,12 @@ internal class KuicksilverEngine(
      * Runs [block] under [altSvcLock], then writes the store's new content, if any, outside it (threat-model 3.18). A
      * snapshot taken under the lock is written even when the caller is cancelled meanwhile: nobody else would write it.
      */
-    private suspend fun <T> altSvcUpdate(block: () -> T): T {
+    private suspend fun <T> altSvcUpdate(block: () -> T): T = altSvcUpdateWritten(block).first
+
+    /** [altSvcUpdate], and whether the store's file holds the change (true without one to write). */
+    private suspend fun <T> altSvcUpdateWritten(block: () -> T): Pair<T, Boolean> {
         val (value, write) = altSvcLock.withLock { block() to altSvc.takePendingWrite() }
-        if (write != null) withContext(NonCancellable) { altSvcWriteLock.withLock { write() } }
-        return value
+        return value to (write == null || withContext(NonCancellable) { altSvcWriteLock.withLock { write() } })
     }
 
     /**

@@ -105,7 +105,8 @@ the cached alternatives (persistent ones too, and from the store file before it 
 open HTTP/3 connections stay (`closeHttp3Connections()` closes them). It returns whether everything asked for went. A
 store of your own overrides `AltSvcStore.clear()`; for one that does not (written before 0.3.0) a full clear removes
 the origins seen since the client started one by one, logs a warning that others it kept from earlier may remain, and
-returns false, so the application can clear the store's own data.
+returns false, so the application can clear the store's own data. It also logs a warning and returns false when the file
+of a `FileAltSvcStore` could not be written: call it again later, or delete the file.
 
 `FileAltSvcStore(path)` takes a `kotlinx.io.files.Path`; on the JVM and Android `FileAltSvcStore(file)` (stable, 0.3.0)
 takes a `java.io.File`. On Android keep the file in the app's private files directory. Do not write

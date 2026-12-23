@@ -1061,6 +1061,30 @@
        "files": [
         "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientAltSvcTest.kt"
        ]
+      },
+      {
+       "name": "ClientAltSvcTest.negative_clearAlternativeServicesSaysWhenTheFileKeptThem",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientAltSvcTest.kt"
+       ]
+      },
+      {
+       "name": "FileAltSvcStoreTest.negative_clearRemovesTheRecordsTheLoadLeftOut",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/FileAltSvcStoreTest.kt"
+       ]
+      },
+      {
+       "name": "FileAltSvcStoreTest.negative_removeRemovesTheRecordsTheLoadLeftOut",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/FileAltSvcStoreTest.kt"
+       ]
+      },
+      {
+       "name": "FileAltSvcStoreTest.negative_aRemovalWhoseWriteFailedIsWrittenByTheNextOne",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/FileAltSvcStoreTest.kt"
+       ]
       }
      ],
      "verify": [],

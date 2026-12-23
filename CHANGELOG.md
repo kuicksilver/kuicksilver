@@ -191,6 +191,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, `FileAltSvcStore`: `clear()`, `remove()` and `clearAlternativeServices` remove from the file all it holds
+  (RFC 7838 section 9.4), also records the store did not take when it read the file (expired ones, for example) and what a
+  failed write had left. They wrote nothing when the store had nothing in memory. `clearAlternativeServices` now returns
+  false, with a warning in the log, when the file could not be written, and an alternative whose write failed is written
+  again when the origin repeats it.
 - Ktor client: the backoff of a broken alternative doubles once per failed trial, however many calls shared the failed
   connection: 5 minutes the first time, also when many requests were waiting for it, and `altSvcMarkedBroken` is emitted
   once. Each of those calls raised it one level, so a page's requests together could keep an origin off HTTP/3 for days.

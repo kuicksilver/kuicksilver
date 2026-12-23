@@ -417,14 +417,17 @@ internal class AltSvcCache(
         for (v in values) {
             val parsed =
                 AltSvcParser.parse(v, generatedAt) ?: run {
-                    store.remove(origin)
+                    withdraw(origin)
                     return
                 }
             entries += parsed
         }
         val usable = entries.filter { admissible(url, it) }.take(MAX_ENTRIES_PER_ORIGIN)
-        if (usable.isEmpty()) store.remove(origin) else store.put(origin, usable)
+        if (usable.isEmpty()) withdraw(origin) else store.put(origin, usable)
     }
+
+    /** A response left [origin] no alternative. */
+    private fun withdraw(origin: String) = if (store is FileAltSvcStore) store.withdraw(origin) else store.remove(origin)
 
     /**
      * The `h3` alternative of the origin of [url] to use, or null: the first fresh one (in the server's order of
@@ -530,9 +533,10 @@ internal class AltSvcCache(
 
     /**
      * The file write left by the last change of a [FileAltSvcStore] (null for other stores or when nothing changed).
-     * Taken under the engine's lock and run after it, so a slow disk never stalls requests (threat-model 3.18).
+     * Taken under the engine's lock and run after it, so a slow disk never stalls requests (threat-model 3.18). It returns
+     * whether the file holds the change.
      */
-    fun takePendingWrite(): (() -> Unit)? = (store as? FileAltSvcStore)?.takePendingWrite()
+    fun takePendingWrite(): (() -> Boolean)? = (store as? FileAltSvcStore)?.takePendingWrite()
 
     companion object {
         /** Alternatives kept per origin; the first ones of the header win (RFC 7838 section 3: listed by preference). */
@@ -551,8 +555,9 @@ internal class AltSvcCache(
  * "In a user agent, any alternative service information MUST be removed when origin-specific data is cleared (typically,
  * when cookies (RFC 6265) are cleared)": call it wherever the application clears cookies or other site data. Open HTTP/3
  * connections are not closed (`closeHttp3Connections()` does that); the next `Alt-Svc` the origin sends is learned again.
- * Returns true when everything asked for was removed; false when the client's engine is not Kuicksilver (nothing was done),
- * or when, without an origin, the [AltSvcStore] does not implement [AltSvcStore.clear]: then only the origins seen since the
+ * Returns true when everything asked for was removed; false when the client's engine is not Kuicksilver (nothing was done);
+ * when the file of a [FileAltSvcStore] could not be written and may still hold it (a warning is logged): call it again once
+ * the file can be written, or delete the file; or when, without an origin, the [AltSvcStore] does not implement [AltSvcStore.clear]: then only the origins seen since the
  * client started were removed from it (a warning is logged) and the application should clear the store's own backing data,
  * or remove the origins it knows with [origin], to meet section 9.4.
  */

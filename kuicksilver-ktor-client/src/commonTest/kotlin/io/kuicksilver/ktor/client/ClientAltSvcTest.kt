@@ -344,6 +344,59 @@ class ClientAltSvcTest {
             }
         }
 
+    /**
+     * `clearAlternativeServices` answers for the store's file too: false while the file could not be written and so still
+     * holds what was to be cleared (RFC 7838 section 9.4), true once a later call wrote it, also when the client itself had
+     * forgotten everything by then.
+     */
+    @Test fun negative_clearAlternativeServicesSaysWhenTheFileKeptThem() =
+        clientTest {
+            val path = kotlinx.io.files.Path(kotlinx.io.files.SystemTemporaryDirectory, "altsvc-${kotlin.random.Random.nextLong()}.tsv")
+            try {
+                val url = io.ktor.http.Url("https://a.example/")
+                val far =
+                    io.ktor.util.date
+                        .getTimeMillis() + 60_000
+                val store = FileAltSvcStore(path)
+                store.warn = {}
+                val warnings = kotlin.concurrent.atomics.AtomicReference(emptyList<String>())
+                testClient(Http3Discovery.Auto, engine = {
+                    http3 { altSvcStore = store }
+                    observability {
+                        logger =
+                            object : io.kuicksilver.quic.KuicksilverLogger {
+                                override fun isEnabled(level: io.kuicksilver.quic.LogLevel) = level >= io.kuicksilver.quic.LogLevel.Warn
+
+                                override fun log(
+                                    level: io.kuicksilver.quic.LogLevel,
+                                    message: String,
+                                    cause: Throwable?,
+                                ) = warnings.store(warnings.load() + message)
+                            }
+                    }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val move = store.atomicMove
+                    for (target in listOf(url, null)) {
+                        store.put("https://a.example:443", listOf(AltSvcEntry("h3", null, 443, far, true)))
+                        store.takePendingWrite()!!()
+                        store.atomicMove = { _, _ -> throw kotlinx.io.IOException("no space") }
+                        val before = warnings.load().size
+                        assertEquals(false, c.clearAlternativeServices(target), "$target: the file could not be written")
+                        assertTrue(engine.altSvcSnapshot(url).isEmpty())
+                        assertEquals(1, FileAltSvcStore(path).get("https://a.example:443").size)
+                        assertTrue("could not be written" in warnings.load().drop(before).single(), "${warnings.load()}")
+                        store.atomicMove = move
+                        assertTrue(c.clearAlternativeServices(target), "$target: written")
+                        assertTrue(FileAltSvcStore(path).get("https://a.example:443").isEmpty(), "$target")
+                    }
+                }
+            } finally {
+                kotlinx.io.files.SystemFileSystem
+                    .delete(path, mustExist = false)
+            }
+        }
+
     /** A server whose first response to each client advertises one alternative without `persist` and one with it. */
     private suspend fun advertisingOnce() =
         testServer(configure = { http3 { enabled = false } }) {
