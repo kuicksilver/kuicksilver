@@ -1196,7 +1196,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   9.3.6 requires; one that is no length, or several that differ, failed the tunnel (a WebSocket's handshake). The headers
   of a WebSocket session opened over HTTP/2 or HTTP/3 have none.
 - Client, HTTP/2 and HTTP/3: a response whose status is three digits outside 100..599 is processed as a 500 described by
-  those digits (`500 600`), as RFC 9110 section 15 says and as over HTTP/1.1; it failed the call as malformed.
+  those digits (`500 600`), as RFC 9110 section 15 says and as over HTTP/1.1; it failed the call as malformed. The answer to
+  an Extended CONNECT over HTTP/3 is a `ConnectRejected` with status 500 whose message names them.
 - HTTP/2 and HTTP/3: `:authority` and `host` follow RFC 3986 as the HTTP/1.1 `Host` does: a port may have any number of
   leading zeros (`example.com:000443`), an IPv6 literal that is no address (`[::::]`) makes the request malformed, and so
   does an IPv6 zone (RFC 9844 obsoletes RFC 6874).

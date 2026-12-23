@@ -108,7 +108,9 @@ private suspend fun H3Session.connectOnDispatcher(
             exchangeEnded()
             throw failure
         }
-        if (resp.status !in 200..299) abandon(Http3ErrorCode.REQUEST_CANCELLED, Http3Exception.ConnectRejected(resp.status, resp.headers))
+        if (resp.status !in 200..299) {
+            abandon(Http3ErrorCode.REQUEST_CANCELLED, Http3Exception.ConnectRejected(resp.status, resp.headers, resp.receivedStatus))
+        }
         // RFC 9297 section 3.2: a 2xx that enables the Capsule Protocol and breaks its rules is malformed, a stream error
         // H3_MESSAGE_ERROR (RFC 9114 section 4.1.2), found before the tunnel is handed out
         if (CapsuleRules.isEnabled(resp.headers)) {

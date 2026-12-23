@@ -1256,6 +1256,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.unknow
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.unknownFramesSkippedOnRequestStream
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.unreadBodiesDoNotExhaustStreamCredit
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.unreadBodyIsStoppedAfterResponse
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ResponseStatusTest.aConnectAnsweredWithAnInvalidStatusCodeIsRejectedAsA500
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ResponseStatusTest.aResponseWithAnInvalidStatusCodeIsA500
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RfcPinTest.clientGoAwayIdNotMultipleOfFourIsIdError
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RfcPinTest.dataBeforeHeadersOnClientIsFrameUnexpected
