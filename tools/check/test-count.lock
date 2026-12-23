@@ -5650,8 +5650,9 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.PathMtuRefusedTest.negat
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.PathMtuRefusedTest.negative_aSkippedSlotIsTakenEvenWhenTheSendThrows
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.PathMtuRefusedTest.negative_noDontFragmentForThePeerEndsTheConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.PathMtuRefusedTest.negative_noDontFragmentOnAProbedPathClosesThatPathOnly
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.QuicApiTest.aFailureWhileSendingReachesThePeer
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.QuicApiTest.acceptStreamInOrder
-kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.QuicApiTest.clientOfAFailedConnectionIsResetAndItsFlushMayFail
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.QuicApiTest.clientOfAForgottenConnectionIsResetAndItsFlushMayFail
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.QuicApiTest.closedCompletesWithApplicationClosedLocal
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.QuicApiTest.connectAfterEndpointCloseThrowsEndpointClosing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.QuicApiTest.echoBidiOneMiB
@@ -5748,6 +5749,8 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative_aStoreThatFailsFailsTheConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative_aStoreThatFinishesAsTheDeadlineFiresCommits
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative_theServerLearnsOfAStoreThatFailed
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative_theServerLearnsOfAStoreThatNeverAnswered
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TokenStoreTest.keyedByAddressWithoutServerName
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TokenStoreTest.keyedByServerName
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TokenStoreTest.keyedByVersionBeyondVersionOne
@@ -6070,6 +6073,10 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeTest.transport
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeTest.verifyPauseRoundTrip
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.IdleRecordsTest.aClosingConnectionArmsNoSettleDeadline
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.IdleRecordsTest.theSettleDeadlineIsTheConnectionsNextTimeoutUntilTheSpaceKeepsTwo
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.InternalFailureTest.aFailureAfterTheHandshakeReachesThePeer
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.InternalFailureTest.aFailureDuringTheHandshakeReachesThePeer
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.InternalFailureTest.negative_aFailureWhileClosingEndsTheConnectionAtOnce
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.InternalFailureTest.negative_aFailureWhileDrainingSendsNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.KeyExchangeGroupsCoreTest.aHelloRetryRequestCompletesTheConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.KeyExchangeGroupsCoreTest.negative_aStreamResetInZeroRttIsDroppedWhenAHelloRetryRequestRejectsIt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.KeyExchangeGroupsCoreTest.negative_noCommonGroupCloses0x0128

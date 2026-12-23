@@ -7046,8 +7046,9 @@ unused connections on the client side.
 | 0x0f `AEAD_LIMIT_REACHED` | "AEAD integrity limit reached", "AEAD confidentiality limit reached without a possible key update" | too many forged packets, or a peer that never allowed a key update |
 | 0x0100 + alert | the TLS message | see [certificate errors](#the-handshake-fails-with-a-certificate-error) |
 
-`ConnectionLost.Internal` is a bug or a failing endpoint loop: the connection is dropped without CONNECTION_CLOSE (the
-peer sees an idle timeout). A loop that died is logged at `Error` ("endpoint <address> loop <n>: <what>; closing the
+`ConnectionLost.Internal` is a bug, a `TofuStore` that failed to store a key, or a failing endpoint loop. The peer gets a
+CONNECTION_CLOSE with `INTERNAL_ERROR` (0x01, reason "internal error"); the exception itself stays on your side. When the
+loop itself died nothing is sent, and the peer sees an idle timeout. A loop that died is logged at `Error` ("endpoint <address> loop <n>: <what>; closing the
 endpoint"), and exceptions that escaped a loop coroutine are counted in `EndpointStats.uncaughtFailures`. Please report
 it with the stack trace of its `cause`.
 

@@ -942,7 +942,7 @@ public class EndpointCore internal constructor(
             e: Throwable,
         ) {
             // sans-IO and not suspending: a CancellationException here came out of code the connection calls (a crypto provider)
-            core.failInternal(e)
+            core.failInternal(e, now)
         }
     }
 

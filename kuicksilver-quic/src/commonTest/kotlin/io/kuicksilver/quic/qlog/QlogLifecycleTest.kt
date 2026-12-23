@@ -166,7 +166,7 @@ class QlogLifecycleTest {
         try {
             assertTrue(p.handshake())
             p.client.close(0, "bye", p.now)
-            p.client.failInternal(IllegalStateException("late"))
+            p.client.failInternal(IllegalStateException("late"), p.now)
             p.runUntil(limit = 2_000.milliseconds) { traces.of(TlsRole.Client).closed > 0 }
             val closes = events(traces.of(TlsRole.Client)).filter { it["name"] == "connectivity:connection_closed" }
             assertEquals(1, closes.size, "$closes")

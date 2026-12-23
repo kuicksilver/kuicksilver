@@ -227,7 +227,7 @@ private suspend fun EndpointLoop.timerTicks() {
             try {
                 c.onTimeout(now)
             } catch (e: Throwable) {
-                c.failInternal(e) // sans-IO, not suspending: even a CancellationException is the connection's failure
+                c.failInternal(e, now) // sans-IO, not suspending: even a CancellationException is the connection's failure
             }
         }
         startDrainRound()

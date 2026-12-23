@@ -16,9 +16,11 @@ import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TimeoutKind
+import io.kuicksilver.quic.core.silentClose
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.runtime.KslRandom
+import io.kuicksilver.quic.runtime.flush
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -334,6 +336,15 @@ class QuicApiTest {
     private suspend fun armServerFailure(s: QuicConnection) =
         withContext((s as ConnectionRuntime).loopDispatcherForTest) { s.core.testInjectFailure = IllegalStateException("boom") }
 
+    /** The server drops [s]'s connection without a word, as one whose keys are gone: the client's next packets draw a Stateless Reset. */
+    private suspend fun forget(
+        server: io.kuicksilver.quic.QuicEndpoint,
+        s: QuicConnection,
+    ) = withContext((s as ConnectionRuntime).loopDispatcherForTest) {
+        s.core.silentClose(QuicException.ConnectionLost.Internal("forgotten (test)"))
+        (server as io.kuicksilver.quic.runtime.EndpointLoop).flush(s.core)
+    }
+
     private fun assertServerClosedByEndpoint(sr: QuicException.ConnectionLost) {
         assertIs<QuicException.ConnectionLost.ApplicationClosed>(sr, "the server connection ends with the close it sent: $sr")
         assertEquals(Initiator.Local, sr.initiator)
@@ -347,24 +358,25 @@ class QuicApiTest {
                     val (c1, s1) = p.connect()
                     val (c2, s2) = p.connect()
                     // the stream is opened before the failure is armed: once armed, any client packet fails connection 1, also the
-                    // client's late ACK of the server's post-handshake flight, and the reset a later one draws would make a later
-                    // openBidi throw (openAfterTheServerForgotTheConnectionThrowsTheReset)
+                    // client's late ACK of the server's post-handshake flight, and a later openBidi would throw its close
                     val st = c1.openBidi()
                     // the server side of connection 1 throws out of its next datagram
                     armServerFailure(s1)
-                    // the server forgot connection 1 silently, so it answers the client's next packets with a Stateless Reset
-                    // (RFC 9000 section 10.3): the write (a stream already closed by it) or this flush may already see connection 1
-                    // reset, which is connection 1's fate, not 2's
+                    // the server tells the client with a CONNECTION_CLOSE (RFC 9000 section 11.1): the write or this flush may
+                    // already see connection 1 closed, which is connection 1's fate, not 2's
                     runCatching {
                         st.output.writeFully(byteArrayOf(1), 0, 1)
                         st.output.flush()
                     }.exceptionOrNull()?.let {
-                        assertIs<QuicException.ConnectionLost.StatelessReset>(c1.closed.await(), "write or flush failed with $it")
+                        assertIs<QuicException.ConnectionLost.TransportClosed>(c1.closed.await(), "write or flush failed with $it")
                     }
                     val r = withTimeoutOrNull(10.seconds) { s1.closed.await() }
                     assertIs<QuicException.ConnectionLost.Internal>(r, "connection 1 failed internally: $r")
                     val r1 = withTimeoutOrNull(10.seconds) { c1.closed.await() }
-                    assertIs<QuicException.ConnectionLost.StatelessReset>(r1, "the client of connection 1 is reset: $r1")
+                    assertIs<QuicException.ConnectionLost.TransportClosed>(r1, "the client of connection 1 is told: $r1")
+                    assertEquals(io.kuicksilver.quic.TransportError.INTERNAL_ERROR, r1.code)
+                    assertEquals(Initiator.Peer, r1.initiator)
+                    assertFalse("boom" in r1.reason, "the exception's text stays local: ${r1.reason}")
                     val echo =
                         async {
                             val a = s2.acceptStream()
@@ -382,18 +394,18 @@ class QuicApiTest {
         }
 
     /**
-     * The order the test above allows: the client of the failed connection can be reset (RFC 9000 section 10.3) before its
-     * flush returns, and the flush then fails with that reset; the other connection is untouched.
+     * The client of a connection the server forgot can be reset (RFC 9000 section 10.3) before its flush returns, and the flush
+     * then fails with that reset; the other connection is untouched.
      */
-    @Test fun clientOfAFailedConnectionIsResetAndItsFlushMayFail() =
+    @Test fun clientOfAForgottenConnectionIsResetAndItsFlushMayFail() =
         runBlocking {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c1, s1) = p.connect()
                     val (c2, s2) = p.connect()
-                    val st = c1.openBidi() // before the arming, as in the test above
-                    armServerFailure(s1)
-                    // the datagram that makes the server fail connection 1; the write or the flush may already see the reset
+                    val st = c1.openBidi()
+                    forget(p.server, s1)
+                    // the datagram that draws the reset; the write or the flush may already see it
                     runCatching {
                         st.output.writeFully(byteArrayOf(1), 0, 1)
                         st.output.flush()
@@ -417,10 +429,9 @@ class QuicApiTest {
         }
 
     /**
-     * The interleaving the two tests above avoid by opening their stream first, forced: with the failure armed, a client
-     * packet that is not ours to wait for (here a PING; on a slow runner the late ACK of the server's post-handshake flight)
-     * fails the server's connection 1, the next one draws a Stateless Reset (RFC 9000 section 10.3), and a stream asked for
-     * after it gets the connection's reason (QuicConnection.openBidi).
+     * The interleaving the test above avoids by opening its stream first, forced: a client packet that is not ours to wait
+     * for (here a PING; on a slow runner the late ACK of the server's post-handshake flight) draws a Stateless Reset (RFC
+     * 9000 section 10.3), and a stream asked for after it gets the connection's reason (QuicConnection.openBidi).
      */
     @Test fun openAfterTheServerForgotTheConnectionThrowsTheReset() =
         runBlocking {
@@ -428,10 +439,9 @@ class QuicApiTest {
                 withTimeout(20.seconds) {
                     val (c1, s1) = p.connect()
                     val (c2, s2) = p.connect()
-                    armServerFailure(s1)
-                    c1.ping() // false when the late ACK already drew the reset
+                    forget(p.server, s1)
                     assertIs<QuicException.ConnectionLost.Internal>(s1.closed.await())
-                    c1.ping()
+                    c1.ping() // false when the late ACK already drew the reset
                     val r = c1.closed.await()
                     assertIs<QuicException.ConnectionLost.StatelessReset>(r)
                     for (e in listOf(assertFailsWith<QuicException.ConnectionLost> { c1.openBidi() }, assertFailsWith { c1.openUni() })) {
@@ -492,6 +502,30 @@ class QuicApiTest {
                     s.peerCertificates
                     c.close()
                     s.close()
+                }
+            }
+        }
+
+    /**
+     * A failure while the loop builds a connection's datagrams (here its datagram source throws) is told to the peer as one while
+     * it reads them: the same flush goes on to send the CONNECTION_CLOSE (RFC 9000 section 11.1).
+     */
+    @Test fun aFailureWhileSendingReachesThePeer() =
+        runBlocking {
+            ApiPair.open(serverQuic = quicConfig { maxIdleTimeout = null }).use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect(quicConfig { maxIdleTimeout = null })
+                    withContext((s as ConnectionRuntime).loopDispatcherForTest) {
+                        s.core.datagramSender =
+                            object : io.kuicksilver.quic.DatagramSender by s.core.datagramSender!! {
+                                override fun hasPending(): Boolean = throw IllegalStateException("boom")
+                            }
+                        (p.server as io.kuicksilver.quic.runtime.EndpointLoop).flush(s.core)
+                    }
+                    assertIs<QuicException.ConnectionLost.Internal>(s.closed.await())
+                    val r = assertIs<QuicException.ConnectionLost.TransportClosed>(c.closed.await())
+                    assertEquals(io.kuicksilver.quic.TransportError.INTERNAL_ERROR, r.code)
+                    assertEquals(Initiator.Peer, r.initiator)
                 }
             }
         }

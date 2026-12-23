@@ -362,8 +362,9 @@ private inline fun EndpointLoop.flushBody(
                 } catch (e: Throwable) {
                     // our own cancellation goes on; a CancellationException out of a callback is that connection's failure
                     if (e is CancellationException) ctx.ensureActive()
-                    c.failInternal(e)
+                    c.failInternal(e, now)
                     rt.drainEvents()
+                    if (c.state == ConnectionState.Closing) core.markDirty(c) // the next round sends its CONNECTION_CLOSE
                 }
                 if (c.state ==
                     ConnectionState.Closed

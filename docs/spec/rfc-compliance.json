@@ -4246,6 +4246,30 @@
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"
        ]
+      },
+      {
+       "name": "InternalFailureTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/InternalFailureTest.kt"
+       ]
+      },
+      {
+       "name": "TofuRuntimeTest.negative_theServerLearnsOfAStoreThatFailed",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/TofuRuntimeTest.kt"
+       ]
+      },
+      {
+       "name": "TofuRuntimeTest.negative_theServerLearnsOfAStoreThatNeverAnswered",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/TofuRuntimeTest.kt"
+       ]
+      },
+      {
+       "name": "QuicApiTest.aFailureWhileSendingReachesThePeer",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicApiTest.kt"
+       ]
       }
      ],
      "verify": [

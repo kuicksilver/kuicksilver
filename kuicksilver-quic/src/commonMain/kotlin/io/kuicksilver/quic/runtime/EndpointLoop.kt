@@ -419,7 +419,7 @@ internal class EndpointLoop private constructor(
                 if (!closing &&
                     isActive
                 ) {
-                    core.failInternal(e)
+                    core.failInternal(e, now())
                     flush(core)
                 }
             } finally {

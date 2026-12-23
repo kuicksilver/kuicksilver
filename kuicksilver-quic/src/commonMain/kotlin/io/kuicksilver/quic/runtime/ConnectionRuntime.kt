@@ -34,6 +34,7 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.core.closeInternal
 import io.kuicksilver.quic.core.fail
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.handshakeTimeout
@@ -717,7 +718,10 @@ internal class ConnectionRuntime(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (!finished) core.failInternal(e)
+            if (!finished) {
+                core.failInternal(e, loop.now())
+                loop.flush(core)
+            }
         }
     }
 
@@ -1079,7 +1083,8 @@ internal class ConnectionRuntime(
      * Stores a Tofu first contact's key ([io.kuicksilver.tls.QuicTlsSession.commitTrust]) within [left] of the
      * handshake timeout, then completes the handshake; fails the connection with the store's error, or with a
      * [io.kuicksilver.quic.TimeoutKind.Handshake] timeout when the store did not answer in time (its call is
-     * cancelled). A store that returned as the deadline fired committed: the handshake completes.
+     * cancelled). A store that returned as the deadline fired committed: the handshake completes. A failure is told to the
+     * server, which has the client's Finished and may have accepted the connection already ([closeInternal]).
      */
     private suspend fun commitTrustThenComplete(
         session: io.kuicksilver.tls.QuicTlsSession,
@@ -1109,14 +1114,12 @@ internal class ConnectionRuntime(
             }
             when {
                 timedOut -> {
-                    core.silentClose(
-                        core.handshakeTimeout(),
-                    )
+                    core.closeInternal(core.handshakeTimeout(), loop.now())
                     loop.flush(core)
                 }
 
                 failure != null -> {
-                    core.failInternal(failure)
+                    core.failInternal(failure, loop.now())
                     loop.flush(core)
                 }
 
@@ -1153,7 +1156,7 @@ internal class ConnectionRuntime(
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                core.failInternal(t)
+                core.failInternal(t, loop.now())
             }
             loop.flush(core)
         }
@@ -1197,7 +1200,7 @@ internal class ConnectionRuntime(
                 } catch (c: CancellationException) {
                     throw c
                 } catch (t: Throwable) {
-                    core.failInternal(t)
+                    core.failInternal(t, loop.now())
                 }
                 loop.flush(core)
             }

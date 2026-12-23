@@ -16,6 +16,7 @@ import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.Ecn
 import io.kuicksilver.quic.LeakTrackingCrypto
 import io.kuicksilver.quic.QuicConfig
+import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.ksl
 import io.kuicksilver.quic.nativeConnectionObjects
@@ -179,14 +180,14 @@ class NativeLeakTest {
                     try {
                         p.step()
                     } catch (e: IllegalStateException) {
-                        p.client.failInternal(e)
-                        p.server?.failInternal(e)
+                        p.client.failInternal(e, p.now)
+                        p.server?.failInternal(e, p.now)
                         failed = true
                     }
                     p.advance(5.milliseconds)
                 }
                 assertTrue(failed, "failing at next() call $failAt: the derivation was reached")
-                assertTrue(p.runUntil(limit = 1.seconds) { p.bothClosed() }, "failing at $failAt: ${p.client.state} ${p.server?.state}")
+                assertTrue(p.runUntil(limit = 5.seconds) { p.bothClosed() }, "failing at $failAt: ${p.client.state} ${p.server?.state}")
                 assertEquals(emptyList(), crypto.live, "failing at next() call $failAt")
             }
             assertEquals(before, nativeConnectionObjects(), "failing at $failAt")
@@ -212,8 +213,8 @@ class NativeLeakTest {
                     p.client.keyPhaseForTest!!.discardAt != io.kuicksilver.quic.TimeMark.NEVER
                 },
             )
-            // ended at once (an internal failure closes silently): the old key is still held when the core is released
-            p.client.failInternal(IllegalStateException("ended at once (test)"))
+            // ended at once: the old key is still held when the core is released
+            p.client.silentClose(QuicException.ConnectionLost.Internal("ended at once (test)"))
             p.server!!.close(0, "", p.now)
         }
 

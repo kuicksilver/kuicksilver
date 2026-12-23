@@ -205,4 +205,56 @@ class TofuRuntimeTest {
                 p.close()
             }
         }
+
+    /**
+     * RFC 9000 section 11.1: "Errors that result in the connection being unusable ... MUST be signaled using a CONNECTION_CLOSE
+     * frame". The server completed its handshake with the client's Finished, before the client's store answered: it learns that
+     * the client gave the connection up from a CONNECTION_CLOSE, whose reason names nothing of the client's store.
+     */
+    private fun theServerLearns(
+        store: GatedStore,
+        timeout: kotlin.time.Duration? = null,
+    ) = runBlocking {
+        // no idle timeout: nothing but the CONNECTION_CLOSE ends the server's connection
+        val p = ApiPair.open(crypto = ksl, serverQuic = io.kuicksilver.quic.quicConfig { maxIdleTimeout = null })
+        try {
+            withTimeout(20.seconds) {
+                coroutineScope {
+                    val accepted = async { p.server.accept() }
+                    val config =
+                        QuicClientConfig
+                            .Builder(CoreFixtures.client(trust = TrustConfig.Tofu(store)))
+                            .apply {
+                                quic =
+                                    io.kuicksilver.quic.quicConfig {
+                                        maxIdleTimeout = null
+                                        timeout?.let { handshakeTimeout = it }
+                                    }
+                            }.build()
+                    val connect = async { runCatching { p.client.connect(p.server.localAddress, config) } }
+                    val s = accepted.await()
+                    store.gate.complete(Unit)
+                    val e = connect.await().exceptionOrNull()
+                    if (timeout == null) {
+                        assertIs<QuicException.ConnectionLost.Internal>(e)
+                        assertTrue(e.chain().any { it === store.failWith }, "the client keeps the store's error: $e")
+                    } else {
+                        assertEquals(io.kuicksilver.quic.TimeoutKind.Handshake, assertIs<QuicException.ConnectionLost.Timeout>(e).kind)
+                    }
+                    val r = assertIs<QuicException.ConnectionLost.TransportClosed>(s.closed.await())
+                    assertEquals(io.kuicksilver.quic.TransportError.INTERNAL_ERROR, r.code)
+                    assertEquals(io.kuicksilver.quic.Initiator.Peer, r.initiator)
+                    assertFalse(r.reason.contains("store"), "nothing of the client's store on the wire: ${r.reason}")
+                }
+            }
+        } finally {
+            p.close()
+        }
+    }
+
+    @Test fun negative_theServerLearnsOfAStoreThatFailed(): Unit =
+        theServerLearns(GatedStore().also { it.failWith = IllegalStateException("store unavailable") })
+
+    @Test fun negative_theServerLearnsOfAStoreThatNeverAnswered(): Unit =
+        theServerLearns(GatedStore().also { it.hang = true }, timeout = 1.seconds)
 }
