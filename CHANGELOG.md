@@ -182,6 +182,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: a response says its length once and right, by one rule over HTTP/1.1, HTTP/2 and HTTP/3. The application's
+  `Content-Length` next to the equal one Ktor adds goes out as one line over HTTP/2 and HTTP/3 too (RFC 9110 section
+  5.3); two that disagree fail the response before its head. With Ktor's Compression, a `Content-Length` the application
+  set no longer cuts the compressed response over HTTP/2, HTTP/3 and HTTP/1.0: it is left out, as over HTTP/1.1. This
+  holds for any `Content-Length` header next to content without a length of its own (`respondBytesWriter` without
+  `contentLength`): pass `contentLength` to declare it.
+- Ktor server: with AutoHeadResponse, the response to HEAD for a streamed or compressed resource has no `Content-Length`
+  (RFC 9110 section 8.6); it said `Content-Length: 0`, over every protocol.
+- Ktor server: a 205 (Reset Content) goes out with `Content-Length: 0` and without content over HTTP/1.1, HTTP/2 and HTTP/3,
+  whatever the application answers it with (RFC 9110 section 15.3.6).
+- Ktor server, HTTP/2: a response without content whose `Content-Length` is above 0 is no longer sent as complete: its stream
+  is reset with INTERNAL_ERROR before the head (RFC 9113 section 8.1.1), as over HTTP/1.1 and HTTP/3.
 - HTTP/3: a 205 (Reset Content) goes out without content (RFC 9110 section 15.3.6: "a server MUST NOT generate content in a
   205 response"): what the application writes to its `Http3ResponseWriter` is dropped, as for a 204 or a 304, and a 205
   with a `content-length` other than 0 is refused.

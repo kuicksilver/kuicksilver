@@ -43,8 +43,9 @@ import io.kuicksilver.ktor.server.RequestPriorityKey
 import io.kuicksilver.ktor.server.WebTransportRequestKey
 import io.kuicksilver.ktor.server.WebTransportUpgrade
 import io.kuicksilver.ktor.server.copyContentFrom
-import io.kuicksilver.ktor.server.h1.dropKtorsEmptyLengthNextToTheApplications
 import io.kuicksilver.ktor.server.h1.httpDateNow
+import io.kuicksilver.ktor.server.responseHasNoContent
+import io.kuicksilver.ktor.server.settleContentLength
 import io.kuicksilver.ktor.server.uriHost
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.tls.Certificate
@@ -298,12 +299,16 @@ internal open class H3Response(
             },
         )
 
-    private suspend fun start(): Http3ResponseWriter =
+    private fun hasNoContent(): Boolean = responseHasNoContent(statusCode.value, call.request.local.method == HttpMethod.Head)
+
+    /** Sends the head, once; [empty] is the content Ktor committed when the response has none. */
+    private suspend fun start(empty: OutgoingContent.NoContent? = null): Http3ResponseWriter =
         writer ?: run {
             // an alternative is authoritative for its origin and may clear it (RFC 7838 section 2.2): the engine's `clear`
             // on every response that does not carry its own Alt-Svc, a 421 excepted, as on HTTP/1.1
             if (headersBuilder["Alt-Svc"] == null && statusCode.value != 421) altSvc()?.let { headersBuilder.append("Alt-Svc", it) }
-            dropFramingFieldsOfAResponseWithoutContent()
+            // one content-length at most, the content's; lines that disagree fail the call before the head goes out
+            headersBuilder.settleContentLength(statusCode.value, call.request.local.method == HttpMethod.Head, empty)
             @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
             val marked = call.attributes.getOrNull(io.kuicksilver.ktor.server.NeverIndexKey).orEmpty()
             h3.respond(statusCode.value, h3Headers().let { if (marked.isEmpty()) it else it.withNeverIndexed(*marked.toTypedArray()) })
@@ -312,41 +317,30 @@ internal open class H3Response(
             answered = true
         }
 
-    /**
-     * A 204 has no Content-Length (RFC 9110 section 8.6); a 304 keeps one only when it is the length a 200 would have had,
-     * which Ktor's `Content-Length: 0` for empty content does not say, and a HEAD or 304 with the application's own length
-     * sends it without Ktor's "0" next to it. As on HTTP/1.1 and HTTP/2.
-     */
-    private fun dropFramingFieldsOfAResponseWithoutContent() {
-        when (statusCode.value) {
-            204 -> headersBuilder.remove(HttpHeaders.ContentLength)
-            304 -> if (headersBuilder.getAll(HttpHeaders.ContentLength) == listOf("0")) headersBuilder.remove(HttpHeaders.ContentLength)
-        }
-        // a HEAD or 304 keeps the application's length alone (RFC 9110 section 8.6)
-        if (call.request.local.method == io.ktor.http.HttpMethod.Head || statusCode.value == 304) {
-            headersBuilder.dropKtorsEmptyLengthNextToTheApplications()
-        }
-    }
-
     override suspend fun responseChannel(): ByteWriteChannel = start().output
 
     override suspend fun respondFromBytes(bytes: ByteArray) {
         val w = start()
-        w.output.writeFully(bytes)
+        if (!hasNoContent()) w.output.writeFully(bytes)
         w.finish()
     }
 
     override suspend fun respondNoContent(content: OutgoingContent.NoContent) {
-        start().finish()
+        start(content).finish()
+    }
+
+    /** As on HTTP/1.1 and HTTP/2: the application's writer does not run for a response without content. */
+    override suspend fun respondWriteChannelContent(content: OutgoingContent.WriteChannelContent) {
+        if (hasNoContent()) return start().finish()
+        super.respondWriteChannelContent(content)
     }
 
     /**
      * A channel that failed cuts the response short (the stream is reset, RFC 9114 section 4.1.1), never ends it with a FIN
-     * ([copyContentFrom]). A response without content (HEAD, 204, 304) does not read the channel: it ends after its head.
+     * ([copyContentFrom]). A response without content ([responseHasNoContent]) does not read the channel: it ends after its head.
      */
     override suspend fun respondFromChannel(readChannel: ByteReadChannel) {
-        val status = statusCode.value
-        if (call.request.local.method == HttpMethod.Head || status == 204 || status == 304) {
+        if (hasNoContent()) {
             readChannel.cancel(null)
             start().finish()
             return
@@ -358,6 +352,7 @@ internal open class H3Response(
         // An HTTP/1.1 upgrade has no meaning in HTTP/3 (RFC 9114 section 4.5); WebSockets come through Extended CONNECT
         // instead. Through status(), so that the call reports the 501 that goes out
         status(HttpStatusCode.NotImplemented)
+        headersBuilder.remove(HttpHeaders.ContentLength) // the application's, of content that does not follow
         start().finish()
     }
 

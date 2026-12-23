@@ -262,7 +262,7 @@ val server = embeddedServer(Kuicksilver, configure = {
 Each stream is a Ktor call: `call.request.httpVersion` is `"HTTP/2"`, `call.request.local.scheme` is `"https"` (the
 connection's, whatever the request's `:scheme`), `:authority` appears as the `Host` header and split `cookie` fields as one (RFC 9113 section 8.2.3). Responses
 go out without connection-specific headers (`Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade` are dropped), a
-response to HEAD, a 204 or a 304 without content. The engine's `Alt-Svc` goes out both ways: as the field on every
+response to HEAD, a 204, a 205 or a 304 without content. The engine's `Alt-Svc` goes out both ways: as the field on every
 response, as on HTTP/1.1, and as an ALTSVC frame (RFC 7838 section 4) on the request stream ahead of the response, once
 per origin and value on the connection and again 12 hours (half the advertised `ma`) after the last one, so a client on a
 long-lived connection learns it again. Section 3 recommends the frame ("When using HTTP/2 ([RFC7540]), servers SHOULD
@@ -277,9 +277,11 @@ answered 431. A CONNECT is answered 501 (the engine has no tunnels), and so is a
 than `websocket`; WebSockets come over HTTP/2 too ([WebSockets over HTTP/2](realtime.md#websockets-over-http2)). A request with
 `Expect: 100-continue` gets an interim 100 as the handler starts (RFC 9110 §10.1.1: immediate), unless the request has no
 content; another expectation is answered 417 when the handler reads the body. Content that does not match the
-response's `Content-Length` is never sent as a complete response (the stream is reset); a 1xx as the final status goes
-out as a 500. A call that ends without a response resets its stream; one stream's failure (a client's reset, a handler's
-exception) never affects the others on the connection.
+response's `Content-Length` is never sent as a complete response (the stream is reset). For content streamed with a known
+length, pass it as `contentLength` (`call.respondBytesWriter(contentLength = n) { }`): a `Content-Length` header set on the
+call next to content without one is left out, on every protocol, since a plugin (Compression) may have changed the
+content. A 1xx as the final status goes out as a 500. A call that ends without a response resets its stream; one
+stream's failure (a client's reset, a handler's exception) never affects the others on the connection.
 
 Never-indexed fields (RFC 7541 sections 6.2.3 and 7.1.3, experimental): `call.request.neverIndexedHeaders` lists the
 request fields the client sent as literals never indexed, and `call.response.neverIndex("x-api-key")` sends the named
