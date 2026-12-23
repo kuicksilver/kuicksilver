@@ -6066,6 +6066,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.negative_theFallbackCreditsEachDatagramOnce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.negative_theMirrorEndsWithTheClientsHandshakeKeys
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.negative_theRevertAtTheDeadlineRestoresTheValidatedAddress
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.theProbeTimeoutStartsOverForAnotherIpDuringTheHandshake
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeTest.alpnMismatchCloses0x0178
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeTest.clientFirstDestinationConnectionIdIsAtLeast8Bytes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeTest.clientInitialDatagramsAtLeast1200
