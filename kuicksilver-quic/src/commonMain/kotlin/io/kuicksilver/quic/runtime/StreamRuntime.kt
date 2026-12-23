@@ -449,8 +449,10 @@ internal class StreamRuntime(
         }
 
     internal fun peerStopped(code: Long) {
+        // before anybody learns of the stop, as in [end]: a watcher of [awaitSendStopped] may end the stream at once
+        outChannel?.fail(QuicException.StreamError.Stopped(id, code, Initiator.Peer))
         settleStop(code)
-        outChannel?.closeWith(QuicException.StreamError.Stopped(id, code, Initiator.Peer))
+        outChannel?.wake()
     }
 
     /**
@@ -520,17 +522,23 @@ internal class StreamRuntime(
     internal fun earlyDataRejected() {
         dropped = true
         val e = QuicException.StreamError.EarlyDataRejected(id)
+        // both causes before anybody learns of the end, as in [end]
+        inChannel?.fail(e)
+        outChannel?.fail(e)
         if (inChannel != null) settleReceiveAbort(e)
-        inChannel?.closeWith(e)
-        outChannel?.closeWith(e)
+        inChannel?.wake()
+        outChannel?.wake()
         finalSizesLost(e) // after the output's end, as in [connectionLost]
         settleStop(e)
         finished()
     }
 
     internal fun connectionLost(reason: QuicException.ConnectionLost) {
-        inChannel?.connectionLost(reason) // what the peer sent before is still read
-        outChannel?.closeWith(reason)
+        // both causes before anybody learns of the end, as in [end]
+        inChannel?.lose(reason) // what the peer sent before is still read
+        outChannel?.fail(reason)
+        inChannel?.wake()
+        outChannel?.wake()
         finalSizesLost(reason) // after the output's end, as a final size: an observer it wakes finds the output's cause
         settleStop(reason)
         noteSendReleased(sentToCore) // the buffer went with the connection
@@ -539,42 +547,55 @@ internal class StreamRuntime(
     }
 
     /**
-     * Ends a half of this stream, or both, for the application: [ends] its channels and hands [frames] to the core. The
-     * hand-over is queued on the loop before the channels show the end, so whatever a reader or a writer does because of it
+     * Ends a half of this stream, or both, for the application: its [input] or its [output] fails with the cause given, and
+     * the core gets [frames]. The hand-over is queued on the loop before the channels show the end, so whatever a reader or a writer does because of it
      * (HTTP/3 abandons a response whose write failed, with a code of its own) comes after it. The core takes the first end
      * of a half and drops a later one (RFC 9000 section 3.1: a reset stream is in "Reset Sent" and leaves it only for "Reset
      * Recvd"), so the peer gets the code the half was ended with. The loop ends the channels too, ahead of the core: a
      * write that meets the reset there fails with its code. Any thread; returns at once.
      */
     internal inline fun abort(
-        crossinline ends: () -> Unit,
+        input: Throwable? = null,
+        output: Throwable? = null,
         crossinline frames: (ConnectionCore) -> Unit,
     ) {
         loop.scope.launch {
             if (!live()) return@launch
-            ends()
+            end(input, output)
             frames(conn.core)
             loop.flush(conn.core)
         }
-        ends()
+        end(input, output)
     }
 
-    private fun endInput(code: Long) {
-        inChannel?.closeWith(QuicException.StreamError.Stopped(id, code, Initiator.Local))
+    /**
+     * Both causes first, then the wake-ups: whoever wakes on one half may end the whole stream with a code of its own, right
+     * inside the wake-up, and finds the other half already ended with this call's.
+     */
+    internal fun end(
+        input: Throwable?,
+        output: Throwable?,
+    ) {
+        if (input != null) inChannel?.fail(input)
+        if (output != null) outChannel?.fail(output)
+        if (input != null) inChannel?.wake()
+        if (output != null) outChannel?.wake()
     }
 
-    private fun endOutput(code: Long) {
-        outChannel?.closeWith(QuicException.StreamError.Reset(id, code, Initiator.Local))
-    }
+    /** What our STOP_SENDING with [code] fails the input with; null: this stream has none. */
+    private fun stopped(code: Long): Throwable? = inChannel?.let { QuicException.StreamError.Stopped(id, code, Initiator.Local) }
 
-    override fun reset(code: Long): Unit = abort({ endOutput(code) }) { it.resetStream(id, code) }
+    /** What our RESET_STREAM with [code] fails the output with; null: this stream has none. */
+    private fun wasReset(code: Long): Throwable? = outChannel?.let { QuicException.StreamError.Reset(id, code, Initiator.Local) }
+
+    override fun reset(code: Long): Unit = abort(output = wasReset(code)) { it.resetStream(id, code) }
 
     override fun resetAt(
         code: Long,
         reliableSize: Long,
-    ): Unit = abort({ endOutput(code) }) { it.resetStreamAt(id, code, reliableSize) }
+    ): Unit = abort(output = wasReset(code)) { it.resetStreamAt(id, code, reliableSize) }
 
-    override fun stopSending(code: Long): Unit = abort({ endInput(code) }) { it.stopSending(id, code) }
+    override fun stopSending(code: Long): Unit = abort(input = stopped(code)) { it.stopSending(id, code) }
 
     /**
      * [stopSending] and [reset] with [code] as one step: both channels end as they do there, and the loop hands the
@@ -582,10 +603,7 @@ internal class StreamRuntime(
      * both (each of the two calls is a turn of its own with its own flush, which sends its frame alone).
      */
     internal fun stopSendingAndReset(code: Long): Unit =
-        abort({
-            endInput(code)
-            endOutput(code)
-        }) {
+        abort(stopped(code), wasReset(code)) {
             it.stopSending(id, code)
             it.resetStream(id, code)
         }
