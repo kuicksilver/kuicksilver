@@ -191,6 +191,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: a stalled HTTP/3 connection (`http3 { stall { } }`) marks its alternative broken only when TCP reaches the
+  origin while the connection stays silent. A network that was gone altogether for a few seconds (no coverage, a device
+  whose traffic the system holds back) no longer turns HTTP/3 off for 5 minutes, doubling at each such outage. The engine
+  opens one TCP connection to the origin after a stall, closed at once, to find that out; until then the calls go over TCP.
 - Ktor client: after a network change (`network { networkId }`, or the networks `http3 { migration }` follows) an HTTP/3
   setup or connection of the network before marks no alternative broken any more: the mark stood against the new network,
   where HTTP/3 had not been tried, for 5 minutes or more. A connection that served a call since the change counts for the

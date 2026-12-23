@@ -30,7 +30,10 @@ the order, the outcome, the marks and the budgets.
   The rule is that a mark says *HTTP/3 failed where another path worked*. Marks are a design rule of this project, after
   Chromium's broken alternative services: RFC 7838 section 2.4 lets a client choose its alternatives but defines no
   marks. The table's "design (marks)" cites it.
-  It says so of the network the failure happened on: a setup begun on another network, or a connection whose last
+  A stall by itself does not show that the other path works: its mark is set only once a TCP connection to the origin
+  came up and a packet sent on the silent connection after that stayed unanswered for a round trip. While that is found
+  out the alternative is avoided as a marked one is, with no mark yet.
+  The rule says so of the network the failure happened on: a setup begun on another network, or a connection whose last
   response came on one, marks nothing once the network changed.
 
 ## Failure kinds
@@ -108,7 +111,7 @@ to an endpoint or the origin is used first, even when the alternative is marked 
 
 | Row | Call | Conditions | Endpoints tried, in order | Failures | Marks: set / read | Budget | RFC |
 |---|---|---|---|---|---|---|---|
-| A1 | Auto request | HTTP/3 on, no records (or records off) | a cached Alt-Svc alternative raced with TCP to the origin, else TCP to the origin, learning Alt-Svc | HS of the alternative: TCP serves; LC (the alternative's connection lost after the request went out): TCP at the origin once, for an idempotent request whose body can be sent again (the call's one repeat), else the call's failure | set when TCP served after HS (`fallbackToH1`, `raced`); a marked alternative is skipped | ct per connection | design (marks) |
+| A1 | Auto request | HTTP/3 on, no records (or records off) | a cached Alt-Svc alternative raced with TCP to the origin, else TCP to the origin, learning Alt-Svc | HS of the alternative: TCP serves; LC (the alternative's connection lost after the request went out): TCP at the origin once, for an idempotent request whose body can be sent again (the call's one repeat), else the call's failure | set when TCP served after HS (`fallbackToH1`, `raced`), after a stall when TCP reaches the origin (`judgeStall`); a marked alternative is skipped | ct per connection | design (marks) |
 | A2 | Auto request | HTTP/3 on, records, not reliant | the cached Alt-Svc alternative (its TCP side to the first TCP endpoint), then the endpoints by priority (dual: race; QUIC-only: QUIC alone; TCP-only: TCP), then TCP to the origin | TR RR GA SR XC TN: next; HS: next; LC PM: next once, when the request may go again; CC: the call fails | dual: set by the race when its TCP side served; QUIC-only, and dual when both its setups failed: set once a later attempt or the origin served the call, so never when nothing did, never on the origin's own key (an Alt-Svc alternative there as in A1) and never for a name that did not resolve (TN); a marked QUIC-only endpoint is skipped | records phase 2 × ct, each ≤ ct; origin ct | 9460 §3, §7.1.2; design (marks) |
 | A3 | any request | records, SVCB-reliant (all `ech`) | the endpoints with `ech` only (not the AliasMode tail), never the origin; a marked QUIC-only endpoint is tried after the others, not skipped | as A2; when all fail: `IOException` naming section 5.1 | QUIC-only: set only when a later endpoint served | 2 × ct | 9848 §5.1, §5.3 |
 | A4 | any request but `H3Only` | HTTP/3 off (`http3 { enabled = false }`) or the kill switch | with records: the TCP endpoints; a record that needs QUIC is ignored; then TCP to the origin. Without: TCP to the origin. The switch is read once per request: turned on during a call, it applies from the next | as A2 | none read; Auto keeps learning Alt-Svc under the kill switch | as A2 | 9460 §8; §3 |

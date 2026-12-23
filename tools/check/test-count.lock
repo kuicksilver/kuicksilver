@@ -1987,6 +1987,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.negative_aLiveMarkIsNotRaised
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.negative_aLiveStallMarkDoesNotDecay
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.negative_aLiveStallMarkKeepsItsReason
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.negative_aStallUnderJudgementIsNoMark
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.negative_brokenMarksBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.negative_handshakeDoesNotLiftAStall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.networkChangeResets
@@ -2320,6 +2321,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallback
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.h3FailureWithH1SuccessMarksBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.idempotentRetriedOnH1
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.negative_aFallbackThatEndsOnAnotherNetworkMarksNothing
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.negative_aStallWithoutTcpEitherMarksNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.negative_closeWithoutGoAwayMarksBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.negative_errorCloseAfterGoAwayMarksBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.negative_fallbackKeepsPins
@@ -2552,14 +2554,20 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.aQuietWatchedConnectionWakesUpOnlyForItsPings
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.aRequestHandedTheConnectionAsItStallsGoesOverTcp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.aResponseThatArrivedWholeSurvivesAStall
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.aStallAbandonedAtOnceMarksBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.aStallHoldsTheSocketTimeoutUntilThePathComesBack
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.aWebSocketOutlivesAStallThatRecovered
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.anOutageThatEndedForTcpAloneMarksBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.concurrentRequestsMarkBrokenOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.idleLongLivedResponseIsNoStall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aConnectionThatDiedByIdleTimeoutDoesNotLowerTheBackoff
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aRequestHandedTheConnectionGoesOverTcpAfterTheStallMonitorEnded
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aStallJudgedAfterTheMarksWereClearedMarksNothing
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aStallMarksNothingWhenTcpTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aStallOfTheNetworkBeforeMarksNothingOnTheNewOne
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aStallThatLastsFailsAtAbandonAfterNotAtTheSocketTimeout
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_anOutageThatEndedMarksNothing
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_closeEndsTheJudgementOfAStall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_offWaitsForTheIdleTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_stallThresholdsOutOfRangeAreRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.noWatcherMeansNoPollsAndNoPings

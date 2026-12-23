@@ -937,11 +937,15 @@ internal class H3Pool(
     private val stalledConnections = io.kuicksilver.native.SharedMap<Http3Connection, Stall>()
 
     /**
-     * Marks the alternatives of a stalled connection broken: the stall, the `origin|alternative` keys of the requests on
-     * it and the network it worked on (the engine's; a stall during a response body happens after the request left the
-     * engine's fallback).
+     * Judges a stalled connection's alternative (the engine's; a stall during a response body happens after the request
+     * left the engine's fallback): with its `origin|alternative` key, the network the connection worked on, what to call
+     * once the calls to come avoid the alternative, and whether it is broken alone ([H3StallMonitor.brokenAlone]). True
+     * when it was marked broken.
      */
-    internal var stallMarker: (suspend (Stall, Set<String>, NetworkTag) -> Unit)? = null
+    internal var stallJudge: (suspend (String, Long, () -> Unit, suspend () -> Boolean) -> Boolean)? = null
+
+    /** A stall was judged, with whether it marked the alternative broken (tests). */
+    internal var stallJudgedForTest: ((Boolean) -> Unit)? = null
 
     /** Counts the network changes the engine saw (it writes this under its Alt-Svc lock): what [NetworkTag] compares with. */
     @kotlin.concurrent.Volatile
@@ -989,7 +993,7 @@ internal class H3Pool(
     /**
      * The stall monitor of [conn], [entry]'s, started at its first use. On a stall the connection is dropped from the pool at once, under
      * the pool's lock (a request that looked it up before is refused in [acquire]), before the waits of the repeatable
-     * requests on it end; the engine marks the alternative broken.
+     * requests on it end; the engine judges the alternative ([judge]).
      */
     private suspend fun monitorFor(
         entry: H3Entry,
@@ -1000,7 +1004,7 @@ internal class H3Pool(
                 conn,
                 stallSettings,
                 clockFn,
-                onStall = { stall, keys ->
+                onStall = { stall, watched ->
                     stalledConnections.update { it + (conn to stall) }
                     // drained: no new request or session goes on it, and it closes at its last release (requests, WebSockets
                     // and WebTransport sessions alike), so a path that comes back lets what runs on it finish
@@ -1017,7 +1021,7 @@ internal class H3Pool(
                     }
                     // silence on a connection without its socket says nothing about the alternative
                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-                    if (!conn.quic.activeSocketLost()) stallMarker?.let { mark -> monitorScope.launch { mark(stall, keys, entry.network) } }
+                    if (!conn.quic.activeSocketLost()) for ((key, tcpReaches) in watched) judge(entry, stall, key, tcpReaches)
                     warn(stall.exception(null).message ?: "HTTP/3 connection stalled", null)
                     stalledForTest?.invoke(conn)
                 },
@@ -1037,6 +1041,47 @@ internal class H3Pool(
                 }
             }
         }
+
+    /**
+     * Has the engine judge [stall] of [entry]'s connection for [key], once per connection and key ([Stall.claim]); returns
+     * once the calls to come avoid the alternative. The connection stays open while it is judged, for the answer that says
+     * the path is back.
+     */
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+    private suspend fun judge(
+        entry: H3Entry,
+        stall: Stall,
+        key: String,
+        tcpReaches: suspend () -> Boolean,
+    ) {
+        val judge = stallJudge ?: return
+        val monitor = monitorsLock.withLock { monitors[entry.deferred.getCompletedOrNull()] } ?: return
+        if (!stall.claim(key)) return
+        val avoided = CompletableDeferred<Unit>()
+        val counted = entry.use()
+        // atomic: what is held is given back also when the engine closes before it runs
+        monitorScope.launch(start = CoroutineStart.ATOMIC) {
+            var broken = false
+            try {
+                broken =
+                    monitor.held {
+                        judge(key, entry.network.epoch, { avoided.complete(Unit) }) {
+                            monitor.brokenAlone(stall, config.connectTimeout, tcpReaches)
+                        }
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                warn("HTTP/3 stall bookkeeping failed", e)
+            } finally {
+                if (!broken) stall.unclaim(key)
+                avoided.complete(Unit)
+                if (counted) entry.release(clock())
+                stallJudgedForTest?.invoke(broken)
+            }
+        }
+        avoided.await()
+    }
 
     /** Connections past their lifetime that still carry requests: closed once they have none. */
     private val retired = ArrayList<H3Entry>()
@@ -3614,8 +3659,9 @@ internal class H3Pool(
         extraHeaders: List<Pair<String, String>> = emptyList(),
         dns: RequestDns = config.newRequestDns(events.dnsObserver(data)),
         prefer: Http3Connection? = null,
-        // stall detection (`http3 { stall { enabled } }`): where TCP is the way out, never for a WebSocket
-        watchStall: Boolean = false,
+        // stall detection (`http3 { stall { enabled } }`): where TCP is the way out, never for a WebSocket; whether TCP
+        // reaches the origin, asked when the connection stalls
+        tcpReaches: (suspend () -> Boolean)? = null,
     ): HttpResponseData {
         var attempts = 0 // repeats of a request the server did not process (at most 2)
         var repeats = 0 // every repeat on a new connection, for the retry event's number and the diagnostics' attempts
@@ -3630,7 +3676,7 @@ internal class H3Pool(
         val diagnostics = data.attributes.getOrNull(io.kuicksilver.ktor.client.KuicksilverDiagnosticsKey)
 
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-        val watched = watchStall && config.http3.stall.enabled && !webSocketRequest
+        val watched = tcpReaches != null && config.http3.stall.enabled && !webSocketRequest
         while (true) {
             val (entry, conn) =
                 try {
@@ -3658,7 +3704,10 @@ internal class H3Pool(
                 if (watched) {
                     watch =
                         try {
-                            monitorFor(entry, conn).watch("${io.kuicksilver.ktor.client.originKeyOf(data.url)}|${t.host}:${t.port}")
+                            monitorFor(
+                                entry,
+                                conn,
+                            ).watch("${io.kuicksilver.ktor.client.originKeyOf(data.url)}|${t.host}:${t.port}", tcpReaches)
                         } catch (e: io.kuicksilver.ktor.client.QuicStalledException) {
                             throw H3NotSent(e)
                         }

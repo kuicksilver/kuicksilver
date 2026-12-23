@@ -299,15 +299,20 @@ that the transport keep connections open while there are responses outstanding")
 mobile device: a client that holds long-lived responses open on a mobile network for minutes (a long poll, server-sent
 events) may prefer `stall { enabled = false }` for them, or for the whole client.
 
-On a stall the engine drains the connection: it takes no new request, the alternative is marked broken for its origin
+On a stall the engine drains the connection: it takes no new request, and the engine finds out whether only HTTP/3 is
+affected. It opens one TCP connection to the origin (closed at once, nothing is sent on it) and then sends a PING on the
+silent connection; meanwhile the next calls go over TCP. When TCP connects and the PING stays unanswered, the
+alternative is marked broken for its origin
 (the engine's mark rule, after Chromium's broken alternative services, not RFC 7838's: 5 minutes, doubling; the backoff of a stall carries over the handshakes that work in between,
 since such a network lets handshakes through, and walks one level back down for each later connection that carried a
 whole exchange and that the client closed in order without it ever stalling; one that stalls after its first exchanges,
-or dies by an idle timeout, never lowers it), and then, per request:
+or dies by an idle timeout, never lowers it). When TCP does not connect either, or the silent connection answers again, the
+whole network was gone (no coverage, a device whose traffic the system holds back): nothing is marked, and the next
+calls use HTTP/3 again. Per request:
 
 - a request that may be repeated — an idempotent method (RFC 9110 section 9.2.2: GET, HEAD, OPTIONS, PUT, DELETE,
   TRACE), a body that can be sent again (bytes, a writer, none), and no response yet — goes over TCP at once
-  (`fallback = QuicStalled`, the `fallback` event with a `QuicStalledException`, one `altSvcMarkedBroken` per stalled connection);
+  (`fallback = QuicStalled`, the `fallback` event with a `QuicStalledException`, at most one `altSvcMarkedBroken` per stalled connection);
   a request that waited for the handshake, or was handed the connection as it stalled, was never sent and goes over
   TCP whatever its method;
 - any other (a POST, a streamed body) and a response body under way wait on: a short outage (a handover between radio

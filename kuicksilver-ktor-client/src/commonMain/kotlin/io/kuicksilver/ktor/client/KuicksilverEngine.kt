@@ -297,9 +297,7 @@ internal class KuicksilverEngine(
 
     init {
         // a stall marks the alternatives of the requests on the connection, also one found while a response body was read
-        h3.stallMarker = { stall, keys, network ->
-            for (k in keys) markStalled(stall, k.substringBefore('|'), k.substringAfter('|'), network.epoch)
-        }
+        h3.stallJudge = ::judgeStall
         // a connection that carried a whole exchange and ended without ever stalling walks a stall's backoff one level down
         h3.exchangeCompleted = { k ->
             engineScope.launch {
@@ -357,7 +355,7 @@ internal class KuicksilverEngine(
         alt: String,
         reason: FallbackReason,
     ): Marked {
-        val fresh = !brokenAltSvc.isBroken(origin, alt)
+        val fresh = !brokenAltSvc.isMarked(origin, alt)
         return Marked(reason, brokenAltSvc.markBroken(origin, alt, reason), brokenAltSvc.epoch, fresh)
     }
 
@@ -2595,7 +2593,7 @@ internal class KuicksilverEngine(
     /**
      * Whether [failure] of a request on an endpoint says the endpoint does not work, as [fallbackToH1] judges an alternative
      * (the engine's mark rule, docs/spec/endpoint-selection.md): not a refused or unprocessed request, one stream's error or a transient refusal
-     * ([marksAlternativeBroken]), not a stall (marked as one), a resumption-only failure, a close after GOAWAY (RFC 9114
+     * ([marksAlternativeBroken]), not a stall (judged on its own, [judgeStall]), a resumption-only failure, a close after GOAWAY (RFC 9114
      * section 5.2) or the loss of this client's own socket.
      */
     private fun marksEndpoint(
@@ -2782,7 +2780,7 @@ internal class KuicksilverEngine(
     ): HttpResponseData =
         try {
             overQuic(d)
-            h3.execute(target, data, callContext, extraHeaders, dns, prefer, watchStall = true)
+            h3.execute(target, data, callContext, extraHeaders, dns, prefer) { tcpReaches(data, tcpDns) }
         } catch (
             e: CancellationException,
         ) {
@@ -2790,13 +2788,10 @@ internal class KuicksilverEngine(
         } catch (
             e: H3NotSent,
         ) {
-            (e.cause as? QuicStalledException)?.let { markStalled(target, data, it, d) }
             fallbackToH1(target, data, callContext, e, tcpDns, d, setupFailures)
         } catch (
             e: Throwable,
         ) {
-            // a stall marks the alternative broken whether or not the request may go again (the engine's mark rule, docs/spec/endpoint-selection.md)
-            if (e is QuicStalledException) markStalled(target, data, e, d)
             // RFC 9110 section 9.2.2: only an idempotent request is repeated, and only before any response (execute returns
             // with the response head: a failure after it is the body's, which the call reads, never here)
             if ((e is QuicException || e is Http3Exception || e is QuicStalledException) &&
@@ -2810,31 +2805,75 @@ internal class KuicksilverEngine(
         } // a streamed body HTTP/3 consumed is never replayed
 
     /**
-     * The connection under [data] stalled ([QuicStalledException]): the alternative is marked broken, once per stalled connection and
-     * (origin, alternative) however many requests the stall failed, so its backoff doubles once (the engine's mark rule, docs/spec/endpoint-selection.md).
-     */
-    private suspend fun markStalled(
-        target: H3Target,
-        data: HttpRequestData,
-        e: QuicStalledException,
-        d: ProtocolDiagnostics,
-    ) {
-        // silence on a connection without its socket says nothing about the alternative
-        if (data.attributes.contains(H3NoBrokenMarkKey)) return
-        d.markedBroken = markStalled(e.stall, originKey(data.url), "${target.host}:${target.port}", data.h3Network())
-    }
-
-    /**
-     * [alt] of [origin] stalled under [stall]: marked broken by the first of its requests or the pool's monitor
-     * ([H3Pool.stallMarker]); false when nothing is marked for the stall, whose connection is one of a [network] before.
+     * A connection to the alternative [key] (`origin|alternative`) names stalled, on [network] ([H3Pool.networkEpoch]): the
+     * calls to come go over TCP ([avoided]: from now on) until [brokenAlone] says whether TCP works where HTTP/3 does not.
+     * Only then the alternative is marked broken, once per stalled connection however many requests the stall failed, so its
+     * backoff doubles once (the engine's mark rule, docs/spec/endpoint-selection.md): a network that was gone altogether
+     * marks nothing. True when it was marked.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-    private suspend fun markStalled(
-        stall: io.kuicksilver.ktor.client.h3.Stall,
-        origin: String,
-        alt: String,
+    private suspend fun judgeStall(
+        key: String,
         network: Long,
-    ): Boolean = !stall.claim("$origin|$alt") || markBroken(origin, alt, FallbackReason.QuicStalled, network)
+        avoided: () -> Unit,
+        brokenAlone: suspend () -> Boolean,
+    ): Boolean {
+        val origin = key.substringBefore('|')
+        val alt = key.substringAfter('|')
+        val suspicion = altSvcLock.withLock { if (network == h3.networkEpoch) brokenAltSvc.suspect(origin, alt) else null }
+        avoided()
+        suspicion ?: return false
+        var broken = false
+        try {
+            broken = brokenAlone()
+        } finally {
+            // also when it failed or the engine closes: the alternative is not avoided for a stall nobody judges
+            withContext(NonCancellable) {
+                val marked =
+                    altSvcLock.withLock {
+                        // forgotten meanwhile: the network changed, or the application cleared the origin's alternatives
+                        broken = brokenAltSvc.settleSuspicion(origin, alt, suspicion) && broken
+                        if (broken) markBrokenLocked(origin, alt, FallbackReason.QuicStalled) else null
+                    }
+                marked?.let { reportMark(origin, alt, it) }
+            }
+        }
+        return broken
+    }
+
+    /** Runs before a stall's look at TCP ([tcpReaches]); one that throws is an origin TCP does not reach (tests). */
+    internal var stallTcpForTest: (suspend () -> Unit)? = null
+
+    /**
+     * Whether a TCP connection to [data]'s origin comes up, to the addresses its fallback goes to ([dns]); closed at once,
+     * nothing is sent on it.
+     */
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private suspend fun tcpReaches(
+        data: HttpRequestData,
+        dns: RequestDns,
+    ): Boolean =
+        try {
+            stallTcpForTest?.invoke()
+            val host = data.url.host
+            io.kuicksilver.ktor.network
+                .raceAddresses(
+                    dns.raceHost(host),
+                    dns.resolution(host, data.url.port),
+                    config.network.happyEyeballsDelay ?: kotlin.time.Duration.INFINITE,
+                    dns.order(),
+                    connect = {
+                        io.kuicksilver.ktor.network
+                            .connectTcpAddress(selector, it)
+                    },
+                    close = { it.close() },
+                ).close()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
 
     private suspend fun fallbackToH1(
         target: H3Target,
@@ -2875,7 +2914,7 @@ internal class KuicksilverEngine(
             }
         val r = tcp(data, callContext, ProtocolReason.Fallback, d, opened, dns)
         // a connection the server closed with H3_NO_ERROR after its GOAWAY ended in order (RFC 9114 section 5.2): the alternative works;
-        // the loss of this client's own socket says nothing about it; a stall marked it already (markStalled)
+        // the loss of this client's own socket says nothing about it; a stall is judged on its own (judgeStall)
         if (marksAlternativeBroken(h3Failure) && cause !is QuicStalledException && !resumptionOnly(cause) &&
             !data.attributes.contains(H3NoBrokenMarkKey) && !data.timedOutUnderCap(cause)
         ) {

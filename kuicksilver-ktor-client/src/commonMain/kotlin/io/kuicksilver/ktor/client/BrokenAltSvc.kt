@@ -29,6 +29,11 @@ internal class BrokenAltSvc(
     private val marks = LinkedHashMap<String, Mark>()
     private val confirmed = LinkedHashSet<String?>()
 
+    /** A stall under judgement ([suspect]); [settleSuspicion] ends it. */
+    class Suspicion
+
+    private val suspicions = HashMap<String, Suspicion>()
+
     /** Whether a mark was made since the start or the last network change: the engine warns once per network. */
     private var markedOnNetwork = false
 
@@ -39,8 +44,8 @@ internal class BrokenAltSvc(
     var epoch: Long = 0
         private set
 
-    /** Broken marks plus networks where QUIC was confirmed (the resource probe). */
-    val size: Int get() = marks.size + confirmed.size
+    /** Broken marks, stalls under judgement and networks where QUIC was confirmed (the resource probe). */
+    val size: Int get() = marks.size + suspicions.size + confirmed.size
 
     private fun key(
         origin: String,
@@ -76,16 +81,50 @@ internal class BrokenAltSvc(
     fun isBroken(
         origin: String,
         alt: String,
+    ): Boolean = brokenReason(origin, alt) != null
+
+    /** Whether a mark of [alt] lives: a stall under judgement is none. */
+    fun isMarked(
+        origin: String,
+        alt: String,
     ): Boolean = marks[key(origin, alt)]?.let(::live) ?: false
+
+    /**
+     * A connection through [alt] stalled, and whether another path works is being found out: until [settleSuspicion] the
+     * alternative counts as broken for a stall, so the calls meanwhile go over TCP, with no mark, level or report. Null
+     * when an earlier stall of it is under judgement already. A network change and a clear forget it with the marks.
+     */
+    fun suspect(
+        origin: String,
+        alt: String,
+    ): Suspicion? {
+        val k = key(origin, alt)
+        if (k in suspicions) return null
+        return Suspicion().also { suspicions[k] = it }
+    }
+
+    /** Ends [suspicion]; false when it was forgotten meanwhile: its stall then says nothing any more. */
+    fun settleSuspicion(
+        origin: String,
+        alt: String,
+        suspicion: Suspicion,
+    ): Boolean {
+        val k = key(origin, alt)
+        if (suspicions[k] !== suspicion) return false
+        suspicions.remove(k)
+        return true
+    }
 
     /** The clock has not passed the mark's end. */
     private fun live(m: Mark): Boolean = m.until > clock()
 
-    /** Why [alt] of [origin] is broken, or null when it is not (never marked, or the mark expired). */
+    /** Why [alt] of [origin] is broken, or null when it is not (never marked, or the mark expired, and no stall under judgement). */
     fun brokenReason(
         origin: String,
         alt: String,
-    ): FallbackReason? = marks[key(origin, alt)]?.takeIf(::live)?.reason
+    ): FallbackReason? =
+        marks[key(origin, alt)]?.takeIf(::live)?.reason
+            ?: if (key(origin, alt) in suspicions) FallbackReason.QuicStalled else null
 
     /**
      * A completed handshake through [alt]: its mark goes, except one for a stall ([FallbackReason.QuicStalled]), which
@@ -134,6 +173,7 @@ internal class BrokenAltSvc(
 
     fun onNetworkChanged() {
         marks.clear()
+        suspicions.clear()
         confirmed.clear()
         markedOnNetwork = false
         epoch++
@@ -143,11 +183,13 @@ internal class BrokenAltSvc(
     fun clear(origin: String?) {
         if (origin == null) {
             marks.clear()
+            suspicions.clear()
             confirmed.clear()
             markedOnNetwork = false
             epoch++
         } else {
             marks.keys.removeAll { it.startsWith("$origin|") }
+            suspicions.keys.removeAll { it.startsWith("$origin|") }
         }
     }
 

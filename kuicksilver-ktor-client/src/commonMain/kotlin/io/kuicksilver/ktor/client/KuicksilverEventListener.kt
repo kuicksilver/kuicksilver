@@ -111,7 +111,8 @@ public abstract class KuicksilverEventListener {
 
     /**
      * The engine marked [alternative] of [origin] broken (the engine's mark rule, docs/spec/endpoint-selection.md): HTTP/3 failed there while HTTP/1.1 worked,
-     * or an HTTP/3 connection to it stalled (`FallbackReason.QuicStalled`, once per stalled connection). Sent after the
+     * or an HTTP/3 connection to it stalled while TCP reached the origin (`FallbackReason.QuicStalled`, once per stalled
+     * connection, a moment after the calls on it went over TCP). Sent after the
      * engine's Alt-Svc lock is released: when the network changed (or every mark was cleared) between the mark and this
      * event, the mark is gone and the event is dropped, never sent late; a change that lands in the instant between that
      * check and the call is not caught, so this event may still arrive just after a network change that already cleared

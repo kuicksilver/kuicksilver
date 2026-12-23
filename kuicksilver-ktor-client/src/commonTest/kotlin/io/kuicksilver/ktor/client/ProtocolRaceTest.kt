@@ -404,6 +404,38 @@ class BrokenAltSvcTest {
         assertEquals(1, broken.levelForTest("o", "a"))
     }
 
+    /** A stall under judgement: the alternative is avoided, nothing is marked, and what clears the marks forgets it too. */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun negative_aStallUnderJudgementIsNoMark() {
+        val broken = BrokenAltSvc { 0 }
+        val s = assertNotNull(broken.suspect("o", "a"))
+        assertNull(broken.suspect("o", "a"), "judged once")
+        assertEquals(FallbackReason.QuicStalled, broken.brokenReason("o", "a"))
+        assertFalse(broken.isMarked("o", "a"))
+        assertEquals(-1, broken.levelForTest("o", "a"))
+        assertNull(broken.brokenReason("o", "b"))
+        assertTrue(broken.settleSuspicion("o", "a", s))
+        assertFalse(broken.settleSuspicion("o", "a", s), "settled once")
+        assertNull(broken.brokenReason("o", "a"))
+        for (clear in listOf({ broken.onNetworkChanged() }, { broken.clear(null) }, { broken.clear("o") })) {
+            val old = assertNotNull(broken.suspect("o", "a"))
+            clear()
+            assertNull(broken.brokenReason("o", "a"))
+            val new = assertNotNull(broken.suspect("o", "a"))
+            assertFalse(broken.settleSuspicion("o", "a", old), "the stall from before the clear")
+            assertTrue(broken.settleSuspicion("o", "a", new))
+        }
+        assertEquals(0, broken.size)
+        val stall =
+            io.kuicksilver.ktor.client.h3
+                .Stall(1.seconds, 3, handshakeComplete = true)
+        assertTrue(stall.claim("o|a"))
+        assertFalse(stall.claim("o|a"))
+        stall.unclaim("o|a")
+        assertTrue(stall.claim("o|a"), "a stall that marked nothing leaves the next one of its connection to be judged")
+    }
+
     /** A stall's mark stays one ([BrokenAltSvc.markWorking] keeps only those) when another failure comes while it lives. */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     @Test

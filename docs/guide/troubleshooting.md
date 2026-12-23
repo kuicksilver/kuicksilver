@@ -987,7 +987,7 @@ when a call that could have used HTTP/3 went over TCP; `null` when it went over 
 | `GoAway` | the server did not process the request (GOAWAY, `H3_REQUEST_REJECTED`) on any attempt |
 | `StreamFailed` | one request stream failed (reset, malformed response) and the idempotent request was repeated over TCP |
 | `Other` | any other HTTP/3 failure; `h3Failure` has the exception |
-| `QuicStalled` | the HTTP/3 connection stopped carrying packets under the request (a network that cuts UDP flows): the connection was closed, the alternative marked broken, and the request went over TCP: [stalled HTTP/3 connections](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
+| `QuicStalled` | the HTTP/3 connection stopped carrying packets under the request (a network that cuts UDP flows): the connection was closed, the request went over TCP, and the alternative was marked broken if TCP worked meanwhile: [stalled HTTP/3 connections](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
 | `H2Refused` | the server answered HTTP/2 with `HTTP_1_1_REQUIRED`: [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |
 | `ServerConnectionIdChanged` | the server switched its Source Connection ID during the QUIC handshake (an msquic server given a ClientHello of 3 or more datagrams): this call went over TCP at once; after a resumed handshake the next ones use HTTP/3 without resumption (no 0-RTT) for a while, after a full one the alternative is marked broken: [msquic servers](#msquic-servers-and-a-large-clienthello) |
 
@@ -1009,7 +1009,8 @@ The HTTP/3 connection under the call stopped carrying packets in both directions
 nothing came back from the server for `http3 { stall { minSilence } }` (2 s), or a 0-RTT request got no answer at all ([Stalled
 HTTP/3 connections](client-http3.md#stalled-http3-connections)). Networks that cut UDP flows do this: a firewall or NAT that
 drops a UDP flow after its first packets or after a few seconds, a VPN, a captive portal. The engine drained the
-connection and marked the alternative broken (5 minutes, doubling at each new stall on this network). An idempotent
+connection and, when TCP reached the origin while it stayed silent, marked the alternative broken (5 minutes, doubling at
+each new stall on this network; a network that was gone altogether marks nothing). An idempotent
 request without a response yet went over TCP at once (`fallback = QuicStalled`); a POST, a streamed body, or a response
 body under way waited `stall { abandonAfter }` (10 s) for the path to come back and then failed with `QuicStalledException`,
 which the application may retry (the next call goes over TCP).

@@ -48,7 +48,7 @@ internal val MAX_PING_INTERVAL = 15.seconds
 
 /**
  * The stall of one HTTP/3 connection, shared by the requests it failed: what was seen, and which (origin, alternative)
- * pairs a request already marked broken for it (one mark per stall, however many requests it failed).
+ * pairs are judged or marked broken for it (one mark per connection, however many requests it failed).
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class Stall(
@@ -58,7 +58,7 @@ internal class Stall(
     /** Shared by the stalls of one connection: a connection that stalls, recovers and stalls again marks once. */
     private val marked: AtomicReference<Set<String>> = AtomicReference(emptySet()),
 ) {
-    /** True for the first caller with [key] for this connection: that caller marks the alternative broken. */
+    /** True for the first caller with [key] for this connection: that caller judges the stall ([H3StallMonitor.brokenAlone]). */
     fun claim(key: String): Boolean {
         while (true) {
             val now = marked.load()
@@ -67,8 +67,19 @@ internal class Stall(
         }
     }
 
+    /** The stall of [key] marked nothing: a later one of this connection is judged again. */
+    fun unclaim(key: String) {
+        while (true) {
+            val now = marked.load()
+            if (marked.compareAndSet(now, now - key)) return
+        }
+    }
+
     /** When it was declared ([H3StallMonitor]'s clock). */
     var at: Long = 0
+
+    /** The packets the connection had received then: one more says the path came back. */
+    var received: Long = 0
 
     /** A new exception for one request (its own stack), with [cause] what the request itself saw. */
     fun exception(cause: Throwable?): QuicStalledException = QuicStalledException(this, cause)
@@ -105,8 +116,8 @@ internal class StallAbort(
  * it into PTOs. While a request waits for its response this also keeps the connection open past the idle timeout, as
  * RFC 9114 section 5.1 expects of a client with responses outstanding.
  *
- * On a stall the connection is drained, not closed: [onStall] runs first (the pool hands the connection out no more and
- * the engine marks the alternative broken), then the waits of the repeatable requests ([Watch.abortable]) end with
+ * On a stall the connection is drained, not closed: [onStall] runs first (the pool hands the connection out no more, and
+ * the engine sends the alternative's calls over TCP and finds out whether it is to be marked broken, [brokenAlone]), then the waits of the repeatable requests ([Watch.abortable]) end with
  * [QuicStalledException] so that they go over TCP. Everything else — a request that may not be repeated, a response body
  * being read — goes on: a path that comes back (any packet) lets it finish. When the path stays silent for
  * [StallSettings.abandonAfter] after the stall, the bodies still being read fail with [QuicStalledException] and the
@@ -118,8 +129,11 @@ internal class H3StallMonitor(
     private val conn: Http3Connection,
     private val settings: StallSettings,
     private val clock: () -> Long,
-    /** With the stall and the keys (`origin|alternative`) of the requests that watched the connection then. */
-    private val onStall: suspend (Stall, Set<String>) -> Unit,
+    /**
+     * With the stall and, for each key (`origin|alternative`) of the requests that watched the connection then, whether
+     * TCP reaches the origin ([watch]).
+     */
+    private val onStall: suspend (Stall, Map<String, suspend () -> Boolean>) -> Unit,
     /**
      * The connection ended without ever stalling, after it carried whole exchanges for these `origin|alternative` keys (a
      * stall's backoff walks down for each; one that later stalls never counts, however many exchanges it carried first).
@@ -135,7 +149,7 @@ internal class H3StallMonitor(
     private val pinged: () -> Unit = {},
 ) {
     private val watchers = MutableStateFlow(0)
-    private val keys = AtomicReference(emptyList<String>())
+    private val keys = AtomicReference(emptyList<Pair<String, suspend () -> Boolean>>())
     private val aborts = AtomicReference(emptyList<(Stall) -> Unit>())
     private val bodies = AtomicReference(emptyList<(QuicStalledException) -> Unit>())
     private val completedKeys = AtomicReference(emptySet<String>())
@@ -162,7 +176,7 @@ internal class H3StallMonitor(
 
     /** One request watching the connection; [end] once it no longer needs the network or is over. */
     inner class Watch(
-        private val key: String,
+        private val watched: Pair<String, suspend () -> Boolean>,
     ) {
         private val ended = kotlin.concurrent.atomics.AtomicInt(0)
         private val body = AtomicReference<((QuicStalledException) -> Unit)?>(null)
@@ -223,21 +237,79 @@ internal class H3StallMonitor(
         fun end(completed: Boolean = false) {
             if (!ended.compareAndSet(0, 1)) return
             body.load()?.let { l -> bodies.update { it - l } }
-            keys.update { it - key }
+            keys.update { it - watched }
             watchers.update { it - 1 }
-            if (completed && !everStalled) completedKeys.update { it + key }
+            if (completed && !everStalled) completedKeys.update { it + watched.first }
         }
     }
 
     /**
      * A request for [key] (`origin|alternative`, what a stall marks broken) watches the connection from now on. A
      * connection that stalled already takes no request: [QuicStalledException] (the request was not sent).
+     * [tcpReaches]: whether the origin can be reached over TCP, asked when the connection stalls.
      */
-    fun watch(key: String): Watch {
+    fun watch(
+        key: String,
+        tcpReaches: suspend () -> Boolean,
+    ): Watch {
         (abandoned ?: stall)?.let { throw it.exception(null) }
-        keys.update { it + key }
+        val watched = key to tcpReaches
+        keys.update { it + watched }
         watchers.update { it + 1 }
-        return Watch(key)
+        return Watch(watched)
+    }
+
+    /**
+     * Runs [block] while the connection counts as watched: a stalled one is not closed for the want of requests before
+     * [block] ended ([StallSettings.abandonAfter] still closes it).
+     */
+    suspend fun <T> held(block: suspend () -> T): T {
+        watchers.update { it + 1 }
+        try {
+            return block()
+        } finally {
+            watchers.update { it - 1 }
+        }
+    }
+
+    /**
+     * Whether [stall] says the alternative is broken: another path works where this one does not. A network that was gone
+     * altogether (no coverage, a device whose traffic the system holds back) silences a connection just as one that cuts
+     * UDP flows does. So the origin must be reached over TCP ([tcpReaches], within [within]), and a packet sent after that
+     * must stay unanswered for a round trip: one sent before may have been lost to an outage that is over. A connection
+     * closed before such a packet was judged (a short [StallSettings.abandonAfter], its idle timeout) leaves only the first
+     * half: then TCP must have been reached at once, [AT_ONCE], so the network was there as the connection was silent.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    suspend fun brokenAlone(
+        stall: Stall,
+        within: Duration,
+        tcpReaches: suspend () -> Boolean,
+    ): Boolean {
+        val asked =
+            kotlin.time.TimeSource.Monotonic
+                .markNow()
+        if (withTimeoutOrNull(within) { tcpReaches() } != true) return false
+        val connecting = asked.elapsedNow()
+        val atOnce = connecting <= AT_ONCE
+        val quic = conn.quic
+
+        fun silent() = quic.stats.packetsReceived == stall.received
+        if (!quic.closed.isCompleted && silent()) {
+            val sent = quic.stats.packetsSent
+            // before the handshake completed there is no PING: its next probe timeout sends (RFC 9002 section 6.2.2)
+            quic.ping()
+            withTimeoutOrNull(within) {
+                while (quic.stats.packetsSent == sent && !quic.closed.isCompleted) delay(settings.pollInterval)
+            } ?: return false
+            // its answer takes a round trip and the peer's max_ack_delay (25 ms by default, RFC 9000 section 18.2), as the
+            // PTO of RFC 9002 section 6.2.1 estimates it, twice; or what the TCP handshake took, the newer measure
+            val s = quic.stats
+            val pto = s.smoothedRtt + s.rttVar * 4 + 25.milliseconds
+            val roundTrips = (maxOf(pto, connecting) * 2).coerceIn(250.milliseconds, 2.seconds)
+            if (withTimeoutOrNull(roundTrips) { quic.closed.await() } == null) return silent()
+        }
+        return atOnce && silent()
     }
 
     private inline fun <T> AtomicReference<T>.update(f: (T) -> T) {
@@ -360,7 +432,12 @@ internal class H3StallMonitor(
                     s.packetsReceived == 0L && s.ptoCount >= 2 && now - start >= minSilence
                 }
             if (stalled) {
-                declare(Stall((now - maxOf(lastReceived, start)).milliseconds, s.ptoCount, handshaken, marked).also { it.at = now })
+                declare(
+                    Stall((now - maxOf(lastReceived, start)).milliseconds, s.ptoCount, handshaken, marked).also {
+                        it.at = now
+                        it.received = s.packetsReceived
+                    },
+                )
                 continue
             }
             quiet = handshaken && s.ptoCount == 0 && s.bytesInFlight == 0L
@@ -385,7 +462,7 @@ internal class H3StallMonitor(
         stall = s
         everStalled = true
         try {
-            onStall(s, keys.load().toSet())
+            onStall(s, keys.load().toMap())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -410,6 +487,9 @@ internal class H3StallMonitor(
     }
 
     companion object {
+        /** A TCP connection that came up within this took no lost SYN: the first one is sent again after 1 s (RFC 6298 section 2). */
+        private val AT_ONCE = 1.seconds
+
         /** Starts [monitor] in [scope] until its connection ends; the job is cancelled when the QUIC connection ends. */
         fun launch(
             scope: CoroutineScope,

@@ -40,7 +40,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -520,6 +522,60 @@ class ClientFallbackTest {
                     }
                 } finally {
                     answer.complete(Unit)
+                    ep.close()
+                    server.stop(100, 500)
+                    coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
+                }
+            }
+        }
+
+    /**
+     * A mark says HTTP/3 failed where TCP worked: a connection that stalls while the origin cannot be reached over TCP
+     * either marks nothing, and once the network is back the next call goes over HTTP/3.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun negative_aStallWithoutTcpEitherMarksNothing() =
+        h3Test {
+            kotlinx.coroutines.coroutineScope {
+                val refuseWith = kotlin.concurrent.atomics.AtomicReference<Long?>(null)
+                val (server, ep, port) = originWithRefusingH3(refuseWith)
+                val origin = "https://127.0.0.1:$port"
+                val ios = FaultyIos()
+                val marked = MutableStateFlow(0)
+                try {
+                    testClient(Http3Discovery.Auto, engine = {
+                        http3 {
+                            expert { raceHeadStart = RaceHeadStart.NoRace }
+                            stall {
+                                enabled = true
+                                minSilence = 500.milliseconds
+                            }
+                            endpointIoForTest = { local -> ios.open(local) }
+                        }
+                        observability {
+                            eventListener =
+                                object : KuicksilverEventListener() {
+                                    override fun altSvcMarkedBroken(
+                                        origin: String,
+                                        alternative: String,
+                                    ) = marked.update { it + 1 }
+                                }
+                        }
+                    }).use { c ->
+                        val engine = c.engine as KuicksilverEngine
+                        c.get("$origin/") // learns h3
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, c.get("$origin/").version)
+                        server.stop(0, 0)
+                        ios.cut() // now neither UDP nor TCP reaches the origin
+                        assertFailsWith<Throwable> { c.get("$origin/") }
+                        kotlinx.coroutines.withTimeout(30.seconds) { engine.h3.stallMonitorsForTest.first { it == 0 } }
+                        assertEquals(-1, engine.altSvcLevelForTest(origin, "127.0.0.1:$port"), "marked though TCP failed too")
+                        assertEquals(0, marked.value, "altSvcMarkedBroken")
+                        ios.heal()
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, c.get("$origin/").version, "HTTP/3 once the network is back")
+                    }
+                } finally {
                     ep.close()
                     server.stop(100, 500)
                     coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
