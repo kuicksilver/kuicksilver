@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS, JVM with ECH: the offline check of a server whose name ECH hid finds a valid chain whatever the order of the
+  certificates the server sent and whichever of them are extra (an old and a new certificate of one intermediate,
+  cross-certificates; RFC 9846 section 4.5.1), within a fixed bound on its work. It followed the first issuer that fitted
+  and refused the server when that one led nowhere.
 - TLS and QUIC, `TrustConfig.Tofu`: connections that make their first contact with a name at the same time end with one
   key for it. The first to complete its handshake stores its key; another must have the same key, or it fails with
   `VerifyReason.PinMismatch`, and the stored key stays. `TofuStore.get` is therefore called a second time right before

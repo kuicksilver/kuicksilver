@@ -70,11 +70,11 @@ internal object JvmTrust {
     /**
      * The verdict of [base]'s anchors (its accepted issuers: the default manager's trust store) on [chain], reached without
      * a network request (RFC 9849 section 10.7: "clients SHOULD take steps to minimize or protect such requests during
-     * certificate validation"): the path is built here from the presented certificates alone, each issuer found by name and
-     * signature, up to one of the anchors, and checked with the JDK's PKIX `CertPathValidator` (validity, signatures, basic
-     * constraints, name constraints, the `jdk.certpath.disabledAlgorithms` constraints), with revocation checking off; the
-     * leaf's extended key usage must allow the role. Neither the JDK's trust manager nor its `CertPathBuilder` is used: the
-     * builder fetches a missing intermediate from the AIA extension when the process set
+     * certificate validation"): the path is built here from the presented certificates alone ([PathSearch]), each issuer
+     * found by name and signature, up to one of the anchors, and checked with the JDK's PKIX `CertPathValidator` (validity,
+     * signatures, basic constraints, name constraints, the `jdk.certpath.disabledAlgorithms` constraints), with revocation
+     * checking off; the leaf's extended key usage must allow the role. Neither the JDK's trust manager nor its
+     * `CertPathBuilder` is used: the builder fetches a missing intermediate from the AIA extension when the process set
      * `com.sun.security.enableAIAcaIssuers`, a process-wide switch, and the manager checks revocation (and fetches) when it
      * set `com.sun.net.ssl.checkRevocation`. A chain that needs an intermediate the peer did not send is refused here
      * (`UnknownIssuer`). Null (the caller asks [base]) when the default algorithm is not PKIX (`SunX509` checks no
@@ -92,6 +92,7 @@ internal object JvmTrust {
         chain: List<Certificate>,
         role: TlsRole,
         baseMayFetch: Boolean = mayFetch(base),
+        work: Work = Work(),
     ): PlatformVerdict? {
         if (TrustManagerFactory.getDefaultAlgorithm() != "PKIX") return null
         val rejected = { r: VerifyReason -> PlatformVerdict(VerifyResult.Rejected(r), null) }
@@ -106,42 +107,102 @@ internal object JvmTrust {
                 return rejected(VerifyReason.UnknownIssuer)
             }
         if (x509.isEmpty()) return rejected(VerifyReason.UnknownIssuer)
-        val path = arrayListOf(x509[0])
-        val unused = x509.drop(1).toMutableList()
-        var anchor: TrustAnchor? = null
-        while (path.size <= MAX_OFFLINE_PATH) {
-            val cur = path.last()
-            anchor = anchors.firstOrNull { it.trustedCert.subjectX500Principal == cur.issuerX500Principal && signedBy(cur, it.trustedCert) }
-            if (anchor != null) break
-            val next = unused.firstOrNull { it.subjectX500Principal == cur.issuerX500Principal && signedBy(cur, it) } ?: break
-            unused -= next
-            path += next
-        }
-        if (anchor == null) return rejected(VerifyReason.UnknownIssuer)
-        return try {
-            val params = PKIXParameters(setOf(anchor))
-            params.isRevocationEnabled = false
-            CertPathValidator.getInstance("PKIX").validate(cf.generateCertPath(path), params)
-            if (!ekuAllows(x509[0], role)) return rejected(VerifyReason.UnknownIssuer)
-            if (!baseMayFetch) {
-                val authType = if (x509[0].publicKey.algorithm == "EC") "ECDHE_ECDSA" else "ECDHE_RSA"
-                try {
-                    val asked = path.toTypedArray()
-                    if (role == TlsRole.Client) base.checkServerTrusted(asked, authType) else base.checkClientTrusted(asked, authType)
-                } catch (e: CertificateException) {
-                    return rejected(trustRefusalReason(e))
-                }
+        val authType = if (x509[0].publicKey.algorithm == "EC") "ECDHE_ECDSA" else "ECDHE_RSA"
+
+        // null: the path passes
+        fun refusal(
+            path: List<X509Certificate>,
+            anchor: TrustAnchor,
+        ): VerifyReason? {
+            try {
+                val params = PKIXParameters(setOf(anchor))
+                params.isRevocationEnabled = false
+                CertPathValidator.getInstance("PKIX").validate(cf.generateCertPath(path), params)
+            } catch (e: CertPathValidatorException) {
+                return trustRefusalReason(CertificateException(e))
+            } catch (_: GeneralSecurityException) {
+                return VerifyReason.UnknownIssuer
             }
-            val built = path.map { Certificate(it.encoded) } + Certificate(anchor.trustedCert.encoded)
-            PlatformVerdict(VerifyResult.Accepted(built), built)
-        } catch (e: CertPathValidatorException) {
-            rejected(trustRefusalReason(CertificateException(e)))
-        } catch (_: GeneralSecurityException) {
-            rejected(VerifyReason.UnknownIssuer)
+            if (!ekuAllows(x509[0], role)) return VerifyReason.UnknownIssuer
+            if (baseMayFetch) return null
+            return try {
+                val asked = path.toTypedArray()
+                if (role == TlsRole.Client) base.checkServerTrusted(asked, authType) else base.checkClientTrusted(asked, authType)
+                null
+            } catch (e: CertificateException) {
+                trustRefusalReason(e)
+            }
+        }
+        val search = PathSearch(x509, anchors, work, ::refusal)
+        val found = search.find() ?: return rejected(search.firstRefusal ?: VerifyReason.UnknownIssuer)
+        val built = found.map { Certificate(it.encoded) }
+        return PlatformVerdict(VerifyResult.Accepted(built), built)
+    }
+
+    /**
+     * What one [offline] verification may cost, whatever certificates the peer sent: one for each issuer whose signature is
+     * tried, and a path's length for each complete path that is checked. The peer chooses how many certificates name each
+     * other, and without a bound the paths through them grow with their factorial. Go's `crypto/x509` stops at 100
+     * signatures too.
+     */
+    internal class Work(
+        var left: Int = MAX_OFFLINE_WORK,
+    ) {
+        fun take(n: Int): Boolean {
+            if (left < n) return false
+            left -= n
+            return true
         }
     }
 
+    /**
+     * The first path from the leaf (the first of [presented]) through the others to one of [anchors] that [refusal] does not
+     * refuse. RFC 9846 section 4.5.1: "all implementations SHOULD be prepared to handle potentially extraneous certificates
+     * and arbitrary orderings": a server may send an old and a new certificate of one intermediate key, or cross-certificates,
+     * so an issuer that leads nowhere, or to a path that does not pass, gives way to the next (depth first, anchors before
+     * presented certificates, those in the order sent), as the JDK's own path builder does.
+     */
+    private class PathSearch(
+        presented: List<X509Certificate>,
+        private val anchors: Set<TrustAnchor>,
+        private val work: Work,
+        private val refusal: (List<X509Certificate>, TrustAnchor) -> VerifyReason?,
+    ) {
+        /** Why the first complete path did not pass; null when there was none. */
+        var firstRefusal: VerifyReason? = null
+            private set
+
+        private val path = arrayListOf(presented[0])
+        private val issuers = presented.drop(1).distinct()
+
+        /** The path, leaf first and its anchor last, or null. */
+        fun find(): List<X509Certificate>? {
+            val current = path.last()
+            for (anchor in anchors) {
+                if (!issued(anchor.trustedCert, current)) continue
+                if (!work.take(path.size)) return null
+                val refused = refusal(path.toList(), anchor) ?: return path + anchor.trustedCert
+                if (firstRefusal == null) firstRefusal = refused
+            }
+            if (path.size >= MAX_OFFLINE_PATH) return null
+            for (issuer in issuers) {
+                if (issuer in path || !issued(issuer, current)) continue
+                path += issuer
+                find()?.let { return it }
+                path.removeAt(path.lastIndex)
+            }
+            return null
+        }
+
+        private fun issued(
+            issuer: X509Certificate,
+            cert: X509Certificate,
+        ): Boolean = issuer.subjectX500Principal == cert.issuerX500Principal && work.take(1) && signedBy(cert, issuer)
+    }
+
     private const val MAX_OFFLINE_PATH = 10
+
+    private const val MAX_OFFLINE_WORK = 100
 
     private fun signedBy(
         cert: X509Certificate,

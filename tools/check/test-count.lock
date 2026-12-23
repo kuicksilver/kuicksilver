@@ -8281,9 +8281,14 @@ kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.KslUdpSocketTest.openOrNullReport
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.KslUdpSocketTest.openSendReceive
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.KslUdpSocketTest.probeFailureMeansUnsupported
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.KslUdpSocketTest.supportedOnLinuxMacosAndWindows
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.OfflineTrustJvmTest.negative_offlineRefusesWhenNoPathPasses
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.OfflineTrustJvmTest.negative_offlineRepeatedCertificatesEnd
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.OfflineTrustJvmTest.negative_offlineSearchIsBounded
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.OfflineTrustJvmTest.negative_offlineStillAsksTheManagerForItsOwnChecks
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.OfflineTrustJvmTest.offlineAcceptsWhatTheManagerAccepts
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.OfflineTrustJvmTest.offlineAsksTheManagerAboutTheNextPath
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.OfflineTrustJvmTest.offlineFetchesNoIntermediateWithAiaOn
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.OfflineTrustJvmTest.offlineFindsTheChainWhateverTheOrderOfTheIntermediates
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.OfflineTrustJvmTest.offlineKeepsTheAnchors
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.OfflineTrustJvmTest.offlineMakesNoRevocationRequest
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.OfflineTrustJvmTest.theJdkManagerMayFetchOnlyWhenTheProcessSaysSo

@@ -180,4 +180,109 @@ class OfflineTrustJvmTest {
         // the system anchors do not include the test CA: offline does not widen trust
         assertIs<VerifyResult.Rejected>(JvmTrust.evaluate(other, chain, TlsRole.Client, offline = true).result)
     }
+
+    /** A PKIX manager under [root] alone that checks no revocation and fetches nothing. */
+    private fun trusting(root: String): X509TrustManager {
+        val params = PKIXBuilderParameters(setOf(TrustAnchor(x509(root), null)), null)
+        params.isRevocationEnabled = false
+        val tmf = TrustManagerFactory.getInstance("PKIX")
+        tmf.init(CertPathTrustManagerParameters(params))
+        return tmf.trustManagers.filterIsInstance<X509TrustManager>().first()
+    }
+
+    private fun presented(vararg pem: String): List<Certificate> = pem.flatMap { Certificate.parsePem(it) }
+
+    /**
+     * RFC 9846 section 4.5.1: "all implementations SHOULD be prepared to handle potentially extraneous certificates and
+     * arbitrary orderings": a current and a deprecated certificate of one intermediate key, in any order, are the same
+     * chain offline as online.
+     */
+    @Test fun offlineFindsTheChainWhateverTheOrderOfTheIntermediates() {
+        val manager = trusting(OfflinePathCerts.TRUSTED_ROOT)
+        val inters = listOf(OfflinePathCerts.INTER_UNTRUSTED, OfflinePathCerts.INTER_EXPIRED, OfflinePathCerts.INTER_TRUSTED)
+        val orders =
+            inters.flatMap { a -> (inters - a).flatMap { b -> listOf(listOf(a, b), listOf(a, b, (inters - a - b).single())) } }
+        for (order in orders.filter { OfflinePathCerts.INTER_TRUSTED in it }) {
+            val chain = presented(OfflinePathCerts.LEAF, *order.toTypedArray(), OfflinePathCerts.UNTRUSTED_ROOT)
+            val names = order.map { o -> inters.indexOf(o) }
+            assertIs<VerifyResult.Accepted>(JvmTrust.evaluate(manager, chain, TlsRole.Client, offline = false).result, "online $names")
+            for (mayFetch in listOf(false, true)) {
+                val offline = JvmTrust.evaluate(manager, chain, TlsRole.Client, offline = true, baseMayFetch = mayFetch)
+                assertIs<VerifyResult.Accepted>(offline.result, "offline $names, baseMayFetch=$mayFetch")
+                assertEquals(
+                    presented(OfflinePathCerts.LEAF, OfflinePathCerts.INTER_TRUSTED, OfflinePathCerts.TRUSTED_ROOT),
+                    offline.builtPath,
+                    "the path names the intermediate that chains to the anchor",
+                )
+            }
+        }
+    }
+
+    /** No complete path passes: the first one's reason, and no path at all is an unknown issuer. */
+    @Test fun negative_offlineRefusesWhenNoPathPasses() {
+        val manager = trusting(OfflinePathCerts.TRUSTED_ROOT)
+
+        fun reason(vararg pem: String) =
+            assertIs<VerifyResult.Rejected>(JvmTrust.evaluate(manager, presented(*pem), TlsRole.Client, offline = true).result).reason
+        assertEquals(VerifyReason.Expired, reason(OfflinePathCerts.LEAF, OfflinePathCerts.INTER_EXPIRED))
+        assertEquals(VerifyReason.Expired, reason(OfflinePathCerts.LEAF, OfflinePathCerts.INTER_UNTRUSTED, OfflinePathCerts.INTER_EXPIRED))
+        assertEquals(VerifyReason.UnknownIssuer, reason(OfflinePathCerts.LEAF, OfflinePathCerts.INTER_UNTRUSTED))
+        assertEquals(VerifyReason.UnknownIssuer, reason(OfflinePathCerts.LEAF))
+        // a root the peer sends is no anchor
+        assertEquals(
+            VerifyReason.UnknownIssuer,
+            reason(OfflinePathCerts.LEAF, OfflinePathCerts.INTER_UNTRUSTED, OfflinePathCerts.UNTRUSTED_ROOT),
+        )
+    }
+
+    /** A manager that refuses one path by a policy of its own and takes another decides about each. */
+    @Test fun offlineAsksTheManagerAboutTheNextPath() {
+        val pkix = trusting(OfflinePathCerts.TRUSTED_ROOT)
+        val both = arrayOf(x509(OfflinePathCerts.UNTRUSTED_ROOT), x509(OfflinePathCerts.TRUSTED_ROOT))
+        val asked = ArrayList<X509Certificate>()
+        val policy =
+            object : X509TrustManager by pkix {
+                override fun checkServerTrusted(
+                    chain: Array<X509Certificate>,
+                    authType: String,
+                ) {
+                    asked += chain[1]
+                    if (chain[1] == x509(OfflinePathCerts.INTER_UNTRUSTED)) throw java.security.cert.CertificateException("distrusted")
+                }
+
+                override fun getAcceptedIssuers(): Array<X509Certificate> = both
+            }
+        val chain = presented(OfflinePathCerts.LEAF, OfflinePathCerts.INTER_UNTRUSTED, OfflinePathCerts.INTER_TRUSTED)
+        val r = JvmTrust.evaluate(policy, chain, TlsRole.Client, offline = true)
+        assertIs<VerifyResult.Accepted>(r.result)
+        assertEquals(listOf(x509(OfflinePathCerts.INTER_UNTRUSTED), x509(OfflinePathCerts.INTER_TRUSTED)), asked.toList())
+    }
+
+    /**
+     * Certificates of one name and key all issue each other, so the paths through them are as many as their orders: the
+     * search ends within its bound, whatever the peer sent, and an honest chain among them is found.
+     */
+    @Test fun negative_offlineSearchIsBounded() {
+        val manager = trusting(OfflinePathCerts.TRUSTED_ROOT)
+        val self = presented(OfflinePathCerts.SELF_ISSUED)
+        val leaf = presented(OfflinePathCerts.LEAF)
+        val work = JvmTrust.Work()
+        val lost = JvmTrust.offline(manager, leaf + self + self, TlsRole.Client, baseMayFetch = true, work = work)!!
+        assertEquals(VerifyReason.UnknownIssuer, assertIs<VerifyResult.Rejected>(lost.result).reason)
+        assertEquals(0, work.left, "the search spent its bound and ended")
+        val trusted = presented(OfflinePathCerts.INTER_TRUSTED)
+        for (chain in listOf(leaf + trusted + self, leaf + self + trusted, leaf + self.take(6) + trusted + self.drop(6))) {
+            assertIs<VerifyResult.Accepted>(JvmTrust.evaluate(manager, chain, TlsRole.Client, offline = true).result)
+        }
+    }
+
+    /** A leaf the peer sent twice, or an issuer of itself, starts no loop. */
+    @Test fun negative_offlineRepeatedCertificatesEnd() {
+        val manager = trusting(OfflinePathCerts.TRUSTED_ROOT)
+        val chain =
+            presented(OfflinePathCerts.LEAF, OfflinePathCerts.LEAF, OfflinePathCerts.INTER_UNTRUSTED, OfflinePathCerts.INTER_UNTRUSTED)
+        assertIs<VerifyResult.Rejected>(JvmTrust.evaluate(manager, chain, TlsRole.Client, offline = true).result)
+        val root = presented(OfflinePathCerts.UNTRUSTED_ROOT)
+        assertIs<VerifyResult.Rejected>(JvmTrust.evaluate(manager, root + root, TlsRole.Client, offline = true).result)
+    }
 }

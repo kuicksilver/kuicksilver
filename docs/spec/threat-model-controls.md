@@ -118,7 +118,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>164 controls in 54 test classes</summary>
+<details><summary>167 controls in 55 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -141,6 +141,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `JvmTrustTrailingBytesTest`: `negative_jdkVerifierRefusesBytesAfterACertificate`
 - `KqTest`: `negative_untrustedServerFails`
 - `KslSmokeTest`: `negative_derInputWithTrailingBytesIsRefused`
+- `OfflineTrustJvmTest`: `negative_offlineRefusesWhenNoPathPasses`, `negative_offlineRepeatedCertificatesEnd`, `negative_offlineSearchIsBounded`
 - `PlatformBuiltPathJvmTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_jdkRefusalOfAWeakChainIsBadCertificate`, `negative_platformRefusesAWeakIntermediateOnItsPath`
 - `PlatformTrustJvmTest`: `negative_aCertificateTheJdkDoesNotParseIsBadEncoding`
 - `QuicHandshakeTest`: `negative_oddTimeCertificateNameMismatchFailsCleanly`

@@ -9963,7 +9963,8 @@ a resumption's re-verification under ECH too:
   (`CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL`, `CERT_CHAIN_REVOCATION_CHECK_CACHE_ONLY`); an uncached status is unknown, which
   is a soft fail as always, and a missing intermediate that is not cached fails the chain.
 - **Apple**: `SecTrustSetNetworkFetchAllowed(false)`: no OCSP, CRL or intermediate fetch.
-- **JVM**: the path is built from the presented certificates alone, up to one of the default trust manager's anchors,
+- **JVM**: the path is built from the presented certificates alone, whatever their order and whichever of them are
+  extra, up to one of the default trust manager's anchors,
   and checked with the JDK's PKIX `CertPathValidator` with revocation checking off: no OCSP or CRL request goes out even
   where the process set `com.sun.net.ssl.checkRevocation` (the status is then unchecked, as a cache-only check that finds
   nothing), and no missing intermediate is fetched from the AIA extension even where it set
