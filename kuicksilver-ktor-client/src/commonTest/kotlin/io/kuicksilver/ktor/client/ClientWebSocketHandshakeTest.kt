@@ -112,6 +112,12 @@ class ClientWebSocketHandshakeTest {
             head(upgrade + accept(key) + "Sec-WebSocket-Protocol: chat\r\nSec-WebSocket-Protocol: superchat\r\n")
         }
 
+    /** RFC 6455 section 9.1: an answer outside the grammar of the field fails the handshake. */
+    @Test fun negative_malformedExtensionsFailTheHandshake() =
+        refused("Sec-WebSocket-Extensions is malformed") { key ->
+            head(upgrade + accept(key) + "Sec-WebSocket-Extensions: permessage-deflate;\r\n")
+        }
+
     @Test fun negative_twoExtensionsFieldsFailTheHandshake() =
         refused("2 Sec-WebSocket-Extensions fields") { key ->
             head(upgrade + accept(key) + "Sec-WebSocket-Extensions: x-a\r\nSec-WebSocket-Extensions: x-b\r\n")

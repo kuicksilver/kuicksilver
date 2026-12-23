@@ -154,6 +154,7 @@ class GuideSamplesTest {
             }) {
                 // guide:ktor:websocket-deflate-server
                 install(WebSockets) {
+                    channels { incoming = bounded(8) } // messages the handler has not read yet; Ktor's default is unlimited
                     extensions { install(PerMessageDeflate) { maxInflatedMessageSize = 1024 * 1024 } }
                 }
             }

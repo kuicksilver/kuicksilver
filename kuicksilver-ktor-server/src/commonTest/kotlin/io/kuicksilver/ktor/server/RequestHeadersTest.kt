@@ -42,6 +42,24 @@ class RequestHeadersTest {
         assertEquals(listOf("a=1"), webSocketUpgradeHeaders(listOf("cookie" to "a=1"), "h.example").getAll("cookie"))
     }
 
+    /** The list fields of a WebSocket handshake a client split are one, in order (RFC 6455 sections 11.3.2 and 11.3.4). */
+    @Test fun splitWebSocketListsAreJoinedForAnUpgrade() {
+        val fields =
+            listOf(
+                "sec-websocket-extensions" to "x; a=1",
+                "sec-websocket-protocol" to "superchat",
+                "sec-websocket-extensions" to "permessage-deflate",
+                "sec-websocket-protocol" to "chat",
+                "accept" to "a/b",
+                "accept" to "c/d",
+            )
+        val h = webSocketUpgradeHeaders(fields, "h.example")
+        assertEquals(listOf("x; a=1, permessage-deflate"), h.getAll("sec-websocket-extensions"))
+        assertEquals(listOf("superchat, chat"), h.getAll("sec-websocket-protocol"))
+        assertEquals(listOf("a/b", "c/d"), h.getAll("accept"))
+        assertNull(webSocketUpgradeHeaders(emptyList(), "h.example").getAll("sec-websocket-extensions"))
+    }
+
     /** The upgrade fields are the engine's: one Connection, one Upgrade, one fresh 16-byte key whatever the client sent. */
     @Test fun negative_upgradeFieldsAreTheEnginesOwn() {
         val fields =

@@ -53,59 +53,6 @@ public const val WS_RSV3: Int = 0x10
 public const val WS_RSV_ALL: Int = WS_RSV1 or WS_RSV2 or WS_RSV3
 
 /**
- * The extension names of `Sec-WebSocket-Extensions` field values (RFC 6455 section 9.1: a comma-separated list of
- * `name; param; param=value`), lower-cased, in order; a comma inside a quoted parameter value does not split the list.
- */
-@InternalKuicksilverApi
-public fun webSocketExtensionNames(values: List<String>): List<String> {
-    val names = ArrayList<String>()
-    for (value in values) {
-        var quoted = false
-        var escaped = false
-        var inName = true
-        val name = StringBuilder()
-
-        fun end() {
-            val n = name.toString().trim(' ', '\t').lowercase()
-            if (n.isNotEmpty()) names += n
-            name.clear()
-            inName = true
-        }
-        for (c in value) {
-            when {
-                escaped -> {
-                    escaped = false
-                }
-
-                quoted && c == '\\' -> {
-                    escaped = true
-                }
-
-                c == '"' -> {
-                    quoted = !quoted
-                }
-
-                quoted -> {}
-
-                c == ',' -> {
-                    end()
-                }
-
-                c == ';' -> {
-                    inName = false
-                }
-
-                inName -> {
-                    name.append(c)
-                }
-            }
-        }
-        end()
-    }
-    return names
-}
-
-/**
  * The RSV bits a peer's frames may set after a handshake in which [offered] extensions were requested and [accepted]
  * ones answered ([webSocketExtensionNames]); an extension counts only when it is in both. `permessage-deflate` (RFC 7692)
  * gives RSV1. Another extension gives the bits its factory declares when one of the [installed] Ktor extensions answers
@@ -189,6 +136,9 @@ public const val DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE: Long = 16L shl 20
  * message is checked as it streams: it is handed on unmasked, in frames of at most 64 KiB (the first with its opcode,
  * the rest continuations), and none of the bytes that broke it.
  *
+ * Every frame is handed on unmasked, its mask bit clear (section 6.2: "A server MUST remove masking for data frames received
+ * from a client"), so the session's reader never meets a masking key.
+ *
  * The violations are not raised as Ktor's `ProtocolViolationException` in the reader: on its common (Kotlin/Native)
  * reader the session's `incoming` closes before its Close is queued, so an application closing at that moment sends
  * 1000 first, and ktor-io's `readAvailable` (its JVM reader) reports a cancelled channel as an ordinary end of stream.
@@ -201,7 +151,8 @@ public const val DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE: Long = 16L shl 20
  * With [inflate] (Kuicksilver's engines with permessage-deflate negotiated, by [PerMessageDeflate] or by Ktor's own
  * extension, RFC 7692 section 7.2.2), each message whose
  * first frame has RSV1 is decompressed as its frames arrive and handed on as plain frames (no RSV1) of at most 64 KiB
- * each, the first with the message's opcode and the rest continuations, so Ktor's session and the extension see it
+ * each, the first with the message's opcode and the RSV bits of other extensions (section 6.2) and the rest
+ * continuations, so Ktor's session and the extension see it
  * uncompressed; uncompressed messages and control frames between the fragments pass as they are. A message that inflates
  * past its limit is cut off there with 1009 after at most 64 KiB more than the limit was handed on; malformed compressed
  * data ends it with 1002.
@@ -306,7 +257,6 @@ private class InputGuard(
     private val header = ByteArray(MAX_HEADER)
     private val mask = ByteArray(4)
     private val control = ByteArray(MAX_CONTROL_PAYLOAD.toInt())
-    private val closeBody = ByteArray(MAX_CONTROL_PAYLOAD.toInt())
     private val utf8 = Utf8Validator()
     private var inMessage = false
     private var messageOpcode = 0
@@ -314,6 +264,9 @@ private class InputGuard(
     private var text = false
     private var messageBytes = 0L
     private var emitted = false
+
+    /** The RSV bits of other extensions (RSV2, RSV3) the message in progress began with. */
+    private var otherRsv = 0
     private var output: ByteArray? = null
     private var outputLength = 0
     private var buffer: ByteArray? = null
@@ -338,8 +291,9 @@ private class InputGuard(
         val b0 = input.readByte().toInt() and 0xff
         val b1 = input.readByte().toInt() and 0xff
         violation(b0, b1, rules)?.let { throw protocolError(it) }
+        // the header as it is handed on: without the masking key, which is removed from the payload here
         header[0] = b0.toByte()
-        header[1] = b1.toByte()
+        header[1] = (b1 and 0x7f).toByte()
         var n = 2
         var length = (b1 and 0x7f).toLong()
         val extended =
@@ -358,11 +312,7 @@ private class InputGuard(
         }
         val masked = b1 and 0x80 != 0
         if (masked) {
-            repeat(4) {
-                val b = input.readByte()
-                mask[it] = b
-                header[n++] = b
-            }
+            repeat(4) { mask[it] = input.readByte() }
         }
         if (length < 0) throw protocolError("a 64-bit length with its most significant bit set")
         // RFC 6455 section 5.2: "the minimal number of bytes MUST be used to encode the length"
@@ -373,7 +323,7 @@ private class InputGuard(
         val opcode = b0 and 0x0f
         val fin = b0 and 0x80 != 0
         if (opcode >= OPCODE_CLOSE) return control(opcode, fin, length, n, frameMask)
-        data(opcode, fin, b0 and WS_RSV1 != 0, length, n, frameMask)
+        data(opcode, fin, b0 and WS_RSV_ALL, length, n, frameMask)
         return true
     }
 
@@ -389,19 +339,16 @@ private class InputGuard(
         if (length > MAX_CONTROL_PAYLOAD) throw protocolError("a control frame of $length bytes")
         val size = length.toInt()
         input.readFully(control, 0, size)
+        if (mask != null) unmask(control, size, mask, 0)
         if (opcode == OPCODE_CLOSE) {
-            control.copyInto(closeBody, 0, 0, size)
-            if (mask != null) unmask(closeBody, size, mask, 0)
-            checkCloseBody(closeBody, size)
+            checkCloseBody(control, size)
             peerClosed = true
             pongs?.peerClosed()
             onClose()
         }
         // RFC 6455 section 5.5.2: a Pong "as soon as is practical", "unless it already received a Close frame"
         if (opcode == OPCODE_PING && pongs != null && !peerClosed) {
-            val data = control.copyOf(size)
-            if (mask != null) unmask(data, size, mask, 0)
-            pongs.answer(data)
+            pongs.answer(control.copyOf(size))
             // after this side's Close the session's outgoing channel is closed: a session that answers Pings itself (Ktor's
             // default one) fails trying to, which ended it before the peer's Close. The Pong is the engine's alone then,
             // and the Ping is not handed on
@@ -428,7 +375,7 @@ private class InputGuard(
     private suspend fun data(
         opcode: Int,
         fin: Boolean,
-        rsv1: Boolean,
+        rsv: Int,
         length: Long,
         headerLength: Int,
         mask: ByteArray?,
@@ -438,7 +385,8 @@ private class InputGuard(
         if (opcode != OPCODE_CONTINUATION && inMessage) throw protocolError("a new message before the fragmented one ended")
         if (opcode != OPCODE_CONTINUATION) {
             messageOpcode = opcode
-            compressed = rsv1 && inflater != null
+            compressed = rsv and WS_RSV1 != 0 && inflater != null
+            otherRsv = rsv and WS_RSV1.inv()
             text = rules.checkText && opcode == OPCODE_TEXT
             messageBytes = 0
             emitted = false
@@ -460,26 +408,32 @@ private class InputGuard(
         messageBytes += length
         if (text) return textFrame(length, mask, fin)
         out.writeFully(header, 0, headerLength)
-        copyPayload(length)
+        copyPayload(length, mask)
         out.flush()
     }
 
     /**
-     * Hands [length] bytes of the input on as they are, each piece as it arrives. Not with ktor-io's `copyTo`: that cancels
+     * Hands [length] bytes of the input on, [mask] removed, each piece as it arrives. Not with ktor-io's `copyTo`: that cancels
      * its source when it fails or is cancelled, and the input is the engine's, which stops the peer itself (with its own
      * code, or after reading to the peer's end). A guard stopped inside a payload cancelled it: over HTTP/3 a STOP_SENDING
      * with H3_NO_ERROR, which could go out ahead of a cancelled call's H3_REQUEST_CANCELLED (RFC 9220 section 3) or right
      * after the server's FIN of an orderly close.
      */
-    private suspend fun copyPayload(length: Long) {
+    private suspend fun copyPayload(
+        length: Long,
+        mask: ByteArray?,
+    ) {
         val buf = buffer()
         var left = length
+        var position = 0L
         while (left > 0) {
             val n = input.readAvailable(buf, 0, minOf(left, buf.size.toLong()).toInt())
             // ktor-io's readAvailable answers an input that ended, or failed with a cause, with -1
             if (n < 0) throw input.closedCause ?: EOFException("the stream ended inside a frame")
+            if (mask != null) unmask(buf, n, mask, position)
             out.writeFully(buf, 0, n)
             out.flush()
+            position += n
             left -= n
         }
     }
@@ -592,8 +546,9 @@ private class InputGuard(
     }
 
     private suspend fun emit(fin: Boolean) {
-        val opcode = if (emitted) OPCODE_CONTINUATION else messageOpcode
-        out.writeByte(((if (fin) 0x80 else 0) or opcode).toByte())
+        // RFC 7692 section 6.2: the message goes on with its header values, only the "Per-Message Compressed" bit unset
+        val first = if (emitted) OPCODE_CONTINUATION else messageOpcode or otherRsv
+        out.writeByte(((if (fin) 0x80 else 0) or first).toByte())
         when {
             outputLength < 126 -> {
                 out.writeByte(outputLength.toByte())

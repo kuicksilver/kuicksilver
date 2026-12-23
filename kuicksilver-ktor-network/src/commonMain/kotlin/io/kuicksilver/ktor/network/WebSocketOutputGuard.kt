@@ -42,7 +42,9 @@ import kotlinx.io.readTo
  *   `Frame.Text(fin, ByteArray)` carries the application's bytes. An uncompressed message is checked as it passes; a
  *   compressed one is inflated on the side and its text checked (RFC 7692 section 6: after decompression the payload is
  *   "subject to the constraints for the original data type again"), unless this library's `PerMessageDeflate`
- *   compressed it, which checks before it compresses.
+ *   compressed it, which checks before it compresses. Compressed binary messages are inflated there too: the next text
+ *   may refer back into them (section 7.2.2). Once a message does not inflate, no later compressed text is checked: the
+ *   window is unknown from there (and the peer cannot read that message either).
  * - a message that breaks these rules is refused and nothing more is sent; the write fails with Ktor's
  *   `ProtocolViolationException`, and the peer never receives the message whole: the last piece of a checked text
  *   message (the last bytes of an uncompressed one, the last compressed piece of a compressed one) is held back until
@@ -125,7 +127,8 @@ public fun ByteWriteChannel.isWebSocketFrameCut(): Boolean =
  * Waits until this channel, made by [guardWebSocketOutput], has ended the transport end it held for the engine's Pongs
  * after this side's Close ([WebSocketPongs]): at once when it holds none, as for any other channel. An engine calls it
  * before it stops the input guard and ends the transport itself after the session, so that a Pong the peer is owed
- * before its Close still goes out and none is written while the engine ends the transport. The wait ends with the peer's
+ * before its Close still goes out and none is written while the engine ends the transport: the coroutine that writes them
+ * beside the session is over when this returns, also when nothing was held. The wait ends with the peer's
  * Close or the end of its input, or after the close wait of the [WebSocketPongs] (twice that at most, when the end itself
  * must wait for the output); the held end is marked ended however its coroutine ends. A cancelled caller returns without
  * waiting (the engine then resets the transport anyway).
@@ -135,8 +138,9 @@ public suspend fun ByteWriteChannel.awaitWebSocketOutputEnd() {
     val guard = this as? OutputGuard ?: return
     try {
         guard.awaitHeldEnd()
+        guard.endPongs()
     } catch (_: kotlinx.coroutines.CancellationException) {
-        // the caller was cancelled: it resets the transport
+        // the caller was cancelled: it resets the transport, or ends the hold (whose end still sends the waiting Pongs)
     }
 }
 
@@ -253,7 +257,7 @@ private class OutputGuard(
     private val wireMask = ByteArray(4)
     private var dataFrame = false
     private var fin = false
-    private var inflating = false // this frame is compressed and inflated on the side
+    private var inflating = false // this frame is compressed and inflated on the side, whether or not it is text to check
     private var appendTail = false // this frame gets its 0x00 0x00 0xff 0xff back (SentCompression.PerFrame)
     private var messageCompressed = false
 
@@ -262,9 +266,12 @@ private class OutputGuard(
     private val text = Utf8Validator()
     private var checkingText = false
 
-    // side inflation of compressed text: a window kept across messages reads a sender that keeps it or not
-    private val sideInflater: MessageInflater? =
-        if (compression != SentCompression.Checked) MessageInflater(noContextTakeover = false, Long.MAX_VALUE) else null
+    // side inflation of what another implementation compressed: a window kept across messages reads a sender that keeps it
+    // or not, as long as every compressed message goes through it, a binary one too (RFC 7692 section 7.2.2: "the LZ77
+    // sliding window used to process the last compressed message"). Null when no text is to be checked, and from the first
+    // message that did not inflate on ([guardSide])
+    private var sideInflater: MessageInflater? =
+        if (checkText && compression != SentCompression.Checked) MessageInflater(noContextTakeover = false, Long.MAX_VALUE) else null
     private var inflated: ByteArray? = null
 
     private var failure: Throwable? = null
@@ -309,8 +316,43 @@ private class OutputGuard(
         }
     }
 
+    /**
+     * Takes the lock of [pongs] for the end of the channel, also in a cancelled writer (Ktor's calls [flushAndClose] in a
+     * `finally`), whose wait for a taken lock throws: the end is decided whatever the writer's job is. The lock's holder is
+     * then the coroutine that writes Pongs: that one is ended, its write under way finished or, if it waits for room, cut.
+     * False when the lock is still taken after that (not by this writer: a channel has one).
+     */
+    private suspend fun lockForEnd(pongs: WebSocketPongs): Boolean {
+        try {
+            pongs.lock.lock()
+            return true
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            pongs.stopIdleWriter()
+            return pongs.lock.tryLock()
+        }
+    }
+
     override suspend fun flushAndClose() {
-        if (!locked { closeLocked() }) return
+        val held =
+            when {
+                pongs == null -> {
+                    closeLocked()
+                }
+
+                lockForEnd(pongs) -> {
+                    try {
+                        closeLocked()
+                    } finally {
+                        pongs.lock.unlock()
+                    }
+                }
+
+                else -> {
+                    giveUp()
+                    false
+                }
+            }
+        if (!held) return
         // the writer is done (its Close written) and the end is held: a transport that counts on its end learns it now, not
         // when the held end goes. Outside the lock, so the Pongs are not held behind a transport that takes its time to
         // deliver (HTTP/2: until the stream took the Close); only a held end that ends while this wait is on waits for it
@@ -324,12 +366,29 @@ private class OutputGuard(
         }
     }
 
+    /**
+     * The end of the channel without the lock: whoever holds it may be inside a write, so [output] is reset, which touches
+     * no buffer, and no Pong goes out any more. Nothing when the end is held: it goes its own way.
+     */
+    private fun giveUp() {
+        if (holding) return
+        abandoned = true
+        output.cancel(WebSocketFrameCutException())
+        heldEnded.complete(Unit)
+        holdDecided.complete(false)
+    }
+
+    /** No Pong is written once this returns, but by the session's own writer: the engine ends the transport ([awaitWebSocketOutputEnd]). */
+    suspend fun endPongs() {
+        pongs?.stopIdleWriter()
+    }
+
     /** Ends the writer's channel; true when the transport end is now held for Pongs ([holding]). */
     private suspend fun closeLocked(): Boolean {
         try {
             if (failure != null) return false // the output was cancelled
             if (holding || closed) return false // ended already: the held end goes its own way
-            process()
+            if (!controlInFlight) process() // a Pong cut in its write ([lockForEnd]): nothing may follow it
             if (frameCutOnOutput) {
                 // the writer ended its channel in order inside a frame (Ktor's does so when it is cancelled): a clean end
                 // after a cut frame would present a truncated stream as whole (RFC 6455 section 7.1.1), so it is reset
@@ -346,6 +405,7 @@ private class OutputGuard(
                 output.flush()
                 if (pongs.holdEnd(this)) {
                     holding = true
+                    if (pongs.idleWriterStopped) pongs.restartIdleWriter() // by [lockForEnd]
                     return true
                 }
             }
@@ -355,7 +415,13 @@ private class OutputGuard(
             return false
         } finally {
             sideInflater?.close()
-            if (!holding) heldEnded.complete(Unit) // nothing held: a wait for the held end is over at once
+            if (!holding) {
+                // also when the end failed or was cancelled part-way (an output that takes nothing more, in a cancelled
+                // writer): the writer is over, so no Pong goes out any more. Nothing held: a wait for the held end is over
+                closed = true
+                pongs?.dropWaiting()
+                heldEnded.complete(Unit)
+            }
             holdDecided.complete(holding)
         }
     }
@@ -585,7 +651,7 @@ private class OutputGuard(
             inMessage = b0 and 0x80 == 0
             fin = !inMessage
             dataFrame = true
-            inflating = checkingText && messageCompressed
+            inflating = messageCompressed && sideInflater != null
             appendTail = perFrame && messageCompressed && !fin
         } else {
             dataFrame = false
@@ -594,7 +660,7 @@ private class OutputGuard(
         }
         // an empty last frame of a checked text message: the message is checked before its header goes out (a refusal here
         // comes at a frame boundary, and the message never arrives whole)
-        if (length == 0L && dataFrame && fin && checkingText) endOfMessage()
+        if (length == 0L && dataFrame && fin && (checkingText || inflating)) endOfMessage()
         start(first, length + if (appendTail) TAIL.size else 0, length)
         if (payloadLeft < 0) endOfPayload()
     }
@@ -646,7 +712,7 @@ private class OutputGuard(
         val n = minOf(payloadLeft, staged.size, chunk.size.toLong()).toInt()
         staged.readTo(chunk, 0, n)
         if (ktorMasked) unmask(chunk, n, ktorMask, position)
-        if (dataFrame && checkingText) {
+        if (dataFrame && (checkingText || inflating)) {
             try {
                 if (inflating) {
                     inflateSide(chunk, n)
@@ -694,32 +760,30 @@ private class OutputGuard(
         if (inflating && !fin && compression == SentCompression.PerFrame) endSideInflation()
     }
 
-    /** The checks of a whole text message (its side inflation ended, UTF-8 to the end), done once per message. */
+    /** The end of a whole message: its side inflation ended, a text's UTF-8 whole, done once per message. */
     private fun endOfMessage() {
         messageChecked = true
         if (inflating) endSideInflation()
-        if (!text.complete) throw notUtf8()
+        if (checkingText && !text.complete) throw notUtf8()
     }
 
     // the last frame's end-of-message checks ran before its last bytes went out
     private var messageChecked = false
 
     private fun endSideInflation() {
-        val i = sideInflater!!
-        guardSide {
+        guardSide { i ->
             i.endOfMessage()
             drainSide(i)
             i.messageDone()
         }
     }
 
-    /** [length] compressed bytes of the frame: inflated on the side and their text checked; nothing of it is kept. */
+    /** [length] compressed bytes of the frame: inflated on the side, a text's bytes checked; only the window is kept. */
     private fun inflateSide(
         bytes: ByteArray,
         length: Int,
     ) {
-        val i = sideInflater!!
-        guardSide {
+        guardSide { i ->
             i.input(bytes, 0, length)
             drainSide(i)
         }
@@ -730,15 +794,22 @@ private class OutputGuard(
         while (true) {
             val n = i.read(o, 0, o.size)
             if (n == 0) return
-            if (!text.feed(o, 0, n)) throw notUtf8()
+            if (checkingText && !text.feed(o, 0, n)) throw notUtf8()
         }
     }
 
-    /** Data the extension compressed that does not inflate is the extension's matter: such a message is not checked. */
-    private inline fun guardSide(block: () -> Unit) {
+    /**
+     * Data the extension compressed that does not inflate is the extension's matter: such a message is not checked. The
+     * inflater stopped inside it with the window unknown, so it is given up for good: a later compressed message read with
+     * it would be judged by bytes the peer does not see.
+     */
+    private inline fun guardSide(block: (MessageInflater) -> Unit) {
+        val i = sideInflater ?: return
         try {
-            block()
+            block(i)
         } catch (_: DeflateDataException) {
+            i.close()
+            sideInflater = null
             checkingText = false
             inflating = false
         }

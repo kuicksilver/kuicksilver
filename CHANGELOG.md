@@ -422,6 +422,34 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   connection gave up. A WebTransport stream's cancelled output is reset the same way. A throwing
   `Http3Request.onInformational` now abandons the request both ways too (RFC 9114 section 4.1.1), where its stream stayed
   open and unread.
+- Documentation of `PerMessageDeflate`: `maxInflatedMessageSize` bounds one message, not what a session holds. Messages the
+  application has not read wait in Ktor's `incoming` queue, unlimited by default; the guide and the KDoc now say so, count
+  them in the memory of a connection, and bound the queue in their samples with `channels { incoming = bounded(n) }`.
+- Ktor engines: a compressed WebSocket message keeps the RSV2 and RSV3 bits of another negotiated extension when the engine
+  decompresses it (RFC 7692 section 6.2: only RSV1 is cleared). Without them that extension took the message for one it
+  had not transformed.
+- Ktor client engine: a WebSocket's Close goes out also when the session's outgoing channel is full (a bounded one, Ktor's
+  `channels { outgoing = bounded(n) }`): it is queued as soon as there is room, within the close wait. A call cancelled
+  under backpressure ended the connection without a Close, and after a `trySend` or a cancelled `send` of a Close that
+  found no room a later one was dropped.
+- Ktor engines: a `Sec-WebSocket-Extensions` value outside the grammar of RFC 6455 section 9.1 (an empty parameter as in
+  `permessage-deflate;`, an empty field, a quoted value that is not a token or does not end) fails the WebSocket handshake: with
+  `WebSocketException` in the client, with 400 from the server. It was read as if it were valid. An extension that names
+  such a parameter of its own no longer negotiates.
+- Ktor server engine: `Sec-WebSocket-Extensions` and `Sec-WebSocket-Protocol` split over several request fields are read
+  as one list (RFC 6455 sections 11.3.2 and 11.3.4). Ktor reads the first field only, so an extension or a subprotocol
+  offered in a later one was not seen.
+- Ktor server engine: the engine removes the masking of every WebSocket frame a client sends, data and control, whatever
+  the masking key, and hands the frame to the session unmasked (RFC 6455 section 6.2).
+- Ktor engines: a WebSocket's output is ended by one coroutine at a time. The end of a session whose job was cancelled
+  is carried out like any other, whatever the engine's own Pongs are doing, and the engines end the transport only once
+  the coroutine that writes Pongs is over.
+- Ktor engines, WebSocket compression with an extension other than `PerMessageDeflate` (Ktor's
+  `WebSocketDeflateExtension` on the JVM and Android, or an application's own): sessions that send both binary and text
+  messages work with context takeover. The engine inflates what such an extension compressed on the side, to check that
+  text is UTF-8, and left compressed binary messages out: a text that referred back into one (RFC 7692 section 7.2.2) was
+  refused with `ProtocolViolationException`, or the next text failed and the connection was reset. A compressed message
+  that does not inflate at all still passes, and no compressed text is checked after it.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and

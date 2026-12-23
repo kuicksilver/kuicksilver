@@ -216,7 +216,10 @@ class GuideSamplesTest {
             // guide:ktor:websocket-deflate-client
             val client =
                 HttpClient(Kuicksilver) {
-                    install(WebSockets) { extensions { install(PerMessageDeflate) } }
+                    install(WebSockets) {
+                        channels { incoming = bounded(8) } // messages the session has not read yet; Ktor's default is unlimited
+                        extensions { install(PerMessageDeflate) }
+                    }
                 }
 
             val (server, port) =

@@ -29,6 +29,7 @@ import io.kuicksilver.ktor.network.guardWebSocketOutput
 import io.kuicksilver.ktor.network.holdsWebSocketOutputEnd
 import io.kuicksilver.ktor.network.negotiatedPerMessageDeflate
 import io.kuicksilver.ktor.network.negotiatedWebSocketRsv
+import io.kuicksilver.ktor.network.parseWebSocketExtensionList
 import io.kuicksilver.ktor.network.webSocketExtensionNames
 import io.kuicksilver.ktor.network.webSocketTextCheckable
 import io.kuicksilver.ktor.network.websocket.PerMessageDeflate
@@ -81,9 +82,10 @@ internal class ServerWebSocket(
     @kotlin.concurrent.Volatile private var clientClosed = false
 
     init {
-        val offered = webSocketExtensionNames(request.getAll(HttpHeaders.SecWebSocketExtensions).orEmpty())
+        val offered = webSocketExtensionNames(request.getAll(HttpHeaders.SecWebSocketExtensions).orEmpty()).orEmpty()
         val answer = response.getAll(HttpHeaders.SecWebSocketExtensions).orEmpty()
-        val accepted = webSocketExtensionNames(answer)
+        val accepted =
+            webSocketExtensionNames(answer) ?: throw ProtocolViolationException("a value outside the grammar of RFC 6455 section 9.1")
         val perMessageDeflate = negotiatedPerMessageDeflate(offered, accepted)
         val own = deflate?.serverInflate()
         val inflate = own ?: if (perMessageDeflate) negotiatedWebSocketInflate(answer, client = false, Long.MAX_VALUE) else null
@@ -180,6 +182,8 @@ internal fun checkWebSocketRsvConflicts(attributes: Attributes) {
  * |Sec-WebSocket-Version| header field indicating the version(s) the server is capable of understanding": 426 over
  * HTTP/1.1 (`WebSocketRefusal.upgradeRequired`; RFC 9110 section 15.5.22 then needs an `Upgrade` field, which the
  * engine adds), 400 over HTTP/2 and HTTP/3, which have no `Upgrade` (RFC 9113 section 8.2.2, RFC 9114 section 4.2).
+ * A `Sec-WebSocket-Extensions` outside its grammar (section 9.1: the recipient "MUST immediately _Fail the WebSocket
+ * Connection_") gets 400 on every protocol; an offer in the grammar the server cannot use is only declined.
  * Every refusal carries `Sec-WebSocket-Version: 13`. Over HTTP/2 and HTTP/3 ([http3]; RFC 8441 section 5, RFC 9220)
  * the key is not processed; the version is used "as defined in RFC 6455".
  */
@@ -204,6 +208,9 @@ internal fun webSocketHandshakeRefusal(
             if (http3) HttpStatusCode.BadRequest else HttpStatusCode.UpgradeRequired,
             "WebSocket version $version; this server speaks version $WEBSOCKET_VERSION",
         )
+    }
+    if (parseWebSocketExtensionList(request.getAll(HttpHeaders.SecWebSocketExtensions).orEmpty()) == null) {
+        return WebSocketRefusal(HttpStatusCode.BadRequest, "a malformed Sec-WebSocket-Extensions (section 9.1)")
     }
     return null
 }
@@ -237,23 +244,23 @@ private const val WEBSOCKET_VERSION = "13"
  * 5.5.2), over HTTP/1.1, HTTP/2 and HTTP/3. A stop of the server ([stopping]: KuicksilverApplicationEngine.stopping)
  * ends the hold at once, in order, as it ends the wait for the client's end after it; that in-order end gets
  * [WEBSOCKET_STOP_HOLD_BOUND] at most (a client that reads nothing does not keep the stop), after which the hold is given
- * up and the engine ends the transport itself.
+ * up and the engine ends the transport itself. Held or not, no Pong is written beside that end once this returns: the
+ * engine moves the output's buffer, which a write on another thread must not touch meanwhile.
  */
 internal suspend fun awaitWebSocketHeldEnd(
     out: ByteWriteChannel?,
     stopping: kotlinx.coroutines.Job?,
 ) {
-    if (out == null || !out.holdsWebSocketOutputEnd) return
-    if (stopping == null) {
-        out.awaitWebSocketOutputEnd()
-        return
+    if (out == null) return
+    if (stopping != null && out.holdsWebSocketOutputEnd) {
+        io.kuicksilver.tls.completedWithinUnless(stopping, kotlin.time.Duration.INFINITE) { out.awaitWebSocketOutputEnd() }
+        if (out.holdsWebSocketOutputEnd) {
+            out.endWebSocketOutputHold()
+            kotlinx.coroutines.withTimeoutOrNull(WEBSOCKET_STOP_HOLD_BOUND) { out.awaitWebSocketOutputEnd() }
+            if (out.holdsWebSocketOutputEnd) out.abandonWebSocketOutputHold()
+        }
     }
-    io.kuicksilver.tls.completedWithinUnless(stopping, kotlin.time.Duration.INFINITE) { out.awaitWebSocketOutputEnd() }
-    if (out.holdsWebSocketOutputEnd) {
-        out.endWebSocketOutputHold()
-        kotlinx.coroutines.withTimeoutOrNull(WEBSOCKET_STOP_HOLD_BOUND) { out.awaitWebSocketOutputEnd() }
-        if (out.holdsWebSocketOutputEnd) out.abandonWebSocketOutputHold()
-    }
+    out.awaitWebSocketOutputEnd()
 }
 
 /**
