@@ -1057,7 +1057,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   `.negative_aNumericHostIsNeverAskedFor`, `.negative_aCancellationTheDnsThrowsOnItsOwnIsAFailure`,
   `.negative_aBlockingDnsThatNeverReturnsDoesNotHoldTheCaller`.
 
-- **Negative controls by name:** 63 further controls: see [controls §3.25](threat-model-controls.md#s3-25).
+- **Negative controls by name:** 64 further controls: see [controls §3.25](threat-model-controls.md#s3-25).
 
 ### 3.26 Secrets and load in qlog traces (CWE-532, CWE-400)
 
@@ -1214,7 +1214,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   (`TestTlsProxy.kt`). Not covered: a proxy that renegotiates or sends a post-handshake CertificateRequest (TLS 1.2 to
   the proxy only with `versions` in `proxies { tls { } }`), real proxies (Squid, Envoy) and the platform resolvers' real settings.
 
-- **Negative controls by name:** 1 further control: see [controls §3.28](threat-model-controls.md#s3-28).
+- **Negative controls by name:** 2 further controls: see [controls §3.28](threat-model-controls.md#s3-28).
 
 ### <a id="3-29-connect-udp-proxy-rfc-9298-7"></a>3.29 CONNECT-UDP proxy (RFC 9298 §7)
 

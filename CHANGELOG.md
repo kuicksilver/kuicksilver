@@ -885,6 +885,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   0, which the JDK and the Apple and Windows kernels refuse for a UDP connect, so on the desktop JVM, macOS, iOS and
   Windows every source read as undefined and Rules 1, 2, 3, 5, 7 and 9 never decided (an IPv4-only host tried the
   IPv6 answers first). The probe now uses the discard port when the destination carries none (RFC 8305 section 4).
+- Happy Eyeballs on the JVM and Android: the same sort asks for the source address of a link-local IPv6 destination with
+  its zone (`fe80::1%eth0`), as Kotlin/Native did. Without it the address could count as unreachable and was tried last
+  (RFC 6724 section 6, Rule 1), for a name that also has another address (mDNS on a local network).
+- Ktor client: a TLS handshake over TCP, with the origin or an `https://` proxy, is bounded by the connect timeout alone
+  (`connectTimeout`, or `HttpTimeout`'s), as documented. It ended after 10 s (`TlsConfig.handshakeTimeout`'s default)
+  under any longer connect timeout, and as a `TlsException` or `ProxyTlsException` instead of `ConnectTimeoutException`.
+- Ktor client on Android 7 to 9 (API 24 to 28): `HttpsRecordSource.ProtectedSystem` and `followingPrivateDns` no longer
+  abandon requests there. The system resolver cannot be asked for HTTPS records below API 29, and this counted as a failed
+  lookup over protected DNS: with strict Private DNS on Android 9 every request failed. Requests now go on without
+  records, as documented and as with `HttpsRecordSource.System`.
+- Ktor client: several `proxies { tls { } }` blocks add up, as every other block of the engine's configuration does. The
+  last one replaced the ones before it, so trust, pins or versions a shared base configuration set for the proxy's
+  connection were lost.
+- Ktor client on Kotlin/Native: the per-host pins (`tls { pins { } }`) are made safe to read from several threads when the
+  engine is created, as the other shared tables are; the first connections of an engine read them at once.
 - TLS: the code that decides trust and is not the library's (the platform's verifier, a `CertificateVerifier`, a
   `TofuStore`, a server's `sniSelector`) sits behind one boundary. An exception from it is a refusal: the handshake
   ends with its alert (RFC 9846 section 4.5.2.4; `internal_error` for a selector) and fails with a `TlsException`, over

@@ -21,6 +21,9 @@ internal actual suspend fun platformHttpsQuery(
     return httpsRecordsOf(answer, name) { context.ensureActive() } // a timeout or cancellation stops the read
 }
 
+/** `ksl_dns_query` asks on every platform of this source set. */
+internal actual val platformAsksHttpsRecords: Boolean = true
+
 /** RFC 7050 discovery through the OS resolver (`ksl_dns_query`), with the records' TTLs. */
 @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal actual suspend fun platformAddressQuery(

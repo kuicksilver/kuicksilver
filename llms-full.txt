@@ -1393,8 +1393,9 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
 `HttpsRecordSource.System` asks the operating system's resolver, so lookups follow the system's DNS settings:
 `res_nquery` on Linux (JVM and Kotlin/Native), `DNSServiceQueryRecord` on macOS and iOS, `DnsQuery_W` on Windows, and
 `DnsResolver.rawQuery` on the default network (Private DNS included) on Android from API 29. On Android API 24 to 28 there
-is no public way to ask for a record type (and a resolver of the engine's own would bypass Private DNS), so every lookup
-counts as failed there and requests behave as without records. At most four system lookups run at once per process.
+is no public way to ask for a record type (and a resolver of the engine's own would bypass Private DNS), so nothing
+is looked up there and requests behave as without records, also with `ProtectedSystem` and `followingPrivateDns`: no
+lookup was made, so none failed and no request is abandoned. At most four system lookups run at once per process.
 `HttpsRecordSource.Exchange` works everywhere. Its queries carry ID 0 (RFC 8484 section 4.1: DoH clients "SHOULD use
 a DNS ID of 0 in every DNS request") and the
 engine checks the question of a response, not its ID, so the exchange must tie each response to its query: DNS over
@@ -1799,6 +1800,7 @@ or the absolute-form request, its `Proxy-Authorization` and the CONNECT's target
   default it takes the engine's `tls { trust }` without what names the origin (an `ExpectedName` gives way to its base, a `Pinned` to its base:
   the proxy has another name and another key, as curl's `--pinnedpubkey` is not applied to its proxy) and without the
   client certificate; a `proxies { tls { } }` block starts from that same trust and no identity and may set anything.
+  Several blocks add up in their order, so a shared base configuration's pins or versions hold under a block of your own.
   Whatever it sets, the server name is the proxy's host and ALPN `http/1.1` alone.
 - Inside the tunnel the origin's TLS runs as without a proxy (TLS in TLS): its own SNI, certificate check, pins, ALPN
   (`h2` included). Plain `http` goes in the absolute form inside TLS to the proxy, and that connection is pooled per proxy
@@ -5544,7 +5546,7 @@ Some goals have several settings that look alike. Each does one thing:
 | Connections per client address | `http3 { endpoint { maxConnectionsPerIp } }` (256) | QUIC connections; `null` behind a NAT or kube-proxy, where clients share one address |
 | | `tcp { maxConnectionsPerIp }` (`null`) | TCP connections; 256 for a server that faces its clients directly ([Connection limits](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md#connection-limits)) |
 | Connect timeout | `HttpTimeout`'s `connectTimeoutMillis` | wins when set |
-| | `engine { connectTimeout }` (10 s) | used when `HttpTimeout` sets none; also the QUIC and TLS handshake deadline |
+| | `engine { connectTimeout }` (10 s) | used when `HttpTimeout` sets none; bounds the QUIC and TLS handshakes too |
 | Time without progress on a call | `HttpTimeout`'s `socketTimeoutMillis` | wins when set (`INFINITE_TIMEOUT_MS`: none for that request) |
 | | `engine { socketTimeout }` (10 s) | used when `HttpTimeout` sets none; not on WebSocket sessions, SSE and WebTransport ([Timeouts](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#timeouts)) |
 | | `http3 { quic { maxIdleTimeout } }`, `http2 { pingInterval }` | watch the connection, not a call: a dead connection fails every call on it with its own error |
@@ -5592,7 +5594,7 @@ everything else in the blocks `tls { ech { } }`, `http3 { earlyData { } stall { 
 
 `ClientTlsConfig`: the TLS of every connection, HTTP/3 and TCP alike (the fallback keeps the same trust and pins), and the
 base of `proxies { tls { } }`. The engine derives ALPN (`h3`, or `h2` and `http/1.1`), the server name (the URL's host;
-verify another name with `TrustConfig.ExpectedName`) and the handshake deadline (`connectTimeout`).
+verify another name with `TrustConfig.ExpectedName`) and the handshake deadline (the connect timeout).
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
@@ -6284,7 +6286,7 @@ drives QUIC, TLS over TCP and `Socket.tls()`; its properties stay readable (a `T
 | `sniSelector` | `(suspend (ClientHelloInfo) -> ServerTlsOverride?)?` | `null` | 0.2.0 | stable | | servers, TCP and QUIC: picks a `ServerTlsOverride(identity, alpn, clientAuth, trust)` per ClientHello; `null` with SNI: `unrecognized_name`, without SNI: the default `identity` (none: `missing_extension`) ([TLS guide](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/tls.md#certificate-per-name-sni)) |
 | `sessionTickets` | `SessionTicketConfig` | `SessionTicketConfig.Default` | 0.2.0 | stable | 🔒 | the keys and lifetime of a TLS-over-TCP server's tickets and of a QUIC server with `acceptEarlyData` (the only QUIC servers that issue tickets) |
 | `keylog` | `KeylogSink?` | `null` | 0.2.0 | delicate | 🔒 | TLS secrets as RFC 9850 key log lines ([Key logging](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/tls.md#key-logging)) |
-| `handshakeTimeout` | `Duration` | 10 s | 0.2.0 | stable | | TLS over TCP only (QUIC uses `QuicConfig.handshakeTimeout`); positive (`Duration.INFINITE`: no deadline); the Ktor client derives it from `connectTimeout` |
+| `handshakeTimeout` | `Duration` | 10 s | 0.2.0 | stable | | TLS over TCP only (QUIC uses `QuicConfig.handshakeTimeout`); positive (`Duration.INFINITE`: no deadline); the Ktor client sets no deadline of its own here: its connect timeout bounds the handshake |
 | `revocation` | `RevocationPolicy` | `RevocationPolicy.StapledIfPresent` | 0.3.0 | experimental | 🔒 | clients: how the OCSP response the server staples is checked: `Off`, `StapledIfPresent` (soft-fail without one), `RequireStapled` (only with a trust `ksl` verifies: `AnchoredCa`, `Platform` on Linux Native); a must-staple certificate needs one under every policy but `Off` (RFC 7633); a failed staple check is alert 113, a configured CRL gives 44, 45, 42, 51, 48 or 46 ([Certificate revocation](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/tls.md#certificate-revocation)) |
 | `ocspStapling` | `OcspStapling?` | `null` | 0.3.0 | experimental | | servers: the OCSP response stapled when the client asks and it is for the leaf sent and fresh; `update` replaces it at run time |
 | `keyExchangeGroups` | `KeyExchangeGroups` | `KeyExchangeGroups.Default` (X25519MLKEM768, X25519, P-256, X448, P-384, P-521; client shares for the first two) | 0.3.0 | experimental | 🔒 | 1 to 8 groups, most preferred first, no duplicates, 1 to 4 key shares from the list (clients only); with `Tls12And13` at least one elliptic curve; a server picks by its own order, a group the client sent a share for first, else a HelloRetryRequest ([Key exchange groups](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/tls.md#key-exchange-groups)) |
@@ -6541,7 +6543,7 @@ above under the new name only. Behaviour that changed with the defaults is in th
 |---|---|---|
 | `trust = …`, `identity = …` | `tls { trust = …; identity = … }` | |
 | `tls { … }` (a `TlsConfig.Builder` lambda) | `tls { … }` (`ClientTlsConfig`: `versions`, `cipherSuites`, `keyExchangeGroups`, `revocation`, `certificateCompression`, `keylog`, `ech { }`) | ALPN, the server name and the handshake deadline are derived |
-| `tls { handshakeTimeout }` | `connectTimeout` | the TLS handshake's deadline is derived from it |
+| `tls { handshakeTimeout }` | `connectTimeout` | it bounds the TLS handshake with the rest of the connection's setup |
 | `tls { sessionTickets }`, `tls { genericAlerts }` | no replacement | ticket keys are a server's; the client sends the specific alert (`tlsConfig(role) { expert { genericAlerts } }` stays for the low-level API) |
 | `tls { echConfigList }` | `tls { ech { configLists = mapOf(host to list) } }` | per host; else the HTTPS record's |
 | `quic = quicConfig { … }` | `http3 { quic { … } }` | `handshakeTimeout` (= `connectTimeout`), `expert { resetStreamAt; cancelErrorCode }` are derived |

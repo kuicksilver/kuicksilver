@@ -174,10 +174,18 @@ internal actual fun Socket.inAttachForTest(hook: (() -> Unit)?) {
     if (this is KslNioSocket) inAttachForTest = hook
 }
 
+/** This address without its port; a link-local IPv6 one keeps its zone, without which the system may know no route to it. */
+internal fun TcpAddress.toInetAddress(): java.net.InetAddress =
+    if (isIpv6 && scopeId != 0) {
+        java.net.Inet6Address.getByAddress(null, bytes, scopeId)
+    } else {
+        java.net.InetAddress.getByAddress(bytes)
+    }
+
 internal actual fun platformSourceAddress(destination: TcpAddress): TcpAddress? =
     java.net.DatagramSocket(null as java.net.SocketAddress?).use { s ->
         // connect only selects the route and the source address (no packet); without one it throws, or stays unconnected
-        s.connect(java.net.InetSocketAddress(java.net.InetAddress.getByAddress(destination.bytes), destination.port))
+        s.connect(java.net.InetSocketAddress(destination.toInetAddress(), destination.port))
         val local = s.localAddress
         if (!s.isConnected || local == null || local.isAnyLocalAddress) {
             null

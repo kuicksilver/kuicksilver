@@ -171,8 +171,8 @@ public sealed class KnownServers {
 /**
  * The TLS of the engine's connections, HTTP/3 and TCP alike (the fallback keeps the same trust and pins, threat-model 3.18),
  * and the base of the proxies' TLS ([ProxiesConfig.tls]). ALPN and the server name come from the request (`h3`, or `h2` and
- * `http/1.1`; the URL's host); verify another name with [TrustConfig.ExpectedName]. The handshake's deadline is the
- * engine's `connectTimeout`.
+ * `http/1.1`; the URL's host); verify another name with [TrustConfig.ExpectedName]. The connect timeout of the call
+ * (`HttpTimeout`'s, else the engine's `connectTimeout`) bounds the handshake.
  */
 @KuicksilverDsl
 public class ClientTlsConfig {
@@ -210,10 +210,11 @@ public class ClientTlsConfig {
     /**
      * The refusals of [pins] when the engine is created ([outer]: the block around this one, `proxies` for the proxies'):
      * with a `Pinned` [trust] (two sources of pins), and with a trust pins cannot sit on (`TrustConfig.Pinned`'s own
-     * refusals: `Tofu`, `Custom`, `ExpectedName` over `Custom`).
+     * refusals: `Tofu`, `Custom`, `ExpectedName` over `Custom`). From here on the connections may read the pins at once
+     * ([HostPinsConfig.share]).
      */
     internal fun checkPins(outer: String? = null) {
-        val any = pins.anyPins() ?: return
+        val any = pins.share() ?: return
 
         fun path(inner: String) = if (outer == null) "tls { $inner }" else "$outer { tls { $inner } }"
         require(trust !is TrustConfig.Pinned) {
@@ -302,6 +303,10 @@ public class ClientTlsConfig {
         b.revocation = revocation
         b.certificateCompression = certificateCompression
         b.keylog = keylog
+        // the call's connect timeout bounds the whole TCP setup, TLS with the origin and with an https:// proxy included
+        // (H1Pool.obtain; HttpTimeout's own value may differ from the engine's), and says so with a ConnectTimeoutException:
+        // no second deadline here, which would end a longer one early as a TLS failure. QUIC has its own (resolveQuic)
+        b.handshakeTimeout = Duration.INFINITE
     }
 
     /** A copy of these settings (ECH: the GREASE switch only; no [pins], which are the origin's). */
@@ -767,11 +772,22 @@ public class ProxiesConfig {
      * given. The block is checked when the engine is created as an `https://` proxy's TCP connection takes it (its
      * `versions` included, so key-exchange groups TLS 1.2 cannot use fail under the default `Tls12And13`), even when it
      * serves only a [connectUdp] proxy, whose QUIC connections are TLS 1.3 whatever it says: set `versions = Tls13` there.
+     * Calls add up, as for the other blocks: each block sees what the ones before it set. The blocks run again for every
+     * connection to the proxy, on the thread that sets it up, so they should only assign options.
      * docs/guide/client-proxies.md, "Proxies".
      */
     @SecuritySensitive
     public fun tls(block: ClientTlsConfig.() -> Unit) {
-        tlsBlock = block
+        val before = tlsBlock
+        tlsBlock =
+            if (before == null) {
+                block
+            } else {
+                {
+                    before()
+                    block()
+                }
+            }
     }
 
     /**
@@ -977,6 +993,12 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
 
     /** Replaces the system resolver one family at a time (tests: AAAA and A answers that come when the test says). */
     internal var familyResolverForTest: (suspend (name: String, ipv6: Boolean) -> List<io.kuicksilver.ktor.network.TcpAddress>)? = null
+
+    /**
+     * Whether the platform's resolver can be asked for HTTPS records, instead of [platformAsksHttpsRecords] (tests: a
+     * platform that has no such query, as Android below API 29); null: what the platform says.
+     */
+    internal var systemHttpsQueriesForTest: Boolean? = null
 
     /** The NAT64 state for tests with a resolver of their own (default: never an IPv6-only network). */
     internal var nat64ForTest: Nat64? = null

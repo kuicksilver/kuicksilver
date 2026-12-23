@@ -245,7 +245,7 @@ internal class KuicksilverEngine(
     internal val httpsRecordsForTest: HttpsRecords? =
         MAX_HTTPS_RECORD_QUERY.let { timeout ->
             config.network.httpsRecords
-                .lookup(timeout)
+                .lookup(timeout, config.systemHttpsQueriesForTest ?: platformAsksHttpsRecords)
                 // RFC 9460 section 12: answers are cached only where a network change can be seen (networkId, or the
                 // networks http3 { migration } follows). TTLs run on an ExpiryClock, the boot clock: no wall clock step
                 // moves one, and a device that slept keeps no record past its TTL

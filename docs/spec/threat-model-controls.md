@@ -650,10 +650,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-25"></a>3.25 An application name resolver (`dns`)
 
-<details><summary>63 controls in 13 test classes</summary>
+<details><summary>64 controls in 13 test classes</summary>
 
 - `ClientDnsTest`: `negative_aRequestsResolutionAnswersLocalhostNamesItself`, `negative_localhostNamesAreLoopbackWhateverTheResolver`, `negative_noHttpsRecordLookupForALocalhostName`
-- `ClientHttpsFailureTest`: `negative_timeoutOverSecureDnsAbandonsTheRequest`
+- `ClientHttpsFailureTest`: `negative_anExchangeStaysSecureWhereTheSystemResolverCannotBeAsked`, `negative_timeoutOverSecureDnsAbandonsTheRequest`
 - `ClientHttpsUpgradeTest`: `negative_failedSecureLookupAbandonsTheHttpRequest`, `negative_proxiedRequestsOverASecureResolverThatIsNotPrivateAreNotUpgraded`
 - `ClientSocksProxyTest`: `negative_aProtectedSystemResolverIsNotPrivateThroughSocks5h`, `negative_socks5hGetsTheEndpointsNameAndPortAndSocks5AsksForNoRecords`
 - `DnsMessageTest`: `negative_cnameLoopEndsWithoutRecords`, `negative_cnameTargetLeavingTheZoneIsNotInBailiwick`, `negative_compressionPointerLoopFails`, `negative_endpointsAreCapped`, `negative_forwardCompressionPointerFails`, `negative_malformedRecordRejectsTheRrset`, `negative_messageOverTheDnsMaximumIsRejected`, `negative_noRecordsThroughACnameLastNoLongerThanTheCname`, `negative_queryInsteadOfResponseIsAnError`, `negative_queryRejectsBadNames`, `negative_questionForAnotherNameIsAnError`, `negative_recordsOfUnrelatedNamesAreNotKept`, `negative_relatedRrsetsFollowedAreCapped`, `negative_serverFailureIsAnError`, `negative_targetThatIsNoHostNameIsSkipped`, `negative_truncatedMessagesFail`, `negative_truncatedResponseIsAnError`
@@ -686,8 +686,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-28"></a>3.28 HTTPS proxies: TLS to the proxy (CWE-295, CWE-319, CWE-522)
 
-<details><summary>1 control in 1 test class</summary>
+<details><summary>2 controls in 2 test classes</summary>
 
+- `ClientConfigMappingTest`: `negative_aSecondProxyTlsBlockKeepsTheFirst`
 - `ClientHttpsProxyTest`: `negative_proxyRequiringAClientCertificateGetsNoneOfTheOrigins`
 
 </details>

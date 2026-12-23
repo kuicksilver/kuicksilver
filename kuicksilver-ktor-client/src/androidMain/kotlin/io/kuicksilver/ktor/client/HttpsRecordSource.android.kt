@@ -22,7 +22,7 @@ import kotlin.time.Duration
 /**
  * Android: `DnsResolver.rawQuery` on the default network (API 29 and up), so the lookup goes through the system's resolver
  * and its Private DNS setting. Below API 29 there is no public way to ask for a record type, and a resolver of our own
- * reading `LinkProperties.dnsServers` would bypass Private DNS: every lookup counts as failed there.
+ * reading `LinkProperties.dnsServers` would bypass Private DNS: the engine looks nothing up there ([platformAsksHttpsRecords]).
  */
 @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal actual suspend fun platformHttpsQuery(
@@ -40,6 +40,9 @@ internal actual suspend fun platformHttpsQuery(
             httpsRecordsOf(KslDnsAnswer.Message(answer), name) { context.ensureActive() }
         }
     }
+
+/** `DnsResolver` is there from API 29. */
+internal actual val platformAsksHttpsRecords: Boolean get() = Build.VERSION.SDK_INT >= 29
 
 /**
  * Where DnsResolver runs the callback, which hands the answer on: a background thread. DnsResolver posts its callbacks
