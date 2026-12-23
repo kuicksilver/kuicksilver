@@ -4182,6 +4182,8 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2StreamReleas
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2StreamReleaseTest.negative_aReleaseThatThrowsIsLoggedNotThrown
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2StreamReleaseTest.negative_aReleaseThatThrowsUnderACancellationIsSuppressedUnderIt
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2cPrefaceCheckTest.aPrefaceThatArrivesOctetByOctet
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2cPrefaceCheckTest.negative_aCancelledCallerIsNotToldThatNothingIsThere
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2cPrefaceCheckTest.negative_aFailedInputHasNothingAtOnce
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2cPrefaceCheckTest.negative_anInputThatEndsInsideThePreface
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2cPrefaceCheckTest.negative_theFirstOctetThatDiffersDecides
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2cPrefaceCheckTest.thePrefaceAndWhatFollowsStayUnread
