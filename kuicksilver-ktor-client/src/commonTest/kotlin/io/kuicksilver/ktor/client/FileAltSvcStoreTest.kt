@@ -296,19 +296,29 @@ class FileAltSvcStoreTest {
     /**
      * A store file is read up to 8 MiB, which a full store never reaches (8000 records of bounded fields): the records before
      * the limit are kept, the rest of a larger file, and the line the limit cuts, are not read. Before, a file over the limit
-     * was dropped whole.
+     * was dropped whole. Reading writes nothing: the file keeps its bytes until something changes.
      */
     @Test fun negative_oversizedAltSvcStoreFileIsReadUpToTheLimit() {
         val p = tmp()
         SystemFileSystem.sink(p).buffered().use { sink ->
+            sink.writeString("network\t6e31\n")
             sink.writeString("https://a:443\th3\t\t443\t${now + 60_000}\t0\n")
             val junk = "x".repeat(1 shl 20)
             repeat(FileAltSvcStore.MAX_FILE_BYTES / (1 shl 20)) { sink.writeString(junk) }
             sink.writeString("\nhttps://b:443\th3\t\t443\t${now + 60_000}\t0\n")
         }
+        val size = SystemFileSystem.metadataOrNull(p)!!.size
         val s = FileAltSvcStore(p) { now }
         assertEquals(1, s.get("https://a:443").size, "the records before the limit")
         assertTrue(s.get("https://b:443").isEmpty(), "past the limit")
+        assertEquals("n1", s.networkId)
+        assertEquals(size, SystemFileSystem.metadataOrNull(p)!!.size, "reading the file changed it")
+        val deferred = FileAltSvcStore(p) { now }.apply { deferWrites = true }
+        assertEquals("n1", deferred.networkId)
+        assertNull(deferred.takePendingWrite(), "reading the file left a write")
+        // what the load left out is still removed from the file by a clear (RFC 7838 section 9.4)
+        s.clear()
+        assertEquals("network\t6e31\n", SystemFileSystem.source(p).buffered().use { it.readString() })
     }
 
     /**

@@ -88,7 +88,7 @@ public class FileAltSvcStore(
     /** Reads the file before the store's first use: every member that reads or changes the content calls it first. */
     private fun ensureLoaded() {
         if (loaded) return
-        loaded = true // first: the load sets [networkId], which comes back here
+        loaded = true
         load()
     }
 
@@ -131,20 +131,23 @@ public class FileAltSvcStore(
     /** A snapshot was taken within [RETRY_MILLIS]: its write is about to run, or failed on a file that will hardly take the next. */
     private fun triedLately(): Boolean = snapshotAt?.let { clock() - it in 0 until RETRY_MILLIS } ?: false
 
+    /** The value of [networkId]; [load] sets it here, as reading the file is no change to write. */
+    private var network: String? = null
+
     /**
      * Kept in the file as its first line (`network`, a tab, the id's UTF-8 bytes in hex), when the id has at most 255 bytes; a
      * file without that line, or with a damaged one, has none (and the network counts as unknown after a restart).
      */
     @ExperimentalKuicksilverApi
-    override var networkId: String? = null
+    override var networkId: String?
         get() {
             ensureLoaded()
-            return field
+            return network
         }
         set(value) {
             ensureLoaded()
-            if (field == value) return
-            field = value
+            if (network == value) return
+            network = value
             if (map.isNotEmpty() || persisted.isNotEmpty() || behind) changed()
         }
 
@@ -193,7 +196,7 @@ public class FileAltSvcStore(
         val text =
             buildString {
                 // an id too long for its line's bound is not kept on disk: after a restart the network counts as unknown
-                networkId?.encodeToByteArray()?.takeIf { it.size <= MAX_FIELD }?.let { append("$NETWORK_RECORD\t${it.toHexString()}\n") }
+                network?.encodeToByteArray()?.takeIf { it.size <= MAX_FIELD }?.let { append("$NETWORK_RECORD\t${it.toHexString()}\n") }
                 for ((origin, entries) in map) {
                     for (e in entries) {
                         append(
@@ -230,7 +233,7 @@ public class FileAltSvcStore(
             } // an unreadable file is an empty store
         val records =
             lines.firstOrNull()?.split('\t')?.takeIf { it.size == 2 && it[0] == NETWORK_RECORD }?.let { f ->
-                networkId = networkOf(f[1])
+                network = networkOf(f[1])
                 lines.drop(1) // the network line is no record: it does not cost the last one
             } ?: lines
         for (line in records.take(maxLines)) {
