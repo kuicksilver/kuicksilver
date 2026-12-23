@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, HTTPS records: while a cached HTTP/3 alternative is marked broken, a call goes to the records' endpoints in
+  their order (RFC 9460 section 3) and over HTTP/3 where they offer it. It went over TCP to the first endpoint with TCP, or
+  to the origin, past endpoints whose HTTP/3 worked.
 - Ktor client, HTTPS records: when a cached HTTP/3 alternative answers 421, the call goes on to the records' endpoints in
   their order (RFC 9460 section 3), the one that would have been the alternative's TCP side included. It was left out, and
   with ECH in every record the call could fail for want of an endpoint.

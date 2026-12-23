@@ -2098,6 +2098,8 @@ internal class KuicksilverEngine(
             }
             failedAlone.clear()
         }
+        // the mark an alternative was passed over for: what the diagnostics say when the origin serves the call over TCP
+        var skippedAlternative: FallbackReason? = null
         val queue = ArrayDeque(attempts.map { it to false })
         while (queue.isNotEmpty()) {
             val (a, last) = queue.removeFirst()
@@ -2119,11 +2121,16 @@ internal class KuicksilverEngine(
                     // to learn it (h3Alone)
                     ?.takeIf { !webSocket || tcpDns == null || h3.canConnectProtocol(it) }
             if (h3t == null && tcpDns == null) continue
-            if (h3t != null && tcpDns == null && !last && h3.existing(h3t) == null &&
-                altSvcLock.withLock { brokenAltSvc.brokenReason(originKey(url), "${h3t.host}:${h3t.port}") } != null
-            ) {
-                if (noOtherPath) queue.addLast(a to true)
-                continue
+            // a marked endpoint over QUIC alone, or a marked Alt-Svc alternative when the records have endpoints: they are
+            // tried in their order (section 3), where the alternative's TCP side would take the request to the first one's
+            // TCP although its HTTP/3 may work. A dual endpoint's own mark is read by the race
+            if (h3t != null && !last && if (tcpDns == null) h3.existing(h3t) == null else a.altSvc && originEndpoints.isNotEmpty()) {
+                val broken = altSvcLock.withLock { brokenAltSvc.brokenReason(originKey(url), "${h3t.host}:${h3t.port}") }
+                if (broken != null) {
+                    if (a.altSvc) skippedAlternative = broken
+                    if (noOtherPath) queue.addLast(a to true)
+                    continue
+                }
             }
             config.recordsEndpointForTest?.invoke((a.h3 ?: a.tcp)?.host ?: url.host, phase.left())
             if (phase.spent()) {
@@ -2217,6 +2224,7 @@ internal class KuicksilverEngine(
             )
         }
         if (toOrigin != null) return toOrigin().also { markFailedAlone() }
+        if (skippedAlternative != null && !misdirected) d.brokenSince = skippedAlternative
         val r =
             tcp(
                 data,
@@ -2224,6 +2232,7 @@ internal class KuicksilverEngine(
                 when {
                     alt != null && webSocket && !misdirected -> ProtocolReason.WebSocket
                     reason != null -> reason
+                    skippedAlternative != null && !misdirected -> ProtocolReason.BrokenAlternative
                     else -> ProtocolReason.NoAlternative
                 },
                 d,
