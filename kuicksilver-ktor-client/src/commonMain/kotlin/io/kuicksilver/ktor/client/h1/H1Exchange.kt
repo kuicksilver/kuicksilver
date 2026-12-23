@@ -111,7 +111,6 @@ internal suspend fun writeHeaders(
     val contentLength = framingLength(request)
     val hasContent = contentBody !is OutgoingContent.NoContent
     val transferEncoding = if (hasContent) chunkedTransferEncoding(request) else null
-    val expected = headers[HttpHeaders.Expect]
 
     try {
         // The authority without userinfo (RFC 9110 section 4.2.4: a sender MUST NOT generate it in a target URI), the
@@ -145,7 +144,7 @@ internal suspend fun writeHeaders(
         mergeRequestFields(request) { key, value ->
             // the engine's own lines (above and below), whatever case the application spelled the name in (RFC 9110
             // section 5.1): one line each, and never Content-Length next to Transfer-Encoding (RFC 9112 section 6.2)
-            if (key.equals(HttpHeaders.ContentLength, true) || key.equals(HttpHeaders.Expect, true)) return@mergeRequestFields
+            if (key.equals(HttpHeaders.ContentLength, true)) return@mergeRequestFields
             if (key.equals(HttpHeaders.TransferEncoding, true)) return@mergeRequestFields // the framing below
             if (key.equals(HttpHeaders.Host, true)) return@mergeRequestFields // the line above
             if (ownPriority != null && key.equals("Priority", true)) return@mergeRequestFields
@@ -156,6 +155,10 @@ internal suspend fun writeHeaders(
             if (webSocketKey != null && key.equals(HttpHeaders.SecWebSocketKey, true)) return@mergeRequestFields
             if (key.equals(HttpHeaders.Connection, true)) {
                 connection = connection?.let { "$it, $value" } ?: value
+                return@mergeRequestFields
+            }
+            if (key.equals(HttpHeaders.Expect, true)) {
+                sentExpectation(request, value)?.let { builder.headerLine(HttpHeaders.Expect, it) }
                 return@mergeRequestFields
             }
             if (key.equals(HttpHeaders.TE, true)) sendsTe = true
@@ -172,7 +175,6 @@ internal suspend fun writeHeaders(
         ownPriority?.let { p -> PriorityField.format(p)?.let { builder.headerLine("Priority", it) } }
 
         transferEncoding?.let { builder.headerLine(HttpHeaders.TransferEncoding, it) }
-        if (expected != null && expectsContinue(request)) builder.headerLine(HttpHeaders.Expect, expected)
 
         builder.emptyLine()
         output.writePacket(builder.build())
@@ -182,12 +184,59 @@ internal suspend fun writeHeaders(
     }
 }
 
-/** Whether the request goes out with its Expect field: only with a body, which then waits for the server's answer. */
+/**
+ * Whether the request goes out with a 100-continue expectation: only with content, which then waits for the server's
+ * answer, and not on the request sent again after a 417 to it. That expectation alone: "The only expectation defined by
+ * this specification is "100-continue"" (RFC 9110 section 10.1.1, in any case), so for another one the content does not
+ * wait and a 417 is the call's answer.
+ */
 internal fun expectsContinue(request: HttpRequestData): Boolean =
-    request.headers[HttpHeaders.Expect] != null && request.body.unwrap() !is OutgoingContent.NoContent &&
-        !request.attributes.contains(ExpectationFailedKey)
+    request.headers.getAll(HttpHeaders.Expect)?.any { line -> expectationsOf(line).any(::isContinue) } == true &&
+        !request.attributes.contains(ExpectationFailedKey) &&
+        declaredContentLength(request) != "0"
 
-/** Set on a request answered with 417 to its `Expect: 100-continue`: it is sent again without the field. */
+/**
+ * The Expect value [value] of [request] as it goes out, over every protocol: as given, but without its 100-continue member
+ * when the request does not expect that ([expectsContinue]; RFC 9110 section 10.1.1: "A client MUST NOT generate a
+ * 100-continue expectation in a request that does not include content"). Null when nothing is left of it. Any other
+ * expectation is a condition the application set and always goes out.
+ */
+internal fun sentExpectation(
+    request: HttpRequestData,
+    value: String,
+): String? {
+    if (expectsContinue(request)) return value
+    val all = expectationsOf(value)
+    val kept = all.filterNot(::isContinue)
+    return if (kept.size == all.size) value else kept.joinToString(", ").ifEmpty { null }
+}
+
+private fun isContinue(expectation: String): Boolean = expectation.equals("100-continue", ignoreCase = true)
+
+/**
+ * The members of an Expect value: `#expectation`, `expectation = token [ "=" ( token / quoted-string ) parameters ]` (RFC
+ * 9110 section 10.1.1), so a comma inside a quoted string separates nothing.
+ */
+private fun expectationsOf(value: String): List<String> {
+    val out = ArrayList<String>()
+    val member = StringBuilder()
+    var quoted = false
+    var escaped = false
+    for (c in "$value,") {
+        if (c == ',' && !quoted) {
+            member.trim(' ', '\t').let { if (it.isNotEmpty()) out += it.toString() }
+            member.clear()
+            continue
+        }
+        if (c == '"' && !escaped) quoted = !quoted
+        escaped = quoted && c == '\\' && !escaped
+        member.append(c)
+    }
+    if (member.isNotEmpty()) out += member.toString().removeSuffix(",") // a quoted string that never ends
+    return out
+}
+
+/** Set on a request answered with 417 to its `Expect: 100-continue`: it is sent again without that expectation. */
 internal val ExpectationFailedKey = io.ktor.util.AttributeKey<Unit>("kuicksilver.ExpectationFailed")
 
 /**

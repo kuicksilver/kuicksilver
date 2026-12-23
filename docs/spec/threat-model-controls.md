@@ -480,7 +480,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>209 controls in 61 test classes</summary>
+<details><summary>213 controls in 62 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
@@ -491,6 +491,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ClientWebTransportTest`: `negative_proxyRefused`
 - `DeclaredLengthOutputTest`: `negative_aFlushPastTheLengthHandsNothingOn`, `negative_aNegativeLengthIsRefused`, `negative_anEndBeforeTheLengthFailsTheInnerChannel`, `negative_anEndPastTheLengthFails`, `negative_anEndWithUnflushedBytesShortOfTheLengthFails`, `negative_zeroLengthTakesNoByte`
 - `EarlyDataTest`: `negative_the425CarriesTheServersOwnFields`
+- `ExpectFieldTest`: `negative_h1A417ToAnotherExpectationIsTheAnswer`, `negative_h2A417ToAnotherExpectationIsTheAnswer`, `negative_h3A417ToAnotherExpectationIsTheAnswer`, `negative_onlyTheContinueExpectationIsWaitedForAndDropped`
 - `FieldListsTest`: `negative_elementsSurviveEmptyElementsOwsAndLineSplits`
 - `H1AfterResponseTest`: `negative_connectionListsFollowTheListRules`
 - `H1CancelledBodyCopyTest`: `negative_aChunkedRequestBodyCutInsideAChunkFailsForTheHandler`, `negative_aContentLengthRequestBodyCutByACancellationFailsForTheHandler`
@@ -638,7 +639,6 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 <details><summary>120 controls in 35 test classes</summary>
 
-- `(no test)`: `negative_aMarkWhileTheRouteIsRefusedDoesNotProlongThePeriod`, `negative_theStreamsOfOneRefusalMarkTheRouteOnce`
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`
 - `ContentQueueTest`: `negative_smallPiecesDoNotEachHoldAnArray`
@@ -654,6 +654,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H2FieldTextTest`: `negative_aSectionIsMeasuredInOctets`
 - `H2InteropTest`: `negative_tls12RenegotiationIsAProtocolError`
 - `H2ReceiveCreditTest`: `negative_contentIsCreditedAsItIsReadNotAsItArrives`, `negative_contentOfACancelledResponseIsNotHeld`, `negative_contentOfAResetRequestIsNotHeld`, `negative_contentOfAResetResponseIsNotHeld`, `negative_unreadContentOfSmallFramesTakesMemoryByItsBytes`
+- `H2RefusedRoutesTest`: `negative_aMarkWhileTheRouteIsRefusedDoesNotProlongThePeriod`, `negative_theStreamsOfOneRefusalMarkTheRouteOnce`
 - `H2ResponseStatusTest`: `negative_aStatusThatIsNotThreeDigitsIsMalformed`
 - `H2RuntimeTest`: `negative_aMalformedResponseIsResetBeforeItsFailureWakesAnyone`, `negative_aResponseHeadAboveTheListSizeIsResetBeforeItsFailureWakesAnyone`, `negative_invalidResponseFieldsAreNeverSent`, `negative_ownTrailersRefuseHostAndContentLength`, `negative_trailersOnAReleasedStreamStartNoRequest`
 - `H2ServerBodyCancelTest`: `negative_aMalformedRequestIsResetAlsoAfterItsBodyWasCancelled`

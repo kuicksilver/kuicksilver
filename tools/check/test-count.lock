@@ -3119,6 +3119,10 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfi
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.negative_proxyTlsBlockIsCheckedWhenTheEngineIsCreated
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.negative_quicConfigurationsAreTls13OnlyUnderTheDefault
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.negative_serverNameIsLowerCaseOnEveryTransport
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ExpectFieldTest.negative_h1A417ToAnotherExpectationIsTheAnswer
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ExpectFieldTest.negative_h2A417ToAnotherExpectationIsTheAnswer
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ExpectFieldTest.negative_h3A417ToAnotherExpectationIsTheAnswer
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ExpectFieldTest.negative_onlyTheContinueExpectationIsWaitedForAndDropped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.entriesSurviveANewInstance
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.expiredAndMalformedLinesAreDroppedOnLoad
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.identicalPutDoesNotRewrite

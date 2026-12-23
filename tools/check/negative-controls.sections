@@ -860,6 +860,7 @@
 3.10 negative_group_append_bounds
 3.2 negative_groupingLostPacketsOfDistinctControllersIsLinear
 3.9 negative_groups_without_overlap_handshake_failure
+3.20 negative_h1A417ToAnotherExpectationIsTheAnswer
 3.23.2 negative_h1CertificateChosenBySniIsTheOneChecked
 3.23.2 negative_h1HostTheCertificateDoesNotNameGets421
 3.23.2 negative_h1HostsTheCertificateDoesNotName
@@ -870,6 +871,7 @@
 3.23.2 negative_h1MisdirectedWithExpectContinueSendsNo100AndCloses
 3.23.2 negative_h1RequestForAnotherSniPolicyOnStrictConnectionGets421
 3.23.2 negative_h1RequestForStricterSniPolicyOnLaxConnectionGets421
+3.20 negative_h2A417ToAnotherExpectationIsTheAnswer
 3.20.1 negative_h2BytesAfterTheServersCloseAreDropped
 3.23.2 negative_h2CoalescedRequestGets421AndConnectionStaysUsable
 3.6 negative_h2CoalescesOnlyHostsWithEqualPins
@@ -878,6 +880,7 @@
 3.23 negative_h2HeaderSectionOverTheFieldLimitGets431
 3.23.2 negative_h2HttpSchemeOnTlsConnectionIsChecked
 3.23.2 negative_h2RequestForAnotherSniPolicyGets421
+3.20 negative_h3A417ToAnotherExpectationIsTheAnswer
 3.20.1 negative_h3BytesAfterTheClientsCloseAreDroppedNotBuffered
 3.20.1 negative_h3BytesAfterTheServersCloseAreDropped
 3.2 negative_h3ClientWithoutFinIsStoppedWithNoErrorAfterTheCloseWait
@@ -1132,6 +1135,7 @@
 3.17 negative_onlyAsManyStalledStreamsAsCriticalTypesAreMissingAreSpared
 3.17 negative_onlyDigitsAreALength
 3.20 negative_onlyFieldContentIsAValue
+3.20 negative_onlyTheContinueExpectationIsWaitedForAndDropped
 3.20.1 negative_onlyTheNewestOfTooManyPingsIsAnsweredAndTheOthersAreLeftToTheSession
 3.23 negative_onlyThePrefaceSettingsIsFree
 3.20 negative_onlyTokensAreMethods

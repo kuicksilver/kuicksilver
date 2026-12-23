@@ -1702,6 +1702,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: a server that answers HTTP_1_1_REQUIRED keeps its route on HTTP/1.1 for the documented time, 5 minutes
   after the first refusal, however many requests met that refusal. Each of them counted as a new one, so a refusal of a
   whole connection could keep the route on HTTP/1.1 for up to 2 days.
+- Ktor client, HTTP/1.1, HTTP/2 and HTTP/3: an expectation other than `100-continue` in a request's `Expect` field is the
+  application's own condition (RFC 9110 section 10.1.1). It goes out as given, with or without content, the content does
+  not wait for it, and a 417 to it is the call's answer. The engine took every `Expect` value for `100-continue`: it held
+  the content back and sent the request again without the condition. A request with an empty body no longer expects a 100.
 
 ### Security
 
