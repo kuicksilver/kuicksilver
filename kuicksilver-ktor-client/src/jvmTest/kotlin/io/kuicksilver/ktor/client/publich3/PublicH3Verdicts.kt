@@ -691,20 +691,40 @@ internal fun isTlsTransportClosure(
     return isTransportCauseChain(cause, depth)
 }
 
+/** How far a handshake got that did not complete, by whether the server sent anything at all. */
+private fun progressOf(answered: Boolean): QuicHandshakeProgress =
+    if (answered) QuicHandshakeProgress.HandshakeStarted else QuicHandshakeProgress.NoPacketReceived
+
 /**
- * The evidence of a connection of an attempt that ended with [end]: as [evidenceOf], except that a connection our client
- * closed before any packet came ([answered] false: a handshake it gave up) says that the server was silent, not that our
- * client judged what it sent.
+ * The evidence of a connection of an attempt that ended with [end], null while it is open. A handshake that did not
+ * complete ([completed]) and that a timer or our client's own close ended is judged by whether the server [answered]: any
+ * byte of it counts, also one our client could not open, which is what a defect of our client's keys looks like.
  */
 internal fun evidenceOfEnd(
-    end: QuicException.ConnectionLost,
+    end: QuicException.ConnectionLost?,
     answered: Boolean,
+    completed: Boolean,
     stalledAfterHandshake: Boolean,
+): Evidence {
+    val gaveUp = end is QuicException.ConnectionLost.ApplicationClosed && end.initiator == Initiator.Local
+    if (end == null || (!completed && gaveUp)) return Evidence.ConnectTimeout(progressOf(answered))
+    val e = evidenceOf(end, null, stalledAfterHandshake)
+    return if (e is Evidence.QuicTimeout && e.kind == TimeoutKind.Handshake) e.copy(progress = progressOf(answered)) else e
+}
+
+/**
+ * [e], where it says that no packet came, corrected when a handshake of the attempt was [answered] all the same: the
+ * client's diagnostics count the packets it could open.
+ */
+internal fun correctedBy(
+    e: Evidence,
+    answered: Boolean,
 ): Evidence =
-    if (!answered && end is QuicException.ConnectionLost.ApplicationClosed && end.initiator == Initiator.Local) {
-        Evidence.ConnectTimeout(QuicHandshakeProgress.NoPacketReceived)
-    } else {
-        evidenceOf(end, null, stalledAfterHandshake)
+    when {
+        !answered -> e
+        e is Evidence.ConnectTimeout && e.quicProgress == QuicHandshakeProgress.NoPacketReceived -> e.copy(quicProgress = progressOf(true))
+        e is Evidence.QuicTimeout && e.kind == TimeoutKind.Handshake -> e.copy(progress = progressOf(true))
+        else -> e
     }
 
 /**

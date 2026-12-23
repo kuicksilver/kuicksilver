@@ -20,6 +20,7 @@ import io.kuicksilver.quic.PathValidationException
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.ZeroRttOutcome
 import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.VerifyReason
 import kotlinx.coroutines.awaitCancellation
@@ -65,10 +66,56 @@ class PublicH3VerdictsTest {
     /** With UDP blocked the client gives its handshake up itself, with an application close: nothing came to be judged. */
     @Test fun aHandshakeTheClientGaveUpUnansweredIsAWarning() {
         val givenUp = QuicException.ConnectionLost.ApplicationClosed(0, "connect cancelled", Initiator.Local)
-        assertEquals(Verdict.Warn, verdict(evidenceOfEnd(givenUp, answered = false, stalledAfterHandshake = false)))
-        assertEquals(Verdict.Fail, verdict(evidenceOfEnd(givenUp, answered = true, stalledAfterHandshake = false)))
+        val timeout = QuicException.ConnectionLost.Timeout(TimeoutKind.Handshake, 15.seconds)
+        for (end in listOf(givenUp, timeout, null)) {
+            assertEquals(Verdict.Warn, verdict(evidenceOfEnd(end, answered = false, completed = false, stalledAfterHandshake = false)))
+            assertEquals(Verdict.Fail, verdict(evidenceOfEnd(end, answered = true, completed = false, stalledAfterHandshake = false)))
+        }
+        // after the handshake a close of ours judges what the server sent
+        assertEquals(Verdict.Fail, verdict(evidenceOfEnd(givenUp, answered = true, completed = true, stalledAfterHandshake = false)))
         val internal = QuicException.ConnectionLost.Internal("loop failed")
-        assertEquals(Verdict.Fail, verdict(evidenceOfEnd(internal, answered = false, stalledAfterHandshake = false)))
+        assertEquals(Verdict.Fail, verdict(evidenceOfEnd(internal, answered = false, completed = false, stalledAfterHandshake = false)))
+    }
+
+    /** The client's diagnostics count the packets it opened: bytes the server sent correct them. */
+    @Test fun negative_anAnswerTheClientCouldNotOpenIsNoSilence() {
+        val none = QuicHandshakeProgress.NoPacketReceived
+        for (e in listOf(Evidence.ConnectTimeout(none), Evidence.QuicTimeout(TimeoutKind.Handshake, none))) {
+            assertEquals(Verdict.Warn, verdict(correctedBy(e, answered = false)))
+            assertEquals(Verdict.Fail, verdict(correctedBy(e, answered = true)))
+        }
+        // a TCP connect timeout, an idle timeout and a name lookup say nothing about a handshake
+        for (e in listOf(Evidence.ConnectTimeout(null), Evidence.QuicTimeout(TimeoutKind.Idle, null), Evidence.NameLookup("none"))) {
+            assertEquals(e, correctedBy(e, answered = true))
+        }
+    }
+
+    @Test fun theZeroRttVerdictNamesItsCause() {
+        fun judge(
+            outcome: ZeroRttOutcome?,
+            vararg attempts: ResumptionAttempt,
+            tickets: Int = 1,
+        ) = judgeZeroRtt(outcome, tickets, attempts.toList(), "v4")
+        val proven = ResumptionAttempt("v4", mayResume = true, mayGoEarly = true)
+        val new = ResumptionAttempt("v4", mayResume = true, mayGoEarly = false)
+        val left = ResumptionAttempt("v4", mayResume = false, mayGoEarly = false)
+        val other = ResumptionAttempt("v6", mayResume = true, mayGoEarly = false)
+        assertEquals(Judged.pass("early data accepted"), judge(ZeroRttOutcome.Accepted, proven))
+        val waited = judge(ZeroRttOutcome.Accepted, new)
+        assertEquals(Verdict.Pass, waited.verdict)
+        assertTrue("v4 had not answered on this network before" in waited.reason, waited.reason)
+        assertEquals(Verdict.NotApplicable, judge(ZeroRttOutcome.Rejected, proven).verdict)
+        for ((j, verdict, words) in listOf(
+            Triple(judge(null, proven, tickets = 0), Verdict.NotApplicable, "no session ticket came"),
+            Triple(judge(null, proven), Verdict.NotApplicable, "the server's ticket allows no early data"),
+            Triple(judge(null, new), Verdict.NotApplicable, "the server's ticket allows no early data"),
+            Triple(judge(null, other, proven), Verdict.Warn, "the ticket went to v6"),
+            Triple(judge(null, other.copy(mayResume = false), left), Verdict.Warn, "kept for an address that answered before"),
+            Triple(judge(null, other), Verdict.Warn, "no address of its race"),
+        )) {
+            assertEquals(verdict, j.verdict, j.reason)
+            assertTrue(words in j.reason, j.reason)
+        }
     }
 
     @Test fun aServerCloseFailsOnlyWithACodeThatBlamesTheClient() {

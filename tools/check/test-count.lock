@@ -3927,6 +3927,11 @@ kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.SvcbFuzzTest
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.TransferCodingVerdictTest.negative_aLongQuotedStringAndManyParametersDoNotOverflow
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.TransferCodingVerdictTest.theListGrammarDecides
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.h1.FirstContactDeadlineRaceTest.negative_aBodyReadAsTheDeadlineFiresIsKept
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3ProbeTest.negative_anUnreadableAnswerFailsAtTheHandshakeTimeout
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3ProbeTest.negative_anUnreadableAnswerFailsBesideASilentAddress
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3ProbeTest.negative_anUnreadableAnswerFailsTheAltSvcCheck
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3ProbeTest.negative_anUnreadableAnswerFailsTheHttp3Check
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3ProbeTest.silenceIsAWarningInBothChecks
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.aCertificateTheServerLetLapseWarnsOneWeRejectWronglyFails
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.aClosedByteChannelPassesTheWalkOnButDecidesNothing
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.aConnectionEndWithoutGoAwayOverANonTransportCauseFails
