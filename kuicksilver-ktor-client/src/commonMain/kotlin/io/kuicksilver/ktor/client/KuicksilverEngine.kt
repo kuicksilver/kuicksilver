@@ -35,6 +35,8 @@ import io.kuicksilver.ktor.client.h1.H1Pool
 import io.kuicksilver.ktor.client.h1.SpinLock
 import io.kuicksilver.ktor.client.h1.isCredentialRefusal
 import io.kuicksilver.ktor.client.h1.monotonicMillis
+import io.kuicksilver.ktor.client.h3.AttemptNetwork
+import io.kuicksilver.ktor.client.h3.H3NetworkKey
 import io.kuicksilver.ktor.client.h3.H3NoBrokenMarkKey
 import io.kuicksilver.ktor.client.h3.H3NotSent
 import io.kuicksilver.ktor.client.h3.H3Pool
@@ -295,8 +297,8 @@ internal class KuicksilverEngine(
 
     init {
         // a stall marks the alternatives of the requests on the connection, also one found while a response body was read
-        h3.stallMarker = { stall, keys ->
-            for (k in keys) markStalled(stall, k.substringBefore('|'), k.substringAfter('|'))
+        h3.stallMarker = { stall, keys, network ->
+            for (k in keys) markStalled(stall, k.substringBefore('|'), k.substringAfter('|'), network.epoch)
         }
         // a connection that carried a whole exchange and ended without ever stalling walks a stall's backoff one level down
         h3.exchangeCompleted = { k ->
@@ -357,6 +359,25 @@ internal class KuicksilverEngine(
     ): Marked {
         val fresh = !brokenAltSvc.isBroken(origin, alt)
         return Marked(reason, brokenAltSvc.markBroken(origin, alt, reason), brokenAltSvc.epoch, fresh)
+    }
+
+    /**
+     * [markBrokenLocked] and its report, for a failure of an attempt that ran on [network] ([H3Pool.networkEpoch]); false
+     * without a mark when the network changed since: the change forgot the marks, and a failure on the network before says
+     * nothing of HTTP/3 on this one (the engine's mark rule, docs/spec/endpoint-selection.md).
+     */
+    private suspend fun markBroken(
+        origin: String,
+        alt: String,
+        reason: FallbackReason,
+        network: Long,
+    ): Boolean {
+        val marked =
+            altSvcLock.withLock {
+                if (network == h3.networkEpoch) markBrokenLocked(origin, alt, reason) else null
+            } ?: return false
+        reportMark(origin, alt, marked)
+        return true
     }
 
     /**
@@ -1200,6 +1221,7 @@ internal class KuicksilverEngine(
                     if (networkSeen) {
                         if (id != lastNetwork) {
                             brokenAltSvc.onNetworkChanged()
+                            h3.networkEpoch++
                             changed = true
                             storeBehind = true
                             storeCompares = false
@@ -1520,9 +1542,10 @@ internal class KuicksilverEngine(
         // A 0-RTT connection is usable before its handshake, but on a network where QUIC was never seen working it must
         // complete the handshake to win (as Chromium requires confirmation there): a path that drops UDP then loses to
         // HTTP/1.1 at once instead of holding the request until the connect timeout
+        val attempt = h3.newAttempt()
         val h3Attempt =
             setupScope.async {
-                h3.connection(t, data, dns).also { if (!confirmed) it.quic.awaitHandshake() }
+                h3.connection(t, data, dns, attempt).also { if (!confirmed) it.quic.awaitHandshake() }
             }
         var bothFailedH3: Throwable? = null
         val result =
@@ -1533,7 +1556,7 @@ internal class KuicksilverEngine(
             } catch (e: CancellationException) {
                 // the call was cancelled while its setups ran: the QUIC one goes on without it, so its outcome still has
                 // an owner (it confirms QUIC or marks the alternative, as after a lost race) and close() can end it
-                settleLostQuic(h3Attempt, network, origin, alt, capped)
+                settleLostQuic(h3Attempt, network, origin, alt, capped, attempt)
                 throw e
             } catch (e: Throwable) {
                 // both setups failed: the TCP failure is the call's, HTTP/3's is in it (suppressed) and in the diagnostics
@@ -1553,7 +1576,7 @@ internal class KuicksilverEngine(
                 val marks =
                     h3Failure != null && h3Failure !is CancellationException && !isTransientRefusal(h3Failure) &&
                         !resumptionOnly(h3Failure) && !timeoutUnderCap(h3Failure, capped)
-                throw EndpointUnreachable(e, marks, h3Failure)
+                throw EndpointUnreachable(e, marks, h3Failure, attempt.epoch)
             }
         // the TCP side is HTTP/2 when the server picked h2 in ALPN
         val winner =
@@ -1593,7 +1616,7 @@ internal class KuicksilverEngine(
             }
 
             Protocol.H1 -> {
-                settleLostQuic(h3Attempt, network, origin, alt, capped)
+                settleLostQuic(h3Attempt, network, origin, alt, capped, attempt)
                 val lost = result.value as? H1Pool.LostBeforeRequest
                 if (lost != null) {
                     // the TCP setup completed and won; its new HTTP/2 connection was refused before it took the request
@@ -1649,6 +1672,7 @@ internal class KuicksilverEngine(
         alt: String,
         // the setup ran under a capped budget (ConnectBudget.capped): its timeout marks nothing
         capped: Boolean,
+        attempt: AttemptNetwork,
     ) {
         keepLostSetup(h3Attempt)
         // started now, while the call is still in flight (the scope takes it), not when the setup ends: by then the engine
@@ -1661,31 +1685,23 @@ internal class KuicksilverEngine(
                     h3Attempt.getCompletionExceptionOrNull()
                         ?: runCatching { h3Attempt.getCompleted().quic.awaitHandshake() }.exceptionOrNull()
                 ensureActive() // ended by close(): nothing is marked
-                // the mark under the lock; the log line and the event after it, as at the other marks: neither the
-                // logger nor a listener runs under the lock every request's Alt-Svc lookup waits for
-                val marked =
+                if (outcome == null) {
+                    // lost the race, but QUIC works here
                     altSvcLock.withLock {
-                        if (outcome == null) {
-                            // lost the race, but QUIC works here
-                            brokenAltSvc.confirmQuic(network)
-                            rememberSrtt(
-                                origin,
-                                h3Attempt
-                                    .getCompleted()
-                                    .quic.stats.smoothedRtt,
-                            )
-                            null
-                        } else if (outcome !is CancellationException && !isTransientRefusal(outcome) && !resumptionOnly(outcome) &&
-                            !timeoutUnderCap(outcome, capped)
-                        ) {
-                            // a refusal (CONNECTION_REFUSED) is no failure of the alternative: the next call tries it again
-                            val reason = classifyH3Failure(outcome) ?: FallbackReason.Other
-                            markBrokenLocked(origin, alt, reason)
-                        } else {
-                            null
-                        }
+                        brokenAltSvc.confirmQuic(network)
+                        rememberSrtt(
+                            origin,
+                            h3Attempt
+                                .getCompleted()
+                                .quic.stats.smoothedRtt,
+                        )
                     }
-                if (marked != null) reportMark(origin, alt, marked)
+                } else if (outcome !is CancellationException && !isTransientRefusal(outcome) && !resumptionOnly(outcome) &&
+                    !timeoutUnderCap(outcome, capped)
+                ) {
+                    // a refusal (CONNECTION_REFUSED) is no failure of the alternative: the next call tries it again
+                    markBroken(origin, alt, classifyH3Failure(outcome) ?: FallbackReason.Other, attempt.epoch)
+                }
             }
         // also when close() ended it before it ran
         settle.invokeOnCompletion { raceLoserSettledForTest?.invoke() }
@@ -2114,13 +2130,10 @@ internal class KuicksilverEngine(
         // the endpoints over QUIC alone, and those with TCP too whose setups both failed, in this call: marked broken once another way served it (BrokenAltSvc:
         // HTTP/3 failed where another path worked), so the next calls do not wait on them again: only for a failure that
         // says the endpoint does not work (EndpointUnreachable.marks), not for a TargetName that did not resolve
-        val failedAlone = ArrayList<Pair<String, Throwable>>()
+        val failedAlone = ArrayList<Triple<String, Throwable, Long>>()
 
         suspend fun markFailedAlone() {
-            for ((key, e) in failedAlone) {
-                val reason = classifyH3Failure(e) ?: FallbackReason.Other
-                reportMark(originKey(url), key, altSvcLock.withLock { markBrokenLocked(originKey(url), key, reason) })
-            }
+            for ((key, e, on) in failedAlone) markBroken(originKey(url), key, classifyH3Failure(e) ?: FallbackReason.Other, on)
             failedAlone.clear()
         }
         // the mark an alternative was passed over for: what the diagnostics say when the origin serves the call over TCP
@@ -2236,7 +2249,7 @@ internal class KuicksilverEngine(
                     (altKey(h3t.host, h3t.port) != altKey(url.host, url.port) || (a.altSvc && tcpDns != null)) &&
                     dns.resolvedSome(h3t.host)
                 ) {
-                    failedAlone += altKey(h3t.host, h3t.port) to h3Failure
+                    failedAlone += Triple(altKey(h3t.host, h3t.port), h3Failure, e.network)
                 }
             }
         }
@@ -2498,9 +2511,10 @@ internal class KuicksilverEngine(
             kotlin.time.TimeSource.Monotonic
                 .markNow() + data.connectTimeoutMillis(config).milliseconds
         val existing = h3.existing(t)
+        val attempt = h3.newAttempt()
         val conn =
             existing ?: try {
-                h3.connection(t, data, dns).also { it.quic.awaitHandshake() }
+                h3.connection(t, data, dns, attempt).also { it.quic.awaitHandshake() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -2510,6 +2524,7 @@ internal class KuicksilverEngine(
                 throw EndpointUnreachable(
                     e,
                     marks = marksAlternativeBroken(H3NotSent(e)) && !resumptionOnly(e) && !data.timedOutUnderCap(e),
+                    network = attempt.epoch,
                 )
             }
         if (existing == null) h3AloneHandshakeDoneForTest?.invoke()
@@ -2542,7 +2557,7 @@ internal class KuicksilverEngine(
             // a refusal of this client's credentials after its handshake completed (certificate_required one round trip
             // later, H3FailureFacts.refusedUnconfirmed) is the call's answer too, as in the handshake above
             if (cause.isCredentialRefusal()) throw cause
-            throw EndpointUnreachable(cause, marks = marksEndpoint(e, cause, data))
+            throw EndpointUnreachable(cause, marks = marksEndpoint(e, cause, data), network = data.h3Network())
         } catch (e: Throwable) {
             if (e.isCredentialRefusal()) throw e
             // RFC 9110 section 9.2.2, as h3WithFallback: a request that went out goes on to the next endpoint only when it
@@ -2551,7 +2566,7 @@ internal class KuicksilverEngine(
             if ((e is QuicException || e is Http3Exception) && data.claimSentRepeat(data.body.isReplayable())) {
                 val number = data.countRepeat(d.attempts + 1)
                 events.emit("retry") { retry(data, number, e) }
-                throw EndpointUnreachable(e, marks = marksEndpoint(e, e, data))
+                throw EndpointUnreachable(e, marks = marksEndpoint(e, e, data), network = data.h3Network())
             }
             throw e
         }
@@ -2806,20 +2821,20 @@ internal class KuicksilverEngine(
     ) {
         // silence on a connection without its socket says nothing about the alternative
         if (data.attributes.contains(H3NoBrokenMarkKey)) return
-        markStalled(e.stall, originKey(data.url), "${target.host}:${target.port}")
-        d.markedBroken = true
+        d.markedBroken = markStalled(e.stall, originKey(data.url), "${target.host}:${target.port}", data.h3Network())
     }
 
-    /** [alt] of [origin] stalled under [stall]: marked broken by the first of its requests or the pool's monitor ([H3Pool.stallMarker]). */
+    /**
+     * [alt] of [origin] stalled under [stall]: marked broken by the first of its requests or the pool's monitor
+     * ([H3Pool.stallMarker]); false when nothing is marked for the stall, whose connection is one of a [network] before.
+     */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private suspend fun markStalled(
         stall: io.kuicksilver.ktor.client.h3.Stall,
         origin: String,
         alt: String,
-    ) {
-        if (!stall.claim("$origin|$alt")) return
-        reportMark(origin, alt, altSvcLock.withLock { markBrokenLocked(origin, alt, FallbackReason.QuicStalled) })
-    }
+        network: Long,
+    ): Boolean = !stall.claim("$origin|$alt") || markBroken(origin, alt, FallbackReason.QuicStalled, network)
 
     private suspend fun fallbackToH1(
         target: H3Target,
@@ -2866,9 +2881,7 @@ internal class KuicksilverEngine(
         ) {
             val origin = originKey(data.url)
             val alt = "${target.host}:${target.port}"
-            val marked = altSvcLock.withLock { markBrokenLocked(origin, alt, reason) }
-            d.markedBroken = true
-            reportMark(origin, alt, marked)
+            d.markedBroken = markBroken(origin, alt, reason, data.h3Network())
         }
         return r
     }
@@ -2959,7 +2972,12 @@ internal class EndpointUnreachable(
     val marks: Boolean = false,
     /** HTTP/3's own failure where [cause] is TCP's: both setups of an endpoint with both failed. */
     val h3Failure: Throwable? = null,
+    /** The network HTTP/3 failed on ([H3Pool.networkEpoch]), where [marks]. */
+    val network: Long = -1,
 ) : Exception(cause.message, cause)
+
+/** The network ([H3Pool.networkEpoch]) of the connection or setup this request's latest attempt over HTTP/3 took. */
+private fun HttpRequestData.h3Network(): Long = attributes.getOrNull(H3NetworkKey)?.epoch ?: -1
 
 /** The shortest `network { httpsRecordWait }` allowed (RFC 9460 section 5.1). */
 internal val MIN_HTTPS_RECORD_EXTRA_WAIT = kotlin.time.Duration.parse("50ms")

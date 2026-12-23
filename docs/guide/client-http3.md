@@ -252,7 +252,8 @@ failure is reported — the race was the one TCP attempt, there is no second one
 An alternative is marked broken only when HTTP/3 failed while TCP worked (a lost race, or a request that fell
 back to TCP after the HTTP/3 connection failed as a whole: setup, QUIC transport, an HTTP/3 connection error; a
 single stream reset or a malformed response falls back for that request only) — per origin and alternative, never "UDP is blocked" for everything: 5 minutes, doubling up to 2 days, and forgotten when the network changes
-(`network { networkId }`, or the networks `http3 { migration }` follows). Broken alternatives are skipped (straight to TCP).
+(`network { networkId }`, or the networks `http3 { migration }` follows). A setup begun on the network before the change,
+or a connection that has served no call since, marks nothing when it fails. Broken alternatives are skipped (straight to TCP).
 The first alternative marked broken on a network is one Warn line of the engine's logger: `HTTP/3 to <origin> failed
 (<reason>); using TCP for <backoff>. See response.kuicksilverDiagnostics`; a network change arms it again. A server that refuses the QUIC setup with
 `CONNECTION_REFUSED` (it is in `Drain`, stopping, or its accept queue is full: RFC 9000 section 5.2.2) has not shown the

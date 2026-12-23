@@ -30,6 +30,8 @@ the order, the outcome, the marks and the budgets.
   The rule is that a mark says *HTTP/3 failed where another path worked*. Marks are a design rule of this project, after
   Chromium's broken alternative services: RFC 7838 section 2.4 lets a client choose its alternatives but defines no
   marks. The table's "design (marks)" cites it.
+  It says so of the network the failure happened on: a setup begun on another network, or a connection whose last
+  response came on one, marks nothing once the network changed.
 
 ## Failure kinds
 
@@ -135,4 +137,4 @@ to an endpoint or the origin is used first, even when the alternative is marked 
 | R1 | any | the resolution fails or does not answer, non-protected source | as without records: the origin, its full ct | | | | 9460 §3 |
 | R2 | any | the resolution fails or times out, protected source (`Exchange(secure = true)`, `ProtectedSystem`) | none: `IOException`, the call or session is abandoned | | | resolution ≤ ct | 9460 §3.1 |
 | R3 | `http` request | records usable for its `https` URL, no proxy (or one that takes names, with a private resolver: X1, no A or AAAA lookups) | none: a `307` to the `https` URL | | | the resolution's | 9460 §9.5 |
-| N1 | any | the network changed | the records and the marks of the old network are cleared before anything connects | | marks cleared | | 9460 §12; 7838 §2.2 |
+| N1 | any | the network changed | the records and the marks of the old network are cleared before anything connects | | marks cleared, and a failure of a setup or connection of the old network sets none | | 9460 §12; 7838 §2.2 |

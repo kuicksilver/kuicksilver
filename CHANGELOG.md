@@ -191,6 +191,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: after a network change (`network { networkId }`, or the networks `http3 { migration }` follows) an HTTP/3
+  setup or connection of the network before marks no alternative broken any more: the mark stood against the new network,
+  where HTTP/3 had not been tried, for 5 minutes or more. A connection that served a call since the change counts for the
+  new network.
 - Ktor client: a 421 from an HTTP/3 alternative to a WebSocket's Extended CONNECT removes the alternative (RFC 7838 section
   6), as one to a request does, and `http3Fallback` says `MisdirectedRequest`. The alternative stayed, and each later
   WebSocket asked it again.

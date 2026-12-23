@@ -472,6 +472,62 @@ class ClientFallbackTest {
         }
 
     /**
+     * A mark says HTTP/3 failed on the network in use: a call whose HTTP/3 connection failed on one network and which TCP
+     * served on the next one marks nothing there. The same call within one network does ([negative_closeWithoutGoAwayMarksBroken]).
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun negative_aFallbackThatEndsOnAnotherNetworkMarksNothing() =
+        h3Test {
+            kotlinx.coroutines.coroutineScope {
+                val refuseWith = kotlin.concurrent.atomics.AtomicReference<Long?>(null)
+                val asked = CompletableDeferred<Unit>()
+                val answer = CompletableDeferred<Unit>()
+                val (server, ep, port) =
+                    h1AndH3({
+                        routing {
+                            get("/{path?}") {
+                                call.response.header("Alt-Svc", "h3=\":${call.request.local.localPort}\"")
+                                if (call.parameters["path"] == "close-no-error") {
+                                    asked.complete(Unit)
+                                    answer.await()
+                                }
+                                call.respondText("h1")
+                            }
+                        }
+                    }) { p -> refusingH3(refuseWith, null, p) }
+                val origin = "https://127.0.0.1:$port"
+                val network = kotlin.concurrent.atomics.AtomicReference("wifi")
+                try {
+                    testClient(Http3Discovery.Auto, engine = {
+                        http3 { expert { raceHeadStart = RaceHeadStart.NoRace } }
+                        network { networkId = { network.load() } }
+                    }).use { c ->
+                        val engine = c.engine as KuicksilverEngine
+                        c.get("$origin/") // learns h3
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, c.get("$origin/").version)
+                        val call = async { c.get("$origin/close-no-error") }
+                        kotlinx.coroutines.withTimeout(30.seconds) { asked.await() } // HTTP/3 failed, TCP has the request
+                        network.store("cellular")
+                        engine.checkNetwork()
+                        answer.complete(Unit)
+                        val r = call.await()
+                        val d = assertNotNull(r.kuicksilverDiagnostics)
+                        assertEquals(HttpProtocolVersion.HTTP_1_1, r.version, "$d")
+                        assertNotNull(d.h3Failure, "$d")
+                        assertFalse(d.markedBroken, "$d")
+                        assertFalse(engine.brokenAltSvc.isBroken(origin, "127.0.0.1:$port"), "marked by the network before")
+                    }
+                } finally {
+                    answer.complete(Unit)
+                    ep.close()
+                    server.stop(100, 500)
+                    coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
+                }
+            }
+        }
+
+    /**
      * The first alternative marked broken on a network is one Warn line (ADR-0026), which the default logger shows; a
      * second mark on the same network adds none.
      */

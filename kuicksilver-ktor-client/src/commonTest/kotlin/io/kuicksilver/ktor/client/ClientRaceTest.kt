@@ -262,6 +262,43 @@ class ClientRaceTest {
             }
         }
 
+    /**
+     * A mark says HTTP/3 failed on the network in use: a QUIC setup started on the network before says nothing of it, also
+     * for a call of the new network that waited for that setup. A setup of the new network marks as ever.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    @Test
+    fun negative_aSetupOfTheNetworkBeforeMarksNothingOnTheNewOne() =
+        clientTest {
+            tlsH1WithSilentUdp(handler = { _, input, output ->
+                readRequest(input)
+                output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                readRequest(input)
+            }) { port ->
+                val network = MutableStateFlow("wifi")
+                testClient(Http3Discovery.Preferred, engine = {
+                    connectTimeout = 1.seconds
+                    network { networkId = { network.value } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val setupMayRun = CompletableDeferred<Unit>()
+                    val settled = MutableStateFlow(0)
+                    engine.h3.beforeSetupForTest = { setupMayRun.await() }
+                    engine.raceLoserSettledForTest = { settled.update { it + 1 } }
+                    val origin = "https://127.0.0.1:$port"
+                    assertEquals(HttpProtocolVersion.HTTP_1_1, c.get("$origin/1").version) // TCP won, the setup goes on
+                    network.value = "cellular"
+                    assertEquals(HttpProtocolVersion.HTTP_1_1, c.get("$origin/2").version) // waits for that setup too
+                    setupMayRun.complete(Unit)
+                    withTimeout(20.seconds) { settled.first { it == 2 } }
+                    assertEquals(-1, engine.altSvcLevelForTest(origin, "127.0.0.1:$port"), "marked by the network before")
+                    assertEquals(HttpProtocolVersion.HTTP_1_1, c.get("$origin/3").version)
+                    withTimeout(20.seconds) { settled.first { it == 3 } }
+                    assertEquals(0, engine.altSvcLevelForTest(origin, "127.0.0.1:$port"), "the new network's own setup")
+                }
+            }
+        }
+
     private fun following(networks: kotlinx.coroutines.flow.Flow<Any?>) =
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         object : Http3ConnectionMigration {

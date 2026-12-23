@@ -36,6 +36,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.readByteArray
@@ -460,6 +461,49 @@ class ClientH3StallTest {
                     val versions = coroutineScope { (1..4).map { async { c.get(url).version } }.awaitAll() }
                     assertTrue(versions.none { it == HttpProtocolVersion.HTTP_3_0 }, "$versions")
                     assertEquals(1, heard.marked.load())
+                }
+            } finally {
+                s.stop()
+            }
+        }
+
+    /**
+     * A pooled connection of the network before that stalls once the device moved says nothing of the new network: no
+     * mark there, and the next call sets up HTTP/3 on it. A connection that served a call on the new network is one of
+     * its own from then on: its stall marks the alternative.
+     */
+    @Test fun negative_aStallOfTheNetworkBeforeMarksNothingOnTheNewOne() =
+        h3Test {
+            val s = server()
+            val ios = FaultyIos()
+            val heard = Heard()
+            val network = MutableStateFlow("wifi")
+            try {
+                client(ios, heard, block = {
+                    engine {
+                        network { networkId = { network.value } }
+                        http3 { expert { clearAltSvcOnNetworkChange = false } } // the next call tries HTTP/3 at once
+                    }
+                }).use { c ->
+                    val url = "https://127.0.0.1:${s.port}/"
+                    val origin = "https://127.0.0.1:${s.port}"
+                    val alt = "127.0.0.1:${s.port}"
+                    val engine = engineOf(c)
+                    warm(c, url)
+                    ios.cut()
+                    network.value = "cellular"
+                    assertNotEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version, "the connection of the network before stalled")
+                    withTimeout(10.seconds) { engine.h3.stallMonitorsForTest.first { it == 0 } }
+                    assertEquals(-1, engine.altSvcLevelForTest(origin, alt), "marked by the network before")
+                    ios.heal()
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version, "HTTP/3 on the new network")
+                    network.value = "wifi"
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version, "the connection works on this network too")
+                    assertEquals(0, heard.marked.load())
+                    ios.cut()
+                    assertNotEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version)
+                    withTimeout(5.seconds) { heard.markedEvents.receive() }
+                    assertEquals(0, engine.altSvcLevelForTest(origin, alt), "a stall on this network")
                 }
             } finally {
                 s.stop()

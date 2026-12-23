@@ -782,6 +782,24 @@
        ]
       },
       {
+       "name": "ClientRaceTest.negative_aSetupOfTheNetworkBeforeMarksNothingOnTheNewOne",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientRaceTest.kt"
+       ]
+      },
+      {
+       "name": "ClientFallbackTest.negative_aFallbackThatEndsOnAnotherNetworkMarksNothing",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientFallbackTest.kt"
+       ]
+      },
+      {
+       "name": "ClientH3StallTest.negative_aStallOfTheNetworkBeforeMarksNothingOnTheNewOne",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientH3StallTest.kt"
+       ]
+      },
+      {
        "name": "NwPathIdentityTest.negative_sameInterfaceAnotherNetworkIsAnotherIdentity",
        "files": [
         "kuicksilver-quic/src/appleTest/kotlin/io/kuicksilver/quic/NwPathIdentityTest.kt"

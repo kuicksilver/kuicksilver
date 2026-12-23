@@ -2319,6 +2319,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallback
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.firstBrokenAlternativeIsOneWarning
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.h3FailureWithH1SuccessMarksBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.idempotentRetriedOnH1
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.negative_aFallbackThatEndsOnAnotherNetworkMarksNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.negative_closeWithoutGoAwayMarksBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.negative_errorCloseAfterGoAwayMarksBroken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientFallbackTest.negative_fallbackKeepsPins
@@ -2557,6 +2558,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.idleLongLivedResponseIsNoStall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aConnectionThatDiedByIdleTimeoutDoesNotLowerTheBackoff
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aRequestHandedTheConnectionGoesOverTcpAfterTheStallMonitorEnded
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aStallOfTheNetworkBeforeMarksNothingOnTheNewOne
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_aStallThatLastsFailsAtAbandonAfterNotAtTheSocketTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_offWaitsForTheIdleTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3StallTest.negative_stallThresholdsOutOfRangeAreRefused
@@ -2854,6 +2856,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_proxyCredentialsStayOnTheConnect
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_aCallInFlightAtCloseStillSetsUpHttp3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_aCancelledCallsQuicSetupStillMarksTheAlternative
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_aSetupOfTheNetworkBeforeMarksNothingOnTheNewOne
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_callsThatShareAFailedSetupMarkTheAlternativeOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_closeEndsTheQuicSetupOfACancelledCall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.raceResolvesTheNameOnce
