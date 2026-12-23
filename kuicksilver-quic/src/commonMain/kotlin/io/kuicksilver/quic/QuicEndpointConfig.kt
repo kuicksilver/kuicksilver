@@ -147,7 +147,9 @@ public class QuicServerConfig private constructor(
     /**
      * The 0-RTT setup shared by every loop of the endpoints built from this config: the configuration digest and the process's
      * replay register ([ProcessReplayRegister], shared with every other endpoint of the process; keyed with [random] of the
-     * first loop that asks, a CSPRNG in production).
+     * first loop that asks, a CSPRNG in production). With explicit ticket keys an earlier process may have accepted what this
+     * one's register does not know, so early data waits for the register's window to pass ([ProcessReplayRegister.start]);
+     * the generated keys are new in each process.
      */
     internal fun earlySetup(random: Random): ServerEarlyData? {
         if (!acceptEarlyData) return null
@@ -160,6 +162,7 @@ public class QuicServerConfig private constructor(
                 ProcessReplayRegister.get(random),
                 ProcessReplayRegister::now,
                 ProcessReplayRegister::wallMillis,
+                if (tls.sessionTickets.explicitKeys) ProcessReplayRegister.start else null,
             )
         return if (early.compareAndSet(null, made)) made else early.load()
     }
@@ -179,7 +182,8 @@ public class QuicServerConfig private constructor(
         /**
          * Default false. True issues session tickets that allow 0-RTT and accepts early data (RFC 9001 section 4.6): fresh
          * (OpenSSL's ±10 s ticket-age check), once per ticket (the server's replay register) and only for the configuration
-         * that issued the ticket. A connection then reaches `accept()` as soon as its 0-RTT is accepted, before the handshake
+         * that issued the ticket. With explicit ticket keys (`SessionTicketConfig(keys = ...)`) none is accepted in the first 20 s
+         * after the process's first such endpoint started (RFC 9846 section 8.2). A connection then reaches `accept()` as soon as its 0-RTT is accepted, before the handshake
          * completes: early data can still be a replay, so the application acts on anything not safe to repeat only after
          * `QuicConnection.awaitHandshake()`. Not with client certificates. A Ktor server sets it from
          * `http3 { earlyData { enabled } }`.

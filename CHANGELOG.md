@@ -1196,6 +1196,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- QUIC and HTTP/3 servers with explicit session ticket keys (`SessionTicketConfig(keys = ...)`) accept no 0-RTT in the
+  first 20 seconds after the process's first endpoint with 0-RTT started, as RFC 9846 section 8.2 asks of a freshly
+  started server; the handshakes go on in 1-RTT. Servers with the default, generated keys accept it from the start.
 - TLS over TCP: a write that has to wait for the rest of a handshake message the peer sent in several records (RFC 9846
   section 5.1) waits for it without doing any work meanwhile, goes out once it came, and fails with the connection when
   the peer's side ends before it.

@@ -13,6 +13,19 @@ import kotlin.time.Duration.Companion.seconds
 
 /** The server's 0-RTT replay register (ADR-0015): single use within the window, bounded, fails closed. */
 class ZeroRttReplayRegisterTest {
+    /** RFC 9846 section 8.2: the window must have passed since the start on the monotonic clock and on the wall clock. */
+    @Test fun negative_aFreshStartRefusesUntilItsWindowPassedOnBothClocks() {
+        val at = TimeMark(5_000_000_000L)
+        val wall = 1_800_000_000_000L
+        val s = FreshStart(at, wall)
+        assertTrue(s.overlapsWindow(at, wall))
+        assertTrue(s.overlapsWindow(at + 19_999.milliseconds, wall + 19_999))
+        assertFalse(s.overlapsWindow(at + 20.seconds, wall + 20_000))
+        assertTrue(s.overlapsWindow(at + 1.seconds, wall + 3_600_000), "a wall clock set ahead does not shorten it")
+        assertTrue(s.overlapsWindow(at + 60.seconds, wall + 60_000 - 45_000), "set back: an earlier flight could be fresh again")
+        assertFalse(s.overlapsWindow(at + 65.seconds, wall + 20_000), "until the wall clock is past the window too")
+    }
+
     private val t0 = TimeMark(1_000_000_000_000L)
 
     private fun id(n: Int) = ByteArray(32) { (n shr (8 * (it % 4))).toByte() }.also { it[31] = 0x5a }
