@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS: `Certificate.matchesHost` no longer drops a trailing dot from a certificate's dNSName entry. It now gives the answer
+  a new handshake with that host would give for every certificate, which a connection used for a further host must meet
+  (RFC 9113 section 9.1.1): no host matched only there any more.
 - TLS: `Certificate.matchesHost` ignores the case of ASCII letters only (RFC 9525 section 6.3). A dNSName entry with a
   character outside ASCII matches no host, as in OpenSSL's matcher, which decides during the handshake.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's

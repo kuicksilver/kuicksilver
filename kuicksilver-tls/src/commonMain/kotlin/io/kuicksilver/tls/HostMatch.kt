@@ -9,13 +9,13 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
  * attributes authority for [host] to a server presenting it (RFC 9110 section 4.3.4); trust in the chain is not looked at.
  *
  * An IP literal (IP-ID) matches an iPAddress entry of the same bytes; an IPv4 literal written with leading zeros
- * (`127.000.000.001`) is a reg-name in RFC 3986 section 3.2.2, not the address, and matches nothing. A DNS name (DNS-ID) matches a dNSName entry equal to it
- * after ASCII lower-casing and removal of one trailing dot, or a wildcard entry whose left-most label is `*` alone and which
- * has at least two more labels (`*.example.com`): the `*` stands for exactly one non-empty label. Partial wildcards
- * (`f*.example.com`) and wildcards anywhere else never match, as with OpenSSL's `X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS`, which
- * the client verifier uses. An entry with a character outside ASCII matches nothing.
- * The subject common name is never used (RFC 9110 section 4.3.4: no CN-ID). A certificate whose
- * names cannot be read matches nothing.
+ * (`127.000.000.001`) is a reg-name in RFC 3986 section 3.2.2, not the address, and matches nothing. A DNS name (DNS-ID)
+ * matches a dNSName entry equal to it after ASCII lower-casing, or a wildcard entry whose left-most label is `*` alone and
+ * which has at least two more labels (`*.example.com`): the `*` stands for exactly one non-empty label. Partial wildcards
+ * (`f*.example.com`) and wildcards anywhere else never match, as with OpenSSL's `X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS`,
+ * which the client verifier uses. An entry with a character outside ASCII matches nothing, nor does one that ends in a dot:
+ * only [host] is normalized. The answers are those of OpenSSL's matcher, which a handshake asks. The subject common name is
+ * never used (RFC 9110 section 4.3.4: no CN-ID). A certificate whose names cannot be read matches nothing.
  */
 @ExperimentalKuicksilverApi
 public fun Certificate.matchesHost(host: HostName): Boolean {
@@ -33,7 +33,7 @@ public fun Certificate.matchesHost(host: HostName): Boolean {
     return dns.any { presented ->
         // all ASCII from here on, so lowercase() is ASCII lower-casing
         if (presented.any { it.code >= 0x80 }) return@any false
-        val p = presented.lowercase().let { if (it.length > 1 && it.endsWith('.')) it.dropLast(1) else it }
+        val p = presented.lowercase()
         when {
             '*' !in p -> {
                 p == name

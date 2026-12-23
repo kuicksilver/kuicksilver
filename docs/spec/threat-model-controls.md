@@ -118,7 +118,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>151 controls in 50 test classes</summary>
+<details><summary>152 controls in 50 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -131,7 +131,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ClientTls12KslServerTest`: `negative_pinsHoldOverTls12`
 - `H1CloseNotifyRuleTest`: `negative_aResponseRecordTheClientCannotDecryptEndsWithItsAlertAndAFin`, `negative_aWebSocketCloseThatCannotSendCloseNotifyResetsTheConnection`, `negative_anOrderlyClosePastItsBoundResetsTheConnection`
 - `HandshakeTest`: `negative_serverDefersOneRttUntilFinished`
-- `HostMatchTest`: `negative_aNameOutsideAsciiMatchesNothing`, `negative_commonNameIsNeverUsed`, `negative_dnsNameSpellingAnAddressIsNoIpId`, `negative_ipv4WithLeadingZerosIsNoAddress`, `negative_namesAndAddressesTheLeafDoesNotCarry`, `negative_partialWildcardMatchesNothing`
+- `HostMatchTest`: `negative_aNameOutsideAsciiMatchesNothing`, `negative_commonNameIsNeverUsed`, `negative_dnsNameSpellingAnAddressIsNoIpId`, `negative_ipv4WithLeadingZerosIsNoAddress`, `negative_matchesWhatOpenSslMatches`, `negative_namesAndAddressesTheLeafDoesNotCarry`, `negative_partialWildcardMatchesNothing`
 - `HostNameTest`: `negative_nonAsciiHostRejected`, `negative_sloppyIdentifiersRejected`
 - `HostPinsTest`: `negative_badPatternsAreRefused`, `negative_badPinsAreRefusedWithTheReason`, `negative_hostSpellingsDoNotEscapeThePins`
 - `HttpPairSuite`: `negative_untrustedServerIsRefused`

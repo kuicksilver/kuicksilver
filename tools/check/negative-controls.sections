@@ -830,6 +830,7 @@
 3.25 negative_mandatoryListsItselfIsMalformed
 3.25 negative_manyKeysWithAMalformedValueIsMalformed
 3.17 negative_markedFieldsAreNeitherInsertedNorReferenced
+3.6 negative_matchesWhatOpenSslMatches
 3.2 negative_maxConnectionsHoldsAcrossLoops
 3.23 negative_maxFrameSizeOutOfRange
 3.17 negative_maxPushIdFloodIsExcessiveLoad
