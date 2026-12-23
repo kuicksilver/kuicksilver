@@ -13,6 +13,7 @@ import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.StreamPriority
+import io.kuicksilver.quic.core.blockedReportOwed
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -317,7 +318,13 @@ internal class StreamRuntime(
                 val seen = creditTicks.value
                 val room =
                     kotlinx.coroutines.withContext(loop.dispatcher) {
-                        if (live() && outChannel?.isClosedForWrite != true) conn.core.streamWriteRoom(id, register = true) else -1L
+                        if (live() && outChannel?.isClosedForWrite != true) {
+                            val r = conn.core.streamWriteRoom(id, register = true)
+                            if (r == 0L && conn.core.blockedReportOwed) loop.flush(conn.core) // the report, on a quiet connection too
+                            r
+                        } else {
+                            -1L
+                        }
                     }
                 if (room != 0L) {
                     answered = true

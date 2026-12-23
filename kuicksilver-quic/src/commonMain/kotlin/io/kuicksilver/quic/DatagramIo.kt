@@ -64,7 +64,8 @@ public interface DatagramIo : AutoCloseable {
      * Sends the slots of [batch] in order; returns how many left. A result below `batch.count` means the socket refused the
      * rest (a full send buffer): the endpoint counts them in [ConnectionStats.datagramsDroppedSocket] and loss recovery repairs them.
      * A send that throws is counted as losing the whole batch, so an implementation that can should return the slots it sent
-     * before a failure instead of throwing.
+     * before a failure instead of throwing. A send that waits holds up every connection of its endpoint loop and is not
+     * cancelled with the application call it runs for, so such a wait should be short (the portable JVM socket's is 5 ms).
      */
     public suspend fun send(batch: PacketBatch): Int
 
@@ -82,7 +83,8 @@ public interface DatagramIo : AutoCloseable {
      * The address family this socket cannot set Don't Fragment for, so nothing of it may go there (no DF, no QUIC: RFC 9000
      * section 14; no DF, no CONNECT-UDP tunnel: RFC 9298 section 3.1), or null when it has DF for every family it reaches: a
      * dual-stack portable socket whose IPv4 or IPv6 half has none, an AF_INET socket (IPv6). A socket without DF at all is
-     * never opened ([open] throws [QuicException.DontFragmentUnavailable]). A custom socket overrides it where it applies.
+     * never opened ([open] throws [QuicException.DontFragmentUnavailable]). A custom socket overrides it where it
+     * applies; an endpoint then hands it no datagram for that family. Constant for the life of the socket.
      */
     @ExperimentalKuicksilverApi
     public val noDontFragmentFamily: IpFamily? get() = null

@@ -26,6 +26,12 @@ internal class Timers {
     var blockedRepeats: Int = 0
     var blockedEpochSeen: Int = 0
 
+    /**
+     * The deadline [blockedRepeatAt] stopped at with nothing to repeat (no writer waited, or the handshake was not confirmed
+     * yet); NEVER while it runs. A block at the same limit goes on from it.
+     */
+    var blockedPausedAt: TimeMark = TimeMark.NEVER
+
     /** Set by the first ack-eliciting send after a receipt; RFC 9000 section 10.1 lets only that send restart the idle timer. */
     var ackElicitingSentSinceReceive: Boolean = false
 

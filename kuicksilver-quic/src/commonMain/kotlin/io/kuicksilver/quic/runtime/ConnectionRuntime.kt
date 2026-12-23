@@ -695,6 +695,10 @@ internal class ConnectionRuntime(
     /** Datagrams buffered on the send side (commands not yet applied plus the queue), as seen from any thread (test hook). */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     internal val datagramsQueuedForTest: Int get() = sendQueue.count.load()
+
+    /** The send queue's records of datagram groups: registered, ended and not drained yet, with loop state (a test hook, loop only). */
+    internal val datagramGroupsForTest: List<Int>
+        get() = listOf(sendQueue.admissionCountForTest, sendQueue.closingCountForTest, sendQueue.groupCountForTest)
     private val maxDatagramSizeFlow = MutableStateFlow(0)
 
     /**

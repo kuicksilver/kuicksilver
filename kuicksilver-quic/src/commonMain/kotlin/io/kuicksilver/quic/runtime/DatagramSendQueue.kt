@@ -61,6 +61,9 @@ internal class DatagramSendQueue(
     ) {
         /** Arrival order (loop only): eviction drops a flow's oldest. */
         var seq = 0L
+
+        /** Its group had ended when it was still on its way to the queue (loop only): the state it makes is an ended group's. */
+        var ofEndedGroup = false
     }
 
     /** One group's admission: a bounded channel whose overflow drops (and releases) the group's own oldest command. */
@@ -117,8 +120,8 @@ internal class DatagramSendQueue(
     /** The admission of datagrams of no group. */
     private val shared = newAdmission(NO_GROUP)
 
-    /** Loop only: admissions of ended groups, drained until empty. */
-    private val closing = ArrayList<Admission>()
+    /** Loop only: admissions of ended groups that still held a datagram at their end, drained until empty ([letGo]). */
+    private val closing = ArrayDeque<Admission>()
 
     /** Loop only: where the next drain round starts (the channels take turns). */
     private var nextSource = 0
@@ -191,10 +194,7 @@ internal class DatagramSendQueue(
         sweepAt = maxOf(SWEEP_AT, groups.size * 2)
         for (a in table.load().admissions) {
             if (a.registered.load() == 0 && a.held.load() == 0 && groups[a.group] == null) {
-                unregister(a.group)?.let {
-                    it.channel.close()
-                    closing += it
-                }
+                unregister(a.group)?.let { letGo(it) }
             }
         }
     }
@@ -206,6 +206,7 @@ internal class DatagramSendQueue(
 
     private fun addLast(c: Cmd) {
         val g = groupOf(c.group)
+        if (c.ofEndedGroup) g.ended = true
         val f = flowOf(g, c.urgency + 1)
         c.seq = nextSeq++
         f.fifo.addLast(c)
@@ -309,6 +310,18 @@ internal class DatagramSendQueue(
     }
 
     /**
+     * Loop only: [a] left the table and takes no more sends (late ones fail and go to a new admission); while it still
+     * holds datagrams it is kept for the drainer ([closing]). An empty one is garbage at once, so [closing] is bounded by the
+     * datagrams that wait. Read after the close, [Admission.held] at 0 means empty for good; above 0 a datagram is in, or a
+     * sender is about to find the channel closed and offer to a new admission: either way that sender's [signal] comes after
+     * this and wakes the drainer, which empties [closing] first.
+     */
+    private fun letGo(a: Admission) {
+        a.channel.close()
+        if (a.held.load() > 0) closing.addLast(a)
+    }
+
+    /**
      * Any thread: hands [data] (already copied) over to [group]'s admission channel; [DatagramPolicy.Reject] callers check
      * [hasRoom] first. A caller that outruns the loop drops its own group's oldest unread command, never another group's.
      */
@@ -352,15 +365,14 @@ internal class DatagramSendQueue(
      */
     private fun nextCommand(): Cmd? {
         while (closing.isNotEmpty()) {
-            val a = closing[0]
+            val a = closing.first()
             val r = a.channel.tryReceive()
             r.getOrNull()?.let {
-                a.held.decrementAndFetch()
+                if (a.held.decrementAndFetch() == 0) closing.removeFirst() // its last one: a closed admission takes no more
+                it.ofEndedGroup = true
                 return it
             }
-            closing.removeAt(0) // closed before it was put here: empty means drained for good
-            // an ended group whose admitted datagrams were all dropped on the way leaves no state
-            groups[a.group]?.let { if (it.ended && it.queuedCount == 0) groups.remove(a.group) }
+            closing.removeFirst() // closed before it was put here: empty means drained for good
         }
         val adms = table.load().admissions
         val n = adms.size + 1
@@ -455,6 +467,7 @@ internal class DatagramSendQueue(
             if (i < 0) continue
             val old = f.fifo.removeAt(i)
             if (f.fifo.isEmpty()) leaveRing(f)
+            if (g.ended) cmd.ofEndedGroup = true
             taken(g, old)
             release(old)
             return true
@@ -507,19 +520,14 @@ internal class DatagramSendQueue(
         return true
     }
 
-    /** Loop only: [group]'s stream ended; its state goes once its last datagram left (at once when none is queued). */
+    /**
+     * Loop only: [group]'s stream ended. An ended group has state only while it has datagrams queued ([taken]): those still
+     * in its admission or waiting for room make it again when they are queued, as an ended group's ([Cmd.ofEndedGroup]).
+     */
     fun endGroup(group: Long) {
-        val a = unregister(group)
-        if (a != null) {
-            a.channel.close() // late sends fail and go to a new admission; what it holds is still drained
-            closing += a
-        }
-        val g = groups[group]
-        if (g == null) {
-            // datagrams still in its admission: they come as an ended group, which goes once they left
-            if (a != null && a.held.load() > 0) groups[group] = Group(group).also { it.ended = true }
-            return
-        }
+        unregister(group)?.let { letGo(it) }
+        pending?.let { if (it.group == group) it.ofEndedGroup = true }
+        val g = groups[group] ?: return
         g.ended = true
         if (g.queuedCount == 0) groups.remove(group)
     }
@@ -532,6 +540,9 @@ internal class DatagramSendQueue(
 
     /** Admissions registered (a test hook). */
     internal val admissionCountForTest: Int get() = table.load().admissions.size
+
+    /** Admissions of ended groups still to be drained (a test hook, loop only). */
+    internal val closingCountForTest: Int get() = closing.size
 
     /** Groups with state kept (a test hook, loop only). */
     internal val groupCountForTest: Int get() = groups.size

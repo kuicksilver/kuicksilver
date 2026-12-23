@@ -200,6 +200,25 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/2, both engines: a connection that ends because the peer sent GOAWAY and its last stream is done now answers with
   a GOAWAY of its own, naming the last stream it took, before it closes (RFC 9113 section 6.8, SHOULD); it closed
   without one.
+- QUIC: an endpoint on an application's own `DatagramIo` honours that socket's `noDontFragmentFamily`: nothing is sent to
+  the family without Don't Fragment (RFC 9000 section 14), a connection to it fails with
+  `QuicException.DontFragmentUnavailable`, its client Initials are dropped, and `QuicEndpoint.noDontFragmentFamily` names
+  it. Only the library's own sockets were asked before.
+- QUIC: a write that finds no flow-control credit on a quiet connection sends its `STREAM_DATA_BLOCKED` or `DATA_BLOCKED`
+  at once (RFC 9000 sections 19.12 and 19.13); the frame waited for the next packet, and its repeats with it.
+- QUIC: a sender blocked by the peer's flow control repeats its `DATA_BLOCKED` / `STREAM_DATA_BLOCKED` as long as it is
+  blocked (RFC 9000 section 4.1), also when the writer the limit was first reported for gave up and another one waits at
+  the same limit, and when the block began before the handshake was confirmed. The repeats stopped for good then, so a
+  connection with a waiting writer could close as idle.
+- QUIC: a read of `QuicStream.input` that waits for more than 64 KiB at once (`awaitContent(min)`, ktor's `peek(count)`,
+  the JVM's `read(min)`) gets the bytes that arrived before it was called. It took 64 KiB and waited for another packet,
+  so with everything received it never returned, and after a lost connection it failed although all its bytes were there.
+- QUIC: a cancelled application call (a write under `withTimeout`, a cancelled request) on a socket whose send waits for
+  room (the portable JVM and Android socket, an application's own `DatagramIo`) no longer cuts short the send round it
+  runs for every connection of its endpoint loop: another connection could be left without its timers, so neither a loss
+  probe nor the idle timeout ran for it until its next packet or call. The bytes such a call had already handed over
+  are sent too.
+- QUIC: what a connection's send queue keeps for datagram groups is bounded by the datagrams that wait in it.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

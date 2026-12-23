@@ -318,7 +318,7 @@ public class EndpointCore internal constructor(
     }
 
     /**
-     * The address family the endpoint's socket cannot set DF for ([DfFamilyRestricted]): a client Initial from it is dropped
+     * The address family the endpoint's socket cannot set DF for ([DatagramIo.noDontFragmentFamily]): a client Initial from it is dropped
      * before any state (no Retry, no Version Negotiation), as nothing could answer it without DF (RFC 9000 section 14).
      */
     internal var noDfFamily: IpFamily? = null

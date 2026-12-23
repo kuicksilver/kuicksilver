@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>121 controls in 45 test classes</summary>
+<details><summary>124 controls in 46 test classes</summary>
 
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
@@ -40,9 +40,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ConnectionInvariantControlsTest`: `negative_aCloseAfterARefusedHeldPacketIsCaught`, `negative_aCountOfOwedResponsesThatDriftedFromTheQueueIsCaught`, `negative_aPathResponseKeptWithAnIdToSendItIsCaught`, `negative_aRefusedHeldPacketIsJudgedApartFromTheReplayAroundIt`, `negative_aResponseKeptOnTheActivePathIsCaught`, `negative_aTokenSpentAfterARefusedHeldPacketIsCaught`, `negative_aTokenSpentInsideTheGateOnARefusalIsCaught`
 - `ConnectionSlotsTest`: `negative_sharedLimitsHoldUnderContention`
 - `CryptoLevelTest`: `negative_initialBytesTlsLeftUnreadCloseTheConnectionOnceItReadsHandshake`
+- `DatagramApiTest`: `negative_endedGroupsLeaveNothingOnTheConnection`
 - `DatagramDrainerLatencyJvmTest`: `negative_fourGroupedFloodersDoNotHoldTheLoop`, `negative_fourUngroupedFloodersDoNotHoldTheLoop`, `negative_twoGroupedFloodersDoNotHoldTheLoop`
 - `DatagramFairnessJvmTest`: `negative_aBlackoutEndingJustAfterAProbeLeavesTheOtherGroupItsShare`, `negative_aFloodDuringABlackoutLeavesTheOtherGroupItsShare`
-- `DatagramSendQueueTest`: `negative_aDrainPassIsBoundedByWhatWasAdmitted`
+- `DatagramSendQueueTest`: `negative_aDrainPassIsBoundedByWhatWasAdmitted`, `negative_endedGroupsKeepOnlyWhatWaits`, `negative_sweptGroupsLeaveNothing`
 - `DispatchedGroupTest`: `negative_maxConnectionsHoldsAcrossLoops`, `negative_perIpLimitHoldsAcrossLoops`, `negative_perIpSlotHeldUntilClose`
 - `EndpointCoreTest`: `negative_noSlotKeptWithoutAConnection`, `negative_rttMemoryBoundedAndClientOnly`, `negative_sharedSlotsBoundTheGroup`
 - `FlowBlockedTest`: `negative_dataBlockedFloodIsRateLimited`

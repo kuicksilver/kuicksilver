@@ -8,6 +8,7 @@ import io.ktor.utils.io.ClosedWriteChannelException
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.core.blockedReportOwed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -99,6 +100,7 @@ internal class StreamInput(
                 pendingCause?.let { if (buffer.size >= min) return@withContext true else throw failNow(it) }
                 var pulled = 0
                 var touched = false
+                var drained = false // the core answered that it holds nothing more for now
                 // what is taken from the core leaves its flow-control window: never past [readLimit] (a stream offset), unless
                 // the reader asks for those bytes itself
                 val limit = maxOf(readLimit, takenTotal - buffer.size + min)
@@ -130,6 +132,7 @@ internal class StreamInput(
                                 eof = true
                             }
                         }
+                        drained = true
                         break
                     }
                 }
@@ -139,6 +142,12 @@ internal class StreamInput(
                 if (buffer.size >= min) return@withContext true
                 pendingCause?.let { throw failNow(it) }
                 if (eof) return@withContext false
+                // [min] is more than one turn takes and the core may hold the rest: no signal comes for bytes that arrived
+                // before, so the next turn asks for them, after the loop's other work
+                if (!drained) {
+                    yield()
+                    continue
+                }
                 // the core held nothing more of a stream whose connection is gone: it is cut short there
                 lostCause?.let { throw failNow(it) }
                 try {
@@ -203,6 +212,7 @@ internal class StreamInput(
     }
 
     internal companion object {
+        /** What one turn on the loop takes from the core at most; a reader that asks for more gets it in several. */
         const val PULL_TARGET = 64 * 1024L
     }
 }
@@ -259,10 +269,11 @@ internal class StreamOutput(
             if (w > 0) {
                 unsent = true
             } else {
-                // only a flush that sends what was handed over since the last one: a flush that sends nothing would only spin.
+                // only a flush that sends what was handed over since the last one, or the report that this writer is blocked,
+                // which a quiet connection sends for nobody else: a flush that sends nothing would only spin.
                 // The core registered this writer for what held it back (buffer room, the stream's or the connection's credit)
                 // and wakes it with StreamWritable when that comes, or the output's close does
-                if (unsent) {
+                if (unsent || stream.conn.core.blockedReportOwed) {
                     stream.loop.flush(stream.conn.core)
                     unsent = false
                 }

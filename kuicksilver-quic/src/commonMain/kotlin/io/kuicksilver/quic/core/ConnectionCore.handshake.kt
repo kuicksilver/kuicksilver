@@ -260,6 +260,7 @@ internal fun ConnectionCore.confirmHandshake() {
     state = ConnectionState.Confirmed
     loss.handshakeConfirmed = true
     loss.peerAddressValidated = true
+    resumeBlockedRepeat() // a sender blocked since before goes on with its reports
     // a candidate nothing is validating decides nothing: the handshake settles the active address as without one
     handshakeCandidate?.let { if (it.state != PathState.Validating) dropHandshakeCandidate() }
     paths.all[0].let {
