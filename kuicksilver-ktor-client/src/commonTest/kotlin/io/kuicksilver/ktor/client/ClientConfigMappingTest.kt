@@ -247,6 +247,7 @@ class ClientConfigMappingTest {
                         }
                     }
                 }),
+                Triple("http1", { http1 { knownServers = KnownServers.All } }, { http1 { } }),
                 Triple("http2", { http2 { pingInterval = 9.seconds } }, { http2 { priorKnowledge = setOf(HostPort("b.test", 80)) } }),
                 Triple("http2.settings", { http2 { settings { initialStreamWindow = 1L shl 20 } } }, {
                     http2 {
@@ -274,6 +275,7 @@ class ClientConfigMappingTest {
         assertEquals(5, c.http3.stall.probeTimeouts)
         assertEquals(5, c.http3.expert.connectionIdLength)
         assertEquals(3, c.http3.webTransport.maxSessions)
+        assertSame(KnownServers.All, c.http1.knownServers)
         assertEquals(9.seconds, c.http2.pingInterval)
         assertEquals(1 shl 20, c.resolveHttp2Settings().initialStreamWindow)
         assertEquals(1.minutes, c.pool.idleTimeout)

@@ -17,7 +17,7 @@ class HostPinsSharingTest {
     private val leaf = SpkiSha256(ByteArray(32) { 1 })
     private val backup = SpkiSha256(ByteArray(32) { 2 })
 
-    /** A map that counts how often each of its views is asked for the first time, as Kotlin/Native makes it then. */
+    /** A map that records which of its views were asked for: Kotlin/Native makes a view when it is first asked for. */
     private class Views<K, V>(
         private val map: MutableMap<K, V> = LinkedHashMap(),
     ) : MutableMap<K, V> by map {

@@ -760,12 +760,12 @@ class WebSocketPongsTest {
         var closed = false
         var waiting = false
 
-        /** What the last flush left on [wire] to be read: all that was written, when nobody reads and [autoFlush] is on. */
+        /** The bytes flushed to [wire] so far: all that was written, when [autoFlush] is on. */
         var flushed = 0L
 
         override suspend fun flush() {
+            flushed += (wire.writeBuffer as kotlinx.io.Buffer).size
             wire.flush()
-            flushed = wire.availableForRead.toLong()
             if (!closed) return
             waiting = true
             try {

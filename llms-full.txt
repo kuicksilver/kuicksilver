@@ -727,7 +727,8 @@ sets up several can take a multiple of it:
 - **To bound the whole call**, set `HttpTimeout`'s `requestTimeoutMillis`: it has no default.
 - **A WebSocket over HTTP/1.1** also waits at most this long for the answer to its opening handshake
   (`ConnectTimeoutException`).
-- **The QUIC and TLS handshake deadline** is the same value: the engine derives it.
+- **The QUIC and TLS handshakes** are bounded by it too. TLS over TCP, to the origin or to an `https://` proxy, has no
+  deadline besides it, so a handshake that takes too long is a `ConnectTimeoutException`.
 
 ### Android and iOS
 
