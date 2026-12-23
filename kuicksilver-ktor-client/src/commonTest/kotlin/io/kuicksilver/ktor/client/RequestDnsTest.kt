@@ -416,20 +416,25 @@ class RequestDnsTest {
     /** Without an address the other family decides, however long it takes; both without one is an end too. */
     @Test fun theAddressesAreNotKnownWhileTheOneAnswerHasNone() =
         runTest {
-            val dns =
-                dns { name, v6 ->
-                    if (v6) throw kotlinx.io.IOException("SERVFAIL")
-                    kotlinx.coroutines.delay(700)
-                    if (name == "none.example") emptyList() else listOf(addr(1))
-                }
-            for (host in listOf("a.example", "none.example")) {
-                val from = testScheduler.currentTime
-                var known = -1L
-                dns.prefetch(host) { known = testScheduler.currentTime }
-                assertEquals(from + 700, known)
+            for (answer in listOf(listOf(addr(1)), emptyList())) {
+                val gate = CompletableDeferred<Unit>()
+                val dns =
+                    dns { _, v6 ->
+                        if (v6) throw kotlinx.io.IOException("SERVFAIL")
+                        gate.await()
+                        answer
+                    }
+                var known = false
+                val all = async { dns.prefetch("a.example") { known = true } }
+                testScheduler.advanceTimeBy(700)
+                testScheduler.runCurrent()
+                assertEquals(false, known, "known without an address")
+                gate.complete(Unit)
+                all.await()
+                assertTrue(known)
             }
             var literal = false
-            dns.prefetch("192.0.2.7") { literal = true }
+            dns { _, _ -> error("a literal is not looked up") }.prefetch("192.0.2.7") { literal = true }
             assertTrue(literal)
         }
 

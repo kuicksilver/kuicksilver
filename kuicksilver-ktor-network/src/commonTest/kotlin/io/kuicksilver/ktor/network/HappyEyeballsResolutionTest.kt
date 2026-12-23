@@ -122,18 +122,22 @@ class HappyEyeballsResolutionTest {
     @Test fun anAttemptWithoutARouteMayStillWin() =
         runTest {
             val r = Fake()
+            val route = CompletableDeferred<Unit>()
             val won =
                 backgroundScope.async {
                     raceAddresses("example.test", r, 250.milliseconds, order, connect = { a ->
                         if (!a.isIpv6) throw IOException("refused")
-                        delay(5_000.milliseconds)
+                        route.await()
                         a
                     }, close = {}, noRoute = { it.isIpv6 })
                 }
             r.aaaa.complete(listOf(v6a))
             r.a.complete(listOf(v4a))
+            testScheduler.advanceTimeBy(5_000.milliseconds)
+            testScheduler.runCurrent()
+            assertTrue(won.isActive, "the attempt goes on")
+            route.complete(Unit)
             assertSame(v6a, won.await())
-            assertEquals(5_000L, currentTime)
         }
 
     /** Another IPv6 address of the same answer is not held back. */

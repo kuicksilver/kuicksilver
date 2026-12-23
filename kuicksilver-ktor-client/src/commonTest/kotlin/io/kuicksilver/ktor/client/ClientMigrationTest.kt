@@ -119,6 +119,7 @@ class ClientMigrationTest {
     /** Every line of the engine's logger, with the message of its cause. */
     private class Lines : KuicksilverLogger {
         val lines = AtomicReference(emptyList<Pair<LogLevel, String>>())
+        val each = Channel<Pair<LogLevel, String>>(Channel.UNLIMITED)
 
         override fun isEnabled(level: LogLevel): Boolean = true
 
@@ -127,7 +128,9 @@ class ClientMigrationTest {
             message: String,
             cause: Throwable?,
         ) {
-            lines.update { it + (level to "$message ${cause?.message}") }
+            val line = level to "$message ${cause?.message}"
+            lines.update { it + line }
+            each.trySend(line)
         }
     }
 
@@ -759,9 +762,7 @@ class ClientMigrationTest {
     /** A hook that gives up by a cancellation of its own (a timeout inside it) is told as any other failure. */
     @Test fun negative_aHookThatCancelsItselfIsReported() =
         hookThatThrows {
-            throw kotlinx.coroutines.CancellationException(
-                "no network source",
-            )
+            throw kotlinx.coroutines.CancellationException("no network source")
         }
 
     private fun hookThatThrows(hook: () -> Nothing) =
@@ -777,7 +778,10 @@ class ClientMigrationTest {
                 }).use { c ->
                     assertEquals("HTTP/3", c.get("https://127.0.0.1:$port/small").bodyAsText())
                     withTimeout(10.seconds) {
-                        while (log.lines.load().none { (level, line) -> level == LogLevel.Info && "no network source" in line }) delay(10)
+                        while (true) {
+                            val (level, line) = log.each.receive()
+                            if (level == LogLevel.Info && "no network source" in line) break
+                        }
                     }
                     assertEquals("HTTP/3", c.get("https://127.0.0.1:$port/small").bodyAsText())
                 }
