@@ -41,7 +41,7 @@ private val CONNECTION_SPECIFIC = setOf("connection", "keep-alive", "proxy-conne
 /**
  * The response of an [H2Call]: the head goes out as HEADERS (lowercase names, connection-specific fields dropped, RFC 9113
  * section 8.2), the content as DATA within the client's windows, each wait for window bounded by [sendStallMillis]. A
- * response without content (to HEAD, a 204 or a 304, RFC 9110 sections 9.3.2, 15.3.5, 15.4.5) ends with its HEADERS and
+ * response without content (to HEAD, a 204, 205 or 304, RFC 9110 sections 9.3.2, 15.3.5, 15.3.6, 15.4.5) ends with its HEADERS and
  * the application's content is not sent. The engine's `Alt-Svc` goes on a response that has no `Alt-Svc` field of its own,
  * a 421 excepted, as a field (as on HTTP/1.1) and, once per origin and value on the connection, as an ALTSVC frame ahead of
  * it ([H2AltSvc]).
@@ -100,7 +100,8 @@ internal open class H2Response(
 
     private fun hasNoContent(): Boolean {
         val status = statusCode.value
-        return interimReplaced || status in 100..199 || call.request.local.method == HttpMethod.Head || status == 204 || status == 304
+        return interimReplaced || status in 100..199 || call.request.local.method == HttpMethod.Head ||
+            status == 204 || status == 205 || status == 304
     }
 
     /** The head as HTTP/2 fields (RFC 9113 section 8.2): lowercase names, no connection-specific field, values without OWS. */
@@ -147,11 +148,13 @@ internal open class H2Response(
     /**
      * A 204 has no Content-Length (RFC 9110 section 8.6); a 304 keeps one only when it is the length a 200 would have had,
      * which Ktor's `Content-Length: 0` for empty content does not say, and a HEAD or 304 with the application's own length
-     * sends it without Ktor's "0" next to it. As on HTTP/1.1.
+     * sends it without Ktor's "0" next to it. A 205's content is empty whatever the application gave (section 15.3.6), and
+     * so is its length. As on HTTP/1.1.
      */
     private fun dropFramingFieldsOfAResponseWithoutContent() {
         when (statusCode.value) {
             204 -> headersBuilder.remove(HttpHeaders.ContentLength)
+            205 -> headersBuilder[HttpHeaders.ContentLength] = "0"
             304 -> if (headersBuilder.getAll(HttpHeaders.ContentLength) == listOf("0")) headersBuilder.remove(HttpHeaders.ContentLength)
         }
         // a HEAD or 304 keeps the application's length alone (RFC 9110 section 8.6)

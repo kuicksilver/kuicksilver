@@ -874,6 +874,31 @@ class RequestTest {
         }
 
     /**
+     * RFC 9110 section 15.3.6: "a server MUST NOT generate content in a 205 response". What the application writes for one
+     * is dropped, as for a 204 or 304, and a head that announces content is refused; `content-length: 0` says it has none.
+     */
+    @Test fun negative_a205IsSentWithoutContent() =
+        h3Test {
+            H3Pair.open().useScoped { p ->
+                launch {
+                    for (fields in listOf(Http3Headers.Empty, Http3Headers.of("content-length" to "0"))) {
+                        val w = p.server.acceptRequest().respond(205, fields)
+                        w.output.writeFully("dropped".encodeToByteArray())
+                        w.finish()
+                    }
+                    val r = p.server.acceptRequest()
+                    assertFailsWith<IllegalArgumentException> { r.respond(205, Http3Headers.of("content-length" to "7")) }
+                }
+                repeat(2) {
+                    val resp = p.client.request(get("/"))
+                    assertEquals(205, resp.status)
+                    assertEquals(0, resp.body.readAllBytes().size)
+                }
+                assertFailsWith<Http3Exception> { p.client.request(get("/")) }
+            }
+        }
+
+    /**
      * RFC 9110 sections 2.2, 8.6 and RFC 9114 section 4.1.2 on what we send: a response `content-length` that is not
      * 1*DIGIT, or conflicting values, is refused; content that does not match the declared length (more, or fewer at the
      * end) is never sent as a complete message: the stream is reset with H3_REQUEST_CANCELLED and the sender's call fails.

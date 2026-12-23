@@ -1203,6 +1203,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.invali
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.invalidServerTrailersFailFinish
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.malformedRequestResetsStreamOnly
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.manyInformationalResponsesAreAccepted
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.negative_a205IsSentWithoutContent
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.negative_clientNeverSendsRequestRejected
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.negative_contentLengthWhereNoneIsAllowedIsRefused
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.negative_endlessInformationalIsExcessiveLoad
@@ -4711,6 +4712,9 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLimi
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLimitsTest.statsReflectTraffic
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLoadBalancerTest.negative_updateWithoutQuicLoadBalancer
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLoadBalancerTest.requestsServedAcrossAConfigurationChange
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerResetContentTest.negative_a205CarriesNoContentOverHttp1
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerResetContentTest.negative_a205CarriesNoContentOverHttp2
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerResetContentTest.negative_a205CarriesNoContentOverHttp3
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniHttp3Test.eachNameGetsItsIdentityOverHttp3AndAltSvcLeadsThere
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniHttp3Test.negative_aNameRestrictedToTcpIsNeitherServedNorAdvertisedOverHttp3
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniHttp3Test.negative_unknownNameRefusedOverHttp3

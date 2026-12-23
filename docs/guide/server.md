@@ -263,7 +263,7 @@ val server = embeddedServer(Kuicksilver, configure = {
 Each stream is a Ktor call: `call.request.httpVersion` is `"HTTP/2"`, `call.request.local.scheme` is `"https"` (the
 connection's, whatever the request's `:scheme`), `:authority` appears as the `Host` header and split `cookie` fields as one (RFC 9113 section 8.2.3). Responses
 go out without connection-specific headers (`Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade` are dropped), a
-response to HEAD, a 204 or a 304 without content. The engine's `Alt-Svc` goes out both ways: as the field on every
+response to HEAD, a 204, a 205 or a 304 without content. The engine's `Alt-Svc` goes out both ways: as the field on every
 response, as on HTTP/1.1, and as an ALTSVC frame (RFC 7838 section 4) on the request stream ahead of the response, once
 per origin and value on the connection and again 12 hours (half the advertised `ma`) after the last one, so a client on a
 long-lived connection learns it again. Section 3 recommends the frame ("When using HTTP/2 ([RFC7540]), servers SHOULD

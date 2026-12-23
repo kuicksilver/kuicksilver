@@ -196,6 +196,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `respondBytes`) resets its stream with `H3_REQUEST_CANCELLED` at once (RFC 9114 section 4.1.1), also while the client
   takes nothing of it. The reset waited for the client to take what was under way, and a cancelled `respondBytes` left
   its stream without an end.
+- Ktor server: a 205 carries no content over any HTTP version (RFC 9110 section 15.3.6): what the application gives for one
+  is dropped, a writer does not run, and the response says `Content-Length: 0`. It went out with that content.
+  `Http3ServerRequest.respond` drops the content of a 205 too, and refuses one whose `content-length` is not 0.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

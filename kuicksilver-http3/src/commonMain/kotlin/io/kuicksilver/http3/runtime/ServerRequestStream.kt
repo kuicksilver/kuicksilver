@@ -1070,9 +1070,9 @@ internal class ServerRequestImpl(
                         if (!stoppedByPeer(e)) throw session.map(e)
                     }
                 }
-                // HEAD, 204 and 304 carry no content (RFC 9110 sections 9.3.2, 15.3.5, 15.4.5): what the application writes is
-                // dropped
-                val discard = method == "HEAD" || status == 204 || status == 304
+                // HEAD, 204, 205 and 304 carry no content (RFC 9110 sections 9.3.2, 15.3.5, 15.3.6, 15.4.5): what the
+                // application writes is dropped. A 205 to CONNECT opens a tunnel as any 2xx does (section 9.3.6)
+                val discard = method == "HEAD" || status == 204 || status == 304 || (status == 205 && !tunnel)
                 // the content must match its content-length (RFC 9114 section 4.1.2); a tunnel's says nothing about its bytes
                 val declared =
                     if (discard || tunnel) {
@@ -1111,9 +1111,9 @@ internal class ServerRequestImpl(
 
     /**
      * Response fields: no pseudo-headers, no connection-specific fields, and no `te` (a request-only field, RFC 9110 section
-     * 10.1.4); no `content-length` in a 1xx or 204 (RFC 9110 section 8.6) nor in a 2xx to CONNECT (section 9.3.6); no
-     * `capsule-protocol` outside 2xx (RFC 9297 section 3.4), and a 2xx to CONNECT that enables the Capsule Protocol follows
-     * section 3.2.
+     * 10.1.4); no `content-length` in a 1xx or 204 (RFC 9110 section 8.6) nor in a 2xx to CONNECT (section 9.3.6), and none
+     * but 0 in a 205 (section 15.3.6); no `capsule-protocol` outside 2xx (RFC 9297 section 3.4), and a 2xx to CONNECT that
+     * enables the Capsule Protocol follows section 3.2.
      */
     private fun validateFields(
         status: Int,
@@ -1135,6 +1135,10 @@ internal class ServerRequestImpl(
             require(
                 headers["content-length"] == null,
             ) { "content-length in a $status response${if (method == "CONNECT") " to CONNECT" else ""}" }
+        }
+        // RFC 9110 section 15.3.6: "a server MUST NOT generate content in a 205 response"
+        if (status == 205) {
+            require(headers["content-length"].let { it == null || parseContentLength(it) == 0L }) { "content in a 205 response" }
         }
         // RFC 9297 section 3.4: "The Capsule-Protocol header field MUST NOT be used on HTTP responses with a status code that
         // is both different from 101 (Switching Protocols) and outside the 2xx (Successful) range" (HTTP/3 has no 101)

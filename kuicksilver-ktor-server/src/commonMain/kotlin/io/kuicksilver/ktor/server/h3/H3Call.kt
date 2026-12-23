@@ -315,11 +315,13 @@ internal open class H3Response(
     /**
      * A 204 has no Content-Length (RFC 9110 section 8.6); a 304 keeps one only when it is the length a 200 would have had,
      * which Ktor's `Content-Length: 0` for empty content does not say, and a HEAD or 304 with the application's own length
-     * sends it without Ktor's "0" next to it. As on HTTP/1.1 and HTTP/2.
+     * sends it without Ktor's "0" next to it. A 205's content is empty whatever the application gave (section 15.3.6), and
+     * so is its length. As on HTTP/1.1 and HTTP/2.
      */
     private fun dropFramingFieldsOfAResponseWithoutContent() {
         when (statusCode.value) {
             204 -> headersBuilder.remove(HttpHeaders.ContentLength)
+            205 -> headersBuilder[HttpHeaders.ContentLength] = "0"
             304 -> if (headersBuilder.getAll(HttpHeaders.ContentLength) == listOf("0")) headersBuilder.remove(HttpHeaders.ContentLength)
         }
         // a HEAD or 304 keeps the application's length alone (RFC 9110 section 8.6)
@@ -328,10 +330,10 @@ internal open class H3Response(
         }
     }
 
-    /** A response that carries no content whatever the application gives it: to HEAD, a 204, a 304 (RFC 9110 section 6.4.1). */
+    /** A response that carries no content whatever the application gives it: to HEAD, a 204, a 205, a 304 (RFC 9110). */
     private fun hasNoContent(): Boolean {
         val status = statusCode.value
-        return call.request.local.method == HttpMethod.Head || status == 204 || status == 304
+        return call.request.local.method == HttpMethod.Head || status == 204 || status == 205 || status == 304
     }
 
     override suspend fun responseChannel(): ByteWriteChannel = start().output
@@ -366,7 +368,7 @@ internal open class H3Response(
 
     /**
      * A channel that failed cuts the response short (the stream is reset, RFC 9114 section 4.1.1), never ends it with a FIN
-     * ([copyContentFrom]). A response without content (HEAD, 204, 304) does not read the channel: it ends after its head.
+     * ([copyContentFrom]). A response without content (HEAD, 204, 205, 304) does not read the channel: it ends after its head.
      */
     override suspend fun respondFromChannel(readChannel: ByteReadChannel) {
         if (hasNoContent()) {

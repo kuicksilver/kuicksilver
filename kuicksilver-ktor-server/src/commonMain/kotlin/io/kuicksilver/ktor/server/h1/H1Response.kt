@@ -436,7 +436,8 @@ internal class H1Response(
      * in it (RFC 9110 section 8.6) nor Transfer-Encoding (RFC 9112 section 6.1). A 304 has none either: no Transfer-Encoding, and Content-Length only
      * when it equals the length a 200 would have had (RFC 9110 section 8.6), which `Content-Length: 0` does not say for a
      * non-empty resource: Ktor adds it for every empty content (`respond(HttpStatusCode.NotModified)`), so it is dropped
-     * (a 304 MAY omit it); another value is the application's and stays.
+     * (a 304 MAY omit it); another value is the application's and stays. A 205 has no content either, but does not end
+     * with its head by definition (RFC 9112 section 6.3 item 1 leaves it out): `Content-Length: 0` says so.
      */
     private fun dropFramingFieldsOfAResponseWithoutContent() {
         val status = statusCode.value
@@ -446,6 +447,9 @@ internal class H1Response(
         } else if (status == 304) {
             headersBuilder.remove(HttpHeaders.TransferEncoding)
             if (headersBuilder.getAll(HttpHeaders.ContentLength) == listOf("0")) headersBuilder.remove(HttpHeaders.ContentLength)
+        } else if (status == 205) {
+            headersBuilder.remove(HttpHeaders.TransferEncoding)
+            headersBuilder[HttpHeaders.ContentLength] = "0"
         }
         if (hasNoContent()) headersBuilder.dropKtorsEmptyLengthNextToTheApplications()
     }
@@ -488,15 +492,16 @@ internal class H1Response(
     /**
      * Whether this response has no content, whatever the application writes: the response to HEAD (RFC 9110 section
      * 9.3.2: the server MUST NOT send content), a 1xx, a 204 or a 304 (sections 15.2, 15.3.5, 15.4.5; RFC 9112 section
-     * 6.3 item 1: such a response ends with its header section). Its fields stay as they are: a HEAD response keeps the
+     * 6.3 item 1: such a response ends with its header section), or a 205 (section 15.3.6: a server MUST NOT generate
+     * content in it). Its fields stay as they are: a HEAD response keeps the
      * Content-Length or Transfer-Encoding a GET would have had (RFC 9110 sections 8.6 and 9.3.2). Also the 501 that
      * replaced a 2xx to CONNECT ([refuseTunnel]): the application's content is dropped, the engine writes its own; and the
      * 500 that replaced a final 1xx ([replaceFinalInterim]), which has none.
      */
     private fun hasNoContent(): Boolean {
         val status = statusCode.value
-        return tunnelRefused || interimReplaced || call.request.local.method == HttpMethod.Head || status in 100..199 || status == 204 ||
-            status == 304
+        return tunnelRefused || interimReplaced || call.request.local.method == HttpMethod.Head || status in 100..199 ||
+            status == 204 || status == 205 || status == 304
     }
 
     /**
