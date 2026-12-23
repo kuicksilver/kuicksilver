@@ -33,6 +33,8 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3ResponseWriter
 import io.kuicksilver.http3.Http3ServerRequest
+import io.kuicksilver.http3.contentLengthFailure
+import io.kuicksilver.http3.giveUp
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.network.checkSentField
 import io.kuicksilver.ktor.server.ConnectUdpRequestKey
@@ -45,12 +47,15 @@ import io.kuicksilver.ktor.server.WebTransportRequestKey
 import io.kuicksilver.ktor.server.WebTransportUpgrade
 import io.kuicksilver.ktor.server.checkSentFields
 import io.kuicksilver.ktor.server.copyContentFrom
-import io.kuicksilver.ktor.server.h1.dropKtorsEmptyLengthNextToTheApplications
 import io.kuicksilver.ktor.server.h1.httpDateNow
+import io.kuicksilver.ktor.server.responseHasNoContent
+import io.kuicksilver.ktor.server.settleContentLength
 import io.kuicksilver.ktor.server.uriHost
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.tls.Certificate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.io.IOException
 import kotlin.coroutines.CoroutineContext
 
 /** One HTTP/3 request as a Ktor call: version "HTTP/3", the scheme from `:scheme` ("https" for a classic CONNECT), no Transfer-Encoding. */
@@ -75,7 +80,7 @@ internal class H3Call(
     /** A CONNECT-UDP request (RFC 9298) on an engine with `connectUdp`: a CONNECT call marked for `connectUdp(proxy)` routes. */
     connectUdp: Boolean = false,
     /** The engine's stop request (KuicksilverApplicationEngine.stopping), for an Extended CONNECT for `websocket`. */
-    stopping: kotlinx.coroutines.Job? = null,
+    stopping: kotlinx.coroutines.Deferred<io.kuicksilver.ktor.server.StopRequest>? = null,
     /** The engine's `http3 { idleTimeout }`: the longest wait for a byte of the request body; null for no bound. */
     bodyIdle: kotlin.time.Duration? = null,
     /**
@@ -304,12 +309,19 @@ internal open class H3Response(
             },
         )
 
+    private fun hasNoContent(): Boolean = responseHasNoContent(statusCode.value, call.request.local.method == HttpMethod.Head)
+
+    /** What Ktor committed the response with. */
+    private var committed: OutgoingContent? = null
+
+    /** Sends the head, once. */
     private suspend fun start(): Http3ResponseWriter =
         writer ?: run {
             // an alternative is authoritative for its origin and may clear it (RFC 7838 section 2.2): the engine's `clear`
             // on every response that does not carry its own Alt-Svc, a 421 excepted, as on HTTP/1.1
             if (headersBuilder["Alt-Svc"] == null && statusCode.value != 421) altSvc()?.let { headersBuilder.append("Alt-Svc", it) }
-            dropFramingFieldsOfAResponseWithoutContent()
+            // one content-length at most, the content's; lines that disagree fail the call before the head goes out
+            headersBuilder.settleContentLength(statusCode.value, call.request.local.method == HttpMethod.Head, committed)
             @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
             val marked = call.attributes.getOrNull(io.kuicksilver.ktor.server.NeverIndexKey).orEmpty()
             h3.respond(statusCode.value, h3Headers().let { if (marked.isEmpty()) it else it.withNeverIndexed(*marked.toTypedArray()) })
@@ -318,32 +330,40 @@ internal open class H3Response(
             answered = true
         }
 
-    /**
-     * A 204 has no Content-Length (RFC 9110 section 8.6); a 304 keeps one only when it is the length a 200 would have had,
-     * which Ktor's `Content-Length: 0` for empty content does not say, and a HEAD or 304 with the application's own length
-     * sends it without Ktor's "0" next to it. As on HTTP/1.1 and HTTP/2.
-     */
-    private fun dropFramingFieldsOfAResponseWithoutContent() {
-        when (statusCode.value) {
-            204 -> headersBuilder.remove(HttpHeaders.ContentLength)
-            304 -> if (headersBuilder.getAll(HttpHeaders.ContentLength) == listOf("0")) headersBuilder.remove(HttpHeaders.ContentLength)
-        }
-        // a HEAD or 304 keeps the application's length alone (RFC 9110 section 8.6)
-        if (call.request.local.method == io.ktor.http.HttpMethod.Head || statusCode.value == 304) {
-            headersBuilder.dropKtorsEmptyLengthNextToTheApplications()
-        }
-    }
-
     override suspend fun responseChannel(): ByteWriteChannel = start().output
 
+    private var mismatchLogged = false
+
+    /**
+     * Content that does not match its length (RFC 9114 section 4.1.2) fails every kind of response here: whatever the write
+     * or the wait it ended threw (a closed channel, the call's cancellation), the call fails with the reason, unless the
+     * application's own exception came of it. Ktor logs an I/O failure at debug, as the client's doing; this one is the
+     * application's, and gets a warning, one also for content in a wrapper, which comes through here twice. A response whose
+     * writing or wait was cancelled (the handler's own timeout, the call's end) is cut at once, as over HTTP/2.
+     */
     override suspend fun respondOutgoingContent(content: OutgoingContent) {
         content.checkSentFields(allowNonAsciiFieldValues)
-        super.respondOutgoingContent(content)
+        committed = content
+        try {
+            super.respondOutgoingContent(content)
+        } catch (e: Throwable) {
+            val mismatch = writer?.contentLengthFailure
+            if (mismatch == null) {
+                if (e is CancellationException) writer?.giveUp(e)
+                throw e
+            }
+            if (!mismatchLogged) {
+                mismatchLogged = true
+                call.application.environment.log
+                    .warn("${call.request.local.uri}: HTTP/3 response: ${mismatch.message}")
+            }
+            throw if (e is IOException || e is CancellationException) mismatch else e
+        }
     }
 
     override suspend fun respondFromBytes(bytes: ByteArray) {
         val w = start()
-        w.output.writeFully(bytes)
+        if (!hasNoContent()) w.output.writeFully(bytes)
         w.finish()
     }
 
@@ -352,23 +372,35 @@ internal open class H3Response(
     }
 
     /**
+     * As on HTTP/1.1 and HTTP/2: the application's writer does not run for a response without content, and the call goes on
+     * once the content has gone out, or fails with the reason it did not (Ktor only starts the close of the channel).
+     */
+    override suspend fun respondWriteChannelContent(content: OutgoingContent.WriteChannelContent) {
+        if (hasNoContent()) return start().finish()
+        super.respondWriteChannelContent(content)
+        start().finish()
+    }
+
+    /**
      * A channel that failed cuts the response short (the stream is reset, RFC 9114 section 4.1.1), never ends it with a FIN
-     * ([copyContentFrom]). A response without content (HEAD, 204, 304) does not read the channel: it ends after its head.
+     * ([copyContentFrom]). A response without content ([responseHasNoContent]) does not read the channel: it ends after its head.
      */
     override suspend fun respondFromChannel(readChannel: ByteReadChannel) {
-        val status = statusCode.value
-        if (call.request.local.method == HttpMethod.Head || status == 204 || status == 304) {
+        if (hasNoContent()) {
             readChannel.cancel(null)
             start().finish()
             return
         }
-        responseChannel().use { copyContentFrom(readChannel, headers[HttpHeaders.ContentLength]?.toLong()) }
+        val w = start()
+        w.output.use { copyContentFrom(readChannel, headers[HttpHeaders.ContentLength]?.toLong()) }
+        w.finish()
     }
 
     override suspend fun respondUpgrade(upgrade: OutgoingContent.ProtocolUpgrade) {
         // An HTTP/1.1 upgrade has no meaning in HTTP/3 (RFC 9114 section 4.5); WebSockets come through Extended CONNECT
         // instead. Through status(), so that the call reports the 501 that goes out
         status(HttpStatusCode.NotImplemented)
+        headersBuilder.remove(HttpHeaders.ContentLength) // the application's, of content that does not follow
         start().finish()
     }
 

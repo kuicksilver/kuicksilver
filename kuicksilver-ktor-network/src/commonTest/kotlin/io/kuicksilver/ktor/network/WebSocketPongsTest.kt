@@ -795,4 +795,100 @@ class WebSocketPongsTest {
             c.peer.flushAndClose()
             advanceUntilIdle()
         }
+
+    // ---- the engine's own Close (closeWebSocketGoingAway) ----
+
+    private val goingAway = listOf(0x03, 0xE9)
+
+    private fun Wire.code() = payload.map { it.toInt() and 0xff }
+
+    /**
+     * The engine's Close with 1001 goes out while the session is idle, masked on the client (RFC 6455 section 5.3), and is
+     * this side's Close: the session's data frames and its own Close are discarded after it, and the peer's Ping is still
+     * answered (section 5.5.2).
+     */
+    @Test
+    fun theEnginesCloseIsTheOnlyOne() =
+        runTest {
+            for (masking in listOf(false, true)) {
+                val c = connection(masking)
+                runCurrent()
+                c.session.closeWebSocketGoingAway()
+                c.session.closeWebSocketGoingAway()
+                runCurrent()
+                val close = oneFrame(c.wire)
+                assertEquals(0x88, close.b0)
+                assertEquals(goingAway, close.code())
+                assertEquals(masking, close.mask != null)
+                c.session.writeFully(frame(0x81, "late".encodeToByteArray()))
+                c.session.writeFully(close(1000))
+                c.session.flush()
+                c.peerSends(frame(0x89, "p".encodeToByteArray(), if (masking) null else mask))
+                runCurrent()
+                val next = oneFrame(c.wire)
+                assertEquals(0x8A, next.b0, "nothing of the session's goes out after the Close")
+                assertEquals("p", next.payload.decodeToString())
+                c.peer.flushAndClose()
+                c.session.flushAndClose()
+                runCurrent()
+                assertTrue(c.wire.isClosedForWrite)
+                assertEquals(0, c.wire.availableForRead)
+            }
+        }
+
+    /** Never inside a frame: the frame the session is writing goes out whole first, and what follows it is discarded. */
+    @Test
+    fun negative_theEnginesCloseWaitsForTheFramesEnd() =
+        runTest {
+            val c = connection(masking = false)
+            val message = frame(0x01, "first".encodeToByteArray()) // no FIN: the message goes on
+            c.session.writeFully(message.copyOf(4))
+            c.session.flush()
+            c.session.closeWebSocketGoingAway()
+            runCurrent()
+            assertEquals(4, c.wire.availableForRead, "part of the frame, and no Close in it")
+            c.session.writeFully(message.copyOfRange(4, message.size))
+            c.session.writeFully(frame(0x80, "last".encodeToByteArray()))
+            c.session.flush()
+            assertEquals("first", oneFrame(c.wire).payload.decodeToString())
+            assertEquals(goingAway, oneFrame(c.wire).code())
+            assertEquals(0, c.wire.availableForRead)
+            c.peer.flushAndClose()
+        }
+
+    /** Nothing once the session's own Close went out, is being written, or its writer ended. */
+    @Test
+    fun negative_noCloseOfTheEnginesAfterTheSessionsOwn() =
+        runTest {
+            val sent = connection(masking = false)
+            sent.session.writeFully(close(1000))
+            sent.session.flush()
+            sent.session.closeWebSocketGoingAway()
+            runCurrent()
+            assertEquals(listOf(0x03, 0xE8), oneFrame(sent.wire).code())
+            assertEquals(0, sent.wire.availableForRead)
+            sent.peer.flushAndClose()
+
+            val part = connection(masking = false)
+            val own = close(1000)
+            part.session.writeFully(own.copyOf(3))
+            part.session.flush()
+            part.session.closeWebSocketGoingAway()
+            runCurrent()
+            assertEquals(0, part.wire.availableForRead)
+            part.session.writeFully(own.copyOfRange(3, own.size))
+            part.session.flush()
+            assertEquals(listOf(0x03, 0xE8), oneFrame(part.wire).code())
+            assertEquals(0, part.wire.availableForRead)
+            part.peer.flushAndClose()
+
+            val ended = connection(masking = false)
+            ended.session.flushAndClose()
+            ended.session.closeWebSocketGoingAway()
+            runCurrent()
+            assertEquals(0, ended.wire.availableForRead)
+            ended.peer.flushAndClose()
+
+            ByteChannel().closeWebSocketGoingAway() // any other channel: nothing
+        }
 }

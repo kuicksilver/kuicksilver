@@ -733,7 +733,7 @@ class ServerH1Test {
                 withTimeout(10.seconds) { server.stopSuspend(100, 500) }
                 val cause = withTimeout(10.seconds) { ended.await() }
                 assertNotNull(cause, "the dropped call ends with a cause")
-                assertEquals(emptyList(), log.lines, "a dropped client is not a server error")
+                assertEquals(emptyList(), log.callLines, "a dropped client is not a server error")
             } finally {
                 selector.close()
                 server.stop(100, 500)

@@ -5,6 +5,7 @@ package io.kuicksilver.ktor.server
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
+import io.ktor.http.headersOf
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
@@ -18,6 +19,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.head
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.native.KslLoader
@@ -41,14 +43,21 @@ class ServerH1ResponseFramingTest {
     /** Bodies the application produced for responses that have none (the streamed routes below count them). */
     private val producedForNothing = AtomicInt(0)
 
+    /** Content with a coding of its own and without a length. */
+    private object CodedStream : OutgoingContent.WriteChannelContent() {
+        override val headers = headersOf(HttpHeaders.ContentEncoding, "gzip")
+
+        override suspend fun writeTo(channel: ByteWriteChannel) = channel.writeStringUtf8("tunnel")
+    }
+
     private val routes: Application.() -> Unit = {
         // a CONNECT target is in authority-form, which routing by path does not see
         intercept(ApplicationCallPipeline.Plugins) {
             if (call.request.local.method.value == "CONNECT") {
-                if (call.request.local.uri == "stream.example:443") {
-                    call.respondBytesWriter { writeStringUtf8("tunnel") }
-                } else {
-                    call.respondText("tunnel")
+                when (call.request.local.uri) {
+                    "stream.example:443" -> call.respondBytesWriter { writeStringUtf8("tunnel") }
+                    "coded.example:443" -> call.respond(CodedStream)
+                    else -> call.respondText("tunnel")
                 }
                 finish()
             }
@@ -76,6 +85,20 @@ class ServerH1ResponseFramingTest {
             get("/length-and-stream") {
                 call.response.header(HttpHeaders.ContentLength, "5")
                 call.respondBytesWriter { writeStringUtf8("hello") }
+            }
+            get("/own-coding") {
+                call.response.headers.append(HttpHeaders.TransferEncoding, "x-own", safeOnly = false)
+                call.respondText("hello")
+            }
+            get("/own-coding-stream") {
+                call.response.headers.append(HttpHeaders.TransferEncoding, "x-own", safeOnly = false)
+                call.respondBytesWriter { writeStringUtf8("hello") }
+            }
+            for ((path, coding) in listOf("/own-chunked-stream" to "chunked", "/own-coding-chunked-stream" to "x-own, chunked")) {
+                get(path) {
+                    call.response.headers.append(HttpHeaders.TransferEncoding, coding, safeOnly = false)
+                    call.respondBytesWriter { writeStringUtf8("hello") }
+                }
             }
             head("/head-heavy") {
                 call.respondBytesWriter {
@@ -374,6 +397,42 @@ class ServerH1ResponseFramingTest {
         }
 
     /**
+     * RFC 9112 section 6.1: "If any transfer coding other than chunked is applied to a response's content, the sender MUST
+     * either apply chunked as the final transfer coding or terminate the message by closing the connection." A coding the
+     * application put on content of a known length ends with the close, which the head announces; on streamed content,
+     * where Ktor adds `chunked`, the content is chunked and the connection goes on.
+     */
+    @Test fun negative_aTransferCodingOfTheApplicationsIsFramed() =
+        serverTest {
+            plainServer { port ->
+                suspend fun two(path: String) =
+                    withTimeout(10.seconds) {
+                        rawHttp(
+                            port,
+                            "GET $path HTTP/1.1\r\nHost: s\r\n\r\nGET / HTTP/1.1\r\nHost: s\r\nConnection: close\r\n\r\n",
+                            tls = null,
+                        )
+                    }
+                val closed = two("/own-coding")
+                assertTrue("\r\nConnection: close\r\n" in closed.substringBefore("\r\n\r\n") + "\r\n", closed)
+                assertFalse("Content-Length" in closed, closed)
+                assertTrue(closed.endsWith("\r\n\r\nhello"), closed)
+                val chunked = two("/own-coding-stream")
+                assertFalse("\r\nConnection: close" in chunked.substringBefore("\r\n\r\n"), chunked)
+                assertTrue("\r\n\r\n5\r\nhello\r\n0\r\n\r\nHTTP/1.1 200 " in chunked, chunked)
+                assertTrue(chunked.endsWith("root"), chunked)
+                // `chunked` is named once, last, also when the application names it next to Ktor (section 6.1)
+                for ((path, coding) in listOf("/own-chunked-stream" to "chunked", "/own-coding-chunked-stream" to "x-own, chunked")) {
+                    val got = two(path)
+                    val lines = got.substringBefore("\r\n\r\n").lines().filter { it.startsWith("Transfer-Encoding:", ignoreCase = true) }
+                    assertEquals(listOf("Transfer-Encoding: $coding"), lines, got)
+                    assertTrue("\r\n\r\n5\r\nhello\r\n0\r\n\r\nHTTP/1.1 200 " in got, got)
+                    assertTrue(got.endsWith("root"), got)
+                }
+            }
+        }
+
+    /**
      * A 2xx to CONNECT promises a tunnel: "Any 2xx (Successful) response indicates that the sender (and all inbound
      * proxies) will switch to tunnel mode immediately after the response header section" (RFC 9110 section 9.3.6). The
      * engine cannot tunnel (the handler gets no connection), so it answers `501 Not Implemented` instead, with
@@ -385,7 +444,7 @@ class ServerH1ResponseFramingTest {
         serverTest {
             val log = CapturedLog()
             plainServer(log) { port ->
-                for (target in listOf("a.example:443", "stream.example:443")) {
+                for (target in listOf("a.example:443", "stream.example:443", "coded.example:443")) {
                     val resp =
                         withTimeout(10.seconds) {
                             rawHttp(port, "CONNECT $target HTTP/1.1\r\nHost: $target\r\n\r\nGET / HTTP/1.1\r\nHost: s\r\n\r\n", tls = null)
@@ -400,7 +459,7 @@ class ServerH1ResponseFramingTest {
                     assertEquals("This server does not support CONNECT tunnels.\n", body, "$target: $resp")
                 }
             }
-            assertEquals(2, log.lines.count { it.level == "WARN" && "CONNECT" in it.message }, "${log.lines}")
+            assertEquals(3, log.lines.count { it.level == "WARN" && "CONNECT" in it.message }, "${log.lines}")
         }
 
     /** The 501 that replaces a 2xx to CONNECT is the status the call reports, as listeners and logs read it. */

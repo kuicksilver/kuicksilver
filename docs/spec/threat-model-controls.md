@@ -472,7 +472,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>194 controls in 54 test classes</summary>
+<details><summary>198 controls in 55 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
@@ -518,9 +518,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerH1FramingTest`: `negative_absoluteFormWithEmptyHostOrUserinfoIsRejected`, `negative_anEmptyConnectionFieldIsAccepted`, `negative_anEmptyConnectionFieldIsAcceptedWithBareLf`, `negative_chunkedTwiceOrNotFinalIsRejected`, `negative_connectionCloseInAListIsAnnouncedAndEndsTheConnection`, `negative_contentLengthTooLargeGets413`, `negative_http10StreamingResponseIsCloseDelimitedWithoutTransferEncoding`, `negative_invalidHostIsRejected`, `negative_malformedTrailerLineGets400`, `negative_nonOwsWhitespaceInFramingFieldsIsRejected`, `negative_responseConnectionCloseEndsThePipeline`, `negative_unimplementedTransferCodingGets501`, `negative_whitespaceBeforeTheChunkLineEndIsRejected`
 - `ServerH1MalformedBodyChunkedStopTest`: `negative_aChunkedWriterLoopEndsWhenTheMalformedBodyStopsItsHandler`
 - `ServerH1MalformedChunkTest`: `negative_aBodyTheClientCutShortGetsNo400`, `negative_aMalformedChunkGets400WhenTheHandlerIgnoresTheBody`, `negative_aMalformedChunkGets400WhenTheHandlerReadsTheBody`, `negative_aResponseBegunBeforeTheMalformedChunkIsCutWhenItsHandlerReturns`
-- `ServerH1ResponseFramingTest`: `negative_2xxToConnectIsAnswered501`, `negative_2xxToConnectReports501`, `negative_closeIsAddedToTheApplicationsConnectionOptions`, `negative_invalidReasonPhraseIsReplaced`, `negative_noContentForHeadAnd204And304`, `negative_noContentLengthWithTransferEncoding`, `negative_noFramingFieldsOn204And304`, `negative_unicodeSpaceInTheApplicationsConnectionIsNoOws`
+- `ServerH1ResponseFramingTest`: `negative_2xxToConnectIsAnswered501`, `negative_2xxToConnectReports501`, `negative_aTransferCodingOfTheApplicationsIsFramed`, `negative_closeIsAddedToTheApplicationsConnectionOptions`, `negative_invalidReasonPhraseIsReplaced`, `negative_noContentForHeadAnd204And304`, `negative_noContentLengthWithTransferEncoding`, `negative_noFramingFieldsOn204And304`, `negative_unicodeSpaceInTheApplicationsConnectionIsNoOws`
 - `ServerH1UpgradeResponseTest`: `negative_anUpgradeTheRequestDidNotOfferIsA500`
 - `ServerNonAsciiFieldValuesTest`: `negative_aClientWithoutThemSendsNone`, `negative_aServerWithoutThemSendsNone`, `negative_aWebSocketHandshakeIsHeldToTheOption`
+- `ServerResponseLengthTest`: `negative_aLengthWithoutItsContentIsNoCompleteResponse`, `negative_lengthsThatDisagreeNeverGoOut`, `negative_noResponseWithoutALengthOnAConnectionThatGoesOn`
 - `ServerSentFieldsTest`: `negative_aClientSendsNoFieldAgainstTheGrammar`, `negative_aClientSendsNoMethodAgainstTheGrammar`, `negative_aServerSendsNoFieldAgainstTheGrammar`
 - `Socks5Test`: `negative_authReplyVersionMustBe1`, `negative_socksEmptyPasswordRejected`, `negative_socksNoAcceptableMethodFails`, `negative_socksReplyNonZeroReservedFails`, `negative_socksUnofferedMethodFails`, `negative_truncatedReplyFails`
 - `TcpSocketContractTest`: `negative_aReadLoopCancelledOnItsOwnFailsTheReadSide`

@@ -181,6 +181,18 @@ public fun ByteWriteChannel.abandonWebSocketOutputHold() {
 }
 
 /**
+ * Sends a Close with 1001 (RFC 6455 section 7.4.1: "an endpoint is "going away", such as a server going down") on this
+ * channel, made by [guardWebSocketOutput] with the engine's Pongs ([WebSocketPongs]), at its next frame boundary: at once when
+ * it is idle, never inside a frame. It is this side's Close: the session's data frames are discarded after it, and so is
+ * the Close the session writes later. For an engine that is about to end a session its application still runs (a stopping
+ * server). Returns at once; nothing once this side's Close went out, nor for a channel whose writer ended or failed.
+ */
+@InternalKuicksilverApi
+public fun ByteWriteChannel.closeWebSocketGoingAway() {
+    (this as? OutputGuard)?.goAway()
+}
+
+/**
  * A transport channel under [guardWebSocketOutput] that wants to know when the writer has ended its frames, its Close
  * written, while the guard keeps the transport end for Pongs ([WebSocketPongs]): the end itself comes later, with
  * `flushAndClose`.
@@ -295,7 +307,7 @@ private class OutputGuard(
      */
     val frameCutOnOutput: Boolean get() = payloadLeft >= 0 || tailPending || controlInFlight
 
-    /** A control frame of the engine's own (a Pong) is being written to [output]: cut if that write does not finish. */
+    /** A control frame of the engine's own (a Pong, a Close) is being written to [output]: cut if that write does not finish. */
     private var controlInFlight = false
 
     /** The writer ended this channel ([flushAndClose]): nothing more is written, the engine's Pongs included. */
@@ -542,12 +554,37 @@ private class OutputGuard(
         }
         if (frameCutOnOutput) return // inside a frame on the wire: after it
         var sent = false
+        // not once the session's own Close is being collected: that one goes
+        if (goingAway && !closeWritten && closeSize < 0) {
+            writeControl(controlFrame(OPCODE_CLOSE, GOING_AWAY, GOING_AWAY.size))
+            closedByEngine = true
+            closeWentOut()
+            sent = true
+        }
         while (true) {
             val data = pongs.nextWaiting() ?: break
             writeControl(controlFrame(OPCODE_PONG, data, data.size))
             sent = true
         }
         if (sent && flush) output.flush()
+    }
+
+    /** The engine asked for a Close of its own ([closeWebSocketGoingAway]). */
+    @kotlin.concurrent.Volatile private var goingAway = false
+
+    /** This side's Close was the engine's: the session's later one is dropped (it is no second Close of the connection). */
+    private var closedByEngine = false
+
+    fun goAway() {
+        goingAway = true
+        pongs?.wakeOutput()
+    }
+
+    /** This side's Close is on [output]. */
+    private fun closeWentOut() {
+        closeWritten = true
+        pongs?.ownCloseWritten = true
+        onClose()
     }
 
     /** One whole control frame of the engine's own: a cut frame if the write fails or is cancelled part-way. */
@@ -865,6 +902,7 @@ private class OutputGuard(
         if (closeLength < closeSize) return
         val size = closeSize
         closeSize = -1
+        if (closedByEngine) return
         if (ktorMasked) unmask(body, size, ktorMask, 0)
         val sent =
             when {
@@ -877,11 +915,7 @@ private class OutputGuard(
         if (masking) unmask(body, sent, wireMask, 0)
         if (sent > 0) output.writeFully(body, 0, sent)
         payloadLeft = -1
-        if (!closeWritten) {
-            closeWritten = true
-            pongs?.ownCloseWritten = true
-            onClose()
-        }
+        if (!closeWritten) closeWentOut()
     }
 
     /** The payload of a data frame written after this side's Close: dropped. */
@@ -906,5 +940,8 @@ private class OutputGuard(
     private companion object {
         const val CHUNK = 8 * 1024
         const val KEY_BATCH = 64
+
+        /** 1001, the code of [closeWebSocketGoingAway]. */
+        val GOING_AWAY = byteArrayOf(0x03, 0xE9.toByte())
     }
 }

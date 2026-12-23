@@ -45,7 +45,7 @@ internal class H1Call(
     /** The input of the protocol an upgrade switches to ([H1RequestScope.upgradeInput]); never the request's body [input]. */
     upgradeInput: ByteReadChannel? = null,
     /** The engine's stop request (KuicksilverApplicationEngine.stopping), for a WebSocket's held end ([H1Response]). */
-    stopping: kotlinx.coroutines.Job? = null,
+    stopping: kotlinx.coroutines.Deferred<io.kuicksilver.ktor.server.StopRequest>? = null,
 ) : BaseApplicationCall(application),
     CoroutineScope {
     override val request = H1Request(this, remoteAddress, localAddress, input, _request, scheme, fields)

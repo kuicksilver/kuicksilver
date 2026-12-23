@@ -270,7 +270,7 @@ val server = embeddedServer(Kuicksilver, configure = {
 Each stream is a Ktor call: `call.request.httpVersion` is `"HTTP/2"`, `call.request.local.scheme` is `"https"` (the
 connection's, whatever the request's `:scheme`), `:authority` appears as the `Host` header and split `cookie` fields as one (RFC 9113 section 8.2.3). Responses
 go out without connection-specific headers (`Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade` are dropped), a
-response to HEAD, a 204 or a 304 without content. The engine's `Alt-Svc` goes out both ways: as the field on every
+response to HEAD, a 204, a 205 or a 304 without content. The engine's `Alt-Svc` goes out both ways: as the field on every
 response, as on HTTP/1.1, and as an ALTSVC frame (RFC 7838 section 4) on the request stream ahead of the response, once
 per origin and value on the connection and again 12 hours (half the advertised `ma`) after the last one, so a client on a
 long-lived connection learns it again. Section 3 recommends the frame ("When using HTTP/2 ([RFC7540]), servers SHOULD
@@ -285,9 +285,12 @@ answered 431. A CONNECT is answered 501 (the engine has no tunnels), and so is a
 than `websocket`; WebSockets come over HTTP/2 too ([WebSockets over HTTP/2](realtime.md#websockets-over-http2)). A request with
 `Expect: 100-continue` gets an interim 100 as the handler starts (RFC 9110 §10.1.1: immediate), unless the request has no
 content; another expectation is answered 417 when the handler reads the body. Content that does not match the
-response's `Content-Length` is never sent as a complete response (the stream is reset); a 1xx as the final status goes
-out as a 500. A call that ends without a response resets its stream; one stream's failure (a client's reset, a handler's
-exception) never affects the others on the connection.
+response's `Content-Length` is never sent as a complete response (the stream is reset). For content streamed with a known
+length, pass it as `contentLength` (`call.respondBytesWriter(contentLength = n) { }`). A `Content-Length` header set on the
+call next to content without one goes out over HTTP/2 and HTTP/3 only (Ktor frames such content with `chunked` over
+HTTP/1.1, which excludes it), and not when Compression changed the content. A streamed response returns to the handler once its content has gone out, and throws if it could not (over HTTP/3
+too, as over HTTP/1.1). A 1xx as the final status goes out as a 500. A call that ends without a response resets its stream; one
+stream's failure (a client's reset, a handler's exception) never affects the others on the connection.
 
 Never-indexed fields (RFC 7541 sections 6.2.3 and 7.1.3, experimental): `call.request.neverIndexedHeaders` lists the
 request fields the client sent as literals never indexed, and `call.response.neverIndex("x-api-key")` sends the named
@@ -519,7 +522,10 @@ Kuicksilver client does), or the server a quarter of the grace period later (thr
 smoothed round trips). A browser or curl keeps an idle connection open, so that wait is what a stop takes with one
 connected; with the quarter, `ApplicationEngine.stop()`'s defaults (500, 500) end gracefully on a low-latency path (a few milliseconds of
 RTT). Where the round trip is longer, the GOAWAY round (two RTTs, at least 50 ms), that wait and the QUIC closing period
-(three PTOs, RFC 9000 section 10.2) can exceed a short grace period: give it a second or more. At the end of the grace
+(three PTOs, RFC 9000 section 10.2) can exceed a short grace period: give it a second or more. A WebSocket still open
+gets a Close with 1001 (Going Away) a quarter of the grace period before its end, a second at most, and ends with the
+client's answer or, without one, half that time later; to say goodbye earlier or in its own words, a session closes
+itself when `ApplicationStopPreparing` is raised. At the end of the grace
 period the calls still running are cancelled and the connections left are closed with H3_NO_ERROR (TCP connections still
 writing a response are aborted instead of drained); the stop then waits for those calls to end, until `timeoutMillis`
 after it began at most. As in Ktor's CIO engine, a stop with the timeout equal to the grace period, as

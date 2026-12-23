@@ -33,15 +33,20 @@ import io.kuicksilver.ktor.network.checkSentField
 import io.kuicksilver.ktor.network.fieldListElements
 import io.kuicksilver.ktor.network.isWebSocketFrameCut
 import io.kuicksilver.ktor.server.ServerWebSocket
+import io.kuicksilver.ktor.server.StopRequest
 import io.kuicksilver.ktor.server.awaitWebSocketHeldEnd
 import io.kuicksilver.ktor.server.checkSentFields
 import io.kuicksilver.ktor.server.checkWebSocketRsvConflicts
 import io.kuicksilver.ktor.server.copyContentFrom
+import io.kuicksilver.ktor.server.oneContentLength
 import io.kuicksilver.ktor.server.releaseHeldEndOnStop
+import io.kuicksilver.ktor.server.responseHasNoContent
+import io.kuicksilver.ktor.server.settleContentLength
 import io.kuicksilver.ktor.server.startServerWebSocket
 import io.kuicksilver.ktor.server.webSocketHandshakeRefusal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -71,7 +76,7 @@ internal class H1Response(
     /** The engine's `webSockets { maxMessageSize }`: the largest WebSocket message a client may send (RFC 6455 section 10.4). */
     private val webSocketMaxMessageSize: Long = DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE,
     /** The engine's stop request: it ends a WebSocket's held end at once ([awaitWebSocketHeldEnd]). */
-    private val stopping: Job? = null,
+    private val stopping: Deferred<StopRequest>? = null,
 ) : BaseApplicationResponse(call) {
     private var statusCode: HttpStatusCode = HttpStatusCode.OK
     private val headersBuilder = HeadersBuilder()
@@ -200,7 +205,7 @@ internal class H1Response(
         // bytes in hand that do not match the Content-Length the response declares: nothing of it goes out
         // ([refuseWrongLength]); a 2xx to CONNECT is replaced whole by the engine's 501, whatever it declared
         if (!hasNoContent() && !(call.request.local.method.value == "CONNECT" && statusCode.value in 200..299)) {
-            declaredLength(bytes.size.toLong())
+            requireLength(bytes.size.toLong())
         }
         sendResponseMessage(contentReady = true)
         if (hasNoContent()) return output.flushAndClose()
@@ -219,7 +224,7 @@ internal class H1Response(
                 headersBuilder[HttpHeaders.ContentLength] = "0"
             }
             // as bytes in hand: a length other than 0 is not this content's, and nothing of it goes out ([refuseWrongLength])
-            declaredLength(0)
+            requireLength(0)
         }
         sendResponseMessage(contentReady = true)
         output.flushAndClose()
@@ -275,6 +280,7 @@ internal class H1Response(
             upgraded?.complete(false)
         }
 
+        committed = sent
         try {
             super.respondOutgoingContent(sent)
         } catch (cause: Throwable) {
@@ -321,6 +327,9 @@ internal class H1Response(
         this.statusCode = statusCode
     }
 
+    /** What Ktor committed the response with, null once the engine sends its own answer in its place. */
+    private var committed: OutgoingContent? = null
+
     private suspend fun sendResponseMessage(contentReady: Boolean) {
         if (statusCode.value in 100..199 && !switching) replaceFinalInterim()
         if (call.request.local.method.value == "CONNECT" && statusCode.value in 200..299) refuseTunnel()
@@ -345,30 +354,20 @@ internal class H1Response(
         ) {
             announceClose()
         }
-        dropFramingFieldsOfAResponseWithoutContent()
+        // one Content-Length at most, the content's; lines that disagree fail the response before its head goes out
+        val http10 = HttpProtocolVersion.parse(call.request.local.version) == HttpProtocolVersion.HTTP_1_0
+        val head = call.request.local.method == HttpMethod.Head
+        contentLength = orRefuse { headersBuilder.settleContentLength(statusCode.value, head, committed, chunked = !http10) }
         // RFC 9110 section 6.6.1: an origin server with a clock MUST send Date (2xx to 4xx; MAY in 5xx)
         if (statusCode.value >= 200 && !headersBuilder.contains(HttpHeaders.Date)) headersBuilder.append(HttpHeaders.Date, httpDateNow())
-        if (HttpProtocolVersion.parse(call.request.local.version) == HttpProtocolVersion.HTTP_1_0 &&
-            headersBuilder.contains(HttpHeaders.TransferEncoding)
-        ) {
-            // HTTP/1.0 request: a server MUST NOT send Transfer-Encoding (RFC 9112 section 6.1). A body of unknown length
-            // (Ktor asked for chunked) goes out raw and the close delimits it (section 6.3 item 8), which `Connection:
-            // close` announces (section 9.6), whatever the request's keep-alive; a response without content needs no close
-            headersBuilder.remove(HttpHeaders.TransferEncoding)
-            if (!hasNoContent()) announceClose()
-        }
-        // a sender MUST NOT send Content-Length in a message that contains Transfer-Encoding (RFC 9112 section 6.2): an
-        // application's Content-Length on content Ktor frames with `chunked` goes, the coding frames the body
-        if (headersBuilder.contains(HttpHeaders.TransferEncoding)) headersBuilder.remove(HttpHeaders.ContentLength)
-        // a response with content says one length, on one line: lines that disagree fail it before its head goes out
-        // ([declaredLength]), and lines that agree become one (RFC 9110 section 8.6: a sender does not repeat the field). A
-        // response without content keeps its fields as the application set them (a HEAD response's length is the GET's)
-        if (!hasNoContent()) {
-            val length = declaredLength()
-            if (length != null && headersBuilder.getAll(HttpHeaders.ContentLength).orEmpty().size > 1) {
-                headersBuilder[HttpHeaders.ContentLength] = length.toString()
-            }
-        }
+        // HTTP/1.0 request: a server MUST NOT send Transfer-Encoding (RFC 9112 section 6.1)
+        if (http10) headersBuilder.remove(HttpHeaders.TransferEncoding) else sayChunkedOnce()
+        // content that neither a length nor a final `chunked` delimits goes out raw and the close delimits it (RFC 9112
+        // section 6.3 items 4 and 8), which `Connection: close` announces (section 9.6), whatever the request's keep-alive:
+        // content of unknown length to an HTTP/1.0 client, or with a transfer coding of the application's alone (section
+        // 6.1: "either apply chunked as the final transfer coding or terminate the message by closing the connection"). A
+        // response without content needs no close
+        if (!hasNoContent() && contentLength == null && !chunkedIsFinal()) announceClose()
         // a server that sends the "close" option MUST initiate the close after this response and MUST NOT process any
         // further request on the connection (RFC 9112 section 9.6); a 101 hands the connection to the new protocol
         endsConnection?.complete(statusCode != HttpStatusCode.SwitchingProtocols && saysClose())
@@ -411,6 +410,7 @@ internal class H1Response(
         status(HttpStatusCode.InternalServerError) // the call's status too: listeners and logs see what was sent
         headersBuilder.clear()
         headersBuilder.append(HttpHeaders.ContentLength, "0")
+        committed = null
         interimReplaced = true
     }
 
@@ -435,25 +435,7 @@ internal class H1Response(
         headersBuilder.clear()
         headersBuilder.append(HttpHeaders.ContentType, "text/plain; charset=utf-8")
         headersBuilder.append(HttpHeaders.ContentLength, TUNNEL_NOT_SUPPORTED.size.toString())
-    }
-
-    /**
-     * A 1xx or 204 response has no content: a server MUST NOT send Content-Length
-     * in it (RFC 9110 section 8.6) nor Transfer-Encoding (RFC 9112 section 6.1). A 304 has none either: no Transfer-Encoding, and Content-Length only
-     * when it equals the length a 200 would have had (RFC 9110 section 8.6), which `Content-Length: 0` does not say for a
-     * non-empty resource: Ktor adds it for every empty content (`respond(HttpStatusCode.NotModified)`), so it is dropped
-     * (a 304 MAY omit it); another value is the application's and stays.
-     */
-    private fun dropFramingFieldsOfAResponseWithoutContent() {
-        val status = statusCode.value
-        if (status in 100..199 || status == 204) {
-            headersBuilder.remove(HttpHeaders.ContentLength)
-            headersBuilder.remove(HttpHeaders.TransferEncoding)
-        } else if (status == 304) {
-            headersBuilder.remove(HttpHeaders.TransferEncoding)
-            if (headersBuilder.getAll(HttpHeaders.ContentLength) == listOf("0")) headersBuilder.remove(HttpHeaders.ContentLength)
-        }
-        if (hasNoContent()) headersBuilder.dropKtorsEmptyLengthNextToTheApplications()
+        committed = null
     }
 
     /**
@@ -494,16 +476,14 @@ internal class H1Response(
     /**
      * Whether this response has no content, whatever the application writes: the response to HEAD (RFC 9110 section
      * 9.3.2: the server MUST NOT send content), a 1xx, a 204 or a 304 (sections 15.2, 15.3.5, 15.4.5; RFC 9112 section
-     * 6.3 item 1: such a response ends with its header section). Its fields stay as they are: a HEAD response keeps the
-     * Content-Length or Transfer-Encoding a GET would have had (RFC 9110 sections 8.6 and 9.3.2). Also the 501 that
+     * 6.3 item 1: such a response ends with its header section), or a 205 (section 15.3.6), which ends with its
+     * `Content-Length: 0`. A HEAD response keeps the Content-Length or Transfer-Encoding a GET would have had (RFC 9110
+     * sections 8.6 and 9.3.2). Also the 501 that
      * replaced a 2xx to CONNECT ([refuseTunnel]): the application's content is dropped, the engine writes its own; and the
      * 500 that replaced a final 1xx ([replaceFinalInterim]), which has none.
      */
-    private fun hasNoContent(): Boolean {
-        val status = statusCode.value
-        return tunnelRefused || interimReplaced || call.request.local.method == HttpMethod.Head || status in 100..199 || status == 204 ||
-            status == 304
-    }
+    private fun hasNoContent(): Boolean =
+        tunnelRefused || interimReplaced || responseHasNoContent(statusCode.value, call.request.local.method == HttpMethod.Head)
 
     /**
      * A response whose content failed with [cause] is cut short here, on the connection's channel for this response
@@ -523,27 +503,18 @@ internal class H1Response(
         output.close(keptCause(cause))
     }
 
+    /** The Content-Length of the head that went out ([settleContentLength]), null for none. */
+    private var contentLength: Long? = null
+
     /**
-     * The Content-Length this response declares for its content, or null when it declares none or frames its content with
-     * Transfer-Encoding (the head then goes out without Content-Length, RFC 9112 section 6.2). A response whose
-     * Content-Length lines do not say one length (two different values: the application's own next to the one Ktor adds
-     * for content of a known size; or a number too large to count), or do not say [known] when the content's size is known
-     * in hand, cannot go out as declared: [refuseWrongLength].
+     * Refuses a response whose Content-Length lines do not say [known], the size of the content in hand, or do not say one
+     * length ([refuseWrongLength]). Nothing to check without a line, nor for content framed with Transfer-Encoding (the head
+     * then goes out without Content-Length, RFC 9112 section 6.2).
      */
-    private fun declaredLength(known: Long? = null): Long? {
-        if (headersBuilder.contains(HttpHeaders.TransferEncoding)) return null
-        val lines = headersBuilder.getAll(HttpHeaders.ContentLength).orEmpty()
-        if (lines.isEmpty()) return null
-        val length =
-            lines
-                .first()
-                .trim()
-                .toLongOrNull()
-                ?.takeIf { it >= 0 }
-        if (length == null || lines.any { it.trim() != lines.first().trim() }) {
-            refuseWrongLength(IllegalStateException("the response's Content-Length lines $lines do not say one length"))
-        }
-        if (known != null && known != length) {
+    private fun requireLength(known: Long) {
+        if (headersBuilder.contains(HttpHeaders.TransferEncoding)) return
+        val length = orRefuse { headersBuilder.oneContentLength() } ?: return
+        if (known != length) {
             refuseWrongLength(
                 if (known > length) {
                     BaseApplicationResponse.BodyLengthIsTooLong(length)
@@ -552,8 +523,15 @@ internal class H1Response(
                 },
             )
         }
-        return length
     }
+
+    /** [length], or the response refused ([refuseWrongLength]) when its lines do not say one. */
+    private inline fun orRefuse(length: () -> Long?): Long? =
+        try {
+            length()
+        } catch (e: IllegalStateException) {
+            refuseWrongLength(e)
+        }
 
     /**
      * Fails a response that would go out with a Content-Length its content does not have (RFC 9110 section 8.6: a sender
@@ -576,15 +554,28 @@ internal class H1Response(
      */
     private var bodyDiscarded = false
 
+    /**
+     * "A sender MUST NOT apply the chunked transfer coding more than once to a message body" (RFC 9112 section 6.1): the
+     * content is chunked once, last, however often the application and Ktor name it.
+     */
+    private fun sayChunkedOnce() {
+        val codings = fieldListElements(headersBuilder.getAll(HttpHeaders.TransferEncoding).orEmpty())
+        val others = codings.filterNot { it.equals("chunked", ignoreCase = true) }
+        if (codings.size - others.size > 1) headersBuilder[HttpHeaders.TransferEncoding] = (others + "chunked").joinToString(", ")
+    }
+
+    /** Whether the head says that the content goes out chunked (RFC 9112 section 6.3 item 4), whatever coding is under that. */
+    private fun chunkedIsFinal(): Boolean =
+        fieldListElements(headersBuilder.getAll(HttpHeaders.TransferEncoding).orEmpty()).lastOrNull().equals("chunked", ignoreCase = true)
+
     private fun preparedBodyChannel(): ByteWriteChannel {
         if (hasNoContent()) {
             // a keep-alive client would read what the application writes as the start of the next response
             bodyDiscarded = true
             return discardingSink().asByteWriteChannel()
         }
-        val chunked = headers[HttpHeaders.TransferEncoding] == "chunked"
         // content delimited by its Content-Length is held to it; without one the close delimits it (RFC 9112 section 6.3)
-        if (!chunked) return declaredLength()?.let { DeclaredLengthOutput(output, it) } ?: output
+        if (!chunkedIsFinal()) return contentLength?.let { DeclaredLengthOutput(output, it) } ?: output
 
         val encoderJob = encodeChunked(output, Dispatchers.Unconfined)
         val chunkedOutput = encoderJob.channel

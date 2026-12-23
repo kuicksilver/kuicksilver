@@ -168,6 +168,31 @@ internal suspend fun rawHttp(
     tls: TlsConfig? = ServerFixtures.clientTls(),
     host: String = "127.0.0.1",
 ): String {
+    val out = StringBuilder()
+    rawHttp(port, request, tls, host, out)
+    return out.toString()
+}
+
+/** As [rawHttp], also for a connection the server cuts: what came before that. */
+internal suspend fun rawHttpUntilCut(
+    port: Int,
+    request: String,
+): String {
+    val out = StringBuilder()
+    try {
+        rawHttp(port, request, ServerFixtures.clientTls(), "127.0.0.1", out)
+    } catch (_: kotlinx.io.IOException) {
+    }
+    return out.toString()
+}
+
+private suspend fun rawHttp(
+    port: Int,
+    request: String,
+    tls: TlsConfig?,
+    host: String,
+    out: StringBuilder,
+) {
     val selector = SelectorManager(Dispatchers.IO)
     try {
         // Kuicksilver's own connect, not ktor-network's: on mingwX64 ktor-network's connect and write lose socket errors
@@ -185,14 +210,12 @@ internal suspend fun rawHttp(
             val r = (socket as? io.kuicksilver.ktor.network.TlsSocket)?.openReadChannel() ?: socket.openReadChannel()
             w.writeStringUtf8(request)
             w.flush()
-            val out = StringBuilder()
             val b = ByteArray(8192)
             while (true) {
                 val n = r.readOrFail(b)
                 if (n < 0) break
                 out.append(b.decodeToString(0, n))
             }
-            return out.toString()
         } finally {
             socket.close()
         }

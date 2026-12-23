@@ -11,6 +11,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
@@ -94,8 +96,10 @@ internal suspend fun ByteReadChannel.hasAtOnce(min: Int): Boolean =
             async(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     awaitContent(min)
-                } catch (e: CancellationException) {
-                    throw e
+                } catch (_: CancellationException) {
+                    // ours (the caller's, or the end of the probe below), or what the input failed with
+                    currentCoroutineContext().ensureActive()
+                    false
                 } catch (_: Throwable) {
                     false
                 }

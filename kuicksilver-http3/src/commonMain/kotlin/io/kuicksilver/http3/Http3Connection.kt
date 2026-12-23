@@ -311,8 +311,8 @@ public interface Http3ServerRequest {
      * current priority (RFC 9218 section 8: a parameter it leaves out keeps that value). Either way later PRIORITY_UPDATEs
      * from the client no longer change the scheduling. A CONNECT without a signal from its client has the defaults
      * (section 4), and a field such as `u=1` keeps i=?0.
-     * A response to HEAD, and a 204 or 304, has no content (RFC 9110 sections 9.3.2, 15.3.5, 15.4.5): what is written to
-     * its writer is dropped, while its `content-length` is sent as given. Fields the client would have to treat as malformed
+     * A response to HEAD, and a 204, 205 or 304, has no content (RFC 9110 sections 9.3.2, 15.3.5, 15.3.6, 15.4.5): what is
+     * written to its writer is dropped, while its `content-length` is sent as given (a 205 takes none but 0). Fields the client would have to treat as malformed
      * throw IllegalArgumentException and reset the stream with H3_REQUEST_CANCELLED, among them `capsule-protocol` outside
      * a 2xx (RFC 9297 section 3.4) and, for a CONNECT, a 2xx that enables the Capsule Protocol with `content-length`,
      * `content-type` or `transfer-encoding`, or as a 204, 205 or 206 (section 3.2).
@@ -443,6 +443,25 @@ public val Http3Response.receivedStatus: Int
 @InternalKuicksilverApi
 public val Http3Stream.contentHandedToTransport: Long?
     get() = (this as? io.kuicksilver.http3.runtime.Http3StreamImpl)?.handedToTransport
+
+/**
+ * Why [this] response was abandoned when its content did not match its content-length (RFC 9114 section 4.1.2), null
+ * otherwise: an engine tells the application's mistake by it, whatever failure the application's write met. Set before
+ * that write fails or the request's handler is cancelled for it. Null for writers of other implementations.
+ */
+@InternalKuicksilverApi
+public val Http3ResponseWriter.contentLengthFailure: kotlinx.io.IOException?
+    get() = (this as? io.kuicksilver.http3.runtime.ResponseWriterImpl)?.mismatch
+
+/**
+ * Abandons [this] response, whose content the application's cancellation [e] ended: reset with H3_REQUEST_CANCELLED (RFC 9114
+ * section 4.1.1) at once, not when the client next takes some of it, as [Http3ResponseWriter.finish] does when cancelled.
+ * Without effect on a response that went out whole, and on writers of other implementations.
+ */
+@InternalKuicksilverApi
+public suspend fun Http3ResponseWriter.giveUp(e: kotlinx.coroutines.CancellationException) {
+    (this as? io.kuicksilver.http3.runtime.ResponseWriterImpl)?.giveUp(e)
+}
 
 /**
  * Whether the peer reset its direction of [this] stream (RESET_STREAM, whatever its code: RFC 9220 section 3 makes any of

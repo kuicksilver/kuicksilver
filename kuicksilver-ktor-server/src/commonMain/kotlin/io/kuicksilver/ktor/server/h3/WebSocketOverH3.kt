@@ -20,6 +20,7 @@ import io.kuicksilver.http3.receiveResetByPeer
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.network.isWebSocketFrameCut
 import io.kuicksilver.ktor.server.ServerWebSocket
+import io.kuicksilver.ktor.server.StopRequest
 import io.kuicksilver.ktor.server.awaitWebSocketHeldEnd
 import io.kuicksilver.ktor.server.checkWebSocketRsvConflicts
 import io.kuicksilver.ktor.server.h2.WebSocketOverH2
@@ -29,6 +30,7 @@ import io.kuicksilver.ktor.server.webSocketHandshakeRefusal
 import io.kuicksilver.ktor.server.webSocketUpgradeHeaders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -63,7 +65,7 @@ internal class H3UpgradeResponse(
     /** The engine's `webSockets { maxMessageSize }`: the largest WebSocket message a client may send (RFC 6455 section 10.4). */
     private val webSocketMaxMessageSize: Long = DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE,
     /** The engine's stop request: from then on the client's FIN is not waited for (the close wait). */
-    private val stopping: Job? = null,
+    private val stopping: Deferred<StopRequest>? = null,
 ) : H3Response(call, h3) {
     override suspend fun respondOutgoingContent(content: OutgoingContent) {
         // before anything is committed, so the refusal can still be an ordinary error response: a handshake without

@@ -340,6 +340,37 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   3.1). They waited for the connection's next packet or timer; a loop that was busy for longer than 5 s, for its next
   datagram.
 - QUIC client: a Version Negotiation packet that lists no version, or a truncated one, is ignored (RFC 8999 section 6).
+- Ktor server: a stop closes the WebSockets still open, over HTTP/1.1, HTTP/2 and HTTP/3, with a Close frame that says 1001
+  (Going Away, RFC 6455 section 7.4.1) and an end in order, a quarter of the grace period before its end (a second at
+  most). It cut them at the end of the period, so clients saw a reset (1006).
+- Ktor server: a response the application streams (`respondBytesWriter`, `respondOutputStream` and the like) over HTTP/2 and
+  HTTP/3 returns to the handler once its content has gone out, and throws when it did not go out whole, as over HTTP/1.1:
+  the client cut it or stopped taking it, or the content did not match its `Content-Length` (also logged as a warning). The
+  writer's last bytes were sent after the handler had gone on, and such a failure was reported nowhere:
+  `KuicksilverServerEventListener.requestEnded` had no cause. A handler's own timeout around the response cuts it, as it
+  does for `respondBytes`.
+- HTTP/3: `Http3ResponseWriter.finish()` after `output` was closed no longer fails for a response that had gone out whole
+  when the client closed the connection before the call.
+- Ktor server: a response says its length once and right, by one rule over HTTP/1.1, HTTP/2 and HTTP/3. The application's
+  `Content-Length` next to the equal one Ktor adds goes out as one line over HTTP/2 and HTTP/3 too (RFC 9110 section
+  5.3); two that disagree fail the response before its head. With Ktor's Compression, a `Content-Length` the application
+  set no longer cuts the compressed response over HTTP/2, HTTP/3 and HTTP/1.0: it is left out, as over HTTP/1.1. Next to
+  uncompressed content without a length of its own (`respondBytesWriter` without `contentLength`) it still goes out over
+  HTTP/2, HTTP/3 and HTTP/1.0, where an HTTP/1.0 connection can now go on after it; pass `contentLength` to declare the
+  length over HTTP/1.1 too.
+- Ktor server, HTTP/1.1: content with a transfer coding the application applied itself (`Transfer-Encoding` appended with
+  `safeOnly = false`) is framed: streamed content is chunked over that coding, other content ends with the connection, which
+  the head announces (RFC 9112 section 6.1). It went out raw and the connection went on. `chunked` is named once, also when
+  the application names it itself.
+- Ktor server: with AutoHeadResponse, the response to HEAD for a streamed or compressed resource has no `Content-Length`
+  (RFC 9110 section 8.6); it said `Content-Length: 0`, over every protocol.
+- Ktor server: a 205 (Reset Content) goes out with `Content-Length: 0` and without content over HTTP/1.1, HTTP/2 and HTTP/3,
+  whatever the application answers it with (RFC 9110 section 15.3.6).
+- Ktor server, HTTP/2: a response without content whose `Content-Length` is above 0 is no longer sent as complete: its stream
+  is reset with INTERNAL_ERROR before the head (RFC 9113 section 8.1.1), as over HTTP/1.1 and HTTP/3.
+- HTTP/3: a 205 (Reset Content) goes out without content (RFC 9110 section 15.3.6: "a server MUST NOT generate content in a
+  205 response"): what the application writes to its `Http3ResponseWriter` is dropped, as for a 204 or a 304, and a 205
+  with a `content-length` other than 0 is refused.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and
