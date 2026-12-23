@@ -1472,7 +1472,7 @@ internal class KuicksilverEngine(
         // HTTP/1.1 at once instead of holding the request until the connect timeout
         val h3Attempt =
             setupScope.async {
-                h3.connection(t, data, dns).also { if (!confirmed) it.quic.awaitHandshake() }
+                if (confirmed) h3.connection(t, data, dns) else h3.handshakenConnection(t, data, dns)
             }
         var bothFailedH3: Throwable? = null
         val result =
@@ -2393,7 +2393,7 @@ internal class KuicksilverEngine(
         val existing = h3.existing(t)
         val conn =
             existing ?: try {
-                h3.connection(t, data, dns).also { it.quic.awaitHandshake() }
+                h3.handshakenConnection(t, data, dns)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

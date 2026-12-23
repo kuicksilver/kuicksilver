@@ -41,6 +41,7 @@ import io.kuicksilver.tls.EchServerKeys
 import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsVersions
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
@@ -561,6 +562,133 @@ class ClientEchTest {
                 assertEquals(2, hits.load(), "the early request was processed once, on the retry")
             } finally {
                 server.stopSuspend(0, 0)
+            }
+        }
+
+    /** What a test of [afterEarlyRejection] acts on. */
+    private class EarlyRejection(
+        scope: CoroutineScope,
+        val client: io.ktor.client.HttpClient,
+        val url: String,
+        val names: Names,
+        val hits: AtomicInt,
+        /** The server answers the rejected connection's ClientHello once it is completed. */
+        val answer: CompletableDeferred<Unit>,
+        /** The engine has the 0-RTT connection and waits for its handshake. */
+        val waiting: CompletableDeferred<Unit>,
+    ) : CoroutineScope by scope
+
+    /**
+     * A client with a ticket and a server that has just rotated its ECH keys from A to B, while the origin's HTTPS record
+     * still has A: the next request finds a connection with 0-RTT keys whose handshake the engine waits for before it
+     * chooses HTTP/3, and which the server rejects (RFC 9849 section 6.1.6) only once [EarlyRejection.answer] is
+     * completed, so never within the connection's setup. [tcpToo]: the record's endpoint has TCP as well, on a network where
+     * QUIC has not been seen working (the race, with TCP only after HTTP/3 failed); else HTTP/3 alone.
+     */
+    private suspend fun afterEarlyRejection(
+        tcpToo: Boolean,
+        onRetry: (EchServerKeys) -> Unit = {},
+        test: suspend EarlyRejection.() -> Unit,
+    ) {
+        val names = Names()
+        val hits = AtomicInt(0)
+        val keys = EchServerKeys(listOf(keyA))
+        val armed = AtomicInt(0)
+        val answer = CompletableDeferred<Unit>()
+        val (server, port) =
+            echServer(keys, names, hits, earlyData = true, onHello = { name ->
+                if (name == EchTestKeys.PUBLIC_NAME && armed.compareAndSet(1, 2)) {
+                    withTimeout(20.seconds) { answer.await() }
+                }
+            })
+        try {
+            val name = "_$port._https.server.test"
+            val rec = record(name, "server.test", "h3", ech = listA.bytes, noDefaultAlpn = !tcpToo)
+            var network = "one"
+            client(if (tcpToo) Http3Discovery.Auto else Http3Discovery.H3Only, more = {
+                http3 {
+                    earlyData { enabled = true }
+                    expert { raceHeadStart = RaceHeadStart.NoRace }
+                }
+                network {
+                    httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() }
+                    networkId = { network }
+                }
+            }).use { c ->
+                val engine = c.engine as KuicksilverEngine
+                assertEquals(HttpProtocolVersion.HTTP_3_0, c.get("https://server.test:$port/").version, "tcp too: $tcpToo")
+                withTimeout(30.seconds) { while (engine.h3.ticketsForTest() == 0) yield() }
+                engine.h3.dropConnectionsForTest().forEach { it.close() }
+                keys.rotate(listOf(keyB))
+                network = "two"
+                armed.store(1)
+                val waiting = CompletableDeferred<Unit>()
+                val setups = AtomicInt(0)
+                engine.h3.beforeSetupForTest = { if (setups.incrementAndFetch() == 2) onRetry(keys) }
+                engine.h3.setupDoneForTest = { waiting.complete(Unit) }
+                coroutineScope { EarlyRejection(this, c, "https://server.test:$port/", names, hits, answer, waiting).test() }
+            }
+        } finally {
+            server.stopSuspend(0, 0)
+        }
+    }
+
+    /**
+     * RFC 9849 section 6.1.6, "SHOULD retry the handshake with a new transport connection using the retry configurations",
+     * also when the rejection ends a 0-RTT connection the engine has from the pool already and waits for: at an HTTPS record's
+     * endpoint with HTTP/3 alone, and in the race on a network where QUIC is not confirmed. The call is answered over HTTP/3.
+     */
+    @Test fun aConnectionTheEngineWaitsForIsRetriedWithTheRetryConfigurations() =
+        h3Test {
+            for (tcpToo in listOf(false, true)) {
+                afterEarlyRejection(tcpToo) {
+                    val call = async { client.get(url) }
+                    withTimeout(20.seconds) { waiting.await() }
+                    answer.complete(Unit)
+                    val r = withTimeout(40.seconds) { call.await() }
+                    assertEquals("ok", r.bodyAsText())
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, r.version, "tcp too: $tcpToo")
+                    assertEquals(
+                        listOf<String?>("server.test", EchTestKeys.PUBLIC_NAME, "server.test"),
+                        names.all(),
+                        "tcp too: $tcpToo",
+                    )
+                    assertEquals(2, hits.load(), "each request processed once")
+                }
+            }
+        }
+
+    /** The retry is rejected with a retry configuration too: it is not taken (section 6.1.6, SHOULD NOT), and the call fails. */
+    @Test fun negative_aRejectedRetryOfAnAwaitedConnectionIsNotRetriedAgain() =
+        h3Test {
+            afterEarlyRejection(tcpToo = false, onRetry = { it.rotate(listOf(keyA)) }) {
+                val call = async { runCatching { client.get(url) } }
+                withTimeout(20.seconds) { waiting.await() }
+                answer.complete(Unit)
+                val r = withTimeout(40.seconds) { call.await() }
+                assertNotNull(echRejectionIn(r.exceptionOrNull()), "$r")
+                assertEquals(
+                    listOf<String?>("server.test", EchTestKeys.PUBLIC_NAME, EchTestKeys.PUBLIC_NAME),
+                    names.all(),
+                    "no third ECH connection",
+                )
+                assertEquals(1, hits.load(), "only the first request was processed")
+            }
+        }
+
+    /** A call cancelled while it waits for that handshake leaves no trace: the next call makes its own way. */
+    @Test fun negative_aCallCancelledInThatWaitDoesNotRetry() =
+        h3Test {
+            afterEarlyRejection(tcpToo = false) {
+                val call = async { runCatching { client.get(url) } }
+                withTimeout(20.seconds) { waiting.await() }
+                call.cancel()
+                call.join()
+                answer.complete(Unit)
+                val r = client.get(url)
+                assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
+                assertEquals("server.test", names.all().last())
+                assertEquals(2, hits.load(), "the first request and the last")
             }
         }
 

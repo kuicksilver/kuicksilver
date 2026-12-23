@@ -191,6 +191,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, HTTP/3 with ECH and `earlyData`: a server that rejects the ECH configuration of a resumed connection gets
+  the retry with its retry configurations (RFC 9849 section 6.1.6) also where the engine waits for the handshake before it
+  chooses HTTP/3: at an HTTPS record's endpoint without TCP, with `H3Only`, and on a network where QUIC has not been seen
+  working. The endpoint counted as failed there, and a call with no other endpoint failed.
 - Ktor client, WebSockets with `network { httpsRecords }`: a call that is cancelled or runs out of its connect timeout
   while it waits for the host's addresses gives the connection opened for it back to the pool. It kept the connection's
   slot (`pool { maxConnections, maxConnectionsPerRoute }`) and socket until the client was closed.
