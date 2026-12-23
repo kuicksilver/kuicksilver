@@ -4201,6 +4201,12 @@
        ]
       },
       {
+       "name": "PreferredSocketRefusalTest.theClosingPeriodAfterTheLossOfThePreferredSocketRunsFromTheLoss",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PreferredSocketRefusalTest.kt"
+       ]
+      },
+      {
        "name": "LifecycleTest.drainingSendsNothing",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"

@@ -21,9 +21,11 @@ import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.runtime.EndpointLoop
+import io.kuicksilver.quic.runtime.dropPreferred
 import io.kuicksilver.quic.runtime.flush
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.async
@@ -39,6 +41,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -149,6 +152,12 @@ class PreferredSocketRefusalTest {
             }
         }
 
+        /** The path given up was reported as failed ([io.kuicksilver.quic.PathEvent.Failed]), once, not only removed. */
+        suspend fun assertReportedAsFailed(e: QuicEndpoint) {
+            val loop = loopOf(e)
+            assertEquals(1, withContext(loop.dispatcher) { loop.observer.pathValidationFailures })
+        }
+
         suspend fun awaitMoved() {
             while (withContext(loopOf(server).dispatcher) { s.core.path.socket } != PREFERRED_SOCKET) yield()
         }
@@ -224,6 +233,7 @@ class PreferredSocketRefusalTest {
                 assertEquals(listOf(PathId.Initial), left)
                 assertFalse(s.closed.isCompleted)
                 ping()
+                assertReportedAsFailed(server)
             }
         }
 
@@ -240,6 +250,7 @@ class PreferredSocketRefusalTest {
                 assertEquals(listOf(serverAddr), left)
                 ping()
                 assertEquals(1, clientIo.refused, "nothing more was sent there")
+                assertReportedAsFailed(client)
                 assertEquals(serverAddr, c.paths.single().remoteAddress)
                 assertFalse(c.closed.isCompleted)
             }
@@ -253,6 +264,27 @@ class PreferredSocketRefusalTest {
                 withContext(loopOf(server).dispatcher) { s.onPathMtuRefused(1200, mainIo, clientAddr) }
                 ping()
                 assertFalse(s.closed.isCompleted)
+            }
+        }
+
+    /**
+     * The loss of the preferred-address socket closes the connection that moved there with the loop's time: its closing period
+     * (RFC 9000 section 10.2) runs from the loss, however long the connection was quiet.
+     */
+    @Test fun theClosingPeriodAfterTheLossOfThePreferredSocketRunsFromTheLoss() =
+        runBlocking<Unit> {
+            Pair().run {
+                awaitMoved()
+                val loop = loopOf(server)
+                withContext(loop.dispatcher) {
+                    val core = s.core
+                    core.now = TimeMark(1) // its last call into the core lies far back
+                    val at = loop.now()
+                    loop.dropPreferred()
+                    val end = assertNotNull(core.timers.closeDeadline)
+                    val pto = assertNotNull(core.timers.closePto)
+                    assertTrue(end >= at + pto * 3, "the period ends $end, the socket was lost at $at, PTO $pto")
+                }
             }
         }
 
