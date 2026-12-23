@@ -29,7 +29,7 @@ import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsConnection
 import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsRole
-import io.kuicksilver.tls.isHandshakeTimeout
+import io.kuicksilver.tls.isSilentPeerTimeout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -1059,11 +1059,14 @@ public class TlsSocket private constructor(
                     try {
                         // no session came out of the handshake, so no pump of one writes rawOut: a session that was built has
                         // ended it already under its drain lock (TlsConnection.closeTransportOutput), and this ends it for a
-                        // handshake that failed before one was (a context that could not be made, a ClientHello not in time)
+                        // configuration of the wrong role, refused before the session existed
                         runCatching { rawOut.flushAndClose() }
-                        // not after the handshake's own deadline (a silent peer has nothing in flight to protect the alert
-                        // from) nor when the caller was cancelled (a stop, its own deadline)
-                        if (t !is CancellationException && !t.isHandshakeTimeout) {
+                        // the alert is protected from what the peer still sends, also when the deadline passed over this
+                        // side's own work (a verdict, a store, a completed handshake's peer sending its request already). Not
+                        // after a deadline spent waiting for the peer (a silent one has nothing in flight), nor when the
+                        // caller was cancelled (a stop, its own deadline), nor when nothing could be sent: the output has
+                        // failed then, and the socket resets
+                        if (t !is CancellationException && !t.isSilentPeerTimeout && rawOut.closedCause == null) {
                             rawIn.lingerAfterAlert(if (config.role == TlsRole.Client) CLIENT_ALERT_LINGER else ALERT_LINGER)
                         }
                     } catch (_: CancellationException) {
