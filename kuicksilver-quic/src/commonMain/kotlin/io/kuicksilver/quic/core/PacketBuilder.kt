@@ -598,6 +598,31 @@ internal class PacketBuilder(
         }
     }
 
+    /**
+     * What an ACK frame may take of the [remaining] bytes of a packet. One that is owed, now or at its deadline, takes what it needs,
+     * and a datagram that no longer fits goes in the next packet. There the same ranges are only repeated: they leave room for the
+     * largest datagram ([ConnectionCore.datagramPayloadLimit]), the most recent ones that fit beside it going along (RFC 9000 section
+     * 13.2.3: "Receivers MAY also limit ACK frame size further to preserve space for other frames"), so many ranges never keep a
+     * datagram from leaving.
+     */
+    private fun ackRoom(
+        space: SpaceId,
+        remaining: Int,
+        now: TimeMark,
+    ): Int {
+        if (space != SpaceId.Application || congested ||
+            c.loss
+                .space(space)
+                .ack.ackElicitingPending ||
+            hasAckToSend(space, now)
+        ) {
+            return remaining
+        }
+        val datagram = c.datagramPayloadLimit
+        if (datagram < 0 || c.datagramSender?.hasPending() != true) return remaining
+        return maxOf(0, remaining - (1 + VarInt.size(datagram.toLong()) + datagram))
+    }
+
     private var lastWasAckEliciting = false
 
     /** Random bits for the spin bit, drawn 64 at a time; [spinBitsLeft] of them are unused. */
@@ -842,7 +867,7 @@ internal class PacketBuilder(
             ) {
                 // the most recent ranges that fit when not all do (a large Initial token, a small anti-amplification budget):
                 // RFC 9000 section 13.2.3 limits the ranges, it does not drop the frame, and an ACK that never fits is never sent
-                val fit = a.rangesThatFit(now, c.config.ackDelayExponent, w.remaining)
+                val fit = a.rangesThatFit(now, c.config.ackDelayExponent, ackRoom(space, w.remaining, now))
                 if (fit > 0) {
                     ackFrom = w.pos
                     ackOwed = a.ackElicitingPending

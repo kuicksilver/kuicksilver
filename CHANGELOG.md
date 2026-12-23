@@ -890,6 +890,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   connection, also after the data was acknowledged: it was bounded per stream only, so every stream that once filled the
   buffer kept its share until it ended. `ConnectionStats.memoryCeiling` counts it (3 x `maxSendBuffer` plus 2 KiB for each
   bidirectional stream the peer may open).
+- QUIC: a datagram of the largest size (`maxDatagramSize`) leaves also while the connection reports many ACK ranges (after
+  losses in the other direction). It waited until the ranges were fewer; the ranges that only repeat what was
+  acknowledged now leave it its room (RFC 9000 section 13.2.3).
 - QUIC: data beyond the final size of a stream, or a reset with another final size, is FINAL_SIZE_ERROR also after
   the stream was closed (RFC 9000 section 4.5 SHOULD), for the 64 streams retired most recently; such frames were
   ignored. Late retransmissions within the final size are still ignored.

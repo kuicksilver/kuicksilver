@@ -455,7 +455,9 @@ class PathFrameBoundTest {
     }
 
     /** A window the test sets, with no growth, no pacing and no reaction to loss. */
-    private class FixedWindow : CongestionController {
+
+    /** A window that moves only when the test sets it. */
+    internal class FixedWindow : CongestionController {
         override var cwnd: Long = 12_000L
         override var bytesInFlight: Long = 0L
         override val sendQuantum: Int get() = 12_000

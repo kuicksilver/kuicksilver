@@ -5919,6 +5919,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.CryptoLevelTest.theSame
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.aPeerLimitOfOneByteTakesNoDatagram
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.aSmallPeerLimitStillCarriesDatagrams
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.ackedCallback
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.anOwedAckOfManyRangesGoesOnceBeforeTheDatagram
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.datagramAboveAdvertisedSizeIsProtocolViolation
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.datagramGoesAheadOfStreamDataOfTheSameOrLowerUrgency
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.datagramNeverRetransmitted
@@ -5926,6 +5927,8 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.datagr
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.datagramsRespectCongestionWindow
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.maxDatagramFrameSizeAdvertised
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.maxSizeDatagramDeliveredWhileAcking
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.negative_aDatagramThatWaitsForTheWindowSendsNoAckInItsPlace
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.negative_anAckThatIsNotOwedLeavesTheDatagramItsRoom
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.negative_datagramDoesNotPreemptMoreUrgentStreamData
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.negative_datagramInHandshakeLevel
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.DatagramCoreTest.onTransmitCalledAtPacketAssembly

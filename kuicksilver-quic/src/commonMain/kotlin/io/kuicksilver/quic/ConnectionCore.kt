@@ -456,7 +456,10 @@ public class ConnectionCore internal constructor(
     internal val datagramQueue = DatagramQueue(config.datagramReceiveQueue)
     private var datagramsReadableSignalled = false
 
-    /** Bytes kept free in a packet next to a full-size datagram, enough for an ACK of a few ranges; larger ACKs go in a packet without the datagram. */
+    /**
+     * Bytes kept free in a packet next to a full-size datagram, enough for an ACK of a few ranges; a larger ACK that is owed goes in a
+     * packet of its own, and one that only repeats what was reported is cut to the room (PacketBuilder's ackRoom).
+     */
     private val datagramAckReserve = 32
 
     /**
