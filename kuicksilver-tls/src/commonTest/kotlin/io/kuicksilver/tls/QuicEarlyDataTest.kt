@@ -109,6 +109,36 @@ class QuicEarlyDataTest {
     }
 
     /**
+     * RFC 9846 section 4.7.1: "Clients MUST NOT use tickets for longer than 7 days after issuance", also when the holder kept
+     * the ticket itself after the cache gave it out.
+     */
+    @Test fun negative_aTicketHeldPastSevenDaysIsNotResumed() {
+        for ((days, resumes) in listOf(6 to true, 8 to false)) {
+            var now = 1_000_000L
+            val e = firstTicket({ KslQuicCrypto.newSession(Fixtures.server(), earlyData = true) }).entry
+            // the same native session, aged by a clock of the test's own
+            val aged =
+                SessionCache.Entry(
+                    e.session,
+                    e.chain,
+                    e.validated,
+                    created = now,
+                    identityTag = e.identityTag,
+                    stapleUntil = e.stapleUntil,
+                    clock = TicketClock({ now }, { now }),
+                )
+            now += days * 24L * 3600
+            val c = KslQuicCrypto.newSession(Fixtures.client(), earlyData = true)
+            try {
+                assertEquals(resumes, c.resume(QuicSessionTicket(aged)), "held for $days days")
+                assertEquals(!resumes, aged.closed, "its secret is released when it is refused")
+            } finally {
+                c.close()
+            }
+        }
+    }
+
+    /**
      * RFC 9846 section 4.7.1: a ticket's max_early_data_size is what the client may send "when using this ticket". A 0-RTT
      * ticket resumed on a server that no longer allows early data is renewed without the extension, and the renewed ticket
      * carries no 0-RTT (OpenSSL's client kept the old ticket's value, so the next connection offered 0-RTT the server had

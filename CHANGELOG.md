@@ -182,6 +182,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS and QUIC clients: a cached session ticket ends 7 days after it came (RFC 9846 section 4.7.1), whatever the wall clock
+  does meanwhile: its age is counted on the boot clock too, and a clock set back by more than a minute ends the ticket.
+  `QuicTlsSession.resume` refuses an older ticket its holder kept.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

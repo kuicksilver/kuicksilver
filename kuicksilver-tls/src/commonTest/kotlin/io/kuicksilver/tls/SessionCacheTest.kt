@@ -108,6 +108,81 @@ class SessionCacheTest {
             SessionCache.Default.clear()
         }
 
+    /** The clocks of a ticket's age, moved by hand: [awake] lets time pass on both. */
+    private class Clocks {
+        var wall = 1_800_000_000L
+        var boot = 5_000L
+        val clock = TicketClock({ wall }, { boot })
+
+        fun awake(seconds: Long) {
+            wall += seconds
+            boot += seconds
+        }
+
+        fun entry() = SessionCache.Entry(0L, emptyList(), emptyList(), created = wall, clock = clock)
+    }
+
+    /**
+     * RFC 9846 section 4.7.1: "Clients MUST NOT use tickets for longer than 7 days after issuance". A ticket stored while the
+     * wall clock was 30 days ahead is not offered once the clock was set right, nor kept by the sweep of a later store.
+     */
+    @Test fun negative_aWallClockSetBackDoesNotKeepATicket(): Unit =
+        runBlocking {
+            for (awake in listOf(0L, 6 * DAY, 20 * DAY)) {
+                val t = Clocks()
+                val cache = SessionCache()
+                val taken = t.entry()
+                val swept = t.entry()
+                cache.put("taken", taken)
+                cache.put("swept", swept)
+                t.awake(awake)
+                t.wall -= 30 * DAY
+                assertEquals(null, cache.take("taken"), "after $awake s")
+                cache.put("other", t.entry())
+                assertTrue(taken.closed && swept.closed, "their secrets are released after $awake s")
+                assertEquals(1, cache.size())
+                cache.close()
+            }
+        }
+
+    /** Either clock alone ends a ticket: the boot clock when the wall clock lost a little, the wall clock over a sleep. */
+    @Test fun negative_aTicketEndsAfterSevenDaysOnEitherClock(): Unit =
+        runBlocking {
+            val steps =
+                listOf<Pair<String, (Clocks) -> Unit>>(
+                    "both" to { it.awake(7 * DAY) },
+                    "the wall clock slewed back by 50 s" to {
+                        it.awake(7 * DAY)
+                        it.wall -= 50
+                    },
+                    "a host asleep, its boot clock stopped" to { it.wall += 7 * DAY },
+                    "a wall clock set ahead" to { it.wall += 400 * DAY },
+                )
+            for ((name, step) in steps) {
+                val t = Clocks()
+                val cache = SessionCache()
+                val e = t.entry()
+                cache.put("k", e)
+                step(t)
+                assertEquals(null, cache.take("k"), name)
+                assertTrue(e.closed, name)
+            }
+        }
+
+    @Test fun aTicketIsKeptForItsDaysThroughSmallClockCorrections(): Unit =
+        runBlocking {
+            for (correction in listOf(-50L, 0L, 50L)) {
+                val t = Clocks()
+                val cache = SessionCache()
+                val e = t.entry()
+                cache.put("k", e)
+                t.awake(6 * DAY)
+                t.wall += correction
+                assertTrue(cache.take("k") === e, "corrected by $correction s")
+                e.close()
+            }
+        }
+
     /**
      * Soak regression (0.2.0, `ksl.session` left at 1): put owns the entry it is given. A TLS reader cancelled while it waited
      * for the cache's lock (its connection closed) dropped the entry, and with it a native session nothing would ever free.
@@ -203,4 +278,8 @@ class SessionCacheTest {
             assertEquals(2, cache.size())
             assertEquals(0, cache.dropQuic("a.test"))
         }
+
+    private companion object {
+        const val DAY = 24L * 3600
+    }
 }

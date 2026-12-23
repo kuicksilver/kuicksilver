@@ -1763,7 +1763,7 @@ public enum class TlsVersion {
 
 /**
  * Client session cache: keyed by SNI, reference identifier, trust configuration and client identity; tickets are single-use;
- * entries expire after 7 days and the cache holds at most [maxEntries] sessions (the least recently stored one goes first).
+ * entries expire after 7 days, whatever the wall clock does meanwhile, and the cache holds at most [maxEntries] sessions (the least recently stored one goes first).
  * A session is a native `ksl_session` handle: the ticket and its resumption secret stay in native memory and are cleansed
  * when the entry is used, replaced, evicted, expired or [clear]ed (threat model 3.7). Each engine owns an instance and clears
  * it when it closes; [TlsConnection.client] without an explicit cache uses [Default]. A cache the caller creates is the
@@ -1783,12 +1783,27 @@ public class SessionCache(
         session: Long,
         val chain: List<Certificate>,
         val validated: List<Certificate>,
-        val created: Long = nowSeconds(),
+        private val created: Long = nowSeconds(),
         /** The client identity the session was authenticated with (`KslContext.identityTag`); resumed only under the same one. */
         val identityTag: String? = null,
         /** Until when the stapled OCSP response of the full handshake is fresh (epoch seconds), 0 without one. */
         val stapleUntil: Long = 0L,
+        private val clock: TicketClock = TicketClock.System,
     ) {
+        private val createdOnBootClock = clock.bootSeconds()
+
+        /**
+         * RFC 9846 section 4.7.1: "Clients MUST NOT use tickets for longer than 7 days after issuance, regardless of the
+         * ticket_lifetime". The age is the larger of what the wall clock and the boot clock counted since the ticket came, so
+         * no step of the wall clock keeps a ticket longer. A wall clock that fell behind the boot clock was set back, and on
+         * the JVM the boot clock may have missed a sleep: the age is unknown then, and the ticket ends as well.
+         */
+        fun expired(): Boolean {
+            val wall = clock.wallSeconds() - created
+            val boot = clock.bootSeconds() - createdOnBootClock
+            return maxOf(wall, boot) >= MAX_AGE_SECONDS || wall < boot - CLOCK_SLACK_SECONDS
+        }
+
         var session: Long = session
             private set
 
@@ -1835,7 +1850,12 @@ public class SessionCache(
 
         /** The start of every QUIC ticket's key ([putQuic]): "quic|<alpn>|<sni>|...". */
         private const val QUIC_PREFIX = "quic|"
-        private const val TTL_SECONDS = 7L * 24 * 3600
+
+        /** How far the wall clock may fall behind the boot clock (a clock kept by NTP) before a ticket's age counts as unknown. */
+        private const val CLOCK_SLACK_SECONDS = 60L
+
+        /** The 7 days of RFC 9846 section 4.7.1, less the set-back of the wall clock that [Entry.expired] lets pass. */
+        internal const val MAX_AGE_SECONDS: Long = 7L * 24 * 3600 - CLOCK_SLACK_SECONDS
 
         /** The cache of connections opened without an engine (`TlsConnection.client`, `Socket.tls`). */
         public val Default: SessionCache = SessionCache()
@@ -1875,7 +1895,7 @@ public class SessionCache(
             while (found == null && list.isNotEmpty()) {
                 val e = list.removeLast()
                 count--
-                if (nowSeconds() - e.created > TTL_SECONDS) e.close() else found = e
+                if (e.expired()) e.close() else found = e
             }
             if (list.isEmpty()) entries.remove(key)
             found
@@ -1921,11 +1941,10 @@ public class SessionCache(
             list.removeFirst().close()
             count--
         }
-        val now = nowSeconds()
         val lists = entries.values.iterator()
         while (lists.hasNext()) {
             val l = lists.next()
-            val expired = l.filter { e -> now - e.created > TTL_SECONDS }
+            val expired = l.filter { e -> e.expired() }
             expired.forEach { e -> e.close() }
             l.removeAll(expired)
             count -= expired.size
@@ -2078,6 +2097,23 @@ public class SessionCache(
 }
 
 internal expect fun nowSeconds(): Long
+
+/**
+ * Seconds since an arbitrary origin on a clock nobody steps, which goes on while the device sleeps (Android's
+ * `elapsedRealtime`, Linux's `CLOCK_BOOTTIME`, Apple's `mach_continuous_time`, Windows' `GetTickCount64`). The JVM has only
+ * `System.nanoTime`, which may stop while the host is suspended.
+ */
+internal expect fun bootSeconds(): Long
+
+/** The clocks a ticket's age is counted on ([SessionCache.Entry.expired]); tests move them. */
+internal class TicketClock(
+    val wallSeconds: () -> Long,
+    val bootSeconds: () -> Long,
+) {
+    companion object {
+        val System = TicketClock(::nowSeconds, ::bootSeconds)
+    }
+}
 
 /** Blocks the calling thread for about [millis] ms (a wait that has nothing to suspend on). */
 internal expect fun sleepMillis(millis: Int)
