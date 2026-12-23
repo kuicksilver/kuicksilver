@@ -11,6 +11,7 @@ import io.kuicksilver.ktor.network.tls
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.ClientAuth
+import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TrustConfig
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotSame
@@ -293,6 +295,49 @@ class ConnectorReloadInheritanceTest {
             assertTrue("contains a private key" in e.message!!, e.message)
             runCatching { server.stopSuspend(0, 0) }
         }
+
+    /** Whether [identity] is closed: the certificate itself is valid, so that is all `reloadable` can refuse it for. */
+    private fun isClosed(identity: TlsIdentity?): Boolean =
+        try {
+            TlsIdentity.reloadable(identity as TlsIdentity.InMemory)
+            false
+        } catch (e: TlsException.Config) {
+            assertTrue("closed" in e.message!!, e.message)
+            true
+        }
+
+    /**
+     * A block refused at the start closes the identity it read itself, whichever step refuses it: nothing will serve it. The
+     * engine's, which its other ports serve, stays open.
+     */
+    @Test fun negative_aRefusedBlockClosesTheIdentityItRead() {
+        val combined = File(dir, "combined.pem").apply { writeText(chain.readText() + key.readText()) }
+        val base = ServerTlsConfig().apply { identityFiles() }.resolve("tls")
+        val refused =
+            listOf<ServerTlsConfig.() -> Unit>(
+                {
+                    identityFiles()
+                    clientAuth = ClientAuth.Required // without a trust
+                },
+                {
+                    pemFiles(combined.path, key.path)
+                    watch() // a watched chain file holds no key
+                },
+            )
+        for (block in refused) {
+            for (connector in listOf(false, true)) {
+                val config = ServerTlsConfig()
+                if (connector) config.inherit(base)
+                config.block()
+                val read = config.ownedIdentity
+                assertEquals(false, isClosed(read), "open until the block is resolved")
+                assertFails { config.resolve("tls") }
+                assertTrue(isClosed(read), "the identity the refused block read is closed")
+                assertEquals(false, isClosed(base.identity), "the engine's is not")
+            }
+        }
+        base.closeOnStop!!.close()
+    }
 
     /** An interval with nothing left to watch is refused, not accepted without a word. */
     @Test fun negative_anIntervalOverAClearedIdentityIsRefused() {

@@ -435,7 +435,6 @@ public class ServerTlsConfig internal constructor() {
             keylog = keylog,
             reloadInterval = reload,
             identityFiles = files,
-            inheritedIdentityFiles = inheritedFiles,
             reloadableIdentity = reloadableIdentity,
             ownedIdentity = if (identitySource == Source.Files) ownedIdentity else null,
             clientCaFile = caFile,
@@ -475,8 +474,6 @@ internal class ResolvedServerTls(
      * the engine's block read, unless this connector watches them.
      */
     val identityFiles: Pair<String, String>?,
-    /** Whether [identity] is the engine's own object, read from files its block named: the engine's to watch and to close. */
-    val inheritedIdentityFiles: Boolean = false,
     val reloadableIdentity: TlsIdentity.Reloadable? = null,
     /** What the engine closes when it stops: the identity read from files (the reloadable over it, when there is one). */
     val ownedIdentity: TlsIdentity? = null,

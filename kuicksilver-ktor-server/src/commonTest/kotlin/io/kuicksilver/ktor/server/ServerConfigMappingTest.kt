@@ -560,15 +560,15 @@ class ServerConfigMappingTest {
         assertSame(ownId, own.identity)
         assertNull(own.identityFiles, "nothing to watch for it")
         assertNull(own.reloadableIdentity)
-        assertEquals(false, own.inheritedIdentityFiles)
+        assertNull(own.closeOnStop, "the application's to close")
         assertEquals(1.hours, own.reloadInterval, "the engine's, for the block's own clientCaFile and ocspStaplingFile")
         assertSame(ownId, connectorTls(base, { cipherSuites = CipherSuites.Default }, { identity = ownId }).identity, "a second block")
         assertNull(connectorTls(base, { reloadInterval = null }, { identity = ownId }).reloadInterval, "turned off")
         // the files' identity stays the engine's to watch, with an interval of the block's own too
         for (inherits in listOf(connectorTls(base, { clientAuth = ClientAuth.None }), connectorTls(base, { reloadInterval = 1.minutes }))) {
             assertSame(base.identity, inherits.identity)
-            assertEquals(true, inherits.inheritedIdentityFiles)
-            assertNull(inherits.identityFiles)
+            assertNull(inherits.identityFiles, "the engine watches them")
+            assertNull(inherits.closeOnStop, "the engine closes it, once")
         }
         (ownId as AutoCloseable).close()
         base.closeOnStop!!.close()
