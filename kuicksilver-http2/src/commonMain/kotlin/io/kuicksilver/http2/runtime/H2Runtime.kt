@@ -856,21 +856,32 @@ internal class H2Runtime(
         code: Http2ErrorCode,
         causedByPeer: Boolean = false,
         mayReset: () -> Boolean = { true },
+    ): Boolean = failAndReset(s, code, causedByPeer, mayReset) { cause }
+
+    /** The same with a [cause] made in that section, where the core says what of the stream went out. */
+    private fun failAndReset(
+        s: StreamRt,
+        code: Http2ErrorCode,
+        causedByPeer: Boolean = false,
+        mayReset: () -> Boolean = { true },
+        cause: H2ConnectionCore.() -> Throwable,
     ): Boolean {
-        var set = false
+        var set: Throwable? = null
         try {
             withCore {
-                if (mayReset() && failLocked(s, cause)) {
-                    set = true
+                if (!mayReset()) return@withCore
+                val failure = cause()
+                if (failLocked(s, failure)) {
+                    set = failure
                     reset(s.id, code, clock(), causedByPeer)
                 }
             }
         } finally {
             // also when the dispatch of the core's events threw (an engine callback): the failure is recorded, so its
             // waiters must hear of it
-            if (set) signalFailed(s, cause)
+            set?.let { signalFailed(s, it) }
         }
-        return set
+        return set != null
     }
 
     /** The part of [fail] after [lock]: wakes whoever waits on [s] with its failure [cause]. */
@@ -1332,8 +1343,8 @@ internal class H2Runtime(
     /**
      * Sends [source] as the content of [s] and ends it, within the peer's windows; a peer that holds it back (no window, a
      * connection it does not read) for longer than [stallMillis] (null: none) fails the stream with [stallError]
-     * ([awaitPeer]). Returns quietly when the peer stopped the stream after
-     * a complete response (RFC 9113 section 8.1).
+     * ([awaitPeer]); a client's only until the final response head came ([isStallBound]). Returns quietly when the peer
+     * stopped the stream after a complete response (RFC 9113 section 8.1).
      */
     suspend fun sendBody(
         s: StreamRt,
@@ -1491,6 +1502,9 @@ internal class H2Runtime(
      *
      * [Long.MIN_VALUE] once [wait] returned. Otherwise the stream moved within the bound: the caller looks again at what
      * it can send and, when that is still nothing, passes the time returned as [since], from which the bound then runs.
+     *
+     * A stream that is not held to the bound ([isStallBound]) waits without one; one that stops being held to it during the
+     * wait is looked at again, as one that moved.
      */
     private suspend fun awaitPeer(
         s: StreamRt,
@@ -1499,7 +1513,7 @@ internal class H2Runtime(
         stallError: () -> Throwable,
         wait: suspend () -> Unit,
     ): Long {
-        if (stallMillis == null) {
+        if (stallMillis == null || !lock.withLock { isStallBound(s) }) {
             wait()
             return Long.MIN_VALUE
         }
@@ -1518,9 +1532,23 @@ internal class H2Runtime(
         val movedAt = lock.withLock { core.sendMovedAt(s.id) }
         if (movedAt > from) return movedAt
         val err = stallError()
-        abandon(s, err)
+        var bound = true
+        // asked in the section that fails the stream: a response head that arrives as the bound ends lifts it or comes too late
+        failAndReset(s, err, Http2ErrorCode.CANCEL) {
+            bound = isStallBound(s)
+            bound && (client || !s.localEnded)
+        }
+        if (!bound) return Long.MIN_VALUE
         throw err
     }
+
+    /**
+     * Whether a peer that holds [s]'s DATA back fails it ([awaitPeer]); under [lock]. A request's content is held to the bound
+     * until its final response head: from then on the response's reader judges the exchange by the response, with a timeout
+     * of its own, and a server that answered early may take the rest of the content whenever it wants (RFC 9113 section 8.1).
+     * A tunnel, which has no such response, and a server's response are held to it to their end.
+     */
+    private fun isStallBound(s: StreamRt): Boolean = !client || s.tunnel || !s.headReceived
 
     /** Test hook: runs once a wait under the send-stall bound saw progress, still inside the bound. */
     internal var stallWaitedForTest: (suspend () -> Unit)? = null
@@ -1802,8 +1830,18 @@ internal class H2Runtime(
     ) {
         // RFC 9113 section 5.4.2: one RST_STREAM per stream, none in answer to the peer's: a stream that failed already (the
         // peer's reset, a stream error of ours, a stalled sender) or ended both ways gets nothing more. Decided with the
-        // failure itself, so two resets that race cannot both go out
-        failAndReset(s, Http2Exception.StreamReset(s.id, code, byPeer = false, notProcessed = false, "reset with $code"), code)
+        // failure itself, so two resets that race cannot both go out; so is whether the server can have processed the
+        // request: not one whose HEADERS the writer had not taken, which the core then drops
+        failAndReset(s, code) {
+            val unsent = notYetSent(s.id)
+            Http2Exception.StreamReset(
+                s.id,
+                code,
+                byPeer = false,
+                notProcessed = unsent,
+                "reset with $code" + if (unsent) " (never sent)" else "",
+            )
+        }
     }
 
     /** GOAWAY (NO_ERROR) without new streams; the transport closes once the streams in flight are done. */

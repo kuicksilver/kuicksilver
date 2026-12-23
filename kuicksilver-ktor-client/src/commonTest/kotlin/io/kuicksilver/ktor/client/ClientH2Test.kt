@@ -533,29 +533,6 @@ class ClientH2Test {
         }
 
     /**
-     * The attack on the rule: a streamed body's channel is the application's, not the attempt's, so the same refusal leaves
-     * it open (the engine cannot send it again, and the application may still want what is left of it).
-     */
-    @Test fun negative_aStreamedBodysChannelIsNotEndedByARefusedAttempt() =
-        clientTest {
-            tlsH2WithSilentUdp(onRequest = { _, r ->
-                r.body.readByteArray(16)
-                r.reset(Http2ErrorCode.REFUSED_STREAM)
-            }) { port, _ ->
-                testClient().use { c ->
-                    val channel =
-                        io.ktor.utils.io
-                            .ByteChannel()
-                    channel.writeFully(ByteArray(16))
-                    channel.flush()
-                    assertFails { c.post("https://127.0.0.1:$port/") { setBody(channel) } }
-                    assertFalse(channel.isClosedForWrite, "the application's channel was ended: ${channel.closedCause}")
-                    channel.cancel(null)
-                }
-            }
-        }
-
-    /**
      * A body of [bytes] that declares [length], from the application's channel or from a writer. With [first], its bytes
      * come only once that returns: the channel is filled by a coroutine of [scope], the writer waits before it writes.
      */

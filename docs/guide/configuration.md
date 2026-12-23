@@ -1060,7 +1060,7 @@ a value its SETTINGS field cannot hold. Guide: [HTTP/2 on the client](client.md#
 | `initialStreamWindow` | `Long` (bytes) | 524 288 (512 KiB) | 0.3.0 | experimental | | `SETTINGS_INITIAL_WINDOW_SIZE`, 0..2^31 - 1: the receive window each stream starts with |
 | `maxStreamWindow` | `Long` (bytes) | 6 291 456 (6 MiB) | 0.3.0 | experimental | | the largest a stream's receive window grows to while the application reads faster than the window |
 | `initialConnectionWindow` | `Long` (bytes) | 786 432 (768 KiB) | 0.3.0 | experimental | | the connection's receive window, at least 65 535 |
-| `maxConnectionWindow` | `Long` (bytes) | 15 728 640 (15 MiB) | 0.3.0 | experimental | | the largest the connection's receive window grows to, at most 2^31 - 1 |
+| `maxConnectionWindow` | `Long` (bytes) | 15 728 640 (15 MiB) | 0.3.0 | experimental | | the largest the connection's receive window grows to, at most 2^31 - 1; on a client also the most content the responses of one connection hold unread before its other requests wait for credit |
 | `maxFrameSize` | `Long` (bytes) | 16 384 | 0.3.0 | experimental | | `SETTINGS_MAX_FRAME_SIZE`, 16 384..16 777 215: the largest frame payload we accept |
 | `maxFieldSectionSize` | `Long` (bytes) | 65 536 (64 KiB) | 0.3.0 | experimental | 🔒 | `SETTINGS_MAX_HEADER_LIST_SIZE`, 1..2^30 - 1: the largest field section we decode (name + value + 32 per field, as HTTP/3 counts its `maxFieldSectionSize`); a larger one fails only its stream, its compressed form is buffered up to twice this, beyond that the connection ends |
 | `settingsAckTimeout` | `Duration` | 10 s | 0.3.0 | experimental | | how long our SETTINGS may go unacknowledged before the connection ends with `SETTINGS_TIMEOUT` |

@@ -2084,15 +2084,18 @@ internal class KuicksilverEngine(
                 val r =
                     try {
                         attempt(a, h3t, tcpDns, data, callContext, network, d, dns, webSocket, altAuthority, proxy)
-                    } catch (e: io.ktor.client.network.sockets.ConnectTimeoutException) {
-                        // the HTTP/2 preface wait ended before the request got its stream: never sent, so a failed setup
-                        // like any other (HS), whatever the method and at no cost to the call's one repeat
-                        if (data.attributes.contains(H2NotProcessedKey)) throw EndpointUnreachable(e)
-                        throw prefaceMissed(data, d, e) ?: e
-                    } catch (e: io.kuicksilver.http2.runtime.Http2Exception) {
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: EndpointUnreachable) {
+                        throw e
+                    } catch (e: Throwable) {
                         // RR over HTTP/2: the server did not process the request (RFC 9113 section 8.7), so the next
-                        // endpoint (RFC 9460 section 3), whatever the method, as over HTTP/3 (rv-plat12 m-E)
+                        // endpoint (RFC 9460 section 3), whatever the method, as over HTTP/3 (rv-plat12 m-E). HS: it was
+                        // never sent (the HTTP/2 preface wait ended before it got its stream, or a repeat's connection
+                        // could not be set up, whatever that failure is), a failed setup like any other, at no cost to the
+                        // call's one repeat
                         if (data.attributes.contains(H2NotProcessedKey)) throw EndpointUnreachable(e)
+                        if (e is io.ktor.client.network.sockets.ConnectTimeoutException) throw prefaceMissed(data, d, e) ?: e
                         throw e
                     } finally {
                         data.attributes.remove(ConnectBudgetKey)

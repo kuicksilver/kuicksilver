@@ -53,6 +53,7 @@ internal fun H2ConnectionCore.onData(
     val padding = f.flowLength - f.data.size
     if (padding > 0) credit(s, padding.toLong(), now) // padding is never read by the application
     s.unconsumed += f.data.size
+    creditPastUnread()
     deliver(s, H2Event.Data(id, f.data, f.endStream))
     if (f.endStream) remoteEnded(s)
 }

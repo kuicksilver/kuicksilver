@@ -34,6 +34,7 @@ import io.kuicksilver.ktor.client.EngineEvents
 import io.kuicksilver.ktor.client.KuicksilverEngineConfig
 import io.kuicksilver.ktor.client.NoCoalescingKey
 import io.kuicksilver.ktor.client.PriorityUpdaterKey
+import io.kuicksilver.ktor.client.RequestBodySource
 import io.kuicksilver.ktor.client.RequestDns
 import io.kuicksilver.ktor.client.ResolvedProxy
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
@@ -1691,6 +1692,9 @@ internal class H1Pool(
         var announced: HttpProtocolVersion? = null
         var h2Repeats = 0
         var attempt = 1 // this call's attempts on the TCP path, for the retry event
+        // no server can have processed the request so far: a repeat's connection that cannot be set up is then a failed
+        // setup like the first one's, and an endpoint of the records is left for the next (H2NotProcessedKey)
+        var nothingProcessed = true
 
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         val diagnostics = data.attributes.getOrNull(io.kuicksilver.ktor.client.KuicksilverDiagnosticsKey)
@@ -1732,7 +1736,16 @@ internal class H1Pool(
                                 onSelected?.invoke(protocol)
                             }
                         }
+                        if (nothingProcessed && !e.refusal) data.attributes.put(io.kuicksilver.ktor.client.H2NotProcessedKey, Unit)
                         throw e.loss
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        // the server's refusal of this client's credentials is the call's answer at any endpoint
+                        if (nothingProcessed && !e.isCredentialRefusal()) {
+                            data.attributes.put(io.kuicksilver.ktor.client.H2NotProcessedKey, Unit)
+                        }
+                        throw e
                     }
                 }
             // a WebSocket holds the address its connection actually goes to (RFC 6455 section 4.1): one its keys did not
@@ -1788,7 +1801,17 @@ internal class H1Pool(
                         events.emit("connectionReleased") { connectionReleased(data, HttpProtocolVersion.HTTP_2_0, kept) }
                     }
                     if (webSocketKeys == null) {
-                        return h2Exchange(h2c, data, callContext, events, config, obtained.coalesced, h2.continueWaitForTest, released)
+                        return h2Exchange(
+                            h2c,
+                            data,
+                            callContext,
+                            events,
+                            config,
+                            obtained.coalesced,
+                            h2.continueWaitForTest,
+                            h2.prefaceWaitForTest,
+                            released,
+                        )
                     }
                     // RFC 8441: the WebSocket's Extended CONNECT; it holds its keys (RFC 6455 section 4.1) until the server
                     // answered, and that answer comes within the connect timeout, as over HTTP/1.1
@@ -1819,12 +1842,14 @@ internal class H1Pool(
                             e.cause,
                         )
                     }
-                    // the connection this call set up spent the connect timeout: its preface wait (what TCP and TLS left, 1 ms
-                    // at least) ended before the request got its stream. The setup timed out (RFC 9113 section 3.4), so it is
-                    // not repeated here, where a repeat would get another connect timeout or, at an endpoint of the records,
-                    // nothing of the spent budget: the call's connect timeout, or the next endpoint, as nothing was sent
-                    // (H2NotProcessedKey). On a pooled connection the wait was another call's: repeated below
-                    if (!obtained.reused && h2c.client.serverPrefaceMissed) {
+                    // the connection this call set up spent the connect timeout: its preface wait (what TCP and TLS left, 1
+                    // ms at least) ended before the request got its stream or before its HEADERS left; or the call's own
+                    // wait for the preface did, on whatever connection (setupTimedOut). The setup timed out (RFC 9113
+                    // section 3.4), so it is not repeated here, where a repeat would get another connect timeout or, at an
+                    // endpoint of the records, nothing of the spent budget: the call's connect timeout, or the next
+                    // endpoint, as nothing was sent (H2NotProcessedKey). On a pooled connection the wait was another
+                    // call's: repeated below
+                    if (e.setupTimedOut || (!obtained.reused && h2c.client.serverPrefaceMissed)) {
                         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                         diagnostics?.connectionWide(h2c.client.closeCause)
                         data.attributes.put(io.kuicksilver.ktor.client.H2NotProcessedKey, Unit)
@@ -1850,6 +1875,7 @@ internal class H1Pool(
                     // RFC 9110 section 10.1.1: the request goes once more without its expectation, as below over HTTP/1.1
                     // (after this one repeat the request no longer expects, so a second 417 is the call's answer)
                     data.attributes.put(ExpectationFailedKey, Unit)
+                    nothingProcessed = false
                     attempt++
                     val number = data.countRepeat(attempt)
                     events.emit("retry") { retry(data, number, e) }
@@ -1862,6 +1888,7 @@ internal class H1Pool(
                     h2c.hosts.record(url.host, accepted = false)
                     data.attributes.put(NoCoalescingKey, Unit)
                     if (e.bodyConsumed) throw e.consumed()
+                    nothingProcessed = false
                     attempt++
                     val number = data.countRepeat(attempt)
                     events.emit("retry") { retry(data, number, e) }
@@ -1887,6 +1914,7 @@ internal class H1Pool(
                             e.cause,
                         )
                     }
+                    if (!e.cause.notProcessed) nothingProcessed = false
                     attempt++
                     val number = data.countRepeat(attempt)
                     events.emit("retry") { retry(data, number, e.cause) }
@@ -2187,6 +2215,7 @@ internal class H1Pool(
                     bodyGoesAgain(data.body.isReplayable()) { !bodySent }
                 ) {
                     data.attributes.put(ExpectationFailedKey, Unit)
+                    nothingProcessed = false
                     attempt++
                     val number = data.countRepeat(attempt)
                     val repeat =
@@ -2239,6 +2268,7 @@ internal class H1Pool(
                     data.claimSentRepeat(replayable = true)
                 ) {
                     first = false
+                    nothingProcessed = false
                     attempt++
                     val number = data.countRepeat(attempt)
                     bodyJob?.job?.cancel() // its connection is closed
@@ -2335,7 +2365,8 @@ internal class H1Pool(
         sender.job =
             GlobalScope.launch(callContext.minusKey(Job) + CoroutineName("kuicksilver-h1-request-body")) {
                 try {
-                    writeBody(data, output, callContext)
+                    // a cancellation of the body's own is its failure (reported below), not the call's
+                    writeBody(data, output, callContext) { RequestBodySource(it, callContext[Job]) }
                     sender.sent.complete(true)
                 } catch (e: CancellationException) {
                     throw e

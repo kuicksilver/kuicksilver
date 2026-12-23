@@ -38,6 +38,7 @@ import io.kuicksilver.ktor.client.NeverIndexKey
 import io.kuicksilver.ktor.client.NeverIndexedReceivedKey
 import io.kuicksilver.ktor.client.PriorityUpdater
 import io.kuicksilver.ktor.client.PriorityUpdaterKey
+import io.kuicksilver.ktor.client.RequestBodySource
 import io.kuicksilver.ktor.client.StatusRepeat
 import io.kuicksilver.ktor.client.TransportProgress
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
@@ -76,6 +77,11 @@ internal class H2NotProcessed(
     override val cause: Http2Exception,
     /** A body that cannot be produced again was (partly) taken: the request cannot go again. */
     val bodyConsumed: Boolean,
+    /**
+     * The call's own wait for the server's preface ended first: the connect budget is spent, so the pool makes no repeat of
+     * it, on this connection or another.
+     */
+    val setupTimedOut: Boolean = false,
 ) : Exception(cause.message, cause)
 
 /** `cookie` alone, never indexed on a connection other origins may share (one set for every request). */
@@ -210,8 +216,9 @@ private fun h2Fields(data: HttpRequestData): List<Pair<String, String>> {
  * One exchange on a stream of [conn] (reserved by the caller, which also emitted `connectionAcquired`). The request body
  * goes in its own coroutine while the response head is awaited, within the server's flow-control windows; the socket
  * timeout covers both as inactivity (a body that keeps moving, or waits only for its turn behind other requests' on a
- * connection that moves, never times out) and bounds every wait for window after that. The stream is released when
- * the call ends (its body read or abandoned): an unfinished one is reset with CANCEL.
+ * connection that moves, never times out), and each wait of the body for the server's window until the response head
+ * came; from then on the response decides, whose reads have the same timeout, as over HTTP/1.1 and HTTP/3. The stream is
+ * released when the call ends (its body read or abandoned): an unfinished one is reset with CANCEL.
  *
  * Throws [H2NotProcessed] when the server provably did not process the request (only after the body could be sent
  * again) and [H2Http11Required] for HTTP_1_1_REQUIRED; any other failure is the call's.
@@ -229,6 +236,8 @@ internal suspend fun h2Exchange(
     // test hook (H2Pool.continueWaitForTest): the wait of an `Expect: 100-continue` body for the answer, in place of
     // CONTINUE_TIMEOUT's
     continueWaitForTest: (suspend (H2ClientStream) -> Unit)? = null,
+    // test hook (H2Pool.prefaceWaitForTest): the call's own wait for the server's preface, in place of its budget's end
+    prefaceWaitForTest: (suspend () -> Unit)? = null,
     onReleased: (kept: Boolean) -> Unit,
 ): HttpResponseData {
     val requestTime = GMTDate()
@@ -282,21 +291,21 @@ internal suspend fun h2Exchange(
     val released = kotlin.concurrent.atomics.AtomicBoolean(false)
     var sender: Job? = null
 
-    // this attempt's own body channel, when the body is replayable (bytes, or a writer started for this attempt alone, in
-    // the call's context): the attempt ends it whenever it stops reading it, however that came (its stream refused or
-    // reset, an answer before the body was sent, a failed or stalled send, the call's end). A writer that had filled its
-    // channel waited for ever otherwise, and with it the call's Job, which a repeat's stream is released by. A streamed
-    // body's channel is the application's, the same for every attempt, and is left alone (as over HTTP/3, H3Pool.send)
-    var ownSource: ByteReadChannel? = null
+    // the channel this attempt's body is read from: the attempt ends it whenever it stops reading it, however that came
+    // (its stream refused or reset, an answer before the body was sent, a failed or stalled send, the call's end), as over
+    // HTTP/1.1 and HTTP/3. Whoever fills it waits for room in it for ever otherwise: a writer (one per attempt, in the
+    // call's context) and with it the call's Job, which a repeat's stream is released by; for a streamed body the
+    // application's own producer and its file. A streamed body that has started exists once, so no repeat wants its channel
+    var source: ByteReadChannel? = null
 
-    fun endOwnSource(cause: Throwable?) {
-        ownSource?.cancel(keptCause(cause) ?: kotlinx.io.IOException("the HTTP/2 request body is no longer sent"))
+    fun endSource(cause: Throwable?) {
+        source?.cancel(keptCause(cause) ?: kotlinx.io.IOException("the HTTP/2 request body is no longer sent"))
     }
 
     fun release(cause: Throwable? = null) {
         if (!released.compareAndSet(false, true)) return
         sender?.cancel()
-        endOwnSource(cause) // also when the sender was cancelled before it ran
+        endSource(cause) // also when the sender was cancelled before it ran
         try {
             stream.release()
         } finally {
@@ -328,7 +337,7 @@ internal suspend fun h2Exchange(
     val prefaceWatch =
         if (stream.openedBeforeServerSettings && !conn.client.serverSettingsReceived && ownWait < data.baseConnectTimeoutMillis(config)) {
             GlobalScope.launch(callContext.minusKey(Job) + CoroutineName("kuicksilver-h2-preface-wait")) {
-                kotlinx.coroutines.delay(ownWait)
+                prefaceWaitForTest?.invoke() ?: kotlinx.coroutines.delay(ownWait)
                 if (!conn.client.serverSettingsReceived) {
                     prefaceCut.store(true)
                     stream.cancel()
@@ -348,11 +357,13 @@ internal suspend fun h2Exchange(
                     // a final response that came first does not want the body: the stream is reset when the call ends
                     if (!stream.hasResponse) {
                         bodyStarted = true
-                        val source = bodyChannel(body, callContext, data.attributes.getOrNull(KeptRequestBodyKey))
-                        if (source != null) {
-                            if (body.isReplayable()) ownSource = source
+                        val content = bodyChannel(body, callContext, data.attributes.getOrNull(KeptRequestBodyKey))
+                        if (content != null) {
+                            source = content
+                            // a cancellation of the body's own is its failure, not the call's
+                            val read = RequestBodySource(content, job)
                             // held to the content-length the request's head carries, as over HTTP/1.1 and HTTP/3
-                            val checked = declaredLength?.let { DeclaredLengthBody(source, it) } ?: source
+                            val checked = declaredLength?.let { DeclaredLengthBody(read, it) } ?: read
                             val counted = activity?.let { ConsumedBody(checked, it) } ?: checked
                             sender =
                                 GlobalScope
@@ -362,10 +373,10 @@ internal suspend fun h2Exchange(
                                                 data.socketTimeoutException(socketMillis, null)
                                             }
                                         } catch (e: CancellationException) {
-                                            endOwnSource(e)
+                                            endSource(e)
                                             throw e
                                         } catch (e: Throwable) {
-                                            endOwnSource(e)
+                                            endSource(e)
                                             // the stream is reset with it, so the response read fails with it too (unless it was complete)
                                             runCatching {
                                                 if (events.logger.isEnabled(io.kuicksilver.quic.LogLevel.Debug)) {
@@ -378,7 +389,7 @@ internal suspend fun h2Exchange(
                                             }
                                         }
                                         // sent to its end (nothing left to end), or the stream takes no more of it
-                                        endOwnSource(null)
+                                        endSource(null)
                                     }
                         }
                     }
@@ -429,8 +440,9 @@ internal suspend fun h2Exchange(
         // with e (or goes again for it) whatever the release throws
         releaseUnder(events, stream, e) { release(e) }
         prefaceWatch?.cancel()
-        // RFC 9113 section 3.4: the call's own wait for the preface ended (prefaceWatch) before the connection's
-        if (prefaceCut.load() && !bodyStarted) {
+        // RFC 9113 section 3.4: the call's own wait for the preface ended (prefaceWatch) before the connection's. A request
+        // whose HEADERS had not left by then was never sent, whether its content had started or not: not processed (below)
+        if (prefaceCut.load() && !bodyStarted && (e as? Http2Exception)?.notProcessed != true) {
             data.attributes.put(io.kuicksilver.ktor.client.H2PrefaceMissedKey, Unit)
             throw data.connectTimeoutException(config, e)
         }
@@ -439,8 +451,9 @@ internal suspend fun h2Exchange(
         // connect timeout (the connection ended with SETTINGS_TIMEOUT). A request without content, or whose content had not
         // started, fails as a connect timeout (HttpRequestRetry may send it again: a server that never spoke HTTP/2 to us
         // took nothing more than its head); one whose content had started fails with the connection's end itself, so that
-        // nothing takes it for a request that never left
-        if (conn.client.serverPrefaceMissed && stream.openedBeforeServerSettings && !bodyStarted) {
+        // nothing takes it for a request that never left. One whose HEADERS had not left yet did not reach the server: it is
+        // not processed (below)
+        if (conn.client.serverPrefaceMissed && stream.openedBeforeServerSettings && !bodyStarted && !e.notProcessed) {
             // the value this call was given (its ct, or the budget it was cut to: namedConnectTimeoutMillis), whoever opened the connection
             data.attributes.put(io.kuicksilver.ktor.client.H2PrefaceMissedKey, Unit)
             throw data.connectTimeoutException(config, e)
@@ -471,7 +484,7 @@ internal suspend fun h2Exchange(
         ) {
             conn.client.shutdown()
         }
-        if (e.notProcessed) throw H2NotProcessed(e, consumed)
+        if (e.notProcessed) throw H2NotProcessed(e, consumed, setupTimedOut = prefaceCut.load())
         throw e
     }
 }

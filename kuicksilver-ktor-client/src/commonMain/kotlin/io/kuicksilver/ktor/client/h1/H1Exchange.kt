@@ -111,7 +111,6 @@ internal suspend fun writeHeaders(
     val contentLength = framingLength(request)
     val hasContent = contentBody !is OutgoingContent.NoContent
     val transferEncoding = if (hasContent) chunkedTransferEncoding(request) else null
-    val expected = headers[HttpHeaders.Expect]
 
     try {
         // The authority without userinfo (RFC 9110 section 4.2.4: a sender MUST NOT generate it in a target URI), the
@@ -145,7 +144,7 @@ internal suspend fun writeHeaders(
         mergeRequestFields(request) { key, value ->
             // the engine's own lines (above and below), whatever case the application spelled the name in (RFC 9110
             // section 5.1): one line each, and never Content-Length next to Transfer-Encoding (RFC 9112 section 6.2)
-            if (key.equals(HttpHeaders.ContentLength, true) || key.equals(HttpHeaders.Expect, true)) return@mergeRequestFields
+            if (key.equals(HttpHeaders.ContentLength, true)) return@mergeRequestFields
             if (key.equals(HttpHeaders.TransferEncoding, true)) return@mergeRequestFields // the framing below
             if (key.equals(HttpHeaders.Host, true)) return@mergeRequestFields // the line above
             if (ownPriority != null && key.equals("Priority", true)) return@mergeRequestFields
@@ -156,6 +155,10 @@ internal suspend fun writeHeaders(
             if (webSocketKey != null && key.equals(HttpHeaders.SecWebSocketKey, true)) return@mergeRequestFields
             if (key.equals(HttpHeaders.Connection, true)) {
                 connection = connection?.let { "$it, $value" } ?: value
+                return@mergeRequestFields
+            }
+            if (key.equals(HttpHeaders.Expect, true)) {
+                sentExpectation(request, value)?.let { builder.headerLine(HttpHeaders.Expect, it) }
                 return@mergeRequestFields
             }
             if (key.equals(HttpHeaders.TE, true)) sendsTe = true
@@ -172,7 +175,6 @@ internal suspend fun writeHeaders(
         ownPriority?.let { p -> PriorityField.format(p)?.let { builder.headerLine("Priority", it) } }
 
         transferEncoding?.let { builder.headerLine(HttpHeaders.TransferEncoding, it) }
-        if (expected != null && expectsContinue(request)) builder.headerLine(HttpHeaders.Expect, expected)
 
         builder.emptyLine()
         output.writePacket(builder.build())
@@ -182,12 +184,60 @@ internal suspend fun writeHeaders(
     }
 }
 
-/** Whether the request goes out with its Expect field: only with a body, which then waits for the server's answer. */
+/**
+ * Whether the request goes out with a 100-continue expectation: only with content, which then waits for the server's
+ * answer, and not on the request sent again after a 417 to it. That expectation alone: "The only expectation defined by
+ * this specification is "100-continue"" (RFC 9110 section 10.1.1, in any case), so for another one the content does not
+ * wait and a 417 is the call's answer. The content's length is the one the head carries ([framingLength]), so a body
+ * [prepareFirstContact] read and found empty expects nothing.
+ */
 internal fun expectsContinue(request: HttpRequestData): Boolean =
-    request.headers[HttpHeaders.Expect] != null && request.body.unwrap() !is OutgoingContent.NoContent &&
-        !request.attributes.contains(ExpectationFailedKey)
+    request.headers.getAll(HttpHeaders.Expect)?.any { line -> expectationsOf(line).any(::isContinue) } == true &&
+        !request.attributes.contains(ExpectationFailedKey) &&
+        framingLength(request)?.toLongOrNull() != 0L
 
-/** Set on a request answered with 417 to its `Expect: 100-continue`: it is sent again without the field. */
+/**
+ * The Expect value [value] of [request] as it goes out, over every protocol: as given, but without its 100-continue member
+ * when the request does not expect that ([expectsContinue]; RFC 9110 section 10.1.1: "A client MUST NOT generate a
+ * 100-continue expectation in a request that does not include content"). Null when nothing is left of it. Any other
+ * expectation is a condition the application set and always goes out.
+ */
+internal fun sentExpectation(
+    request: HttpRequestData,
+    value: String,
+): String? {
+    if (expectsContinue(request)) return value
+    val all = expectationsOf(value)
+    val kept = all.filterNot(::isContinue)
+    return if (kept.size == all.size) value else kept.joinToString(", ").ifEmpty { null }
+}
+
+private fun isContinue(expectation: String): Boolean = expectation.equals("100-continue", ignoreCase = true)
+
+/**
+ * The members of an Expect value: `#expectation`, `expectation = token [ "=" ( token / quoted-string ) parameters ]` (RFC
+ * 9110 section 10.1.1), so a comma inside a quoted string separates nothing.
+ */
+private fun expectationsOf(value: String): List<String> {
+    val out = ArrayList<String>()
+    val member = StringBuilder()
+    var quoted = false
+    var escaped = false
+    for (c in "$value,") {
+        if (c == ',' && !quoted) {
+            member.trim(' ', '\t').let { if (it.isNotEmpty()) out += it.toString() }
+            member.clear()
+            continue
+        }
+        if (c == '"' && !escaped) quoted = !quoted
+        escaped = quoted && c == '\\' && !escaped
+        member.append(c)
+    }
+    if (member.isNotEmpty()) out += member.toString().removeSuffix(",") // a quoted string that never ends
+    return out
+}
+
+/** Set on a request answered with 417 to its `Expect: 100-continue`: it is sent again without that expectation. */
 internal val ExpectationFailedKey = io.ktor.util.AttributeKey<Unit>("kuicksilver.ExpectationFailed")
 
 /**
@@ -196,11 +246,15 @@ internal val ExpectationFailedKey = io.ktor.util.AttributeKey<Unit>("kuicksilver
  */
 internal val CONTINUE_TIMEOUT = 1.seconds
 
-/** The request body; the connection's output stays open for the next request (keep-alive). */
+/**
+ * The request body; the connection's output stays open for the next request (keep-alive). A streamed one is read through
+ * [source] ([io.kuicksilver.ktor.client.RequestBodySource]).
+ */
 internal suspend fun writeBody(
     request: HttpRequestData,
     output: ByteWriteChannel,
     callContext: CoroutineContext,
+    source: (ByteReadChannel) -> ByteReadChannel = { it },
 ) {
     val body = request.sentContent()
     if (body is OutgoingContent.NoContent) return
@@ -217,14 +271,14 @@ internal suspend fun writeBody(
         // request's bytes as them, one that gives more puts its excess where the next request goes. Neither is sent as
         // complete: the request fails (an IllegalStateException, never retried) and the connection is closed
         val declared = framingLength(request)?.toLongOrNull()
-        val written = processOutgoingContent(body, output, declared, request.attributes.getOrNull(KeptRequestBodyKey))
+        val written = processOutgoingContent(body, output, declared, request.attributes.getOrNull(KeptRequestBodyKey), source)
         output.flush()
         if (declared != null && written < declared) throw bodyLengthMismatch(longer = false, declared)
         return
     }
     val encoder = encodeChunked(output, callContext)
     try {
-        processOutgoingContent(body, encoder.channel, kept = request.attributes.getOrNull(KeptRequestBodyKey))
+        processOutgoingContent(body, encoder.channel, kept = request.attributes.getOrNull(KeptRequestBodyKey), read = source)
     } catch (e: Throwable) {
         // a body that failed is not complete: closing the encoder's channel would send the last chunk, and the server
         // would take the cut body for the whole; failed, the encoder ends the connection's output with the failure instead.
@@ -402,6 +456,8 @@ private suspend fun processOutgoingContent(
     limit: Long? = null,
     // the application's channel a 421 over HTTP/3 kept for the repeat: taken instead of opening the content again
     kept: KeptRequestBody? = null,
+    // what a streamed body's channel is read through
+    read: (ByteReadChannel) -> ByteReadChannel = { it },
 ): Long {
     /** Copies [source], up to [limit]: fails when [source] has bytes past it. */
     suspend fun copy(source: ByteReadChannel): Long {
@@ -427,7 +483,7 @@ private suspend fun processOutgoingContent(
 
         is OutgoingContent.ReadChannelContent -> {
             // the copy ends on a source that failed as on one that ended: only a clean end is the body's end
-            val source = kept?.take() ?: body.readFrom()
+            val source = read(kept?.take() ?: body.readFrom())
             val n = copy(source)
             source.closedCause?.let { throw it }
             n
@@ -449,14 +505,15 @@ private suspend fun processOutgoingContent(
                         own.flushAndClose()
                     }
                 }
-                val n = copy(own) // one longer than its Content-Length fails, which cancels its writer
-                own.closedCause?.let { throw it }
+                val source = read(own)
+                val n = copy(source) // one longer than its Content-Length fails, which cancels its writer
+                source.closedCause?.let { throw it }
                 n
             }
         }
 
         is OutgoingContent.ContentWrapper -> {
-            processOutgoingContent(body.delegate(), channel, limit, kept)
+            processOutgoingContent(body.delegate(), channel, limit, kept, read)
         }
 
         is OutgoingContent.ProtocolUpgrade, is OutgoingContent.NoContent -> {

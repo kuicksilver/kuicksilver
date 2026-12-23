@@ -1369,7 +1369,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   HTTP_1_1_REQUIRED) that the engine repeats, or a final response that came before the body. The attempt's writer
   stayed suspended in the call's context, so the call's Job never completed: the call did not return, and the stream
   of the attempt that answered was not released. An HTTP/2 attempt now ends its own body channel whenever it stops
-  reading it, as HTTP/3 does; a streamed body's channel is the application's and is left alone.
+  reading it, as HTTP/3 does.
 - Ktor client: a call that was already running when the client was closed could wait for ever instead of finishing,
   when it still had to connect and both HTTP/3 and TCP were candidates: with `RaceHeadStart.NoRace`, or when the TCP
   connection failed too. `close()` lets such calls finish, but the engine started their HTTP/3 connection setup in a
@@ -1719,6 +1719,35 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `loops` above 1 without a usable accelerated socket: the `UnsupportedOperationException` of `bind` (and the Ktor server's
   "HTTP/3 is not served" line) ends with the reason, and no line about a fallback to the portable socket is logged, which
   several loops do not have. An address that does not resolve is an `IOException`, as a port in use is.
+- Ktor client: a server that answers HTTP_1_1_REQUIRED keeps its route on HTTP/1.1 for the documented time, 5 minutes
+  after the first refusal, however many requests met that refusal. Each of them counted as a new one, so a refusal of a
+  whole connection could keep the route on HTTP/1.1 for up to 2 days.
+- Ktor client, HTTP/1.1, HTTP/2 and HTTP/3: an expectation other than `100-continue` in a request's `Expect` field is the
+  application's own condition (RFC 9110 section 10.1.1). It goes out as given, with or without content, the content does
+  not wait for it, and a 417 to it is the call's answer. The engine took every `Expect` value for `100-continue`: it held
+  the content back and sent the request again without the condition. A request whose body is known to be empty when its
+  head goes out no longer expects a 100.
+- Ktor client, HTTP/2: once the response head arrived, an upload the server does not take on no longer ends the call after
+  the socket timeout while the response goes on; the reads of the response decide, as over HTTP/1.1 and HTTP/3. In
+  `kuicksilver-http2` the bound of `H2ClientStream.sendBody` ends with the final response head (a tunnel's stays).
+- Ktor client, HTTP/2: a streamed request body (`setBody(ByteReadChannel)`, `File.readChannel()`) whose upload ends before
+  the body does, on an early answer, a reset, a lost connection, a timeout or the call's end, has its channel cancelled, as
+  over HTTP/1.1 and HTTP/3. A producer that waited for room in the channel stayed suspended, with its file open, and a
+  `coroutineScope` around it and the call never completed.
+- Ktor client, HTTP/1.1 and HTTP/2: a request body that ends with a `CancellationException` of its own (a `withTimeout` in
+  its writer, a channel its producer cancelled) fails the call with an `IOException` that names the body and has the
+  exception as its cause, as over HTTP/3. Over HTTP/2 the call ended with that `CancellationException`, as if the caller
+  had been cancelled; over HTTP/1.1 it said only that the connection was closed. A call's own cancellation is unchanged, and
+  so is a body of unknown length that is read before its request is sent, for a server not known to handle HTTP/1.1: it
+  fails the call with an `IllegalStateException` that has the same cause.
+- Ktor client, HTTPS records: a request the first HTTP/2 connection to an endpoint did not process goes on to the next
+  endpoint also when the connection of its repeat cannot be set up (refused, lost, timed out, no HTTP/2 preface), whatever
+  its method, as docs/spec/endpoint-selection.md says. The call failed, although nothing of the request had been sent.
+  The same holds for a request whose HEADERS had not left when the wait for the server's HTTP/2 preface ended, and in
+  `kuicksilver-http2` `H2ClientStream.cancel` before the HEADERS left fails the stream with `notProcessed` true.
+- HTTP/2 client: responses the application has not read yet leave the connection's other responses their credit, until they
+  hold `maxConnectionWindow` (15 MiB) together. Each response still stops at its own stream window, and a server's
+  connection window follows its application's reading as before.
 
 ### Security
 

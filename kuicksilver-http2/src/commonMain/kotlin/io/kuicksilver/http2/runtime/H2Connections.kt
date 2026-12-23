@@ -293,8 +293,9 @@ public class H2ClientStream internal constructor(
      * Sends [source] as the request content and ends the stream ([end], the default; false leaves it open for more),
      * within the server's flow-control windows; a server that holds it back (no window, a connection it does not read) for
      * longer than [stallMillis] (null: none) fails the stream with [stallError]'s exception. The time its DATA waits for its
-     * turn behind other requests' on a connection that moves does not count. Returns quietly when the server stopped the request after a complete response (RFC
-     * 9113 section 8.1).
+     * turn behind other requests' on a connection that moves does not count. Once the final response head arrived nothing is
+     * bounded here (the reader of the response bounds that), except for a tunnel (RFC 8441), which stays bounded to its
+     * end. Returns quietly when the server stopped the request after a complete response (RFC 9113 section 8.1).
      */
     public suspend fun sendBody(
         source: ByteReadChannel,
@@ -343,7 +344,10 @@ public class H2ClientStream internal constructor(
         incremental: Boolean,
     ): Unit = rt.setPriority(s, urgency, incremental)
 
-    /** Resets the stream with CANCEL (the application gave up on it). */
+    /**
+     * Resets the stream with CANCEL (the application gave up on it). A request whose HEADERS had not left yet is dropped
+     * instead, and the stream's failure is then [Http2Exception.notProcessed].
+     */
     public fun cancel() {
         rt.reset(s, Http2ErrorCode.CANCEL)
     }

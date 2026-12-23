@@ -89,8 +89,8 @@ until the session ends ([Closing the client](client.md#closing-the-client)).
 - **Collect or cancel sessions promptly.** A session holds its call until it has read its body to the end, or was
   cancelled: not merely until the whole body arrived. A session nobody collects keeps its call, its stream slot and,
   over HTTP/2, the flow-control credit of what it has not read, up to the stream's window (`http2 { settings {
-  initialStreamWindow } }`, 512 KiB, growing up to `maxStreamWindow` while read) out of the connection's, which the
-  connection's other streams then do without.
+  initialStreamWindow } }`, 512 KiB, growing up to `maxStreamWindow` while read) out of the `maxConnectionWindow` (15 MiB)
+  that the unread content of one connection may take before its other streams wait.
 - **Cancellation before the session is handed out leaks, on every Ktor engine.** `serverSentEventsSession()` (and `sse
   {}`, which calls it) runs the request in a coroutine of the client's own scope: when the coroutine that called it is
   cancelled before the response head came, the request goes on, and the session made from the response is handed to

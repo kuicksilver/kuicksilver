@@ -396,12 +396,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-17"></a>3.17 HTTP/3 and QPACK (RFC 9114 §10, RFC 9204 §7)
 
-<details><summary>151 controls in 49 test classes</summary>
+<details><summary>153 controls in 50 test classes</summary>
 
 - `BodyCancelTest`: `negative_aCancelledResponsePumpFailsTheBodyWithAKeptCause`
 - `CapsuleGapTest`: `negative_capsuleExactlyAtTheCeiling`
 - `CapsuleParserTest`: `negative_dataAfterTerminalCapsule`
 - `CapsuleStreamTest`: `negative_capsuleRequestBreakingSection32IsRefusedBeforeAny200`, `negative_capsuleResponseBreakingSection32FailsTheConnect`, `negative_malformedCapsuleStopsThePeersSending`, `negative_noCapsuleProtocolOnAClassicConnect`, `negative_noCapsuleProtocolOnAWebSocketStream`
+- `ClientBodyCancellationTest`: `negative_aBodyThatCancelsItselfFailsTheCallWithItsReasonH3`, `negative_aCancelledCallWithABodyStaysCancelledH3`
 - `ConnectionTest`: `negative_maxPushIdFloodIsExcessiveLoad`
 - `ContentLengthTest`: `negative_onlyDigitsAreALength`
 - `DatagramGapTest`: `negative_quarterStreamIdOf2To60IsDatagramError`, `negative_quarterStreamIdOf2To60Minus1IsIdErrorNotDatagramError`
@@ -481,9 +482,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>209 controls in 61 test classes</summary>
+<details><summary>216 controls in 63 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
+- `ClientBodyCancellationTest`: `negative_aBodyThatCancelsItselfFailsTheCallWithItsReasonH1`, `negative_aCancelledCallWithABodyStaysCancelledH1`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
 - `ClientH1FramingTest`: `negative_contentLengthBodyCutShortFails`, `negative_malformedTrailerLineFailsTheBody`, `negative_nonOwsWhitespaceInFramingFieldsFails`, `negative_whitespaceBeforeTheChunkLineEndFails`
 - `ClientH1Test`: `negative_aDifferingHostFieldIsNotSentAndWarnedOnce`
@@ -492,6 +494,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ClientWebTransportTest`: `negative_proxyRefused`
 - `DeclaredLengthOutputTest`: `negative_aFlushPastTheLengthHandsNothingOn`, `negative_aNegativeLengthIsRefused`, `negative_anEndBeforeTheLengthFailsTheInnerChannel`, `negative_anEndPastTheLengthFails`, `negative_anEndWithUnflushedBytesShortOfTheLengthFails`, `negative_zeroLengthTakesNoByte`
 - `EarlyDataTest`: `negative_the425CarriesTheServersOwnFields`
+- `ExpectFieldTest`: `negative_aStreamedBodyKnownToBeEmptyExpectsNoContinue`, `negative_h1A417ToAnotherExpectationIsTheAnswer`, `negative_h2A417ToAnotherExpectationIsTheAnswer`, `negative_h3A417ToAnotherExpectationIsTheAnswer`, `negative_onlyTheContinueExpectationIsWaitedForAndDropped`
 - `FieldListsTest`: `negative_elementsSurviveEmptyElementsOwsAndLineSplits`
 - `H1AfterResponseTest`: `negative_connectionListsFollowTheListRules`
 - `H1CancelledBodyCopyTest`: `negative_aChunkedRequestBodyCutInsideAChunkFailsForTheHandler`, `negative_aContentLengthRequestBodyCutByACancellationFailsForTheHandler`
@@ -637,8 +640,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>118 controls in 34 test classes</summary>
+<details><summary>142 controls in 41 test classes</summary>
 
+- `ClientBodyCancellationTest`: `negative_aBodyThatCancelsItselfFailsTheCallWithItsReasonH2`, `negative_aCancelledCallWithABodyStaysCancelledH2`
+- `ClientH2StreamedBodyTest`: `negative_aCallThatEndsWithItsAnswerEndsAStreamedBody`, `negative_aCancelledCallEndsAStreamedBody`, `negative_aLostConnectionEndsAStreamedBody`, `negative_aResetEndsAStreamedBody`, `negative_anEarlyAnswerEndsAStreamedBody`
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`
 - `ContentQueueTest`: `negative_smallPiecesDoNotEachHoldAnArray`
@@ -649,19 +654,23 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `FlowControlTest`: `negative_clientDroppedRequestDataReturnsConnectionWindow`, `negative_droppedDataReturnsConnectionWindow`, `negative_initialWindowChangeOverflowingAHalfClosedLocalStreamIsFlowControlError`, `negative_windowOverflowIsFlowControlError`, `negative_windowOverflowOnAHalfClosedLocalStreamIsFlowControlError`, `negative_windowUpdateOfZero`
 - `FrameCodecTest`: `negative_dataOnStreamZero`, `negative_largeDeclaredFrameIsBufferedAsItArrives`, `negative_pingLengthNotEightIsFrameSizeError`, `negative_settingsLengthNotMultipleOfSixIsFrameSizeError`, `negative_streamIdOnConnectionFrameIsProtocolError`, `negative_windowUpdateLengthNotFour`
 - `GoAwayTest`: `negative_goAwayLastStreamIdOfTheWrongParityIsProtocolError`, `negative_goAwayRaisingTheLastStreamIdIsProtocolError`, `negative_newStreamAfterGoAwayRefused`, `negative_ourGoAwayAfterThePeersStaysWithinTheControlQueue`
+- `H2CancelBeforeHeadTest`: `negative_aRequestCancelledAfterItsHeadWentOutMayHaveBeenProcessed`, `negative_aRequestCancelledBeforeItsHeadWentOutWasNotProcessed`
 - `H2ExtendedConnectTest`: `negative_protocolOnlyWithConnect`
 - `H2FailedMessageEndTest`: `negative_aBodyReadAfterItsStreamWasReleasedIsNotComplete`, `negative_aReaderThatTookTheContentStillFindsTheFailure`, `negative_aRequestPastItsLengthFailsTheHandlersReadWithTrailersBehindIt`, `negative_aRequestShorterThanItsLengthEndedByTrailersFailsTheHandlersRead`, `negative_aStreamCancelledAsItsHeadArrivesDoesNotEndInOrder`, `negative_contentPastItsLengthFailsTheBodyWithTrailersBehindIt`, `negative_requestTrailersDispatchedAfterTheStreamFailedDoNotEndTheRequest`, `negative_theTrailersOfAMessageShorterThanItsLengthAreNotDelivered`, `negative_trailersDispatchedAfterTheSenderFailedDoNotEndTheBody`
 - `H2FieldTextTest`: `negative_aSectionIsMeasuredInOctets`
 - `H2InteropTest`: `negative_tls12RenegotiationIsAProtocolError`
-- `H2ReceiveCreditTest`: `negative_contentIsCreditedAsItIsReadNotAsItArrives`, `negative_contentOfACancelledResponseIsNotHeld`, `negative_contentOfAResetRequestIsNotHeld`, `negative_contentOfAResetResponseIsNotHeld`, `negative_unreadContentOfSmallFramesTakesMemoryByItsBytes`
+- `H2ReceiveCreditTest`: `negative_contentIsCreditedAsItIsReadNotAsItArrives`, `negative_contentOfACancelledResponseIsNotHeld`, `negative_contentOfAResetRequestIsNotHeld`, `negative_contentOfAResetResponseIsNotHeld`, `negative_unreadContentOfSmallFramesTakesMemoryByItsBytes`, `negative_unreadResponsesDoNotStopTheConnectionsOthers`
+- `H2RefusedRoutesTest`: `negative_aMarkWhileTheRouteIsRefusedDoesNotProlongThePeriod`, `negative_theStreamsOfOneRefusalMarkTheRouteOnce`
 - `H2ResponseStatusTest`: `negative_aStatusThatIsNotThreeDigitsIsMalformed`
 - `H2RuntimeTest`: `negative_aMalformedResponseIsResetBeforeItsFailureWakesAnyone`, `negative_aResponseHeadAboveTheListSizeIsResetBeforeItsFailureWakesAnyone`, `negative_invalidResponseFieldsAreNeverSent`, `negative_ownTrailersRefuseHostAndContentLength`, `negative_trailersOnAReleasedStreamStartNoRequest`
 - `H2ServerBodyCancelTest`: `negative_aMalformedRequestIsResetAlsoAfterItsBodyWasCancelled`
+- `H2UploadAfterHeadTest`: `negative_aTunnelIsBoundedAfterItsHead`, `negative_anInterimResponseDoesNotLiftTheBound`, `negative_anUnboundedWaitEndsWithTheStream`, `negative_anUploadHeldBackAfterTheResponseHeadIsNotStalled`, `negative_theEndOfAnUploadHeldBackAfterTheResponseHeadIsNotStalled`
 - `HeldRequestTest`: `negative_heldRequestsStartInOrderOnePerHandlerThatReturns`, `negative_requestsHeldInARowAreBounded`
 - `HpackLimitsTest`: `negative_fieldsMarkedNeverIndexedAreNeitherIndexedNorReferenced`
 - `Http2SettingsBuilderTest`: `negative_countLimitsAboveTheirCeilingAreRefused`, `negative_floodBudgetsAboveTheirCeilingAreRefused`
 - `PriorityTest`: `negative_silentUrgentWriterDoesNotStallTheConnection`
 - `PriorityUpdateTest`: `negative_forAPushStream`, `negative_forStreamZero`, `negative_onARequestStream`
+- `RecvWindowTuningTest`: `negative_creditPastUnreadContentDoesNotSlowTheWindowsGrowth`, `negative_theSameReadingGivesTheSameWindow`
 - `RenegotiationJvmTest`: `negative_renegotiationOnH2FailsTheInputAfterTheDataBeforeIt`
 - `RequestTest`: `negative_ownTrailersRefuseHostAndContentLength`
 - `ServerFieldCountTest`: `negative_h2ConfiguredLimitAndCookieCrumbsCountAsOne`, `negative_h2HeaderSectionOverTheFieldLimitGets431`
@@ -672,6 +681,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `SettingsTest`: `negative_aSettingsFrameHoldsABoundedNumberOfParameters`, `negative_booleanSettingsOtherThanZeroOrOne`, `negative_enablePushFromServerIsProtocolError`, `negative_headerListSizeThatWouldOverflowIsRejected`, `negative_initialWindowSizeAboveMaximumIsFlowControlError`, `negative_maxFrameSizeOutOfRange`, `negative_unexpectedSettingsAckIsProtocolError`
 - `StreamStateTest`: `negative_anInvalidPriorityFrameOnAQueuedRequestSendsNoRstStream`, `negative_clientRejectsPriorityUpdate`, `negative_clientRejectsPriorityUpdateOfAnyLength`, `negative_dataOnARequestDroppedUnsentThenClosedByALaterOneIsStreamClosedReleasedOrNot`, `negative_dataOnClosedStreamIsStreamClosed`, `negative_decoderTableStartsAt4096UntilOurSettingsAreAcknowledged`, `negative_evenStreamFromClientIsProtocolError`, `negative_frameInsideFieldBlockIsProtocolError`, `negative_framesOnADroppedRequestThatNeverWentOutAreOnAnIdleStream`, `negative_framesOnARequestNotYetWrittenAreOnAnIdleStream`, `negative_framesOnIdleStreamsAreProtocolErrors`, `negative_invalidPrefaceOrFirstFrame`, `negative_noResetOnIdleStream`, `negative_pushPromiseOnARequestDroppedBeforeItsHeadersIsAConnectionError`, `negative_pushPromiseRefused`, `negative_secondFieldSectionWithoutEndStreamIsMalformed`, `negative_selfDependencyIsStreamError`, `negative_selfDependentTrailersAreStreamError`, `negative_status101IsMalformed`, `negative_streamErrorInsideAFieldBlockIsAConnectionError`, `negative_streamIdDecreasingIsProtocolError`
 - `TlsRenegotiationCloseTest`: `negative_aPeerThatStaysOrFloodsAfterARenegotiationOnH2DoesNotHoldTheClose`
+- `UnreadContentCreditTest`: `negative_aConnectionWindowThatMayNotGrowStaysAsItIs`, `negative_aServersWindowFollowsTheApplicationsReadingAlone`, `negative_creditAndUnreadContentNeverPassTheLargestWindow`, `negative_unreadContentStaysWithinTheLargestConnectionWindow`, `negative_unreadResponsesLeaveTheConnectionCreditForOthers`
 - `WireMirrorTest`: `negative_dataAboveThePromisedStreamIsStillOnAnIdleStream`, `negative_dataOnAStreamThePushClosedIsResetAndThatResetIsNoResetOfAnIdleStream`, `negative_framesOnAStreamThePushClosedGetNoWindowUpdateAndAtMostOneReset`, `negative_mirrorAcceptsOurResetOnAStreamThePeerNeverUsedOnlyAfterAFrameOfThePeersThere`, `negative_mirrorRejectsOurWindowUpdateOnAStreamThePeerNeverUsed`, `negative_mirrorStillRejectsOurResetOrWindowUpdateOnAnIdleStreamOfThePeer`, `negative_selfDependencyOnAStreamThePushClosedIsResetAndOnAnIdleOneEndsTheConnection`, `negative_serverMirrorTreatsTheClientsSkippedStreamsAsClosed`
 
 </details>

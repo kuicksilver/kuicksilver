@@ -76,6 +76,7 @@ import io.kuicksilver.ktor.client.h1.ORDERLY_CLOSE_TIMEOUT
 import io.kuicksilver.ktor.client.h1.WebSocketConnecting
 import io.kuicksilver.ktor.client.h1.expectsContinue
 import io.kuicksilver.ktor.client.h1.isCredentialRefusal
+import io.kuicksilver.ktor.client.h1.sentExpectation
 import io.kuicksilver.ktor.client.h1.toMillisOrMax
 import io.kuicksilver.ktor.client.isIdempotent
 import io.kuicksilver.ktor.client.isSetupTimeout
@@ -4356,13 +4357,13 @@ internal class H3Pool(
         fun headersOf(data: HttpRequestData): Http3Headers {
             val out = ArrayList<Pair<String, String>>()
             val ownPriority = data.priority != null // HttpRequestBuilder.priority replaces a raw field: one signal
-            // a 100-continue expectation only with content, and not on the request sent again after a 417 (RFC 9110 section
-            // 10.1.1: "A client MUST NOT generate a 100-continue expectation in a request that does not include content"),
-            // as over HTTP/1.1
-            val expects = expectsContinue(data)
             mergeRequestFields(data) { k, v ->
                 val n = k.lowercase()
-                if (n == "expect" && !expects) return@mergeRequestFields
+                if (n == "expect") {
+                    // a 100-continue expectation only with content, and not on the request sent again after a 417
+                    sentExpectation(data, v)?.let { out += n to it.trim { c -> c == ' ' || c == '\t' } }
+                    return@mergeRequestFields
+                }
                 // RFC 9113 section 8.2.2, RFC 9114 section 4.2: TE "MAY be present" in a request and "MUST NOT contain any
                 // value other than "trailers"": that one value goes out (gRPC sends it, and a server reads from it that no
                 // intermediary dropped trailers), any other is HTTP/1.1's

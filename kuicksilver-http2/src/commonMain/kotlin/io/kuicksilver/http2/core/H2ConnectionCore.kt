@@ -1239,9 +1239,22 @@ internal class H2ConnectionCore(
         n: Long,
         now: Long,
     ) {
-        val inc = connRecv.onConsumed(n, now, rttNanos)
+        val inc = connRecv.onConsumed(n, now, rttNanos) + roomPastUnread()
         if (inc > 0) queueControl(FrameEncoder.windowUpdate(0, inc))
     }
+
+    /** DATA arrived that the application has yet to read. */
+    internal fun creditPastUnread() {
+        val inc = roomPastUnread()
+        if (inc > 0) queueControl(FrameEncoder.windowUpdate(0, inc))
+    }
+
+    /**
+     * On a client, responses the application leaves unread must not hold the credit its other requests on the connection
+     * need (section 5.2.2): the connection's window moves past them, up to `maxConnectionWindow` held in all. A server's
+     * does not: the client decides how many requests are open there, and what they hold is the server's memory.
+     */
+    private fun roomPastUnread(): Int = if (client) connRecv.makeRoom() else 0
 
     /** Content of [s] that will never be read goes back to the connection window. */
     internal fun dropUnconsumed(s: H2Stream) {

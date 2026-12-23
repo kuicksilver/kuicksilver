@@ -401,6 +401,13 @@ internal class H2Pool(
     @kotlin.concurrent.Volatile
     internal var continueWaitForTest: (suspend (io.kuicksilver.http2.runtime.H2ClientStream) -> Unit)? = null
 
+    /**
+     * Test hook: replaces a request's own wait for the server's preface, which ends with the request's connect budget and
+     * before the connection's, so a test ends it at an event.
+     */
+    @kotlin.concurrent.Volatile
+    internal var prefaceWaitForTest: (suspend () -> Unit)? = null
+
     /** Tests: the open connections. */
     internal fun connectionsForTest(): List<H2Conn> = lock.withLock { routes.values.flatMap { it.conns } }
 
@@ -438,13 +445,21 @@ internal class H2RefusedRoutes(
     private val lock = SpinLock()
     private val marks = LinkedHashMap<String, Mark>()
 
+    /**
+     * [route]'s server refused HTTP/2: no HTTP/2 there for the next period, one level longer than the last. A mark while the
+     * route is refused changes nothing: no connection offers HTTP/2 then, so it is the same refusal seen by another stream
+     * of the connection that got it.
+     */
     fun mark(route: String) {
         lock.withLock {
-            val level = marks[route]?.let { it.level + 1 } ?: 0
+            val now = clock()
+            val last = marks[route]
+            if (last != null && last.until > now) return
+            val level = last?.let { it.level + 1 } ?: 0
             marks.remove(route)
             marks[route] =
                 Mark(
-                    clock() +
+                    now +
                         io.kuicksilver.ktor.client.BackoffSchedule
                             .periodMillis(level),
                     level,
