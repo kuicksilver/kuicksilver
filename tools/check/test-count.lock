@@ -5534,6 +5534,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.aCollect
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.aPeerLimitOfOneIsSupportThatNothingFits
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.aPeerLimitOfTwoIsSupportForEmptyDatagrams
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.aSlowCollectorLeavesTheQueueToTheOther
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.aSlowCollectorOfABurstLeavesTheRestToTheOther
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.aSmallPeerLimitSendsSmallDatagrams
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.dropOldestFloodStaysBounded
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.DatagramApiTest.echoDatagrams

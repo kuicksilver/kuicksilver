@@ -218,6 +218,38 @@ class DatagramApiTest {
             s.close()
         }
 
+    /** Several datagrams behind one signal: the collector that takes the first and works on it for long wakes the other for the rest. */
+    @Test fun aSlowCollectorOfABurstLeavesTheRestToTheOther() =
+        withCollectors { pump, p ->
+            val (c, s) = p.connect()
+            val runtime = s as ConnectionRuntime
+            val got = Channel<Int>(Channel.UNLIMITED)
+            val hold = CompletableDeferred<Unit>()
+            var stuck = false
+            repeat(2) {
+                pump.park(
+                    s,
+                    pump.scope.launch {
+                        s.datagrams.collect {
+                            got.send(key(it))
+                            if (!stuck) {
+                                stuck = true
+                                hold.await()
+                            }
+                        }
+                    },
+                )
+            }
+            // no collector runs before all three wait in the queue
+            for (i in 1..3) c.sendDatagram(payload(i), DatagramPolicy.Reject)
+            while (withContext(runtime.loopDispatcherForTest) { runtime.core.datagramQueue.size } < 3) kotlinx.coroutines.yield()
+            val pumping = launch(start = CoroutineStart.UNDISPATCHED) { pump.runAll() }
+            for (i in 1..3) assertEquals(i, got.receive())
+            pumping.cancel()
+            c.close()
+            s.close()
+        }
+
     /** A burst waiting in the queue wakes every collector there is, not only the first. */
     @Test fun aBurstReachesEveryWaitingCollector() =
         withCollectors { pump, p ->
