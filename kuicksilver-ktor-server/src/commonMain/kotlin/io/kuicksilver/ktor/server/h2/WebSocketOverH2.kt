@@ -16,6 +16,7 @@ import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.network.isWebSocketFrameCut
 import io.kuicksilver.ktor.server.ServerWebSocket
 import io.kuicksilver.ktor.server.StopRequest
+import io.kuicksilver.ktor.server.UpgradeDispatcher
 import io.kuicksilver.ktor.server.awaitWebSocketHeldEnd
 import io.kuicksilver.ktor.server.checkWebSocketRsvConflicts
 import io.kuicksilver.ktor.server.h1.httpDateNow
@@ -182,7 +183,7 @@ internal class H2UpgradeResponse(
             // a stop lets the end held for Pongs after the server's Close go at once, and ends a session still waiting for
             // the client's Close
             stopWatch = releaseHeldEndOnStop(out, stopping, engineDispatcher) { guard.cancel() }
-            upgrade.upgrade(input.channel, out, engineDispatcher, userDispatcher).join()
+            upgrade.upgrade(input.channel, out, UpgradeDispatcher(engineDispatcher, userDispatcher), userDispatcher).join()
             sessionEnded = true
         } finally {
             h2WebSocketEngineLateForTest?.let { withContext(NonCancellable) { it() } }

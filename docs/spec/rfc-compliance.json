@@ -4590,6 +4590,12 @@
        "files": [
         "kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/runtime/IdleAfterStallTest.kt"
        ]
+      },
+      {
+       "name": "UdpThreadsTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/UdpThreadsTest.kt"
+       ]
       }
      ],
      "verify": [],

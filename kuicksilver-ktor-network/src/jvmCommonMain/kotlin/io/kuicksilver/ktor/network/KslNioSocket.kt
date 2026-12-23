@@ -208,7 +208,8 @@ internal class KslNioSocket(
             channel.cancel(e)
             throw e
         }
-        // started unconfined, so the loop's own failure handling is in place before a close can cancel it; it reads on IO
+        // started unconfined, so the loop's own failure handling is in place before a close can cancel it; it reads on
+        // [TcpThreads.loops]
         val job = delegate.writer(Dispatchers.Unconfined + CoroutineName("ksl-tcp-reader"), channel) { readLoop(this.channel) }
         if (!readerRef.compareAndSet(null, job)) {
             job.job.cancel()
@@ -228,7 +229,7 @@ internal class KslNioSocket(
     private suspend fun readLoop(channel: ByteWriteChannel) {
         selectable.interestOp(SelectInterest.READ, false)
         try {
-            withContext(Dispatchers.IO) {
+            withContext(TcpThreads.loops) {
                 while (!channel.isClosedForWrite) {
                     var rc = 0
                     channel.write { buffer -> rc = nio.read(buffer) }
@@ -287,7 +288,7 @@ internal class KslNioSocket(
             throw e
         }
         check(writer == null) { "writing channel has already been set" }
-        val job = delegate.reader(Dispatchers.IO + CoroutineName("ksl-tcp-writer"), channel) { writeLoop(this.channel) }
+        val job = delegate.reader(TcpThreads.loops + CoroutineName("ksl-tcp-writer"), channel) { writeLoop(this.channel) }
         writeChannel = channel
         writer = job
         // cancelled (the socket's job, or close()'s bound), maybe before it started: nothing will drain the rest, release the
@@ -638,7 +639,7 @@ internal fun SelectorManager.releaseClosedChannels() {
     if (!state.running.compareAndSet(false, true)) return // the round in flight, or the one after it, serves this one
     val selector = this
     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-    kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO + CoroutineName("ksl-selector-release")) {
+    kotlinx.coroutines.GlobalScope.launch(TcpThreads.loops + CoroutineName("ksl-selector-release")) {
         while (true) {
             state.requested.set(false) // the requests before this point are served by the round below
             state.rounds.incrementAndGet()

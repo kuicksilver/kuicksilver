@@ -2422,6 +2422,18 @@ after it began at most. As in Ktor's CIO engine, a stop with the timeout equal t
 while the sockets cut at the grace deadline are still closing, so pass a `timeoutMillis` above the grace period where a
 restart binds the same port at once.
 
+Handlers that block all the threads calls run on do not hold up `EmbeddedServer.stop` or its deadlines. Ktor itself needs a
+thread of `Dispatchers.IO` before some stops reach the engine, though:
+
+- **JVM and Android:** `EmbeddedServer.stopSuspend` does, and calls run on `Dispatchers.IO`. Use `stop`, which needs none,
+  where handlers may block all of its threads.
+- **Kotlin/Native:** `stop` and `stopSuspend` both do. Calls have 64 threads of their own there, so handlers that block those
+  do not matter, but code that blocks all of `Dispatchers.IO` itself (`withContext(Dispatchers.IO) { … }` around blocking
+  calls) holds both up until it ends, and the stop on SIGTERM with them. The engine's own stop,
+  `server.engine.stop(gracePeriodMillis, timeoutMillis)`, needs no such thread: call it first where that can happen.
+
+A blocked thread cannot be cancelled: once the stop has returned, `start(wait = true)` still waits for the handlers that block.
+
 #### Stopping on SIGTERM
 
 `embeddedServer(...).start(wait = true)` and `EngineMain` register Ktor's shutdown hook (on the JVM a
@@ -5429,7 +5441,7 @@ embeddedServer(Kuicksilver, configure = {
 
   | Netty / CIO setting | Kuicksilver |
   |---|---|
-  | `connectionGroupSize`, `workerGroupSize`, `callGroupSize` | not used: the engine runs on `Dispatchers.IO` |
+  | `connectionGroupSize`, `workerGroupSize`, `callGroupSize` | not used: calls run on `Dispatchers.IO` (on Kotlin/Native on 64 threads beside it), the engine's own work on threads beside it |
   | `shutdownGracePeriod`, `shutdownTimeout` | the same Ktor options and `ktor.deployment.*` keys ([Stopping on SIGTERM](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md#stopping-on-sigterm)) |
   | CIO `connectionIdleTimeoutSeconds` (`ktor.deployment.connectionIdleTimeoutSeconds`) | `tcp { idleTimeout }` (45 s), set from the same key by `EngineMain` |
   | Netty `requestReadTimeoutSeconds` | `requestHeaderTimeout` (30 s) for the request head; a request body that sends nothing for `tcp { idleTimeout }` fails the handler's read |
@@ -5855,7 +5867,9 @@ and `observability { }`. Values are checked when the server starts. Guide: [Serv
 | `allowNonAsciiFieldValues` | `Boolean` | `true` | 0.3.0 | stable | | whether a response header may have a value with characters outside ASCII, sent as UTF-8 over HTTP/1.1, HTTP/2 and HTTP/3 (WebSocket and WebTransport handshakes included). `false`: setting one throws `IllegalArgumentException`, and the client gets a 500. Received values are read as ever: [Server](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md) |
 | `shutdownGracePeriod`, `shutdownTimeout` (Ktor) | | Ktor's | 0.2.0 | stable | | `stop` sends GOAWAY and shuts the HTTP/3 endpoints down with the grace period ([Graceful stop](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md#graceful-stop)) |
 
-Ktor's `connectionGroupSize`, `workerGroupSize` and `callGroupSize` are not used (the engine runs on `Dispatchers.IO`). Ktor's
+Ktor's `connectionGroupSize`, `workerGroupSize` and `callGroupSize` are not used: calls run on `Dispatchers.IO`
+(64 threads, or as many as the JVM has cores if that is more; on Kotlin/Native on 64 threads beside those of
+`Dispatchers.IO`), and the engine's own work (sockets, protocols, deadlines, the stop) on threads that are not counted among those, so handlers that block all of them hold up only other calls. Ktor's
 own connectors (`port = …`, `connector { }`) serve TLS once `tls { }` has an identity, and bind as Ktor says (`0.0.0.0`
 by default). The deployment port of `EngineMain` without `ktor.deployment.host` (or `-host`) binds every interface as a
 `tlsConnector { }` without a `host` does ([HOCON keys](#hocon-keys)). A connector bound to `::` is reported with that

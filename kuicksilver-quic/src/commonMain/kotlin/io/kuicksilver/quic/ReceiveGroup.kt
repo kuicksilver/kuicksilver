@@ -50,7 +50,7 @@ internal interface GroupWait : AutoCloseable {
 /**
  * Receives on many sockets without a blocked thread for each: sockets that have nothing wait together, up to [PER_WAIT] of
  * them on one thread (a view of `Dispatchers.IO` with one thread, which that dispatcher does not count among its own), while
- * their receivers are suspended. A socket's own [DatagramIo.receive] blocks a thread of `Dispatchers.IO` while it waits, for an
+ * their receivers are suspended. A socket's own [DatagramIo.receive] blocks a thread ([UdpThreads]) while it waits, for an
  * endpoint's one socket the right trade; a CONNECT-UDP proxy has a socket for every tunnel.
  *
  * Works for the library's sockets that would block, [KslDatagramIo] and the JVM's portable one; any other (Kotlin/Native's

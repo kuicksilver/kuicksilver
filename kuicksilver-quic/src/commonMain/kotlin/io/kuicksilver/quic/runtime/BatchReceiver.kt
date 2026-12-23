@@ -2,17 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.quic.runtime
 
+import io.kuicksilver.quic.BlockingReceive
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.DirectReceive
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.QueuedReceive
 import io.kuicksilver.quic.TimeMark
+import io.kuicksilver.quic.UdpThreads
 import kotlinx.coroutines.yield
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Takes a loop's next batch from one socket. The blocking receive waits on a `Dispatchers.IO` thread and hands the batch back
+ * Takes a loop's next batch from one socket. The blocking receive waits on a thread of the socket's own ([UdpThreads]) and hands the batch back
  * to the loop's dispatcher: two thread hand-offs, and the parking and waking of the threads involved, per batch. When the
  * sender's datagrams arrive spread out (paced, or one `sendmsg` each) a batch holds a few datagrams, and those hand-offs
  * cost more CPU than the QUIC work: 18 s of CPU per GB for the JVM client receiving from quinn's interop server, half of
@@ -65,6 +67,10 @@ internal class BatchReceiver(
     /** The time left until the loop's next timer, unboxed like [LoopClock]. */
     fun interface TimerHorizon {
         fun untilTimer(): Duration
+    }
+
+    init {
+        (io as? BlockingReceive)?.receiveOnOwnThread()
     }
 
     private val direct = io as? DirectReceive

@@ -387,6 +387,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   requests on it. What still runs as long again after it, 5 minutes at most, is cut as before.
 - Ktor server: the HTTP/3 answers written below a call carry `Date` too (RFC 9110 section 6.6.1): the 431 for a field section
   over the limits, the 425 for early data, the 400 for a malformed CONNECT, and the 200 or refusal of a CONNECT-UDP tunnel.
+- Ktor server: handlers that block their threads (JDBC, `runBlocking`, a blocking stream over the request body) hold up
+  only other calls. Calls run on `Dispatchers.IO` (64 threads) as before, on Kotlin/Native on 64 threads beside it; the
+  protocols, the deadlines, the frame loops of WebSocket sessions and the stop have threads that are not counted among
+  those. With every call thread blocked, request bodies and their deadlines still reach the handlers, connections are
+  accepted and kept alive, and `EmbeddedServer.stop` keeps to its timeout, on Kotlin/Native the one a signal starts
+  included. Ktor's `EmbeddedServer.stopSuspend`, and on Kotlin/Native its `stop` too, still wait while application code
+  blocks every thread of `Dispatchers.IO` itself; the guide (Graceful stop) says what to call then.
+- Ktor engines, TCP: the sockets' read and write loops and their selectors run on threads that are not counted among
+  `Dispatchers.IO`'s 64, so an application that blocks all of those delays no connection's bytes.
+- QUIC: an application that blocks every thread of `Dispatchers.IO` no longer delays the receive of its endpoints: a
+  socket an endpoint reads has a receive thread of its own, so its packets are acknowledged and restart the idle timer
+  (RFC 9000 sections 13.2.1 and 10.1). A socket from `DatagramIo.open` shares 64 threads with the others of its kind.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and
@@ -1502,8 +1514,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   application's exchange.
 - Kotlin/Native TCP (Apple, Linux): the last close of a socket whose connect never completed, which 0.3.0-rc1 moved
   off the selector's thread, no longer runs on `Dispatchers.IO`. On macOS and iOS with a network content filter each
-  such close waits 1 s in the kernel, and the read and write loops of every socket run on the 64 threads of
-  `Dispatchers.IO`: 64 connects given up at once (the parallel requests of a client whose connect timeout fires) held
+  such close waits 1 s in the kernel, and the read and write loops of every socket ran on the 64 threads of
+  `Dispatchers.IO` then: 64 connects given up at once (the parallel requests of a client whose connect timeout fires) held
   all of them, and no socket of the process read or wrote for that second. These closes now wait on up to 64 threads
   of their own. The descriptor they close is on the leak sentinel's record (`tcp.last-close`) until the system's close
   returned; it was on none between the socket's end and that close.

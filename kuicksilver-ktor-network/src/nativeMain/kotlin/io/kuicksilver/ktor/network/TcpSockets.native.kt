@@ -172,7 +172,7 @@ internal const val LAST_CLOSE_THREADS = 64
 
 /**
  * Where the last reference of a socket that never connected is closed ([NativeTcpSocket.actualClose]): off any selector,
- * and on threads of its own, not among the 64 of [Dispatchers.IO] the read and write loops of every socket run on (a
+ * and on threads of its own, not among the 64 the read and write loops of every socket run on ([TcpThreads.loops]; a
  * view of [Dispatchers.IO] with its own limit takes its threads from the same pool, but not from that budget). Sixty-four
  * connects given up at once (the parallel requests of a client whose connect timeout fires for all of them) would
  * otherwise hold every one of those threads for the length of the kernel's wait, and no socket of the process would
@@ -722,14 +722,15 @@ internal class NativeTcpSocket(
         return j
     }
 
-    // started unconfined, so the loop's own failure handling is in place before a close can cancel it; it reads on IO
+    // started unconfined, so the loop's own failure handling is in place before a close can cancel it; it reads on
+    // [TcpThreads.loops]
     private fun readLoop(user: ByteChannel): WriterJob =
         writer(Dispatchers.Unconfined, user) {
             val buffer = ByteArray(IO_BUFFER)
             var atEnd = false
             val data = ReadWait(this)
             try {
-                withContext(Dispatchers.IO) {
+                withContext(TcpThreads.loops) {
                     while (!channel.isClosedForWrite) {
                         val n =
                             try {
@@ -786,7 +787,7 @@ internal class NativeTcpSocket(
         }
 
     private fun writeLoop(user: ByteChannel): ReaderJob =
-        reader(Dispatchers.IO, user) {
+        reader(TcpThreads.loops, user) {
             val room = RoomWait(this)
             try {
                 val buffer = ByteArray(IO_BUFFER)

@@ -20,6 +20,9 @@ import kotlin.coroutines.CoroutineContext
  * On Kotlin/Native it is Kuicksilver's own, over `poll` (`WSAPoll` on Windows; `PollSelector`), which takes a descriptor of
  * any number. macOS takes 10239 waiting sockets per selector; one past that fails alone.
  *
+ * The selection loop runs on threads of the selector's own ([TcpThreads.ofOneSelector]), whatever dispatcher [context] has:
+ * it blocks one, and work that blocks the threads of [context]'s dispatcher does not hold the sockets up.
+ *
  * [onDeath] is told when the selector's selection loop ended by itself, with what ended it. On the JVM ktor-network's
  * `ActorSelectorManager` catches any failure of its loop, closes the selector and hands the failure only to the waits
  * registered then, so without it the cause was lost and every later wait saw a bare `ClosedSelectorException`. Such a
@@ -31,7 +34,7 @@ import kotlin.coroutines.CoroutineContext
 public fun engineSelector(
     context: CoroutineContext,
     onDeath: ((Throwable) -> Unit)? = null,
-): SelectorManager = platformSelector(context, onDeath)
+): SelectorManager = platformSelector(context + TcpThreads.ofOneSelector(), onDeath)
 
 /** [engineSelector] of the platform. */
 internal expect fun platformSelector(

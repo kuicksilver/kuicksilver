@@ -69,8 +69,10 @@ Cross-check 2026-10-02: `ktor-network` on Native closes receiving forever on an 
   sockets is bounded, and there is one implementation for every POSIX system. Tests: `test_udp_wait.c`,
   `KslUdpWaiterTest`, `ReceiveGroupTest`, `ManyTunnelsTest`.
 - **`KslDatagramIo`** (`kuicksilver-quic/src/commonMain`) is the `DatagramIo` over `KslUdpSocket`: `PacketBatch` slots go
-  to C as they are; `receive` blocks a `Dispatchers.IO` thread in 100 ms slices until the first datagram or close, given back after each
-  slice, to a caller on that dispatcher too. Since 0.2.1, while
+  to C as they are; `receive` blocks a thread in 100 ms slices until the first datagram or close, given back after each
+  slice, to a caller on that dispatcher too: one of its own for a socket an endpoint reads, one of 64 shared ones for any
+  other (`UdpThreads`, since 0.3.0: views of `Dispatchers.IO` beside its 64 threads, so an application that blocks those
+  delays no receive). Since 0.2.1, while
   datagrams keep coming the endpoint loop reads it on its own thread instead (`receiveNow`, `runtime/BatchReceiver.kt`):
   what is queued, or what arrives within 1 ms and before the loop's next timer, and the loop's queued work still runs after
   every 16 datagrams or 1 ms; the hand-off to an I/O thread and back cost more CPU than the QUIC work of a batch of a few
@@ -302,8 +304,8 @@ The check is the grant, not the platform, so in-process routing covers:
 - **Linux** with a seccomp filter that refuses `SO_REUSEPORT`.
 - A caller-supplied `DatagramIo` (`QuicEndpointConfig.io`), which balances nothing either.
 
-**In-process routing (0.3.0).** One socket, one receiver: `runtime/SocketDispatcher.kt` blocks a `Dispatchers.IO` thread
-in the socket's receive (100 ms slices, a shutdown wakes it) and hands each datagram to the loop its connection ID names
+**In-process routing (0.3.0).** One socket, one receiver: `runtime/SocketDispatcher.kt` blocks a thread of its own
+(`UdpThreads.ofOneSocket`) in the socket's receive (100 ms slices, a shutdown wakes it) and hands each datagram to the loop its connection ID names
 (`endpoint/DispatchRoute.kt`, a sans-IO wrapper over `CidRoute.ownerLoop`; a long header naming no loop goes to
 `SipHash(group key, DCID) mod loops`, a short one to loop 0). The datagram is copied into that loop's ring of 512 slots,
 written by the receiver and read by the loop with no lock and no allocation per datagram; a full ring drops and counts
@@ -451,7 +453,7 @@ order were cross-checked with msquic `src/platform/datapath_winuser.c`.
 
 RFC 9000 section 10.1 restarts the idle timer "when a packet from its peer is received and processed successfully". A
 process frozen past a connection's idle deadline wakes with the timer overdue and the peer's datagrams waiting in the
-socket, or in a receive on a `Dispatchers.IO` thread that has not handed them back; fired first, the timer closed the
+socket, or in a receive on its own thread that has not handed them back; fired first, the timer closed the
 connection. Every socket of the library therefore implements the internal `QueuedReceive`: `receiveQueued` takes what is
 queued without waiting (`ksl_udp_recv` with a zero timeout; the non-blocking `DatagramChannel`; the shared socket's
 per-loop ring; ktor-network's channel), and `interruptReceive` ends a receive in flight (the NIO selector's `wakeup`, the

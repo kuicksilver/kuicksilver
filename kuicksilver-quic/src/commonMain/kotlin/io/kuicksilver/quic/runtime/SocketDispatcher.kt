@@ -7,6 +7,7 @@ package io.kuicksilver.quic.runtime
 import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.PacketBuffer
+import io.kuicksilver.quic.BlockingReceive
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.DfFamilyRestricted
 import io.kuicksilver.quic.DirectReceive
@@ -17,6 +18,7 @@ import io.kuicksilver.quic.NonSuspendingSend
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PacketTooBigSource
 import io.kuicksilver.quic.QueuedReceive
+import io.kuicksilver.quic.UdpThreads
 import io.kuicksilver.quic.endpoint.CidRoute
 import io.kuicksilver.quic.endpoint.DispatchRoute
 import io.kuicksilver.quic.endpoint.ResetTokenIndex
@@ -25,7 +27,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -50,10 +51,10 @@ import kotlin.concurrent.atomics.incrementAndFetch
  * its connection ID names ([DispatchRoute]) and every loop sends through its own sender (`ksl_udp_sender`, or the shared
  * socket under a lock). Each loop sees the socket as its [LoopInbox], so [EndpointLoop] runs unchanged.
  *
- * The receiver blocks in the socket's receive in 100 ms slices on [blocking] (`Dispatchers.IO`) and hands that thread back after
- * a slice that brought nothing and after every [BUSY_ROUNDS] rounds, like the slices of `KslDatagramIo.receive`: holding it for the
- * socket's lifetime pinned one of the 64 `Dispatchers.IO` threads per shared socket, which a process with many such groups
- * could exhaust for every other user of `Dispatchers.IO` (blocking file I/O, DNS).
+ * The receiver blocks in the socket's receive in 100 ms slices on [blocking], a thread of its own ([UdpThreads]): neither blocked
+ * handlers nor another socket's receive hold it up, and it takes none of the 64 threads of `Dispatchers.IO`. It hands the
+ * thread back after a slice that brought nothing and after every [BUSY_ROUNDS] rounds, like the slices of
+ * `KslDatagramIo.receive`, so a dispatcher shared with other work can stand in for it.
  *
  * The receiver copies each datagram into its loop's ring ([RING] slots of one datagram each, written by the receiver and read by the loop
  * with no lock and no allocation per datagram) and wakes the loop once per receive round. When a loop's ring is full the
@@ -74,8 +75,12 @@ internal class SocketDispatcher(
     private val key: SipKey,
     private val resets: ResetTokenIndex? = null,
     private val allocate: (Int) -> PacketBuffer = PacketBuffer::allocate,
-    private val blocking: CoroutineDispatcher = Dispatchers.IO,
+    private val blocking: CoroutineDispatcher = UdpThreads.ofOneSocket(),
 ) {
+    init {
+        (io as? BlockingReceive)?.receiveOnOwnThread()
+    }
+
     val loops: Int = senders.size
 
     /** Loop `i`'s view of the socket. */
