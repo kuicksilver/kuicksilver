@@ -23,6 +23,7 @@ import io.kuicksilver.ktor.network.WebSocketPongs
 import io.kuicksilver.ktor.network.abandonWebSocketOutputHold
 import io.kuicksilver.ktor.network.awaitWebSocketOutputEnd
 import io.kuicksilver.ktor.network.awaitWebSocketOutputHold
+import io.kuicksilver.ktor.network.closeWebSocketGoingAway
 import io.kuicksilver.ktor.network.endWebSocketOutputHold
 import io.kuicksilver.ktor.network.guardWebSocketInput
 import io.kuicksilver.ktor.network.guardWebSocketOutput
@@ -257,26 +258,59 @@ internal suspend fun awaitWebSocketHeldEnd(
 }
 
 /**
- * Lets the transport end the frame guard of [out] holds for Pongs go once the server stops ([stopping]), at once if the
- * hold has begun then, else as soon as it begins: in order ([endWebSocketOutputHold]), then [endInput] ends the session's
- * input (the frame guard), so a session that waits for the client's Close (Ktor's after its own) ends and the engine ends
- * the transport as after any WebSocket at a stop. Null without a stop request; the job is cancelled with the session.
+ * Ends the session behind [out] as the server stops ([stopping]), in order:
+ *
+ * - the transport end its frame guard holds for Pongs goes, at once if the hold has begun by then, else as soon as it
+ *   begins ([endWebSocketOutputHold]); then [endInput] ends the session's input (the frame guard), so a session that waits
+ *   for the client's Close (Ktor's after its own) ends and the engine ends the transport as after any WebSocket at a stop.
+ * - a session still open [webSocketGoodbye] before the end of the grace period gets the server's Close with 1001 (RFC 6455
+ *   section 7.4.1: "going away", "such as a server going down"), so that the client sees the closing handshake section
+ *   7.1.1 asks for and not a cut connection. The client's answer ends the session; without one, [endInput] does, halfway to
+ *   the end of the grace period. What a handler leaves open after both is cut with its call at that end, as any other call.
+ *
+ * Null without a stop request; the job is cancelled with the session.
  */
 internal fun releaseHeldEndOnStop(
     out: ByteWriteChannel,
-    stopping: kotlinx.coroutines.Job?,
+    stopping: kotlinx.coroutines.Deferred<StopRequest>?,
     context: CoroutineContext,
     endInput: () -> Unit,
 ): kotlinx.coroutines.Job? {
     stopping ?: return null
     return kotlinx.coroutines.CoroutineScope(context).launch {
-        stopping.join()
+        // the engine failed instead of being stopped: its calls are cancelled already
+        val stop = runCatching { stopping.await() }.getOrNull() ?: return@launch
+        launch {
+            val goodbye = webSocketGoodbye(stop.grace)
+            kotlinx.coroutines.delay(stop.left() - goodbye) // at once for a session that opened after that
+            out.closeWebSocketGoingAway()
+            kotlinx.coroutines.delay(goodbye / 2)
+            endInput()
+        }
         if (out.awaitWebSocketOutputHold()) {
             out.endWebSocketOutputHold()
             endInput()
         }
     }
 }
+
+/** A stop of the server that was asked for now, with its [grace] period. */
+internal class StopRequest(
+    val grace: kotlin.time.Duration,
+    time: kotlin.time.TimeSource = kotlin.time.TimeSource.Monotonic,
+) {
+    private val since = time.markNow()
+
+    /** What is left of the grace period. */
+    fun left(): kotlin.time.Duration = grace - since.elapsedNow()
+}
+
+/**
+ * How long before the end of a stop's [grace] period an open WebSocket gets the server's Close: a quarter of it, a second
+ * at most. Within the period, not after it: at its end the HTTP/3 connections close, and a stop whose timeout equals the
+ * period (`ApplicationEngine.stop()`'s defaults) has no time after it.
+ */
+internal fun webSocketGoodbye(grace: kotlin.time.Duration): kotlin.time.Duration = minOf(grace / 4, 1.seconds)
 
 /** How long a stopping server's held WebSocket end gets for its in-order end ([awaitWebSocketHeldEnd]): the client grace. */
 internal val WEBSOCKET_STOP_HOLD_BOUND: kotlin.time.Duration = 1.seconds

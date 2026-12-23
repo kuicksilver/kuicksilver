@@ -15,6 +15,7 @@ import io.kuicksilver.http2.runtime.H2StreamOutput
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.network.isWebSocketFrameCut
 import io.kuicksilver.ktor.server.ServerWebSocket
+import io.kuicksilver.ktor.server.StopRequest
 import io.kuicksilver.ktor.server.awaitWebSocketHeldEnd
 import io.kuicksilver.ktor.server.checkWebSocketRsvConflicts
 import io.kuicksilver.ktor.server.h1.httpDateNow
@@ -24,6 +25,7 @@ import io.kuicksilver.ktor.server.webSocketHandshakeRefusal
 import io.kuicksilver.ktor.server.webSocketUpgradeHeaders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -92,7 +94,7 @@ internal class H2UpgradeResponse(
     /** The engine's `webSockets { maxMessageSize }`: the largest WebSocket message a client may send (RFC 6455 section 10.4). */
     private val webSocketMaxMessageSize: Long = DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE,
     /** The engine's stop request: from then on the client's END_STREAM is not waited for ([WebSocketOverH2.CLOSE_WAIT]). */
-    private val stopping: Job? = null,
+    private val stopping: Deferred<StopRequest>? = null,
 ) : H2Response(call, h2, sendStallMillis, altSvc = H2AltSvc({ null })) {
     override suspend fun respondOutgoingContent(content: OutgoingContent) {
         // before anything is committed, so the refusal can still be an ordinary error response: a handshake without one

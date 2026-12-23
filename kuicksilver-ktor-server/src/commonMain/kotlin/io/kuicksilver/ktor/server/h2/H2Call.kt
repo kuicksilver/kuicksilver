@@ -58,7 +58,7 @@ internal class H2Call(
     /** The connection's scheme: `https` over TLS, `http` over h2c (RFC 9113 section 3.3). */
     scheme: String = "https",
     /** The engine's stop request (KuicksilverApplicationEngine.stopping), for an Extended CONNECT for `websocket`. */
-    stopping: kotlinx.coroutines.Job? = null,
+    stopping: kotlinx.coroutines.Deferred<io.kuicksilver.ktor.server.StopRequest>? = null,
 ) : BaseApplicationCall(application),
     CoroutineScope {
     override val request =

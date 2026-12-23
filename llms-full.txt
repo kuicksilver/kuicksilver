@@ -2384,7 +2384,10 @@ Kuicksilver client does), or the server a quarter of the grace period later (thr
 smoothed round trips). A browser or curl keeps an idle connection open, so that wait is what a stop takes with one
 connected; with the quarter, `ApplicationEngine.stop()`'s defaults (500, 500) end gracefully on a low-latency path (a few milliseconds of
 RTT). Where the round trip is longer, the GOAWAY round (two RTTs, at least 50 ms), that wait and the QUIC closing period
-(three PTOs, RFC 9000 section 10.2) can exceed a short grace period: give it a second or more. At the end of the grace
+(three PTOs, RFC 9000 section 10.2) can exceed a short grace period: give it a second or more. A WebSocket still open
+gets a Close with 1001 (Going Away) a quarter of the grace period before its end, a second at most, and ends with the
+client's answer or, without one, half that time later; to say goodbye earlier or in its own words, a session closes
+itself when `ApplicationStopPreparing` is raised. At the end of the grace
 period the calls still running are cancelled and the connections left are closed with H3_NO_ERROR (TCP connections still
 writing a response are aborted instead of drained); the stop then waits for those calls to end, until `timeoutMillis`
 after it began at most. As in Ktor's CIO engine, a stop with the timeout equal to the grace period, as

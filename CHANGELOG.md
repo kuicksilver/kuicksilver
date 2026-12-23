@@ -182,6 +182,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: a stop closes the WebSockets still open, over HTTP/1.1, HTTP/2 and HTTP/3, with a Close frame that says 1001
+  (Going Away, RFC 6455 section 7.4.1) and an end in order, a quarter of the grace period before its end (a second at
+  most). It cut them at the end of the period, so clients saw a reset (1006).
 - Ktor server: a response the application streams (`respondBytesWriter`, `respondOutputStream` and the like) over HTTP/2 and
   HTTP/3 returns to the handler once its content has gone out, and throws when it did not go out whole, as over HTTP/1.1:
   the client cut it or stopped taking it, or the content did not match its `Content-Length` (also logged as a warning). The

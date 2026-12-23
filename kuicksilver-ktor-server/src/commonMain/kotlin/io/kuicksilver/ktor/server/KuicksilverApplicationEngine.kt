@@ -40,9 +40,9 @@ import io.kuicksilver.tls.TlsVersions
 import io.kuicksilver.tls.TrustConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
@@ -685,13 +685,14 @@ public class KuicksilverApplicationEngine(
     internal val engineDispatcher = Dispatchers.IO
     internal val userDispatcher = Dispatchers.IO
     private val startupJob: CompletableDeferred<Unit> = CompletableDeferred()
-    private val stopRequest: CompletableJob = Job()
+    private val stopRequest: CompletableDeferred<StopRequest> = CompletableDeferred()
 
     /**
      * Completes once a stop was asked for: a WebSocket that ended in order waits for its client's end of the stream no
-     * longer then (WebSocketOverH2.CLOSE_WAIT), so the stop's grace period is not spent on a client that never ends it.
+     * longer then (WebSocketOverH2.CLOSE_WAIT), so the stop's grace period is not spent on a client that never ends it, and
+     * a session still open near the end of the grace period is closed with 1001 (releaseHeldEndOnStop).
      */
-    internal val stopping: Job get() = stopRequest
+    internal val stopping: Deferred<StopRequest> get() = stopRequest
 
     @Volatile
     private var serverJob: Job = Job()
@@ -734,7 +735,7 @@ public class KuicksilverApplicationEngine(
         timeoutMillis: Long,
     ) {
         stopGraceMillis = gracePeriodMillis
-        stopRequest.complete()
+        stopRequest.complete(StopRequest(gracePeriodMillis.coerceAtLeast(0).milliseconds))
         try {
             val result =
                 withTimeoutOrNull(gracePeriodMillis) {

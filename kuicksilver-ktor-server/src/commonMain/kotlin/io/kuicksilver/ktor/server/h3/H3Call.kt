@@ -76,7 +76,7 @@ internal class H3Call(
     /** A CONNECT-UDP request (RFC 9298) on an engine with `connectUdp`: a CONNECT call marked for `connectUdp(proxy)` routes. */
     connectUdp: Boolean = false,
     /** The engine's stop request (KuicksilverApplicationEngine.stopping), for an Extended CONNECT for `websocket`. */
-    stopping: kotlinx.coroutines.Job? = null,
+    stopping: kotlinx.coroutines.Deferred<io.kuicksilver.ktor.server.StopRequest>? = null,
     /** The engine's `http3 { idleTimeout }`: the longest wait for a byte of the request body; null for no bound. */
     bodyIdle: kotlin.time.Duration? = null,
     /**

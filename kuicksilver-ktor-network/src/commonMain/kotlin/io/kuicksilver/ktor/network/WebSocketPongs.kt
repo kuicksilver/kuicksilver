@@ -86,6 +86,11 @@ public class WebSocketPongs(
         wake.trySend(Unit)
     }
 
+    /** The engine has a frame of its own to send ([closeWebSocketGoingAway]): at the output's next frame boundary, as a Pong. */
+    internal fun wakeOutput() {
+        wake.trySend(Unit)
+    }
+
     /**
      * The peer's Close was read, the input ended, or the engine let a held end go ([release]): no Ping is answered any
      * more, and a held transport end may go. The first of them wins: a release after the input stopped stays a stop.
