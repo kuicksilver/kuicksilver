@@ -1583,11 +1583,12 @@ internal class H3Pool(
      * Happy Eyeballs over QUIC (RFC 8305, [raceAddresses]): the handshakes to [host]'s addresses, as [dns] resolves them
      * one family at a time, sorted by RFC 6724 with the families alternating, one `network { happyEyeballsDelay }` apart or as soon
      * as one failed; the first handshake to complete wins, the others are cancelled (a cancelled QUIC connect closes the
-     * connection it started) or, when they completed too, closed. With `earlyData` ([reachable] is given then) an attempt
-     * at an address that already completed a handshake on this network returns as soon as it can send 0-RTT (a resumed
-     * session) and wins at once; its handshake failing later fails the requests sent on it, which then fall back as before,
-     * and the next setup races that address again. An attempt at any other address wins with its handshake only, resumed or
-     * not ([connectAttempt]), and the addresses that were silent go last ([QuicReachability]).
+     * connection it started) or, when they completed too, closed. With `earlyData` ([paths] is given then) the addresses
+     * that completed a handshake on this network go before the others of their rank (RFC 8305 section 4), those that were
+     * silent last ([QuicReachability]). An attempt at one that completed a handshake returns as soon as it can send 0-RTT (a
+     * resumed session) and wins at once; its handshake failing later fails the requests sent on it, which then fall back as
+     * before, and the next setup races that address again. An attempt at any other address wins with its handshake only, and
+     * resumes only when the race has no address that answered ([connectAttempt]).
      * When every attempt failed, the failure reported is a refusal (CONNECTION_REFUSED, no broken mark) only when every
      * attempt was refused, else the last attempt's other failure ([quicRaceFailure]).
      */
@@ -1598,7 +1599,7 @@ internal class H3Pool(
         failures: MutableList<Throwable>,
         connected: (Http3Connection, TcpAddress) -> Unit = { _, _ -> },
         chooseFailure: (List<Throwable>) -> Throwable = ::quicRaceFailure,
-        reachable: QuicReachability? = null,
+        paths: QuicPaths? = null,
         connect: suspend (InetSocketAddress, TcpAddress) -> Http3Connection,
     ): Http3Connection {
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
@@ -1607,12 +1608,12 @@ internal class H3Pool(
             host,
             dns.resolution(host, port),
             delay,
-            dns.order(),
+            paths?.let { it::order } ?: dns.order(),
             connect = { a -> connect(InetSocketAddress(a.hostText, a.port), a).also { connected(it, a) } },
             close = ::goAwayAndClose,
             failures = failures,
             chooseFailure = chooseFailure,
-            unreachable = { a -> reachable?.silent(a) == true },
+            unreachable = { a -> paths?.unreachable(a) == true },
         )
     }
 
@@ -2473,9 +2474,10 @@ internal class H3Pool(
             // every attempt the race started, for the report of a connect timeout (those it cancelled)
             val started = kotlin.concurrent.atomics.AtomicReference(emptyList<QuicAttemptProgress>())
 
-            // what is known of the addresses matters where a connection may be handed out before its handshake (0-RTT)
+            // kept where a connection may be handed out before its handshake (0-RTT)
             @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-            val reachable = if (config.http3.earlyData.enabled && !wt) reachability.load() else null
+            val reachable = if (config.http3.earlyData.enabled) reachability.load() else null
+            val paths = reachable?.let { QuicPaths(it, dns.sort()) }
             try {
                 beforeSetupForTest?.invoke()
                 // a connection the race made as the connect timeout fires is the connection: made is set as the race
@@ -2491,11 +2493,11 @@ internal class H3Pool(
                         } else {
                             raceQuic(t.host, t.port, dns, failures, { won, a ->
                                 attempts.update { it + (won to Destination.of(a)) }
-                            }, reachable = reachable) { destination, address ->
+                            }, paths = paths) { destination, address ->
                                 val a = QuicAttemptProgress(destination, address = address)
                                 started.update { it + a }
                                 try {
-                                    quicAttempt(t, a, data, wt, route, mayReturnEarly = reachable?.answers(address) == true).also { c ->
+                                    quicAttempt(t, a, data, wt, route, paths, address).also { c ->
                                         if (c.quic.isHandshakeComplete) reachable?.answered(address)
                                         if (!wt) reportEarlyHandshake(c, a, data, reachable)
                                     }
@@ -3004,14 +3006,17 @@ internal class H3Pool(
         data: HttpRequestData,
         wt: Boolean,
         route: EchRoute,
-        mayReturnEarly: Boolean,
+        paths: QuicPaths?,
+        address: TcpAddress,
     ): Http3Connection =
         connectFrom(checkNotNull(a.destination) { "a direct attempt has its address" }) { ep, remote ->
+            val mayGoEarly = paths?.mayGoEarly(address) == true
+            val mayResume = mayGoEarly || paths?.mayResume(address) == true
             connectNoting(a) {
                 // ECH (RFC 9849): the endpoint's configuration (RFC 9848) or the origin's; a rejection is retried on a new
                 // connection to the same address with the retry configurations, or without ECH when the server sent none
                 // (section 6.1.6), and a retry securely disabled once more without ECH
-                withEchRetry(route) { offer -> connectAttempt(t, ep, remote, data, wt, route, offer, mayReturnEarly) }
+                withEchRetry(route) { offer -> connectAttempt(t, ep, remote, data, wt, route, offer, mayResume, mayGoEarly) }
             }
         }
 
@@ -3045,8 +3050,9 @@ internal class H3Pool(
     internal var attemptConnectedForTest: (suspend (Http3Connection) -> Unit)? = null
 
     /**
-     * One connection of an attempt. With `earlyData` it resumes and, when [mayReturnEarly] (the address answered before on
-     * this network, [QuicReachability.answers]), returns as soon as 0-RTT keys exist; else at the handshake's completion.
+     * One connection of an attempt. With `earlyData` it resumes when [mayResume] ([QuicPaths.mayResume]) and, when
+     * [mayGoEarly] (the address answered before on this network), returns as soon as 0-RTT keys exist; else at the
+     * handshake's completion.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private suspend fun connectAttempt(
@@ -3057,7 +3063,8 @@ internal class H3Pool(
         wt: Boolean,
         route: EchRoute,
         offer: EchRoute.Offer,
-        mayReturnEarly: Boolean,
+        mayResume: Boolean,
+        mayGoEarly: Boolean,
     ): Http3Connection {
         val tls = config.tlsConfigFor(t.originHost, listOf(Http3Endpoint.H3), quic = true, ech = offer)
         // a resumed connection of the host that ended with a server SCID change marks it before the backoff is read below,
@@ -3066,7 +3073,7 @@ internal class H3Pool(
         return if (wt) {
             // never 0-RTT: a WebTransport CONNECT does not go early (draft-17 section 3.2)
             ep.connect(remote, tls, quic, wtSettings)
-        } else if (config.http3.earlyData.enabled && !noResumption.avoids(t.originHost)) {
+        } else if (config.http3.earlyData.enabled && mayResume && !noResumption.avoids(t.originHost)) {
             // returns as soon as 0-RTT keys exist, at an address that answered before: the connect timeout still bounds the setup, through
             // the handshake timer (a request sent early then fails, and falls back, at that time).
             // With ECH the early data goes under the inner ClientHello's PSK; a server that rejects
@@ -3100,7 +3107,7 @@ internal class H3Pool(
             }.also { c ->
                 noteLateEchRejection(c, route, offer)
                 noteServerCidChange(c, t.originHost)
-                if (!mayReturnEarly) {
+                if (!mayGoEarly) {
                     try {
                         c.quic.awaitHandshake()
                     } catch (e: Throwable) {

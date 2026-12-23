@@ -152,4 +152,61 @@ class ClientEarlyDataAddressTest {
             assertEquals(emptyList(), pool.connectionsForTest())
             assertEquals("ok", c.get(url).bodyAsText()) // the next call sets up its own
         }
+
+    /**
+     * A server on 127.0.0.1 whose name got a second IPv4 address in front, 127.0.0.2, where nothing answers, after the
+     * client's first connection got a ticket and closed.
+     */
+    private fun resumedWithANewAddressInFront(
+        source: (TcpAddress) -> TcpAddress? = { it },
+        block: suspend (HttpClient, String, tried: MutableList<String>) -> Unit,
+    ) = h3Test {
+        val (server, port) =
+            testServer(configure = { http3 { earlyData { enabled = true } } }) { routing { get("/") { call.respondText("ok") } } }
+        val tried = ArrayList<String>()
+        var answer = listOf(loopback4)
+        try {
+            testClient(Http3Discovery.H3Only, engine = {
+                connectTimeout = 5.seconds
+                http3 { earlyData { enabled = true } }
+                familyResolverForTest = { _, v6 -> if (v6) emptyList() else answer }
+                sourceForTest = source
+            }).use { c ->
+                val pool = (c.engine as KuicksilverEngine).h3
+                pool.endpointChosenForTest = { remote, _ -> tried += remote.ipLiteral() }
+                val url = "https://server.test:$port/"
+                repeat(2) { assertEquals("ok", c.get(url).bodyAsText()) } // the ticket arrives meanwhile
+                assertTrue(pool.ticketsForTest() > 0, "no ticket to resume with")
+                pool.dropConnectionsForTest().forEach { it.close() }
+                tried.clear()
+                answer = listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), 0), loopback4)
+                block(c, url, tried)
+            }
+        } finally {
+            server.stop(100, 500)
+        }
+    }
+
+    /** RFC 8305 section 4: "prefers used addresses over unused ones". */
+    @Test fun aUsedAddressGoesBeforeANewOne() =
+        resumedWithANewAddressInFront { c, url, tried ->
+            assertEquals("ok", c.get(url).bodyAsText())
+            assertEquals(listOf("127.0.0.1"), tried)
+            val conn = (c.engine as KuicksilverEngine).h3.connectionsForTest().single()
+            conn.quic.awaitHandshake()
+            assertEquals(true, conn.quic.earlyDataAccepted, "resumed with 0-RTT")
+        }
+
+    /** Where an earlier rule puts the new address first, its attempt leaves the only ticket to the one that answered. */
+    @Test fun negative_anAddressThatNeverAnsweredDoesNotTakeTheTicket() =
+        // RFC 6724 section 6, Rule 2: the source for 127.0.0.1 has another scope, the one for 127.0.0.2 the same
+        resumedWithANewAddressInFront(source = { d ->
+            if (d.bytes.last().toInt() == 1) TcpAddress(byteArrayOf(10, 0, 0, 1), 0) else d
+        }) { c, url, tried ->
+            assertEquals("ok", c.get(url).bodyAsText())
+            assertEquals(listOf("127.0.0.2", "127.0.0.1"), tried)
+            val conn = (c.engine as KuicksilverEngine).h3.connectionsForTest().single()
+            conn.quic.awaitHandshake()
+            assertEquals(true, conn.quic.earlyDataAccepted, "resumed with 0-RTT")
+        }
 }

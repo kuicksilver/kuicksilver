@@ -1055,13 +1055,15 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   attempts silently costs 250 ms, not the request's connect timeout, which bounds all attempts together.
   `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another.
 - **HTTP/3.** QUIC handshakes race over the addresses in the same way, so a family that drops UDP costs one attempt
-  delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. With `http3 { earlyData { enabled } }` and a
-  session ticket for the server, an address that completed a QUIC handshake before on this network can send 0-RTT at once
-  and is used without a race: its requests go out early, and if its handshake then fails they fail and fall back as any
-  HTTP/3 failure does, and the next setup races the addresses again. Any other address has to complete its handshake to
-  win, and one that sent nothing back while another answered goes last for 5 minutes. A network change forgets both, when
-  the engine sees it (`network { networkId }` or `http3 { migration }`). When every address fails, a server's CONNECTION_REFUSED counts as a
-  refusal (no broken mark) only when every address refused. The [h3/h1 race](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#racing-and-fallback) runs on top: each
+  delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. With `http3 { earlyData { enabled } }`
+  the engine remembers which addresses completed a QUIC handshake on this network. Such an address goes before new ones that
+  the rules above rank the same up to the longest prefix, so a new address of a higher rank (IPv6 beside IPv4) is still
+  tried first. When its turn comes and there is a session ticket for the server, it can send 0-RTT at once and wins the race
+  there: its requests go out early, and if its handshake then fails they fail and fall back as any HTTP/3 failure does, and
+  the next setup races the addresses again. Any other address has to complete its handshake to win, and does not use the
+  ticket while the race has one that completed a handshake. One that sent nothing back while another answered goes last for
+  5 minutes. A network change forgets both, when the engine sees it (`network { networkId }` or `http3 { migration }`). When
+  every address fails, a server's CONNECTION_REFUSED counts as a refusal (no broken mark) only when every address refused. The [h3/h1 race](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#racing-and-fallback) runs on top: each
   side races the addresses of the request's one resolution. An `Alt-Svc` alternative's host and an HTTPS record's
   endpoint are raced the same way, and [connection migration](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#connection-migration) follows the connection that won.
 - **IPv6-only networks (NAT64).** When the host has a global IPv6 address and no IPv4 route (464XLAT, as Android's

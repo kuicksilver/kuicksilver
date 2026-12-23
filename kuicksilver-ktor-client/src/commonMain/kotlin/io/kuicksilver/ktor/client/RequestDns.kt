@@ -218,7 +218,10 @@ internal class RequestDns private constructor(
     }
 
     /** A sort and interleave of RFC 8305 section 4 for one race: an RFC 6724 sort of its own ([DestinationSort]). */
-    fun order(): (List<TcpAddress>) -> List<TcpAddress> = defaultOrder(newSort())
+    fun order(): (List<TcpAddress>) -> List<TcpAddress> = defaultOrder(sort())
+
+    /** The RFC 6724 sort of one race, for a caller that orders the addresses itself. */
+    fun sort(): DestinationSort = newSort()
 
     /**
      * Every address of [host] with [port], both families as this request resolves them (no NAT64 synthesis: these name the
@@ -415,7 +418,8 @@ internal class RequestDns private constructor(
          * Tests with a resolver of their own: a dual-stack host whatever the machine has (every destination is its own
          * source, so RFC 6724 orders by precedence: IPv6 first), never an IPv6-only network.
          */
-        fun dualStackSortForTest(): DestinationSort = DestinationSort(sourceFor = { it }, sourceInfo = { SourceInfo(it) })
+        fun dualStackSortForTest(sourceFor: (TcpAddress) -> TcpAddress? = { it }): DestinationSort =
+            DestinationSort(sourceFor = sourceFor, sourceInfo = { SourceInfo(it) })
     }
 }
 
@@ -426,7 +430,9 @@ internal class RequestDns private constructor(
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal fun KuicksilverEngineConfig.newRequestDns(events: DnsObserver? = null): RequestDns {
-    familyResolverForTest?.let { return RequestDns(nat64ForTest ?: Nat64.offForTest(), { RequestDns.dualStackSortForTest() }, events, it) }
+    familyResolverForTest?.let {
+        return RequestDns(nat64ForTest ?: Nat64.offForTest(), { RequestDns.dualStackSortForTest(sourceForTest) }, events, it)
+    }
     resolverForTest?.let { both ->
         val once = OncePerName { name -> events.observing(name, null) { both(name, 0) } }
         return RequestDns(nat64ForTest ?: Nat64.offForTest(), { RequestDns.dualStackSortForTest() }) { name, ipv6 ->

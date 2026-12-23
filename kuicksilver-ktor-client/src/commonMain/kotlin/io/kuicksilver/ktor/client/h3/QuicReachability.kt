@@ -4,7 +4,9 @@
 
 package io.kuicksilver.ktor.client.h3
 
+import io.kuicksilver.ktor.network.DestinationSort
 import io.kuicksilver.ktor.network.TcpAddress
+import io.kuicksilver.ktor.network.interleaveFamilies
 import io.kuicksilver.native.SharedMap
 import kotlin.time.Duration.Companion.minutes
 
@@ -75,4 +77,38 @@ internal class QuicReachability(
         /** Addresses kept at most. */
         const val MAX_ADDRESSES: Int = 1024
     }
+}
+
+/**
+ * What one setup's address race takes from [reachable]: the order of its addresses ([sort] is the race's own), which of
+ * them go last, and what the attempt at each may do. [order] and [unreachable] are for the race's own coroutine, the rest
+ * for any thread.
+ */
+internal class QuicPaths(
+    private val reachable: QuicReachability,
+    private val sort: DestinationSort,
+) {
+    /** The addresses received so far, with whether each was a used one when it came: the order stays one order. */
+    private val received = SharedMap<TcpAddress, Boolean>()
+
+    /**
+     * RFC 8305 section 4: the RFC 6724 sort with the rule "which prefers used addresses over unused ones", the used ones
+     * being those a QUIC handshake completed with ([QuicReachability.answers]), then the families interleaved.
+     */
+    fun order(list: List<TcpAddress>): List<TcpAddress> =
+        interleaveFamilies(
+            sort.sort(list) { a -> received.load()[a] ?: reachable.answers(a).also { used -> received.update { it + (a to used) } } },
+        )
+
+    /** Whether [a] is known to be unreachable: it goes last. */
+    fun unreachable(a: TcpAddress): Boolean = reachable.silent(a)
+
+    /** Whether a connection to [a] may be handed out before its handshake completed. */
+    fun mayGoEarly(a: TcpAddress): Boolean = reachable.answers(a)
+
+    /**
+     * Whether an attempt at [a] may resume. A server's ticket is used once and one is kept, so an address that never
+     * answered leaves it to one that did, when the race has such an address: only there does it save a round trip.
+     */
+    fun mayResume(a: TcpAddress): Boolean = reachable.answers(a) || received.load().keys.none(reachable::answers)
 }

@@ -47,8 +47,11 @@ public fun localSourceInfo(source: TcpAddress): SourceInfo {
  * - Rule 9 compares CommonPrefixLen(Source(D), D) up to the source's on-link prefix length, or 64 bits for IPv6 and 32 for
  *   IPv4 when the system does not report it.
  *
- * RFC 8305's RTT rule between Rules 8 and 9 applies "If the client is stateful and has a history of expected round-trip
- * times (RTTs) for the routes to access each address": the engines keep no per-address history, so there is none to add.
+ * RFC 8305 section 4 adds two rules between Rules 8 and 9 for a client with a history. "If the client keeps track of which
+ * addresses it used in the past, it SHOULD add another destination address selection rule between the RTT rule and rule 9,
+ * which prefers used addresses over unused ones": [sort] takes that history from the caller that keeps one (the client's
+ * QUIC setups with 0-RTT). The RTT rule applies "If the client is stateful and has a history of expected round-trip times
+ * (RTTs) for the routes to access each address": no caller keeps RTTs by address, so there is none to add.
  * One instance memoizes Source(D) per destination; it is not thread-safe.
  */
 @InternalKuicksilverApi
@@ -59,6 +62,7 @@ public class DestinationSort(
     private class Dest(
         val d: TcpAddress,
         val source: SourceInfo?,
+        val used: Boolean,
     )
 
     private val known = HashMap<TcpAddress, SourceInfo?>()
@@ -68,14 +72,20 @@ public class DestinationSort(
         known.clear()
     }
 
-    /** [list] sorted by the rules of RFC 6724 section 6 (stable: Rule 10 keeps the original order of ties). */
-    public fun sort(list: List<TcpAddress>): List<TcpAddress> {
+    /**
+     * [list] sorted by the rules of RFC 6724 section 6 (stable: Rule 10 keeps the original order of ties). [used]: the
+     * addresses the caller used in the past, on the network it is on now (RFC 8305 section 4); asked once per address and call.
+     */
+    public fun sort(
+        list: List<TcpAddress>,
+        used: (TcpAddress) -> Boolean = { false },
+    ): List<TcpAddress> {
         if (list.size < 2) return list
         val dests =
             list.map { a ->
                 val key = a.withPort(0)
                 val s = if (key in known) known[key] else sourceFor(key)?.let(sourceInfo).also { known[key] = it }
-                Dest(a, s)
+                Dest(a, s, used(a))
             }
         return dests.sortedWith { x, y -> compare(x, y) }.map { it.d }
     }
@@ -91,9 +101,11 @@ public class DestinationSort(
         if (sa == null || sb == null) {
             if (sa != null) return -1
             if (sb != null) return 1
-            // neither has a source: the rules that need none still apply (Rules 6 and 8), then Rule 10
+            // neither has a source: the rules that need none still apply (Rules 6 and 8, used addresses), then Rule 10
             val p = policy(b.d).precedence.compareTo(policy(a.d).precedence)
-            return if (p != 0) p else scope(a.d).compareTo(scope(b.d))
+            if (p != 0) return p
+            val s = scope(a.d).compareTo(scope(b.d))
+            return if (s != 0) s else b.used.compareTo(a.used)
         }
         // Rule 2: Prefer matching scope.
         val scopeA = scope(a.d)
@@ -118,6 +130,8 @@ public class DestinationSort(
         if (sa.tunnel != sb.tunnel) return if (sa.tunnel) 1 else -1
         // Rule 8: Prefer smaller scope.
         if (scopeA != scopeB) return if (scopeA < scopeB) -1 else 1
+        // RFC 8305 section 4, between Rules 8 and 9: prefer used addresses over unused ones.
+        if (a.used != b.used) return if (a.used) -1 else 1
         // Rule 9: Use longest matching prefix (same family only).
         if (a.d.isIpv6 == b.d.isIpv6) {
             val ca = commonPrefixLen(sa, a.d)

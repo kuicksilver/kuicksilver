@@ -1004,6 +1004,9 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
     /** Replaces the system resolver one family at a time (tests: AAAA and A answers that come when the test says). */
     internal var familyResolverForTest: (suspend (name: String, ipv6: Boolean) -> List<io.kuicksilver.ktor.network.TcpAddress>)? = null
 
+    /** With [familyResolverForTest]: the source address the system has for a destination (tests); by default itself. */
+    internal var sourceForTest: (io.kuicksilver.ktor.network.TcpAddress) -> io.kuicksilver.ktor.network.TcpAddress? = { it }
+
     /**
      * Whether the platform's resolver can be asked for HTTPS records, instead of [platformAsksHttpsRecords] (tests: a
      * platform that has no such query, as Android below API 29); null: what the platform says.
