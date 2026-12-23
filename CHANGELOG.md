@@ -182,6 +182,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: a response the application streams (`respondBytesWriter`, `respondOutputStream` and the like) over HTTP/2 and
+  HTTP/3 returns to the handler once its content has gone out, and throws when it did not go out whole, as over HTTP/1.1:
+  the client cut it or stopped taking it, or the content did not match its `Content-Length` (also logged as a warning). The
+  writer's last bytes were sent after the handler had gone on, and such a failure was reported nowhere:
+  `KuicksilverServerEventListener.requestEnded` had no cause. A handler's own timeout around the response cuts it, as it
+  does for `respondBytes`.
+- HTTP/3: `Http3ResponseWriter.finish()` after `output` was closed no longer fails for a response that had gone out whole
+  when the client closed the connection before the call.
 - Ktor server: a response says its length once and right, by one rule over HTTP/1.1, HTTP/2 and HTTP/3. The application's
   `Content-Length` next to the equal one Ktor adds goes out as one line over HTTP/2 and HTTP/3 too (RFC 9110 section
   5.3); two that disagree fail the response before its head. With Ktor's Compression, a `Content-Length` the application

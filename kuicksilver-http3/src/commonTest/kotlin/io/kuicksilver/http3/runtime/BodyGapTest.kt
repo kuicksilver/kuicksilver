@@ -12,6 +12,7 @@ import io.kuicksilver.http3.http3Settings
 import io.kuicksilver.http3.qpack.entrySize
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -110,6 +111,31 @@ class BodyGapTest {
                 val resp = p.client.request(get())
                 assertEquals(304, resp.status)
                 assertEquals(0, resp.body.readAllBytes().size)
+                served.await()
+            }
+        }
+
+    /**
+     * A response whose output was closed ends by itself, with its FIN; `finish()` after that has nothing left to do. The end
+     * of the connection between the two (a client that has read it all and leaves) is no failure of the response.
+     */
+    @Test fun finishAfterTheContentEndedIsNoFailureOnceTheClientLeft() =
+        h3Test {
+            H3Pair.open().use { p ->
+                val clientLeft = CompletableDeferred<Unit>()
+                val served =
+                    async {
+                        val w = p.server.acceptRequest().respond(200)
+                        w.output.writeFully("all of it".encodeToByteArray())
+                        w.output.flushAndClose()
+                        clientLeft.await()
+                        w.finish()
+                    }
+                val resp = p.client.request(get())
+                assertEquals("all of it", resp.body.readAllBytes().decodeToString())
+                p.client.close()
+                p.server.closed.await()
+                clientLeft.complete(Unit)
                 served.await()
             }
         }

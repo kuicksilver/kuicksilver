@@ -280,7 +280,8 @@ content; another expectation is answered 417 when the handler reads the body. Co
 response's `Content-Length` is never sent as a complete response (the stream is reset). For content streamed with a known
 length, pass it as `contentLength` (`call.respondBytesWriter(contentLength = n) { }`): a `Content-Length` header set on the
 call next to content without one is left out, on every protocol, since a plugin (Compression) may have changed the
-content. A 1xx as the final status goes out as a 500. A call that ends without a response resets its stream; one
+content. A streamed response returns to the handler once its content has gone out, and throws if it could not (over HTTP/3
+too, as over HTTP/1.1). A 1xx as the final status goes out as a 500. A call that ends without a response resets its stream; one
 stream's failure (a client's reset, a handler's exception) never affects the others on the connection.
 
 Never-indexed fields (RFC 7541 sections 6.2.3 and 7.1.3, experimental): `call.request.neverIndexedHeaders` lists the

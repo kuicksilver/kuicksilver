@@ -1245,6 +1245,9 @@ internal class ResponseWriterImpl(
         if (handed.value < bytes) throw abandoned ?: session.connectionError()
     }
 
+    /** The pump ended the stream itself, with all of the content: [finish] has nothing left to do but trailers. */
+    @Volatile private var ended = false
+
     /** Why the pump abandoned the response (set before it ends): [finish] reports it, also once the channel was closed. */
     @Volatile private var abandoned: Throwable? = null
 
@@ -1291,6 +1294,7 @@ internal class ResponseWriterImpl(
                     request?.finalFlushStarting()
                     try {
                         st.output.flushAndClose()
+                        ended = true
                         session.afterResponseFinForTest?.invoke(st)
                         request?.responseComplete()
                     } finally {
@@ -1363,7 +1367,7 @@ internal class ResponseWriterImpl(
         try {
             finishStream(trailers) { finSent = true }
         } catch (e: CancellationException) {
-            if (!finSent) abandonCancelledFinish(e)
+            if (!finSent && !ended) abandonCancelledFinish(e)
             throw e
         }
     }
@@ -1388,6 +1392,9 @@ internal class ResponseWriterImpl(
     ) {
         channel.flushAndClose()
         pump.join()
+        // [output] was closed before this call, and the pump sent it all and the FIN: what ends the connection from then on
+        // is no failure of the response
+        if (ended && trailers == null) return
         abandoned?.let { throw it }
         channel.closedCause?.let { throw session.map(it) }
         withContext(session.dispatcher) {

@@ -27,11 +27,16 @@ import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.responseHasNoContent
 import io.kuicksilver.ktor.server.settleContentLength
 import io.kuicksilver.quic.StreamPriority
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
+import kotlin.concurrent.Volatile
 
 /**
  * Fields that are connection-specific in HTTP/2 (RFC 9113 section 8.2.2: an endpoint MUST NOT generate them) and `te`, a
@@ -184,8 +189,13 @@ internal open class H2Response(
     }
 
     private fun mismatch(what: String): Nothing {
+        val e = IOException("HTTP/2 response of stream ${h2.id}: $what (RFC 9113 section 8.1.1); the stream was reset")
+        contentError = e // before the reset, which cancels the call: its handler reports the reason, not the cancellation
+        // Ktor logs an I/O failure at debug, as the client's doing; this one is the application's
+        call.application.environment.log
+            .warn("${call.request.local.uri}: ${e.message}")
         runCatching { h2.reset(Http2ErrorCode.INTERNAL_ERROR) }
-        throw IOException("HTTP/2 response of stream ${h2.id}: $what (RFC 9113 section 8.1.1); the stream was reset")
+        throw e
     }
 
     override suspend fun respondFromBytes(bytes: ByteArray) {
@@ -225,11 +235,33 @@ internal open class H2Response(
         sendHead(endStream = true, empty = content)
     }
 
-    /** As on HTTP/1.1: the application's writer does not run for a response without content. */
+    /**
+     * As on HTTP/1.1: the application's writer does not run for a response without content, and the call goes on once the
+     * content has gone out, or fails with the reason it did not. The writer hands its last bytes to the pump and returns, so
+     * a content that ends short of its length, a client that takes no more of it or cuts the response there was nobody's
+     * failure otherwise.
+     */
     override suspend fun respondWriteChannelContent(content: OutgoingContent.WriteChannelContent) {
         if (hasNoContent()) return sendHead(endStream = true)
         super.respondWriteChannelContent(content)
+        val pump = pump ?: return
+        try {
+            pump.join()
+        } catch (e: CancellationException) {
+            // cut as a response of bytes in hand is (sendBody): the stream is reset with CANCEL, unless it had ended
+            pump.cancel(e)
+            withContext(NonCancellable) { pump.join() }
+            if (call.coroutineContext.isActive) throw e // the handler's own, a timeout
+            if (!contentSent) throw contentError ?: e
+        }
+        contentError?.let { throw it }
     }
+
+    /** All of the content handed to [responseChannel] went to the stream, its end included. */
+    @Volatile private var contentSent = false
+
+    /** Why the content did not go out whole. */
+    @Volatile private var contentError: Throwable? = null
 
     override suspend fun respondFromChannel(readChannel: ByteReadChannel) {
         if (hasNoContent()) {
@@ -256,7 +288,10 @@ internal open class H2Response(
             CoroutineScope(call.coroutineContext).launch {
                 try {
                     send(channel)
+                    contentSent = true
                 } catch (e: Throwable) {
+                    // a cancellation of the pump alone says nothing: the stream's failure cancelled the call, or the call was
+                    if (contentError == null) contentError = if (e is CancellationException) h2.failure ?: e else e
                     // the stream failed (a reset, the stall deadline, the connection): the application's writes fail with it
                     channel.cancel(keptCause(e))
                 }

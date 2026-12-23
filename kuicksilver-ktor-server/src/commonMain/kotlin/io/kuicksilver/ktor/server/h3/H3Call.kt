@@ -30,6 +30,7 @@ import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
+import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3ResponseWriter
 import io.kuicksilver.http3.Http3ServerRequest
@@ -50,6 +51,7 @@ import io.kuicksilver.ktor.server.uriHost
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.tls.Certificate
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.io.IOException
 import kotlin.coroutines.CoroutineContext
 
 /** One HTTP/3 request as a Ktor call: version "HTTP/3", the scheme from `:scheme` ("https" for a classic CONNECT), no Transfer-Encoding. */
@@ -319,20 +321,40 @@ internal open class H3Response(
 
     override suspend fun responseChannel(): ByteWriteChannel = start().output
 
+    /**
+     * Ends the response, or fails with the reason its content did not go out whole. Ktor logs an I/O failure at debug, as the
+     * client's doing: content that does not match its length is the application's, and gets a warning.
+     */
+    private suspend fun finish(writer: Http3ResponseWriter) {
+        try {
+            writer.finish()
+        } catch (e: IOException) {
+            if (e !is Http3Exception) {
+                call.application.environment.log
+                    .warn("${call.request.local.uri}: HTTP/3 response: ${e.message}")
+            }
+            throw e
+        }
+    }
+
     override suspend fun respondFromBytes(bytes: ByteArray) {
         val w = start()
         if (!hasNoContent()) w.output.writeFully(bytes)
-        w.finish()
+        finish(w)
     }
 
     override suspend fun respondNoContent(content: OutgoingContent.NoContent) {
         start(content).finish()
     }
 
-    /** As on HTTP/1.1 and HTTP/2: the application's writer does not run for a response without content. */
+    /**
+     * As on HTTP/1.1 and HTTP/2: the application's writer does not run for a response without content, and the call goes on
+     * once the content has gone out, or fails with the reason it did not (Ktor only starts the close of the channel).
+     */
     override suspend fun respondWriteChannelContent(content: OutgoingContent.WriteChannelContent) {
         if (hasNoContent()) return start().finish()
         super.respondWriteChannelContent(content)
+        finish(start())
     }
 
     /**
@@ -345,7 +367,9 @@ internal open class H3Response(
             start().finish()
             return
         }
-        responseChannel().use { copyContentFrom(readChannel, headers[HttpHeaders.ContentLength]?.toLong()) }
+        val w = start()
+        w.output.use { copyContentFrom(readChannel, headers[HttpHeaders.ContentLength]?.toLong()) }
+        finish(w)
     }
 
     override suspend fun respondUpgrade(upgrade: OutgoingContent.ProtocolUpgrade) {
