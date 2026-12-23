@@ -18,6 +18,13 @@ internal object HttpFieldVectors {
         val valid: Boolean,
     )
 
+    /** What the lines [values] of `content-length` state over HTTP/1.1 and over HTTP/2 and HTTP/3; null: malformed. */
+    class ContentLength(
+        val values: List<String>,
+        val http1: Long?,
+        val http2: Long?,
+    )
+
     class Section(
         val fields: List<Pair<String, String>>,
         val valid: Boolean,
@@ -62,7 +69,7 @@ internal object HttpFieldVectors {
             Authority("example.com:443", false, true, false, true),
             Authority("example.com:", false, true, false, true),
             Authority("[::1]:8443", false, true, false, true),
-            Authority("[fe80::1%25en0]", false, true, false, true),
+            Authority("[fe80::1%25en0]", false, true, false, false),
             Authority("[v1.x]", false, true, false, true),
             Authority("xn--bcher-kva.example%41", false, true, false, true),
             Authority("user@example.com", true, true, false, true),
@@ -79,6 +86,59 @@ internal object HttpFieldVectors {
             Authority("example.com:443", false, true, true, true),
             Authority("example.com", false, true, true, false),
             Authority("example.com:0", false, true, true, false),
+            Authority("[::]", false, true, false, true),
+            Authority("[1:2:3:4:5:6:7:8]", false, true, false, true),
+            Authority("[1:2:3:4:5:6:7::]", false, true, false, true),
+            Authority("[::ffff:192.0.2.1]:443", false, true, false, true),
+            Authority("[1:2:3:4:5:6:192.0.2.1]", false, true, false, true),
+            Authority("[::::]", false, true, false, false),
+            Authority("[:]", false, true, false, false),
+            Authority("[1:2:3:4:5:6:7]", false, true, false, false),
+            Authority("[1:2:3:4:5:6:7:8:9]", false, true, false, false),
+            Authority("[1::2::3]", false, true, false, false),
+            Authority("[:1:2:3:4:5:6:7:8]", false, true, false, false),
+            Authority("[12345::]", false, true, false, false),
+            Authority("[::1.2.3]", false, true, false, false),
+            Authority("[::1.2.3.256]", false, true, false, false),
+            Authority("[::1.2.3.04]", false, true, false, false),
+            Authority("[1.2.3.4::1]", false, true, false, false),
+            Authority("[192.0.2.1]", false, true, false, false),
+            Authority("[]", false, true, false, false),
+            Authority("[fe80::1%25]", false, true, false, false),
+            Authority("[fe80::1%en0]", false, true, false, false),
+            Authority("[v1.]", false, true, false, false),
+            Authority("[vg.x]", false, true, false, false),
+            Authority("example.com:000443", false, true, false, true),
+            Authority("example.com:000000000000000000000443", false, true, false, true),
+            Authority("example.com:00065536", false, true, false, false),
+            Authority("example.com:99999999999999999999", false, true, false, false),
+            Authority("example.com:-1", false, true, false, false),
+            Authority("example.com:+443", false, true, false, false),
+            Authority("example.com:\u0664", false, true, false, false),
+            Authority("example.com:000443", false, true, true, true),
+            Authority("example.com:0000000", false, true, true, false),
+            Authority("example.com:", false, true, true, false),
+        )
+
+    val CONTENT_LENGTHS: List<ContentLength> =
+        listOf(
+            ContentLength(listOf("0"), 0L, 0L),
+            ContentLength(listOf("42"), 42L, 42L),
+            ContentLength(listOf("007"), 7L, 7L),
+            ContentLength(listOf("42", "42"), 42L, 42L),
+            ContentLength(listOf("999999999999999999"), 999999999999999999L, 999999999999999999L),
+            ContentLength(listOf("42", "43"), null, null),
+            ContentLength(listOf(""), null, null),
+            ContentLength(listOf("+5"), null, null),
+            ContentLength(listOf("-1"), null, null),
+            ContentLength(listOf("5 5"), null, null),
+            ContentLength(listOf("0x10"), null, null),
+            ContentLength(listOf("5,"), null, null),
+            ContentLength(listOf("\u0665"), null, null),
+            ContentLength(listOf("42, 42"), 42L, null),
+            ContentLength(listOf("007", "7"), 7L, null),
+            ContentLength(listOf("1000000000000000000"), Long.MAX_VALUE, 1000000000000000000L),
+            ContentLength(listOf("9223372036854775808"), Long.MAX_VALUE, null),
         )
 
     val REQUESTS: List<Section> =

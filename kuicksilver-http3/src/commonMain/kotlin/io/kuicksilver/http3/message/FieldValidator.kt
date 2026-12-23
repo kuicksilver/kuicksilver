@@ -105,8 +105,8 @@ internal object FieldValidator {
 
     /**
      * What is inside the brackets of an IP-literal (RFC 3986 section 3.2.2): IPvFuture (`v` 1*HEXDIG "." 1*(unreserved /
-     * sub-delims / ":")), or IPv6 written with hex digits, ":" and "." (its finer grammar is left to whoever parses it),
-     * with an optional RFC 6874 zone `%25` 1*(unreserved / pct-encoded).
+     * sub-delims / ":")), or an IPv6address, without a zone: RFC 9844 obsoletes RFC 6874, which had added one to this
+     * syntax, and a zone means nothing on another host (RFC 4007 section 6).
      */
     private fun isIpLiteralBody(s: String): Boolean {
         if (s.startsWith('v') || s.startsWith('V')) {
@@ -115,20 +115,14 @@ internal object FieldValidator {
             val rest = s.substring(dot + 1)
             return rest.isNotEmpty() && rest.all { isUnreservedOrSubDelim(it) || it == ':' }
         }
-        val zone = s.indexOf('%')
-        val address = if (zone < 0) s else s.substring(0, zone)
-        if (':' !in address || !address.all { isHex(it) || it == ':' || it == '.' }) return false
-        if (zone < 0) return true
-        val id = s.substring(zone)
-        return id.startsWith("%25") && id.length > 3 && isRegName(id.substring(3), colon = false) &&
-            id.substring(3).none { it in SUB_DELIMS }
+        return UdpHost.parseIpv6(s) != null
     }
 
     /**
      * null when [a] is an RFC 3986 authority, `[ userinfo "@" ] host [ ":" port ]` (section 3.2), else the reason. This is
      * the syntax `:authority` and `host` carry (RFC 9114 section 4.3.1, RFC 9110 section 7.2): a path, query, fragment,
      * whitespace or quote in them is malformed, and engines that map them to an HTTP/1.1 `Host` see only values HTTP/1.1
-     * accepts. The port is at most five digits up to 65535; [userinfo] says whether the scheme allows userinfo, and
+     * accepts. The port is `*DIGIT` (RFC 3986 section 3.2.3) up to 65535, leading zeros allowed; [userinfo] says whether the scheme allows userinfo, and
      * [hostRequired] whether the host may be empty (it may not for http and https, RFC 9110 section 4.2.1), and
      * [portRequired] whether a port from 1 to 65535 must follow it (the authority-form of CONNECT, RFC 9110 section 9.3.6).
      */
@@ -157,8 +151,10 @@ internal object FieldValidator {
         if (hostEnd == a.length) return if (portRequired) "no port" else null
         if (a[hostEnd] != ':') return "invalid character after the host"
         val port = a.substring(hostEnd + 1)
-        if (port.length > 5 || !port.all { it in '0'..'9' } || (port.isNotEmpty() && port.toInt() > 65_535)) return "invalid port"
-        if (portRequired && (port.isEmpty() || port.toInt() == 0)) return "no port"
+        if (!port.all { it in '0'..'9' }) return "invalid port"
+        val significant = port.trimStart('0') // `port = *DIGIT` (RFC 3986 section 3.2.3): any number of zeros before it
+        if (significant.length > 5 || (significant.length == 5 && significant.toInt() > 65_535)) return "invalid port"
+        if (portRequired && significant.isEmpty()) return "no port"
         return null
     }
 

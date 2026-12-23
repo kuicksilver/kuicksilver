@@ -3,6 +3,7 @@
 package io.kuicksilver.http3.message
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.fail
 
 /**
@@ -47,6 +48,12 @@ class HttpFieldVectorsTest {
                 it.valid,
                 FieldValidator.checkAuthority(it.input, it.userinfo, it.hostRequired, it.portRequired) == null,
             )
+        }
+
+    @Test fun contentLengths() =
+        HttpFieldVectors.CONTENT_LENGTHS.forEach { c ->
+            val got = runCatching { FieldValidator.checkContentLength(c.values.map { "content-length" to it }) }.getOrNull()
+            assertEquals(c.http2, got?.let { it[0].second.toLong() }, "content-length ${c.values}")
         }
 
     @Test fun requests() =

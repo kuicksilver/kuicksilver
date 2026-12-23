@@ -98,7 +98,7 @@ internal object H2Fields {
         return true
     }
 
-    /** What is inside the brackets of an IP-literal (RFC 3986 section 3.2.2, RFC 6874 zones): see the HTTP/3 copy. */
+    /** What is inside the brackets of an IP-literal (RFC 3986 section 3.2.2, without a zone): see the HTTP/3 copy. */
     private fun isIpLiteralBody(s: String): Boolean {
         if (s.startsWith('v') || s.startsWith('V')) {
             val dot = s.indexOf('.')
@@ -106,18 +106,48 @@ internal object H2Fields {
             val rest = s.substring(dot + 1)
             return rest.isNotEmpty() && rest.all { isUnreservedOrSubDelim(it) || it == ':' }
         }
-        val zone = s.indexOf('%')
-        val address = if (zone < 0) s else s.substring(0, zone)
-        if (':' !in address || !address.all { isHex(it) || it == ':' || it == '.' }) return false
-        if (zone < 0) return true
-        val id = s.substring(zone)
-        return id.startsWith("%25") && id.length > 3 && isRegName(id.substring(3), colon = false) &&
-            id.substring(3).none { it in SUB_DELIMS }
+        return isIpv6(s)
+    }
+
+    /** IPv6address (RFC 3986 section 3.2.2): eight 16-bit pieces, `::` once for a run of zero pieces, an IPv4 tail allowed. */
+    private fun isIpv6(s: String): Boolean {
+        val gap = s.indexOf("::")
+        if (gap >= 0 && s.indexOf("::", gap + 1) >= 0) return false
+        val pieces =
+            if (gap < 0) {
+                pieces(s, last = true)
+            } else {
+                val left = if (gap == 0) 0 else pieces(s.substring(0, gap), last = false)
+                val right = if (gap + 2 == s.length) 0 else pieces(s.substring(gap + 2), last = true)
+                if (left < 0 || right < 0) -1 else left + right
+            }
+        return if (gap < 0) pieces == 8 else pieces in 0..7
+    }
+
+    /** The 16-bit pieces `h16 *( ":" h16 )` spells, with an IPv4 address for its last two when it is the address's [last] part; -1 when invalid. */
+    private fun pieces(
+        s: String,
+        last: Boolean,
+    ): Int {
+        val groups = s.split(':')
+        val ipv4 = last && '.' in groups.last()
+        if (ipv4 && !isIpv4(groups.last())) return -1
+        val hex = if (ipv4) groups.dropLast(1) else groups
+        if (!hex.all { it.length in 1..4 && it.all(::isHex) }) return -1
+        return hex.size + if (ipv4) 2 else 0
+    }
+
+    /** IPv4address (RFC 3986 section 3.2.2): four dec-octets, without leading zeros. */
+    private fun isIpv4(s: String): Boolean {
+        val octets = s.split('.')
+        return octets.size == 4 &&
+            octets.all { o -> o.length in 1..3 && o.all { it in '0'..'9' } && (o.length == 1 || o[0] != '0') && o.toInt() <= 255 }
     }
 
     /**
      * null when [a] is an RFC 3986 authority, `[ userinfo "@" ] host [ ":" port ]`, else the reason: the syntax `:authority`
      * and `host` carry (RFC 9113 section 8.3.1, RFC 9110 section 7.2). [userinfo]: the scheme allows userinfo;
+     * the port is any number of digits up to 65535, an IPv6 address has no zone (see the HTTP/3 copy);
      * [hostRequired]: the host may not be empty (http, https, CONNECT); [portRequired]: the authority-form of CONNECT.
      */
     fun checkAuthority(
@@ -145,8 +175,10 @@ internal object H2Fields {
         if (hostEnd == a.length) return if (portRequired) "no port" else null
         if (a[hostEnd] != ':') return "invalid character after the host"
         val port = a.substring(hostEnd + 1)
-        if (port.length > 5 || !port.all { it in '0'..'9' } || (port.isNotEmpty() && port.toInt() > 65_535)) return "invalid port"
-        if (portRequired && (port.isEmpty() || port.toInt() == 0)) return "no port"
+        if (!port.all { it in '0'..'9' }) return "invalid port"
+        val significant = port.trimStart('0') // `port = *DIGIT` (RFC 3986 section 3.2.3): any number of zeros before it
+        if (significant.length > 5 || (significant.length == 5 && significant.toInt() > 65_535)) return "invalid port"
+        if (portRequired && significant.isEmpty()) return "no port"
         return null
     }
 
@@ -356,7 +388,8 @@ internal object H2Messages {
             val hostEnd = if (v.startsWith("[")) v.indexOf(']') + 1 else v.indexOf(':').let { if (it < 0) v.length else it }
             if (hostEnd <= 0) return v
             val port = v.substring(hostEnd).removePrefix(":")
-            return v.substring(0, hostEnd) + ":" + port.ifEmpty { default ?: "" }
+            // `0443` is the port 443 (RFC 3986 section 3.2.3), `0` stays a port
+            return v.substring(0, hostEnd) + ":" + if (port.isEmpty()) default ?: "" else port.trimStart('0').ifEmpty { "0" }
         }
         return a == b || norm(a) == norm(b)
     }

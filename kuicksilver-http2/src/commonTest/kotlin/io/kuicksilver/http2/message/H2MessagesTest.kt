@@ -124,6 +124,11 @@ class H2MessagesTest {
         req("u:p@h.example", "h.example", scheme = "ftp")
         req("u@H.example:21", "h.example:21", scheme = "ftp")
         assertFailsWith<MalformedMessage> { req("u@h.example", "other.example", scheme = "ftp") }
+        // the port is a number (RFC 3986 section 3.2.3: `*DIGIT`): leading zeros name the same one
+        req("h.example:000443", "h.example")
+        req("h.example:08443", "h.example:8443")
+        assertFailsWith<MalformedMessage> { req("h.example:000444", "h.example") }
+        assertFailsWith<MalformedMessage> { req("h.example:0", "h.example") }
         assertFailsWith<MalformedMessage> { req("example.com", "example.net") }
         assertFailsWith<MalformedMessage> { req("example.com:8443", "example.com") }
         assertFailsWith<MalformedMessage> { req("example.com:80", "example.com") } // https: 80 is not the default

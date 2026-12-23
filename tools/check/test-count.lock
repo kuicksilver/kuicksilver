@@ -322,6 +322,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.neg
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.requestControlDataComesFirstWithAuthority
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.responseStatusAndContentLength
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.HttpFieldVectorsTest.authorities
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.HttpFieldVectorsTest.contentLengths
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.HttpFieldVectorsTest.names
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.HttpFieldVectorsTest.requests
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.HttpFieldVectorsTest.responses
@@ -373,6 +374,8 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ReceiveCreditTes
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ReceiveCreditTest.negative_contentOfACancelledResponseIsNotHeld
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ReceiveCreditTest.negative_contentOfAResetRequestIsNotHeld
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ReceiveCreditTest.negative_contentOfAResetResponseIsNotHeld
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ResponseStatusTest.aResponseWithAnInvalidStatusCodeIsA500
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2ResponseStatusTest.negative_aStatusThatIsNotThreeDigitsIsMalformed
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.aResponseRefusedBeforeTheCloseIsDispatchedFailsWithTheConnectionsEnd
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.aResponseWhoseEndStreamIsQueuedIsNotFailedByTheConnectionsEnd
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2RuntimeTest.anUndeliveredRequestOfAnEndedConnectionIsReleased
@@ -670,6 +673,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.Http3SettingsTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.Http3SettingsTest.dynamicTableFlag
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.Http3SettingsTest.validation
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.HttpFieldVectorsTest.authorities
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.HttpFieldVectorsTest.contentLengths
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.HttpFieldVectorsTest.names
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.HttpFieldVectorsTest.requests
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.HttpFieldVectorsTest.responses
@@ -1234,6 +1238,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.unknow
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.unknownFramesSkippedOnRequestStream
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.unreadBodiesDoNotExhaustStreamCredit
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RequestTest.unreadBodyIsStoppedAfterResponse
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ResponseStatusTest.aResponseWithAnInvalidStatusCodeIsA500
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RfcPinTest.clientGoAwayIdNotMultipleOfFourIsIdError
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RfcPinTest.dataBeforeHeadersOnClientIsFrameUnexpected
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.RfcPinTest.dataBeforeHeadersOnServerIsFrameUnexpected
