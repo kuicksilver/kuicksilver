@@ -22,6 +22,7 @@ import io.kuicksilver.http3.Http3ServerRequest
 import io.kuicksilver.http3.Http3Stream
 import io.kuicksilver.http3.QuicPair
 import io.kuicksilver.http3.capsuleConfig
+import io.kuicksilver.http3.contentHandedToTransport
 import io.kuicksilver.http3.frame.SettingsId
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.http3Request
@@ -535,17 +536,20 @@ class CapsuleStreamTest {
             }
         }
 
-    /** A capsule stream the server accepted from a raw client that has read the 200 and gives 4096 bytes of credit. */
-    private suspend fun withRawClient(block: suspend CoroutineScope.(QuicPair, QuicStream, CapsuleStream) -> Unit) {
+    /** A capsule stream the server accepted from a raw client that has read the 200 and gives [window] bytes of credit. */
+    private suspend fun withRawClient(
+        window: Long = 4096,
+        block: suspend CoroutineScope.(QuicPair, QuicStream, CapsuleStream) -> Unit,
+    ) {
         QuicPair.open().useScoped { q ->
-            val window =
+            val credit =
                 quicConfig {
                     flowControl {
-                        initialStreamWindow = 4096
-                        maxStreamWindow = 4096
+                        initialStreamWindow = window
+                        maxStreamWindow = window
                     }
                 }
-            val (c, s) = q.connect(window)
+            val (c, s) = q.connect(credit)
             val server = Http3Connection.server(s, connectOn)
             val raw = RawPeer(c)
             raw.openControl()
@@ -586,6 +590,27 @@ class CapsuleStreamTest {
                 assertTrue(withTimeout(5.seconds) { closing.await() }.isFailure, "the capsule was not written")
                 assertEquals(Http3ErrorCode.CONNECT_ERROR, resetCode(st))
                 assertFails("close() succeeded after the reset") { withTimeout(5.seconds) { s.close() } }
+            }
+        }
+
+    /**
+     * The peer stops the stream while the transport still holds capsules it took, and before the FIN followed them: the stop
+     * meets only the FIN, but the capsules did not leave, so close() fails with the peer's code.
+     */
+    @Test fun negative_closeFailsWhenTheStopMeetsCapsulesTheTransportStillHolds() =
+        h3Test {
+            withRawClient(window = 1L shl 20) { q, st, s ->
+                val size = 300_000
+                // nothing arrives, so nothing is acknowledged: the congestion window lets out only the start of the capsule
+                q.net.drop = { from, _, _ -> from == q.server.localAddress }
+                s.send(Capsule(WT_TYPE, ByteArray(size)))
+                awaitCondition("the capsule handed to the transport") { (s.stream.contentHandedToTransport ?: 0) > size }
+                st.stopSending(Http3ErrorCode.REQUEST_CANCELLED)
+                awaitOutputStopped((s.stream as Http3StreamImpl).quicStream)
+                repeat(2) {
+                    val e = assertFails("close() returned though the capsule did not leave") { withTimeout(5.seconds) { s.close() } }
+                    assertEquals(Http3ErrorCode.REQUEST_CANCELLED, h3Code(e), "$e")
+                }
             }
         }
 
