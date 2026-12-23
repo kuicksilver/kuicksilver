@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS and QUIC, `TrustConfig.Tofu`: connections that make their first contact with a name at the same time end with one
+  key for it. The first to complete its handshake stores its key; another must have the same key, or it fails with
+  `VerifyReason.PinMismatch`, and the stored key stays. `TofuStore.get` is therefore called a second time right before
+  `put`. A store that several processes or instances write to must refuse a `put` for a name that has another pin.
 - TLS: the handshake's deadline and a cancellation no longer wait for a platform verifier that is waiting for the network
   (Windows' chain building, a JDK trust manager that checks revocation, a manager given to
   `TrustConfig.fromTrustManager`). The attempt fails when its time is up, and the verifier's call ends by itself, on

@@ -363,7 +363,12 @@ invalid TLS configuration: ksl: no CA certificates for TrustConfig.Platform; sea
 Install the distribution's `ca-certificates` package, copy a bundle into the image and point `SSL_CERT_FILE` at it, or
 ship your roots with `TrustConfig.AnchoredCa`.
 
-`TrustConfig.Tofu` stores the first key seen for a name; `TrustConfig.Custom` hands trust to your verifier and still
+`TrustConfig.Tofu` stores the first key seen for a name. When several connections reach a new name at once, the first to
+complete its handshake stores its key and the others must have the same, or they fail with `PinMismatch`. Within a process
+Kuicksilver sees to that for each `TofuStore` instance; a store that several processes or instances write to must refuse
+(throw from) a `put` for a name that has another pin by then.
+
+`TrustConfig.Custom` hands trust to your verifier and still
 runs the shared name check afterwards (it is marked `@DelicateKuicksilverApi` for that reason).
 
 ### Certificate revocation

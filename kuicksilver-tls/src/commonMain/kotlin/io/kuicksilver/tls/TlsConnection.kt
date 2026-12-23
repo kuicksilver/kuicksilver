@@ -352,7 +352,11 @@ public class TlsConnection private constructor(
             handshakeCompletedForTest?.invoke(this)
             afterHandshake()
             // a Tofu first contact is remembered only now: CertificateVerify, Finished and the checks above passed
-            verification.commitTrust()
+            try {
+                verification.commitTrust()
+            } catch (e: TlsException.Verify) {
+                abort(e) // another connection's first contact stored another key meanwhile
+            }
             true
         } ?: throw (refusal ?: handshakeTimedOut(config))
         pumpsStarted = true

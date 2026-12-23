@@ -118,7 +118,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>160 controls in 53 test classes</summary>
+<details><summary>164 controls in 54 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -165,6 +165,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `TlsDeliveringReadTest`: `negative_aReadAfterTheAbortGetsTheDeliveredBytesThenTheLocalClose`, `negative_aSecondReadChannelIsRefused`, `negative_anAbortUnderABusyRelayDeliversThenThrows`, `negative_connectionInputAfterTheFailureThrows`, `negative_copyToAfterTheFailureThrows`, `negative_copyToLimitAfterTheFailureThrows`, `negative_copyToLimitWaitingAtTheFailureThrows`, `negative_copyToWaitingAtTheFailureThrows`, `negative_discardAfterTheFailureThrows`, `negative_discardWaitingAtTheFailureThrows`, `negative_ktorsOpenReadChannelOnATlsSocketIsRefused`, `negative_peekAfterTheFailureThrows`, `negative_peekWaitingAtTheFailureThrows`, `negative_readAvailableAfterTheFailureThrows`, `negative_readAvailableWaitingAtTheFailureThrows`, `negative_readBlockAfterTheFailureThrows`, `negative_readBlockWaitingAtTheFailureThrows`, `negative_readBufferAfterTheFailureThrows`, `negative_readBufferWaitingAtTheFailureThrows`, `negative_readLineAfterTheFailureThrows`, `negative_readLineWaitingAtTheFailureThrows`, `negative_readRemainingAfterTheFailureThrows`, `negative_readRemainingWaitingAtTheFailureThrows`
 - `TlsFailedStreamTest`: `negative_aCancelledStreamEndsWithInternalError`, `negative_aStreamFailingAsTheCloseBeginsEndsWithInternalError`
 - `TofuCommitTest`: `negative_tcpStoreThatFailsFailsTheConnection`
+- `TofuOverlapTest`: `negative_aFirstContactWaitsForTheOneBeingStored`, `negative_aStoreThatCannotBeReadAgainFailsTheConnection`, `negative_aTcpConnectionWithAnotherKeyThanTheOneStoredMeanwhileFails`, `negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey`
 - `TofuRuntimeTest`: `negative_aConnectionClosedAtOncePinsItsKeyAndAnotherKeyIsRefused`, `negative_aStoreThatFailsFailsTheConnection`, `negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout`
 - `TrailingBytesVerifyTest`: `negative_aLongerThanMinimalOuterLengthIsRefused`, `negative_applicationVerifierIsNotAskedAboutBytesAfterACertificate`, `negative_platformTrustRefusesBytesAfterACertificate`
 - `TrustConfigTest`: `negative_pinnedOverExpectedNameCustomIsConfigError`

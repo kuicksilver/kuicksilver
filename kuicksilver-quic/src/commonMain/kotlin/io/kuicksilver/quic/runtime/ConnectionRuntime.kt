@@ -52,9 +52,11 @@ import io.kuicksilver.quic.emit
 import io.kuicksilver.quic.sameIpAs
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.CertificateCompression
+import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.VerifyReason
 import io.kuicksilver.tls.VerifyResult
+import io.kuicksilver.tls.alertCode
 import io.kuicksilver.tls.stapleUntil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -1059,7 +1061,8 @@ internal class ConnectionRuntime(
 
     /**
      * Stores a Tofu first contact's key ([io.kuicksilver.tls.QuicTlsSession.commitTrust]) within [left] of the
-     * handshake timeout, then completes the handshake; fails the connection with the store's error, or with a
+     * handshake timeout, then completes the handshake; fails the connection with the TLS alert when the store has another
+     * key by now, with the store's error, or with a
      * [io.kuicksilver.quic.TimeoutKind.Handshake] timeout when the store did not answer in time (its call is
      * cancelled). A store that returned as the deadline fired committed: the handshake completes.
      */
@@ -1094,6 +1097,13 @@ internal class ConnectionRuntime(
                     core.silentClose(
                         core.handshakeTimeout(),
                     )
+                    loop.flush(core)
+                }
+
+                // the server's key is not the one another connection's first contact stored meanwhile: refused as a chain is
+                failure is TlsException.Verify -> {
+                    val alert = if (core.tlsConfig.genericAlerts) HANDSHAKE_FAILURE_ALERT else failure.reason.alertCode
+                    core.fail(TransportError.crypto(alert), 0, failure.message ?: "TLS failure", failure)
                     loop.flush(core)
                 }
 
@@ -1519,3 +1529,6 @@ internal class ConnectionRuntime(
         const val SHOWN_PATHS = 4
     }
 }
+
+/** The one alert of a refused chain under `genericAlerts` (`handshake_failure`), as in the TLS layer. */
+private const val HANDSHAKE_FAILURE_ALERT = 40
