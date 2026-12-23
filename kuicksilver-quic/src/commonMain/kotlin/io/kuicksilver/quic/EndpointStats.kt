@@ -11,7 +11,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
  * read without a lock and may lag the loops by a few events.
  */
 public class EndpointStats internal constructor(
-    /** Initials discarded by the endpoint: queue overflow, hard limits (`maxConnections`, `maxConnectionsPerIp`), reflective source ports and [AdmissionDecision.Drop]. */
+    /** Initials discarded by the endpoint: queue overflow, reflective source ports, [AdmissionDecision.Drop] and connections that could not be set up. */
     public val initialsDropped: Long,
     /** Retry packets sent (RFC 9000 section 8.1.2). */
     public val retriesSent: Long,
@@ -46,7 +46,7 @@ public class EndpointStats internal constructor(
     /** Client attempts the [ConnectionAdmission] policy dropped or refused ([AdmissionDecision.Drop], [AdmissionDecision.Close]). */
     @property:ExperimentalKuicksilverApi
     public val connectionsRefusedAdmission: Long = 0,
-    /** Client attempts dropped by the hard limits `maxConnections` and `maxConnectionsPerIp`. */
+    /** Client attempts refused by the hard limits `maxConnections` and `maxConnectionsPerIp`: with a stateless CONNECTION_REFUSED, under the stateless rate limits. */
     @property:ExperimentalKuicksilverApi
     public val connectionsRefusedLimits: Long = 0,
     /** Client attempts refused with CONNECTION_REFUSED because the endpoint is shutting down (`QuicEndpoint.shutdown`). */

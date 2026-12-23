@@ -2,13 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.quic.api
 
+import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.native.PacketBuffer
+import io.kuicksilver.native.of
 import io.kuicksilver.quic.CoreFixtures
+import io.kuicksilver.quic.Ecn
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
@@ -21,8 +25,10 @@ import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -30,6 +36,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.update
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -44,7 +53,7 @@ import kotlin.time.Duration.Companion.seconds
 private const val MANY_STREAMS = 32
 
 /** 0-RTT through the public runtime API (ADR-0015): tickets kept per endpoint, connectEarly, early accept on the server. */
-@OptIn(ExperimentalKuicksilverApi::class)
+@OptIn(ExperimentalKuicksilverApi::class, ExperimentalAtomicApi::class)
 class ZeroRttApiTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -410,6 +419,88 @@ class ZeroRttApiTest {
                     second.awaitHandshake()
                     assertEquals(true, second.earlyDataAccepted)
                     server.await()
+                }
+            }
+        }
+
+    /**
+     * `QuicStream.receivedEarly` holds for every stream with 0-RTT data: by the time a byte of it can be read, the stream
+     * says it may be a replay.
+     */
+    @Test fun negative_everyStreamWithEarlyDataSaysSo(): Unit = earlyDataOnTwoStreams(EarlyReader.AfterTheEvent)
+
+    /** The same when a reader takes the bytes before the runtime saw the core's event for them. */
+    @Test fun negative_earlyDataReadBeforeItsEventSaysSo(): Unit = earlyDataOnTwoStreams(EarlyReader.BeforeTheEvent)
+
+    /** The same when the reader that took the bytes is cancelled while its flush waits: they are read before any event. */
+    @Test fun negative_earlyDataOfACancelledReaderSaysSo(): Unit = earlyDataOnTwoStreams(EarlyReader.CancelledInItsFlush)
+
+    private enum class EarlyReader { AfterTheEvent, BeforeTheEvent, CancelledInItsFlush }
+
+    private fun earlyDataOnTwoStreams(reader: EarlyReader): Unit =
+        runBlocking {
+            ApiPair.open(crypto = KslQuicCrypto, serverEarlyData = true).use { p ->
+                withTimeout(20.seconds) {
+                    ticketFrom(p)
+                    p.net.hold(p.clientIo.localAddress) // the handshake cannot complete
+                    val accepted = async { p.server.accept() }
+                    val second = p.client.connectEarly(p.server.localAddress, clientConfig())
+                    val low = second.openBidi()
+                    val high = second.openBidi()
+                    high.output.writeFully("high".encodeToByteArray())
+                    high.output.flush()
+                    val c = accepted.await()
+                    val first = c.acceptStream()
+                    val next = c.acceptStream()
+                    assertEquals(low.id to high.id, first.id to next.id)
+                    val buf = ByteArray(16)
+                    assertEquals(4, next.input.readAvailable(buf, 0, buf.size))
+                    assertTrue(next.receivedEarly)
+                    // the lower stream's packets are kept on the way until the server's loop is done with the higher one's
+                    val kept = AtomicReference(emptyList<ByteArray>())
+                    p.net.lose = { from, _, b -> (from == p.clientIo.localAddress).also { if (it) kept.update { l -> l + b } } }
+                    low.output.writeFully("low".encodeToByteArray())
+                    low.output.flush()
+                    val lowPackets = kept.load()
+                    assertTrue(lowPackets.isNotEmpty(), "flushed")
+                    p.net.lose = { from, _, b -> from == p.clientIo.localAddress && lowPackets.none { it === b } }
+                    if (reader == EarlyReader.AfterTheEvent) {
+                        for (b in lowPackets) p.net.deliver(p.clientIo.localAddress, p.serverIo.localAddress, b)
+                        assertEquals(3, first.input.readAvailable(buf, 0, buf.size))
+                    } else {
+                        val rt = c as ConnectionRuntime
+                        withContext(rt.loopDispatcherForTest) {
+                            // the core takes the packets and the reader pulls in the same task: nothing drained the events
+                            for (b in lowPackets) {
+                                val data = PacketBuffer.of(b)
+                                try {
+                                    rt.core.handleDatagram(data, b.size, p.clientIo.localAddress, Ecn.NotEct, rt.core.now)
+                                } finally {
+                                    data.close()
+                                }
+                            }
+                            if (reader == EarlyReader.CancelledInItsFlush) {
+                                (p.server as EndpointLoop).withFlushLockForTest {
+                                    // it takes the bytes from the core, then waits for the lock
+                                    val cut = launch(start = CoroutineStart.UNDISPATCHED) { first.input.awaitContent() }
+                                    assertEquals(3, first.input.availableForRead, "taken from the core")
+                                    assertTrue(cut.isActive, "it waits in its flush")
+                                    cut.cancelAndJoin()
+                                    assertEquals(3, first.input.readAvailable(buf, 0, buf.size))
+                                    assertTrue(first.receivedEarly, "its data came in 0-RTT, and no event was drained")
+                                }
+                            } else {
+                                assertEquals(3, first.input.readAvailable(buf, 0, buf.size))
+                            }
+                        }
+                    }
+                    assertTrue(first.receivedEarly, "its data came in 0-RTT")
+                    assertEquals(false, c.isHandshakeComplete)
+                    p.net.lose = null
+                    p.net.release(p.clientIo.localAddress)
+                    c.awaitHandshake()
+                    assertTrue(first.receivedEarly, "and stays so after the handshake")
+                    second.close()
                 }
             }
         }

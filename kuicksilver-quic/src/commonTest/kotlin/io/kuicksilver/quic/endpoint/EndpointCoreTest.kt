@@ -25,6 +25,7 @@ import io.kuicksilver.quic.QuicLbConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.VersionProfile
+import io.kuicksilver.quic.core.AddressClass
 import io.kuicksilver.quic.core.validationTimeout
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.quic.issueUnique
@@ -548,16 +549,19 @@ class EndpointCoreTest {
         assertEquals(0, cid[1].toInt())
     }
 
-    @Test fun maxConnectionsDropsNewInitials() {
-        val srv = server(maxConnections = 1)
+    @Test fun maxConnectionsRefusesNewInitials() {
+        val srv = server(maxConnections = 2)
         val cep = clientEndpoint()
         assertNotNull(feed(srv, firstInitial(cep.connect(clientConfig(), a2, now)), a1))
+        srv.slots.acquireUnchecked() // the other place is taken too
         assertNull(feed(srv, firstInitial(cep.connect(clientConfig(), a2, now)), InetSocketAddress("10.0.0.9", 9)))
         assertEquals(1, srv.connectionCount)
-        assertTrue(stateless(srv).isEmpty())
+        assertEquals(1, stateless(srv).size, "CONNECTION_REFUSED (RFC 9000 section 5.2.2)")
+        assertEquals(1L, srv.stats.connectionsRefusedLimits)
+        assertEquals(0L, srv.stats.initialsDropped)
     }
 
-    /** Two loops' cores sharing a group's slots, a limit of one connection per address. */
+    /** Two loops' cores sharing a group's slots, a limit of two connections per address. */
     private fun sharedPair(
         admission: io.kuicksilver.quic.ConnectionAdmission? = null,
     ): Triple<EndpointCore, EndpointCore, ConnectionSlots> {
@@ -568,27 +572,49 @@ class EndpointCoreTest {
                 .apply {
                     server = QuicServerConfig.Builder(CoreFixtures.server()).build()
                     runtime { crypto = NullCryptoProvider }
-                    maxConnectionsPerIp = 1
+                    maxConnectionsPerIp = 2
                     admission?.let { this.admission = it }
                 }.build()
         return Triple(EndpointCore(cfg, Random(5), 0, null, null, slots), EndpointCore(cfg, Random(6), 1, null, null, slots), slots)
     }
 
     /**
-     * `maxConnectionsPerIp` over two cores of a group: the second connection of an address is dropped on the other loop too,
+     * `maxConnectionsPerIp` over two cores of a group: a connection of an address that is full is refused on the other loop too,
      * and the slot comes back when the first connection is removed.
      */
     @Test fun negative_sharedSlotsBoundTheGroup() {
         val (l0, l1, slots) = sharedPair()
         val cep = clientEndpoint()
         val s = assertNotNull(feed(l0, firstInitial(cep.connect(clientConfig(), a2, now)), a1))
+        val ip = AddressClass.ipKey(a1)
+        slots.acquire(ip, Int.MAX_VALUE, null) // the address's other place
         assertNull(feed(l1, firstInitial(cep.connect(clientConfig(), a2, now)), InetSocketAddress("10.0.0.1", 1112)))
         assertEquals(1L, l1.stats.connectionsRefusedLimits)
-        assertEquals(1, slots.total)
+        assertEquals(2, slots.total)
         l0.remove(s)
-        assertEquals(0, slots.total)
+        assertEquals(1, slots.total)
+        slots.release(ip)
         assertNotNull(feed(l1, firstInitial(cep.connect(clientConfig(), a2, now)), InetSocketAddress("10.0.0.1", 1113)))
         assertEquals(1, slots.addresses)
+    }
+
+    /** The places kept for proven addresses are the group's: half-open handshakes on every loop together leave them free. */
+    @Test fun negative_unvalidatedHandshakesOnEveryLoopLeaveTheLastPlaces() {
+        val (l0, l1, slots) = sharedPair()
+        val cep = clientEndpoint()
+        assertNotNull(feed(l0, firstInitial(cep.connect(clientConfig(), a2, now)), a1))
+        repeat(4) {
+            assertNull(feed(l1, firstInitial(cep.connect(clientConfig(), a2, now)), InetSocketAddress("10.0.0.1", 1112 + it)))
+        }
+        assertEquals(4L, l1.stats.retriesSent)
+        assertEquals(0L, l1.stats.connectionsRefusedLimits)
+        assertEquals(1, slots.total)
+    }
+
+    /** What [ConnectionSlots.reserved] keeps: a quarter, at least one place, at most 256, and never more than there are. */
+    @Test fun theReservedPlacesOfALimit() {
+        val expected = mapOf(1 to 1, 2 to 1, 4 to 1, 5 to 2, 8 to 2, 64 to 16, 256 to 64, 1024 to 256, 10_000 to 256, Int.MAX_VALUE to 256)
+        assertEquals(expected, expected.mapValues { ConnectionSlots.reserved(it.key) })
     }
 
     /** A loop that closes (a failed loop included) gives back the slots its connections held; the other loops go on. */

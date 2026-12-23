@@ -909,6 +909,7 @@ internal class ConnectionRuntime(
                     handshakeStapleUntil = core.handshake.session.stapleUntil
                     ownCertificates = core.localCertificates
                     group = core.keyExchangeGroup
+                    alpn = core.negotiatedAlpn
                     // a Tofu first contact is remembered before the application gets the connection (the store may suspend: off
                     // the loop); a store that fails fails the connection, as over TCP
                     val session = core.handshake.session
@@ -966,7 +967,7 @@ internal class ConnectionRuntime(
                 is ConnectionEvent.StreamOpened -> {
                     accepted.trySend(
                         stream(e.id).also {
-                            it.receivedEarly = core.streamReceivedEarly(e.id)
+                            it.noteEarly()
                             it.handOut.store(StreamRuntime.QUEUED)
                         },
                     )
@@ -976,6 +977,7 @@ internal class ConnectionRuntime(
                     wrapper(e.id)?.let {
                         it.noteReceived(core.streamHighestReceived(e.id))
                         it.updateReceivedAll()
+                        it.noteEarly()
                         it.signalReadable()
                     }
                 }
@@ -1452,8 +1454,10 @@ internal class ConnectionRuntime(
     /** See `QuicConnection.sniSelectedFor`. */
     internal val sniSelectedName: String? get() = sniChosenFor
 
+    // written on the loop once the handshake settled it (a server's accepted 0-RTT earlier), as the certificates: the TLS
+    // session belongs to the loop, which drives and frees it, and no other thread asks it
     @Volatile private var alpn: String? = null
-    override val negotiatedAlpn: String? get() = alpn ?: core.negotiatedAlpn
+    override val negotiatedAlpn: String? get() = alpn
 
     @Volatile private var group: String? = null // read on the loop when the handshake completes, as the certificates
     override val keyExchangeGroup: String? get() = group

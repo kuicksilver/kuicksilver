@@ -9,6 +9,7 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
 import io.kuicksilver.quic.AdmissionDecision
+import io.kuicksilver.quic.CapturingLogger
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.ConnectionAttempt
 import io.kuicksilver.quic.ConnectionCore
@@ -16,6 +17,8 @@ import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.EndpointCore
+import io.kuicksilver.quic.LeakTrackingCrypto
+import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.NullCryptoProvider
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.QuicClientConfig
@@ -23,10 +26,12 @@ import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.core.AddressClass
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
 import io.kuicksilver.quic.wire.PacketType
 import io.kuicksilver.tls.KslQuicCrypto
+import io.kuicksilver.tls.TlsRole
 import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -72,6 +77,14 @@ class AdmissionTest {
         buffer: Long = 0,
         validated: Boolean = false,
     ) = ConnectionAttempt(InetSocketAddress("10.0.0.1", 1), inflight, inflight, 1, buffer, validated)
+
+    /** [firstInitial] of a client that never answers. */
+    private fun silentInitial(p: EndpointPair): ByteArray {
+        val before = p.client.connections().toList()
+        val d = firstInitial(p)
+        (p.client.connections() - before.toSet()).forEach { p.remove(p.client, it) }
+        return d
+    }
 
     /** First datagram of a fresh client core on [p]'s client endpoint. */
     private fun firstInitial(p: EndpointPair): ByteArray {
@@ -364,29 +377,260 @@ class AdmissionTest {
         }
     }
 
-    @Test fun maxConnectionsPerIpDrops() {
-        val rec = Recording()
+    /**
+     * RFC 9000 section 5.2.2: "If a server refuses to accept a new connection, it SHOULD send an Initial packet containing a
+     * CONNECTION_CLOSE frame with error code CONNECTION_REFUSED": a client over `maxConnectionsPerIp` or `maxConnections`
+     * is told at once, statelessly, and the policy is not asked.
+     */
+    @Test fun negative_theHardLimitsRefuseStatelessly() {
+        for (perIp in listOf(true, false)) {
+            val rec = Recording()
+            val p =
+                EndpointPair(crypto = KslQuicCrypto) {
+                    admission = rec
+                    if (perIp) maxConnectionsPerIp = 4 else maxConnections = 4
+                }
+            p.use { _ ->
+                val held = List(4) { p.connect() }
+                assertTrue(p.runUntil { held.all { it.state == ConnectionState.Confirmed } }, "four clients of one address are served")
+                assertEquals(1, rec.attempts[1].connectionsFromAddress)
+                val asked = rec.attempts.size
+                val fifth = p.connect()
+                assertTrue(p.runUntil(200.milliseconds) { p.closed(fifth) != null }, "refused within a round trip (perIp $perIp)")
+                val lost = assertIs<QuicException.ConnectionLost.TransportClosed>(p.closed(fifth))
+                assertEquals(TransportError.CONNECTION_REFUSED, lost.code)
+                assertEquals(4, p.server.connectionCount)
+                assertEquals(asked, rec.attempts.size, "the hard limits are checked before admit")
+                val st = p.server.stats
+                assertTrue(st.connectionsRefusedLimits >= 1, "$st")
+                assertEquals(0L, st.initialsDropped, "refused with an answer, not dropped: $st")
+                if (perIp) {
+                    val other = p.connect()
+                    p.clientSource = InetSocketAddress("10.0.0.77", 40000)
+                    assertTrue(p.runUntil { other.state == ConnectionState.Confirmed }, "another address is not affected")
+                    p.clientSource = p.clientAddr
+                }
+                p.server
+                    .connections()
+                    .first()
+                    .let { p.remove(p.server, it) }
+                val sixth = p.connect()
+                assertTrue(p.runUntil { sixth.state == ConnectionState.Confirmed }, "a removed connection frees its slot")
+            }
+        }
+    }
+
+    /** The refusal of a hard limit answers a spoofable datagram: far below 3x the Initial and under the stateless rate limits. */
+    @Test fun negative_limitRefusalsAreRateLimited() {
         val p =
             EndpointPair {
-                admission = rec
-                maxConnectionsPerIp = 2
+                maxConnections = 4
+                expert { statelessPerAddressPerSecond = 2 }
+                expert { statelessTotalPerSecond = 3 }
             }
         p.use { _ ->
-            val ip = InetSocketAddress("10.9.9.9", 1)
-            val same = (0 until 3).map { InetSocketAddress("10.9.9.9", 1000 + it) }
-            assertNotNull(p.feed(p.server, firstInitial(p), same[0]))
-            assertNotNull(p.feed(p.server, firstInitial(p), same[1]))
-            assertNull(p.feed(p.server, firstInitial(p), same[2]))
-            assertEquals(2, p.server.connectionCount)
-            assertEquals(1L, p.server.stats.initialsDropped)
-            assertEquals(2, rec.attempts.size, "the per-IP limit is checked before admit")
-            assertEquals(1, rec.attempts[1].connectionsFromAddress)
-            assertNotNull(p.feed(p.server, firstInitial(p), InetSocketAddress("10.9.9.10", 1)), "another IP is not affected")
-            p.server.connections().first { it.remoteAddressForTest == same[0] }.let {
-                it.close(0, "", p.now)
-                p.remove(p.server, it)
+            repeat(4) { p.server.slots.acquireUnchecked() } // the endpoint is full
+            for (i in 0 until 8) assertNull(p.feed(p.server, firstInitial(p), addr(if (i < 5) 1 else i)))
+            val answers = p.stateless(p.server)
+            assertEquals(3, answers.size, "two to one address, three in all")
+            assertTrue(answers.all { packetType(it) == PacketType.Initial && 3 * it.size <= 1200 }, "${answers.map { it.size }}")
+            assertEquals(5L, p.server.stats.statelessRateLimited)
+            assertEquals(8L, p.server.stats.connectionsRefusedLimits)
+            assertEquals(0, p.server.connectionCount)
+            assertEquals(4, p.server.slots.total, "a refused Initial takes no slot")
+        }
+    }
+
+    /**
+     * Handshakes whose address nobody proved never take the last places of a limit: whoever asks for one of those gets a
+     * Retry first, whatever the policy says, so a client that answers it is served while they are in flight.
+     */
+    @Test fun negative_unvalidatedHandshakesNeverFillALimit() {
+        for (perIp in listOf(true, false)) {
+            for (limit in listOf(1, 2, 4, 8)) {
+                val rec = Recording()
+                val p =
+                    EndpointPair(crypto = KslQuicCrypto) {
+                        admission = rec
+                        if (perIp) maxConnectionsPerIp = limit else maxConnections = limit
+                    }
+                p.use { _ ->
+                    // as many first Initials as the limit has places, from ports that never answer
+                    repeat(limit * 2) {
+                        p.feed(p.server, silentInitial(p), if (perIp) InetSocketAddress("10.0.0.1", 1000 + it) else addr(it))
+                    }
+                    val halfOpen = p.server.connectionCount
+                    assertTrue(halfOpen < limit, "limit $limit: $halfOpen unvalidated handshakes hold every place (perIp $perIp)")
+                    val retries = p.stateless(p.server)
+                    assertEquals(limit * 2 - halfOpen, retries.size)
+                    assertTrue(retries.all { packetType(it) == PacketType.Retry })
+                    val c = p.connect()
+                    assertTrue(p.runUntil(1.seconds) { c.state == ConnectionState.Confirmed }, "limit $limit: ${p.closed(c)}")
+                    assertEquals(0L, p.server.stats.connectionsRefusedLimits)
+                    assertEquals(0L, p.server.stats.admissionContractViolations)
+                    assertEquals(1, rec.attempts.count { it.addressValidated }, "the policy decides about the client that answered")
+                }
             }
-            assertNotNull(p.feed(p.server, firstInitial(p), ip), "a removed connection frees its IP slot")
+        }
+    }
+
+    /**
+     * Beside clients an address already has, handshakes that never go on take only the places before the last ones, and give
+     * them back at their timeout: the address's own clients are what it holds then.
+     */
+    @Test fun negative_unvalidatedHandshakesGiveTheirPlacesBack() {
+        val p = EndpointPair(crypto = KslQuicCrypto) { maxConnectionsPerIp = 8 } // two places for proven addresses
+        p.use { _ ->
+            val real = List(3) { p.connect() }
+            assertTrue(p.runUntil { real.all { it.state == ConnectionState.Confirmed } })
+            repeat(10) { p.feed(p.server, silentInitial(p), InetSocketAddress("10.0.0.1", 1000 + it)) }
+            assertEquals(6, p.server.connectionCount, "three clients and three half-open handshakes")
+            val more = List(2) { p.connect() }
+            assertTrue(p.runUntil(1.seconds) { more.all { it.state == ConnectionState.Confirmed } }, "${more.map { p.closed(it) }}")
+            assertEquals(8, p.server.connectionCount, "a proven address gets the last places too")
+            val ended = { p.server.connections().filter { p.closed(it) != null } }
+            assertTrue(p.runUntil(11.seconds) { ended().size == 3 }, "the handshake timeout ends the half-open ones")
+            ended().forEach { p.remove(p.server, it) } // as the loop does
+            assertEquals(5, p.server.slots.total)
+            assertTrue((real + more).all { it.state == ConnectionState.Confirmed })
+            val direct = p.server.stats.retriesSent
+            val sixth = p.connect()
+            assertTrue(p.runUntil { sixth.state == ConnectionState.Confirmed })
+            assertEquals(direct, p.server.stats.retriesSent, "back below the last places: no Retry")
+        }
+    }
+
+    /** A NEW_TOKEN token proves the address too: its holder takes one of the last places without a Retry. */
+    @Test fun aNewTokenHolderTakesTheLastPlaceWithoutARetry() {
+        val p = EndpointPair(crypto = KslQuicCrypto) { maxConnectionsPerIp = 2 }
+        p.use { _ ->
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            val s = p.server.connections().single()
+            assertTrue(p.runUntil { s.newTokenSendsForTest.isNotEmpty() })
+            assertEquals(0L, p.server.stats.retriesSent, "the first place needs no proof")
+            val c2 = p.connect()
+            c2.initialToken = s.newTokenSendsForTest[0]
+            assertTrue(p.runUntil { c2.state == ConnectionState.Confirmed }, "${p.closed(c2)}")
+            assertEquals(0L, p.server.stats.retriesSent)
+            assertEquals(2, p.server.connectionCount)
+        }
+    }
+
+    /** The Retry of the last places replaces only an Allow: a policy that refuses or drops the attempt still does. */
+    @Test fun negative_theLastPlacesKeepThePolicysRefusal() {
+        for (decision in listOf(AdmissionDecision.Drop, AdmissionDecision.Close(TransportError.CONNECTION_REFUSED))) {
+            val p =
+                EndpointPair {
+                    admission = Recording(decision)
+                    maxConnectionsPerIp = 1
+                }
+            p.use { _ ->
+                assertNull(p.feed(p.server, firstInitial(p), addr(1)))
+                assertEquals(0L, p.server.stats.retriesSent, "$decision")
+                assertEquals(1L, p.server.stats.connectionsRefusedAdmission)
+                assertEquals(0, p.server.slots.total)
+            }
+        }
+    }
+
+    /**
+     * A connection that cannot be set up (its TLS session, its transport parameters or its first keys fail) costs its own
+     * Initial: the client is told CONNECTION_REFUSED, nothing of it stays, the other connections and the next client go on.
+     */
+    @Test fun negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial() {
+        for (failing in listOf("session", "transport parameters", "initial keys", "transport parameters again")) {
+            for (retry in listOf(false, true)) {
+                val crypto = LeakTrackingCrypto(KslQuicCrypto)
+                val log = CapturingLogger()
+                val p =
+                    EndpointPair(crypto = crypto) {
+                        if (retry) admission = ConnectionAdmission.AlwaysRetry
+                        observability { logger = log }
+                    }
+                p.use { _ ->
+                    val first = p.connect()
+                    assertTrue(p.confirmed(first))
+                    val routed = p.server.registry.size
+                    val attachedAtFailure = mutableListOf<Int>()
+                    crypto.onTransportParametersFailure = { attachedAtFailure += p.server.connectionCount }
+                    val second = p.connect()
+                    when (failing) {
+                        "session" -> {
+                            crypto.failNewSession = TlsRole.Server
+                        }
+
+                        "transport parameters" -> {
+                            crypto.failTransportParameters = TlsRole.Server
+                        }
+
+                        "initial keys" -> {
+                            crypto.failInitialKeysOf = TlsRole.Server
+                        }
+
+                        else -> {
+                            // after a Retry they are encoded in the constructor, again with the IDs of the Retry, and, for the
+                            // hook, a third time once the connection is attached and routes: that call fails
+                            if (!retry) return@use
+                            p.server.testForgeRetryScidInTp = true
+                            crypto.transportParametersToPass = 2
+                            crypto.failTransportParameters = TlsRole.Server
+                        }
+                    }
+                    val told = p.runUntil(1.seconds) { p.closed(second) != null }
+                    // the refusal is protected with the server's initial keys too: without them it cannot be made either
+                    assertEquals(failing != "initial keys", told, "$failing, retry $retry")
+                    if (told) {
+                        val lost = assertIs<QuicException.ConnectionLost.TransportClosed>(p.closed(second))
+                        assertEquals(TransportError.CONNECTION_REFUSED, lost.code)
+                    }
+                    when (failing) {
+                        "transport parameters" -> assertEquals(1, attachedAtFailure.first(), "it failed before it was attached")
+                        "transport parameters again" -> assertEquals(2, attachedAtFailure.first(), "it failed once it was attached")
+                        else -> assertEquals(emptyList(), attachedAtFailure)
+                    }
+                    assertEquals(1, p.server.connectionCount, "$failing: only the first connection")
+                    assertEquals(1, p.server.slots.total, "$failing: its slot is back")
+                    assertEquals(routed, p.server.registry.size, "$failing: none of its IDs routes")
+                    assertTrue(p.server.stats.initialsDropped >= 1, "${p.server.stats}")
+                    log.assertLogged(LogLevel.Warn, "could not be set up", "(test)")
+                    assertEquals(1, log.lines.size, "one line for the refused datagrams: ${log.lines}")
+                    crypto.failNewSession = null
+                    crypto.failTransportParameters = null
+                    crypto.failInitialKeysOf = null
+                    p.server.testForgeRetryScidInTp = false
+                    assertNull(p.closed(first), "the first connection goes on")
+                    val id = first.openStream(bidi = true)
+                    assertEquals(4, first.writeStream(id, "ping".encodeToByteArray(), 0, 4, fin = true))
+                    val s = p.server.connections().first()
+                    assertTrue(p.runUntil { p.events[s]!!.any { it is ConnectionEvent.StreamReadable && it.id == id } })
+                    val third = p.connect()
+                    assertTrue(p.runUntil { third.state == ConnectionState.Confirmed }, "$failing: the next client is served")
+                }
+            }
+        }
+    }
+
+    /** One batch with a client that cannot be set up between two that can: the other two are served by the same call. */
+    @Test fun negative_aFailedSetUpDoesNotStopTheBatch() {
+        val crypto = LeakTrackingCrypto(NullCryptoProvider)
+        var asked = 0
+        val p =
+            EndpointPair(crypto = crypto) {
+                // the policy runs right before the connection is made
+                admission =
+                    ConnectionAdmission {
+                        crypto.failNewSession = if (asked++ == 1) TlsRole.Server else null
+                        AdmissionDecision.Allow
+                    }
+                observability { logger = CapturingLogger() }
+            }
+        p.use { _ ->
+            repeat(3) { p.feedNoAdmit(p.server, firstInitial(p), addr(it)) }
+            assertEquals(2, p.server.processPending(p.now))
+            assertEquals(0, p.server.pendingInitials)
+            assertEquals(2, p.server.connectionCount)
+            assertEquals(2, p.server.slots.total)
         }
     }
 
@@ -414,7 +658,8 @@ class AdmissionTest {
                 observability { logger = capture }
             }
         p.use { _ ->
-            assertNotNull(p.feed(p.server, firstInitial(p), InetSocketAddress("10.9.9.9", 1)))
+            // the address holds its one connection
+            p.server.slots.acquire(AddressClass.ipKey(InetSocketAddress("10.9.9.9", 1)), Int.MAX_VALUE, null)
             assertNull(p.feed(p.server, firstInitial(p), InetSocketAddress("10.9.9.9", 2)))
             assertEquals(
                 listOf(

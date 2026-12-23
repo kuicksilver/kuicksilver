@@ -259,12 +259,15 @@ class ObservabilityTest {
                         )
                     }
                     e.clients[1].connect(e.server.localAddress, clientConfig())
-                    val third = async { runCatching { e.clients[2].connect(e.server.localAddress, clientConfig()) } }
-                    eventually { e.server.stats.connectionsRefusedLimits > 0 } // maxConnections = 1: dropped silently
-                    third.cancel()
+                    val third =
+                        assertFailsWith<QuicException.ConnectionLost.TransportClosed> {
+                            e.clients[2].connect(e.server.localAddress, clientConfig())
+                        }
+                    assertEquals(TransportError.CONNECTION_REFUSED, third.code, "maxConnections = 1: refused at once")
                     val s = e.server.stats
+                    assertTrue(s.connectionsRefusedLimits >= 1, "$s")
                     assertEquals(1, s.connectionsRefusedAdmission, "$s")
-                    assertTrue(s.initialsDropped >= s.connectionsRefusedLimits, "$s")
+                    assertEquals(0, s.initialsDropped, "$s")
                 }
             }
         }

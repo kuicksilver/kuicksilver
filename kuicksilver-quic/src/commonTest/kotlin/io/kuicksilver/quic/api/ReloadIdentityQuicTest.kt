@@ -7,13 +7,17 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.CapturingLogger
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.CoreFixtures
+import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
+import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TestCerts
+import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.endpoint.EndpointPair
 import io.kuicksilver.quic.ksl
 import io.kuicksilver.tls.Certificate
@@ -27,6 +31,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -97,6 +102,53 @@ class ReloadIdentityQuicTest {
                 }
             }
             r.close()
+        }
+
+    /**
+     * `TlsIdentity.close`: "handshakes that start afterwards fail", "running connections are not affected". A client that
+     * comes after the close is refused with CONNECTION_REFUSED; the connection made before it still serves, and a loop
+     * group's other loops do too.
+     */
+    @Test fun negative_aClosedIdentityFailsOnlyNewHandshakes(): Unit =
+        runBlocking {
+            for (reloadable in listOf(true, false)) {
+                for (loops in listOf(1, 3)) {
+                    val r = if (reloadable) TlsIdentity.reloadable(identityA()) else identityA()
+                    val log = CapturingLogger()
+                    ApiPair
+                        .open(
+                            crypto = KslQuicCrypto,
+                            serverTls = CoreFixtures.server { identity = r },
+                            serverLogger = log,
+                            serverConfigure = { this.loops = loops },
+                        ).use { p ->
+                            withTimeout(20.seconds) {
+                                val serving =
+                                    async {
+                                        val c = p.server.accept()
+                                        val s = c.acceptStream()
+                                        s.output.writeFully("${s.input.readText()}!".encodeToByteArray())
+                                        s.output.flushAndClose()
+                                    }
+                                val cfg = QuicClientConfig.Builder(CoreFixtures.client()).build()
+                                val first = p.client.connect(p.server.localAddress, cfg)
+                                (r as AutoCloseable).close()
+                                repeat(4) {
+                                    // whatever loop each lands on
+                                    val refused =
+                                        assertFailsWith<QuicException.ConnectionLost.TransportClosed> {
+                                            p.client.connect(p.server.localAddress, cfg)
+                                        }
+                                    assertEquals(TransportError.CONNECTION_REFUSED, refused.code)
+                                }
+                                assertEquals("one!", first.echo("one"), "the connection made before the close goes on")
+                                serving.await()
+                                log.assertLogged(LogLevel.Warn, "could not be set up", "identity closed")
+                                assertTrue(log.lines.none { it.level == LogLevel.Error }, "${log.lines}")
+                            }
+                        }
+                }
+            }
         }
 
     private val earlyCfg = QuicClientConfig.Builder(CoreFixtures.client()).apply { earlyData = EarlyDataState.Allowed }.build()

@@ -430,8 +430,8 @@ cached alternative service entries".
 - A new client is refused with a stateless Initial CONNECTION_CLOSE carrying CONNECTION_REFUSED, as RFC 9000 section
   5.2.2 asks: "If a server refuses to accept a new connection, it SHOULD send an Initial packet containing a
   CONNECTION_CLOSE frame with error code CONNECTION_REFUSED" (sections 10.2.3 and 20.1). It is under the endpoint's
-  stateless rate limit, runs before `http3 { endpoint { admission } }` (which is not asked), unless a hard limit
-  (`maxConnections`, `maxConnectionsPerIp`) drops the Initial first, and `EndpointStats.connectionsRefusedAdmission` counts it. A refused client falls back to TCP at once instead of waiting for
+  stateless rate limit, runs before `http3 { endpoint { admission } }` (which is not asked), and `EndpointStats.connectionsRefusedAdmission` counts it (a hard limit, `maxConnections` or
+  `maxConnectionsPerIp`, refuses the client the same way first, counted in `connectionsRefusedLimits`). A refused client falls back to TCP at once instead of waiting for
   its handshake timeout, and its next HTTP/2 or HTTP/1.1 response clears its cached alternative. A Kuicksilver client does not
   mark the alternative broken for the refusal ([Racing and fallback](client-http3.md#racing-and-fallback)), so once the instance (or
   another one) serves HTTP/3 and announces it again, the client is back on HTTP/3 with its next call.

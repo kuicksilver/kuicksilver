@@ -247,6 +247,28 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   probe nor the idle timeout ran for it until its next packet or call. The bytes such a call had already handed over
   are sent too.
 - QUIC: what a connection's send queue keeps for datagram groups is bounded by the datagrams that wait in it.
+- QUIC: handshakes in flight from addresses nobody proved never fill `maxConnections` or `maxConnectionsPerIp`. The last
+  quarter of the places of each (at least one, at most 256) goes only to clients whose address a Retry or NEW_TOKEN token
+  validated; another client gets a Retry there, one more round trip, whatever the `ConnectionAdmission` policy allows
+  (RFC 9000 section 8.1). With a limit of 1 every client without a token is asked for a Retry.
+- QUIC: a new client beyond `maxConnections` or `maxConnectionsPerIp` is refused at once with CONNECTION_REFUSED, as for a
+  full accept queue and under the same stateless rate limits (RFC 9000 section 5.2.2: "it SHOULD send an Initial packet
+  containing a CONNECTION_CLOSE frame with error code CONNECTION_REFUSED"), so an HTTP/3 client falls back to TCP without
+  waiting for its handshake timeout. `EndpointStats.connectionsRefusedLimits` counts these refusals; `initialsDropped`
+  no longer does.
+- QUIC: the token of a Retry makes one connection. Its connection ID is the ID the Retry carried, which no later
+  connection may use (RFC 9000 section 10.3.2), so an Initial with a token that made its connection already is refused with
+  INVALID_TOKEN. An attempt that made no connection leaves its token usable.
+- QUIC and HTTP/3, 0-RTT: `QuicStream.receivedEarly` is true for every stream with data from 0-RTT packets once that data
+  can be read, so every HTTP/3 request in early data that is not safe to repeat waits for the handshake, or gets 425, as
+  `Http3EarlyDataPolicy` says (RFC 8470 section 3, RFC 9846 section 8).
+- QUIC: `QuicConnection.negotiatedAlpn` may be read from any thread at any time, as its other properties: it is null until
+  the handshake settled it, and then stays, also after the connection closed.
+- QUIC: a client's connection that cannot be set up on a server (its TLS session cannot be made, for example because the
+  `TlsIdentity` was closed; its keys or an allocation fail) costs only that attempt. The client is refused with
+  CONNECTION_REFUSED (RFC 9000 section 5.2.2), `EndpointStats.initialsDropped` counts it, the logger gets a warning with
+  the cause at most once per 5 minutes, and the endpoint, its connections and the clients behind it go on, as
+  `TlsIdentity.close` says ("running connections are not affected").
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

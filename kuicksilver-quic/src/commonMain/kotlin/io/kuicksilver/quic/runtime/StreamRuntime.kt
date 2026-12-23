@@ -42,9 +42,18 @@ internal class StreamRuntime(
      */
     private val epoch: Int = -1,
 ) : QuicStream {
+    /** Follows the core's mark for this stream ([noteEarly]); never taken back. */
     @Volatile
     override var receivedEarly: Boolean = false
-        internal set
+        private set
+
+    /**
+     * Takes the core's mark over (loop). The core sets it with each frame, so it is asked for with every event and before any
+     * byte is taken out of the core ([StreamInput.awaitContent]): the bytes may be read before the event is.
+     */
+    fun noteEarly() {
+        if (!receivedEarly && conn.core.streamReceivedEarly(id)) receivedEarly = true
+    }
 
     private val inChannel: StreamInput? = if (recv) StreamInput(this) else null
 

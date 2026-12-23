@@ -103,10 +103,13 @@ public enum class RefusalReason {
     /** The endpoint is shutting down (`QuicEndpoint.shutdown`): refused with CONNECTION_REFUSED unless rate-limited (RFC 9000 section 5.2.2). */
     ShuttingDown,
 
-    /** The endpoint holds `maxConnections` connections: the Initial was dropped. */
+    /** The endpoint holds `maxConnections` connections: refused with CONNECTION_REFUSED unless rate-limited (RFC 9000 section 5.2.2). */
     ConnectionLimit,
 
-    /** The client's address holds `maxConnectionsPerIp` connections (ports ignored): the Initial was dropped. */
+    /**
+     * The client's address holds `maxConnectionsPerIp` connections (ports ignored): refused with CONNECTION_REFUSED unless
+     * rate-limited (RFC 9000 section 5.2.2).
+     */
     PerIpLimit,
 
     /** `acceptQueue` connections wait for `accept()`: refused with CONNECTION_REFUSED unless rate-limited (RFC 9000 section 5.2.2). */

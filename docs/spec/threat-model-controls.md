@@ -27,8 +27,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>124 controls in 46 test classes</summary>
+<details><summary>133 controls in 48 test classes</summary>
 
+- `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`, `negative_limitRefusalsAreRateLimited`, `negative_theHardLimitsRefuseStatelessly`, `negative_theLastPlacesKeepThePolicysRefusal`, `negative_unvalidatedHandshakesGiveTheirPlacesBack`, `negative_unvalidatedHandshakesNeverFillALimit`
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
 - `CidGapsTest`: `negative_allowMultipleIssuesUpToThePeerLimit`, `negative_preferredAddressCidIsAdoptedOnceWithinTheLimit`, `negative_retiredLocalIdsLeaveTheRegistryAtTheCap`, `negative_retirementBacklogBoundary`
@@ -45,7 +46,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `DatagramFairnessJvmTest`: `negative_aBlackoutEndingJustAfterAProbeLeavesTheOtherGroupItsShare`, `negative_aFloodDuringABlackoutLeavesTheOtherGroupItsShare`
 - `DatagramSendQueueTest`: `negative_aDrainPassIsBoundedByWhatWasAdmitted`, `negative_endedGroupsKeepOnlyWhatWaits`, `negative_sweptGroupsLeaveNothing`
 - `DispatchedGroupTest`: `negative_maxConnectionsHoldsAcrossLoops`, `negative_perIpLimitHoldsAcrossLoops`, `negative_perIpSlotHeldUntilClose`
-- `EndpointCoreTest`: `negative_noSlotKeptWithoutAConnection`, `negative_rttMemoryBoundedAndClientOnly`, `negative_sharedSlotsBoundTheGroup`
+- `EndpointCoreTest`: `negative_noSlotKeptWithoutAConnection`, `negative_rttMemoryBoundedAndClientOnly`, `negative_sharedSlotsBoundTheGroup`, `negative_unvalidatedHandshakesOnEveryLoopLeaveTheLastPlaces`
 - `FlowBlockedTest`: `negative_dataBlockedFloodIsRateLimited`
 - `FrameDispatcherGapsTest`: `negative_datagramWithLengthFieldCountsTheFieldAgainstTheLimit`, `negative_repeatedStreamsBlockedAtTheSameLimitSpendsATokenEach`
 - `GlitchBucketTest`: `negative_forgedShortHeadersFromStrangerSpendNothing`
@@ -62,6 +63,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `QuicSniTest`: `negative_aHotSetOfAnswersSurvivesManyOthers`, `negative_answersNeverEvictTheBaseConfigurationsContexts`, `negative_selectionsThatAreNeverAppliedLeakNoContext`, `negative_theAnswerCacheIsBounded`
 - `ReassemblerTest`: `negative_bufferSizesStayWithinOneBufferAtTheBoundOfTheWindow`
 - `RefusalReportTest`: `negative_aFloodOfRefusalsIsBoundedPerSecond`, `negative_anUnknownVersionIsNotReported`, `negative_noListenerKeepsNothing`
+- `ReloadIdentityQuicTest`: `negative_aClosedIdentityFailsOnlyNewHandshakes`
 - `ResumptionBackoffTest`: `negative_theHostListIsBounded`
 - `RetiredFinalSizesTest`: `negative_keepsNoMoreThanItsBoundAndForgetsTheOldestFirst`, `negative_removedStreamsAreForgottenAndTheRestKeepTheirAge`, `negative_removingEverythingLeavesAnEmptyRecordThatStillWorks`
 - `SendReleasedTest`: `negative_anUnreadStreamHoldsNothingPastItsCredit`
@@ -80,10 +82,11 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-3"></a>3.3 Forged Retry and tokens
 
-<details><summary>6 controls in 3 test classes</summary>
+<details><summary>8 controls in 4 test classes</summary>
 
 - `LoopGroupTest`: `negative_aTokenOfOneLoopExpiresAtTheSameEdgeOnAnother`, `negative_theLoopsOfAGroupShareOneClockOrigin`
 - `NewTokenTest`: `negative_counterNeverWraps`, `negative_eachTokenKindHasItsOwnKeyAndCounter`, `negative_newTokenFromOtherVersionIsNotAccepted`
+- `RetryTest`: `negative_aRetryTokenMakesOneConnection`, `negative_aSpentRetryTokenIsRememberedUntilItExpires`
 - `TokenStoreTest`: `negative_tokenOfOtherVersionIsNotSent`
 
 </details>
@@ -225,9 +228,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-8"></a>3.8 0-RTT and replay
 
-<details><summary>21 controls in 13 test classes</summary>
+<details><summary>25 controls in 14 test classes</summary>
 
-- `EarlyDataTest`: `negative_qpackCapacityChangedAfter0RttIsDecoderStreamError`, `negative_settingsIncompatibleWithTheStoredOnesAreSettingsError`, `negative_webTransportFlowControlLoweredAfter0RttIsSettingsError`
+- `EarlyDataTest`: `negative_everyUnsafeEarlyRequestIsGated`, `negative_qpackCapacityChangedAfter0RttIsDecoderStreamError`, `negative_settingsIncompatibleWithTheStoredOnesAreSettingsError`, `negative_webTransportFlowControlLoweredAfter0RttIsSettingsError`
 - `QuicEarlyDataTest`: `negative_renewedTicketWithoutEarlyDataCarriesNo0Rtt`
 - `QuicSniApiTest`: `negative_zeroRttRejectedUnderAnotherIdentity`
 - `QuicSniTest`: `negative_overrideWithClientCertificatesGetsNoTicketsAndNo0Rtt`
@@ -237,6 +240,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `StoredSettingsTest`: `negative_aDefaultTheServerNowRestrictsIsIncompatible`, `negative_lowerChangedOrOmittedIsIncompatible`, `negative_qpackCapacityChangeIsDecoderStreamErrorOthersSettingsError`
 - `test_early.c`: `negative_quic_early_data_rejected_after_hello_retry_request`, `negative_quic_renewed_ticket_without_early_data_refuses_0rtt`, `negative_quic_sni_override_without_early_data_refuses_0rtt`, `negative_session_set_again_drops_the_early_copy`
 - `WebTransportFlowControlTest`: `negative_serverTicketsBindTheFlowControlValues`
+- `ZeroRttApiTest`: `negative_earlyDataOfACancelledReaderSaysSo`, `negative_earlyDataReadBeforeItsEventSaysSo`, `negative_everyStreamWithEarlyDataSaysSo`
 - `ZeroRttInvariantControlsTest`: `negative_serverProcessingRejectedZeroRttIsCaught`
 - `ZeroRttReplayRegisterTest`: `negative_noReplayGetsThroughAGrowth`, `negative_replayAcrossRotationAfterIdleStripeRefused`
 - `ZeroRttTest`: `negative_resetStreamAtIsPartOfTheEarlyDataContext`

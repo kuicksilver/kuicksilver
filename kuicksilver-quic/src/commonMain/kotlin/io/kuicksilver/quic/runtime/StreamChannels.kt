@@ -101,6 +101,9 @@ internal class StreamInput(
                 var pulled = 0
                 var touched = false
                 var drained = false // the core answered that it holds nothing more for now
+                // before the bytes: once in [buffer] they can be read, also when this reader is cancelled in the flush below,
+                // before that flush drained the stream's event
+                stream.noteEarly()
                 // what is taken from the core leaves its flow-control window: never past [readLimit] (a stream offset), unless
                 // the reader asks for those bytes itself
                 val limit = maxOf(readLimit, takenTotal - buffer.size + min)

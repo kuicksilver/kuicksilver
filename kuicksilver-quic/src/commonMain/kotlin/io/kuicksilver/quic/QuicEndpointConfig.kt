@@ -275,8 +275,10 @@ public class QuicEndpointConfig private constructor(
     @property:InternalKuicksilverApi
     public val crypto: QuicCrypto,
     /**
-     * New Initial packets are dropped silently beyond this many connections, counted over the whole endpoint: every one of its
-     * [loops][QuicEndpointConfig.loops], client connections included.
+     * A new client is refused beyond this many connections, counted over the whole endpoint: every one of its
+     * [loops][QuicEndpointConfig.loops], client connections included. The refusal is the one of a full
+     * [accept queue][QuicEndpointConfig.acceptQueue]: a stateless CONNECTION_REFUSED (RFC 9000 section 5.2.2). The last
+     * places (a quarter, at most 256) go only to clients whose address a token proved: another one gets a Retry first.
      */
     @property:InternalKuicksilverApi
     public val maxConnections: Int,
@@ -315,7 +317,8 @@ public class QuicEndpointConfig private constructor(
     public val initialQueueCap: Int,
     /**
      * Connections one client IP may hold at once on the whole endpoint (over all [loops][QuicEndpointConfig.loops], wherever a connection lives), ports
-     * ignored; null disables the limit. The excess is dropped silently.
+     * ignored; null disables the limit. The excess is refused as beyond [maxConnections][QuicEndpointConfig.maxConnections],
+     * and the last places are kept for proven addresses the same way.
      */
     @property:InternalKuicksilverApi
     public val maxConnectionsPerIp: Int?,
@@ -392,16 +395,21 @@ public class QuicEndpointConfig private constructor(
         public var loops: Int = 1
 
         /**
-         * Default 10 000, at least 1: new Initial packets are dropped silently beyond this many connections, counted over
-         * the whole endpoint: every one of its [loops], client connections included.
+         * Default 10 000, at least 1: a new client is refused beyond this many connections, counted over the whole endpoint:
+         * every one of its [loops], client connections included. The refusal is the one of a full [acceptQueue]: a stateless
+         * CONNECTION_REFUSED (RFC 9000 section 5.2.2), so the client fails at once. The last places (a quarter of the limit,
+         * at least one, at most 256) go only to clients whose address a Retry or NEW_TOKEN token proved: a client without one
+         * gets a Retry first, whatever the [admission] policy allows, so handshakes in flight from unproven addresses never
+         * fill the limit.
          */
         @SecuritySensitive
         public var maxConnections: Int = 10_000
 
         /**
          * Default 256, at least 1; null disables the limit: connections one client IP may hold at once on the whole endpoint
-         * (over all [loops], wherever a connection lives), ports ignored. The excess is dropped silently. Behind NAT or
-         * kube-proxy many clients share one address: set null there. A TCP server's own limit defaults to none, since a
+         * (over all [loops], wherever a connection lives), ports ignored. The excess is refused as beyond [maxConnections], and the
+         * last places are kept for proven addresses the same way.
+         * Behind NAT or kube-proxy many clients share one address: set null there. A TCP server's own limit defaults to none, since a
          * proxy usually stands in front of TCP; QUIC Initials come unvalidated and cost more state, so this one is on.
          */
         @SecuritySensitive
