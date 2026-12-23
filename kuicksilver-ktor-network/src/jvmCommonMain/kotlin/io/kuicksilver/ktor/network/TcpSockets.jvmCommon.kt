@@ -122,6 +122,10 @@ public actual suspend fun bindTcp(
     port: Int,
 ): ServerSocket = KslNioServerSocket(aSocket(selector).tcp().bind(host, port), selector)
 
+internal actual suspend fun ServerSocket.awaitReleased() {
+    if (this is KslNioServerSocket) released()
+}
+
 @InternalKuicksilverApi
 public actual fun ipv6Bindable(): Boolean =
     try {

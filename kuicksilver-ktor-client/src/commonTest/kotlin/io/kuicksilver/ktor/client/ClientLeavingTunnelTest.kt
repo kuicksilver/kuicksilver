@@ -116,8 +116,8 @@ class ClientLeavingTunnelTest {
                         }
 
                         Second.Refuse -> {
+                            turnedAway.update { it + 1 } // before the answer: the client goes on as soon as it has it
                             r.respond(503).finish()
-                            turnedAway.update { it + 1 }
                         }
 
                         Second.Hold -> {

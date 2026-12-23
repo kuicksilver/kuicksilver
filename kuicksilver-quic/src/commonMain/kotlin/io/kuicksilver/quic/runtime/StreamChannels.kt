@@ -165,12 +165,8 @@ internal class StreamInput(
         ) {
             return
         }
-        closeWith(cause ?: IOException("stream input cancelled"))
-        stream.loop.scope.launch {
-            if (!stream.live()) return@launch
-            stream.conn.core.stopSending(stream.id, stream.conn.defaultCode())
-            stream.loop.flush(stream.conn.core)
-        }
+        val end = cause ?: IOException("stream input cancelled")
+        stream.abort(input = end) { it.stopSending(stream.id, stream.conn.defaultCode()) }
     }
 
     /** Fails the input with [cause] once what it holds was read, unless the peer's FIN was already taken. */
@@ -181,17 +177,29 @@ internal class StreamInput(
 
     /**
      * The connection is gone with [cause]: the bytes the core holds are still read, up to the FIN if it came; then the
-     * input fails with [cause]. A FIN already taken leaves the stream complete.
+     * input fails with [cause]. A FIN already taken leaves the stream complete. [wake] tells a waiting reader.
      */
-    fun connectionLost(cause: Throwable) {
+    fun lose(cause: Throwable) {
         if (lostCause == null && !eof) lostCause = cause
+    }
+
+    /**
+     * Fails the input with [cause] unless the peer's FIN was already taken: a complete stream stays complete. The first cause
+     * stays. [wake] tells a waiting reader: apart, so that an end of both halves sets both causes first ([StreamRuntime.end]).
+     */
+    fun fail(cause: Throwable) {
+        if (closedCause == null && !eof) closedCause = cause
+    }
+
+    /** Wakes a waiting reader for good: the input ended. */
+    fun wake() {
         stream.readable.close()
     }
 
-    /** Fails the input with [cause] unless the peer's FIN was already taken: a complete stream stays complete. */
+    /** [fail], then [wake]: an end of this half alone. */
     fun closeWith(cause: Throwable) {
-        if (closedCause == null && !eof) closedCause = cause
-        stream.readable.close()
+        fail(cause)
+        wake()
     }
 
     internal companion object {
@@ -331,18 +339,24 @@ internal class StreamOutput(
 
     override fun cancel(cause: Throwable?) {
         if (isClosedForWrite) return
-        closeWith(cause ?: IOException("stream output cancelled"))
-        stream.loop.scope.launch {
-            if (!stream.live()) return@launch
-            stream.conn.core.resetStream(stream.id, stream.conn.defaultCode())
-            stream.loop.flush(stream.conn.core)
-        }
+        val end = cause ?: IOException("stream output cancelled")
+        stream.abort(output = end) { it.resetStream(stream.id, stream.conn.defaultCode()) }
     }
 
-    fun closeWith(cause: Throwable) {
+    /** Ends the output with [cause]; the first cause stays. [wake] tells a waiting writer, as with [StreamInput.fail]. */
+    fun fail(cause: Throwable) {
         if (closedCause == null) closedCause = cause
         isClosedForWrite = true
+    }
+
+    fun wake() {
         stream.ticker.trySend(Unit) // a writer waiting for room learns of the end
         stream.creditTick() // and so does one waiting in awaitSendCredit (a stop, a reset, a rejected 0-RTT, the connection's end)
+    }
+
+    /** [fail], then [wake]: an end of this half alone. */
+    fun closeWith(cause: Throwable) {
+        fail(cause)
+        wake()
     }
 }

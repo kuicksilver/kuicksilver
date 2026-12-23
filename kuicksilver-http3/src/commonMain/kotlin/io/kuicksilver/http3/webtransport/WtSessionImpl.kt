@@ -33,6 +33,7 @@ import io.kuicksilver.http3.runtime.HandOffQueue
 import io.kuicksilver.http3.runtime.close
 import io.kuicksilver.http3.runtime.connect
 import io.kuicksilver.http3.runtime.drains
+import io.kuicksilver.http3.runtime.handOver
 import io.kuicksilver.http3.runtime.qlog
 import io.kuicksilver.native.LeakRegistry
 import io.kuicksilver.quic.DatagramSendResult
@@ -707,10 +708,11 @@ internal class WtSessionImpl(
                                 q.streamTypeSet("local", st.id, StreamType.WT_UNI, sessionId)
                             }
                         }
-                        st.output.flush()
+                        // the peer has the stream from here on, and may stop it at once: that ends its output, not this open
+                        st.output.handOver()
                     } catch (e: Throwable) {
-                        // only the connection's end gets here (nobody stops a stream it has not seen): the header goes reliably
-                        // as far as it was written
+                        // the connection's end, or a peer that stopped the stream before it took the whole header: the header
+                        // goes reliably as far as it was written
                         runCatching { st.resetAt(Http3ErrorCode.WT_SESSION_GONE, header.size.toLong()) }
                         throw h3.map(e)
                     }

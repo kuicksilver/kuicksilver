@@ -31,6 +31,7 @@ import io.kuicksilver.ktor.network.RateLimitedLog
 import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.ktor.network.bytesSent
+import io.kuicksilver.ktor.network.closeAndJoin
 import io.kuicksilver.ktor.network.engineSelector
 import io.kuicksilver.ktor.network.guardWriteChannel
 import io.kuicksilver.ktor.network.openDeliveringReadChannel
@@ -160,11 +161,11 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
         try {
             return server to h3(port)
         } catch (e: CancellationException) {
-            server.close()
+            releaseUnserved(server)
             throw e
         } catch (e: UnsupportedOperationException) {
             http3RequiredFailure(port, e)?.let {
-                server.close()
+                releaseUnserved(server)
                 throw it
             }
             log.warn("HTTP/3 is not served on port $port: ${e.message}")
@@ -173,7 +174,7 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
         } catch (e: QuicException.DontFragmentUnavailable) {
             // no DF, no QUIC (RFC 9000 section 14): HTTP/1.1 and HTTP/2 only, as without a QUIC server
             http3RequiredFailure(port, e)?.let {
-                server.close()
+                releaseUnserved(server)
                 throw it
             }
             log.warn("HTTP/3 is not served on port $port: ${e.message}")
@@ -181,11 +182,11 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
             return server to null
         } catch (e: Throwable) {
             if (!ephemeral || !mayBeTaken(e)) {
-                server.close()
+                releaseUnserved(server)
                 throw e
             }
             log.debug("UDP port $port is taken ($e); trying another TCP + UDP pair")
-            server.close()
+            releaseUnserved(server)
             last = e
         }
     }
@@ -208,6 +209,16 @@ private suspend fun KuicksilverApplicationEngine.releaseUnserved(endpoint: Http3
     withContext(NonCancellable) {
         withTimeoutOrNull(RELEASE_WAIT) { endpoint.closeAndJoin() }
             ?: logGuarded { log.warn("the HTTP/3 endpoint on UDP ${endpoint.localAddress.port} was not released within $RELEASE_WAIT") }
+    }
+
+/**
+ * Closes the listening socket [server] and waits until its port is free, also when cancelled, for at most [RELEASE_WAIT], as
+ * for an HTTP/3 endpoint: a start that failed, or a stop, has given its port back when it returns.
+ */
+private suspend fun KuicksilverApplicationEngine.releaseUnserved(server: ServerSocket) =
+    withContext(NonCancellable) {
+        withTimeoutOrNull(RELEASE_WAIT) { server.closeAndJoin() }
+            ?: logGuarded { log.warn("the TCP listener on ${server.localAddress} was not released within $RELEASE_WAIT") }
     }
 
 /** How long a start waits for sockets it gives up to be released: those of a failed pair, or of its connectors when it fails. */
@@ -241,9 +252,11 @@ internal fun KuicksilverApplicationEngine.startTcp(
         // a socket closed on it is released at once (EngineSelector.kt); a death of its selection loop is the connector's
         // end: the listener closes (KslNioServerSocket), its connections fail, and nothing recovers it
         val selector =
-            engineSelector(coroutineContext) { e ->
-                logGuarded { log.error("${l.config}: the TCP selector died, the connector accepts no more connections: $e", e) }
-            }
+            configuration.tcpSelectorForTest(
+                engineSelector(coroutineContext) { e ->
+                    logGuarded { log.error("${l.config}: the TCP selector died, the connector accepts no more connections: $e", e) }
+                },
+            )
         tcpSelectorsForTest += selector
         val timeout = configuration.tcp.idleTimeout
 
@@ -277,7 +290,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                         return@launch
                     }
                 h3Endpoint.complete(endpoint)
-                server.use {
+                try {
                     socket.complete(server)
                     try {
                         h3Ready.join()
@@ -672,6 +685,8 @@ internal fun KuicksilverApplicationEngine.startTcp(
                         connections.complete()
                         if (!fatal) connections.join()
                     }
+                } finally {
+                    releaseUnserved(server)
                 }
             }
         acceptJob.invokeOnCompletion { cause ->

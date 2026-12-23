@@ -1188,6 +1188,23 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   meanwhile (a handler that has not answered yet, a streamed response gone quiet, the connection's last request); such a
   handler used to run until the server stopped. A client's half-close after a complete request (a FIN, or close_notify
   over TLS) does not: RFC 9112 section 9.6 says it does not mean the client lost interest in the response.
+- QUIC: a stream's half ends with the code of the call that ended it. A coroutine that met the end of the stream because
+  of a `reset` or a `stopSending` and ended the stream itself could reach the connection first, and the peer got that
+  code. When both halves end at once, each reports that end; when the peer or the connection ends the stream, what is
+  written then fails with that end, not with a later one of the application's own. HTTP/3: a request reset by the
+  server's application carries the application's code also when a response was being written then; now and then it was
+  `H3_REQUEST_CANCELLED`, which for a client means that nothing failed on the server.
+- HTTP/3: what was written to a stream before its peer stopped it counts as written. `CapsuleStream.close()` could fail
+  though every capsule was with the transport, `sendInformational` though the interim response had gone out, and
+  `openUni()` and `openBidi()` of a WebTransport session though the peer had the new stream, when the peer's STOP_SENDING
+  came right after the last byte.
+- Ktor server, HTTP/1.1: the answer to a malformed chunked request body is the engine's 400, whole, also when the handler
+  answers the failure of its own read at that moment. Now and then such an answer was cut before its first byte went out,
+  and the client got a closed connection without a response. A response that began before the body broke is cut as before,
+  and one that was whole stays.
+- Ktor server: a start that fails, and a stop, return once the TCP ports of the connectors are free, as they did for the
+  HTTP/3 ports. The listening socket is closed on its selector's thread, so a server started again on the same port at
+  once could fail with "Address already in use", mostly on Kotlin/Native. The wait is at most 5 s, then it is logged.
 
 ### Security
 

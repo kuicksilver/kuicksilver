@@ -25,6 +25,7 @@ import io.kuicksilver.http3.runtime.acceptBidi
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
 import io.kuicksilver.http3.runtime.peerSawClose
+import io.kuicksilver.http3.runtime.peerStopped
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
@@ -122,11 +123,15 @@ class WtDraftVersionsTest {
     private fun ByteArray.contains(part: ByteArray): Boolean =
         (0..size - part.size).any { i -> part.indices.all { this[i + it] == part[it] } }
 
-    /** A raw client of [settings] sends a WebTransport CONNECT of [token] and [fields]; returns the response and the session. */
+    /**
+     * A raw client of [settings] sends a WebTransport CONNECT of [token] and [fields]; returns the response and the session.
+     * Only a request that is [refused] may meet the server's STOP_SENDING (H3_MESSAGE_ERROR) while it is written.
+     */
     private suspend fun kotlinx.coroutines.CoroutineScope.serve(
         settings: List<Pair<Long, Long>>,
         token: String,
         fields: List<Pair<String, String>> = emptyList(),
+        refused: Boolean = false,
     ): Pair<Map<String, String>, Result<WtSessionImpl>> {
         var out: Pair<Map<String, String>, Result<WtSessionImpl>>? = null
         QuicPair.open(H3Fixtures.quic).useScoped { q ->
@@ -136,8 +141,12 @@ class WtDraftVersionsTest {
             raw.openControl(listOf(SettingsId.H3_DATAGRAM to 1L) + settings)
             val accepted = async { runCatching { server.acceptRequest().acceptWebTransport() as WtSessionImpl } }
             val st = c.openBidi()
-            st.output.writeFully(raw.wtConnect(st, token, *fields.toTypedArray()))
-            st.output.flush()
+            val send =
+                suspend {
+                    st.output.writeFully(raw.wtConnect(st, token, *fields.toTypedArray()))
+                    st.output.flush()
+                }
+            if (refused) peerStopped(Http3ErrorCode.MESSAGE_ERROR, send) else send()
             val h = readHeaders(st)
             out = h to withTimeout(5.seconds) { accepted.await() }
         }
@@ -351,7 +360,7 @@ class WtDraftVersionsTest {
         h3Test {
             for (d in drafts) {
                 val other = if (d.token == WtTokens.H3) WtTokens.LEGACY else WtTokens.H3
-                val (h, session) = serve(d.settings, other, d.fields)
+                val (h, session) = serve(d.settings, other, d.fields, refused = true)
                 assertEquals("400", h[":status"], "$d")
                 val e = assertFailsWith<Http3Exception.Settings>("$d") { session.getOrThrow() }
                 assertTrue(d.token in e.message.orEmpty(), e.message)
@@ -367,7 +376,7 @@ class WtDraftVersionsTest {
      */
     @Test fun negative_clientWithoutWtSettingAndTheOlderTokenIsMalformed() =
         h3Test {
-            val (h, session) = serve(emptyList(), WtTokens.LEGACY, listOf(WtTokens.DRAFT02_REQUEST_FIELD to "1"))
+            val (h, session) = serve(emptyList(), WtTokens.LEGACY, listOf(WtTokens.DRAFT02_REQUEST_FIELD to "1"), refused = true)
             assertEquals("400", h[":status"])
             val e = assertFailsWith<Http3Exception.Settings> { session.getOrThrow() }
             assertTrue("webtransport-h3" in e.message.orEmpty(), e.message)

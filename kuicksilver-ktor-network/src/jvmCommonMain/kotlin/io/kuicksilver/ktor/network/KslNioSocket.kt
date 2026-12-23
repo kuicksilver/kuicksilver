@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -458,11 +460,28 @@ internal class KslNioServerSocket(
     /** False once the descriptor is closed (tests). */
     internal val isOpen: Boolean get() = nio.isOpen
 
+    /** A selector still knows the channel, so its descriptor is open behind the closed channel. */
+    internal val isRegisteredForTest: Boolean get() = nio.isRegistered
+
+    /** An accept was asked for, so the channel may be registered with the selector. */
+    @Volatile private var accepts = false
+
+    /**
+     * Suspends until the descriptor of this closed listener is closed: at once for a channel the selector never saw, else
+     * once a selection deregistered it ([releaseClosedChannels] has the JDK's rule).
+     */
+    internal suspend fun released() {
+        if (!accepts) return
+        selectOnce(selector, ReleaseState())
+        while (nio.isRegistered) delay(1.milliseconds) // no selection: a selector that is closing deregisters as it goes
+    }
+
     /**
      * The next connection. A selector that closed while this listener is open ends it: the listener is closed and the
      * accept fails with [SelectorClosedException], as on a closed listener, since no accept could ever wait again.
      */
     override suspend fun accept(): Socket {
+        accepts = true
         val accepted =
             try {
                 selectorClosedAsIo(selector) { delegate.accept() }

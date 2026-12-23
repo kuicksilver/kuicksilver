@@ -34,7 +34,6 @@ import io.ktor.utils.io.discard
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writePacket
 import io.kuicksilver.io.keptCause
-import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
 import io.kuicksilver.ktor.network.connectionOptions
 import io.kuicksilver.ktor.network.copyToKeepingCause
 import io.kuicksilver.ktor.network.fieldListElements
@@ -153,6 +152,7 @@ internal class CountedOutput(
     override val writeBuffer: kotlinx.io.Sink
         get() =
             if (detached) {
+                cutShort()
                 dropped.also { it.clear() }
             } else {
                 inner.writeBuffer
@@ -166,7 +166,10 @@ internal class CountedOutput(
 
     override suspend fun flushAndClose() {
         // as ktor-io's own: an end does not throw (a close in a cleanup stays quiet); it moves nothing once detached
-        if (detached) return
+        if (detached) {
+            ended = true
+            return
+        }
         handed += unflushed
         inner.flushAndClose()
     }
@@ -179,7 +182,7 @@ internal class CountedOutput(
      * for a cancellation only when it suspends; the handler then wrote into nothing at full speed until the send-stall
      * bound. Failing the encoder's flush fails its channel, and the handler's next write with it.
      */
-    private fun detachedFlush(): Nothing = throw stopCause ?: IllegalStateException("the response output was detached")
+    private fun detachedFlush(): Nothing = throw detach()
 
     /**
      * Writes and flushes an interim response ([head], a 1xx, the engine's `100 Continue`), not counted in [handed]. Also
@@ -195,53 +198,56 @@ internal class CountedOutput(
     }
 
     override fun cancel(cause: Throwable?) {
-        if (detached) return
+        if (detached) return cutShort() // the handler's word that its response is not whole; the pipeline cuts it
         // a cancellation's cause kept on every runtime (keptCause, as KeptCauseWriteChannel): a response cancelled with a
         // job's own cancellation is cut, never read as ended cleanly
         inner.cancel(keptCause(cause))
     }
 
     /**
-     * Set by the pipeline before it stops the handler over a malformed body ([MalformedBodyStop]): from then on what the
-     * handler's call machinery writes, flushes, ends or cancels goes nowhere (Ktor's application engine answers a cancelled
-     * call with a fallback response of its own, and fails its output), and the response is the pipeline's to end. A write
-     * the handler began before is in [inner]'s write buffer, which the pipeline counts once the handler has stopped.
+     * Set by [detach] when the request's body proves malformed: from then on what the handler and its call machinery write,
+     * flush, end or cancel goes nowhere (a handler may answer the failure of its read, and Ktor's application engine answers
+     * a cancelled call with a fallback response of its own, and fails its output), and the response is the pipeline's to
+     * end. A write the handler began before is in [inner]'s write buffer, which the pipeline counts once the handler has
+     * stopped.
      */
-    @kotlin.concurrent.Volatile private var detached = false
+    val detached: Boolean get() = stopCause != null
 
-    /** Why the output was detached ([detach]): what a flush after it throws. */
-    @kotlin.concurrent.Volatile private var stopCause: Throwable? = null
+    /** Why the output was detached: what a flush after it throws. */
+    @kotlin.concurrent.Volatile private var stopCause: MalformedBodyStop? = null
 
     private val dropped = kotlinx.io.Buffer()
 
-    fun detach(cause: Throwable) {
-        stopCause = cause
-        detached = true
+    /** The handler ended its response ([flushAndClose]) after [detach], and nothing it does then takes from it. */
+    @kotlin.concurrent.Volatile private var ended = false
+
+    /** The handler wrote more after [detach], or failed its response; read once it stopped. */
+    @kotlin.concurrent.Volatile private var lost = false
+
+    /** On a write or a failure after [detach]: the response is not whole, unless the handler had ended it before. */
+    private fun cutShort() {
+        if (!ended) lost = true
     }
 
     /**
-     * Whether [cause] is this response's own stop ([detach]) or was caused by it: the stop itself, by identity, anywhere in
-     * the first [MAX_CAUSE_DEPTH] links of the chain (a stack-trace recovery copy keeps the original as its cause; a cycle
-     * of causes ends the walk). Another request's stop, or a failure merely of the same type, is not.
+     * Once a handler returned without a failure and [detached] is set: its response had begun before, and since then the
+     * handler neither wrote more of it nor failed it (content short of its declared length, a source that broke), so it is as
+     * whole as any response of a handler that returned.
      */
-    fun isStop(cause: Throwable?): Boolean {
-        val stop = stopCause ?: return false
-        var c = cause
-        var depth = 0
-        while (c != null && depth < MAX_CAUSE_DEPTH) {
-            if (c === stop) return true
-            c = c.cause
-            depth++
-        }
-        return false
-    }
+    val keptWhole: Boolean get() = !lost && (handed > 0 || unflushed > 0)
+
+    /**
+     * Takes the response from the handler because its request's body is malformed ([MalformedBodyStop]) and gives the cause
+     * its stop is made with. Called by the one coroutine that reads the body, before the handler can see the failure, and by
+     * the pipeline once that read ended; the first call decides.
+     */
+    fun detach(): MalformedBodyStop = stopCause ?: MalformedBodyStop().also { stopCause = it }
 }
 
 /**
  * Stops a handler whose request body was malformed: the pipeline, not the handler, then ends its response. One instance per
  * stop, thrown from several coroutines (the handler's cancellation, and every flush of the detached output, the chunked
- * encoder's included, [CountedOutput]), so its stack trace is the pipeline's, where it was made; the pipeline recognizes it
- * by identity ([CountedOutput.isStop]).
+ * encoder's included, [CountedOutput]), so its stack trace is where the output was detached.
  */
 internal class MalformedBodyStop : CancellationException("the request body was malformed")
 
@@ -551,8 +557,9 @@ internal fun requestFields(
 }
 
 /**
- * What the handler's receive sees for a chunked body that breaks the grammar (RFC 9112 section 7.1): a client error, so
- * Ktor answers 400 (it maps [BadRequestException]) with this fixed message, not 500 with the parser's. Copyable, as the
+ * What the handler's receive sees for a chunked body that breaks the grammar (RFC 9112 section 7.1): a client error, which
+ * Ktor maps to 400 ([BadRequestException]) with this fixed message, not to 500 with the parser's. The client gets the
+ * pipeline's own 400 in any case ([CountedOutput.detach]). Copyable, as the
  * request body channel hands its reader a copy of a [CopyableThrowable] close cause and wraps any other. The pipeline
  * closes the connection after the response, since where the next request would start is unknown.
  */
@@ -977,8 +984,8 @@ private fun CoroutineScope.serveH1Requests(
                     }
                     running.clear()
                 }
-                // set when the pipeline stopped the handler over a malformed body ([MalformedBodyStop]): the response is then the
-                // pipeline's to end, so the handler leaves it open
+                // the body proved malformed ([CountedOutput.detach]): the response is then the pipeline's to end, whatever the
+                // handler ends with, so it is left open. Not a response that was whole by then, whose handler returned
                 var responseLeftToPipeline = false
                 activeHandlers.started()
                 val clientClosed = ClientClosed()
@@ -1009,9 +1016,9 @@ private fun CoroutineScope.serveH1Requests(
                         try {
                             handler(requestScope, request)
                         } catch (cause: Throwable) {
-                            // this request's own stop, or a failure caused by it (a detached flush throws it, [CountedOutput]; a
-                            // blocking stream adapter wraps it in an IOException)
-                            if (responseOutput.isStop(cause)) {
+                            // the failure of its read, the pipeline's stop, one caused by either (a detached flush throws the
+                            // stop, [CountedOutput]; a blocking stream adapter wraps it in an IOException), or its own
+                            if (responseOutput.detached) {
                                 responseLeftToPipeline = true
                             } else if (upgraded?.completeExceptionally(cause) == true) {
                                 // the outcome of the upgrade was still open, so no response started (the response
@@ -1026,6 +1033,7 @@ private fun CoroutineScope.serveH1Requests(
                             // a response the engine failed under a handler that then returned normally (content that did
                             // not match its Content-Length, a content channel that failed: Ktor's call phase handled the
                             // exception) is a failed response all the same: no later request is processed
+                            if (responseOutput.detached && !responseOutput.keptWhole) responseLeftToPipeline = true
                             if (!responseLeftToPipeline && response.closedCause != null) responseFailed.complete()
                             if (!responseLeftToPipeline) response.close()
                             upgraded?.complete(false)
@@ -1118,13 +1126,15 @@ private fun CoroutineScope.serveH1Requests(
                     input.startBody(timeout, gate, bodyTimedOut)
                     val reader =
                         async(start = CoroutineStart.UNDISPATCHED) {
-                            readRequestBody(body, requestBody).also { bodyReadForTest?.invoke(input.sourceForTest) }
+                            readRequestBody(body, requestBody, responseOutput).also { bodyReadForTest?.invoke(input.sourceForTest) }
                         }
-                    val outcome =
+                    val settled =
                         select {
                             reader.onAwait { it }
                             handlerJob.onJoin { null }
                         } ?: settleUnreadBody(body, reader, requestBody)
+                    // a handler that ended on the failure may have ended before the read's own outcome came
+                    val outcome = if (responseOutput.detached) BodyOutcome.Malformed else settled
                     input.endBody()
                     bodyOutcomeForTest?.invoke(outcome.toString())
                     when (outcome) {
@@ -1158,14 +1168,13 @@ private fun CoroutineScope.serveH1Requests(
                         }
 
                         BodyOutcome.Malformed -> {
-                            // the 400 for a broken body goes into the response once the handler, its writer, has stopped: it
-                            // sees the failure through its read anyway, and two writers (or a close beside a write) on one
-                            // ktor channel race on its write buffer (ktor-io's flushWriteBuffer). A handler still running past
-                            // the send-stall bound fails the response instead. Then the rest of the body may still be coming
+                            // the 400 for a broken body goes into the response once the handler, its writer, has stopped: two
+                            // writers (or a close beside a write) on one ktor channel race on its write buffer (ktor-io's
+                            // flushWriteBuffer). It writes nothing into the response since its read failed: the output was
+                            // detached before that. A handler still running past the send-stall bound fails the response
+                            // instead. Then the rest of the body may still be coming
                             val malformed = IOException("the request body was malformed")
-                            val stop = MalformedBodyStop()
-                            responseOutput.detach(stop) // the handler's machinery writes nothing more into the response
-                            val stopped = stopWriterBeforeClose(handlerJob, response, sendTimeout, malformed, stop)
+                            val stopped = stopWriterBeforeClose(handlerJob, response, sendTimeout, malformed, responseOutput.detach())
                             if (stopped && !response.isClosedForWrite) {
                                 runCatching {
                                     // the pipeline is the response's only writer now: whether the handler wrote anything is
@@ -1844,7 +1853,10 @@ private sealed interface BodyOutcome {
     /** No byte for the deadline ([RequestBodyTimeout]); the handler answers 408. */
     data object TimedOut : BodyOutcome
 
-    /** The framing was broken (a bad chunk, [MalformedChunkedBodyException]); a 400 was written. */
+    /**
+     * The framing was broken (a bad chunk, [MalformedChunkedBodyException]) and the response taken from the handler
+     * ([CountedOutput.detach]): the pipeline writes the 400.
+     */
     data object Malformed : BodyOutcome
 
     /**
@@ -1919,17 +1931,29 @@ internal const val MAX_UNREAD_BODY_BYTES: Long = 256 * 1024
 private class BodyGivenUp : IOException("the handler gave up the request body")
 
 /**
+ * Whether the read of a request body that ended with [cause] found it malformed: neither the connection nor the read was
+ * lost, so the client gets a 400 (RFC 9112 sections 2.2 and 7.1).
+ */
+private fun isMalformedBody(cause: Throwable): Boolean =
+    cause is MalformedChunkedBodyException || (cause !is IOException && cause !is CancellationException)
+
+/**
  * The writing side of a request body's channel ([inner]). A handler may give the body up at any time: `cancel()` of its
  * channel, the end of a `receiveStream().use { }`, a copy that ran out of time. That ends [inner], and says nothing about
  * the client, whose bytes keep coming: they are read on and dropped here, so the body's end is found and the connection
  * can go on (Go's net/http reads on after a `Body.Close` alike). Once [MAX_UNREAD_BODY_BYTES] were dropped, what happens
  * is decided as for a body left unread ([RequestBody.endsConnectionAtResponse]): a rest not worth reading ends the read
  * with [BodyGivenUp].
+ *
+ * What fails the body reaches the handler through [cancel] first. A malformed body takes the response ([response]) from it
+ * right before that, so an answer the handler gives to the failure of its read, on a thread of its own, never stands in the
+ * response, whole or in part, when the pipeline comes to write its 400.
  */
 @OptIn(InternalAPI::class)
 private class HandlerBody(
     private val inner: ByteChannel,
     private val body: RequestBody,
+    private val response: CountedOutput,
 ) : ByteWriteChannel {
     private val dropped = kotlinx.io.Buffer()
 
@@ -1968,18 +1992,25 @@ private class HandlerBody(
 
     override suspend fun flushAndClose() = inner.flushAndClose()
 
-    override fun cancel(cause: Throwable?) = inner.cancel(cause)
+    override fun cancel(cause: Throwable?) {
+        if (cause != null && isMalformedBody(cause)) response.detach()
+        inner.cancel(cause)
+    }
 }
 
-/** Reads [body] into [requestBody] for the handler; never throws but for a cancellation of its own. */
+/**
+ * Reads [body] into [requestBody] for the handler; never throws but for a cancellation of its own. A body that is malformed
+ * takes [response], the handler's, from it before the handler can see that ([CountedOutput.detach]).
+ */
 private suspend fun readRequestBody(
     body: RequestBody,
     requestBody: ByteChannel,
+    response: CountedOutput,
 ): BodyOutcome =
     try {
         bodyReadStartForTest?.invoke()
         // complete before the handler can see the end: a chunked decoder closes its output itself
-        body.framing.readBody(body.input, HandlerBody(requestBody, body), body.input.allowBareLf) { body.complete = true }
+        body.framing.readBody(body.input, HandlerBody(requestBody, body, response), body.input.allowBareLf) { body.complete = true }
         BodyOutcome.Complete
     } catch (_: BodyGivenUp) {
         BodyOutcome.Abandoned
@@ -1988,23 +2019,19 @@ private suspend fun readRequestBody(
         // and its response says so (the input completed `bodyTimedOut` before failing)
         requestBody.close(ChannelReadException("Failed to read request body", cause))
         BodyOutcome.TimedOut
-    } catch (cause: MalformedChunkedBodyException) {
-        // an IOException, but the client's mistake on a live connection, not its loss: the pipeline answers 400 and closes
-        // whether or not the handler reads (RFC 9112 sections 2.2 and 7.1); the handler's read fails with MalformedRequestBody
-        requestBody.close(ChannelReadException("Failed to read request body", cause))
-        BodyOutcome.Malformed
-    } catch (cause: IOException) {
-        requestBody.close(ChannelReadException("Failed to read request body", cause))
-        BodyOutcome.ClientGone(cause)
     } catch (cause: CancellationException) {
         requestBody.close(ChannelReadException("Failed to read request body", cause))
         // the read was stopped; a cancellation that is not this coroutine's own is what the connection's input failed with
         currentCoroutineContext().ensureActive()
         BodyOutcome.ClientGone(IOException("the connection failed: ${cause.message}", cause))
     } catch (cause: Throwable) {
-        // the 400 is the pipeline's to write, once the handler (the response's writer) has stopped
+        // a malformed chunked body is an IOException too, but the client's mistake on a live connection, not its loss: the
+        // pipeline answers 400 and closes whether or not the handler reads, and the handler's read fails with
+        // [MalformedRequestBody]. The 400 is the pipeline's to write, once the handler (the response's writer) has stopped
+        val malformed = isMalformedBody(cause)
+        if (malformed) response.detach()
         requestBody.close(ChannelReadException("Failed to read request body", cause))
-        BodyOutcome.Malformed
+        if (malformed) BodyOutcome.Malformed else BodyOutcome.ClientGone(cause as IOException)
     } finally {
         requestBody.close()
     }

@@ -60,6 +60,20 @@ public expect suspend fun bindTcp(
 ): ServerSocket
 
 /**
+ * Closes this listening socket ([bindTcp]'s) and suspends until the system has closed its descriptor: from then on the port
+ * binds again. [ServerSocket.close] alone starts that: the descriptor of a socket its selector knows is closed on the
+ * selector's thread. Connections that were accepted are not waited for. The caller bounds the wait.
+ */
+@InternalKuicksilverApi
+public suspend fun ServerSocket.closeAndJoin() {
+    close()
+    awaitReleased()
+}
+
+/** Suspends until the descriptor of this listener, which is closed, is closed in the system ([closeAndJoin]). */
+internal expect suspend fun ServerSocket.awaitReleased()
+
+/**
  * Whether a TCP socket can be bound to the IPv6 unspecified address `::` here: false on a host without IPv6 (a kernel with it
  * disabled) or a JVM told to use IPv4 alone (`java.net.preferIPv4Stack`). [bindTcp] on `::` binds a dual-stack socket
  * (`IPV6_V6ONLY` off: the JVM's default on every platform, set explicitly on Kotlin/Native, where Windows defaults to on), so

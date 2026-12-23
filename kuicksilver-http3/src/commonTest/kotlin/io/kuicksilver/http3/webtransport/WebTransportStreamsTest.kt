@@ -4,13 +4,19 @@
 
 package io.kuicksilver.http3.webtransport
 
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.ClosedWriteChannelException
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readFully
 import io.ktor.utils.io.writeFully
+import io.kuicksilver.http3.H3Fixtures
 import io.kuicksilver.http3.H3Pair
+import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
+import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3ServerRequest
+import io.kuicksilver.http3.QuicPair
 import io.kuicksilver.http3.WebTransportException
 import io.kuicksilver.http3.WebTransportSession
 import io.kuicksilver.http3.acceptWebTransport
@@ -23,7 +29,12 @@ import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.DatagramSendResult
+import io.kuicksilver.quic.Initiator
+import io.kuicksilver.quic.QuicConnection
+import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.StreamPriority
+import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.readAhead
 import kotlinx.coroutines.CompletableDeferred
@@ -35,6 +46,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.Sink
+import kotlin.concurrent.Volatile
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -175,6 +188,100 @@ class WebTransportStreamsTest {
                     }
                 assertEquals(9L, stopped.code)
             }
+        }
+
+    /** A connection whose streams give their [output] in place of the real one. */
+    private class StreamsWith(
+        private val real: QuicConnection,
+        private val output: (QuicStream) -> ByteWriteChannel,
+    ) : QuicConnection by real {
+        /** From the session's own streams on: only then are they replaced. */
+        @Volatile var on = false
+
+        private fun QuicStream.replaced(): QuicStream =
+            if (!on) {
+                this
+            } else {
+                val st = this
+                object : QuicStream by st {
+                    override val output = output(st)
+                }
+            }
+
+        override suspend fun openBidi(priority: StreamPriority) = real.openBidi(priority).replaced()
+
+        override suspend fun openUni(priority: StreamPriority) = real.openUni(priority).replaced()
+    }
+
+    /** A client's and a server's session, the client's over [StreamsWith] ([output]). */
+    private fun withStreams(
+        output: (QuicStream) -> ByteWriteChannel,
+        block: suspend CoroutineScope.(WebTransportSession, WebTransportSession) -> Unit,
+    ) = h3Test {
+        QuicPair.open(H3Fixtures.quic).useScoped { q ->
+            val (c, s) = q.connect(H3Fixtures.quic)
+            val transport = StreamsWith(c, output)
+            val server = async { Http3Connection.server(s, wtOn) }
+            H3Pair(q, Http3Connection.client(transport, wtOn), server.await()).useScoped { p ->
+                val (client, accepted) = sessions(p)
+                transport.on = true
+                block(client, accepted)
+            }
+        }
+    }
+
+    /**
+     * The peer has a stream once its header went out and may stop it at once, before the opener's write even returned (its
+     * flush waits here for the stop): the stream was opened all the same, and what is written to it fails with the
+     * peer's code.
+     */
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
+    @Test
+    fun aStreamThePeerStopsAsItArrivesIsOpenedAllTheSame() =
+        withStreams({ st ->
+            object : ByteWriteChannel by st.output {
+                override suspend fun flush() {
+                    st.output.flush()
+                    st.awaitSendStopped()
+                }
+            }
+        }) { client, server ->
+            for (bidi in listOf(false, true)) {
+                val stopping =
+                    async {
+                        if (bidi) {
+                            server.acceptBidi().also { it.stopSending(7) }.streamId
+                        } else {
+                            server.acceptUni().also { it.stopSending(7) }.streamId
+                        }
+                    }
+                val st = withTimeout(5.seconds) { if (bidi) client.openBidi() else client.openUni() }
+                assertEquals(st.streamId, withTimeout(5.seconds) { stopping.await() }, "bidi: $bidi")
+                val stopped =
+                    causeOf<WebTransportException.StreamStopped> {
+                        withTimeout(5.seconds) {
+                            while (true) {
+                                st.output.writeFully(ByteArray(1024))
+                                st.output.flush()
+                            }
+                        }
+                    }
+                assertEquals(7L, stopped.code, "bidi: $bidi")
+            }
+        }
+
+    /** A stream stopped before its header went out was never opened: the open fails with the stop. */
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
+    @Test
+    fun negative_aStreamStoppedBeforeItsHeaderWentOutFailsItsOpen() =
+        withStreams({ st ->
+            object : ByteWriteChannel by st.output {
+                override val writeBuffer: Sink
+                    get() = throw ClosedWriteChannelException(QuicException.StreamError.Stopped(st.id, 7, Initiator.Peer))
+            }
+        }) { client, _ ->
+            assertFailsWith<Http3Exception> { withTimeout(5.seconds) { client.openUni() } }
+            assertFailsWith<Http3Exception> { withTimeout(5.seconds) { client.openBidi() } }
         }
 
     /**
