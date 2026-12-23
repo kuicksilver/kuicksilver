@@ -15,6 +15,7 @@ import io.ktor.server.routing.routing
 import io.ktor.util.date.getTimeMillis
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.ktor.client.dns.SvcbRecord
+import io.kuicksilver.ktor.client.dns.SvcbTestEncoder
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicEndpointConfig
@@ -220,6 +221,29 @@ class ClientHttpsRecordTest {
                     assertEquals(HttpProtocolVersion.HTTP_1_1, r.version)
                     assertEquals(FallbackReason.NoAlternative, r.kuicksilverDiagnostics?.fallback)
                     assertTrue(asked.isCompleted, "the source was not asked")
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /** Addresses the HTTPS answer carried are used while the system's lookup of the same name is still out (RFC 9460 section 5). */
+    @Test fun negative_carriedAddressesAreUsedWhileTheLookupIsOut() =
+        h3Test {
+            val (server, port) = h1h3()
+            try {
+                val name = "_$port._https.server.test"
+                val source =
+                    HttpsRecordSource.Exchange {
+                        val svcb = SvcbTestEncoder.rr(name, 65, 300, SvcbTestEncoder.encode(record(name, 1, "server.test", "h2")))
+                        SvcbTestEncoder.response(name, listOf(svcb, SvcbTestEncoder.rr("server.test", 1, 300, byteArrayOf(127, 0, 0, 1))))
+                    }
+                client(source, more = {
+                    connectTimeout = 300.seconds
+                    familyResolverForTest = { _, _ -> awaitCancellation() }
+                }).use { c ->
+                    val r = withTimeout(30.seconds) { c.get("https://server.test:$port/") }
+                    assertEquals("ok", r.bodyAsText())
                 }
             } finally {
                 server.stopSuspend(0, 0)

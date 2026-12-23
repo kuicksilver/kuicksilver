@@ -321,6 +321,77 @@ class RequestDnsTest {
             assertEquals(1, asked)
         }
 
+    /** A lookup that is still out ends with the addresses an HTTPS answer carried, for every caller waiting for it. */
+    @Test fun negative_carriedAddressesAreNotHeldUpByAPendingLookup() =
+        runTest {
+            val ended = CompletableDeferred<Unit>()
+            val dns =
+                dns { _, v6 ->
+                    if (v6) return@dns emptyList()
+                    try {
+                        kotlinx.coroutines.awaitCancellation()
+                    } finally {
+                        ended.complete(Unit)
+                    }
+                }
+            val first = async { dns.texts("a.example") }
+            val second = async { dns.texts("a.example") }
+            testScheduler.runCurrent()
+            dns.seed("a.example", listOf(addr(1).bytes))
+            testScheduler.runCurrent()
+            assertEquals(listOf("192.0.2.1:443"), first.getCompleted())
+            assertEquals(listOf("192.0.2.1:443"), second.getCompleted())
+            assertTrue(ended.isCompleted, "the lookup nobody needs any more is cancelled")
+            assertEquals(listOf("192.0.2.1:443"), dns.texts("a.example"))
+        }
+
+    /** A lookup that failed is no answer: the carried addresses take its place; one that succeeded stays. */
+    @Test fun negative_carriedAddressesReplaceAFailedLookup() =
+        runTest {
+            var calls = 0
+            val dns =
+                dns { name, v6 ->
+                    calls++
+                    if (v6) return@dns emptyList()
+                    if (name == "failed.example") throw kotlinx.io.IOException("SERVFAIL")
+                    listOf(addr(9))
+                }
+            kotlin.test.assertFailsWith<kotlinx.io.IOException> { dns.lookup("failed.example", 443) }
+            dns.lookup("known.example", 443)
+            for (host in listOf("failed.example", "known.example")) dns.seed(host, listOf(addr(1).bytes))
+            assertEquals(listOf("192.0.2.1:443"), dns.texts("failed.example"))
+            assertEquals(listOf("192.0.2.9:443"), dns.texts("known.example"))
+            assertEquals(4, calls)
+        }
+
+    /** The caller whose lookup the carried addresses ended may go at the same moment: they stay. */
+    @Test fun negative_aCancelledLookerUpDoesNotTakeTheCarriedAddressesAway() =
+        runTest {
+            var calls = 0
+            val dns =
+                dns { _, v6 ->
+                    if (v6) return@dns emptyList()
+                    calls++
+                    kotlinx.coroutines.awaitCancellation()
+                }
+            val first = async { dns.texts("a.example") }
+            testScheduler.runCurrent()
+            dns.seed("a.example", listOf(addr(1).bytes))
+            first.cancel() // before it saw them
+            testScheduler.runCurrent()
+            assertEquals(listOf("192.0.2.1:443"), dns.texts("a.example"))
+            assertEquals(1, calls)
+        }
+
+    /** A resolver's own cancellation is a failed lookup: nobody waits for an answer that does not come. */
+    @Test fun negative_aResolversOwnCancellationEndsTheLookup() =
+        runTest {
+            val dns = dns { _, v6 -> if (v6) emptyList() else throw kotlinx.coroutines.CancellationException("the resolver's scope") }
+            val r = runCatching { kotlinx.coroutines.withTimeoutOrNull(10_000) { dns.lookup("a.example", 443) } }
+            assertTrue(r.isFailure, "it failed at once")
+            assertEquals(0L, testScheduler.currentTime)
+        }
+
     @Test fun seededBothFamiliesNeedNoLookupAndAreSorted() =
         runTest {
             val dns = dns(v4Only) { _, _ -> error("not looked up") }

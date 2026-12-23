@@ -23,6 +23,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -147,7 +148,8 @@ internal class RequestDns private constructor(
     /**
      * Takes [addresses] (4 or 16 bytes each), the A/AAAA records an HTTPS answer carried, for [host]: RFC 9460 section 5,
      * they "SHOULD be placed in cache before performing any follow-up queries". Each family they hold is that family's
-     * answer, unless it was looked up already; a family they do not hold is still looked up (the answer may have left it
+     * answer, unless a lookup gave one already: a lookup that failed is no answer, and one that is still out ends, with
+     * everyone waiting for it on the addresses carried here. A family they do not hold is still looked up (the answer may have left it
      * out, section 5.2, and section 3 has the client resolve "AAAA and/or A records"), and the race takes its addresses as
      * they come, as any other answer (RFC 8305 section 3).
      */
@@ -161,7 +163,13 @@ internal class RequestDns private constructor(
         lock.withLock {
             for (v6 in listOf(true, false)) {
                 val family = list.filter { it.isIpv6 == v6 }
-                if (family.isNotEmpty()) answers.getOrPut(name to v6) { CompletableDeferred(Result.success(family)) }
+                if (family.isEmpty()) continue
+                val known = answers[name to v6]
+                // a pending lookup takes them as its answer; whoever makes it sees that and stops (family)
+                if (known?.complete(Result.success(family)) == true) continue
+                if (known == null || known.isCancelled || known.getCompleted().isFailure) {
+                    answers[name to v6] = CompletableDeferred(Result.success(family))
+                }
             }
         }
     }
@@ -400,20 +408,35 @@ internal class RequestDns private constructor(
                     }
                 }
             if (mine) {
-                val result =
-                    try {
-                        // no answer, the system's included, is a destination no packet may go to (usableAsDestination)
-                        Result.success(familyEvents.observing(name, ipv6) { resolveFamily(name, ipv6).filter(::usableAsDestination) })
-                    } catch (e: CancellationException) {
-                        // this caller goes: no answer is left behind, and a caller waiting for it asks again. Cancel first,
-                        // then remove without being cancellable: a busy lock must not leave the entry behind
-                        pending.cancel()
+                try {
+                    val result =
+                        coroutineScope {
+                            // the addresses an HTTPS answer carried meanwhile (seed) end the lookup
+                            val lookup = currentCoroutineContext().job
+                            val seeded = pending.invokeOnCompletion { lookup.cancel() }
+                            try {
+                                // no answer, the system's included, is a destination no packet may go to (usableAsDestination)
+                                Result.success(
+                                    familyEvents.observing(name, ipv6) { resolveFamily(name, ipv6).filter(::usableAsDestination) },
+                                )
+                            } catch (e: Throwable) {
+                                if (e is CancellationException) lookup.ensureActive()
+                                Result.failure(e) // a cancellation of the resolver's own too: its lookup failed
+                            } finally {
+                                seeded.dispose()
+                            }
+                        }
+                    pending.complete(result)
+                } catch (e: CancellationException) {
+                    // this caller goes: no answer is left behind, and a caller waiting for it asks again. Cancel first,
+                    // then remove without being cancellable: a busy lock must not leave the entry behind
+                    pending.cancel()
+                    if (pending.isCancelled) {
                         withContext(NonCancellable) { lock.withLock { if (answers[key] === pending) answers.remove(key) } }
                         throw e
-                    } catch (e: Throwable) {
-                        Result.failure(e)
                     }
-                pending.complete(result)
+                    currentCoroutineContext().ensureActive() // else it was answered meanwhile
+                }
             }
             val found =
                 try {

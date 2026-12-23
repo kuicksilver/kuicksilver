@@ -191,6 +191,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: A and AAAA records that come with an HTTPS record (`HttpsRecordSource.Exchange`) are used at once. While the
+  system's lookup of the same name was still out, or had failed, the request waited for it or failed with it.
 - Name lookups through the system's resolver (`HttpClient(Kuicksilver)` and the engine's proxies): one that still waits for
   a thread when its last request gave up never runs, so names nobody waits for hold up no other. On the JVM a kept answer
   also ages while the host sleeps.

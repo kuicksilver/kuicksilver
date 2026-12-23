@@ -2695,6 +2695,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRec
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.ipLiteralIsNotLookedUp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_aRequestDuringASameValueUpdateWaitsForTheFlush
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_aliasLoopStops
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_carriedAddressesAreUsedWhileTheLookupIsOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_connectionMigrationNetworksFlushTheCache
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_echClientSendsNoClientHelloBeforeTheRecordsResolved
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_everyNetworkUpdateFlushesTheCache
@@ -3382,11 +3383,15 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.lookupSortsByRfc6724
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.namesResolveInParallel
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.nat64SynthesizesIpv4LiteralsAndAnswers
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aCancelledLookerUpDoesNotTakeTheCarriedAddressesAway
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aNameWithAaaaNeverWaitsForTheNat64Prefix
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aResolversOwnCancellationEndsTheLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aRoutedPrivateIpv4AnswerStaysIpv4
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_anAnswerAtTheEndOfTheResolutionDelayIsUsed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_anUnusableLiteralIsNoDestination
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_cancelledLookUpUnderAContendedLockLeavesNoStuckEntry
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_carriedAddressesAreNotHeldUpByAPendingLookup
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_carriedAddressesReplaceAFailedLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_loopbackLiteralOnAnIpv6OnlyNetworkStaysIpv4
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_noSynthesisOnADualStackNetwork
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_numericHostsAreTheEnginesForEveryResolver
