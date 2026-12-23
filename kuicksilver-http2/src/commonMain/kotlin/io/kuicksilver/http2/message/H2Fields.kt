@@ -227,10 +227,13 @@ internal class H2Request(
 
 /** A response's status (RFC 9113 section 8.3.2) and its regular fields. */
 internal class H2Response(
+    /** 100..599: the [receivedStatus], or 500 for one outside it. */
     val status: Int,
     val fields: List<Pair<String, String>>,
     /** The `content-length`, -1 without one. */
     val contentLength: Long,
+    /** The three digits as the server sent them. */
+    val receivedStatus: Int = status,
 )
 
 /** Pseudo-header rules of RFC 9113 sections 8.3.1-8.3.2, 8.5 (CONNECT) and RFC 8441 section 4 (Extended CONNECT). */
@@ -359,8 +362,10 @@ internal object H2Messages {
     }
 
     /**
-     * A response field section (a client's view): `:status` only (section 8.3.2), three digits 100..599. [connect]: the
-     * request was a CONNECT, whose 2xx has no content: "A client MUST ignore any Content-Length or Transfer-Encoding header
+     * A response field section (a client's view): `:status` only (section 8.3.2), three digits. A code outside
+     * 100..599 is invalid, and "A client that receives a response with an invalid status code SHOULD process the response as
+     * if it had a 5xx (Server Error) status code" (RFC 9110 section 15): a 500, a 0xx too, which is no interim response.
+     * [connect]: the request was a CONNECT, whose 2xx has no content: "A client MUST ignore any Content-Length or Transfer-Encoding header
      * fields received in a successful response to CONNECT" (RFC 9110 section 9.3.6), so its content-length is neither
      * checked nor read, and stays among the fields as received. A transfer-encoding is malformed there too: it is a
      * connection-specific field, which HTTP/2 does not carry (section 8.2.2).
@@ -384,11 +389,11 @@ internal object H2Messages {
         }
         val s = status ?: throw MalformedMessage(":status missing")
         if (s.length != 3 || !s.all { it in '0'..'9' }) throw MalformedMessage("invalid :status '$s'")
-        val code = s.toInt()
-        if (code !in 100..599) throw MalformedMessage(":status $code out of range")
+        val received = s.toInt()
+        val code = if (received in 100..599) received else 500
         if (connect && code in 200..299) return H2Response(code, regular, -1)
         val (checked, length) = H2Fields.checkContentLength(regular)
-        return H2Response(code, checked, length)
+        return H2Response(code, checked, length, received)
     }
 
     /** A trailer section: no pseudo-header fields (section 8.1), regular fields under the same rules. */

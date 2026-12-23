@@ -321,8 +321,18 @@ internal object PseudoHeaders {
         return Request(method, scheme, authority ?: host, path, protocol, Http3Headers(FieldValidator.checkContentLength(regular)))
     }
 
+    class Response(
+        /** 100..599: the [receivedStatus], or 500 for one outside it. */
+        val status: Int,
+        /** The three digits as the server sent them. */
+        val receivedStatus: Int,
+        val headers: Http3Headers,
+    )
+
     /**
-     * A response's field section (RFC 9114 section 4.3.2). [connect]: the request was a CONNECT, whose 2xx has no content:
+     * A response's field section (RFC 9114 section 4.3.2). `:status` is three digits. A code outside 100..599 is invalid,
+     * and "A client that receives a response with an invalid status code SHOULD process the response as if it had a 5xx
+     * (Server Error) status code" (RFC 9110 section 15): a 500, a 0xx too, which is no interim response. [connect]: the request was a CONNECT, whose 2xx has no content:
      * "A client MUST ignore any Content-Length or Transfer-Encoding header fields received in a successful response to
      * CONNECT" (RFC 9110 section 9.3.6), so its content-length is not checked, and stays among the fields as received (where
      * the Capsule Protocol runs it is a violation whatever it says, [CapsuleRules.violation]). A transfer-encoding is
@@ -331,7 +341,7 @@ internal object PseudoHeaders {
     fun parseResponse(
         fields: List<Pair<String, String>>,
         connect: Boolean = false,
-    ): Pair<Int, Http3Headers> {
+    ): Response {
         var status: String? = null
         val regular = ArrayList<Pair<String, String>>()
         for ((n, v) in fields) {
@@ -347,9 +357,10 @@ internal object PseudoHeaders {
         }
         val s = status ?: throw MalformedMessage(":status missing")
         if (s.length != 3 || !s.all { it in '0'..'9' }) throw MalformedMessage("invalid :status '$s'")
-        val code = s.toInt()
-        if (code !in 100..599) throw MalformedMessage(":status $code out of range")
-        return code to Http3Headers(if (connect && code in 200..299) regular else FieldValidator.checkContentLength(regular))
+        val received = s.toInt()
+        val code = if (received in 100..599) received else 500
+        val headers = Http3Headers(if (connect && code in 200..299) regular else FieldValidator.checkContentLength(regular))
+        return Response(code, received, headers)
     }
 
     fun parseTrailers(fields: List<Pair<String, String>>): Http3Headers {

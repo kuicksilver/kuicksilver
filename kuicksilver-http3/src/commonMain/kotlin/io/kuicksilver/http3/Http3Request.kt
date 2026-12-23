@@ -148,7 +148,11 @@ public interface Http3Response {
     /** The QUIC id of the request stream that carries this exchange. */
     public val streamId: Long
 
-    /** The final `:status`, 200..599 (interim responses went to [Http3Request.onInformational]). */
+    /**
+     * The final `:status`, 200..599 (interim responses went to [Http3Request.onInformational]). An invalid one, three
+     * digits outside 100..599, is reported as 500: "A client that receives a response with an invalid status code SHOULD
+     * process the response as if it had a 5xx (Server Error) status code" (RFC 9110 section 15).
+     */
     public val status: Int
 
     /** The validated response fields, pseudo-headers excluded (RFC 9114 section 4.2). */

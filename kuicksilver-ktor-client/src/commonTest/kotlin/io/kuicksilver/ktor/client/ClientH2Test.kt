@@ -212,6 +212,21 @@ class ClientH2Test {
             }
         }
 
+    /** An invalid status code (RFC 9110 section 15) is a 500 described by the digits the server sent, as over HTTP/1.1. */
+    @Test fun aResponseWithAnInvalidStatusCodeIsA500() =
+        clientTest {
+            // HPACK: a literal without indexing, its name `:status` (static index 8), its value "600"
+            val head = byteArrayOf(0x08, 0x03) + "600".encodeToByteArray()
+            tlsWithSilentUdp(listOf("h2"), silentUdp = false, handler = { _, _, input, output ->
+                rawH2Server(input, output, answerHead = head)
+            }) { port ->
+                testClient(engine = { connectTimeout = 2.seconds }).use { c ->
+                    val status = c.get("https://127.0.0.1:$port/").status
+                    assertEquals(500 to "600", status.value to status.description)
+                }
+            }
+        }
+
     /**
      * A connection reused after a quiet spell is checked first (Chromium's PING on a session "at risk of loss"): a PING
      * that is not answered within its bound retires the connection, and the request, which never went out on it, takes a

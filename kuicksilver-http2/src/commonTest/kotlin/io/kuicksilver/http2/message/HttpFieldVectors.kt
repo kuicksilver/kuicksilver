@@ -557,13 +557,13 @@ internal object HttpFieldVectors {
                 listOf(
                     ":status" to "099",
                 ),
-                false,
+                true,
             ),
             Section(
                 listOf(
                     ":status" to "600",
                 ),
-                false,
+                true,
             ),
             Section(
                 listOf(

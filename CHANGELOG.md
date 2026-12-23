@@ -1191,6 +1191,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Client, HTTP/2 and HTTP/3: the `content-length` of a 2xx to a CONNECT is ignored whatever it says, as RFC 9110 section
   9.3.6 requires; one that is no length, or several that differ, failed the tunnel (a WebSocket's handshake). The headers
   of a WebSocket session opened over HTTP/2 or HTTP/3 have none.
+- Client, HTTP/2 and HTTP/3: a response whose status is three digits outside 100..599 is processed as a 500 described by
+  those digits (`500 600`), as RFC 9110 section 15 says and as over HTTP/1.1; it failed the call as malformed.
 
 ### Security
 

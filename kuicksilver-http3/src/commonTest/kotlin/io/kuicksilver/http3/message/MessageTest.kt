@@ -411,6 +411,21 @@ class PseudoHeadersTest {
         assertEquals("u:p@h", PseudoHeaders.parseRequest(ftp, false).authority)
     }
 
+    /**
+     * Three digits outside 100..599 are an invalid status code, which "A client ... SHOULD process ... as if it had a 5xx
+     * (Server Error) status code" (RFC 9110 section 15): a 500, with the code as sent beside it. A 0xx is no interim response.
+     */
+    @Test fun anInvalidStatusCodeIsProcessedAs5xx() {
+        for (s in listOf("600", "999", "099", "042", "000")) {
+            val r = PseudoHeaders.parseResponse(listOf(":status" to s, "content-length" to "3"))
+            assertEquals(500 to s.toInt(), r.status to r.receivedStatus, s)
+        }
+        for (s in listOf("100", "200", "599")) {
+            val r = PseudoHeaders.parseResponse(listOf(":status" to s))
+            assertEquals(s.toInt() to s.toInt(), r.status to r.receivedStatus, s)
+        }
+    }
+
     /** RFC 9114 section 4.3.1: Host and :authority MUST match; a second Host is malformed too (quic-go: too many Host headers). */
     @Test fun negative_h3SecondHostRejected() {
         bad(base + ("host" to "example.com") + ("host" to "other.com"))
@@ -419,12 +434,12 @@ class PseudoHeadersTest {
     }
 
     @Test fun responseStatusRange() {
-        assertEquals(204, PseudoHeaders.parseResponse(listOf(":status" to "204", "x" to "y")).first)
+        assertEquals(204, PseudoHeaders.parseResponse(listOf(":status" to "204", "x" to "y")).status)
         for (s in listOf(
             "99",
-            "600",
             "20x",
             "2000",
+            "",
         )) {
             assertFailsWith<MalformedMessage> { PseudoHeaders.parseResponse(listOf(":status" to s)) }
         }

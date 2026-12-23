@@ -32,6 +32,7 @@ import io.kuicksilver.ktor.client.h3.H3Pool.Companion.authority
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.headersOf
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.priority
+import io.kuicksilver.ktor.client.responseStatusOf
 import io.kuicksilver.ktor.client.socketTimeoutException
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.webSocketResponseHeaders
@@ -154,7 +155,7 @@ internal suspend fun h2WebSocket(
             // RFC 9110 section 9.3.6: only a 2xx switches to tunnel mode; the rest is a response like any other, read until
             // the call ends
             job.invokeOnCompletion { releaseLogged(events, stream) { release() } }
-            val status = HttpStatusCode.fromValue(head.status)
+            val status = responseStatusOf(head.status, head.receivedStatus)
             return HttpResponseData(
                 status,
                 requestTime,

@@ -452,17 +452,16 @@ private suspend fun H3Session.exchange(
 
                 is RequestFrame.Headers -> {
                     val fields = decodeSection(st, f.block)
-                    val (status, headers) =
+                    val parsed =
                         try {
-                            PseudoHeaders.parseResponse(fields, connect = r.method == "CONNECT").let { (s, h) ->
-                                s to
-                                    h.receivedNeverIndexed(fields)
-                            }
+                            PseudoHeaders.parseResponse(fields, connect = r.method == "CONNECT")
                         } catch (
                             e: MalformedMessage,
                         ) {
                             throw malformed(st.id, e)
                         }
+                    val status = parsed.status
+                    val headers = parsed.headers.receivedNeverIndexed(fields)
                     if (status in 100..199) {
                         if (status == 101) throw malformed(st.id, MalformedMessage("101 is not allowed in HTTP/3"))
                         // RFC 9110 section 15.2: "A client MUST be able to parse one or more 1xx responses ... even if the client
@@ -503,6 +502,7 @@ private suspend fun H3Session.exchange(
                         this,
                         st,
                         status,
+                        parsed.receivedStatus,
                         headers,
                         frames,
                         sender,
@@ -694,6 +694,7 @@ internal class ResponseImpl(
     private val session: H3Session,
     internal val stream: QuicStream,
     override val status: Int,
+    internal val receivedStatus: Int,
     override val headers: Http3Headers,
     frames: RequestFrames,
     private val sender: Job?,

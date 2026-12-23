@@ -563,7 +563,7 @@ internal class H2Runtime(
             }
             // the head first: a body waiting for an answer (`Expect: 100-continue`) that wakes on this one finds the final
             // response there (H2ClientStream.hasResponse) and is not sent, never woken between the two
-            s.head.complete(H2ResponseHead(r.status, r.fields, e.neverIndexed.regularOnly()))
+            s.head.complete(H2ResponseHead(r.status, r.fields, e.neverIndexed.regularOnly(), r.receivedStatus))
             s.answered.complete(Unit)
             if (e.endStream) endOfMessage(s)
         } else {
@@ -1937,7 +1937,10 @@ private fun isConnect(fields: List<Pair<String, String>>): Boolean = fields.firs
 /** A response head (RFC 9113 section 8.3.2): the status and the regular fields, validated. */
 @io.kuicksilver.annotations.InternalKuicksilverApi
 public class H2ResponseHead internal constructor(
-    /** The status code, 200..599 (interim responses are not reported here). */
+    /**
+     * The status code, 200..599 (interim responses are not reported here); 500 when the server sent an invalid one, three
+     * digits outside 100..599 (RFC 9110 section 15; [receivedStatus]).
+     */
     public val status: Int,
     /** The regular fields, lowercase names, in the order received. */
     public val fields: List<Pair<String, String>>,
@@ -1946,6 +1949,8 @@ public class H2ResponseHead internal constructor(
      * intermediary that forwards one MUST keep that representation (section 7.1.3).
      */
     public val neverIndexed: List<Pair<String, String>> = emptyList(),
+    /** The status code as the server sent it: [status], unless it was invalid. */
+    public val receivedStatus: Int = status,
 )
 
 /** The regular fields of a decoded never-indexed list (pseudo-header fields are not forwarded as such). */

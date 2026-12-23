@@ -308,6 +308,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.hpack.HpackRfcVectorsTest.
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.hpack.HuffmanTableParityTest.sha256KnownAnswer
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.hpack.HuffmanTableParityTest.tableMatchesGenerator
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.hpack.StaticTableTest.rfc7541AppendixA
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.anInvalidStatusCodeIsProcessedAs5xx
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.buildRequestLowercasesTheScheme
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.hostAndAuthorityCompareAsTheSameOrigin
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.message.H2MessagesTest.negative_extendedConnectNeedsTheSetting
@@ -696,6 +697,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PriorityFieldTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PriorityFieldTest.trailingCommaFailsTheField
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PriorityFieldTest.unknownMembersOfEveryTypeAreHarmless
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PriorityFieldTest.unterminatedStringFailsTheField
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.anInvalidStatusCodeIsProcessedAs5xx
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.authorityHostMismatch
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.buildRequestLowercasesTheScheme
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.message.PseudoHeadersTest.buildRequestRoundTrip
@@ -2220,6 +2222,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2LostBe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.aConnectionRegisteredWhileWaitingForAPermitIsUsed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.aHardCloseByTheClientIsALocalClose
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.aPooledConnectionLostUnderAReservedStreamIsRepeated
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.aResponseWithAnInvalidStatusCodeIsA500
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.burstBeforeTheServerSettingsStaysWithinTheirLimit
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.cancelSendsRstStreamCancel
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.concurrentFirstRequestsOpenOneConnection
@@ -3160,6 +3163,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.negative_altUsedCarriesNoZone
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.negative_anUnbracketedIpv6HostIsSentBracketed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.negative_tlsTakesTheAddressWithoutItsZone
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.StatusRepeatTest.aStatusTheServerSentInvalidIsDescribedByItsDigits
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.StatusRepeatTest.negative_a417WithoutTheExpectationIsTheAnswer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.StatusRepeatTest.negative_a421OnTheOwnOriginsConnectionIsTheAnswer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.StatusRepeatTest.negative_noOtherStatusRepeats
