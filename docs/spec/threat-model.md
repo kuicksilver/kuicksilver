@@ -1236,7 +1236,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   services that trust the source address of the proxy (127.0.0.1, the proxy's own addresses, its private network, a cloud
   metadata address at 169.254.169.254), broadcast and multicast groups; through a DNS name that resolves to such an address,
   an IPv4-mapped, NAT64 or 6to4 form of one, a name a resolver reads as a number (`127.1`), or a DNS answer that changes
-  between check and use (rebinding). Resource exhaustion (CWE-400, CWE-770): many tunnels, each with a socket; floods of
+  between check and use (rebinding). Resource exhaustion (CWE-400, CWE-770): many tunnels, each with a socket and something that waits for its datagrams; floods of
   datagrams to a target (a volumetric attack attributed to the proxy, section 7), or of oversized and unknown-context
   datagrams and DATAGRAM capsules that the proxy would buffer; tunnels and sockets left behind by a client that goes away.
   Parsing of the template, the target and the datagram payload (CWE-20). A third host's datagrams injected into a tunnel
@@ -1251,14 +1251,16 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   sends only to the address that passed, so a second DNS answer is never used. A refusal comes before any socket exists.
   The proxy's own addresses are refused by default (`refuseOwnAddresses`: the address the request's connection reached and
   the listener's own, also in their IPv4-mapped, NAT64 and 6to4 forms); other addresses of the host (NAT aliases, other interfaces) are added by the operator
-  (`UdpTargetFilter.excluding`); `AllowAll` is `@DelicateKuicksilverApi`. Strict parsing: the template (RFC 9298 §2) and the target (§3: IP literal or LDH DNS name,
+  (`UdpTargetFilter.excluding`, which covers the same embedded forms of an IPv4 address); `AllowAll` is `@DelicateKuicksilverApi`. Strict parsing: the template (RFC 9298 §2) and the target (§3: IP literal or LDH DNS name,
   last label not numeric, ports 1..65535) in one bounded pass; a DATAGRAM capsule is judged by its Context ID before its
   value is buffered, an unknown context or a payload above the link's limit is skipped as it arrives, more than 65527 bytes
   aborts the stream; at most a link-sized datagram, 32 queued datagrams and four received ones per tunnel. Limits:
   `maxTunnels` (4096), `maxTunnelsPerClient` (64 per client: an IPv4 address or an IPv6 /64), `packets` (a `RateLimit`) per
   tunnel and `clientPackets` per client over all its tunnels,
   `unansweredLimit` (256 payloads a client sends to a target that never answered, across its tunnels), `idleTimeout`
-  (two minutes), 16 blocking name lookups at once and 4 per client (one more is refused, an abandoned one keeps its
+  (two minutes); the tunnels' sockets wait for datagrams together, 512 to a thread that `Dispatchers.IO` does not count
+  among its own, so open tunnels hold none of the threads other requests need (`ReceiveGroup`; a socket of the
+  application's own that blocks in `receive` still holds one); 16 blocking name lookups at once and 4 per client (one more is refused, an abandoned one keeps its
   thread, and counts, until it returns); a target datagram above the link MTU is dropped whole, never forwarded cut; a
   client payload the socket refuses as too large for the path (EMSGSIZE: a smaller link or route MTU, or on a socket in
   DO mode a Packet Too Big, possibly forged, that lowered the cached path MTU) is dropped and counted
@@ -1267,10 +1269,12 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   nor a forged Packet Too Big ends a tunnel through a send failure (a refusal the classifier misses, a localized JDK
   text without `ksl`, still does, failing closed); an
   ICMP port unreachable for the target closes the tunnel (Linux and Android) only when it quotes the start of a payload
-  the tunnel sent lately, 8 bytes of it at least or all of a shorter one (RFC 8085 §5.2): host unreachable and reports quoting the headers only or another payload are
+  the tunnel sent lately (RFC 8085 §5.2: its first 64 bytes or all of it, among the payloads of two seconds, the latest
+  8192 at most; or a part of one of the latest 16, 8 bytes of it at least): host unreachable and reports quoting the headers only or another payload are
   ignored, so an off-path forger who sprays port unreachables over the proxy's ephemeral ports closes nothing without
   having seen the traffic; every tunnel's socket and
-  slot are released on every end (FIN, reset, lost connection, socket failure, idle, cancellation). Only the target's
+  slot are released on every end (FIN, reset, lost connection, socket failure, idle, cancellation), and the request stream
+  with what is queued on it within the close timeout (five seconds), whatever flow-control credit the client gives. Only the target's
   address and port are read from the socket. Authentication is the application's, before `serve`; the Ktor route goes through the pipeline, so an
   `authenticate` block or an interceptor answers first, and the engine takes CONNECT-UDP only with `http3 { connectUdp = true }`.
   The Ktor client never sends a request meant for the proxy over TCP or directly when the tunnel fails, and never
@@ -1306,16 +1310,18 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   unless configured; a client that sends from many /64s or IPv4 addresses is limited by `maxTunnels` only; a client that
   stays away two minutes gets a fresh `unansweredLimit`. An on-path attacker who sees a tunnel's payloads can still
   forge a port unreachable that closes it (it can drop the traffic anyway), and a target whose stack quotes the headers
-  only never has its tunnel closed by ICMP (it ends idle); junk reports that fill the ring of 8 between two polls push a
+  only never has its tunnel closed by ICMP (it ends idle); junk reports that fill the ring of 8 between two receives push a
   genuine one out: that fails safe (the tunnel stays open and ends idle or by the client), it never closes one. The Ktor client keeps tunnelled connections' session tickets
   apart from direct ones', per proxy route.
 - **Tests:** `negative_forbiddenTargetsAreRefusedByDefault`, `negative_publicOnlyRefusesSpecialPurposeAddresses`,
+  `negative_anExcludedIpv4AddressIsRefusedInEveryEmbeddedForm`, `negative_anAllowedIpv4PrefixDoesNotAllowTranslatedForms`,
   `negative_invalidTargetValuesAndPathsAreRefused`, `negative_unknownContextIdIsDroppedByTheProxy`,
   `negative_oversizedUdpPayloadAbortsTheStream`, `negative_rateLimitDropsBeyondTheBurst`,
   `negative_unansweredTargetIsNotFlooded`, `negative_tunnelLimitsAreEnforced`, `negative_clientThatDisappearsFreesTheTunnel`,
   `negative_datagramFromAnotherSourceIsDiscarded`, `negative_payloadTheSocketRefusesAsTooLargeIsDroppedAndTheTunnelStays`,
   `negative_anotherSendFailureStillClosesTheTunnel`, `negative_aRefusalTheAcceleratedSocketReportsIsNotCountedAsSent`,
-  `negative_refusedPayloadsDoNotKeepATunnelAlive`, `negative_anUnreachableQuotingARefusedPayloadIsIgnored` (`connectudp.ConnectUdpTest`, `connectudp.UdpTargetFilterTest`), the
+  `negative_refusedPayloadsDoNotKeepATunnelAlive`, `negative_anUnreachableQuotingARefusedPayloadIsIgnored`, `negative_aProxyTunnelTheClientEndsIsResetWhenItsCapsulesCannotLeave`,
+  `negative_anIdleProxyTunnelIsResetWhenItsCapsulesCannotLeave` (`connectudp.ConnectUdpTest`, `connectudp.UdpTargetFilterTest`, `connectudp.TunnelCloseBoundTest`), the
   Jazzer targets `ConnectUdpFuzzTest.udpTemplate` and `.udpDatagrams`. The client's proxy hop:
   `ClientConnectUdpProxyTlsTest.negative_proxyHopNeverPresentsTheOriginsClientCertificate` (the origin still gets it),
   `.proxyTlsIdentityIsShownToTheProxy`, `.negative_originPinsApplyToTheOriginOnlyNotToTheProxyHop`,

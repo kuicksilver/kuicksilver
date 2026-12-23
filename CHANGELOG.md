@@ -491,6 +491,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   values given under a name spelled another way than `Cookie` (`cookie`, as copied from an HTTP/2 or HTTP/3 request), or
   one in the request and one in its content's headers, were joined with a comma, which RFC 9113 section 8.2.3 says a
   Cookie field does not use as a separator.
+- HTTP/3: `CapsuleStream.close()` returns once the FIN was sent, with every capsule before it, so the `withTimeout` and
+  `reset` its documentation asks for bound the whole end of the stream.
+- CONNECT-UDP proxy, Linux and Android: an ICMP port unreachable from the target closes the tunnel (RFC 9298 section 3.1)
+  also at a high payload rate. Its quote is compared with the payloads of the last two seconds (the latest 8192 at most)
+  and it is looked for after every receive.
+- CONNECT-UDP proxy: a request whose `UdpProxyConfig.resolver` throws a CancellationException of its own is answered, 504
+  with `dns_timeout` for the resolver's own `withTimeout`, else 502 with `dns_error`, and counted as refused (RFC 9298
+  section 3.1). A tunnel whose `socketFactory` socket throws one from `receive` or `send` ends as with any other socket
+  failure.
+- HTTP/3: the never-indexed marks of the headers given to `connectUdp`, `webTransport` and `acceptWebTransport`
+  (`Http3Headers.withNeverIndexed`, or received with the bit) are kept, so those field lines go as literals with QPACK's
+  'N' bit (RFC 9204 section 7.1.3), beside the fields these calls add.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and
@@ -1405,6 +1417,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: a URL host with a character no host name has (RFC 3986 section 3.2.2: a control character, a space, a URI
   delimiter such as `/` or `@`), which only a `Url` built from parts can hold, fails the request with an `IOException`
   before any connection, so a proxy is given exactly the host the proxy rules judged (RFC 9112 section 3.2).
+- CONNECT-UDP proxy: open tunnels hold no thread each. Their sockets wait for datagrams together, one thread for 512 of
+  them, outside the 64 threads of `Dispatchers.IO` (which the Ktor engine runs its calls on). The accelerated socket's `receive` gives its thread back between waits to a caller on
+  `Dispatchers.IO` too.
+- CONNECT-UDP proxy, Linux and Android: the source address a tunnel compares with its target (RFC 9298 section 3.1) is
+  read by the receiving thread alone, from a table of addresses that ICMP reports taken on another thread do not touch.
+- CONNECT-UDP, proxy and client tunnel: a tunnel's request stream ends within the close timeout (`closeTimeout` of
+  `connectUdp`, five seconds at the proxy): when its queued capsules and the FIN were not all sent in that time, they are
+  dropped and the stream is reset and stopped with `H3_CONNECT_ERROR`, as `UdpTunnel.close` documents (RFC 9298 section
+  3.1). A proxy's tunnel counts toward `maxTunnels` until then.
+- WebTransport: closing a session resets its CONNECT stream with `WT_SESSION_GONE` when the close capsule and the FIN were
+  not both sent within the close timeout (five seconds).
+- CONNECT-UDP proxy: `UdpTargetFilter.excluding` refuses an excluded IPv4 address also in the IPv6 forms that are
+  delivered to it (NAT64 `64:ff9b::/96` and 6to4 `2002::/16`), as `PublicOnly` and `refuseOwnAddresses` judge them; an
+  IPv4-mapped prefix (`::ffff:192.0.2.0/120`) given to `excluding` or `addresses` is its IPv4 prefix.
 - Release privacy scan (`tools/check/build-paths.py`): it now also reads UTF-16 LE and BE strings, the members of gzip,
   bzip2, xz, tar and static archives and what those containers hold outside their members (a zip's comment and extra
   fields, gzip and pax headers), and the base64 payload of the provenance bundle, and fails on an e-mail address off an

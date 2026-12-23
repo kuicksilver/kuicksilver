@@ -265,6 +265,8 @@ internal class CapsuleStreamImpl(
         if (closing.compareAndSet(expectedValue = false, newValue = true)) outgoing.close()
         writer.join()
         failure.load()?.let { throw it }
+        // the writer is done once the stream's buffers took what was left: the FIN may still wait there for the peer's credit
+        stream.awaitFinSent()
     }
 
     private companion object {

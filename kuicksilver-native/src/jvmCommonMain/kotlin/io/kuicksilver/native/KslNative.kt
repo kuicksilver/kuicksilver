@@ -428,6 +428,20 @@ internal object KslNative {
 
     @JvmStatic external fun udpClose(udp: Long)
 
+    @JvmStatic external fun udpWaiterNew(): Long
+
+    @JvmStatic external fun udpWait(
+        waiter: Long,
+        udps: LongArray,
+        n: Int,
+        ready: ByteArray,
+        timeoutMs: Int,
+    ): Int
+
+    @JvmStatic external fun udpWaiterWake(waiter: Long)
+
+    @JvmStatic external fun udpWaiterFree(waiter: Long)
+
     /** true with dst filled when an unreachable is new (ksl_udp_take_unreachable) */
     @JvmStatic external fun udpTakeUnreachable(
         udp: Long,

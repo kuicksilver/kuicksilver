@@ -519,6 +519,32 @@ public expect object Ksl {
     public fun udpClose(udp: Long)
 
     /**
+     * `ksl_udp_waiter_new` (additive in ABI 7): what one thread waits on for many sockets ([udpWait]); 0 when the process is out
+     * of descriptors or memory, or [udpOpen] does not work on this platform.
+     */
+    public fun udpWaiterNew(): Long
+
+    /**
+     * `ksl_udp_wait`: blocks the calling thread until one of the sockets `udps[0, n)` has something for its receiver, for at most
+     * [timeoutMs] (0 polls, negative waits without limit), or until [udpWaiterWake]. `ready[i]` is 1 for each socket to look at,
+     * a 0 entry of [udps] and a socket shut down among them. The number of those; -1 when the wait failed (or for more than
+     * [KslConst.UDP_WAIT_MAX] sockets). One thread at a time per waiter; no socket is closed or read meanwhile.
+     */
+    public fun udpWait(
+        waiter: Long,
+        udps: LongArray,
+        n: Int,
+        ready: ByteArray,
+        timeoutMs: Int,
+    ): Int
+
+    /** `ksl_udp_waiter_wake`: ends the [udpWait] in progress, or the next one. Any thread. */
+    public fun udpWaiterWake(waiter: Long)
+
+    /** `ksl_udp_waiter_free`: never while a thread is in [udpWait] or [udpWaiterWake]. */
+    public fun udpWaiterFree(waiter: Long)
+
+    /**
      * `ksl_udp_take_unreachable`: true when an ICMP port or host unreachable for a datagram this socket sent was queued (the
      * oldest of a ring of 8; Linux and Android with DF only; ABI 7, additive). Then [dst] (`UDP_ADDR_LEN` bytes) holds that
      * datagram's destination, [quote] (at least [KslConst.UDP_PTB_QUOTE] bytes) the start of its payload as quoted, `info[0]`

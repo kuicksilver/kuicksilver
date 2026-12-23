@@ -104,7 +104,8 @@ internal object UdpAddressClass {
 
     /**
      * An address prefix in CIDR notation (`192.0.2.0/24`, `2001:db8::/32`; an address alone is a single host) as its
-     * bytes and length; IllegalArgumentException when it is none, or has bits set beyond its length.
+     * bytes and length (4 bytes for IPv4, an IPv4-mapped prefix included); IllegalArgumentException when it is none, or has
+     * bits set beyond its length.
      */
     fun parsePrefix(cidr: String): Pair<ByteArray, Int> {
         val slash = cidr.indexOf('/')
@@ -124,6 +125,8 @@ internal object UdpAddressClass {
         for (bit in len until bytes.size * 8) {
             require((bytes[bit / 8].toInt() shr (7 - bit % 8)) and 1 == 0) { "'$cidr' has host bits set beyond /$len" }
         }
+        // a proxy judges an IPv4-mapped target by its 4 bytes, so a prefix within ::ffff:0:0/96 is kept as its IPv4 one
+        if (bytes.size == 16 && len >= 96 && hasPrefix(bytes, MAPPED, 96)) return bytes.copyOfRange(12, 16) to len - 96
         return bytes to len
     }
 

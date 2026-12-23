@@ -210,3 +210,9 @@ certificate's alert for a peer refused once its handshake had completed (a pin, 
 `ksl_tcp_abort` sends internal_error. The alert is chosen where OpenSSL lets a callback choose it, in an extension that is
 never sent: a TLS 1.2 client's ClientHello, as before, and now a TLS 1.3 server's NewSessionTicket, whose ticket callback
 could only fail with internal_error. JNI `KslNative.tcpAbort` and Kotlin `Ksl.tcpAbort` take the alert. 102 functions.
+
+One thread for many UDP sockets, additive under 7 (ADR-0006, ADR-0024): `ksl_udp_waiter_new()`, `ksl_udp_wait(w, us, n, ready,
+timeout_ms)`, which polls the descriptors of up to `KSL_UDP_WAIT_MAX` (1024) sockets, their wake descriptors and its own, takes
+the Linux error queue's reports off for the socket that has them and marks the sockets to look at; `ksl_udp_waiter_wake(w)` from
+any thread; `ksl_udp_waiter_free(w)`. Its wake descriptors count in `KSL_LIVE_WAKE`. JNI `KslNative.udpWaiterNew` / `udpWait` /
+`udpWaiterWake` / `udpWaiterFree`, Kotlin the same names in `Ksl`. 105 functions.

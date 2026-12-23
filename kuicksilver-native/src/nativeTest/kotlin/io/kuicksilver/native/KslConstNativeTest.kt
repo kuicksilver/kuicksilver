@@ -147,6 +147,7 @@ import io.kuicksilver.native.cinterop.KSL_UDP_REUSEPORT
 import io.kuicksilver.native.cinterop.KSL_UDP_SPLIT
 import io.kuicksilver.native.cinterop.KSL_UDP_V4_ONLY
 import io.kuicksilver.native.cinterop.KSL_UDP_V6_ONLY
+import io.kuicksilver.native.cinterop.KSL_UDP_WAIT_MAX
 import io.kuicksilver.native.cinterop.KSL_UNREACH_HOST
 import io.kuicksilver.native.cinterop.KSL_UNREACH_PORT
 import io.kuicksilver.native.cinterop.KSL_VERIFY_NONE
@@ -328,6 +329,7 @@ class KslConstNativeTest {
         pin("UDP_GET_WAITS", KslConst.UDP_GET_WAITS, KSL_UDP_GET_WAITS)
         pin("UDP_GET_FD2", KslConst.UDP_GET_FD2, KSL_UDP_GET_FD2)
         pin("UDP_MAX_BATCH", KslConst.UDP_MAX_BATCH, KSL_UDP_MAX_BATCH)
+        pin("UDP_WAIT_MAX", KslConst.UDP_WAIT_MAX, KSL_UDP_WAIT_MAX)
         pin("ICMP_PTB_MAX", KslConst.ICMP_PTB_MAX, KSL_ICMP_PTB_MAX)
         pin("UDP_PTB_QUOTE", KslConst.UDP_PTB_QUOTE, KSL_UDP_PTB_QUOTE)
         pin("UNREACH_PORT", KslConst.UNREACH_PORT, KSL_UNREACH_PORT)

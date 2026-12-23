@@ -1383,6 +1383,106 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
     return rc;
 }
 
+/* ---- one thread waits for many sockets (ksl_udp_waiter, as in ksl_udp_recv.c) ---- */
+struct ksl_udp_waiter {
+    SOCKET wake; /* connected to itself (open_wake) */
+    struct sockaddr_in wake_sa;
+    WSAPOLLFD *pf; /* the waiting thread's: the wake socket first, then up to three per socket */
+    uint32_t cap;
+};
+ksl_udp_waiter *ksl_udp_waiter_new(void) {
+    if (!ksl_win_sockets_start(3))
+        return NULL;
+    ksl_udp_waiter *w = calloc(1, sizeof *w);
+    if (!w)
+        return NULL;
+    w->wake = open_wake(&w->wake_sa);
+    if (w->wake == INVALID_SOCKET) {
+        free(w);
+        return NULL;
+    }
+    ksl_live_add(KSL_LIVE_WAKE, 1);
+    return w;
+}
+void ksl_udp_waiter_wake(ksl_udp_waiter *w) {
+    if (!w)
+        return;
+    char b = 1;
+    send(w->wake, &b, 1, 0); /* a full buffer is readable: the wait ends all the same */
+}
+void ksl_udp_waiter_free(ksl_udp_waiter *w) {
+    if (!w)
+        return;
+    ksl_live_add(KSL_LIVE_WAKE, -1);
+    closesocket(w->wake);
+    free(w->pf);
+    free(w);
+}
+static void poll_read(WSAPOLLFD *p, SOCKET s) {
+    p->fd = s;
+    p->events = POLLRDNORM;
+    p->revents = 0;
+}
+int ksl_udp_wait(ksl_udp_waiter *w, ksl_udp *const *us, uint32_t n, uint8_t *ready, int timeout_ms) {
+    if (!w || n > KSL_UDP_WAIT_MAX || (n && (!us || !ready)))
+        return KSL_ERROR;
+    if (w->cap < 3 * n + 1) {
+        WSAPOLLFD *pf = realloc(w->pf, (3 * (size_t)n + 1) * sizeof *pf);
+        if (!pf)
+            return KSL_ERROR;
+        w->pf = pf;
+        w->cap = 3 * n + 1;
+    }
+    WSAPOLLFD *pf = w->pf;
+    ULONG nf = 0;
+    int count = 0, sliced = 0;
+    poll_read(&pf[nf++], w->wake);
+    for (uint32_t i = 0; i < n; i++) {
+        const ksl_udp *u = us[i];
+        ready[i] = !u || KSL_ALOAD(u->closed) || (u->base && KSL_ALOAD(u->base->closed));
+        if (ready[i]) {
+            count++;
+            continue;
+        }
+        poll_read(&pf[nf++], u->fd);
+        if (u->fd4 != INVALID_SOCKET)
+            poll_read(&pf[nf++], u->fd4);
+        if (u->wake != INVALID_SOCKET)
+            poll_read(&pf[nf++], u->wake);
+        else
+            sliced = 1;
+    }
+    int wait = count ? 0 : timeout_ms;
+    if (sliced && (wait < 0 || wait > WAKE_SLICE_MS))
+        wait = WAKE_SLICE_MS;
+    int r = WSAPoll(pf, nf, wait);
+    if (r < 0)
+        return WSAGetLastError() == WSAEINTR ? count : KSL_ERROR;
+    if (r == 0)
+        return count;
+    if (pf[0].revents) {
+        char d[8];
+        while (recv(w->wake, d, sizeof d, 0) > 0) {
+        }
+    }
+    const WSAPOLLFD *p = pf + 1;
+    for (uint32_t i = 0; i < n; i++) {
+        const ksl_udp *u = us[i];
+        if (ready[i])
+            continue;
+        int any = (p++)->revents;
+        if (u->fd4 != INVALID_SOCKET)
+            any |= (p++)->revents;
+        if (u->wake != INVALID_SOCKET)
+            any |= (p++)->revents;
+        if (any) {
+            ready[i] = 1;
+            count++;
+        }
+    }
+    return count;
+}
+
 /* ---- shutdown and close ---- */
 void ksl_udp_shutdown(ksl_udp *u) {
     if (!u || __atomic_exchange_n(&u->closed, 1, __ATOMIC_SEQ_CST))

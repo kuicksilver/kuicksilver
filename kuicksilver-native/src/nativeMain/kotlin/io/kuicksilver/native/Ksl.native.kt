@@ -11,6 +11,7 @@ import cnames.structs.ksl_pkey
 import cnames.structs.ksl_session
 import cnames.structs.ksl_ssl
 import cnames.structs.ksl_udp
+import cnames.structs.ksl_udp_waiter
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.cinterop.*
 import kotlinx.cinterop.*
@@ -25,6 +26,8 @@ public actual object Ksl {
     private fun key(h: Long): CPointer<ksl_key>? = if (h == 0L) null else interpretCPointer(nativeNullPtr + h)
 
     private fun udp(h: Long): CPointer<ksl_udp>? = if (h == 0L) null else interpretCPointer(nativeNullPtr + h)
+
+    private fun udpWaiter(h: Long): CPointer<ksl_udp_waiter>? = if (h == 0L) null else interpretCPointer(nativeNullPtr + h)
 
     private fun echKeys(h: Long): CPointer<ksl_ech_keys>? = if (h == 0L) null else interpretCPointer(nativeNullPtr + h)
 
@@ -1011,6 +1014,30 @@ public actual object Ksl {
     public actual fun udpShutdown(udp: Long): Unit = ksl_udp_shutdown(udp(udp))
 
     public actual fun udpClose(udp: Long): Unit = ksl_udp_close(udp(udp)).also { LeakRegistry.nativeFreed() }
+
+    public actual fun udpWaiterNew(): Long = ksl_udp_waiter_new().h()
+
+    public actual fun udpWait(
+        waiter: Long,
+        udps: LongArray,
+        n: Int,
+        ready: ByteArray,
+        timeoutMs: Int,
+    ): Int {
+        require(n in 0..minOf(udps.size, ready.size)) { "udpWait arrays too small" }
+        return memScoped {
+            val us = allocArray<CPointerVar<ksl_udp>>(n + 1)
+            for (i in 0 until n) us[i] = udp(udps[i])
+            val r = allocArray<UByteVar>(n + 1)
+            val k = ksl_udp_wait(udpWaiter(waiter), us, n.toUInt(), r, timeoutMs)
+            if (k >= 0) for (i in 0 until n) ready[i] = r[i].toByte()
+            k
+        }
+    }
+
+    public actual fun udpWaiterWake(waiter: Long): Unit = ksl_udp_waiter_wake(udpWaiter(waiter))
+
+    public actual fun udpWaiterFree(waiter: Long): Unit = ksl_udp_waiter_free(udpWaiter(waiter)).also { LeakRegistry.nativeFreed() }
 
     public actual fun udpTakeUnreachable(
         udp: Long,

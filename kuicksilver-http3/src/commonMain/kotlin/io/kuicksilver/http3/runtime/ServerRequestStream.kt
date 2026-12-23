@@ -918,7 +918,7 @@ internal class ServerRequestImpl(
         // completing)
         var started: WtSessionImpl? = null
         try {
-            val stream = acceptConnect(Http3Headers(fields))
+            val stream = acceptConnect(headers.withFields(fields))
             session.beforeWtSessionForTest?.invoke()
             return withContext(session.dispatcher) {
                 WtSessionImpl(session, stream, this@ServerRequestImpl.headers, protocol, version!!).also { s ->
@@ -1241,6 +1241,35 @@ internal class ResponseWriterImpl(
     internal suspend fun awaitContentWritten(bytes: Long) {
         pump.join()
         if (handed.value < bytes) throw abandoned ?: session.connectionError()
+    }
+
+    /**
+     * Returns once the FIN of [output], closed by its writer, was sent for the first time, so every byte before it too: from
+     * then on nothing of the stream waits for the peer's flow-control credit. Throws why when it will not be sent (a reset, the
+     * peer's STOP_SENDING, the end of the connection). Waits for good while the peer gives no credit: the caller bounds it.
+     * To call once the content is with the transport ([awaitContentWritten]): a stop that came after the last byte of it was
+     * sent, and met only the FIN, is no failure.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    internal suspend fun awaitFinSent() {
+        pump.join()
+        abandoned?.let {
+            // the peer's stop: what was sent before it decides, below; a stream that does not tell took all the content
+            if (H3Session.transportCause(st.output.closedCause ?: it) !is QuicException.StreamError.Stopped) throw it
+            if (st.sentToConnection() == null) return
+        }
+        val size =
+            try {
+                st.sentFinalSize?.await() ?: return // a stream that does not tell: its output's close has returned
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                throw session.map(e)
+            }
+        // a reset fixes the size too, ours at any time or the one that answers a stop; a stop after all was sent is no failure
+        val cause = st.output.closedCause ?: return
+        val allSent = size == (st.sentToConnection() ?: size)
+        if (!allSent || H3Session.transportCause(cause) is QuicException.StreamError.Reset) throw session.map(cause)
     }
 
     /** Why the pump abandoned the response (set before it ends): [finish] reports it, also once the channel was closed. */

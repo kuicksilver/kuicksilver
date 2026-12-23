@@ -10491,7 +10491,8 @@ DATAGRAM frame is answered `TooLarge`, not sent as a capsule. `CapsuleProtocol.i
 
 Reading pauses while `receiveQueue` capsules (16) wait for the collector, which holds the peer back through flow control,
 so collect `capsules` even when only datagrams matter, or list no `knownTypes`. `send`, `close()` and a falling-back
-`sendDatagram` have no deadline of their own while the peer withholds flow-control credit; cancelling `close()` leaves
+`sendDatagram` have no deadline of their own while the peer withholds flow-control credit (`close()` returns once the FIN
+was sent, behind the last capsule); cancelling `close()` leaves
 the writer running in the connection, so bound them with `withTimeout` and `reset` the stream when it expires. Options:
 [configuration reference](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/configuration.md#low-level). The Capsule Protocol is only available on HTTP/3;
 HTTP/1.1 and HTTP/2 upgrades are not supported. CONNECT-UDP builds on it: [CONNECT-UDP](#connect-udp-experimental).
@@ -10527,7 +10528,8 @@ error=dns_error`, a timeout (`resolveTimeout`, 5 s) 504 with `dns_timeout`. Then
 addresses are refused with 403 and `destination_ip_prohibited` before any socket exists, an IPv4-mapped, NAT64 or 6to4
 address is judged by its IPv4 address, and the socket sends to the very address the filter allowed, so a later DNS answer
 cannot move it. The proxy's own addresses are refused as well (`refuseOwnAddresses`: the address the request's
-connection reached, the listener's own); other addresses of the host (NAT aliases) go to `and UdpTargetFilter.excluding(...)`;
+connection reached, the listener's own); other addresses of the host (NAT aliases) go to `and UdpTargetFilter.excluding(...)`,
+which refuses an IPv4 address in its IPv4-mapped, NAT64 (`64:ff9b::/96`) and 6to4 forms too;
 `UdpTargetFilter.addresses`, `hosts` and `ports` build allow-lists. Only then the socket is opened (`socketFactory`, on a
 wildcard address of the target's family, within `socketOpenTimeout`, 5 s: a family whose socket did not open in time
 counts as failed, and with no family left the answer is 502 `proxy_internal_error`, `details="socket open timed out"`) and
@@ -10548,7 +10550,7 @@ it, or the sender ruled out its addresses) is counted in `stats.packetTooBigFail
 tunnel and `clientPackets` (`RateLimit(50_000, 5_000)`) per client over all its tunnels, a client being its IPv4 address or
 its IPv6 /64 (`clientIpv6Prefix`); `unansweredLimit` (256 payloads a client sends to a target that has not answered yet,
 across its tunnels); `maxTunnels` (4096; one more is 503) and `maxTunnelsPerClient` (64; one more is 429), both with
-`connection_limit_reached`. A target datagram above `linkMtu` bytes is dropped whole, never forwarded cut; an ICMP port
+`connection_limit_reached`. Open tunnels hold no thread each: their sockets wait together, 512 to a thread. A target datagram above `linkMtu` bytes is dropped whole, never forwarded cut; an ICMP port
 unreachable for the target that quotes a payload the tunnel sent closes the tunnel (Linux and Android; a forged or host
 unreachable is ignored and counted in `stats.ignoredUnreachable`). The system resolver runs 16 lookups at once at most,
 4 of one client (a lookup the caller gave up on keeps its thread until it returns); one more is answered 503. The tunnel ends,

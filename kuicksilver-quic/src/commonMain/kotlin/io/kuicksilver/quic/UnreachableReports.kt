@@ -13,7 +13,7 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
  */
 @InternalKuicksilverApi
 public interface UnreachableReports {
-    /** The oldest queued report, or null when none is. One thread at a time. */
+    /** The oldest queued report, or null when none is. One thread at a time, which need not be the receiver's. */
     public fun takeUnreachable(): Unreachable?
 }
 

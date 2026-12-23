@@ -943,7 +943,7 @@ internal suspend fun H3Session.webTransport(
                 if (protocols.isNotEmpty()) add(WtProtocols.AVAILABLE_FIELD to WtProtocols.formatList(protocols))
             }
         val ended = CompletableDeferred<Unit>()
-        val req = r.toBuilder().apply { headers = Http3Headers(fields) }.build()
+        val req = r.toBuilder().apply { headers = r.headers.withFields(fields) }.build()
         // a connection that ended before the CONNECT went out sent nothing of it: the caller may try another connection
         // (CONNECT is not idempotent, RFC 9110 section 9.2.2, so a failure once it may have gone out is never that)
         if (closed.isCompleted) throw connectNotSent("WebTransport CONNECT", closed.getCompleted())

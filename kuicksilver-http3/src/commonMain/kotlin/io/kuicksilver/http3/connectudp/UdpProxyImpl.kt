@@ -33,6 +33,7 @@ import io.kuicksilver.quic.IpFamily
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PacketTooBigSender
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.ReceiveGroup
 import io.kuicksilver.quic.UnreachableReports
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.quic.isRefusedAsTooLarge
@@ -50,8 +51,11 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -126,6 +130,9 @@ internal class UdpProxyImpl(
     val active = MutableStateFlow(0)
     private val lock = Mutex()
     private val clients = HashMap<String, ClientState>()
+
+    /** The tunnels' sockets wait for datagrams together: an open tunnel holds no thread. */
+    internal val receivers = ReceiveGroup()
 
     /** How long a client's state (its rate and its unanswered targets) outlives its last tunnel. */
     internal var clientRetention: Duration = 2.minutes
@@ -415,14 +422,22 @@ internal class UdpProxyImpl(
                         completedWithin(config.resolveTimeout) {
                             try {
                                 Result.success(resolve(h.name, client))
-                            } catch (e: CancellationException) {
-                                throw e
                             } catch (e: Throwable) {
+                                rethrowIfCancelled(e)
                                 Result.failure(e)
                             }
                         } ?: return refuse(request, answered, 504, "dns_timeout")
-                    if (r.exceptionOrNull() is ResolverBusyException) return refuse(request, answered, 503, "dns_error")
-                    val list = r.getOrNull() ?: return refuse(request, answered, 502, "dns_error")
+                    val list =
+                        r.getOrElse { e ->
+                            return when (e) {
+                                is ResolverBusyException -> refuse(request, answered, 503, "dns_error")
+
+                                is TimeoutCancellationException -> refuse(request, answered, 504, "dns_timeout")
+
+                                // the resolver's own
+                                else -> refuse(request, answered, 502, "dns_error")
+                            }
+                        }
                     list.filter { it.size == 4 || it.size == 16 }.ifEmpty { return refuse(request, answered, 502, "dns_error") }
                 }
             }
@@ -710,6 +725,14 @@ internal class UdpProxyImpl(
     }
 }
 
+/**
+ * In a catch around the application's code (a resolver, a socket): throws when this coroutine itself was cancelled. A
+ * CancellationException thrown while it is active is the callee's own (its `withTimeout`, say): a failure like any other.
+ */
+private suspend fun rethrowIfCancelled(e: Throwable) {
+    if (e is CancellationException) currentCoroutineContext().ensureActive()
+}
+
 /** Why a tunnel ended. */
 private enum class End { ClientFin, ClientGone, SocketFailed, Idle, Unreachable }
 
@@ -738,6 +761,9 @@ private class ProxyTunnel(
     private val sendBatch = PacketBatch(1, linkMtu)
     private val receiveBatch = PacketBatch(RECEIVE_BATCH, receiveSlot)
 
+    /** The socket's receiving side: it waits with the other tunnels' sockets, not on a thread of its own. */
+    private val receiver = proxy.receivers.join(io.io)
+
     private fun now(): Long = start.elapsedNow().inWholeNanoseconds
 
     private fun touch() {
@@ -756,27 +782,24 @@ private class ProxyTunnel(
                             try {
                                 capsules.capsules.collect { }
                                 end.complete(End.ClientFin)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
+                            } catch (e: Throwable) {
+                                rethrowIfCancelled(e)
                                 end.complete(End.ClientGone)
                             }
                         },
                         launch {
                             try {
                                 capsules.datagrams.collect { up(it) }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
+                            } catch (e: Throwable) {
+                                rethrowIfCancelled(e)
                                 end.complete(End.SocketFailed)
                             }
                         },
                         launch {
                             try {
-                                down()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
+                                if (down()) end.complete(End.Unreachable)
+                            } catch (e: Throwable) {
+                                rethrowIfCancelled(e)
                                 end.complete(End.SocketFailed)
                             }
                         },
@@ -797,6 +820,7 @@ private class ProxyTunnel(
             io.close()
             withContext(NonCancellable) { finish(why) }
             // every coroutine that used them has ended with the scope
+            receiver.close()
             sendBatch.close()
             receiveBatch.close()
         }
@@ -806,10 +830,8 @@ private class ProxyTunnel(
     private suspend fun finish(why: End?) {
         when (why) {
             End.ClientFin, End.Idle -> {
-                // completedWithin: a close that finished as the bound fires is not followed by a reset
-                val done = completedWithin(proxy.closeTimeout) { runCatching { capsules.close() } }
-                if (done == null) impl.reset(Http3ErrorCode.CONNECT_ERROR)
-                if (why == End.Idle) impl.stopSending(Http3ErrorCode.NO_ERROR)
+                val ended = closeOrReset(capsules, impl, proxy.closeTimeout)
+                if (ended && why == End.Idle) impl.stopSending(Http3ErrorCode.NO_ERROR)
             }
 
             End.ClientGone -> {
@@ -832,22 +854,37 @@ private class ProxyTunnel(
      * can forge them, guessing only the socket's port, so a report ends the tunnel only when it is a port unreachable for
      * this tunnel's target address and port whose quote carries the start of a payload the tunnel sent lately (RFC 8085
      * section 5.2). A host unreachable (often transient, a route that comes back) and a report quoting the headers only are
-     * ignored and counted. Polled every [UdpProxyImpl.unreachablePoll]; true when one ends the tunnel. Other sockets report
-     * none: an unconnected socket is told nothing on Apple platforms, Windows and the portable sockets.
+     * ignored and counted. Looked for after every receive ([down]), and every [UdpProxyImpl.unreachablePoll] here; true when
+     * one ends the tunnel. Other sockets report none: an unconnected socket is told nothing on Apple platforms, Windows and
+     * the portable sockets.
      */
     private suspend fun unreachable(): Boolean {
-        val reports = io.io as? UnreachableReports ?: return false
-        val sent = sent ?: return false
+        if (sent == null) return false
         while (true) {
             delay(proxy.unreachablePoll)
+            if (reportedUnreachable()) return true
+        }
+    }
+
+    /** One of [down] and [unreachable] takes the reports at a time ([UnreachableReports.takeUnreachable] wants one thread). */
+    private val takingReports = AtomicBoolean(false)
+
+    /** Judges the reports queued so far; true when one ends the tunnel. */
+    private fun reportedUnreachable(): Boolean {
+        val reports = io.io as? UnreachableReports ?: return false
+        val sent = sent ?: return false
+        if (!takingReports.compareAndSet(expectedValue = false, newValue = true)) return false // the other one judges them
+        try {
             while (true) {
-                val r = reports.takeUnreachable() ?: break
+                val r = reports.takeUnreachable() ?: return false
                 if (r.destination.sameIpAs(target) && r.destination.port == target.port && r.port && sent.matches(r.quote)) {
                     proxy.count(proxy.closedUnreachable)
                     return true
                 }
                 proxy.count(proxy.ignoredUnreachable)
             }
+        } finally {
+            takingReports.store(false)
         }
     }
 
@@ -880,6 +917,7 @@ private class ProxyTunnel(
         sendBatch.setLength(0, len)
         sendBatch.setAddress(0, target)
         sendBatch.setEcn(0, Ecn.NotEct)
+        sent?.record(d, n, len, now()) // before the send: its report can be there before the send returns
         // the batch holds this one payload, so a refusal is that payload's: it is dropped alone, the next HTTP datagram is a
         // send of its own. Section 5 carries "the unmodified payload": one the path or link cannot carry whole is dropped, not
         // fragmented, and the socket stays usable; any other failure ends the tunnel (section 3.1). A refusal is neither
@@ -891,18 +929,17 @@ private class ProxyTunnel(
                 throw e
             } catch (e: Throwable) {
                 if (!isRefusedAsTooLarge(e)) throw e
+                sent?.forgetLatest()
                 proxy.count(proxy.refusedAsTooLarge)
                 return
             }
         // the accelerated socket skips a refused slot without throwing, and counts it as sent
         if (accepted > 0 && (io.io as? EmsgsizeReports)?.takeEmsgsize()?.let { it > 0 } == true) {
+            sent?.forgetLatest()
             proxy.count(proxy.refusedAsTooLarge)
             return
         }
-        if (accepted == 1) {
-            sent?.record(d, n, len)
-            proxy.count(proxy.toTargets)
-        }
+        if (accepted == 1) proxy.count(proxy.toTargets) else sent?.forgetLatest()
         answer.sent.incrementAndFetch()
         touch()
     }
@@ -937,12 +974,16 @@ private class ProxyTunnel(
         }
     }
 
-    /** Datagrams from the socket: only the target's (section 3.1), each one an HTTP datagram with Context ID 0. */
-    private suspend fun down() {
+    /**
+     * Datagrams from the socket: only the target's (section 3.1), each one an HTTP datagram with Context ID 0. True once the
+     * socket reported the target unreachable ([unreachable]), false when the client's stream takes no more.
+     */
+    private suspend fun down(): Boolean {
         val batch = receiveBatch
         while (true) {
             batch.count = 0
-            io.io.receive(batch)
+            receiver.receive(batch)
+            if (reportedUnreachable()) return true
             for (i in 0 until batch.count) {
                 val from = batch.address(i)
                 // "it MUST validate the IP source address and UDP source port on received packets"
@@ -973,7 +1014,7 @@ private class ProxyTunnel(
                     }
 
                     is DatagramSendResult.Closed -> {
-                        return
+                        return false
                     }
 
                     else -> {
