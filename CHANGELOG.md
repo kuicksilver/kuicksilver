@@ -202,6 +202,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   a writer that cancels its own channel) fails the call with an `IOException` that carries the cancellation, over HTTP/1.1,
   HTTP/2 and HTTP/3 alike. Over HTTP/2 it looked like a cancelled call; a writer that cancelled its channel over HTTP/1.1 was
   reported nowhere. The response is cut, as before.
+- Ktor server: a response to an HTTP/1.0 request says `Connection: keep-alive` whenever the connection goes on after it: also
+  the 500 that replaces a final 1xx, a response with a `Connection` field of the application's, and one to a request that
+  lists `keep-alive` among other options (RFC 9112 section 9.3).
 - Ktor client: with `http3 { earlyData { enabled } }` a resumed HTTP/3 connection no longer goes to an address that never
   answered. The first address of the name (IPv6 as a rule) could send 0-RTT and won the address race before the server had
   said anything, so on a host whose IPv6 leads nowhere every request after a reconnect waited for the connect timeout and
