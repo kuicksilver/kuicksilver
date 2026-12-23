@@ -182,6 +182,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: with `http3 { earlyData { enabled } }` a resumed HTTP/3 connection no longer goes to an address that never
+  answered. The first address of the name (IPv6 as a rule) could send 0-RTT and won the address race before the server had
+  said anything, so on a host whose IPv6 leads nowhere every request after a reconnect waited for the connect timeout and
+  failed (`H3Only`) or fell back to TCP. Now only an address that completed a handshake before on this network is used
+  without a race, and one that stayed silent goes last (RFC 8305 section 4, RFC 6724 section 6 Rule 1).
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

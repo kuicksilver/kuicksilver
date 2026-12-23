@@ -2053,6 +2053,11 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.theDnsResolvesTheOriginOverHttp3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.theDnsResolvesTheOriginOverTcp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.theRaceAsksTheDnsOnce
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.aResumedConnectionGoesToTheAddressThatAnswered
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.everyReconnectGoesEarly
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.negative_aCallCancelledDuringTheRaceLeavesNoConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.negative_aNewNetworkTrustsNoAddressBeforeItAnswered
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.negative_anAddressThatStoppedAnsweringIsRacedAgain
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.aWebTransportSessionGoesThroughAnEchRecordEndpoint
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.acceptedOverHttp3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.configListKeysAreComparedAsHostNames
@@ -3509,6 +3514,12 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3FailureFa
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3WebSocketStreamEndTest.aWholeStreamNotCutGetsAFin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3WebSocketStreamEndTest.negative_aSessionCutByTheCloseWaitWithFramesQueuedIsReset
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.H3WebSocketStreamEndTest.negative_aWriterThatEndedInsideAFrameIsReset
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.aFailureEndsTheTrustAndNothingElse
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.anotherPortIsAnotherAddress
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.negative_anEarlyConnectionThatFailedIsNotTrustedBeforeItsWatcherRan
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.negative_anUnknownAddressIsNeitherTrustedNorAvoided
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.negative_theOldestAddressesAreForgottenPastTheBound
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.silenceEndsWithAnAnswerOrItsTime
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffConcurrencyTest.marksAndClearsOnEightThreadsAtOnceKeepEveryHost
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.aPeriodEndsWhenItsClockPassesIt
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.clearForgetsOneHost
@@ -3718,7 +3729,9 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTe
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.negative_webSocketExtensionNamesTrimOwsOnly
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.randomListsReadBackAsTheirTokens
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.aFirstWaitsTheResolutionDelayForAaaa
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.aReachableIpv6AddressStartsAtOnceBeforeAnUnreachableOne
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.aaaaFirstStartsIpv6AtOnceWithoutWaitingForA
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.anUnreachableIpv6AddressGoesAfterIpv4
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.brokenIpv6FallsBackToIpv4AfterTheAttemptDelay
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.cancellingTheRaceCancelsTheLookups
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.failedAaaaCountsAsNegative
@@ -3728,6 +3741,8 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeball
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.negativeAaaaWithinTheDelayStartsIpv4AtOnce
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.negative_aFailureWithin10msWaitsForTheGap
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.negative_aForeignCancellationOfAnAttemptIsAFailure
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.negative_anUnreachableAddressDoesNotWaitOnAnIpv6OnlyNetwork
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.negative_anUnreachableAddressIsStillTriedWhenNothingElseWorks
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.negative_nat64AsksAAtOnceWhenEveryIpv6AttemptFailed
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.negative_noAddressesFailsWithTheLookupFailuresUnchanged
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.negative_slowAaaaDoesNotHoldIpv4PastTheResolutionDelay

@@ -54,7 +54,8 @@ val client = HttpClient(Kuicksilver) {
   are repeated once on the same connection after its handshake. Neither counts in the diagnostics' `attempts`.
 - The fallback stays intact. A 0-RTT connection wins the race against TCP at once only on a network where QUIC was
   already seen working; elsewhere it must complete its handshake first, so a network that drops UDP loses nothing. The
-  connect timeout bounds its handshake: a request sent early on a path that went dark fails then and goes over TCP. A
+  same holds for each address of the server's name: early data goes only to one that completed a handshake before on this
+  network ([Happy Eyeballs](client.md#happy-eyeballs)). The connect timeout bounds its handshake: a request sent early on a path that went dark fails then and goes over TCP. A
   request that waited for the handshake was never sent when the handshake fails, and goes over TCP like any other.
 - Each ticket is checked against the current `tls { trust }` before use, and all of them are dropped when the client
   closes. Nothing is written to disk.

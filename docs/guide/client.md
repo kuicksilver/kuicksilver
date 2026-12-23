@@ -459,9 +459,11 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another.
 - **HTTP/3.** QUIC handshakes race over the addresses in the same way, so a family that drops UDP costs one attempt
   delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. With `http3 { earlyData { enabled } }` and a
-  session ticket for the server, the first address of the order can send 0-RTT at once and is used without a race:
-  its requests go out early, and if its handshake then fails they fail and fall back as any HTTP/3 failure does; the
-  other addresses are not tried for that setup. When every address fails, a server's CONNECTION_REFUSED counts as a
+  session ticket for the server, an address that completed a QUIC handshake before on this network can send 0-RTT at once
+  and is used without a race: its requests go out early, and if its handshake then fails they fail and fall back as any
+  HTTP/3 failure does, and the next setup races the addresses again. Any other address has to complete its handshake to
+  win, and one that sent nothing back while another answered goes last for 5 minutes. A network change forgets both, when
+  the engine sees it (`network { networkId }` or `http3 { migration }`). When every address fails, a server's CONNECTION_REFUSED counts as a
   refusal (no broken mark) only when every address refused. The [h3/h1 race](client-http3.md#racing-and-fallback) runs on top: each
   side races the addresses of the request's one resolution. An `Alt-Svc` alternative's host and an HTTPS record's
   endpoint are raced the same way, and [connection migration](client-http3.md#connection-migration) follows the connection that won.
