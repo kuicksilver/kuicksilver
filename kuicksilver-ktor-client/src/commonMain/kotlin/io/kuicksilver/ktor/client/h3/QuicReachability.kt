@@ -23,8 +23,8 @@ internal data class QuicPath(
  * What the pool's QUIC setups learned about the addresses they went to. RFC 8305 section 4: "This historical data MUST NOT
  * be used across different network interfaces and SHOULD be flushed whenever a device changes the network to which it is
  * attached". It is kept by [QuicPath], so an address reached from another source is a new one whether or not the engine is
- * told of networks; and a new network, when it is told, gets a new instance, while a setup writes to the one it started
- * with, so an attempt that outlives the change says nothing about the new network. Kept for clients with 0-RTT only
+ * told of networks; and a new network, when it is told, gets a new instance: a setup writes to the one it started with, so
+ * an attempt that outlives the change says nothing about the new network, and reads nothing from it any more ([end]). Kept for clients with 0-RTT only
  * ([H3Pool]).
  *
  * - [answers]: a QUIC handshake with the address completed. Only there may a resumed connection be handed out before its
@@ -36,50 +36,90 @@ internal data class QuicPath(
 internal class QuicReachability(
     private val clock: () -> Long,
 ) {
-    /** An address: [answered] when its handshake completed, else until when it counts as silent. */
+    /** A path: [answered] when its handshake completed, else until when it counts as silent. */
     private class Seen(
         val answered: Boolean,
         val silentUntil: Long = 0,
-        /** Whether the connection handed out early last ended before its handshake completed; null: none is under way. */
-        val earlyFailed: (() -> Boolean)? = null,
+        /** The connections handed out early whose handshakes are not known to be over. */
+        val early: List<Early> = emptyList(),
+    )
+
+    /** A connection handed out before its handshake completed; [failed]: whether it ended before that. */
+    class Early(
+        val failed: () -> Boolean,
     )
 
     private val seen = SharedMap<QuicPath, Seen>()
 
-    private fun put(
+    /** Set when the network is gone: a setup that began before that must not take the old network's word for the new one. */
+    @kotlin.concurrent.Volatile
+    private var over = false
+
+    /** The network changed: nothing is known any more. */
+    fun end() {
+        over = true
+    }
+
+    private inline fun put(
         a: QuicPath,
-        s: Seen,
+        s: (Seen?) -> Seen,
     ) = seen.update { m ->
         val next = LinkedHashMap(m)
-        next.remove(a) // the latest last: the oldest is dropped first
-        next[a] = s
+        val old = next.remove(a) // the latest last: the oldest is dropped first
+        next[a] = s(old)
         while (next.size > MAX_ADDRESSES) next.remove(next.keys.first())
         next
     }
 
-    /** A QUIC handshake with [a] completed. */
-    fun answered(a: QuicPath) = put(a, Seen(answered = true))
+    /**
+     * A QUIC handshake with [a] completed, that of the connection [of] when it was handed out early. It outweighs the
+     * connections that failed before it; one still in its handshake may yet fail.
+     */
+    fun answered(
+        a: QuicPath,
+        of: Early? = null,
+    ) = put(a) { old -> Seen(answered = true, early = old?.early.orEmpty().filter { it !== of && !it.failed() }) }
 
     /**
      * A connection to [a] was handed out before its handshake completed. [failed] is asked by every later setup: a request
-     * can see that connection fail, and the next one start, before a coroutine watching the handshake ran.
+     * can see that connection fail, and the next one start, before a coroutine watching the handshake ran. Several may be
+     * under way at once (setups of different origins). Its end is told with [answered] or [failed].
      */
     fun handedOutEarly(
         a: QuicPath,
         failed: () -> Boolean,
-    ) = put(a, Seen(answered = true, earlyFailed = failed))
+    ): Early {
+        val e = Early(failed)
+        // an address that lost its trust since this attempt began does not get it back from an attempt that proved nothing
+        seen.update { m ->
+            val s = m[a]
+            if (s?.answered == true) m + (a to Seen(answered = true, early = s.early + e)) else m
+        }
+        return e
+    }
 
-    /** A connection to [a] that was handed out early failed its handshake: the next setup races it again. */
-    fun failed(a: QuicPath) = seen.update { if (it[a]?.answered == true) it - a else it }
+    /** The connection [of] to [a], handed out early, failed its handshake: the next setup races the address again. */
+    fun failed(
+        a: QuicPath,
+        of: Early,
+    ) = seen.update { if (it[a]?.early?.contains(of) == true) it - a else it }
 
     /** An attempt at [a] got no packet while another address answered. */
-    fun wasSilent(a: QuicPath) = put(a, Seen(answered = false, silentUntil = clock() + SILENT_MILLIS))
+    fun wasSilent(a: QuicPath) = put(a) { Seen(answered = false, silentUntil = clock() + SILENT_MILLIS) }
 
     /** Whether a handshake with [a] completed, and no later one failed. */
-    fun answers(a: QuicPath): Boolean = seen.load()[a]?.let { it.answered && it.earlyFailed?.invoke() != true } == true
+    fun answers(a: QuicPath): Boolean = !over && seen.load()[a]?.let { s -> s.answered && s.early.none { it.failed() } } == true
 
     /** Whether [a] counts as unreachable now. */
-    fun silent(a: QuicPath): Boolean = seen.load()[a]?.let { !it.answered && it.silentUntil > clock() } == true
+    fun silent(a: QuicPath): Boolean = !over && seen.load()[a]?.let { !it.answered && it.silentUntil > clock() } == true
+
+    /** Tests: the connections to [a] whose handshakes are not known to be over, which this keeps. */
+    internal fun earlyForTest(a: QuicPath): Int =
+        seen
+            .load()[a]
+            ?.early
+            .orEmpty()
+            .size
 
     companion object {
         /** How long a silent address goes last: as the first period of a broken alternative. */
@@ -135,21 +175,25 @@ internal class QuicPaths(
     fun mayResume(a: TcpAddress): Boolean = mayGoEarly(a) || received.load().values.none { it.path?.let(reachable::answers) == true }
 
     /** [QuicReachability.answered] for [a]'s path. */
-    fun answered(a: TcpAddress) {
-        pathTo(a)?.let(reachable::answered)
+    fun answered(
+        a: TcpAddress,
+        of: QuicReachability.Early? = null,
+    ) {
+        pathTo(a)?.let { reachable.answered(it, of) }
     }
 
     /** [QuicReachability.handedOutEarly] for [a]'s path. */
     fun handedOutEarly(
         a: TcpAddress,
         failed: () -> Boolean,
-    ) {
-        pathTo(a)?.let { reachable.handedOutEarly(it, failed) }
-    }
+    ): QuicReachability.Early? = pathTo(a)?.let { reachable.handedOutEarly(it, failed) }
 
     /** [QuicReachability.failed] for [a]'s path. */
-    fun failed(a: TcpAddress) {
-        pathTo(a)?.let(reachable::failed)
+    fun failed(
+        a: TcpAddress,
+        of: QuicReachability.Early,
+    ) {
+        pathTo(a)?.let { reachable.failed(it, of) }
     }
 
     /** [QuicReachability.wasSilent] for [a]'s path. */

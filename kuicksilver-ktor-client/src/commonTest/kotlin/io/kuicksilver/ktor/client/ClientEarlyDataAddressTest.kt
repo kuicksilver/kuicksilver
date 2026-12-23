@@ -14,17 +14,26 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.http3.Http3Endpoint
+import io.kuicksilver.ktor.client.h3.QuicPath
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.ipLiteral
+import io.kuicksilver.tls.ServerTlsOverride
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** 0-RTT and the address race (RFC 8305) of a name whose first address never answers QUIC, as on a host without IPv6. */
@@ -32,20 +41,38 @@ class ClientEarlyDataAddressTest {
     private val loopback6 = TcpAddress(ByteArray(16).also { it[15] = 1 }, 0)
     private val loopback4 = TcpAddress(byteArrayOf(127, 0, 0, 1), 0)
 
+    /** The [address] at [url]'s port as the client knows it: every destination is its own source here. */
+    private fun path(
+        address: TcpAddress,
+        url: String,
+    ) = QuicPath(address.withPort(url.substringAfterLast(':').removeSuffix("/").toInt()), address)
+
+    private val HttpClient.pool get() = (engine as KuicksilverEngine).h3
+
+    /** Waits for what another coroutine is about to do; the test's own bound ends it. */
+    private suspend fun until(done: () -> Boolean) = withContext(Dispatchers.Default) { while (!done()) yield() }
+
     /**
-     * A server on 127.0.0.1 and a socket that swallows everything on ::1 at the same port, a name that has both addresses,
-     * and an `H3Only` client with 0-RTT whose first connection got a ticket and is closed. [tried] is every address a
-     * connection attempt went to, in order.
+     * A server on 127.0.0.1 and a socket that swallows everything on ::1 at the same port, [names] that have both addresses,
+     * and an `H3Only` client with 0-RTT whose first connection to each got a ticket and is closed. [block] gets the first
+     * name's URL, and in `tried` every address a connection attempt went to, in order. [ios]: the client's sockets.
      */
     private fun resumedBehindASilentAddress(
         source: (TcpAddress) -> TcpAddress? = { it },
+        names: List<String> = listOf("server.test"),
+        ios: FaultyIos = FaultyIos(),
+        timeout: Duration = 5.seconds,
         block: suspend (HttpClient, String, tried: MutableList<String>) -> Unit,
     ) = h3Test {
         if (!ipv6LoopbackAvailable()) return@h3Test skipTest("no IPv6 loopback")
         val (server, silent, port) =
             bindOnSamePort(
                 { p ->
-                    testServer(port = p, configure = { http3 { earlyData { enabled = true } } }) {
+                    testServer(
+                        port = p,
+                        configure = { http3 { earlyData { enabled = true } } },
+                        tls = { tls { sniSelector = { ServerTlsOverride(ClientFixtures.identity()) } } },
+                    ) {
                         routing { get("/") { call.respondText("ok") } }
                     }.let { (s, bound) -> s to bound }
                 },
@@ -56,20 +83,23 @@ class ClientEarlyDataAddressTest {
         val tried = ArrayList<String>()
         try {
             testClient(Http3Discovery.H3Only, engine = {
-                connectTimeout = 5.seconds
-                http3 { earlyData { enabled = true } }
+                connectTimeout = timeout
+                http3 {
+                    earlyData { enabled = true }
+                    endpointIoForTest = { local -> ios.open(local) }
+                }
                 familyResolverForTest = { _, v6 -> listOf(if (v6) loopback6 else loopback4) }
                 sourceForTest = source
             }).use { c ->
-                val pool = (c.engine as KuicksilverEngine).h3
-                pool.endpointChosenForTest = { remote, _ -> tried += remote.ipLiteral() }
-                val url = "https://server.test:$port/"
-                repeat(2) { assertEquals("ok", c.get(url).bodyAsText()) } // the ticket arrives meanwhile
-                assertEquals(listOf("::1", "127.0.0.1"), tried)
-                assertTrue(pool.ticketsForTest() > 0, "no ticket to resume with")
-                pool.dropConnectionsForTest().forEach { it.close() }
+                c.pool.endpointChosenForTest = { remote, _ -> tried += remote.ipLiteral() }
+                for (name in names) {
+                    repeat(2) { assertEquals("ok", c.get("https://$name:$port/").bodyAsText()) } // the ticket arrives meanwhile
+                }
+                assertEquals(listOf("::1") + names.map { "127.0.0.1" }, tried) // ::1 raced once, then known to be silent
+                assertEquals(names.size, c.pool.ticketsForTest(), "tickets to resume with")
+                c.pool.dropConnectionsForTest().forEach { it.close() }
                 tried.clear()
-                block(c, url, tried)
+                block(c, "https://${names.first()}:$port/", tried)
             }
         } finally {
             silent.close()
@@ -77,17 +107,67 @@ class ClientEarlyDataAddressTest {
         }
     }
 
+    /**
+     * One request on a new connection, whose path carries nothing until the pool has the connection: only one handed out
+     * before its handshake gets there.
+     */
+    private suspend fun getEarly(
+        c: HttpClient,
+        url: String,
+        ios: FaultyIos,
+    ) = coroutineScope {
+        val handedOut = CompletableDeferred<Unit>()
+        c.pool.attemptConnectedForTest = { handedOut.complete(Unit) }
+        ios.cut()
+        val response = async { c.get(url) }
+        handedOut.await()
+        ios.heal()
+        val r = response.await()
+        assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
+        assertEquals("ok", r.bodyAsText())
+        val conn = c.pool.connectionsForTest().single()
+        conn.quic.awaitHandshake()
+        assertEquals(true, conn.quic.earlyDataAccepted, "resumed with 0-RTT")
+    }
+
     /** The resumed connection goes to the address the first one completed its handshake with, and its request goes early. */
-    @Test fun aResumedConnectionGoesToTheAddressThatAnswered() =
-        resumedBehindASilentAddress { c, url, tried ->
-            val r = c.get(url)
-            assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
-            assertEquals("ok", r.bodyAsText())
+    @Test fun aResumedConnectionGoesToTheAddressThatAnswered() {
+        val ios = FaultyIos()
+        resumedBehindASilentAddress(ios = ios) { c, url, tried ->
+            getEarly(c, url, ios)
             assertEquals(listOf("127.0.0.1"), tried)
-            val conn = (c.engine as KuicksilverEngine).h3.connectionsForTest().single()
-            conn.quic.awaitHandshake()
-            assertEquals(true, conn.quic.earlyDataAccepted, "resumed with 0-RTT")
         }
+    }
+
+    /** Repeated reconnects keep going to the address that answers, early each time. */
+    @Test fun everyReconnectGoesEarly() {
+        val ios = FaultyIos()
+        resumedBehindASilentAddress(ios = ios) { c, url, tried ->
+            repeat(3) {
+                getEarly(c, url, ios)
+                assertEquals("ok", c.get(url).bodyAsText()) // the next ticket arrives meanwhile
+                c.pool.dropConnectionsForTest().forEach { it.close() }
+            }
+            assertEquals(List(3) { "127.0.0.1" }, tried)
+        }
+    }
+
+    /** The next request raced both addresses and got its answer on a connection whose handshake had completed. */
+    private suspend fun racesAgain(
+        c: HttpClient,
+        url: String,
+        tried: MutableList<String>,
+    ) {
+        assertEquals("ok", c.get(url).bodyAsText())
+        assertEquals(listOf("::1", "127.0.0.1"), tried)
+        assertTrue(
+            c.pool
+                .connectionsForTest()
+                .single()
+                .quic.isHandshakeComplete,
+            "handed out before its handshake",
+        )
+    }
 
     /**
      * What was learned on one network says nothing about the next (RFC 8305 section 4, MUST NOT): the addresses race again,
@@ -95,17 +175,16 @@ class ClientEarlyDataAddressTest {
      */
     @Test fun negative_aNewNetworkTrustsNoAddressBeforeItAnswered() =
         resumedBehindASilentAddress { c, url, tried ->
-            val pool = (c.engine as KuicksilverEngine).h3
-            pool.clearResumptionBackoff(null) // what the engine calls on a network change
-            assertEquals("ok", c.get(url).bodyAsText())
-            assertEquals(listOf("::1", "127.0.0.1"), tried)
-            assertTrue(
-                pool
-                    .connectionsForTest()
-                    .single()
-                    .quic.isHandshakeComplete,
-                "handed out before its handshake",
-            )
+            c.pool.clearResumptionBackoff(null) // what the engine calls on a network change
+            racesAgain(c, url, tried)
+        }
+
+    /** The same for a setup that began before the change. */
+    @Test fun negative_aSetupBegunBeforeANetworkChangeTrustsNoAddress() =
+        resumedBehindASilentAddress { c, url, tried ->
+            c.pool.reachabilityForTest.answered(path(loopback6, url))
+            c.pool.beforeSetupForTest = { c.pool.clearResumptionBackoff(null) }
+            racesAgain(c, url, tried)
         }
 
     /** The same when the engine is told of no network: the system sends from another address, so through another interface. */
@@ -113,65 +192,95 @@ class ClientEarlyDataAddressTest {
         val otherInterface = listOf(TcpAddress(ByteArray(16).also { it[15] = 2 }, 0), TcpAddress(byteArrayOf(127, 0, 0, 9), 0))
         var moved = false
         resumedBehindASilentAddress(source = { d -> if (moved) otherInterface.first { it.isIpv6 == d.isIpv6 } else d }) { c, url, tried ->
-            val pool = (c.engine as KuicksilverEngine).h3
             moved = true
-            assertEquals("ok", c.get(url).bodyAsText())
-            assertEquals(listOf("::1", "127.0.0.1"), tried)
-            assertTrue(
-                pool
-                    .connectionsForTest()
-                    .single()
-                    .quic.isHandshakeComplete,
-                "handed out before its handshake",
-            )
+            racesAgain(c, url, tried)
         }
     }
 
     /**
      * An address that answered and then went silent costs the requests of one setup: its 0-RTT connection fails at the
-     * connect timeout, and the next setup races the addresses again instead of trusting it.
+     * connect timeout, and the next setup, of another origin with a ticket of its own, races the addresses again instead of
+     * trusting it, also before the coroutine that watches the failed handshake ran.
      */
     @Test fun negative_anAddressThatStoppedAnsweringIsRacedAgain() =
-        resumedBehindASilentAddress { c, url, tried ->
-            val pool = (c.engine as KuicksilverEngine).h3
-            pool.trustForTest(loopback6.withPort(url.substringAfterLast(':').removeSuffix("/").toInt()))
+        resumedBehindASilentAddress(names = listOf("a.wild.test", "b.wild.test"), timeout = 2.seconds) { c, url, tried ->
+            c.pool.reachabilityForTest.answered(path(loopback6, url))
+            val watcher = CompletableDeferred<Unit>()
+            c.pool.earlyHandshakeOverForTest = { watcher.await() }
             assertFails { c.get(url) }
             assertEquals(listOf("::1"), tried, "the address that answered goes early, alone")
             tried.clear()
+            assertEquals("ok", c.get(url.replace("a.wild", "b.wild")).bodyAsText())
+            assertEquals(listOf("::1", "127.0.0.1"), tried)
+            watcher.complete(Unit)
+        }
+
+    /** What is known of the address does not keep the failed connection. */
+    @Test fun aFailedEarlyConnectionIsForgotten() =
+        resumedBehindASilentAddress(timeout = 1.seconds) { c, url, _ ->
+            val r = c.pool.reachabilityForTest
+            val v6 = path(loopback6, url)
+            r.answered(v6)
+            val watcher = CompletableDeferred<Unit>()
+            c.pool.earlyHandshakeOverForTest = { watcher.await() }
+            assertFails { c.get(url) }
+            assertEquals(1, r.earlyForTest(v6))
+            assertFalse(r.answers(v6))
+            watcher.complete(Unit)
+            until { r.earlyForTest(v6) == 0 }
+            assertFalse(r.answers(v6))
+        }
+
+    /**
+     * An address that stayed silent while the race was won by one that had not answered either is not known to be
+     * unreachable: with the whole network down, every address is silent.
+     */
+    @Test fun negative_anOutageMakesNoAddressSilent() {
+        val ios = FaultyIos()
+        resumedBehindASilentAddress(ios = ios, timeout = 1.seconds) { c, url, tried ->
+            c.pool.clearResumptionBackoff(null)
+            c.pool.reachabilityForTest.answered(path(loopback4, url))
+            ios.cut()
+            assertFails { c.get(url) }
+            assertEquals(listOf("::1", "127.0.0.1"), tried)
+            assertFalse(c.pool.reachabilityForTest.silent(path(loopback6, url)))
+            ios.heal()
+            tried.clear()
+            racesAgain(c, url, tried)
+        }
+    }
+
+    /** Once the connection that won early completes its handshake, the address that stayed silent before it is noted. */
+    @Test fun aSilentAddressIsNotedWhenTheEarlyWinnerAnswers() =
+        resumedBehindASilentAddress { c, url, tried ->
+            c.pool.clearResumptionBackoff(null)
+            c.pool.reachabilityForTest.answered(path(loopback4, url))
             assertEquals("ok", c.get(url).bodyAsText())
             assertEquals(listOf("::1", "127.0.0.1"), tried)
+            until { c.pool.reachabilityForTest.silent(path(loopback6, url)) }
         }
 
-    /** Repeated reconnects keep going to the address that answers, early each time. */
-    @Test fun everyReconnectGoesEarly() =
-        resumedBehindASilentAddress { c, url, tried ->
-            val pool = (c.engine as KuicksilverEngine).h3
-            repeat(3) {
-                repeat(2) { assertEquals("ok", c.get(url).bodyAsText()) }
-                val conn = pool.connectionsForTest().single()
-                conn.quic.awaitHandshake()
-                assertEquals(true, conn.quic.earlyDataAccepted, "reconnect $it")
-                pool.dropConnectionsForTest().forEach { it.close() }
-            }
-            assertEquals(List(3) { "127.0.0.1" }, tried)
-        }
-
-    /** A call cancelled while its resumed attempt waits for the silent address's handshake leaves no connection behind. */
+    /** A call cancelled while its resumed attempt waits for the silent address's handshake closes that connection. */
     @Test fun negative_aCallCancelledDuringTheRaceLeavesNoConnection() =
         resumedBehindASilentAddress { c, url, tried ->
-            val pool = (c.engine as KuicksilverEngine).h3
-            pool.clearResumptionBackoff(null)
-            val attempted = CompletableDeferred<Unit>()
-            pool.endpointChosenForTest = { remote, _ ->
+            c.pool.clearResumptionBackoff(null)
+            val waits = CompletableDeferred<Unit>()
+            c.pool.raceAwaitsHandshakeForTest = { waits.complete(Unit) }
+            val endpoint = CompletableDeferred<Http3Endpoint>()
+            c.pool.endpointChosenForTest = { remote, ep ->
                 tried += remote.ipLiteral()
-                attempted.complete(Unit)
+                endpoint.complete(ep)
             }
             coroutineScope {
                 val call = launch { c.get(url) }
-                attempted.await()
+                waits.await()
+                val ep = endpoint.await()
+                val before = ep.stats.handshakesFailedOther
                 call.cancelAndJoin()
+                until { ep.stats.handshakesFailedOther > before }
             }
-            assertEquals(emptyList(), pool.connectionsForTest())
+            assertEquals(listOf("::1"), tried)
+            assertEquals(emptyList(), c.pool.connectionsForTest())
             assertEquals("ok", c.get(url).bodyAsText()) // the next call sets up its own
         }
 
@@ -194,7 +303,7 @@ class ClientEarlyDataAddressTest {
                 familyResolverForTest = { _, v6 -> if (v6) emptyList() else answer }
                 sourceForTest = source
             }).use { c ->
-                val pool = (c.engine as KuicksilverEngine).h3
+                val pool = c.pool
                 pool.endpointChosenForTest = { remote, _ -> tried += remote.ipLiteral() }
                 val url = "https://server.test:$port/"
                 repeat(2) { assertEquals("ok", c.get(url).bodyAsText()) } // the ticket arrives meanwhile
@@ -214,7 +323,7 @@ class ClientEarlyDataAddressTest {
         resumedWithANewAddressInFront { c, url, tried ->
             assertEquals("ok", c.get(url).bodyAsText())
             assertEquals(listOf("127.0.0.1"), tried)
-            val conn = (c.engine as KuicksilverEngine).h3.connectionsForTest().single()
+            val conn = c.pool.connectionsForTest().single()
             conn.quic.awaitHandshake()
             assertEquals(true, conn.quic.earlyDataAccepted, "resumed with 0-RTT")
         }
@@ -227,7 +336,7 @@ class ClientEarlyDataAddressTest {
         }) { c, url, tried ->
             assertEquals("ok", c.get(url).bodyAsText())
             assertEquals(listOf("127.0.0.2", "127.0.0.1"), tried)
-            val conn = (c.engine as KuicksilverEngine).h3.connectionsForTest().single()
+            val conn = c.pool.connectionsForTest().single()
             conn.quic.awaitHandshake()
             assertEquals(true, conn.quic.earlyDataAccepted, "resumed with 0-RTT")
         }
