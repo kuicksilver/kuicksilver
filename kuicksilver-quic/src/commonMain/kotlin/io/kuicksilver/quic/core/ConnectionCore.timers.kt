@@ -259,7 +259,7 @@ internal class ConnectionLossListener(
                 if (f.flags and SentFrames.PMTU_PROBE !=
                     0
                 ) {
-                    m.onProbeAcked(p.size, p.pn, core.now)
+                    m.onProbeAcked(p.size, p.pn, core.now, p.datagramSeq)
                     if (m.current != path.mtu) core.setMtu(path, m.current)
                 } else if (m.onPacketAcked(p.datagramSize, p.datagramSeq)) {
                     core.setMtu(path, m.current) // a black-hole verdict the late ACK disproved

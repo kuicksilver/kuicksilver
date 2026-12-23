@@ -893,6 +893,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: a datagram of the largest size (`maxDatagramSize`) leaves also while the connection reports many ACK ranges (after
   losses in the other direction). It waited until the ranges were fewer; the ranges that only repeat what was
   acknowledged now leave it its room (RFC 9000 section 13.2.3).
+- QUIC: a connection that sends only datagrams keeps its path MTU when single packets are lost. Three lost packets above
+  1200 bytes, however far apart, put the MTU back to 1200 for 60 seconds unless a packet of exactly the path MTU was
+  acknowledged in between, and a packet with a datagram never fills it. An acknowledged packet at least as large as the
+  lost one now counts (RFC 8899 section 4.3).
 - QUIC: data beyond the final size of a stream, or a reset with another final size, is FINAL_SIZE_ERROR also after
   the stream was closed (RFC 9000 section 4.5 SHOULD), for the 64 streams retired most recently; such frames were
   ignored. Late retransmissions within the final size are still ignored.

@@ -6397,12 +6397,15 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathValidationOrderTest
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aLaterVerdictKeepsTheNewerStateToUndo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aOneStepRangeIsNarrowedNotAbandoned
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aProbeSentBeforeTheDropChangesNothing
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_anAcknowledgedProbeSettlesEarlierLosses
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_anEmptyRangeEndsTheSearch
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_blackHoleCounting
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_blackHoleVerdictAndItsUndo
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_deliveredSmallerPacketsHideNoBlackHole
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_emsgsizeSettlesOnlyTheProbeInFlight
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_finalProbeOfTheTopEndsTheSearch
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_lateAckOfASettledProbeRaisesTheSize
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_lossesAmongDeliveredPacketsBelowTheSizeInUseAreNoBlackHole
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_lostProbeMemory
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_maxProbesLostEndsThatSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_packetTooBigAtTheBaseEndsTheSearch
@@ -6411,6 +6414,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negativ
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_peerMaxUdpPayloadSizeOnlyLowersTheRange
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_probeTimerAndItsFloor
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_theFirstLostPacketAcknowledgedAfterAllDisprovesTheBlackHole
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.theBlackHoleCountFollowsItsDefinition
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudStartResumptionTest.aPacketTooBigAboutACoalescedDatagramIsAccepted
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudStartResumptionTest.negative_aClientZeroRttStartAboveTheLinkFallsBackAlthoughEveryPacketIsSmall
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudStartResumptionTest.negative_aServerStartAboveTheLinkFallsBackOnAResumedHandshake
@@ -6443,6 +6447,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.ccNotifiedOnM
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.congestionBurstDoesNotFallBack
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.emsgsizeOnProbeCountsAsLost
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.mtuUpdatedEventAndStats
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.negative_aDatagramFlowKeepsItsMtuUnderRandomLoss
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.negative_aLateAckOfAProbeSentBeforeABlackHoleVerdictRaisesNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.negative_aLateAckOfTheOldSizeAfterTheDropStoodRestoresItAndSuspendsPtbs
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.negative_aLostProbeFailsNoEarlierThanOneSecondAfterItWasSent
