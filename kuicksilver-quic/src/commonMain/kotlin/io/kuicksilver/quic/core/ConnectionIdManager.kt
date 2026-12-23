@@ -787,7 +787,10 @@ internal class ConnectionIdManager(
         return true
     }
 
-    /** True when the frame was a repeat of a known sequence number (a glitch when it is not a retransmission). */
+    /**
+     * True when the frame repeated a known sequence number and changed nothing (a glitch when it is not a retransmission); one that raised
+     * Retire Prior To retired our IDs below it, so it is no repeat.
+     */
     fun onNewConnectionId(
         seq: Long,
         retire: Long,
@@ -804,7 +807,7 @@ internal class ConnectionIdManager(
         // with a different Stateless Reset Token field value or a different Sequence Number field value, or if a sequence number is
         // used for different connection IDs, the endpoint MAY treat that receipt as a connection error of type PROTOCOL_VIOLATION"
         // (quic-go, picoquic). Checked against the active IDs, the handshake's included, before Retire Prior To removes any; only
-        // the same frame again ("MUST NOT be treated as a connection error") is a repeat
+        // the same ID again ("MUST NOT be treated as a connection error") is a repeat
         var existing: Peer? = null
         for (i in peer.indices) {
             val p = peer[i]
@@ -828,8 +831,11 @@ internal class ConnectionIdManager(
                 )
             }
         }
-        if (existing != null) return true
-        if (retire > retirePriorTo) {
+        // section 5.1.2: "Upon receipt of an increased Retire Prior To field, the peer MUST stop using the corresponding connection IDs
+        // and retire them", also when it comes with an ID we know: a peer that sends a lost frame again fills in its current value
+        // (quinn, picoquic). [seq] itself is never below [retire] (FrameDecoder refuses that, section 19.15)
+        val raised = retire > retirePriorTo
+        if (raised) {
             retirePriorTo = retire
             val it = peer.iterator()
             while (it.hasNext()) {
@@ -841,7 +847,8 @@ internal class ConnectionIdManager(
                 }
             }
         }
-        if (retiredPeerSeqs.contains(seq)) return true // we retired it already: a retransmission that crossed our RETIRE
+        if (existing != null) return !raised
+        if (retiredPeerSeqs.contains(seq)) return !raised // we retired it already: a retransmission that crossed our RETIRE
         if (seq < retirePriorTo || seq < retiredPeerFloor) {
             queueRetire(seq)
             return false

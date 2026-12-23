@@ -258,13 +258,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-10"></a>3.10 Parsing errors and memory
 
-<details><summary>78 controls in 32 test classes</summary>
+<details><summary>79 controls in 32 test classes</summary>
 
 - `AckTrackerTest`: `negative_packetAtTheAcknowledgedAckFloorIsADuplicate`
 - `AlpnExtensionAlertTest`: `negative_aMalformedAlpnExtensionIsDecodeErrorWithOrWithoutTheFallback`
 - `CertificatePemTest`: `negative_derLengthPastIntMaxIsMalformed`
 - `CidGapsTest`: `negative_retireConnectionIdChecks`, `negative_sequenceNumberReusedForAnotherIdIsProtocolViolation`
-- `ConnectionIdTest`: `negative_newCidFromZeroLengthCidPeer`, `negative_newCidRepeatingAnIdItRetiresIsProtocolViolation`, `negative_newCidRepeatingTheHandshakeIdIsProtocolViolation`, `negative_newCidSameIdOtherSequenceIsProtocolViolation`, `negative_newCidSameSequenceOtherTokenIsProtocolViolation`, `negative_retireOfIssuedButUnsentId`, `negative_retireOfThePacketsOwnDcidIsProtocolViolation`
+- `ConnectionIdTest`: `negative_aRaisedRetirePriorToWithAnotherTokenRetiresNothing`, `negative_newCidFromZeroLengthCidPeer`, `negative_newCidRepeatingAnIdItRetiresIsProtocolViolation`, `negative_newCidRepeatingTheHandshakeIdIsProtocolViolation`, `negative_newCidSameIdOtherSequenceIsProtocolViolation`, `negative_newCidSameSequenceOtherTokenIsProtocolViolation`, `negative_retireOfIssuedButUnsentId`, `negative_retireOfThePacketsOwnDcidIsProtocolViolation`
 - `DrainingSendsNothingTest`: `negative_heldPacketsBehindAReplayedCloseAreNotProcessed`
 - `EndpointCoreTest`: `negative_lengthMismatchWithEndpointRejected`
 - `FlowControlTest`: `negative_aCreditNearTheEndOfTheVarintRangeIsClamped`, `negative_floorAndConnectionWindowRaisesAreClampedToo`

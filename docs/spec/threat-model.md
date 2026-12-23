@@ -328,7 +328,7 @@ the ksl live-object counters stay flat over 600 corpus inputs.
 | `http3.qpackDecode` | 2 | 0.69 | 37,679,540 | 504 / 1910 | 282 | none |
 | `ksl.parsers` | 3 | 1.03 | 2,936,164 | 346 / 346 | 34 | none |
 
-- **Negative controls by name:** 78 further controls: see [controls §3.10](threat-model-controls.md#s3-10).
+- **Negative controls by name:** 79 further controls: see [controls §3.10](threat-model-controls.md#s3-10).
 
 ### 3.11 Supply chain
 

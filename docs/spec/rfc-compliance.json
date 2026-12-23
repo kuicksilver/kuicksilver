@@ -4943,6 +4943,30 @@
        ]
       },
       {
+       "name": "ConnectionIdTest.aRaisedRetirePriorToInARepeatedFrameRetires",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ConnectionIdTest.kt"
+       ]
+      },
+      {
+       "name": "ConnectionIdTest.aRaisedRetirePriorToWithAnIdWeRetiredRetiresWhatIsBelow",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ConnectionIdTest.kt"
+       ]
+      },
+      {
+       "name": "ConnectionIdTest.negative_aRaisedRetirePriorToWithAnotherTokenRetiresNothing",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ConnectionIdTest.kt"
+       ]
+      },
+      {
+       "name": "ConnectionIdTest.aRaisedRetirePriorToInARepeatedFrameMovesTheConnectionToThatId",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ConnectionIdTest.kt"
+       ]
+      },
+      {
        "name": "ConnectionIdTest.retiredSequenceMemoryIsBounded",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ConnectionIdTest.kt"
