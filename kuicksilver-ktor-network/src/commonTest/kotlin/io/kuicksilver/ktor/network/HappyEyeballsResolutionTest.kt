@@ -95,6 +95,41 @@ class HappyEyeballsResolutionTest {
             assertEquals(listOf(v6b to 0L), log.started)
         }
 
+    /** What the caller knows may change while the race runs: each address keeps the answer given for it as it arrived. */
+    @Test fun negative_anAddressReportedUnreachableDuringTheRaceHoldsNothingBack() =
+        runTest {
+            val r = Fake()
+            val asked = mutableListOf<TcpAddress>()
+            val won =
+                backgroundScope.async {
+                    raceAddresses("example.test", r, 250.milliseconds, order, connect = { it }, close = {}, unreachable = { a ->
+                        asked += a
+                        asked.count { it == a } > 1
+                    })
+                }
+            r.aaaa.complete(listOf(v6a)) // the A answer never comes
+            testScheduler.advanceTimeBy(1_000.milliseconds)
+            testScheduler.runCurrent()
+            assertTrue(won.isCompleted, "nothing was started")
+            assertSame(v6a, won.await())
+            assertEquals(listOf(v6a), asked)
+        }
+
+    @Test fun negative_aChangingAnswerDoesNotDisturbTheOrder() =
+        runTest {
+            val many = List(200) { TcpAddress(byteArrayOf(10, 0, 0, it.toByte()), 443) }
+            var asked = 0
+            val started = mutableListOf<TcpAddress>()
+            val last =
+                raceAddresses("", null, 250.milliseconds, { it }, connect = { a ->
+                    started += a
+                    if (started.size == many.size) a else throw IOException("refused")
+                }, close = {}, known = many, unreachable = { asked++ % 3 == 0 })
+            val (after, first) = many.withIndex().partition { it.index % 3 == 0 }
+            assertEquals((first + after).map { it.value }, started)
+            assertSame(started.last(), last)
+        }
+
     /** Known to be unreachable is a preference, never a refusal: with nothing else to try, or nothing else that works. */
     @Test fun negative_anUnreachableAddressIsStillTriedWhenNothingElseWorks() =
         runTest {
