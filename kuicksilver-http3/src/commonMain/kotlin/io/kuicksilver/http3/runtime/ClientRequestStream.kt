@@ -167,9 +167,10 @@ internal suspend fun H3Session.request(
     r: Http3Request,
     keepOpen: Boolean = false,
     caller: ContinuationInterceptor? = null,
+    onStream: ((QuicStream) -> Unit)? = null,
 ): Http3Response =
     try {
-        requestRepeating(r, keepOpen, caller)
+        requestRepeating(r, keepOpen, caller, onStream)
     } catch (e: Throwable) {
         // the request failed for good (a 0-RTT rejection was already repeated): an application writing its body is released,
         // whether a sender ever read the body or not (a connection that ended, a request refused as malformed, a caller
@@ -195,6 +196,7 @@ private suspend fun H3Session.requestRepeating(
     r: Http3Request,
     keepOpen: Boolean,
     caller: ContinuationInterceptor?,
+    onStream: ((QuicStream) -> Unit)?,
 ): Http3Response {
     val mayGoEarly =
         testSendUnsafeEarly || (r.allowEarlyData && !keepOpen && r.body == null && r.method in Http3EarlyDataPolicy.SAFE_METHODS)
@@ -202,7 +204,7 @@ private suspend fun H3Session.requestRepeating(
     val early = !quic.isHandshakeComplete
     val first =
         try {
-            requestOnce(r, keepOpen, caller)
+            requestOnce(r, keepOpen, caller, onStream)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -211,26 +213,27 @@ private suspend fun H3Session.requestRepeating(
             // on the session's dispatcher, before anything of the request sent again is read
             noteRejectedZeroRtt()
             withContext(dispatcher) { earlyRejectedRetries++ }
-            return requestOnce(r, keepOpen, caller)
+            return requestOnce(r, keepOpen, caller, onStream)
         }
     if (!early || first.status != 425) return first
     runCatching { first.body.cancel() }
     quic.awaitHandshake()
     withContext(dispatcher) { early425Retries++ }
-    return requestOnce(r, keepOpen, caller)
+    return requestOnce(r, keepOpen, caller, onStream)
 }
 
 private suspend fun H3Session.requestOnce(
     r: Http3Request,
     keepOpen: Boolean,
     caller: ContinuationInterceptor?,
+    onStream: ((QuicStream) -> Unit)?,
 ): Http3Response {
     val callbacks = caller ?: callerDispatcher()
     // set on the dispatcher once the exchange exists: a caller cancelled as withContext returns (its result is then
     // dropped) must not leave the stream open, holding flow-control credit until the connection ends
     var made: Http3Response? = null
     try {
-        return requestOnDispatcher(r, keepOpen, callbacks) { made = it }
+        return requestOnDispatcher(r, keepOpen, callbacks, onStream) { made = it }
     } catch (e: CancellationException) {
         made?.cancel(Http3ErrorCode.REQUEST_CANCELLED)
         throw e
@@ -241,6 +244,7 @@ private suspend fun H3Session.requestOnDispatcher(
     r: Http3Request,
     keepOpen: Boolean,
     callbacks: ContinuationInterceptor,
+    onStream: ((QuicStream) -> Unit)?,
     made: (Http3Response) -> Unit,
 ): Http3Response =
     withContext(dispatcher) {
@@ -303,6 +307,7 @@ private suspend fun H3Session.requestOnDispatcher(
         // a CONNECT carries a tunnel: some of its data goes out even behind more urgent streams (RFC 9218 section 10.1)
         if (r.method == "CONNECT") st.markTunnel()
         clientStreams[st.id] = st
+        onStream?.invoke(st)
         val semantics = hasDatagramSemantics(r.method, r.protocol)
         if (!semantics) clientRequestsWithoutDatagrams[st.id] = H3Session.ClientRequest(st)
         exchangeOpened()

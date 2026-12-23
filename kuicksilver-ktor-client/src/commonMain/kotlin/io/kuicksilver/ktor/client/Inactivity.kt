@@ -29,11 +29,11 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * What the transport under an [Activity] knows of the progress and no [Activity.tick] tells: a request body that waits in
- * the connection for its turn behind other requests' while the peer reads them (HTTP/2, RFC 9218 section 10).
+ * the connection for its turn behind other requests' while the peer reads them (HTTP/2 and HTTP/3, RFC 9218 section 10).
  */
 internal interface TransportProgress {
-    /** When the exchange's data last moved, on the transport's clock; it only grows. */
-    val movedAt: Long
+    /** When the exchange's data last moved, on the transport's clock; a value below an earlier one says nothing new. */
+    suspend fun movedAt(): Long
 
     /** Milliseconds from [at], a [movedAt], to now. */
     fun millisSince(at: Long): Long
@@ -88,7 +88,7 @@ internal class Activity {
                 val watchdog =
                     launch {
                         var seen = ticks.value
-                        var movedAt = transport?.movedAt ?: Long.MIN_VALUE
+                        var movedAt = transport?.movedAt() ?: Long.MIN_VALUE
                         var left = millis
                         while (true) {
                             if (hold != null && hold.value) {
@@ -116,7 +116,8 @@ internal class Activity {
                             }
                             if (hold?.value == true) continue // the hold came as the timer ran out: it stands still
                             if (transport != null) {
-                                val at = transport.movedAt
+                                val at = transport.movedAt()
+                                if (ticks.value != start || hold?.value == true) continue // while it was asked
                                 if (at > movedAt) {
                                     movedAt = at
                                     left = millis - transport.millisSince(at)
@@ -164,7 +165,7 @@ internal suspend fun <T> withSocketInactivityTimeout(
     cause: (CancellationException) -> Throwable = { it },
     // [Activity.within]'s hold: the HTTP/3 stall in force
     hold: StateFlow<Boolean>? = null,
-    // [Activity.within]'s transport: the HTTP/2 stream's own progress
+    // [Activity.within]'s transport: the progress of the request's own stream
     transport: TransportProgress? = null,
     block: suspend () -> T,
 ): T {

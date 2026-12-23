@@ -184,7 +184,7 @@ internal fun logReleaseFailure(
 private class SendProgress(
     private val stream: H2ClientStream,
 ) : TransportProgress {
-    override val movedAt: Long get() = stream.sendMovedAt
+    override suspend fun movedAt(): Long = stream.sendMovedAt
 
     override fun millisSince(at: Long): Long = stream.millisSince(at)
 }

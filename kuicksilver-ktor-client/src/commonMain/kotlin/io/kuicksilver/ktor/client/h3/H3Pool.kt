@@ -128,7 +128,9 @@ import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.quic.loopbackLocalFor
 import io.kuicksilver.quic.probeUnsettled
 import io.kuicksilver.quic.repeatClose
+import io.kuicksilver.quic.sendMovedAt
 import io.kuicksilver.quic.sendsUnsettled
+import io.kuicksilver.quic.sinceSendMoved
 import io.kuicksilver.quic.unmappedLiteral
 import io.kuicksilver.quic.wasEarlyDataAccepted
 import io.kuicksilver.quic.wasHandshakeConfirmed
@@ -3903,19 +3905,20 @@ internal class H3Pool(
             }
         // the application's channel this attempt reads (a streamed body), for the repeat a 421 may hand it to
         var sent: SentBody? = null
+        val progress = activity?.let { SendProgress(progressAskedForTest) }
         val response: Http3Response =
             // while the connection is stalled (http3 { stall { } }) the timer stands still and abandonAfter decides; a timeout
             // that ran out while a stall was being detected says so in its cause
             withSocketInactivityTimeout(data, socketMillis, activity, onExpiry = { socketTimeoutForTest?.invoke() }, cause = { e ->
                 watch?.stall?.exception(e) ?: e
-            }, hold = watch?.stalled) {
+            }, hold = watch?.stalled, transport = progress) {
                 val w = watch
                 if (w != null && repeatable) {
                     w.abortable(
                         discard = { it.cancel() },
-                    ) { send(conn, data, callContext, extraHeaders, body, activity, touch) { sent = it } }
+                    ) { send(conn, data, callContext, extraHeaders, body, activity, touch, progress) { sent = it } }
                 } else {
-                    send(conn, data, callContext, extraHeaders, body, activity, touch) { sent = it }
+                    send(conn, data, callContext, extraHeaders, body, activity, touch, progress) { sent = it }
                 }
             }
         val repeatKind = statusRepeatOf(response.status, expectsContinue(data), coalesced = misdirectedFails)
@@ -4029,6 +4032,30 @@ internal class H3Pool(
             true
         } == true
 
+    /**
+     * The progress of a request body on its [stream] that its source does not show: content the stream took already waits in
+     * the connection for its turn behind other requests', which is no stall of the server's while the connection moves.
+     */
+    private class SendProgress(
+        private val askedForTest: (() -> Unit)?,
+    ) : io.kuicksilver.ktor.client.TransportProgress {
+        /** Set as the request gets its stream, on the connection's dispatcher; null while it waits for one. */
+        @kotlin.concurrent.Volatile
+        var stream: io.kuicksilver.quic.QuicStream? = null
+
+        override suspend fun movedAt(): Long {
+            askedForTest?.invoke()
+            return stream?.sendMovedAt()?.nanos ?: Long.MIN_VALUE
+        }
+
+        override fun millisSince(at: Long): Long =
+            stream?.sinceSendMoved(io.kuicksilver.quic.TimeMark(at))?.inWholeMilliseconds ?: Long.MAX_VALUE
+    }
+
+    /** Test hook: runs each time a request's socket timeout asks for its stream's progress: at its start, then as each period ends. */
+    @kotlin.concurrent.Volatile
+    internal var progressAskedForTest: (() -> Unit)? = null
+
     /** The channel one attempt sends a request body from. */
     private class SentBody(
         val channel: ByteReadChannel,
@@ -4071,6 +4098,7 @@ internal class H3Pool(
         body: OutgoingContent,
         activity: Activity?,
         touch: TouchedBody.Mark? = null,
+        progress: SendProgress? = null,
         onChannel: (SentBody) -> Unit = {},
     ): Http3Response {
         // this attempt's own channel when the body is replayable (bytes, or a writer started for this attempt alone): a retry
@@ -4094,7 +4122,7 @@ internal class H3Pool(
                     allowEarlyData = config.http3.earlyData.enabled
                     priority = data.priority
                 },
-            )
+            ) { progress?.stream = it }
         } catch (e: Throwable) {
             // a request refused before anything of it left (RequestNotProcessed.neverSent), or one a stall moved to TCP, keeps
             // its body unread for the retry, so nothing ended this attempt's channel: a writer filling it waited forever in the

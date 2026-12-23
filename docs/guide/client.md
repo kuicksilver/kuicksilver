@@ -90,7 +90,7 @@ The socket timeout is an inactivity timeout, as Ktor defines it ("maximum time o
 and as OkHttp's `readTimeout` and `writeTimeout` are: while the request body goes out and the response head is awaited,
 every piece of the body the connection takes and every byte of the response that arrives restarts it, so an upload or a
 download that keeps moving never times out however long it takes, and one that stalls (the server stops reading or
-answering, the application stops writing) fails that long after its last progress. Over HTTP/2 an upload that waits for its
+answering, the application stops writing) fails that long after its last progress. Over HTTP/2 and HTTP/3 an upload that waits for its
 turn behind another one on the same connection does not time out while the server reads that one. Every read of the
 response body then has it on its own; what is left of the upload has none once the response head is there. `HttpTimeout`'s
 value wins when set, for the client or for one request

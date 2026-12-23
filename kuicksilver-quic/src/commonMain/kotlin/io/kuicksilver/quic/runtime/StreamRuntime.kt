@@ -13,6 +13,7 @@ import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.StreamPriority
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.core.blockedReportOwed
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -304,6 +305,12 @@ internal class StreamRuntime(
     internal suspend fun sendCredit(): Long =
         kotlinx.coroutines.withContext(loop.dispatcher) {
             if (live()) conn.core.streamSendCredit(id) else 0L
+        }
+
+    /** The core's [io.kuicksilver.quic.stream.StreamManager.sendMovedAt] for this stream, read on the loop; 0 once it is gone. */
+    internal suspend fun sendMovedAt(): TimeMark =
+        kotlinx.coroutines.withContext(loop.dispatcher) {
+            if (live()) conn.core.streamSendMovedAt(id) else TimeMark(0)
         }
 
     /** Moves on at every StreamWritable of this stream and at its end, for [awaitSendCredit]. */

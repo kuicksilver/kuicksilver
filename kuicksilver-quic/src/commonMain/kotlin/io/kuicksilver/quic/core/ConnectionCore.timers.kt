@@ -298,7 +298,10 @@ internal class ConnectionLossListener(
                 }
             }
         }
-        if (f.dgCount > 0) core.datagramSender?.let { s -> for (i in 0 until f.dgCount) if (f.dgId[i] >= 0) s.onAcked(f.dgId[i]) }
+        if (f.dgCount > 0) {
+            core.streams.noteMoved()
+            core.datagramSender?.let { s -> for (i in 0 until f.dgCount) if (f.dgId[i] >= 0) s.onAcked(f.dgId[i]) }
+        }
     }
 
     override fun rttOf(pathId: Int): io.kuicksilver.quic.recovery.RttEstimator? = core.paths.byId(PathId(pathId))?.rtt

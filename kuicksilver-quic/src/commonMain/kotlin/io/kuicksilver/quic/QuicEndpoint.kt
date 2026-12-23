@@ -384,6 +384,21 @@ public val QuicStream.inputTakenForTest: Long
 public suspend fun QuicStream.sendCredit(): Long = (this as? io.kuicksilver.quic.runtime.StreamRuntime)?.sendCredit() ?: Long.MAX_VALUE
 
 /**
+ * When the data written to [this] stream last moved, on the clock of [sinceSendMoved]: the peer acknowledged some of it, or
+ * acknowledged other data of the connection while this stream's waited for its turn (RFC 9218 section 10: streams of one
+ * urgency go in stream order), for room in the send buffer, or for the connection's credit in use by other streams. The
+ * wait of a stream the peer gives no credit, or on a connection whose peer acknowledges nothing, does not count. A mark
+ * at 0 before any did, once the stream is gone, and for streams of other implementations.
+ */
+@InternalKuicksilverApi
+public suspend fun QuicStream.sendMovedAt(): TimeMark = (this as? io.kuicksilver.quic.runtime.StreamRuntime)?.sendMovedAt() ?: TimeMark(0)
+
+/** The time from [mark], a [sendMovedAt] of [this] stream, to now. */
+@InternalKuicksilverApi
+public fun QuicStream.sinceSendMoved(mark: TimeMark): kotlin.time.Duration =
+    (this as? io.kuicksilver.quic.runtime.StreamRuntime)?.let { it.loop.now() - mark } ?: kotlin.time.Duration.INFINITE
+
+/**
  * Waits until a write to [this] stream takes at least one byte without waiting ([sendCredit] above 0) and returns that
  * room: the peer's credit for the stream and the connection (RFC 9000 section 4.1) and the send buffer's room. 0 once the
  * stream takes no more writes (reset, stopped, or its connection ended): the next write fails with the reason. While it

@@ -191,6 +191,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, HTTP/3: an upload that waits for its turn behind another one of its connection (RFC 9218 section 10) no
+  longer fails with `SocketTimeoutException` while the server reads that one, as over HTTP/2: the timeout runs while the
+  server holds the upload back, giving it no flow-control credit, or acknowledges nothing. An upload whose bytes the
+  connection had taken whole counted as idle from then on.
 - Ktor client, HTTP/3 with ECH and `earlyData`: a server that rejects the ECH configuration of a resumed connection gets
   the retry with its retry configurations (RFC 9849 section 6.1.6) also where the engine waits for the handshake before it
   chooses HTTP/3: at an HTTPS record's endpoint without TCP, with `H3Only`, and on a network where QUIC has not been seen

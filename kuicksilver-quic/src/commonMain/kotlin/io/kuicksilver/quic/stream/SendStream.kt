@@ -3,6 +3,7 @@
 package io.kuicksilver.quic.stream
 
 import io.kuicksilver.quic.StreamPriority
+import io.kuicksilver.quic.TimeMark
 
 /**
  * RFC 9000 section 3.1, plus [ResetAt]: RESET_STREAM_AT was sent (draft-ietf-quic-reliable-stream-reset section 3) and the
@@ -73,6 +74,9 @@ internal class SendStream(
 
     /** In [StreamManager]'s set of writers refused for room in the shared send buffer. */
     internal var bufferRefused = false
+
+    /** When its data last moved, as of the last change of what it waits for ([StreamManager.sendMovedAt]); 0 before any did. */
+    internal var movedAt = TimeMark(0)
 
     /** The final size reported for it (ConnectionEvent.StreamFinalSize, raised once), or -1 before. */
     internal var reportedFinalSize = -1L

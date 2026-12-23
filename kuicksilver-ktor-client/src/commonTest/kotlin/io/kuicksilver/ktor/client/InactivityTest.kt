@@ -166,7 +166,7 @@ class InactivityTest {
         private val now: () -> Long,
         private vararg val moves: Long,
     ) : TransportProgress {
-        override val movedAt: Long get() = moves.lastOrNull { it <= now() } ?: Long.MIN_VALUE
+        override suspend fun movedAt(): Long = moves.lastOrNull { it <= now() } ?: Long.MIN_VALUE
 
         override fun millisSince(at: Long): Long = now() - at
     }

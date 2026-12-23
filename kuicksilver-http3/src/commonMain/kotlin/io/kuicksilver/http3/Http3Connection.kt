@@ -16,6 +16,7 @@ import io.kuicksilver.http3.runtime.goAway
 import io.kuicksilver.http3.runtime.releaseWith
 import io.kuicksilver.http3.runtime.request
 import io.kuicksilver.quic.QuicConnection
+import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.StreamPriority
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
@@ -82,13 +83,29 @@ public class Http3Connection private constructor(
      *
      * @sample io.kuicksilver.http3.samples.requestOverHttp3
      */
-    public suspend fun request(request: Http3Request): Http3Response {
+    public suspend fun request(request: Http3Request): Http3Response = requestOn(request, null)
+
+    /**
+     * [request], telling [onStream] the request's stream (on the connection's dispatcher) as soon as it is open, while the call
+     * still sends the body and waits for the response; once more when the request goes again on a new stream (RFC 8470, a
+     * rejected 0-RTT). The stream is the request's: only to be looked at.
+     */
+    @InternalKuicksilverApi
+    public suspend fun request(
+        request: Http3Request,
+        onStream: (QuicStream) -> Unit,
+    ): Http3Response = requestOn(request, onStream)
+
+    private suspend fun requestOn(
+        request: Http3Request,
+        onStream: ((QuicStream) -> Unit)?,
+    ): Http3Response {
         if (role != Http3Role.Client) {
             val e = IllegalStateException("request() is client-only")
             request.body?.releaseWith(e)
             throw e
         }
-        return session.request(request)
+        return session.request(request, onStream = onStream)
     }
 
     /**

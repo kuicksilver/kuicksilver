@@ -600,9 +600,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-21"></a>3.21 TCP peers that read slowly or not at all (JVM and Android)
 
-<details><summary>25 controls in 15 test classes</summary>
+<details><summary>28 controls in 16 test classes</summary>
 
 - `ClientH2WebSocketTest`: `negative_clientWriterIsHeldAtTheWindowAndTheLead`, `negative_closeWaitIsBoundedWhenTheServerNeverOpensTheWindow`, `negative_closeWaitIsBoundedWithALastFrameBeyondTheLead`, `negative_ownCloseIsBoundedBehindALastFrameBeyondTheLead`, `negative_ownCloseIsBoundedWhenTheServerNeverAnswers`
+- `ClientH3ParallelUploadTest`: `negative_uploadsOnAConnectionThatStopsTimeOut`
 - `ClientOrderlyCloseTest`: `negative_aRefusedLargeResponseIsCutPastTheDropBound`, `negative_anAbandonedLargeResponseIsCutPastTheDropBound`
 - `ClientWebSocketCloseTest`: `negative_anUnwrittenCloseIsBoundedByTheCloseWait`
 - `ClientWebSocketHeldEndTest`: `negative_aHeldEndBehindAZeroWindowEndsWithinT1`
@@ -612,7 +613,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H2SendTurnTest`: `negative_aConnectionThatTakesNothingStallsEveryStream`, `negative_aQueuedFrameWithoutWindowIsStalledWhileOthersMove`, `negative_aStreamWithoutWindowIsStalledWhileOthersMove`, `negative_failingStreamsDoNotKeepAStalledBodyWaiting`
 - `H2StreamOutputTest`: `negative_writerIsHeldAtTheLimit`
 - `InactivityTest`: `negative_stalledSenderTimesOut`
-- `SendMovedAtTest`: `negative_aFrameWithoutWindowDoesNotMove`
+- `SendMovedAtTest`: `negative_aFrameWithoutWindowDoesNotMove`, `negative_aSilentPeerMovesNoWaitingStream`, `negative_aStreamWithoutCreditDoesNotMoveWithTheOthers`, `negative_connectionCreditThatIsGoneIsNoTurn`
 - `ServerWebSocketH2Test`: `negative_clientThatStopsReadingStallsTheServerUntilTheDeadline`
 - `TcpSocketContractTest`: `negative_aCloseIsBoundedWhileThePeerDoesNotRead`, `negative_aConnectedSocketsCloseIsBoundedByDefault`
 - `TlsCancelInputTest`: `negative_aClientStopsDroppingPastTheBound`
