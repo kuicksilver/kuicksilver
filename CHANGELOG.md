@@ -182,6 +182,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: the token of a Retry makes one connection. Its connection ID is the ID the Retry carried, which no later
+  connection may use (RFC 9000 section 10.3.2), so an Initial with a token that made its connection already is refused with
+  INVALID_TOKEN. An attempt that made no connection leaves its token usable.
 - QUIC and HTTP/3, 0-RTT: `QuicStream.receivedEarly` is true for every stream with data from 0-RTT packets once that data
   can be read, so every HTTP/3 request in early data that is not safe to repeat waits for the handshake, or gets 425, as
   `Http3EarlyDataPolicy` says (RFC 8470 section 3, RFC 9846 section 8).

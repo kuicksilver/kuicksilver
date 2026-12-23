@@ -19,6 +19,7 @@ import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** What a token in a client Initial turned out to be. */
@@ -41,10 +42,14 @@ internal sealed interface TokenCheck {
     /** A Retry token older than its lifetime: refused with INVALID_TOKEN. */
     object Expired : TokenCheck
 
-    /** Our token: the client's original Destination Connection ID and the Source Connection ID of the Retry that carried it. */
+    /**
+     * Our token: the client's original Destination Connection ID and the Source Connection ID of the Retry that carried it. Its
+     * [nonce] still has to pass the register of used ones ([AddressTokens.admitRetryToken]): it makes one connection.
+     */
     class Valid(
         val odcid: ConnectionId,
         val retryScid: ConnectionId,
+        val nonce: Long,
     ) : TokenCheck
 
     /**
@@ -68,7 +73,8 @@ internal sealed interface TokenCheck {
  * - Retry tokens (section 8.1.2): `0x01 | nonce(8) | AEAD(issuedAt(8) | odcidLen(1) | odcid | scidLen(1) | scid)` with the
  *   client's address, port and the QUIC version as associated data. The Retry SCID binds the token to the one Initial that may
  *   carry it (section 8.1.3: the server checks it against the Destination Connection ID). They live [retryLifetime] and open
- *   under the current or the previous key.
+ *   under the current or the previous key. One makes one connection ([admitRetryToken]): its Retry SCID is that connection's ID,
+ *   which no other one may use (section 10.3.2).
  * - NEW_TOKEN tokens (section 8.1.3): `0x02 | nonce(8) | AEAD(issuedAt(8))` with `0x02 | client IP` as associated data, as
  *   quic-go and ngtcp2 bind them: no port (a NAT picks a new one per flow) and no connection ID, so the token says nothing that
  *   links the connection it was issued on to the one that presents it. They live [newTokenLifetime] and pass the replay register
@@ -139,7 +145,10 @@ internal class AddressTokens(
      * One fingerprint per accepted NEW_TOKEN nonce for as long as the token lives (entries last between one and two lifetimes); made
      * on the first token shown, outside the lock (1 MiB), so a server nobody returns to holds no memory for it.
      */
-    private val replay = AtomicReference(register)
+    private val replay = AtomicReference<ZeroRttReplayRegister?>(register)
+
+    /** The nonces of the Retry tokens that made a connection, for as long as each could be shown again; made on the first one. */
+    private val usedRetry = AtomicReference<ZeroRttReplayRegister?>(null)
 
     init {
         keys[RETRY_KIND][0] = crypto.newTokenKey()
@@ -398,6 +407,7 @@ internal class AddressTokens(
         return TokenCheck.Valid(
             ConnectionId(plain.copyOfRange(9, 9 + odcidLen)),
             ConnectionId(plain.copyOfRange(scidOff, scidOff + scidLen)),
+            nonce,
         )
     }
 
@@ -442,15 +452,39 @@ internal class AddressTokens(
         now: TimeMark,
     ): Boolean {
         val lifetime = newTokenLifetime ?: return false
-        val r =
-            replay.load() ?: run {
-                val k0 = locked { random.nextLong() } // the SipHash keys: [random] is shared, the rest happens unlocked
-                val k1 = locked { random.nextLong() }
-                val (stripes, slots) = replayLayout(replayCapacity)
-                val made = ZeroRttReplayRegister(k0, k1, stripes, slots, halfSpan = lifetime)
-                if (replay.compareAndSet(null, made)) made else replay.load()!!
-            }
-        return r.admit(nonceBytes(nonce), now)
+        return register(replay, replayCapacity, lifetime).admit(nonceBytes(nonce), now)
+    }
+
+    /** The register in [at], made now if none is: it holds [capacity] nonces per [lifetime] at least. */
+    private fun register(
+        at: AtomicReference<ZeroRttReplayRegister?>,
+        capacity: Int,
+        lifetime: Duration,
+    ): ZeroRttReplayRegister =
+        at.load() ?: run {
+            val k0 = locked { random.nextLong() } // the SipHash keys: [random] is shared, the rest happens unlocked
+            val k1 = locked { random.nextLong() }
+            val (stripes, slots) = replayLayout(capacity)
+            val made = ZeroRttReplayRegister(k0, k1, stripes, slots, halfSpan = lifetime)
+            if (at.compareAndSet(null, made)) made else at.load()!!
+        }
+
+    /**
+     * True the first time a valid Retry token's [nonce] is shown: its Initial may make the connection. False for a copy of an
+     * Initial whose connection was made already, on whatever loop, also after that one is gone: the Retry SCID was its ID,
+     * and "the combination of connection ID and static key MUST NOT be used for another connection" (RFC 9000 section
+     * 10.3.2). False too when the register is full (more than [DEFAULT_REPLAY_CAPACITY] of these connections per lifetime).
+     */
+    fun admitRetryToken(
+        nonce: Long,
+        now: TimeMark,
+    ): Boolean =
+        // a token's issue time may lie a little ahead of the mark it is first checked at: remembered that much longer
+        register(usedRetry, DEFAULT_REPLAY_CAPACITY, retryLifetime + CLOCK_SLACK_NANOS.nanoseconds).admit(nonceBytes(nonce), now)
+
+    /** Forgets [nonce]: the Initial that carried the Retry token created no connection, so the client's next one may. */
+    fun releaseRetryToken(nonce: Long) {
+        usedRetry.load()?.release(nonceBytes(nonce))
     }
 
     /** Forgets [nonce]: the Initial that carried it created no connection, so the client may show it again. */

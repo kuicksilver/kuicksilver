@@ -81,10 +81,11 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-3"></a>3.3 Forged Retry and tokens
 
-<details><summary>6 controls in 3 test classes</summary>
+<details><summary>8 controls in 4 test classes</summary>
 
 - `LoopGroupTest`: `negative_aTokenOfOneLoopExpiresAtTheSameEdgeOnAnother`, `negative_theLoopsOfAGroupShareOneClockOrigin`
 - `NewTokenTest`: `negative_counterNeverWraps`, `negative_eachTokenKindHasItsOwnKeyAndCounter`, `negative_newTokenFromOtherVersionIsNotAccepted`
+- `RetryTest`: `negative_aRetryTokenMakesOneConnection`, `negative_aSpentRetryTokenIsRememberedUntilItExpires`
 - `TokenStoreTest`: `negative_tokenOfOtherVersionIsNotSent`
 
 </details>

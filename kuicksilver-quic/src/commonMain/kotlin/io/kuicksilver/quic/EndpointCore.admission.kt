@@ -115,7 +115,20 @@ internal fun EndpointCore.admitOne(
     }
     pendingSlot = ipKey
     var created = false
+    var retryNonce: Long? = null
     return try {
+        val retry = check as? TokenCheck.Valid
+        if (retry != null) {
+            if (!tokens.admitRetryToken(retry.nonce, now)) {
+                // its connection was made and is gone: the Retry SCID, that one's ID, makes no other (RFC 9000 section 10.3.2),
+                // and the token is as spent as an expired one (section 8.1.2)
+                invalidTokens++
+                refused(from, RefusalReason.InvalidToken, now)
+                statelessInitialClose(data, profile, from, TransportError.INVALID_TOKEN, now)
+                return false
+            }
+            retryNonce = retry.nonce
+        }
         // the replay register last, after the hard limits: a token is spent only by an attempt the policy gets to see (RFC 9000
         // section 8.1.4)
         val newTokenNonce = (check as? TokenCheck.NewTokenValid)?.nonce
@@ -133,7 +146,10 @@ internal fun EndpointCore.admitOne(
         // no connection took the slot (the policy refused, a Retry, a failure): it goes back
         pendingSlot?.let { slots.release(it) }
         pendingSlot = null
-        (check as? TokenCheck.NewTokenValid)?.let { if (!created) tokens.releaseNewToken(it.nonce) } // the client may show it again
+        if (!created) { // the client may show its token again
+            (check as? TokenCheck.NewTokenValid)?.let { tokens.releaseNewToken(it.nonce) }
+            retryNonce?.let { tokens.releaseRetryToken(it) }
+        }
     }
 }
 

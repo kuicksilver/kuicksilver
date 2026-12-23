@@ -1627,8 +1627,8 @@
      "anchor": "s8-1-2-retry-tokens-bind-the-retry-scid",
      "heading": "§8.1.2–§8.1.4, §17.2.5.3 — Retry tokens bind the Retry SCID",
      "status": "✅",
-     "since": "0.2.0",
-     "summary": "A Retry token carries the Retry SCID, and an Initial with another DCID is refused with INVALID_TOKEN."
+     "since": "0.3.0",
+     "summary": "A Retry token carries the Retry SCID and makes one connection, and an Initial with another DCID or a used token is refused with INVALID_TOKEN."
     },
     {
      "anchor": "s5-2-2-refusing-a-connection-the-server-cannot",
@@ -2610,11 +2610,11 @@
     {
      "id": "r-8-1-2-retry-tokens-bind-the-retry-scid",
      "section": "s8-1-2-retry-tokens-bind-the-retry-scid",
-     "clause": "§8.1.2, §8.1.3, §8.1.4, §17.2.5.3",
-     "level": "SHOULD",
-     "req": "A Retry token is valid only in Initials sent to the Retry's Source Connection ID, and another one is refused with INVALID_TOKEN.",
+     "clause": "§8.1.2, §8.1.3, §8.1.4, §10.3.2, §17.2.5.3",
+     "level": "MUST NOT",
+     "req": "A Retry token is valid only in Initials sent to the Retry's Source Connection ID and makes one connection, as that ID and its reset token must not be used for another; any other one is refused with INVALID_TOKEN.",
      "status": "done",
-     "since": "0.2.0",
+     "since": "0.3.0",
      "code": [
       {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/endpoint/AddressTokens.kt",
@@ -2628,6 +2628,24 @@
      "tests": [
       {
        "name": "RetryTest.negative_retryTokenReusedWithOtherDcid",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/RetryTest.kt"
+       ]
+      },
+      {
+       "name": "RetryTest.negative_aRetryTokenMakesOneConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/RetryTest.kt"
+       ]
+      },
+      {
+       "name": "RetryTest.aRetryTokenIsSpentOnlyByAConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/RetryTest.kt"
+       ]
+      },
+      {
+       "name": "RetryTest.negative_aSpentRetryTokenIsRememberedUntilItExpires",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/RetryTest.kt"
        ]

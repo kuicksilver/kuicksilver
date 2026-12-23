@@ -6842,7 +6842,10 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.ResetTokenIndexTest
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.ResetTokenIndexTest.manyTokens
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.ResetTokenIndexTest.negative_shortZeroOrUnknownNamesNoLoop
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.ResetTokenIndexTest.tokensNameTheirLoopUntilRemoved
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.aRetryTokenIsSpentOnlyByAConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.clientChecksRetrySourceConnectionId
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.negative_aRetryTokenMakesOneConnection
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.negative_aSpentRetryTokenIsRememberedUntilItExpires
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.negative_expiredRetryToken
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.negative_forgedRetryTag
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.negative_forgedRetryTagDropped
