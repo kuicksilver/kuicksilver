@@ -1232,9 +1232,8 @@ internal class ConnectionRuntime(
             }
             try {
                 core.resumeVerify(r, loop.now())
-            } catch (c: CancellationException) {
-                throw c
             } catch (t: Throwable) {
+                // the core does not suspend: a CancellationException is a callback's too (a keylog sink's), the connection's failure
                 core.failInternal(t, loop.now())
             }
             loop.flush(core)
@@ -1276,9 +1275,8 @@ internal class ConnectionRuntime(
                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                     sniChosenFor = core.sniSelectedFor
                     ownCertificates = core.localCertificates
-                } catch (c: CancellationException) {
-                    throw c
                 } catch (t: Throwable) {
+                    // the core does not suspend: a CancellationException is a callback's too (a keylog sink's), the connection's failure
                     core.failInternal(t, loop.now())
                 }
                 loop.flush(core)
