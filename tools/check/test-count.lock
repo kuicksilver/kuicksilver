@@ -3535,6 +3535,8 @@ kuicksilver-ktor-client/src/nativeTest	io.kuicksilver.ktor.client.ProxyConfigNat
 kuicksilver-ktor-client/src/nativeTest	io.kuicksilver.ktor.client.ProxyConfigNativeTest.negative_httpsProxyUrlNeverSpeaksPlainToTheProxy
 kuicksilver-ktor-client/src/nativeTest	io.kuicksilver.ktor.client.ProxyConfigNativeTest.userInfoBecomesCredentials
 kuicksilver-ktor-network/src/androidDeviceTest	io.kuicksilver.ktor.network.KtorVersionPolicyAndroidTest.theVersionOfADexedKtorIsUnknownAndAccepted
+kuicksilver-ktor-network/src/appleTest	io.kuicksilver.ktor.network.ListenerOverlapAppleTest.aSpecificAddressListensNextToTheWildcard
+kuicksilver-ktor-network/src/appleTest	io.kuicksilver.ktor.network.ListenerOverlapAppleTest.theWildcardListensNextToASpecificAddress
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.interleavesWithAFirstAddressFamilyCount
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.loopbackSourceHasItsPrefixLength
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.negative_rule1BothUnusableStillByPrecedence

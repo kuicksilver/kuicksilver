@@ -976,8 +976,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   over TLS) does not: RFC 9112 section 9.6 says it does not mean the client lost interest in the response.
 - Kotlin/Native on Linux and Apple: a stopped server can listen on its port again at once. The listening socket sets
   `SO_REUSEADDR` for a fixed port, as on the JVM; before, the start failed with "Address already in use" for as long as
-  the system remembered connections the server had closed first (30 s on macOS, 60 s on Linux). A port another socket
-  listens on is still refused.
+  the system remembered connections the server had closed first (30 s on macOS, 60 s on Linux). The address and port
+  another socket listens on are still refused. On Apple systems that is the same address only: a listener on a wildcard
+  address (`0.0.0.0`, `::`) and one on a specific address may hold one port side by side, where Linux refuses the second.
 - Ktor server on Kotlin/Native and the JVM: accepting fails only for the listener's own failures. A connection that cannot
   be set up is closed at once, its descriptor with it, and the next one is accepted without a pause.
 - Ktor engines on the JVM: an application packed into one jar with a version of its own in the manifest starts. The check
