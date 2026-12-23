@@ -182,6 +182,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server, HTTP/3: a response, a WebSocket or a CONNECT-UDP tunnel waits for a client that takes nothing of it no
+  longer than the send-stall time HTTP/1.1 and HTTP/2 have (the longer of `http3 { idleTimeout }` and 5 minutes without
+  progress): the stream is then reset with `H3_REQUEST_CANCELLED` (RFC 9114 section 4.1.1) and the call ends. The time
+  also bounds the answers the HTTP/3 layer makes itself; any progress starts it again.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

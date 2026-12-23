@@ -68,6 +68,11 @@ public class Http3Endpoint private constructor(
         c.session.scope.launch { runCatching { c.goAway() } }
     }
 
+    /** What the server engine above settles for the connections [accept] returns from now on; null without an engine. */
+    @InternalKuicksilverApi
+    @kotlin.concurrent.Volatile
+    public var serverHost: Http3ServerHost? = null
+
     /** The bound UDP address, with the real port when [bind] was given port 0. */
     public val localAddress: InetSocketAddress get() = endpoint.localAddress
 
@@ -227,7 +232,7 @@ public class Http3Endpoint private constructor(
                 continue
             }
             try {
-                return track(Http3Connection.server(c, serverSettings))
+                return track(Http3Connection.start(c, Http3Role.Server, serverSettings, host = serverHost))
             } catch (e: Throwable) {
                 closeUnstarted(c) // nobody else has it, also when it is this call that was cancelled
                 if (e is CancellationException) throw e

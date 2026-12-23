@@ -1,0 +1,130 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
+package io.kuicksilver.ktor.server
+
+import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondBytesWriter
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
+import io.ktor.utils.io.writeFully
+import io.kuicksilver.http3.Http3Connection
+import io.kuicksilver.http3.Http3Endpoint
+import io.kuicksilver.http3.Http3ErrorCode
+import io.kuicksilver.http3.http3Request
+import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.receiveAborted
+import kotlinx.coroutines.withTimeout
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/** The content of the engine's HTTP/3 responses: what is sent, what is not, and how a response that cannot go out ends. */
+class ServerH3ContentTest {
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    /**
+     * A client whose request streams have [credit] bytes for a response it does not read, and which keeps its connection
+     * alive with PINGs.
+     */
+    private suspend fun <T> h3(
+        port: Int,
+        credit: Long = 1024,
+        block: suspend (Http3Connection) -> T,
+    ): T {
+        val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+        try {
+            val quic =
+                quicConfig {
+                    keepAlive = 200.milliseconds
+                    flowControl {
+                        initialStreamWindow = credit
+                        maxStreamWindow = maxOf(credit, maxStreamWindow)
+                    }
+                }
+            val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")), quic = quic)
+            try {
+                return block(c)
+            } finally {
+                c.close()
+            }
+        } finally {
+            ep.close()
+        }
+    }
+
+    private suspend fun Http3Connection.rawGet(path: String): QuicStream {
+        val st = quic.openBidi()
+        val fields = listOf(":method" to "GET", ":scheme" to "https", ":authority" to "server.test", ":path" to path)
+        st.output.writeFully(rawHeadersFrame(rawFieldSection(fields)))
+        st.output.flushAndClose()
+        return st
+    }
+
+    private suspend fun assertCancelled(st: QuicStream) {
+        val e = withTimeout(15.seconds) { assertNotNull(st.receiveAborted).await() }
+        assertEquals(Http3ErrorCode.REQUEST_CANCELLED, assertIs<QuicException.StreamError.Reset>(e).code)
+    }
+
+    /**
+     * A client that takes nothing of a response does not hold its handler: after the send-stall deadline the stream is
+     * reset with H3_REQUEST_CANCELLED (RFC 9114 section 4.1.1) and the call ends, as over HTTP/1.1 and HTTP/2. The
+     * connection goes on.
+     */
+    @Test fun negative_aResponseTheClientTakesNothingOfEndsAtTheDeadline() =
+        h3ServerTest {
+            val ended = EndedCalls()
+            val log = CapturedLog()
+            val (server, port) =
+                tlsServer(log = log, configure = {
+                    sendStallTimeoutForTest = 1.seconds
+                    observability { eventListener = ended.listener }
+                }) {
+                    routing {
+                        get("/bytes") { call.respondBytes(ByteArray(100_000)) }
+                        get("/writer") { call.respondBytesWriter { while (true) writeFully(ByteArray(100_000)) } }
+                        get("/") { call.respondText("ok") }
+                    }
+                }
+            try {
+                h3(port) { c ->
+                    assertCancelled(c.rawGet("/bytes"))
+                    ended.await(1)
+                    assertCancelled(c.rawGet("/writer"))
+                    val causes = ended.await(2)
+                    assertTrue(causes.all { it != null }, "each call ends with the failure of its response: $causes")
+                    assertEquals(emptyList(), log.lines, "a client that stopped reading is no failure of the application")
+                    val r = withTimeout(10.seconds) { c.request(http3Request("GET", "server.test", "/")) }
+                    assertEquals("ok", r.body.readFullBody().decodeToString())
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /** The deadline the engine gives its HTTP/3 connections: that of its TCP connections, never under 5 minutes. */
+    @Test fun theSendStallDeadlineIsThatOfTheTcpConnections() =
+        h3ServerTest {
+            for ((idle, stall) in listOf(null to 5.minutes, 30.seconds to 5.minutes, 7.minutes to 7.minutes)) {
+                val (server, _) = tlsServer(configure = { http3 { idleTimeout = idle } }) { }
+                try {
+                    val hosts = server.engine.h3Endpoints.map { it.serverHost }
+                    assertEquals(listOf(stall), hosts.map { it?.sendStallTimeout }, "http3 { idleTimeout = $idle }")
+                } finally {
+                    server.stop(100, 500)
+                }
+            }
+        }
+}

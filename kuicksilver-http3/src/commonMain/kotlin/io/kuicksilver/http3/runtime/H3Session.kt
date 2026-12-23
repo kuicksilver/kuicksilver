@@ -12,6 +12,7 @@ import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3PeerSettings
 import io.kuicksilver.http3.Http3Role
+import io.kuicksilver.http3.Http3ServerHost
 import io.kuicksilver.http3.Http3Settings
 import io.kuicksilver.http3.frame.FrameHeaders
 import io.kuicksilver.http3.frame.FrameType
@@ -82,6 +83,8 @@ internal class H3Session(
     val quic: QuicConnection,
     val role: Http3Role,
     val settings: Http3Settings,
+    /** Server: what the engine above settled for its connections; null without one. */
+    val host: Http3ServerHost? = null,
 ) {
     val isServer: Boolean get() = role == Http3Role.Server
     val dispatcher: kotlinx.coroutines.CoroutineDispatcher = dispatcherForTest ?: Dispatchers.Default.limitedParallelism(1)

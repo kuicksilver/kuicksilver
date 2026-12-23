@@ -16,9 +16,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.io.IOException
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.time.Duration
 
 /**
  * One stream of the core as two ktor-io channels. The input pulls from the core only when the application
@@ -581,6 +583,32 @@ internal class StreamRuntime(
             conn.core.resetStream(id, code)
             loop.flush(conn.core)
         }
+    }
+
+    /** The bound on a write's wait for the peer ([io.kuicksilver.quic.boundSendStall]): how long, and the code of the reset after it. */
+    internal class SendStall(
+        val timeout: Duration,
+        val code: Long,
+    )
+
+    /** See [io.kuicksilver.quic.boundSendStall]; null for no bound. */
+    @Volatile
+    internal var sendStall: SendStall? = null
+
+    /**
+     * On the loop: the peer let nothing of our half move for [stall], the bound that ran. Both directions end with its code, as in
+     * [stopSendingAndReset], and the output's writes fail with the returned cause: no QuicException, since neither the
+     * peer nor the connection ended the stream.
+     */
+    internal suspend fun sendStalled(stall: SendStall): Throwable {
+        outChannel?.closeWith(IOException("the peer took nothing of stream $id for ${stall.timeout}"))
+        inChannel?.closeWith(QuicException.StreamError.Stopped(id, stall.code, Initiator.Local))
+        if (live()) {
+            conn.core.stopSending(id, stall.code)
+            conn.core.resetStream(id, stall.code)
+            loop.flush(conn.core)
+        }
+        return outChannel?.closedCause ?: IOException("stream $id is closed")
     }
 
     internal companion object {

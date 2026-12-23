@@ -12,6 +12,7 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3ErrorCode
+import io.kuicksilver.http3.Http3ServerHost
 import io.kuicksilver.http3.Http3ServerRequest
 import io.kuicksilver.http3.Http3Settings
 import io.kuicksilver.http3.awaitAbandoned
@@ -21,6 +22,7 @@ import io.kuicksilver.http3.resetIfUnanswered
 import io.kuicksilver.ktor.server.h1.failureAfterPipeline
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.h1.keptCallFailure
+import io.kuicksilver.ktor.server.h1.sendStallTimeout
 import io.kuicksilver.ktor.server.h3.H3Call
 import io.kuicksilver.ktor.server.h3.WebSocketOverH3
 import io.kuicksilver.quic.AdmissionDecision
@@ -58,6 +60,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** One HTTP/3 port: its accept loop, the supervisor of its connection handlers and the connections themselves (for GOAWAY at stop). */
@@ -219,6 +222,16 @@ internal val RefusalReason.eventReason: String
 /** The admission answer to every new client while [Http3Advertising.Drain] is set. */
 private val REFUSED = AdmissionDecision.Close(TransportError.CONNECTION_REFUSED)
 
+/**
+ * What the engine settles for its HTTP/3 connections: a response the client takes nothing of ends after the same time as
+ * over HTTP/1.1 and HTTP/2 ([sendStallTimeout]), whatever PINGs keep its connection alive.
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+private fun KuicksilverApplicationEngine.http3ServerHost(): Http3ServerHost =
+    Http3ServerHost(
+        sendStallTimeout = configuration.sendStallTimeoutForTest ?: sendStallTimeout(configuration.http3.idleTimeout ?: Duration.ZERO),
+    )
+
 /** Serves HTTP/3 on [endpoint], already bound on [port] next to the TCP socket of [tls]. */
 internal suspend fun KuicksilverApplicationEngine.startHttp3(
     scope: CoroutineScope,
@@ -227,6 +240,8 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
     port: Int,
 ): H3Listener {
     with(scope) {
+        // before the accept loop below takes the first connection
+        endpoint.serverHost = http3ServerHost()
         h3Endpoints += endpoint
         h3Ports += port
         // a UDP port closed by a firewall leaves clients that learned the alternative to their race and fallback: say so once

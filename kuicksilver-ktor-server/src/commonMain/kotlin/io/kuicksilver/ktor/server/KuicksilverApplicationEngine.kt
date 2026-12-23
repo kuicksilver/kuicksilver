@@ -195,7 +195,7 @@ public class KuicksilverApplicationEngine(
         /** Tests: whether this host can bind IPv6 (false: the IPv4-only fallback of a host-less connector); null asks the system. */
         internal var ipv6BindableForTest: Boolean? = null
 
-        /** Tests shorten the HTTP/1.1 send-stall deadline with this; null keeps the engine's own. */
+        /** Tests shorten the send-stall deadline (HTTP/1.1, HTTP/2 and HTTP/3) with this; null keeps the engine's own. */
         internal var sendStallTimeoutForTest: Duration? = null
 
         /**

@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(InternalKuicksilverApi::class)
+
 package io.kuicksilver.http3
 
 import io.ktor.network.sockets.InetSocketAddress
@@ -202,14 +204,15 @@ public class Http3Connection private constructor(
             settings: Http3Settings = Http3Settings.Default,
         ): Http3Connection = start(quic, Http3Role.Server, settings)
 
-        /** [client] and [server]; tests shorten [criticalStreamsDeadline]. */
+        /** [client] and [server]; tests shorten [criticalStreamsDeadline]; [host] is the server engine's, if any. */
         internal suspend fun start(
             quic: QuicConnection,
             role: Http3Role,
             settings: Http3Settings,
             criticalStreamsDeadline: Duration = H3Session.CRITICAL_STREAMS_DEADLINE,
+            host: Http3ServerHost? = null,
         ): Http3Connection {
-            val s = H3Session(quic, role, settings)
+            val s = H3Session(quic, role, settings, host)
             s.start(criticalStreamsDeadline)
             return Http3Connection(s)
         }

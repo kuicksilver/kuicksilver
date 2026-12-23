@@ -209,12 +209,16 @@ internal class QuicPair private constructor(
         }
 
     companion object {
-        /** [df]: the sockets set Don't Fragment, so DPLPMTUD raises the path MTU above 1200 (the network has no limit). */
+        /**
+         * [df]: the sockets set Don't Fragment, so DPLPMTUD raises the path MTU above 1200 (the network has no limit).
+         * [dispatcher]: both endpoints' loops run on it (a test's, whose virtual time their waits then take).
+         */
         suspend fun open(
             serverQuic: QuicConfig = QuicConfig.Default,
             df: Boolean = false,
             serverQlog: io.kuicksilver.quic.QlogSink? = null,
             clientQlog: io.kuicksilver.quic.QlogSink? = null,
+            dispatcher: kotlinx.coroutines.CoroutineDispatcher? = null,
         ): QuicPair {
             val net = MemoryNet()
             val caps = if (df) IoCapabilities(false, false, 1, false, true, 1) else IoCapabilities.Portable
@@ -231,6 +235,7 @@ internal class QuicPair private constructor(
                             runtime {
                                 crypto = NullCryptoProvider
                                 io = { b }
+                                this.dispatcher = dispatcher
                             }
                             observability { qlog = serverQlog }
                         }.build(),
@@ -244,6 +249,7 @@ internal class QuicPair private constructor(
                             runtime {
                                 crypto = NullCryptoProvider
                                 io = { a }
+                                this.dispatcher = dispatcher
                             }
                             observability { qlog = clientQlog }
                         }.build(),

@@ -43,6 +43,7 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.activePath
 import io.kuicksilver.quic.awaitSendStopped
+import io.kuicksilver.quic.boundSendStall
 import io.kuicksilver.quic.markTunnel
 import io.kuicksilver.quic.ownAddresses
 import io.kuicksilver.quic.readAhead
@@ -96,6 +97,9 @@ private suspend fun readRequestStream(
     // nothing of the request head is taken from the stream's flow-control window before the connection's header budget
     // granted it (RFC 9114 section 10.5); RFC 9204 section 2.2.1: with blocked sections possible, nor before it may decode
     st.readAhead = RequestFrames.FRAME_HEADER_AHEAD
+    // every write on the stream, whoever makes it: a client that takes nothing holds no handler, and no answer of ours,
+    // past the engine's bound, also one that keeps the connection alive with PINGs (RFC 9000 section 21.6)
+    host?.sendStallTimeout?.let { st.boundSendStall(it, Http3ErrorCode.REQUEST_CANCELLED) }
     // the stream's head (a request's HEADERS, decoded; a WebTransport stream's signal and Session ID) must be read within
     // maxHeaderBlockTime of its first byte, or the stream is rejected: a stream that never completes it would otherwise hold
     // its reader, its budget and its stream slot as long as the client keeps the connection alive (RFC 9000 section 21.6,
@@ -180,6 +184,8 @@ private suspend fun H3Session.handleArmedRequestStream(
         bidiSettled(st.id) // a WebTransport stream, not a request: never a session
         head.rejectCode = Http3ErrorCode.WT_BUFFERED_STREAM_REJECTED
         st.readAhead = Long.MAX_VALUE // its data carries no field section: read ahead as any stream
+        // the session's application writes on it and bounds its own waits; a reset takes a WebTransport code there
+        st.boundSendStall(null, Http3ErrorCode.REQUEST_CANCELLED)
         wt.onBidi(st, firstSized.second, headSettled)
         return
     }
