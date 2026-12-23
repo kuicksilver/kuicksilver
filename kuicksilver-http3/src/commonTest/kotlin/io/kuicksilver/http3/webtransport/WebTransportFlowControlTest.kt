@@ -451,7 +451,7 @@ class WebTransportFlowControlTest {
                 val turns =
                     p.client.session.wtFairness
                         .opening(false)
-                p.client.awaitFlow(session) { it.openedForTest(false).first == 2L && turns.grantsForTest.size == 3 }
+                p.client.awaitFlow(session) { it.openedForTest(false).first == 2L && turns.grantsForTest == 3L }
                 next.cancelAndJoin()
                 p.client.awaitFlow(session) { it.openedForTest(false).first == 1L }
                 first.output.writeFully("x".encodeToByteArray())
@@ -788,6 +788,59 @@ class WebTransportFlowControlTest {
         output.writeFully(RawPeer.dataFrame(capsuleBytes(type, value)))
         output.flush()
     }
+
+    /**
+     * The capsules a session has to send stay bounded while its CONNECT stream takes none: one per type, the latest value,
+     * however often the peer's limits move. The session is blocked at 200 limits one after another, for data and for
+     * streams, while the first capsule's write waits; then only the latest report of each kind goes, not one per limit
+     * (sections 5.6.3 and 5.6.5: "A sender is not required to send" them; a later one says all an earlier one did).
+     */
+    @Test fun negative_capsulesWaitingForTheConnectStreamStayOnePerType() =
+        rawFlowTest(clientSettings = wtClientFlowSettings(bidi = 1, uni = 1, data = 1)) { _, _, connect, session ->
+            val s = session as WtSessionImpl
+            val release = CompletableDeferred<Unit>()
+            val written = ArrayList<Pair<Long, Long>>() // on the session's dispatcher
+            withContext(s.dispatcherForTest) {
+                s.beforeFlowCapsuleForTest = {
+                    written += it.type to assertNotNull(WtFlow.valueOf(it))
+                    release.await()
+                }
+            }
+            val out = session.openUni()
+            out.output.writeFully(ByteArray(10_000))
+            out.output.flush()
+            val opens = ArrayList<kotlinx.coroutines.Job>()
+            val f = assertNotNull(session.flow)
+
+            suspend fun blocked(times: Int) =
+                awaitCondition("the session blocked at limit $times") {
+                    withContext(s.dispatcherForTest) {
+                        f.sentForTest[WtFlow.DATA_BLOCKED] == times && f.sentForTest[WtFlow.STREAMS_BLOCKED_UNI] == times
+                    }
+                }
+            opens += launch { runCatching { session.openUni() } }
+            blocked(1)
+            for (limit in 2L..200L) {
+                connect.capsule(WtFlow.MAX_DATA, VarInt.encode(limit))
+                connect.capsule(WtFlow.MAX_STREAMS_UNI, VarInt.encode(limit))
+                // the open that waited took the new slot, so the next one reports the new limit
+                awaitCondition("the waiting open served") {
+                    withContext(s.dispatcherForTest) { f.openedForTest(false).first == limit }
+                }
+                opens += launch { runCatching { session.openUni() } }
+                blocked(limit.toInt())
+            }
+            withContext(s.dispatcherForTest) { assertEquals(1, written.size, "the first capsule holds the writer") }
+            release.complete(Unit)
+            awaitCondition("the latest reports going out") {
+                withContext(s.dispatcherForTest) {
+                    (WtFlow.DATA_BLOCKED to 200L) in written && (WtFlow.STREAMS_BLOCKED_UNI to 200L) in written
+                }
+            }
+            withContext(s.dispatcherForTest) { assertTrue(written.size <= 3, "one more of each type at most: $written") }
+            opens.forEach { it.cancel() }
+            assertFalse(session.closed.isCompleted)
+        }
 
     /** Section 5.6.2: "If an endpoint receives an incoming stream for a session that would exceed the advertised Maximum Streams value". */
     @Test fun negative_streamBeyondTheLimitClosesTheSession() =

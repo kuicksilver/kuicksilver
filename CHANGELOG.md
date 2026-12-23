@@ -1163,6 +1163,30 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   returned to the caller is left to it, as before.
 - HTTP/3 server: a response whose FIN could not be sent because the client had stopped or reset the stream no longer
   counts as sent in full, so that abandonment is counted (RFC 9114 section 10.5) and told to the handler.
+- WebTransport: a session that ended is let go with its streams, also when it opened or wrote streams, while its
+  connection lives on.
+- WebTransport: the flow-control capsules that wait for a session's CONNECT stream are one of each type, the latest, so
+  what a session holds for them is bounded.
+- WebTransport: a stream whose opening waits for the peer's QUIC credit now ends with its session
+  (draft-ietf-webtrans-http3 section 6).
+- WebTransport, `reset(code, reliableOffset)` on a session without WebTransport flow control: an offset inside a chunk
+  whose write waited for the peer's QUIC credit now goes at once when its bytes were already sent, the reset waits for
+  no credit beyond its offset, and a reset or session end that takes over keeps the bytes sent.
+- WebTransport, `reset(code, reliableOffset)` while the stream waits for the peer's QUIC credit: the credit that comes is
+  used up to the offset and no further, with and without WebTransport flow control. Only a write the transport had
+  already begun when the reset came can go beyond the offset, and the Reliable Size is exact then too.
+- WebTransport: a second `reset(code, reliableOffset)` with a higher offset than one still waiting delivers every flushed
+  byte up to its own offset, in place. Up to 16 KiB between the two offsets could be left out, with later bytes in their
+  place, and a second call that came just as the first one's offset was reached could end the stream there with its own
+  code. A first reset whose offset was reached now goes as asked, and the second then changes nothing.
+- WebTransport: a `reset(code)` or session end that takes over from a waiting `reset(code, reliableOffset)` on another
+  thread always ends the stream with its reset; a FIN could go before it.
+- WebTransport, `reset(code, reliableOffset)` from another coroutine than the stream's writer no longer moves the
+  writer's buffer under it, which could fail the writer with an unrelated exception or damage the bytes to keep. The
+  offset covers the bytes written and flushed before the call: flush first what the peer must get.
+- WebTransport client: an answer with several `WT-Protocol` lines selects no protocol (RFC 8941 section 4.2 combines
+  them into one value, which is no Item). The client used to take the first line, or to close the session with
+  `WT_ALPN_ERROR` when that one was not offered.
 - WebTransport, `reset(code, reliableOffset)` with an offset at or below the bytes already sent: on a session without
   WebTransport flow control, with output still buffered, the stream was reset with code 0 in place of the
   application's code and the output failed with an `IllegalArgumentException`; with flow control, the reset was not

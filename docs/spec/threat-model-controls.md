@@ -374,7 +374,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-17"></a>3.17 HTTP/3 and QPACK (RFC 9114 §10, RFC 9204 §7)
 
-<details><summary>144 controls in 46 test classes</summary>
+<details><summary>149 controls in 47 test classes</summary>
 
 - `BodyCancelTest`: `negative_aCancelledResponsePumpFailsTheBodyWithAKeptCause`
 - `CapsuleGapTest`: `negative_capsuleExactlyAtTheCeiling`
@@ -407,12 +407,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerWebTransportTest`: `negative_aClientThatStopsTheConnectStreamDoesNotEndTheSessionCleanly`, `negative_aSessionCutBeforeItsCloseFailsItsCall`, `negative_capsuleRuleBreakingSessionRequestReports400`, `negative_foreignOriginIs403`, `negative_opaqueOriginIs403`, `negative_plainRouteCannotFakeASession`
 - `SessionStartTest`: `negative_zeroDeadlineStillEndsAPeerWithoutUniStreamCredit`
 - `TokenGapTest`: `negative_methodTokenRangeEdges`, `negative_priorityTokenRangeEdges`
-- `WebTransportCloseTest`: `negative_closeReasonInvalidUtf8IsMessageError`, `negative_drainWithValueIsMessageError`
+- `WebTransportCloseTest`: `negative_aGivenUpOpeningWhoseHeaderWaitsForCreditEndsWithTheSession`, `negative_aStreamWhoseHeaderWentInPartEndsWithTheSession`, `negative_aUniStreamWhoseHeaderWaitsForCreditEndsWithTheSession`, `negative_anOpeningWhoseHeaderWaitsEndsWithTheConnection`, `negative_closeReasonInvalidUtf8IsMessageError`, `negative_drainWithValueIsMessageError`
 - `WebTransportFlowControlTest`: `negative_aFlowControlCloseLeavesNoReaderOfTheSessionInTheDrainers`, `negative_aStreamStoppedBeforeItsReaderRanGivesItsCreditBack`, `negative_awaitContentOfIdleOpenStreamsGivesCreditBack`, `negative_bidiStreamBeyondTheLimitClosesTheSession`, `negative_cleanlyEndedStreamsGiveCreditBackUnread`, `negative_dataBeyondTheLimitClosesTheSession`, `negative_dataOneByteBeyondTheLimitClosesTheSession`, `negative_dataSpreadOverStreamsBeyondTheLimitClosesTheSession`, `negative_draft17FirstLimitCapsuleMustExceedTheInitialSetting`, `negative_exactReadsOfAnOpenStreamGiveCreditBack`, `negative_exactReadsOfEndedStreamsGiveCreditBack`, `negative_exactReadsOfIdleOpenStreamsGiveCreditBack`, `negative_malformedFlowControlCapsule`, `negative_resetStreamBeyondTheLimitClosesTheSession`, `negative_resumedSettingsThatLowerFlowControlAreIncompatible`, `negative_serverAtItsLimitRefusesUnprocessed`, `negative_streamBeyondTheLimitClosesTheSession`, `negative_streamsRejectedBeforeTheSessionBeyondItsLimitCloseIt`, `negative_unreadBytesWithoutFinBeyondTheLimitCloseTheSession`, `negative_wtMaxDataThatDoesNotIncreaseClosesTheSession`, `negative_wtMaxDataThatLowersClosesTheSession`, `negative_wtMaxStreamDataIsASessionError`, `negative_wtMaxStreamsBeyond2To60ClosesTheSession`, `negative_wtMaxStreamsThatDoesNotIncreaseClosesTheSession`, `negative_wtStreamDataBlockedIsASessionError`, `negative_wtStreamsBlockedBeyond2To60ClosesTheSession`
 - `WebTransportServerSessionsTest`: `negative_secondSessionWithoutTheClientsFlowControlIsRefused`, `negative_secondSessionWithoutTheServersFlowControlIsRefused`
 - `WebTransportSessionTest`: `negative_acceptWithoutClientDatagramsIs400`, `negative_acceptWithoutClientResetStreamAtIsMalformed`, `negative_capsuleIncompatibleRequestIs400`, `negative_clientRefusesSecondSessionWithoutFlowControl`, `negative_draft02FormConnectOnANewerDraftIsMalformed`, `negative_draft16And02ClientWithoutResetStreamAtIsMalformedInDraft02FormToo`, `negative_draft16ConnectWithoutResetStreamAtIsMalformedEvenWithDraft02Offered`, `negative_secondSessionRejected`, `negative_unansweredConnectTimesOut`, `negative_wtProtocolOutsideOfferIsAlpnError`
 - `WebTransportSettingsTest`: `negative_draft02SettingAboveOneIsSettingsError`, `negative_wtEnabledAboveOneIsSettingsError`
 - `WebTransportStreamsTest`: `negative_codesAbove32BitsRefused`
+- `WtCapsulesOutTest`: `negative_oneCapsulePerTypeWaitsHoweverManyArePut`
 - `WtDraftVersionsTest`: `negative_clientWithoutWtSettingAndTheOlderTokenIsMalformed`, `negative_draft17SettingAboveOneFromTheServerIsSettingsError`, `negative_misplacedWtStreamSignalIsTheCodeOfTheConnectionsDraft`, `negative_tokenOfAnotherDraftIsMalformed`
 - `WtErrorCodesTest`: `negative_closeCapsuleMalformed`
 - `WtFailedEndTest`: `negative_aClientSessionBrokenByTheServerGivesItsSlotBack`, `negative_aPeerThatIgnoresOurStopSendingStillGivesTheSlotBack`, `negative_aServerSessionBrokenByTheClientGivesItsSlotBack`

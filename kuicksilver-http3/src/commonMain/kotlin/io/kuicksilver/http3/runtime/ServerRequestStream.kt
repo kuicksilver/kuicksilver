@@ -497,8 +497,7 @@ internal class ServerRequestImpl(
         session.settings.webTransport && method == "CONNECT" && WtTokens.isWebTransport(protocol)
     override val availableProtocols: List<String> =
         if (isWebTransport) {
-            headers.getAll(WtProtocols.AVAILABLE_FIELD).takeIf { it.isNotEmpty() }?.let { WtProtocols.parseList(it.joinToString(", ")) }
-                ?: emptyList()
+            WtProtocols.fieldValue(headers, WtProtocols.AVAILABLE_FIELD)?.let { WtProtocols.parseList(it) } ?: emptyList()
         } else {
             emptyList()
         }
