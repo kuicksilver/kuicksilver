@@ -198,9 +198,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   can be read, so every HTTP/3 request in early data that is not safe to repeat waits for the handshake, or gets 425, as
   `Http3EarlyDataPolicy` says (RFC 8470 section 3, RFC 9846 section 8).
 - QUIC: `QuicConnection.negotiatedAlpn` may be read from any thread at any time, as its other properties: it is null until
-  the handshake settled it, and then stays, also after the connection closed. Read during the handshake (through
-  `ConnectionInfo.connection` of `ConnectionListener.onOpened`), it asked the TLS session, which belongs to the endpoint's
-  loop.
+  the handshake settled it, and then stays, also after the connection closed.
 - QUIC: a client's connection that cannot be set up on a server (its TLS session cannot be made, for example because the
   `TlsIdentity` was closed; its keys or an allocation fail) costs only that attempt. The client is refused with
   CONNECTION_REFUSED (RFC 9000 section 5.2.2), `EndpointStats.initialsDropped` counts it, the logger gets a warning with

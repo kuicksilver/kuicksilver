@@ -641,7 +641,7 @@ when many clients reach the server from one address:
 
 A client over either limit is refused at once with CONNECTION_REFUSED (RFC 9000 section 5.2.2), as for a full accept
 queue; a Kuicksilver client then falls back to TCP and tries HTTP/3 again later. The refusals count toward the stateless
-answer limit: past it a client gets no answer and fails at its handshake timeout. The first such refusal, and then at most one every 5 minutes per endpoint,
+answer limit: past it a client gets no answer and fails at its handshake timeout. The first refusal by the per-address limit, and then at most one every 5 minutes per endpoint,
 logs a warning: "QUIC per-IP limit (256) reached for <address>; behind NAT or kube-proxy set http3 { endpoint {
 maxConnectionsPerIp = null } }". Keep `maxConnections` as the overall bound, and keep the limit where
 the server sees real client addresses: it is what stops one address from taking every connection slot. It is on by default, unlike
