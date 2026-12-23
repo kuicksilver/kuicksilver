@@ -1592,6 +1592,7 @@ kuicksilver-ktor-client/src/androidDeviceTest	io.kuicksilver.ktor.client.ClientM
 kuicksilver-ktor-client/src/androidDeviceTest	io.kuicksilver.ktor.client.FileAltSvcStoreAndroidTest.storeInFilesDirPersistsAcrossInstances
 kuicksilver-ktor-client/src/androidDeviceTest	io.kuicksilver.ktor.client.HttpsRecordAndroidTest.nullBelowApi29
 kuicksilver-ktor-client/src/androidDeviceTest	io.kuicksilver.ktor.client.HttpsRecordAndroidTest.rawQueryOnApi29
+kuicksilver-ktor-client/src/androidDeviceTest	io.kuicksilver.ktor.client.HttpsRecordAndroidTest.systemLookupsFromApi29
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.ClientMigrationAppleTest.connectionFollowingTheDefaultNetworkServes
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.SystemProxyAppleTest.parsesCfProxyDictionary
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.SystemProxyAppleTest.systemProxiesCallRuns
@@ -2330,6 +2331,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsEnd
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsEndpointsTest.theApplicationDnsResolvesTheRecordsTarget
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsFailureTest.failureOverPlainDnsFallsBackToTheOrigin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsFailureTest.malformedRrsetFallsBackEvenOverSecureDns
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsFailureTest.negative_aSystemResolverThatCannotBeAskedAbandonsNothing
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsFailureTest.negative_anExchangeStaysSecureWhereTheSystemResolverCannotBeAsked
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsFailureTest.negative_failureOverSecureDnsAbandonsTheRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsFailureTest.negative_timeoutOverSecureDnsAbandonsTheRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.contentLengthOnConnectResponseIsIgnoredOverTls
@@ -3170,6 +3173,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecor
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_exchangeThatFailsOrAnswersAnotherQuestionIsAFailedLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_hangingLookupIsBoundedByTheQueryTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_oversizedRrsetIsNotCached
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.negative_theSystemSourcesHaveNoLookupWhereThePlatformCannotAsk
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.oneLookupPerNameAndFailuresNotCached
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.protectedSystemIsSecureWhenItsCheckSaysSo
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.dns.HttpsRecordCacheTest.ttlKeptAndBounded

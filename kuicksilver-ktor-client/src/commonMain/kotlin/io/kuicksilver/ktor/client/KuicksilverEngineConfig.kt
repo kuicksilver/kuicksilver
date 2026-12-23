@@ -981,6 +981,12 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
     /** Replaces the system resolver one family at a time (tests: AAAA and A answers that come when the test says). */
     internal var familyResolverForTest: (suspend (name: String, ipv6: Boolean) -> List<io.kuicksilver.ktor.network.TcpAddress>)? = null
 
+    /**
+     * Whether the platform's resolver can be asked for HTTPS records, instead of [platformAsksHttpsRecords] (tests: a
+     * platform that has no such query, as Android below API 29); null: what the platform says.
+     */
+    internal var systemHttpsQueriesForTest: Boolean? = null
+
     /** The NAT64 state for tests with a resolver of their own (default: never an IPv6-only network). */
     internal var nat64ForTest: Nat64? = null
 

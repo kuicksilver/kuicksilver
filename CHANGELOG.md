@@ -623,6 +623,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: a TLS handshake over TCP, with the origin or an `https://` proxy, is bounded by the connect timeout alone
   (`connectTimeout`, or `HttpTimeout`'s), as documented. It ended after 10 s (`TlsConfig.handshakeTimeout`'s default)
   under any longer connect timeout, and as a `TlsException` or `ProxyTlsException` instead of `ConnectTimeoutException`.
+- Ktor client on Android 7 to 9 (API 24 to 28): `HttpsRecordSource.ProtectedSystem` and `followingPrivateDns` no longer
+  abandon requests there. The system resolver cannot be asked for HTTPS records below API 29, and this counted as a failed
+  lookup over protected DNS: with strict Private DNS on Android 9 every request failed. Requests now go on without
+  records, as documented and as with `HttpsRecordSource.System`.
 - TLS: the code that decides trust and is not the library's (the platform's verifier, a `CertificateVerifier`, a
   `TofuStore`, a server's `sniSelector`) sits behind one boundary. An exception from it is a refusal: the handshake
   ends with its alert (RFC 9846 section 4.5.2.4; `internal_error` for a selector) and fails with a `TlsException`, over

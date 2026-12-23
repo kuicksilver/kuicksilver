@@ -13,6 +13,7 @@ import io.kuicksilver.ktor.client.dns.SvcbTestEncoder
 import io.kuicksilver.ktor.client.dns.hex
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -32,10 +33,12 @@ class ClientHttpsFailureTest {
     private fun client(
         source: HttpsRecordSource,
         connectTimeout: kotlin.time.Duration = 30.seconds,
+        more: KuicksilverEngineConfig.() -> Unit = {},
     ) = testClient(Http3Discovery.Auto, engine = {
         resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
         this.connectTimeout = connectTimeout
         network { httpsRecords = source }
+        more()
     })
 
     private suspend fun origin() =
@@ -93,6 +96,55 @@ class ClientHttpsFailureTest {
             try {
                 client(HttpsRecordSource.Exchange(secure = true) { awaitCancellation() }, connectTimeout = 1.seconds).use { c ->
                     assertFailsWith<Exception> { c.get("https://server.test:$port/") }
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /**
+     * A platform whose resolver cannot be asked for HTTPS records at all (Android below API 29) has no resolution that could
+     * fail: section 3.1 is about one that "fails due to an authentication error, SERVFAIL response, transport error, or
+     * timeout". Its system source is as [HttpsRecordSource.Off], protected or not: an `https` and an `http` request go on
+     * without records and a WebTransport session looks up its host.
+     */
+    @Test fun negative_aSystemResolverThatCannotBeAskedAbandonsNothing() =
+        clientTest {
+            val (server, port) = origin()
+            val (plain, plainPort) = testServer(plain = true) { routing { get("/") { call.respondText("plain") } } }
+            try {
+                for (source in listOf(HttpsRecordSource.ProtectedSystem { true }, HttpsRecordSource.System)) {
+                    client(source, more = { systemHttpsQueriesForTest = false }).use { c ->
+                        assertEquals("origin", c.get("https://server.test:$port/").bodyAsText())
+                        assertEquals("plain", c.get("http://server.test:$plainPort/").bodyAsText())
+                    }
+                    val lookedUp = CompletableDeferred<String>()
+                    client(source, more = {
+                        systemHttpsQueriesForTest = false
+                        resolverForTest = { h, _ ->
+                            lookedUp.complete(h)
+                            throw kotlinx.io.IOException("no address for $h")
+                        }
+                    }).use { c ->
+                        val e = assertFailsWith<Exception> { c.webTransport("https://server.test:$port/wt") }
+                        assertTrue(lookedUp.isCompleted, "the session was given up before its host was looked up: $e")
+                    }
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+                plain.stopSuspend(0, 0)
+            }
+        }
+
+    /** The exchange is the application's own resolver: it answers, or fails, whatever the platform's can be asked. */
+    @Test fun negative_anExchangeStaysSecureWhereTheSystemResolverCannotBeAsked() =
+        clientTest {
+            val (server, port) = origin()
+            try {
+                val source = HttpsRecordSource.Exchange(secure = true, exchange = servfail)
+                client(source, more = { systemHttpsQueriesForTest = false }).use { c ->
+                    val e = assertFailsWith<Exception> { c.get("https://server.test:$port/") }
+                    assertTrue("RFC 9460" in e.message.orEmpty(), "${e.message}")
                 }
             } finally {
                 server.stopSuspend(0, 0)

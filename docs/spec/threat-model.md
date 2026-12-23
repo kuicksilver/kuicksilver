@@ -1053,7 +1053,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   `.negative_aNumericHostIsNeverAskedFor`, `.negative_aCancellationTheDnsThrowsOnItsOwnIsAFailure`,
   `.negative_aBlockingDnsThatNeverReturnsDoesNotHoldTheCaller`.
 
-- **Negative controls by name:** 63 further controls: see [controls §3.25](threat-model-controls.md#s3-25).
+- **Negative controls by name:** 64 further controls: see [controls §3.25](threat-model-controls.md#s3-25).
 
 ### 3.26 Secrets and load in qlog traces (CWE-532, CWE-400)
 
