@@ -73,7 +73,7 @@ Entries live in `http3 { altSvcStore = ... }` — `InMemoryAltSvcStore` by defau
 after every start: the mobile [first screen](client.md) keeps them in a `FileAltSvcStore`). `FileAltSvcStore(path)` keeps them
 in one tab-separated text file (loaded once, rewritten atomically after every change, expired records dropped on load)
 so the first request after a cold start can already use HTTP/3; implement `AltSvcStore` for any other backing store
-(one engine per file: two engines sharing a file overwrite each other). A store is keyed by origin in one canonical form:
+(a store that throws fails no call: it goes on without alternatives, with a warning in the log; one engine per file: two engines sharing a file overwrite each other). A store is keyed by origin in one canonical form:
 `scheme://host:port`, the host with its ASCII letters in lowercase and nothing else changed (`example.com.` is another
 origin than `example.com`, RFC 6454 section 4; an internationalised name is keyed as the URL spells it, so use its
 A-label), an IPv6 address in brackets in RFC 5952 text, the port always written (`https://example.com:443`,

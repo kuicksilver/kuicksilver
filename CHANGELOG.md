@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: an application's `AltSvcStore` that throws while a call reads, learns or removes alternatives no longer fails
+  the call, whose response had already come: the call goes on as without a stored alternative, with a warning in the log at
+  most once per 5 minutes. When the store could not be read the call's `ProtocolReason` is `AltSvcStoreFailed`.
 - Ktor client: a 421 from an HTTP/3 alternative removes every entry of the origin that names it (RFC 7838 section 6). A
   header that listed it twice, with another `persist` or with the origin's own host written out, kept the second one.
 - Ktor client, `FileAltSvcStore`: `clear()`, `remove()` and `clearAlternativeServices` remove from the file all it holds

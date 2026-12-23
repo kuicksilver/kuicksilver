@@ -353,7 +353,7 @@ private fun Char.isLogSafe(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || 
  * |---|---|---|
  * | [NotSecure] | an `http://` or `ws://` URL | HTTP/3 needs `https` (RFC 9114 section 3.1) |
  * | [Proxy] | a proxy applies to the request (HTTP/1.1 or HTTP/2 through it) | `proxy`, `proxies { resolver }`; `ProxyResolvers.None` connects directly |
- * | [Configuration] | `http3 { enabled = false }`, or the application's `AltSvcStore` threw while the network was recorded ([ProtocolReason.AltSvcStoreFailed]) | the configuration; the store |
+ * | [Configuration] | `http3 { enabled = false }`, or the application's `AltSvcStore` threw as it was read or as the network was recorded ([ProtocolReason.AltSvcStoreFailed]) | the configuration; the store |
  * | [Http3Disabled] | `http3 { allowed }` said false | your remote configuration |
  * | [NoAlternative] | `Auto` and the origin announced no `Alt-Svc` (yet) | the server's `Alt-Svc` header |
  * | [MisdirectedRequest] | the alternative answered 421 and was dropped; the origin served the request over HTTP/1.1 | the alternative's certificate and virtual hosts |
@@ -385,8 +385,8 @@ public enum class FallbackReason {
     Proxy,
 
     /**
-     * `http3 { enabled = false }`, or the application's `AltSvcStore` threw while the network was recorded and Alt-Svc is
-     * not used until it works ([ProtocolReason.AltSvcStoreFailed] tells the two apart).
+     * `http3 { enabled = false }`, or the application's `AltSvcStore` threw as the request read it, or while the network was
+     * recorded and Alt-Svc is not used until it works ([ProtocolReason.AltSvcStoreFailed] tells the two apart).
      */
     Configuration,
 

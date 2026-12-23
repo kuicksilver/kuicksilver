@@ -58,6 +58,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -1083,6 +1084,11 @@ internal class KuicksilverEngine(
         io.kuicksilver.ktor.network
             .RateLimitedLog(5.minutes)
 
+    /** Warns about an [AltSvcStore] that threw in a call ([storeOr]) at most once per 5 minutes. */
+    private val altSvcStoreWarning =
+        io.kuicksilver.ktor.network
+            .RateLimitedLog(5.minutes)
+
     /** Warns about a throwing `http3 { allowed }` at most once per 5 minutes; internal for tests (its clock). */
     internal val http3SwitchWarning =
         io.kuicksilver.ktor.network
@@ -1418,9 +1424,9 @@ internal class KuicksilverEngine(
         url: io.ktor.http.Url,
         r: HttpResponseData,
         verifiedTls: Boolean,
-    ) = altSvcUpdate {
+    ) = storeOr(Unit) {
         // a store that is behind learns nothing until it took the network (RFC 7838 section 2.2)
-        if (storeBehind) return@altSvcUpdate
+        if (storeBehind) return@storeOr
         altSvc.onResponse(
             url,
             r.statusCode.value,
@@ -1436,6 +1442,34 @@ internal class KuicksilverEngine(
      * snapshot taken under the lock is written even when the caller is cancelled meanwhile: nobody else would write it.
      */
     private suspend fun <T> altSvcUpdate(block: () -> T): T = altSvcUpdateWritten(block).first
+
+    /**
+     * [altSvcUpdate] for a call that reads or learns alternatives, or [otherwise] when the application's [AltSvcStore] threw:
+     * a call does not fail for its store (RFC 7838 section 2.4: Alt-Svc is optional), least of all one the server answered,
+     * whose caller would take it for one that did not reach the server. Logged at most once per 5 minutes.
+     */
+    private suspend fun <T> storeOr(
+        otherwise: T,
+        block: () -> T,
+    ): T =
+        try {
+            altSvcUpdate(block)
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive() // the call's own cancellation is no failure of the store
+            if (altSvcStoreWarning.tryAcquire()) {
+                runCatching {
+                    if (events.logger.isEnabled(LogLevel.Warn)) {
+                        events.logger.log(
+                            LogLevel.Warn,
+                            "the Alt-Svc store threw while a request read or changed its alternatives; requests go on without " +
+                                "that; reported at most once per 5 minutes",
+                            e,
+                        )
+                    }
+                }
+            }
+            otherwise
+        }
 
     /** [altSvcUpdate], and whether the store's file holds the change (true without one to write). */
     private suspend fun <T> altSvcUpdateWritten(block: () -> T): Pair<T, Boolean> {
@@ -1764,10 +1798,21 @@ internal class KuicksilverEngine(
         val url = data.url
         val originKey = originKey(url)
         // a broken alternative is passed over for the next fresh one (the engine's mark rule, docs/spec/endpoint-selection.md)
-        val alt = altSvcUpdate { altSvc.h3For(url) { brokenAltSvc.brokenReason(originKey, altKey(it.host ?: url.host, it.port)) == null } }
+        var storeFailed = true
+        val alt =
+            storeOr(null) {
+                altSvc
+                    .h3For(url) { brokenAltSvc.brokenReason(originKey, altKey(it.host ?: url.host, it.port)) == null }
+                    .also { storeFailed = false }
+            }
+        // a store that could not be read: no alternative, and the diagnostics say why
+        val noAlternative = if (storeFailed) ProtocolReason.AltSvcStoreFailed else ProtocolReason.NoAlternative
         // the origin's HTTPS records (RFC 9460), when looked up: SVCB resolution decides where to connect (section 3)
         val records = httpsRecords
-        if (records != null && hasHttpsRecords(url.host)) return autoWithRecords(data, callContext, webSocket, network, d, records, alt)
+        if (records != null && hasHttpsRecords(url.host)) {
+            val reason = noAlternative.takeIf { storeFailed }
+            return autoWithRecords(data, callContext, webSocket, network, d, records, alt, reason = reason)
+        }
         var misdirected = false
         if (alt != null) {
             val altHost = alt.host ?: url.host
@@ -1782,7 +1827,7 @@ internal class KuicksilverEngine(
                 learnAltSvc(url, r, verifiedTls = url.protocol.isSecure())
                 if (r.statusCode.value != 421 || r.version != HttpProtocolVersion.HTTP_3_0) return r
                 r.drop(data)
-                altSvcUpdate { altSvc.removeAlternative(url, alt) }
+                storeOr(Unit) { altSvc.removeAlternative(url, alt) }
                 if (!data.body.isReplayable()) {
                     throw RequestBodyConsumedException(
                         "421 Misdirected Request from the alternative, and the request body was already consumed",
@@ -1797,7 +1842,7 @@ internal class KuicksilverEngine(
                 data,
                 callContext,
                 // after the alternative's 421 it is gone: no alternative, whatever the request (a WebSocket included)
-                if (alt != null && webSocket && !misdirected) ProtocolReason.WebSocket else ProtocolReason.NoAlternative,
+                if (alt != null && webSocket && !misdirected) ProtocolReason.WebSocket else noAlternative,
                 d,
             ) { if (misdirected && d.fallback != FallbackReason.H2Refused) d.fallback = FallbackReason.MisdirectedRequest }
         learnAltSvc(url, r, verifiedTls = url.protocol.isSecure())
@@ -2123,7 +2168,7 @@ internal class KuicksilverEngine(
                 // a 421 from an Alt-Svc alternative removes it (RFC 7838 section 6); the request goes on without it
                 if (!a.altSvc || alt == null || r.statusCode.value != 421 || r.version != HttpProtocolVersion.HTTP_3_0) return r
                 r.drop(data)
-                altSvcUpdate { altSvc.removeAlternative(url, alt) }
+                storeOr(Unit) { altSvc.removeAlternative(url, alt) }
                 if (!data.body.isReplayable()) {
                     throw RequestBodyConsumedException(
                         "421 Misdirected Request from the alternative, and the request body was already consumed",

@@ -39,7 +39,8 @@ public class AltSvcEntry(
 
 /**
  * Storage of Alt-Svc records by origin; implement it to keep them across restarts. The engine calls it under its own lock,
- * so an implementation used by one engine needs no locking of its own.
+ * so an implementation used by one engine needs no locking of its own. An exception it throws while a call reads or learns
+ * alternatives fails no call: the call goes on without them, with a warning in the log (at most once per 5 minutes).
  *
  * Every `origin` the engine passes has one canonical form, the one [originOf] gives for a URL: `scheme://host:port` with
  * the scheme in lowercase (`https`; a `wss` URL is its `https` origin, a `ws` URL its `http` one), the host with its

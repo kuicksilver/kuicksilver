@@ -5,12 +5,15 @@
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.flow.first
@@ -740,6 +743,85 @@ class ClientAltSvcTest {
                     val before = engine.firstNetworkWaits.load()
                     repeat(3) { c.get(url).bodyAsText() }
                     assertEquals(before, engine.firstNetworkWaits.load(), "no request waits after the deadline")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * An application's `AltSvcStore` that throws while a call reads or learns alternatives fails no call: the answer the
+     * server gave is the call's (a POST was processed, and must not look failed to a caller that would send it again), one
+     * that cannot be read counts as without an alternative, and the log says so at most once per 5 minutes.
+     */
+    @Test fun negative_failingStoreFailsNoCall() =
+        clientTest {
+            var header = ""
+            var posts = 0
+            val (server, port) =
+                testServer(configure = { http3 { enabled = false } }) {
+                    routing {
+                        post("/") {
+                            posts++
+                            call.response.header("Alt-Svc", header)
+                            call.respondText("ok")
+                        }
+                    }
+                }
+            try {
+                val url = "https://127.0.0.1:$port/"
+                for (failing in listOf("get", "put", "remove")) {
+                    header = if (failing == "remove") "clear" else "h3=\":$port\""
+                    val inner = InMemoryAltSvcStore()
+
+                    fun use(member: String) {
+                        if (member == failing) throw IllegalStateException("database locked")
+                    }
+                    val store =
+                        object : AltSvcStore by inner {
+                            override fun get(origin: String): List<AltSvcEntry> {
+                                use("get")
+                                return inner.get(origin)
+                            }
+
+                            override fun put(
+                                origin: String,
+                                entries: List<AltSvcEntry>,
+                            ) {
+                                use("put")
+                                inner.put(origin, entries)
+                            }
+
+                            override fun remove(origin: String) {
+                                use("remove")
+                                inner.remove(origin)
+                            }
+                        }
+                    val warned = kotlin.concurrent.atomics.AtomicReference(emptyList<String>())
+                    val log =
+                        object : io.kuicksilver.quic.KuicksilverLogger {
+                            override fun isEnabled(level: io.kuicksilver.quic.LogLevel) = level >= io.kuicksilver.quic.LogLevel.Warn
+
+                            override fun log(
+                                level: io.kuicksilver.quic.LogLevel,
+                                message: String,
+                                cause: Throwable?,
+                            ) = warned.store(warned.load() + "$message ($cause)")
+                        }
+                    posts = 0
+                    testClient(Http3Discovery.Auto, engine = {
+                        http3 { altSvcStore = store }
+                        observability { logger = log }
+                    }).use { c ->
+                        repeat(2) {
+                            val r = c.post(url) { setBody("x") }
+                            assertEquals("ok", r.bodyAsText(), failing)
+                            val reason = if (failing == "get") ProtocolReason.AltSvcStoreFailed else ProtocolReason.NoAlternative
+                            assertEquals(reason, r.kuicksilverDiagnostics?.reason, failing)
+                        }
+                    }
+                    assertEquals(2, posts, failing)
+                    assertTrue("database locked" in warned.load().single(), "$failing: ${warned.load()}")
                 }
             } finally {
                 server.stop(100, 500)

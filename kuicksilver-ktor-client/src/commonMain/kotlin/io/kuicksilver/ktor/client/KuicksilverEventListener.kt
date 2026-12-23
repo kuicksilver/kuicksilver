@@ -256,8 +256,8 @@ public enum class ProtocolReason {
     HttpsRecord,
 
     /**
-     * The application's `AltSvcStore` threw while the engine recorded the network: Alt-Svc is neither used nor learned until
-     * the store takes the network (RFC 7838 section 2.2), so an `Auto` request goes to the origin over TCP (HTTP/1.1 or
+     * The application's `AltSvcStore` threw as this request read the origin's alternatives, or while the engine recorded the
+     * network: Alt-Svc is then neither used nor learned until the store takes the network (RFC 7838 section 2.2). An `Auto` request goes to the origin over TCP (HTTP/1.1 or
      * HTTP/2), or, with HTTPS records, to their endpoints first. `H3Only`, `Preferred` and hinted requests read no
      * Alt-Svc and go on as usual.
      */

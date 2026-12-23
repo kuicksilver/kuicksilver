@@ -374,6 +374,17 @@ class ConnectionPlanTest {
         )
     }
 
+    /** [store] for reading; every change throws, as an application's store on a full disk may. */
+    private fun unchangeable(store: AltSvcStore): AltSvcStore =
+        object : AltSvcStore by store {
+            override fun put(
+                origin: String,
+                entries: List<AltSvcEntry>,
+            ) = throw IllegalStateException("disk full")
+
+            override fun remove(origin: String) = throw IllegalStateException("disk full")
+        }
+
     private val plan: List<Row> =
         listOf(
             // rv-plat7 P1, rv-plat8: every mode resolves the records before its first ClientHello and goes there with ECH
@@ -1430,6 +1441,35 @@ class ConnectionPlanTest {
                 misdirectingAltSvc = Duration.ZERO,
                 sends = 2,
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A7 Auto, no records, a cached Alt-Svc alternative that answers 421 and a store that cannot be changed: the origin over TCP serves",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                records = Records.Off,
+                misdirectingAltSvc = Duration.ZERO,
+                sends = 2,
+                engine = { _ ->
+                    http3 {
+                        expert { raceHeadStart = RaceHeadStart.NoRace }
+                        altSvcStore = unchangeable(altSvcStore)
+                    }
+                },
+            ),
+            Row(
+                "A7 Auto, records with no endpoint, a cached Alt-Svc alternative that answers 421 and a store that cannot be changed: the origin over TCP serves",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                misdirectingAltSvc = Duration.ZERO,
+                sends = 2,
+                engine = { _ ->
+                    http3 {
+                        expert { raceHeadStart = RaceHeadStart.NoRace }
+                        altSvcStore = unchangeable(altSvcStore)
+                    }
+                },
             ),
             Row(
                 "A3 Auto, reliant, a cached Alt-Svc alternative whose 421 comes after the records phase: no endpoint is tried, and the phase's timeout is the cause (rv-plat12 o_lastfail)",

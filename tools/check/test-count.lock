@@ -2029,6 +2029,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_connectionMigrationNetworkChangeForgetsNonPersistent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_failingStoreDoesNotSilenceAltSvcFrames
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_failingStoreDoesNotStopNetworkFollowing
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_failingStoreFailsNoCall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_followedNetworkIsNotTrustedAcrossRestarts
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_networkChangeAcrossRestartForgetsNonPersistent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientAltSvcTest.negative_silentNetworkSourceDelaysNoRequestPastTheDeadline
