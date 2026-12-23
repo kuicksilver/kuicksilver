@@ -781,6 +781,7 @@ internal class KuicksilverEngine(
         // byte of the request: HTTP/3 sent it as a POST without a body and succeeded, HTTP/1.1 sent the head and reset the
         // connection (which could drop our TLS Finished still queued in front of the socket)
         if (takesOverTheConnection(data.body)) throw UnsupportedContentTypeException(data.body)
+        checkSentRequest(data)
         val url = data.url
         // a host that platforms read differently goes nowhere, directly or through a proxy: no rule (no_proxy, loopback)
         // may judge one address while a proxy reaches another

@@ -3812,6 +3812,11 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SelectorClos
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SendFailuresTest.anEndAfterSendsThatDidNotFailIsAnEnd
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SendFailuresTest.negative_anEndReadDuringAFailingSendGetsItsFailure
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SendFailuresTest.theFirstFailureIsKept
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SentFieldsTest.negative_onlyDigitsAreALength
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SentFieldsTest.negative_onlyFieldContentIsAValue
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SentFieldsTest.negative_onlyTokensAreMethods
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SentFieldsTest.negative_onlyTokensAreNames
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SentFieldsTest.negative_theMessageNamesTheFieldAndNotItsValue
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SocketAbortTest.negative_aWriterWaitingForRoomFailsWhenThePeerResets
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SocketAbortTest.negative_abortReleasesAPlainSocketWhosePeerDoesNotRead
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.SocketAbortTest.negative_abortReleasesATlsSocketWhosePeerDoesNotRead
@@ -4730,6 +4735,10 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLimi
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLimitsTest.statsReflectTraffic
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLoadBalancerTest.negative_updateWithoutQuicLoadBalancer
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerQuicLoadBalancerTest.requestsServedAcrossAConfigurationChange
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSentFieldsTest.fieldsWithinTheGrammarAreSent
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSentFieldsTest.negative_aClientSendsNoFieldAgainstTheGrammar
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSentFieldsTest.negative_aClientSendsNoMethodAgainstTheGrammar
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSentFieldsTest.negative_aServerSendsNoFieldAgainstTheGrammar
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniHttp3Test.eachNameGetsItsIdentityOverHttp3AndAltSvcLeadsThere
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniHttp3Test.negative_aNameRestrictedToTcpIsNeitherServedNorAdvertisedOverHttp3
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerSniHttp3Test.negative_unknownNameRefusedOverHttp3

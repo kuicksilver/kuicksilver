@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.engine.mergeHeaders
@@ -9,6 +11,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.Url
 import io.ktor.http.content.OutgoingContent
 import io.ktor.utils.io.InternalAPI
+import io.kuicksilver.ktor.network.checkSentField
+import io.kuicksilver.ktor.network.checkSentMethod
 
 /**
  * The fields of a request and its [body] for the wire, as Ktor's [mergeHeaders] gives them, with Content-Type and
@@ -40,6 +44,18 @@ internal fun mergeRequestFields(
     }
     type?.let { block(HttpHeaders.ContentType, it) }
     length?.let { block(HttpHeaders.ContentLength, it) }
+}
+
+/**
+ * [checkSentMethod] and [checkSentField] for a request as the application gave it, the fields its body brings included,
+ * whichever protocol will carry it: before a connection is looked for, so nothing of a refused request goes out.
+ */
+internal fun checkSentRequest(request: HttpRequestData) {
+    checkSentMethod(request.method.value)
+    val body = request.body
+    // each as it is set, not as merged: which of two Content-Lengths goes out is the protocol's choice
+    for (fields in listOf(request.headers, body.headers)) fields.forEach { name, values -> values.forEach { checkSentField(name, it) } }
+    body.contentType?.let { checkSentField(HttpHeaders.ContentType, it.toString()) }
 }
 
 /**

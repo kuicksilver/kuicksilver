@@ -29,10 +29,12 @@ import io.ktor.utils.io.writePacket
 import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
+import io.kuicksilver.ktor.network.checkSentField
 import io.kuicksilver.ktor.network.fieldListElements
 import io.kuicksilver.ktor.network.isWebSocketFrameCut
 import io.kuicksilver.ktor.server.ServerWebSocket
 import io.kuicksilver.ktor.server.awaitWebSocketHeldEnd
+import io.kuicksilver.ktor.server.checkSentFields
 import io.kuicksilver.ktor.server.checkWebSocketRsvConflicts
 import io.kuicksilver.ktor.server.copyContentFrom
 import io.kuicksilver.ktor.server.releaseHeldEndOnStop
@@ -84,6 +86,7 @@ internal class H1Response(
                 name: String,
                 value: String,
             ) {
+                checkSentField(name, value)
                 headersBuilder.append(name, value)
             }
 
@@ -220,6 +223,7 @@ internal class H1Response(
     }
 
     override suspend fun respondOutgoingContent(content: OutgoingContent) {
+        content.checkSentFields()
         var sent = content
         // the protocols the 101 would switch to: the content's Upgrade field and any the application set on the response
         val switched =
@@ -520,7 +524,7 @@ internal class H1Response(
      * The Content-Length this response declares for its content, or null when it declares none or frames its content with
      * Transfer-Encoding (the head then goes out without Content-Length, RFC 9112 section 6.2). A response whose
      * Content-Length lines do not say one length (two different values: the application's own next to the one Ktor adds
-     * for content of a known size; or a value that is no number), or do not say [known] when the content's size is known
+     * for content of a known size; or a number too large to count), or do not say [known] when the content's size is known
      * in hand, cannot go out as declared: [refuseWrongLength].
      */
     private fun declaredLength(known: Long? = null): Long? {

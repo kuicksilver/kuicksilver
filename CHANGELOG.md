@@ -1200,6 +1200,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   UTF-8, or as ISO-8859-1 when its octets are not that, as HTTP/1.1 already did (RFC 9110 section 5.5). Before, a
   character above U+00FF failed the request or the response, one from U+0080 to U+00FF went out as one ISO-8859-1 octet,
   and a peer's UTF-8 arrived as one character per octet.
+- Ktor engines, client and server: a header field that does not match the grammar of RFC 9110 (a name that is no token, a
+  value with DEL or another control character, a `Content-Length` that is not only digits), and a request method that is
+  no token, is refused with `IllegalArgumentException` before anything goes out, over every version of HTTP (section 2.2,
+  MUST NOT): the client's request fails, the server answers 500. Before, HTTP/1.1 sent it and the peer refused it.
 
 ### Security
 

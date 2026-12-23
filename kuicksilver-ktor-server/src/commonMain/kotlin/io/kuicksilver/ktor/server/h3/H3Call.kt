@@ -34,6 +34,7 @@ import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3ResponseWriter
 import io.kuicksilver.http3.Http3ServerRequest
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
+import io.kuicksilver.ktor.network.checkSentField
 import io.kuicksilver.ktor.server.ConnectUdpRequestKey
 import io.kuicksilver.ktor.server.ConnectUdpUpgrade
 import io.kuicksilver.ktor.server.EARLY_DATA_FIELD
@@ -42,6 +43,7 @@ import io.kuicksilver.ktor.server.ReceivedEarlyKey
 import io.kuicksilver.ktor.server.RequestPriorityKey
 import io.kuicksilver.ktor.server.WebTransportRequestKey
 import io.kuicksilver.ktor.server.WebTransportUpgrade
+import io.kuicksilver.ktor.server.checkSentFields
 import io.kuicksilver.ktor.server.copyContentFrom
 import io.kuicksilver.ktor.server.h1.dropKtorsEmptyLengthNextToTheApplications
 import io.kuicksilver.ktor.server.h1.httpDateNow
@@ -264,6 +266,7 @@ internal open class H3Response(
                 name: String,
                 value: String,
             ) {
+                checkSentField(name, value)
                 headersBuilder.append(name, value)
             }
 
@@ -329,6 +332,11 @@ internal open class H3Response(
     }
 
     override suspend fun responseChannel(): ByteWriteChannel = start().output
+
+    override suspend fun respondOutgoingContent(content: OutgoingContent) {
+        content.checkSentFields()
+        super.respondOutgoingContent(content)
+    }
 
     override suspend fun respondFromBytes(bytes: ByteArray) {
         val w = start()

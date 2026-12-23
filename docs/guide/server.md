@@ -142,8 +142,10 @@ server.start(wait = true)
   and waits for running calls (HTTP/1.1, HTTP/2 and HTTP/3) until the grace period, then cuts what is left at the timeout.
   What a subscriber of that event throws is logged; the running calls keep their grace period. A start that fails has
   closed the TCP and UDP sockets of every connector when it throws, so the same process can start another server on them.
-- Optional whitespace around a response header value is trimmed before the value goes out over HTTP/3 (field values
-  carry none); a value HTTP/3 cannot carry (a character above U+00FF, or a control character other than tab) fails the call and resets its stream.
+- Optional whitespace around a response header value is trimmed before the value goes out over HTTP/2 and HTTP/3 (field
+  values carry none). A response header no protocol can carry (a name that is no token, a value with a control character
+  other than tab, a `Content-Length` that is not only digits) throws `IllegalArgumentException` where it is set, so the
+  client gets a 500, over HTTP/1.1, HTTP/2 and HTTP/3 alike.
 
 ## The server's log
 
