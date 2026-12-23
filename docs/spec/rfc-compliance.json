@@ -3737,6 +3737,18 @@
        ]
       },
       {
+       "name": "MigrationHandoverTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/MigrationHandoverTest.kt"
+       ]
+      },
+      {
+       "name": "SocketLostDuringMigrationTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/SocketLostDuringMigrationTest.kt"
+       ]
+      },
+      {
        "name": "RealUdpMigrationTest.nioClientMigratesBetweenTwoSockets",
        "files": [
         "kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/RealUdpMigrationTest.kt"

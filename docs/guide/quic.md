@@ -749,7 +749,8 @@ already validated; a `probe()` within a PTO of the path's last `PATH_CHALLENGE`,
 PTO before its first one, RFC 9000 section 8.2.1, and its validation timeout runs from that challenge), `switchTo()` moves the connection, `close()` forgets the path and closes its socket on the loop (on the active path it
 throws `IllegalStateException` and changes nothing). `migrate` does the
 three in a row and throws `PathValidationException` (an `IllegalStateException`, "path validation failed") when the new
-socket never hears back, leaving the connection where it was.
+socket never hears back, leaving the connection where it was. A `migrate` or `rebind` cancelled before the switch (a
+`withTimeout` shorter than the validation) leaves it there too and closes the new path and its socket.
 
 Moves in quick succession: a server may refuse a migration it does not permit (RFC 9000 section 9.3), and one that
 limits the rate of new client addresses refuses moves made faster than that. A Kuicksilver server permits three new
@@ -806,7 +807,7 @@ where it was and `events` reports `Failed(network, cause)`. When the cause is a 
 `NoSpareConnectionId` (the network changed before the server's spare connection IDs arrived and none came in time),
 the migrator tries the same network again as soon as one arrives, unless the network changed meanwhile. A `null` means no network: `NetworkLost` is reported and the
 migrator waits; the connection is not closed (its idle timeout decides), and if the same network comes back nothing
-moves. Repeated values are ignored, and a change during a migration supersedes it: the unfinished path is closed and
+moves, unless the connection's socket was [lost](#suspended-apps-and-lost-sockets) meanwhile. Repeated values are ignored, and a change during a migration supersedes it: the unfinished path is closed and
 nothing is reported for it (`openIo` itself is not cancelled, so keep it short: the socket it returns is closed). The
 path closed after a migration is the one the connection was really on, also when it moved since (a fallback, the peer).
 `network` is the network the connection is on as far as the migrator knows. `close()` (thread-safe, like `start()`)
@@ -881,7 +882,9 @@ is validated first) and closes the path it left. Like any migration it needs an 
 9000 section 9.5), which arrives within a round trip after the handshake: the probe waits for one, and if none comes in
 time the move fails with `PathValidationException` (`PathFailureReason.NoSpareConnectionId`) and the connection stays
 where it was. A `NetworkMigrator` (and so `followDefaultNetwork`) does this on its own when the active path's socket is
-lost while a network is up, reported as `Migrated` with `old == new`, and tries again once a spare ID arrives. Until a
+lost, on the current network or, without one, on the next (the same one included), reported as `Migrated` with
+`old == new` when the network is the same, and tries again once a spare ID arrives. A socket lost while the migrator is
+moving to another network leaves that move going. Until a
 move, the connection's idle timeout runs: a suspension longer than the idle timeout (and than the server's) ends the
 connection as usual, so an app that returns after minutes reconnects, ideally with 0-RTT. A client endpoint whose own
 socket was lost keeps its connections for the move but refuses `connect` at once with `SocketDefunctException`: bind a
@@ -1250,7 +1253,7 @@ A connection ends exactly once, and `closed` completes with the reason: `Applica
 `NoViablePath`, `VersionNegotiation`, `ZeroRttRejected`, `ServerConnectionIdChanged` (experimental; an msquic server's
 provisional connection ID, [troubleshooting](troubleshooting.md#msquic-servers-and-a-large-clienthello)) or `Internal`.
 From then on everything that waits on the connection fails with that
-same reason (on the JVM a copy may carry the receiving stack): `openBidi`, `acceptStream`, `sendDatagram`, `keyUpdate`, `addPath`, `exportKeyingMaterial`, the stream
+same reason (on the JVM a copy may carry the receiving stack): `openBidi`, `acceptStream`, `sendDatagram`, `keyUpdate`, `addPath`, `migrate`, `QuicPath.probe`, `exportKeyingMaterial`, the stream
 channels (a writer waiting for send-buffer room gets `ClosedWriteChannelException` with it as the cause) and the
 `datagrams` flow, which throws it even after a local `close`; `incomingStreams()` completes instead. `trySendDatagram`
 throws it too rather than answering `QueueFull`, so a caller retrying on `QueueFull` cannot spin on a dead connection.

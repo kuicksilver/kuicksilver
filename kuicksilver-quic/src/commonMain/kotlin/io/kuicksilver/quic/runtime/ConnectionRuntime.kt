@@ -65,6 +65,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -378,8 +379,14 @@ internal class ConnectionRuntime(
             pathList = pathList + it
         } // a path the peer moved to (server side) shares the endpoint's socket
 
-    override suspend fun addPath(io: DatagramIo): QuicPath {
-        var adopted = false // set on the loop once a path owns io; until then every way out (failure, cancellation) closes it
+    override suspend fun addPath(io: DatagramIo): QuicPath = adoptPath(io)
+
+    /**
+     * [addPath]: until it returns, the path and [io] are this call's, and every other way out (a failure, a cancellation, also
+     * one that comes as the finished path is on its way to the caller) closes them.
+     */
+    private suspend fun adoptPath(io: DatagramIo): PathRuntime {
+        var path: PathRuntime? = null // set on the loop; it owns io from then on
         try {
             return withContext(loop.dispatcher) {
                 if (finished) throw closedDeferred.await()
@@ -402,37 +409,54 @@ internal class ConnectionRuntime(
                 val id = core.addPath(core.remoteAddress, loop.now())
                 core.setPathCapabilities(id, io.capabilities.value)
                 val rt = PathRuntime(this@ConnectionRuntime, loop, id, io.localAddress, io, core.remoteAddress)
+                path = rt
                 pathList = pathList + rt
                 rt.receiver = loop.receiveOn(io, core, id)
-                adopted = true
                 rt
             }
-        } finally {
-            if (!adopted) io.close()
+        } catch (e: Throwable) {
+            val made = path
+            if (made == null) io.close() else abandon(made)
+            throw e
         }
     }
 
-    override suspend fun migrate(newIo: DatagramIo): PathEvent.Changed {
-        val p = addPath(newIo)
-        if (!p.probe()) {
-            val reason =
-                withContext(loop.dispatcher) {
-                    closePath(p as PathRuntime)
-                    p.failureReason
-                }
-            throw PathValidationException(reason ?: PathFailureReason.ValidationTimeout)
+    /**
+     * Closes [p], made for a move that did not happen, with its socket. It stays if the connection came to send on it
+     * meanwhile. Completes in a cancelled caller too.
+     */
+    private suspend fun abandon(p: PathRuntime) =
+        withContext(NonCancellable) {
+            withContext(loop.dispatcher) { if (core.path.id != p.id) closePath(p) }
         }
-        val old = withContext(loop.dispatcher) { pathRuntime(core.path.id) }
+
+    /** Throws the reason of a connection that ended: nothing completes what starts to wait on it after that. Loop dispatcher only. */
+    internal suspend fun throwIfEnded() {
+        if (finished) throw closedDeferred.await()
+    }
+
+    override suspend fun migrate(newIo: DatagramIo): PathEvent.Changed {
+        val p = adoptPath(newIo)
+        // until the connection moved, every way out leaves it where it was and closes the path and newIo: a failed validation, no
+        // unused connection ID of the server's left for the validated path (RFC 9000 section 9.5), the end of the connection, a
+        // cancelled caller
         try {
-            p.switchTo()
-        } catch (e: IllegalStateException) {
-            // validated, but no unused connection ID of the server's is left for it (RFC 9000 section 9.5): the connection stays where
-            // it was, and the path and [newIo] go, as after a failed validation
-            // unless the path became the active one meanwhile (then the connection is on it, and it stays)
-            withContext(NonCancellable + loop.dispatcher) { if (core.path.id != p.id) closePath(p as PathRuntime) }
+            if (!p.probe()) throw PathValidationException(p.failureReason ?: PathFailureReason.ValidationTimeout)
+            val caller = currentCoroutineContext()
+            // the switch and its report are one step: a caller cancelled from here on still learns of the path the connection left.
+            // Two contexts, as a hop to another dispatcher drops its result for a cancelled caller
+            return withContext(NonCancellable) {
+                withContext(loop.dispatcher) {
+                    caller.ensureActive()
+                    val old = pathRuntime(core.path.id)
+                    p.switchTo()
+                    PathEvent.Changed(old, p, PathChangeReason.ActiveMigration)
+                }
+            }
+        } catch (e: Throwable) {
+            abandon(p)
             throw e
         }
-        return PathEvent.Changed(old, p, PathChangeReason.ActiveMigration)
     }
 
     /**
@@ -1244,11 +1268,12 @@ internal class ConnectionRuntime(
             for (s in streams.values) s.connectionLost(reason)
             for (d in awaitingResetAck.values) d.complete(Unit)
             resetAckWaits = null
+            for (p in pathList) p.validation.completeExceptionally(reason) // nothing if it completed
             if (core.state == ConnectionState.Closed) releasePaths()
             datagramDrainer.load()?.cancel()
             sendQueue.close()
             datagramSignal.close()
-            // every waiter (open, flush, keyUpdate, addPath, sendDatagram) wakes with the connection's own reason
+            // every other waiter (open, flush, keyUpdate, addPath, sendDatagram) wakes with the connection's own reason
             for (t in tickers) t.close(reason)
         } finally {
             loop.observer.closed(this, reason, handshakeDone)
@@ -1262,7 +1287,6 @@ internal class ConnectionRuntime(
                 it.close()
                 loop.forgetDefunct(it) // a lost path socket is not remembered past its connection
             }
-            if (!p.validation.isCompleted) p.validation.complete(false)
         }
     }
 

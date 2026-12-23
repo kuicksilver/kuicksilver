@@ -39,7 +39,8 @@ public interface QuicPath {
      * throughout, as nothing is sent until the ID comes). If the connection moves off that path meanwhile, the probe goes out
      * from there with the path's own ID, once the path can send and no sooner than its re-validation would: [state] then goes
      * to Validating, and the probe ends as any other does, with a [PathFailureReason.NoSpareConnectionId] if the path has no ID
-     * of its own either.
+     * of its own either. On a connection that ended, before the call or during it, the probe throws the connection's
+     * [QuicException.ConnectionLost].
      */
     public suspend fun probe(): Boolean
 
@@ -47,6 +48,7 @@ public interface QuicPath {
      * Moves the connection to this validated path; the previous path stays as a fallback until it is closed. IllegalStateException when
      * the path is not validated, or while no unused connection ID of the peer is left for it (RFC 9000 section 9.5: "An endpoint MUST
      * NOT reuse a connection ID when sending from more than one local address"; the peer replaces a retired one within a round trip).
+     * [QuicException.ConnectionLost] on a connection that ended.
      */
     public suspend fun switchTo()
 
