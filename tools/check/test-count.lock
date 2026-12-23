@@ -3677,6 +3677,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketCon
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketContractTest.negative_aReadLoopCancelledOnItsOwnFailsTheReadSide
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketContractTest.negative_anAbortInsideAttachForReadingReleasesTheSocket
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketContractTest.negative_anAbortInsideAttachForWritingReleasesTheSocket
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketContractTest.negative_theAcceptGoesOnPastConnectionsThatAreGone
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.bracketedLiteralConnects
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.connectReachesTheIpv6Listener
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.failedConnectThrows
@@ -3894,6 +3895,13 @@ kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPoli
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.otherVersionFailsFastUnlessTurnedOff
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.propertyTurnsTheCheckOff
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.readsTheJarManifest
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJvmTest.aScopedAddressKeepsItsScope
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJvmTest.anAcceptGivenUpLeavesTheListenerUsable
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJvmTest.anAcceptedSocketIsAWholeSocket
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJvmTest.negative_aCloseFailsTheWaitingAccept
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJvmTest.negative_aConnectionThatCannotBeSetUpIsClosedAndTheNextOneAccepted
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJvmTest.negative_aFailureThatIsNotTheConnectionsIsThrownAndLeavesNoChannelOpen
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJvmTest.negative_aWaitingAcceptPassesOverAConnectionThatCannotBeSetUp
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.LocalhostResolutionJvmTest.negative_localhostHasNoIpv6AnswerOnAnIpv4OnlyJdk
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancellationTest.negative_aCancelledTcpReadLoopFailsTheReadSide
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancellationTest.negative_aCancelledTlsRelayFailsTheReadSide

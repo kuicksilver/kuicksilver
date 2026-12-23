@@ -226,13 +226,16 @@ internal actual fun tcpAccept(
     if (tcpAtomicFlags == 0 &&
         (fcntl(client, F_SETFL, fcntl(client, F_GETFL) or O_NONBLOCK) < 0 || fcntl(client, F_SETFD, FD_CLOEXEC) < 0)
     ) {
-        val e = errno
         close(client)
-        throw PosixException.forErrno(e, "fcntl")
+        return null
     }
+    // what fails from here on is the accepted connection, which is dropped, never the listener
     try {
         tcpNoSigpipe(client)
         tcpNoDelay(client)
+    } catch (_: PosixException) {
+        close(client)
+        return null
     } catch (e: Throwable) {
         close(client)
         throw e

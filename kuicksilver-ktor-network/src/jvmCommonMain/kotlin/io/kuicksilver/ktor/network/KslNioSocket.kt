@@ -4,10 +4,12 @@
 
 package io.kuicksilver.ktor.network
 
+import io.ktor.network.selector.InterestSuspensionsMap
 import io.ktor.network.selector.SelectInterest
 import io.ktor.network.selector.Selectable
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.selector.SelectorManagerSupport
+import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.ServerSocket
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.SocketAddress
@@ -25,8 +27,10 @@ import io.ktor.utils.io.writer
 import io.kuicksilver.io.ConnectionEndedException
 import io.kuicksilver.io.keptCancellation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -38,11 +42,13 @@ import java.net.StandardSocketOptions
 import java.nio.channels.ClosedChannelException
 import java.nio.channels.ClosedSelectorException
 import java.nio.channels.SelectableChannel
+import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -433,12 +439,17 @@ internal class KslNioSocket(
     @Volatile internal var afterAbortChannelEndForTest: (() -> Unit)? = null
 }
 
-/** A ktor-network JVM listening socket whose accepted sockets are [KslNioSocket]s. */
+/**
+ * A ktor-network JVM listening socket whose accepted sockets are [KslNioSocket]s. It accepts from the channel itself:
+ * ktor-network 3.6.1's `accept` sets the accepted channel's options with nothing around it, where a failure is the
+ * connection's own and the channel must not stay open.
+ */
 internal class KslNioServerSocket(
     private val delegate: ServerSocket,
     private val selector: SelectorManager,
 ) : ServerSocket by delegate {
-    private val nio: SelectableChannel
+    private val selectable: Selectable
+    private val nio: ServerSocketChannel
 
     /** The bound address, taken while the socket is open: ktor's server socket asks the channel, which throws once closed. */
     override val localAddress: SocketAddress
@@ -446,7 +457,8 @@ internal class KslNioServerSocket(
     init {
         // the bound ktor socket is this one's from here on: a construction that fails closes it, nobody else would
         try {
-            nio = (delegate as Selectable).channel
+            selectable = delegate as Selectable
+            nio = selectable.channel as ServerSocketChannel
             localAddress = delegate.localAddress
         } catch (e: Throwable) {
             runCatching { delegate.close() }
@@ -458,22 +470,109 @@ internal class KslNioServerSocket(
     /** False once the descriptor is closed (tests). */
     internal val isOpen: Boolean get() = nio.isOpen
 
+    /** Called with each channel accepted, before its options are set (tests: one whose setup fails). */
+    @Volatile internal var acceptedForTest: ((SocketChannel) -> Unit)? = null
+
     /**
-     * The next connection. A selector that closed while this listener is open ends it: the listener is closed and the
-     * accept fails with [SelectorClosedException], as on a closed listener, since no accept could ever wait again.
+     * The next connection. One that cannot be set up is closed, and the accept goes on to the
+     * next: only the listener's own failure fails it. A selector that closed while this listener is open ends it: the
+     * listener is closed and the accept fails with [SelectorClosedException], as on a closed listener, since no accept
+     * could ever wait again.
      */
     override suspend fun accept(): Socket {
-        val accepted =
+        while (true) {
+            val channel = nio.accept()
+            if (channel != null) {
+                val socket =
+                    try {
+                        acceptedForTest?.invoke(channel)
+                        channel.configureBlocking(false)
+                        channel.setOption(StandardSocketOptions.TCP_NODELAY, true)
+                        NioAcceptedSocket(channel, selector)
+                    } catch (_: IOException) {
+                        runCatching { channel.close() }
+                        continue
+                    } catch (e: Throwable) {
+                        runCatching { channel.close() }
+                        throw e
+                    }
+                return KslNioSocket(socket, selector, closeTimeout = null, accepted = true) // the engine owns the bound
+            }
+            selectable.interestOp(SelectInterest.ACCEPT, true)
             try {
-                selectorClosedAsIo(selector) { delegate.accept() }
+                selectorClosedAsIo(selector) { selector.select(selectable, SelectInterest.ACCEPT) }
             } catch (e: SelectorClosedException) {
                 runCatching { delegate.close() }
                 throw e
+            } finally {
+                selectable.interestOp(SelectInterest.ACCEPT, false)
             }
-        return KslNioSocket(accepted, selector, closeTimeout = null, accepted = true) // the engine owns the bound
+        }
     }
 
     override fun dispose(): Unit = delegate.close()
+}
+
+/**
+ * The connected [channel] a [KslNioServerSocket] accepted, as [KslNioSocket] wants the socket under it: the selector's
+ * [Selectable], the addresses, the job and the close (ktor-network's own is internal to it). [KslNioSocket] runs its own
+ * loops, so this one attaches none.
+ */
+private class NioAcceptedSocket(
+    override val channel: SocketChannel,
+    private val selector: SelectorManager,
+) : Socket,
+    Selectable {
+    override val localAddress: SocketAddress = ktorAddress(channel.localAddress)
+    override val remoteAddress: SocketAddress = ktorAddress(channel.remoteAddress)
+    override val socketContext: CompletableJob = Job()
+    override val coroutineContext: CoroutineContext get() = socketContext
+    override val suspensions: InterestSuspensionsMap = InterestSuspensionsMap()
+
+    private val closed = AtomicBoolean(false)
+
+    // the read and the write loop each switch their own interest, from their own threads
+    private val ops = AtomicInteger(0)
+
+    override val isClosed: Boolean get() = closed.get()
+
+    override val interestedOps: Int get() = ops.get()
+
+    override fun interestOp(
+        interest: SelectInterest,
+        state: Boolean,
+    ) {
+        ops.updateAndGet { if (state) it or interest.flag else it and interest.flag.inv() }
+    }
+
+    override fun attachForReading(channel: ByteChannel): WriterJob = error("read through KslNioSocket")
+
+    override fun attachForWriting(channel: ByteChannel): ReaderJob = error("written through KslNioSocket")
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        try {
+            channel.close()
+        } catch (_: IOException) {
+        } finally {
+            ops.set(0)
+            selector.notifyClosed(this) // resumes the waits registered on it with ClosedChannelException
+            socketContext.complete()
+        }
+    }
+
+    override fun dispose(): Unit = close()
+}
+
+/**
+ * [address] of a connected channel as ktor's, without a name lookup; null (the channel is not connected any more) throws the
+ * [ClosedChannelException] it stands for. A scoped IPv6 address keeps its scope, which the raw bytes do not hold.
+ */
+internal fun ktorAddress(address: java.net.SocketAddress?): SocketAddress {
+    val inet = address as? java.net.InetSocketAddress ?: throw ClosedChannelException()
+    val ip = inet.address ?: throw ClosedChannelException()
+    val scoped = ip is java.net.Inet6Address && (ip.scopeId != 0 || ip.scopedInterface != null)
+    return if (scoped) InetSocketAddress(ip.hostAddress.orEmpty(), inet.port) else InetSocketAddress(ip.address, inet.port)
 }
 
 /**

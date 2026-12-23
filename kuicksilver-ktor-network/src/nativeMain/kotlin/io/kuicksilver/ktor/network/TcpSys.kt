@@ -85,7 +85,11 @@ internal expect fun tcpBindListen(
     backlog: Int,
 )
 
-/** Accepts a connection of the listening [fd] as a non-blocking socket with its peer's address in [peer]; null while none is pending. */
+/**
+ * Accepts a connection of the listening [fd] as a non-blocking socket with its peer's address in [peer]; null while none is
+ * pending, or when the one taken could not be set up: it is closed, and the next wait for the listener tells whether
+ * another is pending. Throws for a failure of the accept itself only.
+ */
 internal expect fun tcpAccept(
     fd: Int,
     peer: ByteArray,

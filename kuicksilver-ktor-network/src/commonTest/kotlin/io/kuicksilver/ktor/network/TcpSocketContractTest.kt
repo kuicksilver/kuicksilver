@@ -176,4 +176,35 @@ class TcpSocketContractTest {
 
     @Test fun negative_aCloseInsideTheSecondAttachForWritingReleasesTheSocket() =
         closeInsideAttach(abort = false, first = { it.openReadChannel() }) { it.openWriteChannel() }
+
+    /**
+     * What ends a connection before it is accepted is that connection's, not the listener's: `accept` goes on to the next.
+     */
+    @Test fun negative_theAcceptGoesOnPastConnectionsThatAreGone() =
+        runBlocking {
+            val selector = SelectorManager(Dispatchers.IO)
+            val server = bindTcp(selector, "127.0.0.1", 0)
+            try {
+                val to = InetSocketAddress("127.0.0.1", server.port())
+                repeat(3) {
+                    val gone = connectTcp(selector, to)
+                    gone.abort()
+                    withTimeout(10.seconds) { awaitDescriptorClosed(gone) }
+                }
+                val client = connectTcp(selector, to)
+                val port = (client.localAddress as InetSocketAddress).port
+                withTimeout(10.seconds) {
+                    // a system may still hand the others out (Linux does); every accept answers with a connection
+                    while (true) {
+                        val accepted = server.accept()
+                        accepted.close()
+                        if ((accepted.remoteAddress as InetSocketAddress).port == port) break
+                    }
+                }
+                client.close()
+            } finally {
+                server.close()
+                selector.close()
+            }
+        }
 }

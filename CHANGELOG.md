@@ -978,6 +978,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `SO_REUSEADDR` for a fixed port, as on the JVM; before, the start failed with "Address already in use" for as long as
   the system remembered connections the server had closed first (30 s on macOS, 60 s on Linux). A port another socket
   listens on is still refused.
+- Ktor server on Kotlin/Native and the JVM: accepting fails only for the listener's own failures. A connection that cannot
+  be set up is closed at once, its descriptor with it, and the next one is accepted without a pause.
 
 ### Security
 
