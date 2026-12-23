@@ -580,10 +580,13 @@ class ClientPoolTest {
         clientTest {
             testClient().use { c ->
                 val clock = (c.engine as KuicksilverEngine).h3.clock
-                val before = bootTimeMillis()
-                val read = clock.origin + clock()
-                val after = bootTimeMillis()
-                assertTrue(read in before..after, "$read in $before..$after")
+                // until the boot clock has moved since the pool's was made: a clock that stands still at its origin fails
+                do {
+                    val before = bootTimeMillis()
+                    val read = clock.origin + clock()
+                    val after = bootTimeMillis()
+                    assertTrue(read in before..after, "$read in $before..$after")
+                } while (before < clock.origin + 2)
             }
         }
 
