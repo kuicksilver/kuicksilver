@@ -1608,7 +1608,14 @@ internal class H1Pool(
         val resolving =
             kotlin.time.TimeSource.Monotonic
                 .markNow()
-        val keys = remoteHosts(data, dns, proxy)
+        val keys =
+            try {
+                remoteHosts(data, dns, proxy)
+            } catch (e: Throwable) {
+                // cancelled, timed out or failed before [exchange] took the connection over: nobody else gives it back
+                preopened?.let(::recycle)
+                throw e
+            }
         return exchange(data, callContext, preopened, dns, proxy, keys, onSelected, resolving.elapsedNow().inWholeMilliseconds)
     }
 

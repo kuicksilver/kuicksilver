@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, WebSockets with `network { httpsRecords }`: a call that is cancelled or runs out of its connect timeout
+  while it waits for the host's addresses gives the connection opened for it back to the pool. It kept the connection's
+  slot (`pool { maxConnections, maxConnectionsPerRoute }`) and socket until the client was closed.
 - Ktor client, WebSockets over HTTP/1.1, HTTP/2 and HTTP/3: a connection whose input is cancelled while the close waits for
   the server's end counts as ended, so the close goes on in order (over TLS with close_notify). The cancellation was taken
   for the close's own, and the connection was reset.

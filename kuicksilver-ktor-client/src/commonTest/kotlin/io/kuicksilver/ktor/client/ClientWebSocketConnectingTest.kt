@@ -420,6 +420,53 @@ class ClientWebSocketConnectingTest {
         }
 
     /**
+     * A WebSocket whose connection was opened before it asked for its remote hosts, and whose wait for them ends early: the
+     * connection goes back to the pool, idle, with its slot, however that wait ended.
+     */
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
+    @Test
+    fun negative_aWebSocketThatNeverGetsItsRemoteHostsGivesItsOpenConnectionBack() =
+        clientTest {
+            rawServer({ _, input, _ -> input.discard() }) { port ->
+                for (end in listOf("the call cancelled", "the connect timeout", "a failed lookup")) {
+                    val asking = CompletableDeferred<Unit>()
+                    testClient(
+                        // only the connect timeout's own case waits for it
+                        engine = { connectTimeout = if (end == "the connect timeout") 200.milliseconds else 30.seconds },
+                        block = { install(WebSockets) },
+                    ).use { c ->
+                        val h1 = (c.engine as KuicksilverEngine).h1
+                        val data =
+                            io.ktor.client.request
+                                .HttpRequestBuilder()
+                                .apply {
+                                    url("ws://a.test:$port/")
+                                    attributes.put(io.ktor.client.plugins.websocket.WEBSOCKETS_KEY, c.plugin(WebSockets))
+                                }.build()
+                        val loopback = listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), 0))
+                        val opened = h1.open(data, RequestDns { _, v6 -> if (v6) emptyList() else loopback })
+                        val dns =
+                            RequestDns { _, _ ->
+                                asking.complete(Unit)
+                                if (end == "a failed lookup") throw kotlinx.io.IOException("no answer")
+                                awaitCancellation()
+                            }
+                        val failure =
+                            coroutineScope {
+                                val exchange = async { runCatching { h1.execute(data, coroutineContext, opened, dns) }.exceptionOrNull() }
+                                asking.await()
+                                if (end == "the call cancelled") exchange.cancel()
+                                runCatching { exchange.await() }.fold({ it }, { it })
+                            }
+                        assertTrue(failure != null, end)
+                        assertEquals(1, h1.pool.idleCount, "$end: the connection is idle in the pool ($failure)")
+                        assertEquals(1, h1.pool.liveCount, "$end: and holds one slot")
+                    }
+                }
+            }
+        }
+
+    /**
      * A server that accepts the connection and never answers the handshake: the WebSocket fails with a connect timeout
      * (its opening handshake is part of connecting), and the next WebSocket to that address then proceeds. Before,
      * nothing bounded the wait for the 101, and every later WebSocket to the address waited behind it for ever.
