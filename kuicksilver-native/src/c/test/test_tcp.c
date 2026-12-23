@@ -2868,13 +2868,8 @@ static char plaintext_after(int version, int hrr, int turns) {
         CHECK(ksl_tcp_feed(peer, end, sizeof end, &used) == KSL_OK && used == sizeof end, "fed");
         for (int i = 0; i < 3 && (rc == KSL_OK || rc == KSL_WANT_READ); i++)
             rc = ksl_drive(peer);
-        /* a TLS 1.3 session of OpenSSL reports the close_notify after a user_canceled as an end without an error of its own
-           (SSL_get_error compares the last warning, which close_notify does not set there): the alert received is 0 all the same */
-        uint32_t code;
-        int alert = -1;
-        char msg[256];
-        ksl_ssl_last_error(peer, &code, &alert, msg, sizeof msg);
-        if (rc != KSL_EOF && !(rc == KSL_ERROR && alert == 0x100))
+        /* close_notify ends it, not a failure: a peer still in plaintext itself can then say its own */
+        if (rc != KSL_EOF)
             answer = 'x';
     }
     ksl_ssl_free(side[0]);

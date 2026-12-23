@@ -720,6 +720,19 @@ int ksl_ssl_sni_resume(ksl_ssl *s, ksl_ctx *override, int alert) {
     return KSL_OK;
 }
 
+/* RFC 9846 section 6.1: user_canceled "MUST be followed by a "close_notify"", and a receiver reads on "until a "close_notify" is
+   received": the end is that of any close_notify. SSL_get_error reports SSL_ERROR_ZERO_RETURN only while the last warning alert was
+   close_notify, and in TLS 1.3 OpenSSL records user_canceled there and not the close_notify after it (ssl3_read_bytes): it answers
+   SSL_ERROR_SYSCALL without an error, as for a transport that ended without one. A fatal alert sets SSL_RECEIVED_SHUTDOWN too, and
+   leaves an error and its code (last_alert). */
+int ksl_ssl_get_error(ksl_ssl *s, int r) {
+    int e = SSL_get_error(s->ssl, r);
+    if (e == SSL_ERROR_SYSCALL && !ERR_peek_error() && (SSL_get_shutdown(s->ssl) & SSL_RECEIVED_SHUTDOWN) &&
+        (s->last_alert & 0xff) == 0)
+        return SSL_ERROR_ZERO_RETURN;
+    return e;
+}
+
 /* Drives the handshake, then post-handshake messages. The verify name rule (ADR-0011: the host name is always checked by the shared matcher, also after a platform verdict) is enforced here. */
 int ksl_drive(ksl_ssl *s) {
     if (s->fatal)
@@ -783,7 +796,7 @@ int ksl_drive(ksl_ssl *s) {
         if (r == 1)
             return KSL_OK;
     }
-    switch (SSL_get_error(s->ssl, r)) {
+    switch (ksl_ssl_get_error(s, r)) {
     case SSL_ERROR_WANT_READ:
     case SSL_ERROR_WANT_WRITE:
         ERR_clear_error();

@@ -282,6 +282,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   ServerHello on) `transportOut` is cancelled and its owner resets the transport. The transport ended in order with neither
   an alert nor `close_notify` in all of these cases. The end waits for room on the transport for 1 s at most, and
   `Socket.tls` reads what the peer still sends before it closes unless the deadline passed waiting for a silent peer.
+- TLS over TCP: a peer's `close_notify` after a `user_canceled` (RFC 9846 section 6.1) ends `TlsConnection.input` cleanly
+  under TLS 1.3, and a handshake it cancels fails with a message that says so; both were reported as a truncation.
 - TLS over TCP: what the peer sent before this side's writes failed stays readable: `TlsConnection.input` delivers it, then
   the failure. A server that answers early and closes under a request body still being written (413, 401) had its answer
   dropped with the first failed write. An output the application cancels with a cause ends `input` with that cause; where

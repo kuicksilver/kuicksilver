@@ -36,7 +36,7 @@ int ksl_tcp_drain(ksl_ssl *s, uint8_t *out, size_t cap, size_t *written) {
     return n > 0 || BIO_should_retry(s->net) ? KSL_OK : KSL_ERROR;
 }
 static int map_error(ksl_ssl *s, int r) {
-    switch (SSL_get_error(s->ssl, r)) {
+    switch (ksl_ssl_get_error(s, r)) {
     case SSL_ERROR_WANT_READ: /* the peer's bytes first */
         ERR_clear_error();
         return KSL_WANT_READ;

@@ -516,7 +516,7 @@ int ksl_ssl_key_update(ksl_ssl *, int request_peer);
 int ksl_ssl_last_error(ksl_ssl *, uint32_t *packed, int *alert, char *buf, size_t len);
 int ksl_drive(
     ksl_ssl
-        *); /* handshake / post-handshake processing: KSL_OK | KSL_WANT_READ | KSL_WANT_VERIFY | KSL_WANT_SNI | KSL_ERROR */
+        *); /* handshake / post-handshake processing: KSL_OK | KSL_WANT_READ | KSL_WANT_VERIFY | KSL_WANT_SNI | KSL_EOF (the peer's close_notify) | KSL_ERROR */
 
 /* --- QUIC TLS interface --- */
 int ksl_quic_set_transport_params(ksl_ssl *, const uint8_t *tp, size_t len);

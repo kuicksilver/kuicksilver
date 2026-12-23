@@ -219,4 +219,6 @@ any thread; `ksl_udp_waiter_free(w)`. Its wake descriptors count in `KSL_LIVE_WA
 
 A handshake given up (RFC 9846 section 6.1), additive under 7: `KSL_GET_HANDSHAKE_PLAINTEXT` (20), whether what this side writes is
 still unprotected. OpenSSL has no call that sends an alert during a handshake (`SSL_shutdown` refuses one), so the caller writes
-the plaintext records itself where they are what the peer expects, and fails the transport where they are not. No function added.
+the plaintext records itself where they are what the peer expects, and fails the transport where they are not. The peer's
+`close_notify` is `KSL_EOF` from `ksl_drive` and `ksl_tcp_read` also behind a `user_canceled`, where a TLS 1.3 session of OpenSSL
+reports an end without one. No function added.

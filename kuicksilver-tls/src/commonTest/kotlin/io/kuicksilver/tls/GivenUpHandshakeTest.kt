@@ -343,6 +343,26 @@ class GivenUpHandshakeTest {
         override val serverOut: ByteWriteChannel get() = s2c.write
     }
 
+    /** Both sides give the handshake up while a HelloRetryRequest leaves it in plaintext: the peer's cancellation is answered. */
+    @Test fun negative_aCancelledRetryIsAnsweredWithCloseNotify() =
+        runTest {
+            for (closing in listOf(byteArrayOf(), byteArrayOf(21, 3, 3, 0, 2, 1, 90))) {
+                val p = ChannelPair()
+                val start =
+                    async {
+                        val config = TcpFixtures.server { keyExchangeGroups = KeyExchangeGroups(listOf(KeyExchangeGroups.SECP384R1)) }
+                        runCatching { TlsConnection.server(p.serverIn, p.serverOut, config) }.exceptionOrNull()
+                    }
+                Peer(KslConst.CLIENT, KslConst.TLS1_3, "*X25519:secp384r1", p.clientIn, p.clientOut).use { peer ->
+                    peer.speak()
+                    peer.listen()
+                    peer.say(closing + byteArrayOf(21, 3, 3, 0, 2, 1, 0))
+                    assertEquals("the peer ended the TLS handshake with close_notify", start.await()?.message)
+                    assertEquals("1:0 end", rest(p.clientIn))
+                }
+            }
+        }
+
     /** What ends the handshake is neither the deadline nor the caller: a peer's end is answered by close_notify alone. */
     @Test fun negative_aPeerThatEndsItsSideIsAnsweredWithCloseNotify() =
         runTest {

@@ -1,11 +1,12 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(InternalKuicksilverApi::class)
+@file:OptIn(InternalKuicksilverApi::class, DelicateKuicksilverApi::class)
 
 package io.kuicksilver.tls
 
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
+import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
@@ -27,6 +28,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -276,6 +278,37 @@ class GivenUpConnectionTest {
             assertEquals(expected, read)
         }
     }
+
+    /**
+     * The peer that cancels: user_canceled and the close_notify that follows it (section 6.1) are the clean end close_notify
+     * alone is, also once the handshake completed.
+     */
+    @Test fun aPeersCancellationAfterTheHandshakeEndsTheInputCleanly(): Unit =
+        runBlocking {
+            for (canceled in listOf(false, true)) {
+                val log = KeylogSink.inMemory()
+                val pair = ChannelPair()
+                val config =
+                    TcpFixtures.client {
+                        cipherSuites = CipherSuites(listOf("TLS_AES_128_GCM_SHA256"))
+                        keylog = log
+                    }
+                val (cd, sd) = connect(config, TcpFixtures.server(), pair, caches.new())
+                val c = withTimeout(20.seconds) { cd.await() }
+                val s = withTimeout(20.seconds) { sd.await() }
+                try {
+                    val records = Tls13Records.of(log, "CLIENT_TRAFFIC_SECRET_0")
+                    if (canceled) pair.clientOut.writeFully(records.seal(Tls13Records.ALERT, byteArrayOf(1, 90)))
+                    pair.clientOut.writeFully(records.seal(Tls13Records.ALERT, byteArrayOf(1, 0)))
+                    pair.clientOut.flush()
+                    assertEquals(-1, withTimeout(10.seconds) { s.input.readAvailable(ByteArray(1), 0, 1) }, "user_canceled: $canceled")
+                    assertNull(s.input.closedCause)
+                } finally {
+                    c.close()
+                    s.close()
+                }
+            }
+        }
 
     private companion object {
         const val CLOSE_NOTIFY = 0
