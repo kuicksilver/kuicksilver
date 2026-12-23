@@ -161,13 +161,19 @@ class H1RequestFuzzTest {
             val pass = sequentialPass(wire)
             reset?.let { cause ->
                 // a failed response resets the connection: the handler's own failure (mode 2), or a handler's read of a
-                // request body that was malformed or cut short; any other cause under the reset is a bug
+                // request body that was malformed or cut short, or the pipeline's cut of a response that had begun when its
+                // request's body proved malformed (mode 4: the stand-in does not end its response before it reads the
+                // body, so the pipeline cannot tell that it is whole); any other cause under the reset is a bug
                 val causes = generateSequence(cause) { it.cause }.toList()
                 val expected =
                     (handlerMode == 2 && causes.any { it is HandlerFailure }) ||
                         (
                             pass.ending == Ending.MALFORMED_BODY &&
-                                causes.any { it is MalformedRequestBody || it is MalformedChunkedBodyException }
+                                causes.any {
+                                    it is MalformedRequestBody ||
+                                        it is MalformedChunkedBodyException ||
+                                        it.message == MALFORMED_BODY_CUT
+                                }
                         ) ||
                         // the peer's end of a cut body is a PeerTruncation, on the server as on the client
                         (pass.ending == Ending.CUT_BODY && causes.any { it is PeerTruncation })
@@ -478,6 +484,9 @@ class H1RequestFuzzTest {
         /** RequestFraming's faults that say the Transfer-Encoding value itself is wrong. */
         val TE_FAULTS = setOf("Invalid Transfer-Encoding", "Transfer coding other than a final chunked", "chunked applied more than once")
         const val MAX_HEAD = 4_096
+
+        /** What the pipeline fails a begun response with when the request's body proves malformed. */
+        const val MALFORMED_BODY_CUT = "the request body was malformed"
         val CRLF = byteArrayOf(0x0D, 0x0A)
         val END = byteArrayOf(0x0D, 0x0A, 0x0D, 0x0A)
         val STATUS_LINE = Regex("HTTP/1\\.1 [1-5][0-9][0-9]( .*)?")
