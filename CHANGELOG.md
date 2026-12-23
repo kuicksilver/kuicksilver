@@ -1717,7 +1717,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client, HTTP/1.1 and HTTP/2: a request body that ends with a `CancellationException` of its own (a `withTimeout` in
   its writer, a channel its producer cancelled) fails the call with an `IOException` that names the body and has the
   exception as its cause, as over HTTP/3. Over HTTP/2 the call ended with that `CancellationException`, as if the caller
-  had been cancelled; over HTTP/1.1 it said only that the connection was closed. A call's own cancellation is unchanged.
+  had been cancelled; over HTTP/1.1 it said only that the connection was closed. A call's own cancellation is unchanged, and
+  so is a body of unknown length that is read before its request is sent, for a server not known to handle HTTP/1.1: it
+  fails the call with an `IllegalStateException` that has the same cause.
 - Ktor client, HTTPS records: a request the first HTTP/2 connection to an endpoint did not process goes on to the next
   endpoint also when the connection of its repeat cannot be set up (refused, lost, timed out, no HTTP/2 preface), whatever
   its method, as docs/spec/endpoint-selection.md says. The call failed, although nothing of the request had been sent.

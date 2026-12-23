@@ -682,8 +682,8 @@ with the engine-level flood defences and h2spec 2.6.0 passing all 146 cases).
   (`HeldRequest`: at most as many as the limit, their content within the windows, gone at once when they are reset), and
   more than 4 x that limit refused or waiting in a row, with no handler returning, ends the connection; a response's interim (1xx) field sections together stay within SETTINGS_MAX_HEADER_LIST_SIZE (past it
   the client discards the response); receive windows grow only as the application reads (on a client the connection's also
-  moves past responses nobody reads yet, so that they do not stop its other requests, `RecvWindow.makeRoom`), and a reset or released
-  stream's unread content goes back to the connection (the content a connection holds stays within the connection window, 15
+  moves past responses nobody reads yet, so that they do not stop its other requests, `RecvWindow.makeRoom`), and a reset
+  or released stream's unread content goes back to the connection (the content a connection holds stays within the connection window, 15
   MiB at most, in arrays of at most about twice that: small DATA frames share arrays of up to 4 KiB, `ContentQueue.kt`); a sender holds at most one DATA frame per stream; per-frame work does not grow with the number of streams,
   except for SETTINGS, which moves every open stream's window: such a frame holds at most 32 parameters (checked on its
   header, else ENHANCE_YOUR_CALM, as nghttp2) and takes a glitch.
@@ -714,8 +714,8 @@ with the engine-level flood defences and h2spec 2.6.0 passing all 146 cases).
   timeout, our SETTINGS acknowledged within `settingsAckTimeout`, a health PING (bounded, one per connection at a time) before a
   connection quiet for 10 s takes a request (a failed one stops new requests there: GOAWAY while calls still run on it,
   closed when none do), idle connections closed after `idleTimeout`; within an exchange, a response, and a shut
-  send window until the response head came, are bounded by the request's socket timeout or the optional PING interval, and without either by TCP alone, as
-  over HTTP/1.1. Memory per stream follows the application's reading (credit only for what the application pulled; a
+  send window until the response head came, are bounded by the request's socket timeout or the optional PING interval, and
+  without either by TCP alone, as over HTTP/1.1. Memory per stream follows the application's reading (credit only for what the application pulled; a
   response it does not read stops the server at the stream window); a response field section above
   SETTINGS_MAX_HEADER_LIST_SIZE (an HPACK bomb included) fails its call only; a malformed response (RFC 9113 §8.1.1:
   connection-specific fields, invalid names or values, content-length that does not match the DATA) is never handed to
