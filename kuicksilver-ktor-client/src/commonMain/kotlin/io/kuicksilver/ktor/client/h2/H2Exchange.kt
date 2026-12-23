@@ -433,9 +433,16 @@ internal suspend fun h2Exchange(
         // with e (or goes again for it) whatever the release throws
         releaseUnder(events, stream, e) { release(e) }
         prefaceWatch?.cancel()
-        // RFC 9113 section 3.4: the call's own wait for the preface ended (prefaceWatch) before the connection's
+        // RFC 9113 section 3.4: the call's own wait for the preface ended (prefaceWatch) before the connection's. A request
+        // whose HEADERS had not left by then was never sent, as one whose wait ended before it got its stream
         if (prefaceCut.load() && !bodyStarted) {
-            data.attributes.put(io.kuicksilver.ktor.client.H2PrefaceMissedKey, Unit)
+            val missed =
+                if ((e as? Http2Exception)?.notProcessed == true) {
+                    io.kuicksilver.ktor.client.H2NotProcessedKey
+                } else {
+                    io.kuicksilver.ktor.client.H2PrefaceMissedKey
+                }
+            data.attributes.put(missed, Unit)
             throw data.connectTimeoutException(config, e)
         }
         if (e !is Http2Exception) throw e
@@ -443,8 +450,9 @@ internal suspend fun h2Exchange(
         // connect timeout (the connection ended with SETTINGS_TIMEOUT). A request without content, or whose content had not
         // started, fails as a connect timeout (HttpRequestRetry may send it again: a server that never spoke HTTP/2 to us
         // took nothing more than its head); one whose content had started fails with the connection's end itself, so that
-        // nothing takes it for a request that never left
-        if (conn.client.serverPrefaceMissed && stream.openedBeforeServerSettings && !bodyStarted) {
+        // nothing takes it for a request that never left. One whose HEADERS had not left yet did not reach the server: it is
+        // not processed (below)
+        if (conn.client.serverPrefaceMissed && stream.openedBeforeServerSettings && !bodyStarted && !e.notProcessed) {
             // the value this call was given (its ct, or the budget it was cut to: namedConnectTimeoutMillis), whoever opened the connection
             data.attributes.put(io.kuicksilver.ktor.client.H2PrefaceMissedKey, Unit)
             throw data.connectTimeoutException(config, e)

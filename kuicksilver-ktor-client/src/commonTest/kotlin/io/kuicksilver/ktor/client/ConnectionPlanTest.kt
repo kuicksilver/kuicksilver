@@ -822,6 +822,19 @@ class ConnectionPlanTest {
                 retryEvents = 1,
                 unanswered = 0,
             ),
+            // the wait ended after the request's stream opened and before the writer took its HEADERS: nothing was sent either
+            Row(
+                "HS Auto, a streamed PUT whose HTTP/2 preface wait ended while its HEADERS were still queued: never sent, the next endpoint",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                call = Call.LateStreamedPut,
+                connectTimeout = 20.seconds,
+                before = { engine, _ -> engine.h1.endsThePrefaceWaitWithTheHeadQueued() },
+                sends = 1,
+                retryEvents = 0,
+                unanswered = 0,
+            ),
             Row(
                 "PM Auto, a preface missed after the request, then one missed before its stream: one repeat, then the next endpoint",
                 Http3Discovery.Auto,
@@ -1891,6 +1904,19 @@ class ConnectionPlanTest {
 
     /** The relay of the running row's [Ep.LiveRelayed] endpoint. */
     @kotlin.concurrent.Volatile private var blockedRelay: UdpRelay? = null
+
+    /** The writer of an HTTP/2 connection takes nothing, and its preface wait ends once a request with an expectation is open. */
+    private fun io.kuicksilver.ktor.client.h1.H1Pool.endsThePrefaceWaitWithTheHeadQueued() {
+        val connection = kotlinx.coroutines.CompletableDeferred<io.kuicksilver.http2.runtime.H2ClientConnection>()
+        afterH2StartForTest = { client, _ ->
+            client.writerPassForTest = { kotlinx.coroutines.awaitCancellation() }
+            connection.complete(client)
+        }
+        h2.continueWaitForTest = { stream ->
+            connection.await().endPrefaceWaitForTest()
+            stream.awaitAnswer(20_000) // ends with the stream
+        }
+    }
 
     /**
      * The first HTTP/2 connection is lost once a request has its stream reserved there and before the stream opens, so the

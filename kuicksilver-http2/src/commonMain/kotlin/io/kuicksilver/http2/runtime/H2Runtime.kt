@@ -856,21 +856,32 @@ internal class H2Runtime(
         code: Http2ErrorCode,
         causedByPeer: Boolean = false,
         mayReset: () -> Boolean = { true },
+    ): Boolean = failAndReset(s, code, causedByPeer, mayReset) { cause }
+
+    /** The same with a [cause] made in that section, where the core says what of the stream went out. */
+    private fun failAndReset(
+        s: StreamRt,
+        code: Http2ErrorCode,
+        causedByPeer: Boolean = false,
+        mayReset: () -> Boolean = { true },
+        cause: H2ConnectionCore.() -> Throwable,
     ): Boolean {
-        var set = false
+        var set: Throwable? = null
         try {
             withCore {
-                if (mayReset() && failLocked(s, cause)) {
-                    set = true
+                if (!mayReset()) return@withCore
+                val failure = cause()
+                if (failLocked(s, failure)) {
+                    set = failure
                     reset(s.id, code, clock(), causedByPeer)
                 }
             }
         } finally {
             // also when the dispatch of the core's events threw (an engine callback): the failure is recorded, so its
             // waiters must hear of it
-            if (set) signalFailed(s, cause)
+            set?.let { signalFailed(s, it) }
         }
-        return set
+        return set != null
     }
 
     /** The part of [fail] after [lock]: wakes whoever waits on [s] with its failure [cause]. */
@@ -1819,8 +1830,18 @@ internal class H2Runtime(
     ) {
         // RFC 9113 section 5.4.2: one RST_STREAM per stream, none in answer to the peer's: a stream that failed already (the
         // peer's reset, a stream error of ours, a stalled sender) or ended both ways gets nothing more. Decided with the
-        // failure itself, so two resets that race cannot both go out
-        failAndReset(s, Http2Exception.StreamReset(s.id, code, byPeer = false, notProcessed = false, "reset with $code"), code)
+        // failure itself, so two resets that race cannot both go out; so is whether the server can have processed the
+        // request: not one whose HEADERS the writer had not taken, which the core then drops
+        failAndReset(s, code) {
+            val unsent = notYetSent(s.id)
+            Http2Exception.StreamReset(
+                s.id,
+                code,
+                byPeer = false,
+                notProcessed = unsent,
+                "reset with $code" + if (unsent) " (never sent)" else "",
+            )
+        }
     }
 
     /** GOAWAY (NO_ERROR) without new streams; the transport closes once the streams in flight are done. */

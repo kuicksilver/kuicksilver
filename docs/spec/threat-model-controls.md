@@ -639,7 +639,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>132 controls in 38 test classes</summary>
+<details><summary>134 controls in 39 test classes</summary>
 
 - `ClientBodyCancellationTest`: `negative_aBodyThatCancelsItselfFailsTheCallWithItsReasonH2`, `negative_aCancelledCallWithABodyStaysCancelledH2`
 - `ClientH2StreamedBodyTest`: `negative_aCallThatEndsWithItsAnswerEndsAStreamedBody`, `negative_aCancelledCallEndsAStreamedBody`, `negative_aLostConnectionEndsAStreamedBody`, `negative_aResetEndsAStreamedBody`, `negative_anEarlyAnswerEndsAStreamedBody`
@@ -653,6 +653,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `FlowControlTest`: `negative_clientDroppedRequestDataReturnsConnectionWindow`, `negative_droppedDataReturnsConnectionWindow`, `negative_initialWindowChangeOverflowingAHalfClosedLocalStreamIsFlowControlError`, `negative_windowOverflowIsFlowControlError`, `negative_windowOverflowOnAHalfClosedLocalStreamIsFlowControlError`, `negative_windowUpdateOfZero`
 - `FrameCodecTest`: `negative_dataOnStreamZero`, `negative_largeDeclaredFrameIsBufferedAsItArrives`, `negative_pingLengthNotEightIsFrameSizeError`, `negative_settingsLengthNotMultipleOfSixIsFrameSizeError`, `negative_streamIdOnConnectionFrameIsProtocolError`, `negative_windowUpdateLengthNotFour`
 - `GoAwayTest`: `negative_goAwayLastStreamIdOfTheWrongParityIsProtocolError`, `negative_goAwayRaisingTheLastStreamIdIsProtocolError`, `negative_newStreamAfterGoAwayRefused`, `negative_ourGoAwayAfterThePeersStaysWithinTheControlQueue`
+- `H2CancelBeforeHeadTest`: `negative_aRequestCancelledAfterItsHeadWentOutMayHaveBeenProcessed`, `negative_aRequestCancelledBeforeItsHeadWentOutWasNotProcessed`
 - `H2ExtendedConnectTest`: `negative_protocolOnlyWithConnect`
 - `H2FailedMessageEndTest`: `negative_aBodyReadAfterItsStreamWasReleasedIsNotComplete`, `negative_aReaderThatTookTheContentStillFindsTheFailure`, `negative_aRequestPastItsLengthFailsTheHandlersReadWithTrailersBehindIt`, `negative_aRequestShorterThanItsLengthEndedByTrailersFailsTheHandlersRead`, `negative_aStreamCancelledAsItsHeadArrivesDoesNotEndInOrder`, `negative_contentPastItsLengthFailsTheBodyWithTrailersBehindIt`, `negative_requestTrailersDispatchedAfterTheStreamFailedDoNotEndTheRequest`, `negative_theTrailersOfAMessageShorterThanItsLengthAreNotDelivered`, `negative_trailersDispatchedAfterTheSenderFailedDoNotEndTheBody`
 - `H2FieldTextTest`: `negative_aSectionIsMeasuredInOctets`

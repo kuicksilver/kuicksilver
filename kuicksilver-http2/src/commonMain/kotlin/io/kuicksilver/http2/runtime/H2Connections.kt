@@ -344,7 +344,10 @@ public class H2ClientStream internal constructor(
         incremental: Boolean,
     ): Unit = rt.setPriority(s, urgency, incremental)
 
-    /** Resets the stream with CANCEL (the application gave up on it). */
+    /**
+     * Resets the stream with CANCEL (the application gave up on it). A request whose HEADERS had not left yet is dropped
+     * instead, and the stream's failure is then [Http2Exception.notProcessed].
+     */
     public fun cancel() {
         rt.reset(s, Http2ErrorCode.CANCEL)
     }
