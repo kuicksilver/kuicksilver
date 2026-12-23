@@ -23,7 +23,7 @@ class ListenerRebindTest {
 
     private fun test(block: suspend CoroutineScope.(SelectorManager) -> Unit) =
         runBlocking {
-            val selector = SelectorManager(Dispatchers.IO)
+            val selector = engineSelector(Dispatchers.IO)
             try {
                 withTimeout(30.seconds) { block(selector) }
             } finally {

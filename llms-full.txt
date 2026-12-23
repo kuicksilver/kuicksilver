@@ -2009,7 +2009,9 @@ is given up after the abort wait, so for that moment the descriptors in use can 
 - The default 10,000 does not protect a process whose descriptor limit is lower (`ulimit -n`: 256 in a macOS shell,
   often 1024 on Linux): raise that limit, or set `tcp { maxConnections }` below it, leaving room for the UDP sockets, files
   and outgoing connections the application opens. Above it `accept()` fails with EMFILE; the engine then backs off
-  (5 ms doubling to 1 s) instead of spinning, but clients wait until descriptors free up.
+  (5 ms doubling to 1 s) instead of spinning, but clients wait until descriptors free up. The engine itself adds no lower
+  limit: on Kotlin/Native it waits with `poll` (`WSAPoll` on Windows), so a descriptor may have any number; macOS takes
+  10,239 waiting sockets per connector.
 - `EngineMain` keys `kuicksilver.tcp.maxConnections` and `kuicksilver.tcp.maxConnectionsPerIp` (`off` is off, `0` is
   refused).
 - HTTP/3 has its own limits in the QUIC endpoint, `http3 { endpoint { maxConnections } }` and

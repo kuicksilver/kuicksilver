@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.network
 
-import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.openReadChannel
@@ -39,7 +38,7 @@ import kotlin.time.Duration.Companion.seconds
 class CutOutputTest {
     private fun pair(block: suspend CoroutineScope.(sender: Socket, reader: Socket) -> Unit) =
         runBlocking {
-            val selector = SelectorManager(Dispatchers.IO)
+            val selector = engineSelector(Dispatchers.IO)
             val server = bindTcp(selector, "127.0.0.1", 0)
             try {
                 withTimeout(30.seconds) {

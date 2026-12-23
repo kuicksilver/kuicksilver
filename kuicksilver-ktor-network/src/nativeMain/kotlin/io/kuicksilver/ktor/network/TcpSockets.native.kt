@@ -401,7 +401,12 @@ internal class NativeTcpServerSocket(
                     throw IOException("Accept failed", e)
                 }
             if (fd == null) {
-                selector.select(this, SelectInterest.ACCEPT)
+                try {
+                    selector.select(this, SelectInterest.ACCEPT)
+                } catch (e: SelectorClosedException) {
+                    close() // no accept could ever wait again: as on the JVM
+                    throw e
+                }
                 continue
             }
             val socket =
@@ -875,7 +880,8 @@ internal class NativeTcpSocket(
      * send again, which fails on a connection the peer has reset; and failed at once when the read loop finds the
      * connection [lost]. Without the bound, a writer on Windows waited for ever on a reset connection: ktor-network's
      * selector there (`WSAEventSelect`) waits for `FD_WRITE`, which a reset never brings (it is reported as `FD_CLOSE`,
-     * once), where `poll`/`select` on POSIX report a reset socket as writable. The select outlives a wait that gave up and
+     * once), where `poll`/`select` on POSIX report a reset socket as writable. The engines' [PollSelector] ends the wait at
+     * an error of the socket on Windows too; a reset reported as a mere hang-up is still found by the bound. The select outlives a wait that gave up and
      * serves the next one, so a peer that reads nothing for long leaves one select behind, not one per recheck. Internal for
      * the tests.
      */

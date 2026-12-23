@@ -35,8 +35,9 @@ internal expect val tcpShutdownReadBeforeEnd: Boolean
  * socket every round and completes only the waits that match the events `WSAEnumNetworkEvents` reports. `FD_CLOSE` (and,
  * in some interleavings, `FD_READ`) can be lost there, and Winsock records `FD_CLOSE` once: the wait for data that
  * follows then never ends. Which of the possible mechanisms loses it (an event that occurred while no matching wait was
- * registered, a re-issue that cleared the record) is not established; the bound holds for all of them. POSIX
- * `poll`/`select` report readiness for as long as it lasts.
+ * registered, a re-issue that cleared the record) is not established; the bound holds for all of them. The
+ * engines' own selector ([PollSelector]) asks `WSAPoll`, which reports readiness for as long as it lasts, as POSIX `poll`
+ * and `select` do; the bound stays there as a net.
  */
 internal expect val tcpReadRecheck: Duration?
 

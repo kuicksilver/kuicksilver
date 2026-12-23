@@ -987,6 +987,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   it was sent; output that stopped any other way (a cancelled handler, a server stop whose grace period ended, a close
   whose bound dropped the rest) ends with a reset, on Kotlin/Native and the JVM alike. A body delimited by the
   connection's close counts as complete unless the connection reports an error (RFC 9112 section 8).
+- Ktor engines on Kotlin/Native: a server or client may hold as many TCP connections as the system gives it descriptors.
+  The engines wait on their sockets with a selector of their own over `poll` (`WSAPoll` on Windows), which takes a
+  descriptor of any number. On macOS one connector or client engine waits on 10,239 sockets at most, and one past that
+  fails alone. A selector that fails is logged on Kotlin/Native too, and a listener on it closes, as on the JVM.
 
 ### Security
 

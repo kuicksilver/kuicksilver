@@ -4,7 +4,6 @@
 
 package io.kuicksilver.ktor.network
 
-import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.ServerSocket
 import io.ktor.network.sockets.Socket
@@ -50,7 +49,7 @@ class TcpSocketContractTest {
 
     private fun pair(block: suspend CoroutineScope.(client: Socket, peer: Socket) -> Unit) =
         runBlocking {
-            val selector = SelectorManager(Dispatchers.IO)
+            val selector = engineSelector(Dispatchers.IO)
             val server = bindTcp(selector, "127.0.0.1", 0)
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
@@ -184,7 +183,7 @@ class TcpSocketContractTest {
      */
     @Test fun negative_theAcceptGoesOnPastConnectionsThatAreGone() =
         runBlocking {
-            val selector = SelectorManager(Dispatchers.IO)
+            val selector = engineSelector(Dispatchers.IO)
             val server = bindTcp(selector, "127.0.0.1", 0)
             try {
                 val to = InetSocketAddress("127.0.0.1", server.port())
