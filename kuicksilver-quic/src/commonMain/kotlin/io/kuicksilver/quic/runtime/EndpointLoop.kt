@@ -1012,13 +1012,13 @@ internal class EndpointLoop private constructor(
                     ?: if (config.server != null && !portableServerSupported) {
                         acceleratedForServer(AddressLookup.bindAddress(local), config)
                     } else {
-                        io.kuicksilver.quic.openDatagramIo(local, io.kuicksilver.quic.IoPreference.Accelerated, config.logger)
+                        openDatagramIo(local, IoPreference.Accelerated, config.logger, config.wildcardIpv4Only)
                     }
             val preferred =
                 try {
                     openPreferred(config, io.localAddress) { at ->
                         config.io?.invoke(at)
-                            ?: openDatagramIo(at, IoPreference.Accelerated, config.logger)
+                            ?: openDatagramIo(at, IoPreference.Accelerated, config.logger, config.wildcardIpv4Only)
                     }
                 } catch (e: Throwable) {
                     io.close()
@@ -1057,7 +1057,13 @@ internal class EndpointLoop private constructor(
             var refused: Throwable? = null
             val io =
                 io.kuicksilver.quic.KslDatagramIo
-                    .open(local, logger = config.logger, refused = { refused = it }, portableNext = false)
+                    .open(
+                        local,
+                        logger = config.logger,
+                        refused = { refused = it },
+                        portableNext = false,
+                        wildcardIpv4Only = config.wildcardIpv4Only,
+                    )
             if (io != null) return io
             val r = refused
             throw when {

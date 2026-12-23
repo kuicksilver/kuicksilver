@@ -26,7 +26,8 @@
 # Keys (`<heading> | <source> | KNOWN_KEYS | keys`): every string of the source's KNOWN_KEYS has a row in the heading's table
 # (first cell the key, a Since version, checked against the tags' copies of the source), a row naming another
 # `kuicksilver.` key is stale, and a whole key literal elsewhere in the source that KNOWN_KEYS lacks (and that is not an
-# old key of RENAMED_KEYS or DERIVED_KEYS, nor the prefix of a known key) is a finding.
+# old key of RENAMED_KEYS or DERIVED_KEYS, nor the prefix of a known key) is a finding. A name of the source's
+# SYSTEM_PROPERTIES (a JVM system property the source tells from a key) needs a row in one of the document's tables.
 # Renamed (`<heading> | <source> | RENAMED_KEYS | renamed`): every pair of the map is a row (old key, new key) of the
 # heading's tables, and a row of two keys is a pair of the map.
 # Needs python3 (and git, for Since). Parses Kotlin with regular expressions and brace counting only.
@@ -467,6 +468,13 @@ def check_keys(section, src_rel, spec_where):
         b = literal_block(src.kept, name)
         if b: old |= set(re.findall(r'"(' + KEY + r')"\s+to\b', src.kept[b[0]:b[1]]))
     tables = [b for b in (literal_block(src.kept, n) for n in ("KNOWN_KEYS", "RENAMED_KEYS", "DERIVED_KEYS")) if b]
+    # the library's JVM system properties, which the source must tell from keys: each has a row in the document's table of them
+    b = literal_block(src.kept, "SYSTEM_PROPERTIES")
+    if b:
+        tables.append(b)
+        for m in re.finditer(r'"(' + KEY + r')"', src.kept[b[0]:b[1]]):
+            if not any(c[0].startswith(f"`{m.group(1)}`") for rs in sections.values() for _, c, _ in rs):
+                fail(f"{src_rel}:{src.line_of(b[0] + m.start())}", f"system property `{m.group(1)}` has no row in {doc_rel}")
     for m in re.finditer(r'"(' + KEY + r')"', src.kept):
         if any(a <= m.start() <= b for a, b in tables): continue
         k = m.group(1)

@@ -2002,6 +2002,54 @@ static void udp_df_fallback_cases(void) {
     }
     if (!dual)
         printf("udp: 0.0.0.0 is not dual-stack here (no IPv6 sockets), DF fallback cases skipped\n");
+    /* udp_wildcard_inet: 0.0.0.0 asked with KSL_UDP_INET is one AF_INET socket with what was asked, its IPv6 side left to others,
+       whatever a dual-stack socket would have met (v4-mapped DF refused) and also when a split was asked; without DF for good it
+       opens and says so, as 127.0.0.1 does */
+    for (int k = 0; k < 4; k++) {
+        int fl = KSL_UDP_INET | KSL_UDP_ECN | KSL_UDP_DF | KSL_UDP_PKTINFO | (k == 2 ? KSL_UDP_SPLIT : 0);
+        ksl_udp *w = open_seamed(4, 0, fl, k == 1 ? 1 : k == 3 ? 4 : 0, &err, msg, sizeof msg);
+        CHECK(w != NULL, "udp_wildcard_inet: opens");
+        if (!w)
+            continue;
+        uint32_t c = caps_of(w, NULL);
+        CHECK((c & KSL_UDP_INET) && !(c & (KSL_UDP_SPLIT | KSL_UDP_V4_ONLY | KSL_UDP_V6_ONLY)) &&
+                  !(c & KSL_UDP_DF) == (k == 3) && (c & KSL_UDP_ECN) && (c & KSL_UDP_PKTINFO),
+              "udp_wildcard_inet: KSL_UDP_INET, DF, ECN and PKTINFO granted");
+        CHECK(family_of(fd_of(w)) == AF_INET && fd2_of(w) == -1, "udp_wildcard_inet: one AF_INET socket");
+        uint8_t lw[KSL_UDP_ADDR_LEN], to4[KSL_UDP_ADDR_LEN], re[1] = {0}, dst[KSL_UDP_ADDR_LEN];
+        ksl_udp_get(w, KSL_UDP_GET_LOCAL, lw, KSL_UDP_ADDR_LEN, &n);
+        CHECK(lw[0] == 4 && port_of(lw) == port_of_fd_t(fd_of(w)) && is_zero(lw + 3, 16),
+              "udp_wildcard_inet: 0.0.0.0 reported, with the port");
+        v4(to4, port_of(lw));
+        CHECK(xfer(a, w, to4, NULL, 2, 1, 100, NULL, dst, re) == 1 && re[0] == 2 && dst[0] == 4 && dst[3] == 127,
+              "udp_wildcard_inet: IPv4 arrives with its mark and destination");
+        CHECK(xfer(w, a, la, NULL, 1, 1, 100, NULL, NULL, re) == 1 && re[0] == 1, "udp_wildcard_inet: a reply arrives");
+        if (p6) {
+            uint8_t at6[KSL_UDP_ADDR_LEN];
+            memcpy(at6, l6, KSL_UDP_ADDR_LEN);
+            at6[1] = lw[1];
+            at6[2] = lw[2];
+            ksl_udp *beside = ksl_udp_open(at6, 0, &err, msg, sizeof msg);
+            CHECK(beside != NULL, "negative_udp_wildcard_inet: [::1] on that port is free");
+            if (beside)
+                ksl_udp_close(beside);
+        }
+        ksl_udp_close(w);
+    }
+    /* the flag is for 0.0.0.0 alone: :: stays both families, 127.0.0.1 one address, neither granted it */
+    if (dual) {
+        ksl_udp *w = open_seamed(6, 0, KSL_UDP_INET, 0, &err, msg, sizeof msg);
+        CHECK(w && !(caps_of(w, NULL) & KSL_UDP_INET) && family_of(fd_of(w)) == AF_INET6 && v6only_of(fd_of(w)) == 0,
+              "negative_udp_wildcard_inet: :: stays dual-stack");
+        if (w)
+            ksl_udp_close(w);
+        uint8_t lo4[KSL_UDP_ADDR_LEN];
+        v4(lo4, 0);
+        w = ksl_udp_open(lo4, KSL_UDP_INET, &err, msg, sizeof msg);
+        CHECK(w && !(caps_of(w, NULL) & KSL_UDP_INET), "negative_udp_wildcard_inet: not granted on 127.0.0.1");
+        if (w)
+            ksl_udp_close(w);
+    }
     /* udp_df_fallback_splits: the v4-mapped half refuses DF for good: two sockets on one port, each with DF; for 0.0.0.0 and ::, on
        port 0 and on an explicit port (which the dual-stack socket never bound: DF is decided before the bind). IPv4 and IPv6 both
        arrive, with their marks and destinations, and the replies leave from the port asked for, each through its own socket */

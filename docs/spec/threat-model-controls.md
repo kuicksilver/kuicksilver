@@ -211,10 +211,11 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-7"></a>3.7 Key leakage
 
-<details><summary>22 controls in 15 test classes</summary>
+<details><summary>23 controls in 16 test classes</summary>
 
 - `ChatTest`: `negative_sampleIdentityOnlyOnLoopback`
 - `ClientCaFileWatcherTest`: `negative_fileWithPrivateKeyOrDamagedRefused`, `negative_privateKeyMessageNamesTheCaFile`
+- `ConnectorReloadInheritanceTest`: `negative_anInheritedChainFileWithTheKeyIsRefusedOnceWatched`
 - `IdentityFileWatcherTest`: `negative_chainFileWithPrivateKeyRefused`, `negative_watcherNeverLogsKeyMaterial`
 - `KeylogFileNoNioTest`: `negative_keylogFileWithoutNioIsRefused`
 - `KslCryptoTest`: `negative_lbKeyClosedOrMisused`, `negative_lbKeySourceArrayWiped`, `negative_malformedEcdsaSignatureVerifiesFalse`
@@ -375,7 +376,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-16"></a>3.16 PMTUD and ICMP (RFC 8899 §8)
 
-<details><summary>66 controls in 11 test classes</summary>
+<details><summary>67 controls in 12 test classes</summary>
 
 - `PathGapsTest`: `negative_packetTooBigQuoteValidation`
 - `PathMtuRefusedTest`: `negative_aRefusalAtOrBelow1200EndsTheClientConnection`, `negative_aRefusalForTheMappedSpellingOfThePeerEndsTheConnection`, `negative_aRefusalOnAProbedPathClosesThatPathOnly`, `negative_aRefusalOnTheServersSocketEndsThatConnectionOnly`, `negative_aRefusedStatelessSendDoesNotEndTheNextConnection`, `negative_aSkippedSlotIsTakenEvenWhenTheSendThrows`
@@ -388,6 +389,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `test_icmp.c`: `negative_icmpBufferTooSmall`, `negative_icmpFamiliesDiffer`, `negative_icmpIpv4MtuBelow68`, `negative_icmpIpv6MtuBelow1280`, `negative_icmpMtuNotBelowTheDatagram`, `negative_icmpNoBuffer`, `negative_icmpNoPayload`, `negative_icmpPayloadAboveUdpLimit`, `negative_icmpUnknownFamily`
 - `test_udp.c`: `negative_udp_df_fallback_halves_carried`, `negative_udp_df_fallback_split_asked`, `negative_udp_df_fallback_split_explicit_port_held`, `negative_udp_df_fallback_split_joins_no_reuse_group`, `negative_udp_df_fallback_transient`, `negative_udp_df_fallback_v4_only`, `negative_udp_df_fallback_v6_only`, `negative_udp_fd_df_probe_mapped`, `negative_udp_gso_refused_itself_is_withdrawn`, `negative_udp_recv_own_error_fails`, `negative_udp_recv_refused_for_good_fails`
 - `test_udp_win.c`: `negative_udp_win_df_fallback_socket_resources`, `negative_udp_win_df_fallback_transient`
+- `WildcardIpv4OnlyTest`: `negative_thePortableSocketWithoutDfIsRefused`
 
 </details>
 
@@ -465,12 +467,14 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-19"></a>3.19 Kotlin/Native TCP bind and connect addresses
 
-<details><summary>6 controls in 4 test classes</summary>
+<details><summary>8 controls in 6 test classes</summary>
 
 - `ClientAltSvcTest`: `negative_altUsedOfAZonedOriginCarriesNoZone`
 - `ClientLocalTest`: `negative_lookalikesAreNotLoopback`
+- `InetBindTest`: `negative_withoutAnInetChannelAnIpv6ClientIsClosedAtAccept`
 - `LoopbackSquatterTest`: `negative_wildcardServerIsShadowedOnLoopback`
 - `SocketHostTest`: `negative_aZoneIsDecodedForTheSocketAndNeverSent`, `negative_altUsedCarriesNoZone`, `negative_tlsTakesTheAddressWithoutItsZone`
+- `WildcardIpv4OnlyTest`: `negative_anAcceleratedSocketThatTakesBothFamiliesIsNotUsed`
 
 </details>
 

@@ -233,6 +233,17 @@ expect fail renamed-no-pair "${keys/| \`kuicksilver.old\` | \`kuicksilver.c\` |/
 cp "$tmp/mod/src/commonMain/Main.kt" "$tmp/Main.kt.orig"
 sed -i.bak 's/c.read("kuicksilver.c")/c.read("kuicksilver.c"); c.read("kuicksilver.x.y")/' "$tmp/mod/src/commonMain/Main.kt"
 expect fail key-read-not-known "$keys" 'key `kuicksilver.x.y` is read but not in KNOWN_KEYS'
+cp "$tmp/Main.kt.orig" "$tmp/mod/src/commonMain/Main.kt"
+# a system property of the source's SYSTEM_PROPERTIES is no key, and has a row in some table of the document
+printf 'internal val SYSTEM_PROPERTIES: Set<String> = linkedSetOf("kuicksilver.p.q")\n' >> "$tmp/mod/src/commonMain/Main.kt"
+expect fail system-property-without-row "$keys" 'system property `kuicksilver.p.q` has no row in'
+expect pass system-property-with-row "$keys
+
+## Properties
+
+| Name | Kind |
+|---|---|
+| \`kuicksilver.p.q\` | JVM system property |"
 cp "$tmp/Main.kt.orig" "$tmp/mod/src/commonMain/Main.kt"; rm -f "$tmp/mod/src/commonMain/Main.kt.bak" "$tmp/Main.kt.orig"
 spec
 # Since against git tags: a fixture repository whose tag v0.1.0 has `limit` in Cfg and `extra` only in another class

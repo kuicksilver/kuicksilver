@@ -474,9 +474,13 @@ internal class KslDatagramIo private constructor(
          * socket, said once per process to [logger] at [LogLevel.Warn]; [refused] gets that refusal: a refused bind is a
          * `kotlinx.io.IOException`, another failure of `ksl` a `KslException`, a process whose loopback probe failed or a
          * socket the system gave no DF an [Unavailable] that is [Unavailable.permanent] (neither changes for the process;
-         * [Unavailable.noDf] tells the second). [portableNext]: whether the caller takes the portable socket next, as the
+         * [Unavailable.noDf] tells the second). With [reusePort] (`loops` above 1, which has no portable socket to
+         * take) nothing is logged: a refused bind is thrown, [refused] gets every other reason and the caller names it in its
+         * own failure. [portableNext]: whether the caller takes the portable socket next, as the
          * warning says; false for a Kotlin/Native server, which has none. [configure] sees the bound socket's descriptor
-         * before any datagram (Android binds it to a network); if it throws, the socket is closed.
+         * before any datagram (Android binds it to a network); if it throws, the socket is closed. [wildcardIpv4Only]: 0.0.0.0
+         * is every IPv4 address and no IPv6 one ([KslUdpSocket.INET]), as [QuicEndpointConfig.wildcardIpv4Only] says; a
+         * `libksl` that does not know it (an older one, `kuicksilver.native.path`) gives no socket.
          */
         fun open(
             local: InetSocketAddress,
@@ -484,6 +488,7 @@ internal class KslDatagramIo private constructor(
             logger: KuicksilverLogger = KuicksilverLogger.Default,
             refused: (Throwable) -> Unit = {},
             portableNext: Boolean = true,
+            wildcardIpv4Only: Boolean = false,
             configure: (fd: Int) -> Unit = {},
         ): KslDatagramIo? {
             val unsupported = unsupportedReason()
@@ -515,37 +520,48 @@ internal class KslDatagramIo private constructor(
                     refused(kotlinx.io.IOException("the bind address $local could not be resolved to an IP address"))
                     return null
                 }
+            val inet = wildcardIpv4Only && isIpv4Wildcard(ip)
             val flags =
                 KslUdpSocket.ECN or KslUdpSocket.GSO or KslUdpSocket.GRO or KslUdpSocket.DF or KslUdpSocket.PKTINFO or
-                    (if (reusePort) KslUdpSocket.REUSEPORT else 0) or (if (datagramIoSplitForTest) KslUdpSocket.SPLIT else 0)
+                    (if (reusePort) KslUdpSocket.REUSEPORT else 0) or (if (datagramIoSplitForTest) KslUdpSocket.SPLIT else 0) or
+                    (if (inet) KslUdpSocket.INET else 0)
             val addr = KslUdpSocket.encodeAddress(ip, local.port)
             val socket =
-                if (reusePort) {
-                    // loops > 1 must see why the shared port failed
-                    KslUdpSocket.open(addr, flags)
-                } else {
-                    socketOpener(addr, flags) { e ->
-                        refused(e)
-                        warnFallback(logger) {
-                            if (portableNext) {
-                                "accelerated UDP socket refused on $local (${e.message}); using the portable socket"
-                            } else {
-                                "accelerated UDP socket refused on $local (${e.message}); no QUIC server without it"
-                            }
+                socketOpener(addr, flags) { e ->
+                    if (reusePort) throw e // loops > 1 must see why the shared port failed
+                    refused(e)
+                    warnFallback(logger) {
+                        if (portableNext) {
+                            "accelerated UDP socket refused on $local (${e.message}); using the portable socket"
+                        } else {
+                            "accelerated UDP socket refused on $local (${e.message}); no QUIC server without it"
                         }
-                    } ?: return null
-                }
+                    }
+                } ?: return null
             // no DF, no QUIC (RFC 9000 section 14): a socket the system gave no DF is not used; the portable socket decides
             if (socket.grantedFlags and KslUdpSocket.DF == 0) {
                 socket.close()
-                warnFallback(logger) {
-                    if (portableNext) {
-                        "accelerated UDP socket on $local got no Don't Fragment; trying the portable socket"
-                    } else {
-                        "accelerated UDP socket on $local got no Don't Fragment; no QUIC server without it"
+                if (!reusePort) {
+                    warnFallback(logger) {
+                        if (portableNext) {
+                            "accelerated UDP socket on $local got no Don't Fragment; trying the portable socket"
+                        } else {
+                            "accelerated UDP socket on $local got no Don't Fragment; no QUIC server without it"
+                        }
                     }
                 }
                 refused(Unavailable("the system granted the accelerated UDP socket no Don't Fragment", permanent = true, noDf = true))
+                return null
+            }
+            if (inet && socket.grantedFlags and KslUdpSocket.INET == 0) {
+                socket.close()
+                if (!reusePort) {
+                    warnFallback(logger) {
+                        "accelerated UDP socket on $local not used: this libksl cannot open 0.0.0.0 for IPv4 alone" +
+                            if (portableNext) "; trying the portable socket" else ""
+                    }
+                }
+                refused(Unavailable("the loaded libksl cannot open 0.0.0.0 for IPv4 alone", permanent = true))
                 return null
             }
             // DF in DO mode on a half (KslUdpSocket.DF_DO: probe mode refused, or Apple's DF bit) is DF too; a forged ICMP message
@@ -574,6 +590,9 @@ internal class KslDatagramIo private constructor(
             }
             return KslDatagramIo(socket)
         }
+
+        /** Whether [ip] is 0.0.0.0. */
+        internal fun isIpv4Wildcard(ip: ByteArray): Boolean = ip.size == 4 && ip.all { it == 0.toByte() }
 
         /**
          * Why [open] answered null without a failure of its own: [permanent] when it stays so for the process (the loopback

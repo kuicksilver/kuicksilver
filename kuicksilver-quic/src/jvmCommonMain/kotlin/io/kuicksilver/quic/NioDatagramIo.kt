@@ -681,11 +681,17 @@ internal class NioDatagramIo private constructor(
          * This socket's datagrams stay within 1200 bytes, so PMTUD stays off (`df` capability false); with probe mode it could
          * run here later. Returns the channel (two for a split socket), the [dfProbe] bits and the address family without DF
          * ([DF_ALL]: none).
+         *
+         * [inet] (0.0.0.0 asked for IPv4 alone, [open]): one AF_INET channel, with DF or none at all; IPv6 is a family the bind
+         * leaves out, not one without DF.
          */
-        private fun openWithDf(local: InetSocketAddress): Opened {
+        private fun openWithDf(
+            local: InetSocketAddress,
+            inet: Boolean,
+        ): Opened {
             val ip = local.ipBytesNoDns()
             val localV6 = ip?.size == 16
-            var c = newChannel(inet = false)
+            var c = newChannel(inet)
             // a wildcard whose dual-stack channel has DF on its IPv6 half only: two channels on one port instead, IPV6_V6ONLY and
             // AF_INET, each with DF (owner decision: every interface of both families; two sockets where one dual-stack socket
             // cannot be had). Where that cannot be had (no means to set IPV6_V6ONLY: the JVM without `ksl`; either without DF),
@@ -751,7 +757,7 @@ internal class NioDatagramIo private constructor(
             }
             if ((c.bits > 0 || (c.bits == 0 && linuxKernel)) && !probeComplete(c.bits)) warnProbeMissing(c.bits)
             // an AF_INET channel (an IPv4 bind that took DF only there) cannot reach IPv6 at all: refused as without DF
-            return Opened(c.ch, null, c.bits, if (c.inet && missing == DF_ALL) 6 else missing)
+            return Opened(c.ch, null, c.bits, if (c.inet && !inet && missing == DF_ALL) 6 else missing)
         }
 
         /** Says once per process that the portable socket's DF is in DO mode on a half ([bits] from [dfProbe]). */
@@ -902,14 +908,22 @@ internal class NioDatagramIo private constructor(
         /**
          * [configure] runs on the unbound channel before `bind` (Android binds it to a network); if anything throws, the channel
          * is closed. It should not connect the channel: a connected socket also gets an ICMP message as a one-shot error on its
-         * next send (Linux, even in probe mode), which [sendRefusalAware] then retries once.
+         * next send (Linux, even in probe mode), which [sendRefusalAware] then retries once. [wildcardIpv4Only]: 0.0.0.0 is every
+         * IPv4 address and no IPv6 one ([QuicEndpointConfig.wildcardIpv4Only]).
          */
         fun open(
             local: InetSocketAddress,
             logger: KuicksilverLogger = KuicksilverLogger.Default,
+            wildcardIpv4Only: Boolean = false,
             configure: (DatagramChannel) -> Unit = {},
         ): NioDatagramIo {
-            val opened = openWithDf(local)
+            val inet =
+                wildcardIpv4Only &&
+                    (local.toJavaAddress() as java.net.InetSocketAddress)
+                        .address
+                        ?.address
+                        ?.let(KslDatagramIo::isIpv4Wildcard) == true
+            val opened = openWithDf(local, inet)
             var ch = opened.ch
             var ch4 = opened.ch4
             val probe = opened.bits

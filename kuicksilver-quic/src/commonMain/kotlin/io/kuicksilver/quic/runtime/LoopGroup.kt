@@ -271,9 +271,21 @@ internal class LoopGroup private constructor(
         /** A preferred-address twin bound without the grant the main socket had (kernel mode needs it on every port). */
         internal const val NO_REUSEPORT = "loops > 1 needs SO_REUSEPORT, which this platform/socket does not grant"
 
-        /** No accelerated socket for a group: none here, or the system gave it no Don't Fragment (no DF, no QUIC). */
-        internal const val NO_ACCELERATED =
-            "loops > 1 needs the accelerated transport, which is unavailable here or got no Don't Fragment (RFC 9000 section 14)"
+        /**
+         * What a group on [at] fails with when [KslDatagramIo.open] gave it no socket and [refused] as the reason: an address
+         * that does not resolve is its own `IOException`, as a refused bind is; anything else (no accelerated socket in this
+         * process, no Don't Fragment, a `libksl` that cannot open the address as asked) is named in the message, since the
+         * group has no portable socket to fall back to.
+         */
+        private fun noSocket(
+            at: InetSocketAddress,
+            refused: Throwable?,
+        ): Throwable =
+            refused as? kotlinx.io.IOException
+                ?: UnsupportedOperationException(
+                    "loops > 1 needs the accelerated transport, which cannot serve $at: ${refused?.message ?: "no reason given"}",
+                    refused,
+                )
 
         suspend fun bind(
             local: InetSocketAddress,
@@ -295,37 +307,39 @@ internal class LoopGroup private constructor(
             ) { at ->
                 val logger = if (first) config.logger else io.kuicksilver.quic.KuicksilverLogger.None
                 first = false
-                KslDatagramIo.open(at, reusePort = true, logger = logger)?.let { SharedPortSocket(it, it.reusePortGranted) }
+                var refused: Throwable? = null
+                val io =
+                    KslDatagramIo.open(
+                        at,
+                        reusePort = true,
+                        logger = logger,
+                        refused = { refused = it },
+                        wildcardIpv4Only = config.wildcardIpv4Only,
+                    ) ?: throw noSocket(at, refused)
+                SharedPortSocket(io, io.reusePortGranted)
             }
         }
 
         /**
-         * [bind] over [open]. A first socket granted SO_REUSEPORT (Linux, Android) gets twins on its port, one per loop: the
-         * kernel balances. Without the grant (Darwin hands every datagram to one socket, Windows binds exclusively, a Linux
-         * seccomp filter refuses the option) no second socket is bound: the first one is shared in process ([bindDispatched]).
+         * [bind] over [open], which throws where it has no socket. A first socket granted SO_REUSEPORT (Linux, Android) gets
+         * twins on its port, one per loop: the kernel balances. Without the grant (Darwin hands every datagram to one socket,
+         * Windows binds exclusively, a Linux seccomp filter refuses the option) no second socket is bound: the first one is
+         * shared in process ([bindDispatched]).
          */
         internal suspend fun bindWith(
             local: InetSocketAddress,
             config: QuicEndpointConfig,
-            open: (InetSocketAddress) -> SharedPortSocket?,
+            open: (InetSocketAddress) -> SharedPortSocket,
         ): QuicEndpoint {
             require(config.loops > 1 && config.server != null)
             EndpointLoop.checkPayloadSize(config.server.quic)
-            val first = open(local) ?: throw UnsupportedOperationException(NO_ACCELERATED)
-            if (!first.reusePort) {
-                return bindDispatched(config, first.io) { at ->
-                    open(at)?.io ?: throw UnsupportedOperationException("accelerated transport unavailable for the preferred address $at")
-                }
-            }
+            val first = open(local)
+            if (!first.reusePort) return bindDispatched(config, first.io) { at -> open(at).io }
             val ios = ArrayList<io.kuicksilver.quic.DatagramIo>(config.loops)
             ios += first.io
             try {
                 val port = first.io.localAddress.port
-                while (ios.size <
-                    config.loops
-                ) {
-                    ios += open(local.withLiteralHost(port))?.io ?: throw UnsupportedOperationException("accelerated transport unavailable")
-                }
+                while (ios.size < config.loops) ios += open(local.withLiteralHost(port)).io
             } catch (e: Throwable) {
                 for (io in ios) io.close()
                 throw e
@@ -337,11 +351,7 @@ internal class LoopGroup private constructor(
                 repeat(config.loops) {
                     preferred +=
                         EndpointLoop.openPreferred(config, first.io.localAddress) { at ->
-                            val s =
-                                open(at)
-                                    ?: throw UnsupportedOperationException(
-                                        "accelerated transport unavailable for the preferred address $at",
-                                    )
+                            val s = open(at)
                             if (!s.reusePort) {
                                 s.io.close()
                                 throw UnsupportedOperationException(NO_REUSEPORT)

@@ -549,8 +549,10 @@ no nonce may repeat across restarts (draft section 9.6), so give it a `QuicLbNon
 
 Since 0.3.0 `loops > 1` runs on every platform: where the kernel does not balance `SO_REUSEPORT` sockets (macOS, iOS,
 Windows) or with a custom `io`, the loops share one socket ([QUIC: Several loops on one port](quic.md#several-loops-on-one-port)).
-`bind` still throws "loops > 1 needs the accelerated transport" where the accelerated socket cannot open (a sandbox
-that refuses `bind`, a platform without `ksl_udp`) and no `io` is given: use `loops = 1` there (Ktor server:
+`bind` still throws "loops > 1 needs the accelerated transport, which cannot serve ..." where the accelerated socket cannot
+be used and no `io` is given; the message ends with the reason: the socket is unavailable in this process (a sandbox that
+refuses `bind`, a platform without `ksl_udp`), the system grants it no Don't Fragment, or an older `libksl`
+(`kuicksilver.native.path`) cannot open a Ktor connector's `0.0.0.0` for IPv4 alone (load the matching one). Otherwise use `loops = 1` there (Ktor server:
 `http3 { endpoint { loops = 1 } }`), or several processes behind a QUIC-aware load balancer (a QUIC-LB one: [QUIC: Behind a load balancer](quic.md#behind-a-load-balancer))
 ([Deploying the HTTP/3 server: Connection IDs and several instances](deployment.md#connection-ids-and-several-instances)).
 
@@ -565,7 +567,8 @@ loops are not held up. Use fewer loops than cores and keep blocking work off the
 - The accelerated socket is Winsock with `SO_EXCLUSIVEADDRUSE`: a port another socket holds is refused, and one socket serves the
   port: `loops` above 1 share it ([Several loops on one port](quic.md#several-loops-on-one-port)). ECN needs a Windows that accepts `IP_ECN` (probed when the socket opens, verified on Windows 11); USO/URO are used where Windows grants them
   (`DatagramIo.capabilities` tells).
-- A wildcard bind (`0.0.0.0` or `::`) is dual-stack; on a host without IPv6, `0.0.0.0` falls back to an IPv4 socket.
+- A wildcard bind of a QUIC endpoint (`0.0.0.0` or `::`) is dual-stack; on a host without IPv6, `0.0.0.0` falls back to an
+  IPv4 socket. A Ktor server connector on `0.0.0.0` takes IPv4 clients alone.
 - `TrustConfig.Platform` verifies with CryptoAPI and the Windows root store, fetching missing intermediates through
   AIA; a revoked leaf is `Revoked`, an unknown revocation status is ignored.
 - A server must be allowed through the Windows firewall for inbound UDP and TCP on its port
@@ -768,7 +771,12 @@ keys is in the [configuration reference](configuration.md#hocon-keys). Anything 
   `kuicksilver.http3.enabled` now (or `kuicksilver.http3 { enabled = true }`). If one file has both, HOCON keeps the
   later definition, so search the file for the old line.
 - "<key> is not a Kuicksilver key[; did you mean <key>?]": a misspelt or invented key; the hint is the closest known
-  key (a renamed key or a known one within three edits, or the known key with the same last name).
+  key (a renamed key or a known one within three edits, or the known key with the same last name). An `application.conf`
+  among the application's resources is loaded with the JVM's system properties laid over it, so a `-Dkuicksilver.…` that
+  is neither a key nor one of the library's
+  [system properties](configuration.md#system-properties-and-environment-variables) is refused there as well.
+- "<key> is a system property of the JVM, not a key of the configuration: start the JVM with -D<key>=...": one of the
+  library's system properties (`kuicksilver.native.workdir`, say) stands in the file or in `-P:`, where nothing reads it.
 - "<key>: use off instead of 0": "none" or "no limit" is `off` for the keys that have one (`tls.reloadInterval`,
   `http2.repeatOffenderPenalty`, `http3.endpoint.maxConnectionsPerIp`, `http3.quic.maxIdleTimeout`,
   `http3.quic.keepAlive`, `tcp.maxConnectionsPerIp`); `0` there was "off" for some keys in 0.2.x and is refused.

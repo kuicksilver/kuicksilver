@@ -76,7 +76,7 @@ server.start(wait = true)
   https://:::443`, which is `[::]:443`: `resolvedConnectors()` reports the bare `::`, which socket APIs take back), or
   `0.0.0.0` where the host has no IPv6 (logged at Info); so does the deployment port of `EngineMain` without
   `ktor.deployment.host`. Ktor's own `connector { }` keeps Ktor's default, `0.0.0.0`, and so does an explicit
-  `ktor.deployment.host = "0.0.0.0"`.
+  `ktor.deployment.host = "0.0.0.0"`: every IPv4 interface and no IPv6 one, over TCP and UDP.
 - **A cleartext port next to TLS.** Because an engine-level identity makes every connector a TLS one, a
   `plainConnector { port = 80 }` added for an HTTP-to-HTTPS redirect would speak TLS, and HTTP/3 with `Alt-Svc: h3=":80"`;
   put the identity in the `tlsConnector`'s own `tls { }` instead ([below](#tls-on-443-and-a-cleartext-port)).
@@ -573,7 +573,10 @@ seconds before SIGTERM lets it notice first.
 An HTTP-to-HTTPS redirect or an ACME HTTP-01 webroot needs a cleartext port next to the TLS one. Leave the engine's
 `tls { }` without an identity and give it to the `tlsConnector`: the plain connector then stays cleartext HTTP/1.1, and
 HTTP/3 and `Alt-Svc` belong to the TLS port alone. `reloadInterval` watches the connector's own `pemFiles` as it does the
-engine's.
+engine's. Set in a connector's block, it covers the files the connector inherits from the engine's `tls { }` too
+(`pemFiles`, `clientCaFile`, `ocspStaplingFile`): where the engine's block has no interval, that connector reads them again
+at the start and watches them for itself, and the engine's other ports keep what the engine read; where it has one, the
+engine watches them at its own interval for every connector that inherits them.
 
 ```kotlin
 val chain = "/etc/letsencrypt/live/example.com/fullchain.pem"

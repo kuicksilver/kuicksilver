@@ -366,6 +366,13 @@ public class QuicEndpointConfig private constructor(
      */
     @property:InternalKuicksilverApi
     public val sessionCache: io.kuicksilver.tls.SessionCache?,
+    /**
+     * Whether a bind on `0.0.0.0` takes IPv4 alone, as a server connector's host does (an AF_INET socket), instead of the
+     * dual-stack socket a client needs there to reach both families. It changes no other address, and nothing where the
+     * caller opens the socket ([io]).
+     */
+    @property:InternalKuicksilverApi
+    public val wildcardIpv4Only: Boolean,
 ) {
     /**
      * The mutable side of [QuicEndpointConfig] behind `quicEndpointConfig { }`: the server, the connection ID length, the
@@ -479,6 +486,10 @@ public class QuicEndpointConfig private constructor(
         /** Default null: the endpoint's own tickets. See `QuicEndpointConfig.sessionCache`. */
         @InternalKuicksilverApi
         public var sessionCache: io.kuicksilver.tls.SessionCache? = null
+
+        /** Default false: `0.0.0.0` is a dual-stack socket. See `QuicEndpointConfig.wildcardIpv4Only`. */
+        @InternalKuicksilverApi
+        public var wildcardIpv4Only: Boolean = false
 
         /** The observability options of a [Builder]: one place for the logger, qlog and the connection listener. */
         @KuicksilverDsl
@@ -606,6 +617,7 @@ public class QuicEndpointConfig private constructor(
                 qlog,
                 loadBalancer,
                 sessionCache,
+                wildcardIpv4Only,
             )
         }
     }
@@ -637,6 +649,7 @@ public class QuicEndpointConfig private constructor(
             it.expert.statelessPerAddressPerSecond = statelessPerAddressPerSecond
             it.expert.statelessTotalPerSecond = statelessTotalPerSecond
             it.sessionCache = sessionCache
+            it.wildcardIpv4Only = wildcardIpv4Only
         }
 
     /** Holds [Default]. */

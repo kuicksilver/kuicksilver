@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
+import java.net.Inet6Address
 import java.net.StandardSocketOptions
 import java.nio.channels.ClosedChannelException
 import java.nio.channels.ClosedSelectorException
@@ -453,11 +454,13 @@ internal class KslNioSocket(
 /**
  * A ktor-network JVM listening socket whose accepted sockets are [KslNioSocket]s. It accepts from the channel itself:
  * ktor-network 3.6.1's `accept` sets the accepted channel's options with nothing around it, where a failure is the
- * connection's own and the channel must not stay open.
+ * connection's own and the channel must not stay open. [refuseIpv6]: it was bound to 0.0.0.0 on a dual-stack channel, for want
+ * of an AF_INET one, so a connection of an IPv6 client is closed here, before anything reads it.
  */
 internal class KslNioServerSocket(
     private val delegate: ServerSocket,
     private val selector: SelectorManager,
+    private val refuseIpv6: Boolean = false,
 ) : ServerSocket by delegate {
     private val selectable: Selectable
     private val nio: ServerSocketChannel
@@ -501,7 +504,7 @@ internal class KslNioServerSocket(
     @Volatile internal var acceptedForTest: ((SocketChannel) -> Unit)? = null
 
     /**
-     * The next connection. One that cannot be set up is closed, and the accept goes on to the
+     * The next connection. One that cannot be set up, or that [refuseIpv6] refuses, is closed, and the accept goes on to the
      * next: only the listener's own failure fails it. A selector that closed while this listener is open ends it: the
      * listener is closed and the accept fails with [SelectorClosedException], as on a closed listener, since no accept
      * could ever wait again.
@@ -514,6 +517,11 @@ internal class KslNioServerSocket(
                 val socket =
                     try {
                         acceptedForTest?.invoke(channel)
+                        // an IPv4 client comes through a dual-stack channel as its IPv4 address
+                        if (refuseIpv6 && channel.socket().inetAddress is Inet6Address) {
+                            channel.close()
+                            continue
+                        }
                         channel.configureBlocking(false)
                         channel.setOption(StandardSocketOptions.TCP_NODELAY, true)
                         NioAcceptedSocket(channel, selector)

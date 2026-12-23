@@ -103,30 +103,38 @@ public interface DatagramIo : AutoCloseable {
     }
 }
 
-/** [DatagramIo.open] reporting a fallback to the portable socket to [logger]. */
+/**
+ * [DatagramIo.open] reporting a fallback to the portable socket to [logger]; [wildcardIpv4Only]: see
+ * [QuicEndpointConfig.wildcardIpv4Only].
+ */
 @OptIn(ExperimentalKuicksilverApi::class)
 internal suspend fun openDatagramIo(
     local: InetSocketAddress,
     prefer: IoPreference,
     logger: KuicksilverLogger,
+    wildcardIpv4Only: Boolean = false,
 ): DatagramIo {
     val at = AddressLookup.bindAddress(local)
     var refused: Throwable? = null
     if (prefer == IoPreference.Accelerated) {
-        KslDatagramIo.open(at, logger = logger, refused = { refused = it })?.let { return it }
+        KslDatagramIo
+            .open(at, logger = logger, refused = { refused = it }, wildcardIpv4Only = wildcardIpv4Only)
+            ?.let { return it }
     }
-    return openPortableDatagramIo(at, refused, logger)
+    return openPortableDatagramIo(at, refused, logger, wildcardIpv4Only)
 }
 
 /**
  * The portable socket on [local]. [acceleratedRefusal] is why the accelerated socket was not opened, null when it was not
  * tried or gave no reason: where the portable socket cannot carry QUIC (Kotlin/Native), a refused bind (the port in use)
- * is thrown as it is, as the portable socket's own bind would fail elsewhere.
+ * is thrown as it is, as the portable socket's own bind would fail elsewhere. [wildcardIpv4Only]: see
+ * [QuicEndpointConfig.wildcardIpv4Only].
  */
 internal expect suspend fun openPortableDatagramIo(
     local: InetSocketAddress,
     acceleratedRefusal: Throwable?,
     logger: KuicksilverLogger = KuicksilverLogger.Default,
+    wildcardIpv4Only: Boolean = false,
 ): DatagramIo
 
 /**

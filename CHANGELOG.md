@@ -1666,6 +1666,26 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   HTTP/1.1 client takes the connection out of its pool; the requests in flight finish. The client does the same when its
   TLS 1.2 session with an `https://` proxy comes to that point, whatever the connection carries. TLS 1.3 connections
   replace their keys (KeyUpdate) and go on.
+- Ktor server, `EngineMain`: the library's system properties (`-Dkuicksilver.native.workdir`, `kuicksilver.native.path`,
+  `kuicksilver.native.system`, `kuicksilver.ktor.versionCheck`) go with an `application.conf` among the application's
+  resources, as they do with a file given by `-config` or an `application.yaml`. Ktor lays the JVM's system properties
+  over a bundled file, and the start failed with "is not a Kuicksilver key". Written in the configuration itself, where
+  nothing reads them, they are refused with a message that says where they belong.
+- Ktor server: `tlsConnector { tls { reloadInterval } }` watches the files that connector inherits from an engine
+  `tls { }` without an interval: `pemFiles`, `clientCaFile` and `ocspStaplingFile`. The option was accepted and nothing
+  watched them, so the port kept the first certificate, client CA and OCSP response until a restart. The engine's other
+  ports keep what the engine read. Whether an OCSP response the engine's block names is stapled is also logged when only
+  a connector has the certificate for it, and an interval next to a cleared `identity`, which leaves nothing to watch, is
+  refused.
+- Ktor server: a connector on `host = "0.0.0.0"` serves IPv4 clients alone, over TCP and UDP and on every platform, as the
+  guide says; so does Ktor's own `connector { }`, whose default host it is, and the fallback of a connector without a `host`
+  where the host has no IPv6. Its HTTP/3 socket was dual-stack everywhere and its TCP socket on the JVM and Android, so IPv6
+  clients reached a server bound to IPv4 (on Android their TCP connections are now closed as they are accepted). For both
+  families leave `host` out of a `tlsConnector { }` or `plainConnector { }`, or set `"::"`. `QuicEndpoint.bind`,
+  `Http3Endpoint.bind` and `DatagramIo.open` on `0.0.0.0` stay dual-stack.
+- `loops` above 1 without a usable accelerated socket: the `UnsupportedOperationException` of `bind` (and the Ktor server's
+  "HTTP/3 is not served" line) ends with the reason, and no line about a fallback to the portable socket is logged, which
+  several loops do not have. An address that does not resolve is an `IOException`, as a port in use is.
 
 ### Security
 

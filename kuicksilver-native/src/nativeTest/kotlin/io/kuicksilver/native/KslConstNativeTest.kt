@@ -142,6 +142,7 @@ import io.kuicksilver.native.cinterop.KSL_UDP_GET_STATS
 import io.kuicksilver.native.cinterop.KSL_UDP_GET_WAITS
 import io.kuicksilver.native.cinterop.KSL_UDP_GRO
 import io.kuicksilver.native.cinterop.KSL_UDP_GSO
+import io.kuicksilver.native.cinterop.KSL_UDP_INET
 import io.kuicksilver.native.cinterop.KSL_UDP_MAX_BATCH
 import io.kuicksilver.native.cinterop.KSL_UDP_PKTINFO
 import io.kuicksilver.native.cinterop.KSL_UDP_PTB_QUOTE
@@ -308,6 +309,7 @@ class KslConstNativeTest {
         pin("UDP_V4_ONLY", KslConst.UDP_V4_ONLY, KSL_UDP_V4_ONLY)
         pin("UDP_SPLIT", KslConst.UDP_SPLIT, KSL_UDP_SPLIT)
         pin("UDP_V6_ONLY", KslConst.UDP_V6_ONLY, KSL_UDP_V6_ONLY)
+        pin("UDP_INET", KslConst.UDP_INET, KSL_UDP_INET)
         pin("UDP_ADDR_LEN", KslConst.UDP_ADDR_LEN, KSL_UDP_ADDR_LEN)
         pin("DNS_MESSAGE", KslConst.DNS_MESSAGE, KSL_DNS_MESSAGE)
         pin("DNS_RECORDS", KslConst.DNS_RECORDS, KSL_DNS_RECORDS)

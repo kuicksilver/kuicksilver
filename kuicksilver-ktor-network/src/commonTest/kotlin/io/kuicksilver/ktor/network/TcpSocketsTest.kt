@@ -23,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -68,6 +69,41 @@ class TcpSocketsTest {
             out.flushAndClose()
             val peer = accepted.await()
             peer to peer.openReadChannel().readBuffer().readByteArray()
+        }
+
+    /** A listener on the wildcard [host] at a port no socket held on 127.0.0.1 (tools/check/wildcard-binds.py says why). */
+    private suspend fun everyInterfaceListener(
+        selector: SelectorManager,
+        host: String,
+    ): ServerSocket {
+        repeat(16) {
+            val free = bindTcp(selector, "127.0.0.1", 0)
+            val port = free.boundPort
+            free.close()
+            runCatching { bindTcp(selector, host, port) }.onSuccess { return it }
+        }
+        throw AssertionError("no wildcard port free on 127.0.0.1 after 16 tries")
+    }
+
+    /**
+     * `0.0.0.0` is every IPv4 address and no IPv6 one, on every platform (the JDK's plain channel is dual-stack there); `::` is
+     * both. An IPv6 client connects first, or tries to: what the listener then accepts first tells whether it reached it.
+     */
+    @Test fun everyIpv4AddressTakesNoIpv6Client() =
+        tcpTest { selector ->
+            ipv6Listener(selector)?.close() ?: return@tcpTest
+            for ((host, first) in listOf("0.0.0.0" to "127.0.0.1", "::" to "::1")) {
+                val server = everyInterfaceListener(selector, host)
+                val clients =
+                    listOf("::1", "127.0.0.1").associateWith {
+                        runCatching { connectTcp(selector, InetSocketAddress(it, server.boundPort)) }.getOrNull()
+                    }
+                val accepted = server.accept()
+                val expected = assertNotNull(clients[first]).localAddress as InetSocketAddress
+                assertEquals(expected.port, (accepted.remoteAddress as InetSocketAddress).port, host)
+                (clients.values + accepted).forEach { it?.close() }
+                server.close()
+            }
         }
 
     @Test fun connectReachesTheIpv6Listener() =

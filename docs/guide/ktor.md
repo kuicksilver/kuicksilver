@@ -421,9 +421,9 @@ Both engines therefore open their HTTP/1.1 TCP sockets through `kuicksilver-ktor
 the JVM and Android that is `ktor-network` as before; on Kotlin/Native it is a TCP socket of Kuicksilver on Ktor's selector
 that binds and connects the address `getaddrinfo` returned. So on every platform:
 
-- a server connector with a specific `host` (`::1`, `127.0.0.1`, a global address) listens on that address only; `::` and
-  `0.0.0.0` stay the wildcards, and a connector without a `host` binds `::` with `IPV6_V6ONLY` off, one dual-stack socket
-  that IPv4 clients reach as IPv4-mapped addresses;
+- a server connector with a specific `host` (`::1`, `127.0.0.1`, a global address) listens on that address only; `0.0.0.0` is
+  every IPv4 address and no IPv6 one (`ktor-network` on the JVM binds it dual-stack), and `::`, or no `host`, binds `::` with
+  `IPV6_V6ONLY` off, one dual-stack socket that IPv4 clients reach as IPv4-mapped addresses;
 - the client's HTTP/1.1 connection (and its connection to an HTTP proxy) goes to the address in the URL; an
   IPv4-mapped literal (`[::ffff:127.0.0.1]`) is connected over IPv4, as the JVM does. A host name is resolved to all its
   addresses and connected with Happy Eyeballs ([Happy Eyeballs](client.md#happy-eyeballs)); HTTP/3 races the same addresses over

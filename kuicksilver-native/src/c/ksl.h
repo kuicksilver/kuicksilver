@@ -622,6 +622,10 @@ int ksl_key_ecb16(
 #define KSL_UDP_V6_ONLY 512 /* granted only, never asked, with KSL_UDP_DF: as KSL_UDP_SPLIT, but the AF_INET socket got no DF for a lasting reason or
                                         did not open, so the socket is IPV6_V6ONLY alone: it reaches no IPv4 destination (the caller reports IPv4 as
                                         the family without DF). Additive in ABI 7 */
+#define KSL_UDP_INET 1024 /* asked with 0.0.0.0: IPv4 alone, one AF_INET socket instead of the dual-stack one (no split and no other family; it
+                                        goes before KSL_UDP_SPLIT); granted: the socket is so. For a server's bind, where 0.0.0.0 names every IPv4
+                                        address and :: every address of both families. Without meaning, and not granted, for any other address.
+                                        Additive in ABI 7 */
 /* clang-format on */
 /* clang-format off */
 #define KSL_UDP_PKTINFO 32 /* a wildcard bind (0.0.0.0, ::) only: each received datagram's destination address (IP_PKTINFO, IPV6_RECVPKTINFO;

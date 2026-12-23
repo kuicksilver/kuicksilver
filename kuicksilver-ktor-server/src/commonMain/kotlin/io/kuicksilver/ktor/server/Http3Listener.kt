@@ -122,6 +122,9 @@ private fun KuicksilverApplicationEngine.http3EndpointConfig(tls: KuicksilverTls
     return configuration
         .endpointBase()
         .apply {
+            // a connector's 0.0.0.0 is every IPv4 address, over UDP as over TCP (bindTcp); no host, or ::, is both families
+            @OptIn(InternalKuicksilverApi::class)
+            wildcardIpv4Only = true
             server =
                 QuicServerConfig
                     .Builder(tls.tlsConfig(listOf(Http3Endpoint.H3), null, quic = true))
