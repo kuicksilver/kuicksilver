@@ -837,7 +837,18 @@ internal class H1Pool(
         CoroutineScope(selector.coroutineContext.minusKey(Job) + SupervisorJob() + CoroutineName("kuicksilver-idle-watch"))
 
     /** Limits, keep-alive and idle expiry; internal for tests. */
-    internal val pool = ConnectionPool<H1Connection>(config.poolLimits(), idleWatchers, clock)
+    internal val pool = ConnectionPool<H1Connection>(config.poolLimits(), idleWatchers, h2, clock)
+
+    /** An HTTP/2 connection of [route] changed: whoever watches the route is told, then a request that waits for its slot. */
+    private fun h2Changed(route: String) {
+        h2.bump(route)
+        servePoolWaiters(route)
+    }
+
+    /** Requests waiting for a slot get that of an HTTP/2 connection of [route] nobody uses or looks at now. */
+    private fun servePoolWaiters(route: String) {
+        if (pool.hasWaiters && h2.hasIdle(route)) pool.serveWaiters()
+    }
 
     /** This engine's TLS session tickets (resumption secrets stay native); closed by [closeAll], so closing the engine drops them. */
     internal val sessions = SessionCache()
@@ -1128,6 +1139,7 @@ internal class H1Pool(
             }
         } finally {
             h2.unwatch(key)
+            servePoolWaiters(key)
         }
     }
 
@@ -1439,7 +1451,10 @@ internal class H1Pool(
                             }
                         }
                     } finally {
-                        if (signal != null) h2.unwatch(key)
+                        if (signal != null) {
+                            h2.unwatch(key)
+                            servePoolWaiters(key)
+                        }
                     }
                 }
                 obtainedForTest?.invoke()
@@ -2272,6 +2287,8 @@ internal class H1Pool(
                     attempt++
                     val number = data.countRepeat(attempt)
                     bodyJob?.job?.cancel() // its connection is closed
+                    // the route's other idle connections were idle as long or longer: the one repeat meets none of them
+                    pool.closeIdle(key)
                     events.emit("retry") { retry(data, number, failure) }
                     continue
                 }
@@ -2651,7 +2668,7 @@ internal class H1Pool(
                                     // the read loop has stopped (the connection is closed): what the server still
                                     // sends is read and dropped, so its close_notify is not held behind it
                                     closeTransportGracefully = { closeOrderly(tls, rawOut, tcp, dropInput = true) },
-                                    onChange = { h2.bump(key) },
+                                    onChange = { h2Changed(key) },
                                     idleClock = clock,
                                     // RFC 9113 section 9.2.1: "An endpoint MUST treat a TLS renegotiation as a connection error
                                     // (Section 5.4.1) of type PROTOCOL_ERROR"; the TLS layer ends the input of an h2 connection
@@ -2779,7 +2796,7 @@ internal class H1Pool(
                             closeTransport = { tcp.close() },
                             // the last GOAWAY is in rawOut: it goes out, then the FIN (RFC 9113 sections 5.4.1 and 6.8)
                             closeTransportGracefully = { closeOrderly(null, rawOut, tcp) },
-                            onChange = { h2.bump(key) },
+                            onChange = { h2Changed(key) },
                             idleClock = clock,
                             prefaceTimeout =
                                 (data.baseConnectTimeoutMillis(config).milliseconds - connectStarted.elapsedNow())

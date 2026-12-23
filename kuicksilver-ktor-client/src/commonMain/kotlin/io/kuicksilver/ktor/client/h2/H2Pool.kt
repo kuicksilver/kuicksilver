@@ -7,6 +7,7 @@ package io.kuicksilver.ktor.client.h2
 import io.kuicksilver.http2.runtime.H2ClientConnection
 import io.kuicksilver.io.ConnectionEndedException
 import io.kuicksilver.ktor.client.evictEldest
+import io.kuicksilver.ktor.client.h1.IdleElsewhere
 import io.kuicksilver.ktor.client.h1.PoolLimits
 import io.kuicksilver.ktor.client.h1.PooledConnection
 import io.kuicksilver.ktor.client.h1.SpinLock
@@ -74,14 +75,16 @@ internal class H2Conn(
 
     /**
      * The hard close: for a connection that has ended already (its transport closed, this is a no-op) or whose orderly close
-     * ran out of its bound ([H2Pool.closeAll]). A live connection is closed in order through its client instead:
+     * ran out of its bound ([H2Pool.closeAll]). A live connection is closed in order instead: [closeOrderly] or
      * [H2ClientConnection.shutdown] (idle eviction, the lifetime, the engine's close) or [H2ClientConnection.abortInOrder]
-     * (a peer that does not answer a health PING). An H2Conn is never on the HTTP/1.1 pool's idle list, so that pool never
-     * closes one in order ([closeOrderly]) either.
+     * (a peer that does not answer a health PING).
      */
     override fun closeTransport() {
         client.abort(ConnectionEndedException.LocalClose("the HTTP/2 connection was closed by the client"))
     }
+
+    /** GOAWAY (NO_ERROR, RFC 9113 section 6.8), then the transport's own end; for a connection taken out of use while idle. */
+    override fun closeTransportOrderly() = client.shutdown()
 }
 
 /**
@@ -90,13 +93,15 @@ internal class H2Conn(
  * within `pool { maxConnectionsPerRoute }` (the TCP pool's slots). Requests that wait for a stream or a slot watch their route's
  * `signal`, which every change bumps: a released stream, new SETTINGS, a GOAWAY, a connection that came or went. Routes
  * without connections and watchers are dropped at once, so the map is bounded by the live connections and the waiters.
+ * A connection without streams is not used past `idleTimeout`, and makes room for another route when the pool is full
+ * ([takeOldest]).
  * With `pool { coalescing }` a request may also take a stream on a connection of another route ([coalescingCandidates],
  * RFC 9113 section 9.1.1; ADR-0018); the connection stays filed under its own route.
  */
 internal class H2Pool(
     private val limits: PoolLimits,
     private val clock: () -> Long,
-) {
+) : IdleElsewhere {
     private class Route {
         val conns = ArrayList<H2Conn>()
 
@@ -155,7 +160,7 @@ internal class H2Pool(
                 // the bump that tells it follows): the caller waits for that bump and looks again instead of dialling. A
                 // connection that never gets its SETTINGS ends and is removed, which bumps too
                 r.conns.any { c ->
-                    c.client.isUsable && !pastLifetime(c, now) &&
+                    c.client.isUsable && !expired(c, now) &&
                         (!c.client.serverSettingsReceived || c.client.reservedStreams < c.client.peerMaxConcurrentStreams)
                 } -> {
                     DialStart.LookAgain
@@ -237,21 +242,67 @@ internal class H2Pool(
 
     /** A stream on a usable connection of [route], reserved; null when none has one free. */
     fun reserve(route: String): H2Conn? {
-        val now = clock()
-        val list = lock.withLock { routes[route]?.conns?.toList() } ?: return null
-        for (c in list) {
-            if (pastLifetime(c, now)) continue
-            if (c.client.tryReserve()) return c
-        }
+        for (c in current(route)) if (c.client.tryReserve()) return c
         return null
     }
 
-    /** The usable connections of [route] within their lifetime, with or without a free stream. */
-    fun usable(route: String): List<H2Conn> {
-        val now = clock()
+    /** The usable connections of [route] within their lifetime and idle time, with or without a free stream. */
+    fun usable(route: String): List<H2Conn> = current(route).filter { it.client.isUsable }
+
+    /**
+     * The connections of [route] that did not expire. One that did and has no streams is closed here: the reaper's timer may
+     * stand still while the device sleeps, and the connection would hold its slot until it runs.
+     */
+    private fun current(route: String): List<H2Conn> {
         val list = lock.withLock { routes[route]?.conns?.toList() } ?: return emptyList()
-        return list.filter { it.client.isUsable && !pastLifetime(it, now) }
+        val now = clock()
+        val (expired, current) = list.partition { expired(it, now) }
+        for (c in expired) {
+            if (!c.client.retireIfIdle()) continue // its streams finish; no new ones
+            remove(c)
+            c.closeOrderly()
+        }
+        return current
     }
+
+    /**
+     * The connection without streams idle for longest, out of the pool and taking no more, for the caller to close. Not one
+     * a request is looking at ([watch]), which takes its stream next, nor one still waiting for the server's SETTINGS (its
+     * first request is on its way). A connection whose server allows no streams serves nobody and may always go.
+     */
+    override fun takeOldest(idleBefore: Long): H2Conn? =
+        lock.withLock {
+            while (true) {
+                var oldest: H2Conn? = null
+                var since = idleBefore
+                for (r in routes.values) {
+                    for (c in r.conns) {
+                        val client = c.client
+                        if (!client.isUsable || !client.serverSettingsReceived || client.reservedStreams != 0) continue
+                        if (r.watchers > 0 && client.peerMaxConcurrentStreams > 0) continue
+                        val at = client.idleSinceMillis
+                        if (at < since) {
+                            oldest = c
+                            since = at
+                        }
+                    }
+                }
+                val c = oldest ?: return@withLock null
+                if (!c.client.retireIfIdle()) continue // a request got its stream first
+                routes[c.route]?.let {
+                    it.conns.remove(c)
+                    it.version++
+                    prune(c.route, it)
+                }
+                return@withLock c
+            }
+            @Suppress("UNREACHABLE_CODE")
+            null
+        }
+
+    /** Whether [route] has a connection without streams. */
+    fun hasIdle(route: String): Boolean =
+        lock.withLock { routes[route]?.conns?.any { it.client.isUsable && it.client.reservedStreams == 0 } == true }
 
     /**
      * The connections of routes other than [route] that may carry another origin's request (RFC 9113 section 9.1.1, ADR-0018):
@@ -263,7 +314,7 @@ internal class H2Pool(
         val now = clock()
         val list = lock.withLock { routes.filterKeys { it != route }.values.flatMap { it.conns } }
         return list.filter {
-            it.peer != null && it.client.isUsable && !pastLifetime(it, now) &&
+            it.peer != null && it.client.isUsable && !expired(it, now) &&
                 it.client.serverSettingsReceived && it.client.reservedStreams < it.client.peerMaxConcurrentStreams
         }
     }
@@ -339,6 +390,12 @@ internal class H2Pool(
         if (r.conns.isEmpty() && r.watchers <= 0 && !r.dialing) routes.remove(route)
     }
 
+    /** Not for a new request: past its lifetime, or without streams for `idleTimeout`. */
+    private fun expired(
+        c: H2Conn,
+        now: Long,
+    ): Boolean = pastLifetime(c, now) || (c.client.reservedStreams == 0 && now - c.client.idleSinceMillis >= limits.idleTimeoutMillis)
+
     private fun pastLifetime(
         c: H2Conn,
         now: Long,
@@ -365,7 +422,7 @@ internal class H2Pool(
             }
             if (limits.maxLifetimeMillis != Long.MAX_VALUE) at(c.createdAt + limits.maxLifetimeMillis - now)
             if (c.client.reservedStreams == 0) {
-                val idleFor = c.client.nowMillis() - c.client.idleSinceMillis
+                val idleFor = now - c.client.idleSinceMillis
                 if (idleFor >= limits.idleTimeoutMillis) retire += c else at(limits.idleTimeoutMillis - idleFor)
             }
         }

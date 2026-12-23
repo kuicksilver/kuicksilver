@@ -191,6 +191,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: when `pool { maxConnections }` is reached, the connection idle for longest is closed to make room whether it
+  carries HTTP/1.1 or HTTP/2. Idle HTTP/2 connections kept their slots for `idleTimeout`, and requests to a new origin
+  failed with `ConnectTimeoutException` meanwhile. With thousands of routes waiting, a freed connection no longer costs a
+  search of all of them.
+- Ktor client: a connection idle for longer than `pool { idleTimeout }` is not handed out, also when the engine's cleanup
+  runs late, as after an app was suspended; and the one repeat of an idempotent request whose pooled connection turned out
+  closed goes on a new connection, not on another that has been idle as long.
 - Ktor client: the time a device sleeps counts toward `pool { idleTimeout }` and `maxConnectionLifetime` on the JVM too, and
   toward the 10 s of quiet after which an HTTP/2 connection is checked with a PING before it takes a request, on every
   platform. A laptop that woke up used connections its servers had closed hours before.

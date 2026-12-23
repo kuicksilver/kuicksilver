@@ -334,14 +334,15 @@ val client = HttpClient(Kuicksilver) {
 The limits are CIO's, so moving from CIO changes nothing; they guard against a runaway caller rather than shape traffic
 (OkHttp's lower numbers limit requests, and HTTP/2 multiplexes behind them). The idle timeout is OkHttp's: long enough
 to reuse a connection across bursts, short enough that a forgotten client does not hold sockets for long. A connection
-the server closed meanwhile is detected when it is taken from the pool and replaced.
+the server closed meanwhile is detected when it is taken from the pool and replaced. When the close is only seen after a
+request went out on it, an idempotent request goes once more, on a new connection: the route's other idle ones are closed.
 
 - **HTTP/1.1.** A request beyond `maxConnectionsPerRoute` or `maxConnections` waits, in arrival order, for a
   connection to come back or close; waiting and connecting share the connect timeout, so a request that waits too long
   fails with `ConnectTimeoutException`, as with CIO (`HttpTimeout`'s request timeout, if shorter, ends it first with
   `HttpRequestTimeoutException`). A full route does not hold up requests to other routes, and when only the total is
-  exhausted the oldest idle connection of another route is closed to make room. A cancelled or timed-out waiter leaves
-  the queue without taking or losing a slot. WebSocket connections hold their slot while open.
+  exhausted the oldest idle connection of another route, HTTP/1.1 or HTTP/2, is closed to make room. A cancelled or
+  timed-out waiter leaves the queue without taking or losing a slot. WebSocket connections hold their slot while open.
 - **HTTP/2.** One connection per route while it has a free stream under the server's SETTINGS_MAX_CONCURRENT_STREAMS;
   it counts once toward `maxConnectionsPerRoute` and `maxConnections` however many requests it carries. When it is
   full a second one opens, within those limits; at the limits a request waits for a free stream within the connect
