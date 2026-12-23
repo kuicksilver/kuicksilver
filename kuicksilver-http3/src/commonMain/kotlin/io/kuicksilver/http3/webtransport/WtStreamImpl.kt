@@ -303,7 +303,8 @@ internal class WtStreamImpl(
                 outCh.cancel(IOException("the WebTransport stream $streamId stopped writing", e))
                 throw e
             }
-            if (ofApplication || H3Session.transportCause(e) == null) {
+            // a pending reset goes with its own code as the pump ends ([reset] with two arguments)
+            if ((ofApplication || H3Session.transportCause(e) == null) && ending.load() == null) {
                 // the application cancelled its output while the pump waited on it (with another connection's failure, when it
                 // relays one): the stream is abandoned (code 0)
                 abandon(WtErrorCodes.toHttp3(0))

@@ -411,6 +411,30 @@ class WtReliableResetTest {
             }
         }
 
+    /**
+     * The application cancels its output with a cause while the pump waits for more, and resets the stream with an offset
+     * beyond what it wrote before the pump met that cause: the reset goes with its own code, not with the 0 of an output given
+     * up without a reset.
+     */
+    @Test fun negative_aReliableResetAfterAFailedOutputKeepsItsCode() =
+        h3Test {
+            H3Pair.open(clientSettings = wtOn, serverSettings = wtOn, serverQuic = smallWindow(stream = 1000)).useScoped { p ->
+                val (client, server) = sessions(p)
+                val out = client.openUni() as WtStreamImpl
+                out.output.writeFully(pattern(10))
+                out.output.flush()
+                awaitCondition("the bytes sent") { out.pumpedForTest == 10L }
+                // the pump runs on the session's dispatcher too, so it meets the cause once this block is done
+                kotlinx.coroutines.withContext((client as WtSessionImpl).dispatcherForTest) {
+                    out.output.cancel(kotlinx.io.IOException("the source failed"))
+                    out.reset(5, reliableOffset = 20_000)
+                }
+                val (got, code) = prefixAndReset(withTimeout(10.seconds) { server.acceptUni() })
+                assertEquals(5L, code)
+                assertContentEquals(pattern(10), got)
+            }
+        }
+
     /** The same when a later reset lowers the offset during that wait: the last one asked for counts. */
     @Test fun negative_aLaterReliableResetLowersTheOffsetWhileThePumpWaitsForCredit() =
         withAndWithoutFlowControl { flowControl ->
