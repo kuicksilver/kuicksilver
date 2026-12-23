@@ -17,9 +17,11 @@ import io.kuicksilver.quic.DatagramSender
 import io.kuicksilver.quic.Ecn
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.VersionProfile
+import io.kuicksilver.quic.endpoint.FreshStart
 import io.kuicksilver.quic.endpoint.ZeroRttReplayRegister
 import io.kuicksilver.quic.ksl
 import io.kuicksilver.quic.quicConfig
@@ -1090,6 +1092,65 @@ class ZeroRttTest {
     }
 
     @Test fun negative_0rttReplayRejected() {
+        replayRejected(early())
+    }
+
+    /**
+     * RFC 9846 section 8.2: a freshly started server "SHOULD reject 0-RTT as long as any portion of [its] recording window
+     * overlaps the startup time". The flight another process accepted under the same ticket keys gets no early data in one
+     * that starts right after it, whose register is empty.
+     */
+    @Test fun negative_0rttReplayAfterARestartWithTheSameKeysRejected() {
+        val start = TimeMark(1_000_000_000L) // the pair's clock at its first packet
+        replayRejected(restarted(start))
+    }
+
+    /** What [early] gives in a process that started at [start]: an empty register, the same ticket keys. */
+    private fun restarted(start: TimeMark) =
+        ServerEarlyData.of(
+            QuicConfig.Default,
+            CoreFixtures.server().alpn,
+            null,
+            ZeroRttReplayRegister(Random(6)),
+            freshStart = FreshStart(start, start.nanos / 1_000_000),
+        )
+
+    /** A client's own 0-RTT is refused in the first 20 s after the start, and its handshake completes; later it is accepted. */
+    @Test fun negative_zeroRttWaitsForTheFreshStartsWindow() {
+        val now = TimeMark(100_000_000_000L)
+        for ((age, accepted) in listOf(0.seconds to false, 19.seconds to false, 21.seconds to true)) {
+            val at = TimeMark(now.nanos - age.inWholeNanoseconds)
+            val early =
+                ServerEarlyData.of(
+                    QuicConfig.Default,
+                    CoreFixtures.server().alpn,
+                    null,
+                    ZeroRttReplayRegister(Random(6)),
+                    clock = { now },
+                    freshStart = FreshStart(at, at.nanos / 1_000_000),
+                )
+            val (p, _) = resumed(ticket(), serverEarly = early)
+            assertTrue(p.handshake(), "started $age ago")
+            assertEquals(accepted, p.client.earlyDataAccepted, "started $age ago")
+            p.close()
+        }
+    }
+
+    /** Only keys another process may hold make a server wait: the generated ones are new in each process. */
+    @Test fun onlyExplicitTicketKeysMakeAServerWait() {
+        fun setup(tls: TlsConfig) =
+            QuicServerConfig
+                .Builder(tls)
+                .apply { acceptEarlyData = true }
+                .build()
+                .earlySetup(Random(1))!!
+        assertNull(setup(CoreFixtures.server()).freshStart)
+        val explicit = CoreFixtures.server { sessionTickets = SessionTicketConfig(keys = listOf(ByteArray(80) { 9 })) }
+        assertNotNull(setup(explicit).freshStart)
+    }
+
+    /** The first flight a server accepted, sent again to a server with [replayEarly]: nothing of it reaches the application. */
+    private fun replayRejected(replayEarly: ServerEarlyData) {
         val (p, id) = resumed(ticket())
         val captured = ArrayList<ByteArray>()
         p.filterToServer = { _, b ->
@@ -1113,7 +1174,7 @@ class ZeroRttTest {
                     captured[0].size,
                     null,
                     null,
-                    early = early(),
+                    early = replayEarly,
                 )!!
                 .also { made += it }
         first.close()

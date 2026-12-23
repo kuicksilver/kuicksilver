@@ -12,6 +12,7 @@ import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.endpoint.FreshStart
 import io.kuicksilver.quic.endpoint.SipHash
 import io.kuicksilver.quic.endpoint.ZeroRttReplayRegister
 import io.kuicksilver.quic.wire.AckFrameView
@@ -32,13 +33,15 @@ import io.kuicksilver.tls.TlsRole
  * A server's 0-RTT setup: [context] binds tickets to this configuration (RFC 9001 section 4.6.3), [register] is the
  * replay register (RFC 9846 section 8.2; the process's one in production) and [clock] the time it is kept in (the
  * process's monotonic clock in production; null: the connection's clock, for tests in virtual time) and [wallClock] the
- * wall clock in milliseconds OpenSSL judges ticket ages by (null: [clock]'s, no steps).
+ * wall clock in milliseconds OpenSSL judges ticket ages by (null: [clock]'s, no steps). [freshStart]: the process's start,
+ * when its ticket keys are not its own alone; null when no other process can have accepted a ticket of them.
  */
 internal class ServerEarlyData(
     val context: ByteArray,
     val register: ZeroRttReplayRegister,
     val clock: (() -> io.kuicksilver.quic.TimeMark)? = null,
     val wallClock: (() -> Long)? = null,
+    val freshStart: FreshStart? = null,
 ) {
     companion object {
         /**
@@ -54,6 +57,7 @@ internal class ServerEarlyData(
             register: ZeroRttReplayRegister,
             clock: (() -> io.kuicksilver.quic.TimeMark)? = null,
             wallClock: (() -> Long)? = null,
+            freshStart: FreshStart? = null,
         ): ServerEarlyData {
             val b = PacketBuffer.allocate(512 + (application?.size ?: 0))
             try {
@@ -85,7 +89,7 @@ internal class ServerEarlyData(
                     ctx[i] = (h0 ushr (8 * i)).toByte()
                     ctx[8 + i] = (h1 ushr (8 * i)).toByte()
                 }
-                return ServerEarlyData(ctx, register, clock, wallClock)
+                return ServerEarlyData(ctx, register, clock, wallClock, freshStart)
             } finally {
                 b.close()
             }
@@ -179,7 +183,9 @@ internal fun ConnectionCore.enableServerEarlyData(early: ServerEarlyData) {
         object : EarlyDataAdmission {
             override fun admit(ticketId: ByteArray): Boolean {
                 val now = early.clock?.invoke() ?: core.now
-                return early.register.admit(ticketId, now, early.wallClock?.invoke() ?: (now.nanos / 1_000_000))
+                val wall = early.wallClock?.invoke() ?: (now.nanos / 1_000_000)
+                if (early.freshStart?.overlapsWindow(now, wall) == true) return false
+                return early.register.admit(ticketId, now, wall)
             }
 
             override fun release(ticketId: ByteArray) = early.register.release(ticketId)

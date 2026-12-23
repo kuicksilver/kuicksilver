@@ -299,6 +299,26 @@ class GivenUpConnectionTest {
         }
     }
 
+    /** The job of the connection's context is cancelled while the store is asked: the store's wait ends with it. */
+    @Test fun negative_aContextCancelledAfterTheHandshakeSendsAnAlertWhereItCan() {
+        for ((version, expected) in listOf(KslConst.TLS1_2 to INTERNAL_ERROR, KslConst.TLS1_3 to FAILED)) {
+            val asked = CompletableDeferred<Unit>()
+            val store =
+                Store(onPut = {
+                    asked.complete(Unit)
+                    awaitCancellation()
+                })
+            val job = Job()
+            val (failure, read) =
+                run(client(TrustConfig.Tofu(store)), version, context = job) {
+                    asked.await()
+                    job.cancel()
+                }
+            assertTrue("its context was cancelled" in assertIs<TlsException.Protocol>(failure).message.orEmpty(), "$failure")
+            assertEquals(expected, read)
+        }
+    }
+
     /** The connection's own job ends as the handshake does, and nothing in the handshake fails. */
     @Test fun negative_aJobThatEndsWithTheHandshakeSendsAnAlertWhereItCan() {
         for ((version, expected) in listOf(KslConst.TLS1_2 to INTERNAL_ERROR, KslConst.TLS1_3 to FAILED)) {

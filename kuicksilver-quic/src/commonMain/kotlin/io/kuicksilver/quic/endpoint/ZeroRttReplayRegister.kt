@@ -10,6 +10,27 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
+ * The start of a process whose ticket keys other processes may hold too (`SessionTicketConfig.keys`): a flight that an
+ * earlier process accepted is not in this one's register. RFC 9846 section 8.2: "When implementations are freshly started,
+ * they SHOULD reject 0-RTT as long as any portion of their recording window overlaps the startup time." Early data is
+ * refused until the window ([ZeroRttReplayRegister.HALF_SPAN], longer than OpenSSL's freshness check) has passed on both
+ * clocks: the monotonic one [at], and the wall clock [wallMillis], which OpenSSL judges a ticket's age by, so a wall clock
+ * set back after the start does not make an earlier flight fresh again. The handshake goes on in 1-RTT, resumed.
+ */
+internal class FreshStart(
+    private val at: TimeMark,
+    private val wallMillis: Long,
+) {
+    /** The recording window at [now] still reaches back to before the start. */
+    fun overlapsWindow(
+        now: TimeMark,
+        wallMillis: Long,
+    ): Boolean =
+        now < at + ZeroRttReplayRegister.HALF_SPAN ||
+            wallMillis < this.wallMillis + ZeroRttReplayRegister.HALF_SPAN.inWholeMilliseconds
+}
+
+/**
  * The server's 0-RTT replay register (RFC 9846 section 8.2, ADR-0015): a ticket identity (`key_name ‖ iv` of our stateless
  * ticket) gets early data at most once while it could still pass OpenSSL's freshness check (±10 s). One per process in
  * production (`ProcessReplayRegister`), shared by every endpoint and loop. Fingerprints are SipHash-64 under a random key, so a client cannot aim collisions at another
