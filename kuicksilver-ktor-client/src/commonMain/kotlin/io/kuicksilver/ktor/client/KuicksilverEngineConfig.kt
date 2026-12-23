@@ -847,7 +847,7 @@ public class ClientObservability {
 }
 
 /**
- * Configuration of `HttpClient(Kuicksilver)`: [connectTimeout] and [socketTimeout] at the top, everything else in blocks (docs/guide/configuration.md,
+ * Configuration of `HttpClient(Kuicksilver)`: [connectTimeout], [socketTimeout] and [allowNonAsciiFieldValues] at the top, everything else in blocks (docs/guide/configuration.md,
  * "Ktor client"). Ktor's own `proxy`, `pipelining` and `threadsCount` are inherited.
  */
 public class KuicksilverEngineConfig : HttpClientEngineConfig() {
@@ -889,6 +889,16 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
      * IllegalArgumentException.
      */
     public var socketTimeout: Duration? = 10.seconds
+
+    /**
+     * Whether a request header may have a value with characters outside ASCII, over HTTP/1.1, HTTP/2 and HTTP/3 alike, a
+     * WebSocket's or WebTransport session's handshake included; `true` by default. They are sent as UTF-8, which RFC 9110
+     * section 5.5 allows on the wire (obs-text) but which a recipient may read as another encoding or refuse. With `false`
+     * a request with such a value fails with IllegalArgumentException before anything of it is sent, naming the field and
+     * not its value. What the client receives does not change: a value is read as UTF-8, or as ISO-8859-1 when it is not
+     * that. A field name is always an ASCII token. The server engine has the same option.
+     */
+    public var allowNonAsciiFieldValues: Boolean = true
 
     /** TLS of the engine's connections; change it with [tls]. */
     public val tls: ClientTlsConfig = ClientTlsConfig()

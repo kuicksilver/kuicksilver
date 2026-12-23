@@ -840,6 +840,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                     upgradeInput,
                     stopping,
                 )
+            call.response.allowNonAsciiFieldValues = configuration.allowNonAsciiFieldValues
             clientClosed.tell = { call.tellClientClosed() }
             call.applyProxyHeader(proxy)
             events.emit("requestStarted") { requestStarted(HttpProtocolVersion.HTTP_1_1, call) }

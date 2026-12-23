@@ -260,13 +260,16 @@ internal open class H3Response(
      */
     internal var answered: Boolean = false
 
+    /** The engine's `allowNonAsciiFieldValues`, set as the call is made. */
+    internal var allowNonAsciiFieldValues: Boolean = true
+
     override val headers =
         object : ResponseHeaders() {
             override fun engineAppendHeader(
                 name: String,
                 value: String,
             ) {
-                checkSentField(name, value)
+                checkSentField(name, value, allowNonAsciiFieldValues)
                 headersBuilder.append(name, value)
             }
 
@@ -334,7 +337,7 @@ internal open class H3Response(
     override suspend fun responseChannel(): ByteWriteChannel = start().output
 
     override suspend fun respondOutgoingContent(content: OutgoingContent) {
-        content.checkSentFields()
+        content.checkSentFields(allowNonAsciiFieldValues)
         super.respondOutgoingContent(content)
     }
 

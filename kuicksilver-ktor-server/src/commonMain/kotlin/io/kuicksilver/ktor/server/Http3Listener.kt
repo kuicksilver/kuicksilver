@@ -520,6 +520,7 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
                 configuration.http3.idleTimeout,
                 afterWebTransportFailureClosedForTest,
             )
+        call.response.allowNonAsciiFieldValues = configuration.allowNonAsciiFieldValues
         events.emit("requestStarted") { requestStarted(HttpProtocolVersion.HTTP_3_0, call) }
         // RFC 9110 section 10.1.1: `Expect: 100-continue` with content to follow gets an immediate 100 (Continue) as the call
         // starts, as on HTTP/1.1 and HTTP/2 (the head-determined final statuses, 425 and 501, went out above). Before, it

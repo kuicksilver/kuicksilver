@@ -112,6 +112,7 @@ public final class io/kuicksilver/ktor/server/KuicksilverApplicationEngine : io/
 
 public final class io/kuicksilver/ktor/server/KuicksilverApplicationEngine$Configuration : io/ktor/server/engine/BaseApplicationEngine$Configuration {
 	public fun <init> ()V
+	public final fun getAllowNonAsciiFieldValues ()Z
 	public final fun getHttp1 ()Lio/kuicksilver/ktor/server/Http1ServerConfig;
 	public final fun getHttp2 ()Lio/kuicksilver/ktor/server/Http2ServerConfig;
 	public final fun getHttp3 ()Lio/kuicksilver/ktor/server/Http3ServerConfig;
@@ -126,6 +127,7 @@ public final class io/kuicksilver/ktor/server/KuicksilverApplicationEngine$Confi
 	public final fun observability (Lkotlin/jvm/functions/Function1;)V
 	public final fun plainConnector (Lkotlin/jvm/functions/Function1;)V
 	public static synthetic fun plainConnector$default (Lio/kuicksilver/ktor/server/KuicksilverApplicationEngine$Configuration;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun setAllowNonAsciiFieldValues (Z)V
 	public final fun setRequestHeaderTimeout-LRDsOJo (J)V
 	public final fun tcp (Lkotlin/jvm/functions/Function1;)V
 	public final fun tls (Lkotlin/jvm/functions/Function1;)V

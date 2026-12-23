@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Ktor engines: `allowNonAsciiFieldValues` on the client and on the server (`kuicksilver.allowNonAsciiFieldValues` for
+  `EngineMain`), `true` by default. With `false`, a header value with characters outside ASCII is refused before anything is
+  written, over HTTP/1.1, HTTP/2 and HTTP/3 and in WebSocket and WebTransport handshakes, with an exception that names the
+  header and not its value; receiving does not change.
 - Changelog: a release starts with its highlights, each linked to its guide page, here and on the documentation site.
 - Documentation site: the landing pages lead to a quickstart that runs, the search puts the page about a term first and
   finds pages by what they are about, and a release's date is the day of its tag.

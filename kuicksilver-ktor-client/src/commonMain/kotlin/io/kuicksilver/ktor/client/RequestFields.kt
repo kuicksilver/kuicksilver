@@ -50,12 +50,22 @@ internal fun mergeRequestFields(
  * [checkSentMethod] and [checkSentField] for a request as the application gave it, the fields its body brings included,
  * whichever protocol will carry it: before a connection is looked for, so nothing of a refused request goes out.
  */
-internal fun checkSentRequest(request: HttpRequestData) {
+internal fun checkSentRequest(
+    request: HttpRequestData,
+    allowNonAscii: Boolean,
+) {
     checkSentMethod(request.method.value)
     val body = request.body
     // each as it is set, not as merged: which of two Content-Lengths goes out is the protocol's choice
-    for (fields in listOf(request.headers, body.headers)) fields.forEach { name, values -> values.forEach { checkSentField(name, it) } }
-    body.contentType?.let { checkSentField(HttpHeaders.ContentType, it.toString()) }
+    for (fields in listOf(request.headers, body.headers)) {
+        fields.forEach {
+            name,
+            values,
+            ->
+            values.forEach { checkSentField(name, it, allowNonAscii) }
+        }
+    }
+    body.contentType?.let { checkSentField(HttpHeaders.ContentType, it.toString(), allowNonAscii) }
 }
 
 /**

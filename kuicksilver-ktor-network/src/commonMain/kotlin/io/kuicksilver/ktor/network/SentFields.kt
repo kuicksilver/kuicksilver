@@ -11,12 +11,16 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
  * `1*DIGIT` (section 8.6). Whitespace around a value is not part of it and passes. Ktor's own check of a header stops only
  * characters below SP and delimiters. The message names the field, never its value.
  *
+ * A value with a character outside ASCII is within the grammar (obs-text, sent as UTF-8); it fails too when
+ * [allowNonAscii] is false, the engines' `allowNonAsciiFieldValues`.
+ *
  * One check for both engines and every version of HTTP, run before anything of the message goes out.
  */
 @InternalKuicksilverApi
 public fun checkSentField(
     name: String,
     value: String,
+    allowNonAscii: Boolean,
 ) {
     require(
         name.isToken(),
@@ -27,6 +31,8 @@ public fun checkSentField(
         require(
             (c >= ' ' || c == '\t') && c != '\u007f',
         ) { "the value of the header field $name has a control character (RFC 9110 section 5.5)" }
+        if (c.code < 0x80) continue
+        require(allowNonAscii) { "the value of the header field $name has a character outside ASCII, and allowNonAsciiFieldValues is off" }
         if (!c.isSurrogate()) continue
         require(c.isHighSurrogate() && i < value.length && value[i].isLowSurrogate()) {
             "the value of the header field $name has an unpaired surrogate, which cannot be sent"

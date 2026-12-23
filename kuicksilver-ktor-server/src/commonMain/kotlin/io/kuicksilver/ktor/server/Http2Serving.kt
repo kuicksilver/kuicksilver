@@ -424,6 +424,7 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
                     scheme,
                     this@handleH2.stopping,
                 )
+            call.response.allowNonAsciiFieldValues = configuration.allowNonAsciiFieldValues
             call.applyProxyHeader(proxy)
             events.emit("requestStarted") { requestStarted(HttpProtocolVersion.HTTP_2_0, call) }
             var failure: Throwable? = null

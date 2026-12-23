@@ -83,13 +83,16 @@ internal open class H2Response(
     /** Sends the content handed to [responseChannel]; joined before the stream is released. */
     private var pump: Job? = null
 
+    /** The engine's `allowNonAsciiFieldValues`, set as the call is made. */
+    internal var allowNonAsciiFieldValues: Boolean = true
+
     override val headers =
         object : ResponseHeaders() {
             override fun engineAppendHeader(
                 name: String,
                 value: String,
             ) {
-                checkSentField(name, value)
+                checkSentField(name, value, allowNonAsciiFieldValues)
                 headersBuilder.append(name, value)
             }
 
@@ -202,7 +205,7 @@ internal open class H2Response(
     }
 
     override suspend fun respondOutgoingContent(content: OutgoingContent) {
-        content.checkSentFields()
+        content.checkSentFields(allowNonAsciiFieldValues)
         super.respondOutgoingContent(content)
     }
 

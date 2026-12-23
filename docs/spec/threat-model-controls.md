@@ -454,7 +454,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>172 controls in 51 test classes</summary>
+<details><summary>176 controls in 52 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
@@ -490,7 +490,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ReadSideFailureTest`: `negative_aResetTheReadGetsKeepsTheBytesReceivedBefore`, `negative_anAbortSendsNoFinAheadOfItsReset`
 - `RequestFieldsTest`: `negative_aLowerCaseContentLengthIsSentOnce`, `negative_aLowerCaseContentLengthNeverComesWithTransferEncoding`, `negative_anApplicationsHostFieldIsNotSent`, `negative_hostFieldDiffersComparesTheAuthorityThatIsSent`, `negative_teGoesOutOnlyAsTrailers`, `negative_teOverHttp1ComesWithItsConnectionOption`
 - `SendFailuresTest`: `negative_anEndReadDuringAFailingSendGetsItsFailure`
-- `SentFieldsTest`: `negative_onlyFieldContentIsAValue`, `negative_onlyTokensAreMethods`, `negative_onlyTokensAreNames`, `negative_theMessageNamesTheFieldAndNotItsValue`
+- `SentFieldsTest`: `negative_onlyFieldContentIsAValue`, `negative_onlyTokensAreMethods`, `negative_onlyTokensAreNames`, `negative_theMessageNamesTheFieldAndNotItsValue`, `negative_withoutNonAsciiValuesOnlyAsciiIsAValue`
 - `ServerH1BodyTest`: `negative_aCutBufferedWithTheHeadCancelsTheHandlerBeforeItRuns`, `negative_aCutUploadFailsTheHandlersReadAvailable`
 - `ServerH1ClientGoneTest`: `negative_aTlsTruncationCancelsAnUnansweredHandler`
 - `ServerH1ContentLengthTest`: `negative_bytesThatDoNotMatchADeclaredLengthAreNotSent`, `negative_noUnsafeRequestIsProcessedAfterACutResponse`, `negative_writerWithFewerBytesThanDeclaredCutsTheConnection`, `negative_writerWithMoreBytesThanDeclaredCutsTheConnection`
@@ -500,6 +500,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerH1MalformedChunkTest`: `negative_aBodyTheClientCutShortGetsNo400`, `negative_aMalformedChunkGets400WhenTheHandlerIgnoresTheBody`, `negative_aMalformedChunkGets400WhenTheHandlerReadsTheBody`
 - `ServerH1ResponseFramingTest`: `negative_2xxToConnectIsAnswered501`, `negative_2xxToConnectReports501`, `negative_closeIsAddedToTheApplicationsConnectionOptions`, `negative_invalidReasonPhraseIsReplaced`, `negative_noContentForHeadAnd204And304`, `negative_noContentLengthWithTransferEncoding`, `negative_noFramingFieldsOn204And304`, `negative_unicodeSpaceInTheApplicationsConnectionIsNoOws`
 - `ServerH1UpgradeResponseTest`: `negative_anUpgradeTheRequestDidNotOfferIsA500`
+- `ServerNonAsciiFieldValuesTest`: `negative_aClientWithoutThemSendsNone`, `negative_aServerWithoutThemSendsNone`, `negative_aWebSocketHandshakeIsHeldToTheOption`
 - `ServerSentFieldsTest`: `negative_aClientSendsNoFieldAgainstTheGrammar`, `negative_aClientSendsNoMethodAgainstTheGrammar`, `negative_aServerSendsNoFieldAgainstTheGrammar`
 - `Socks5Test`: `negative_authReplyVersionMustBe1`, `negative_socksEmptyPasswordRejected`, `negative_socksNoAcceptableMethodFails`, `negative_socksReplyNonZeroReservedFails`, `negative_socksUnofferedMethodFails`, `negative_truncatedReplyFails`
 - `TcpSocketContractTest`: `negative_aReadLoopCancelledOnItsOwnFailsTheReadSide`

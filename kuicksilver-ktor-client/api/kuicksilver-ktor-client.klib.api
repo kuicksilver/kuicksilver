@@ -588,6 +588,9 @@ final class io.kuicksilver.ktor.client/KuicksilverEngineConfig : io.ktor.client.
     final val webSockets // io.kuicksilver.ktor.client/KuicksilverEngineConfig.webSockets|{}webSockets[0]
         final fun <get-webSockets>(): io.kuicksilver.ktor.client/ClientWebSocketsConfig // io.kuicksilver.ktor.client/KuicksilverEngineConfig.webSockets.<get-webSockets>|<get-webSockets>(){}[0]
 
+    final var allowNonAsciiFieldValues // io.kuicksilver.ktor.client/KuicksilverEngineConfig.allowNonAsciiFieldValues|{}allowNonAsciiFieldValues[0]
+        final fun <get-allowNonAsciiFieldValues>(): kotlin/Boolean // io.kuicksilver.ktor.client/KuicksilverEngineConfig.allowNonAsciiFieldValues.<get-allowNonAsciiFieldValues>|<get-allowNonAsciiFieldValues>(){}[0]
+        final fun <set-allowNonAsciiFieldValues>(kotlin/Boolean) // io.kuicksilver.ktor.client/KuicksilverEngineConfig.allowNonAsciiFieldValues.<set-allowNonAsciiFieldValues>|<set-allowNonAsciiFieldValues>(kotlin.Boolean){}[0]
     final var connectTimeout // io.kuicksilver.ktor.client/KuicksilverEngineConfig.connectTimeout|{}connectTimeout[0]
         final fun <get-connectTimeout>(): kotlin.time/Duration // io.kuicksilver.ktor.client/KuicksilverEngineConfig.connectTimeout.<get-connectTimeout>|<get-connectTimeout>(){}[0]
         final fun <set-connectTimeout>(kotlin.time/Duration) // io.kuicksilver.ktor.client/KuicksilverEngineConfig.connectTimeout.<set-connectTimeout>|<set-connectTimeout>(kotlin.time.Duration){}[0]

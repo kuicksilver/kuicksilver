@@ -80,13 +80,16 @@ internal class H1Response(
 
     private var chunkedJob: Job? = null
 
+    /** The engine's `allowNonAsciiFieldValues`, set as the call is made. */
+    internal var allowNonAsciiFieldValues: Boolean = true
+
     override val headers =
         object : ResponseHeaders() {
             override fun engineAppendHeader(
                 name: String,
                 value: String,
             ) {
-                checkSentField(name, value)
+                checkSentField(name, value, allowNonAsciiFieldValues)
                 headersBuilder.append(name, value)
             }
 
@@ -223,7 +226,7 @@ internal class H1Response(
     }
 
     override suspend fun respondOutgoingContent(content: OutgoingContent) {
-        content.checkSentFields()
+        content.checkSentFields(allowNonAsciiFieldValues)
         var sent = content
         // the protocols the 101 would switch to: the content's Upgrade field and any the application set on the response
         val switched =

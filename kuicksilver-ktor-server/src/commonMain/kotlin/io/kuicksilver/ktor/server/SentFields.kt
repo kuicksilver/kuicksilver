@@ -13,8 +13,8 @@ import io.kuicksilver.ktor.network.checkSentField
  * them, and a field refused there would leave the call without the 500 that a failed one is answered with. A content that
  * wraps another is checked as it is unwrapped.
  */
-internal fun OutgoingContent.checkSentFields() {
+internal fun OutgoingContent.checkSentFields(allowNonAscii: Boolean) {
     if (this is OutgoingContent.ContentWrapper) return
-    headers.forEach { name, values -> values.forEach { checkSentField(name, it) } }
-    contentType?.let { checkSentField(HttpHeaders.ContentType, it.toString()) }
+    headers.forEach { name, values -> values.forEach { checkSentField(name, it, allowNonAscii) } }
+    contentType?.let { checkSentField(HttpHeaders.ContentType, it.toString(), allowNonAscii) }
 }

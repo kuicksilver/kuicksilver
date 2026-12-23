@@ -146,6 +146,10 @@ server.start(wait = true)
   values carry none). A response header no protocol can carry (a name that is no token, a value with a control character
   other than tab, a `Content-Length` that is not only digits) throws `IllegalArgumentException` where it is set, so the
   client gets a 500, over HTTP/1.1, HTTP/2 and HTTP/3 alike.
+- A header value may have characters outside ASCII, over every protocol: they are sent as UTF-8, and a received value is read
+  as UTF-8, or as ISO-8859-1 when it is not that (RFC 9110 section 5.5 allows the octets and names no encoding, so another
+  recipient may read them differently). `allowNonAsciiFieldValues = false` makes setting one fail as above; what is received
+  does not change. A header name is always ASCII.
 
 ## The server's log
 

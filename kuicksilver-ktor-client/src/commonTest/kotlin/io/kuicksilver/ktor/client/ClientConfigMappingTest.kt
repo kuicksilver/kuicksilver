@@ -32,6 +32,7 @@ class ClientConfigMappingTest {
         val c = KuicksilverEngineConfig()
         assertEquals(10.seconds, c.connectTimeout)
         assertEquals(10.seconds, c.socketTimeout)
+        assertEquals(true, c.allowNonAsciiFieldValues) // its effect: ServerSentFieldsTest (kuicksilver-ktor-server)
         assertSame(TrustConfig.Platform, c.tls.trust)
         // tls { pins { } }: none, Leaf when some are added; add() and scope reach each connection's trust (ClientHostPinsTest)
         assertTrue(c.tls.pins.isEmpty)
