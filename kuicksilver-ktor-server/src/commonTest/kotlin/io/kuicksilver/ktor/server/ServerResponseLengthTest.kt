@@ -482,15 +482,19 @@ class ServerResponseLengthTest {
                 }
             }
             each(port, "/streamed-disagree", protocols = protocols) { what, a -> assertEquals(null, a.lengths, what) }
-            // over HTTP/1.0 the connection ends with it: less content than its length says, and no answer to the next request
+            // over HTTP/1.0 the connection ends with it: less content than its length says, and no answer to the next request.
+            // A right length is answered, and so is the request after it
+            val ok = "GET /ok HTTP/1.0\r\nHost: server.test\r\n"
+            val both = withTimeout(10.seconds) { rawHttpUntilCut(port, "${ok}Connection: keep-alive\r\n\r\n$ok\r\n") }
+            assertEquals(2, Regex("HTTP/1.1 200 ").findAll(both).count(), both)
             for ((path, declared) in listOf(
                 "/streamed-too-short" to SIZE + 1,
                 "/streamed-too-long" to SIZE - 1,
                 "/streamed-disagree" to 0,
             )) {
                 val request = "GET $path HTTP/1.0\r\nHost: server.test\r\nConnection: keep-alive\r\n\r\n"
-                val got = withTimeout(10.seconds) { rawHttpUntilCut(port, "${request}GET /ok HTTP/1.0\r\nHost: server.test\r\n\r\n") }
-                if (got.isEmpty()) continue // nothing of the response had gone out
+                val got = withTimeout(10.seconds) { rawHttpUntilCut(port, "$request$ok\r\n") }
+                if (got.isEmpty()) continue // nothing of the response had gone out, or the reset overtook it
                 assertTrue(declared > 0 && "\r\nContent-Length: $declared\r\n" in got, "$path: $got")
                 assertEquals(1, Regex("HTTP/1.1 ").findAll(got).count(), "$path: $got")
                 assertTrue(got.substringAfter("\r\n\r\n", "").length < declared, "$path: $got")

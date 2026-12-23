@@ -354,7 +354,7 @@ internal class H1Response(
         // RFC 9110 section 6.6.1: an origin server with a clock MUST send Date (2xx to 4xx; MAY in 5xx)
         if (statusCode.value >= 200 && !headersBuilder.contains(HttpHeaders.Date)) headersBuilder.append(HttpHeaders.Date, httpDateNow())
         // HTTP/1.0 request: a server MUST NOT send Transfer-Encoding (RFC 9112 section 6.1)
-        if (http10) headersBuilder.remove(HttpHeaders.TransferEncoding)
+        if (http10) headersBuilder.remove(HttpHeaders.TransferEncoding) else sayChunkedOnce()
         // content that neither a length nor a final `chunked` delimits goes out raw and the close delimits it (RFC 9112
         // section 6.3 items 4 and 8), which `Connection: close` announces (section 9.6), whatever the request's keep-alive:
         // content of unknown length to an HTTP/1.0 client, or with a transfer coding of the application's alone (section
@@ -546,6 +546,16 @@ internal class H1Response(
      * writes are dropped, [output] closed at the end.
      */
     private var bodyDiscarded = false
+
+    /**
+     * "A sender MUST NOT apply the chunked transfer coding more than once to a message body" (RFC 9112 section 6.1): the
+     * content is chunked once, last, however often the application and Ktor name it.
+     */
+    private fun sayChunkedOnce() {
+        val codings = fieldListElements(headersBuilder.getAll(HttpHeaders.TransferEncoding).orEmpty())
+        val others = codings.filterNot { it.equals("chunked", ignoreCase = true) }
+        if (codings.size - others.size > 1) headersBuilder[HttpHeaders.TransferEncoding] = (others + "chunked").joinToString(", ")
+    }
 
     /** Whether the head says that the content goes out chunked (RFC 9112 section 6.3 item 4), whatever coding is under that. */
     private fun chunkedIsFinal(): Boolean =

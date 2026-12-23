@@ -94,6 +94,12 @@ class ServerH1ResponseFramingTest {
                 call.response.headers.append(HttpHeaders.TransferEncoding, "x-own", safeOnly = false)
                 call.respondBytesWriter { writeStringUtf8("hello") }
             }
+            for ((path, coding) in listOf("/own-chunked-stream" to "chunked", "/own-coding-chunked-stream" to "x-own, chunked")) {
+                get(path) {
+                    call.response.headers.append(HttpHeaders.TransferEncoding, coding, safeOnly = false)
+                    call.respondBytesWriter { writeStringUtf8("hello") }
+                }
+            }
             head("/head-heavy") {
                 call.respondBytesWriter {
                     producedForNothing.incrementAndFetch()
@@ -415,6 +421,14 @@ class ServerH1ResponseFramingTest {
                 assertFalse("\r\nConnection: close" in chunked.substringBefore("\r\n\r\n"), chunked)
                 assertTrue("\r\n\r\n5\r\nhello\r\n0\r\n\r\nHTTP/1.1 200 " in chunked, chunked)
                 assertTrue(chunked.endsWith("root"), chunked)
+                // `chunked` is named once, last, also when the application names it next to Ktor (section 6.1)
+                for ((path, coding) in listOf("/own-chunked-stream" to "chunked", "/own-coding-chunked-stream" to "x-own, chunked")) {
+                    val got = two(path)
+                    val lines = got.substringBefore("\r\n\r\n").lines().filter { it.startsWith("Transfer-Encoding:", ignoreCase = true) }
+                    assertEquals(listOf("Transfer-Encoding: $coding"), lines, got)
+                    assertTrue("\r\n\r\n5\r\nhello\r\n0\r\n\r\nHTTP/1.1 200 " in got, got)
+                    assertTrue(got.endsWith("root"), got)
+                }
             }
         }
 
