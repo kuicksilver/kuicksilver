@@ -749,13 +749,13 @@ public class TlsConnection private constructor(
     }
 
     /**
-     * The writer pump's write waits for the peer: part of a post-handshake message arrived (RFC 9846 section 5.1 lets it be
+     * The writer pump's write, or its close_notify, waits for the peer: part of a post-handshake message arrived (RFC 9846 section 5.1 lets it be
      * "fragmented across several records"), and OpenSSL writes nothing before its rest. Set and cleared under [lock], so the
      * read that takes the rest always finds it set; [inputProgress] then wakes the writer.
      */
     @Volatile private var writeAwaitsPeer = false
 
-    /** Signalled by the reader pump after a read when a write waits for one ([writeAwaitsPeer]); closed once it reads no more. */
+    /** Signalled by the reader pump after a read when the writer pump waits for one ([writeAwaitsPeer]); closed once it reads no more. */
     private val inputProgress = Channel<Unit>(Channel.CONFLATED)
 
     /** Signalled after each drain: a reader pump whose read must write first waits for room here, not for transport input. */
@@ -1263,19 +1263,41 @@ public class TlsConnection private constructor(
         return true
     }
 
+    /**
+     * Queues close_notify and hands it to the transport. OK: both alerts exchanged; WANT_READ: ours queued, the peer's still to
+     * come; WANT_WRITE: ksl's pair had no room, so the pair is drained and the call made again (bounded); WANT_PEER: part of a
+     * handshake message of the peer arrived and OpenSSL sends nothing before its rest, so the call is made again after the
+     * reader pump's next read, as for a write ([writeAwaitsPeer]); none comes once that pump ended. Any other answer (a session
+     * that failed) queued none.
+     */
     private suspend fun shutdownSend() {
-        // OK: both close_notify alerts exchanged; WANT_READ: ours queued, the peer's still to come; WANT_WRITE: ksl's pair had
-        // no room for it, so the pair is drained and the call made again (bounded). Any other answer (a session that failed, a
-        // fatal one) queued none
-        var answer = lock.withLock { runCatching { Ksl.tcpShutdown(s()) }.getOrNull() }
         var retries = 0
-        while (answer == KslConst.WANT_WRITE && retries++ < SHUTDOWN_WANT_WRITE_RETRIES) {
+        while (true) {
+            val answer =
+                lock.withLock {
+                    runCatching {
+                        Ksl.tcpShutdown(s()).also {
+                            if (it == KslConst.WANT_PEER) writeAwaitsPeer = true
+                            deliverKeylog() // a queued KeyUpdate goes out ahead of the alert
+                        }
+                    }.getOrNull()
+                }
             drainToTransport()
-            answer = lock.withLock { runCatching { Ksl.tcpShutdown(s()) }.getOrNull() }
+            when (answer) {
+                KslConst.WANT_WRITE -> {
+                    if (retries++ == SHUTDOWN_WANT_WRITE_RETRIES) return
+                }
+
+                KslConst.WANT_PEER -> {
+                    if (inputProgress.receiveCatching().isClosed) return
+                }
+
+                else -> {
+                    if (answer == KslConst.OK || answer == KslConst.WANT_READ) closeNotifySent = true
+                    return
+                }
+            }
         }
-        val queued = answer == KslConst.OK || answer == KslConst.WANT_READ
-        drainToTransport()
-        if (queued) closeNotifySent = true
     }
 
     // ---- public operations ----

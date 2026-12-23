@@ -58,6 +58,9 @@ extern "C" {
 #define KSL_EOF 4
 /* ksl_tcp_shutdown and ksl_tcp_write: what the call writes found no room in the pair; drain it, then call again (ABI 7, additive) */
 #define KSL_WANT_WRITE 5
+/* ksl_tcp_shutdown: a handshake message of the peer has arrived only in part, and OpenSSL sends nothing before its rest; call again
+   once more of the peer's ciphertext was fed (ABI 7, additive) */
+#define KSL_WANT_PEER 6
 #define KSL_ERROR (-1)
 
 /* roles, modes, options */
@@ -525,8 +528,10 @@ int ksl_tcp_write(ksl_ssl *, const uint8_t *plaintext, size_t len, size_t *consu
    peer's renegotiation attempt (KSL_GET_RENEGOTIATION; ABI 7): drain, then read again (records already fed may wait behind it, not
    for more input) */
 int ksl_tcp_read(ksl_ssl *, uint8_t *out, size_t cap, size_t *read);
-/* Sends close_notify: KSL_WANT_READ once it is queued in the pair (the peer's still to come), KSL_OK when the peer's arrived too,
-   KSL_WANT_WRITE when the pair had no room for it: drain, then call again (it is not sent until one of the first two) */
+/* Sends close_notify, after a KeyUpdate or a ticket still queued: KSL_WANT_READ once it is queued in the pair (the peer's still to
+   come), KSL_OK when the peer's arrived too, KSL_WANT_WRITE when the pair had no room for it: drain, then call again; KSL_WANT_PEER
+   when a handshake message of the peer has arrived only in part: call again once more of it was fed (it is not sent until one of the
+   first two) */
 int ksl_tcp_shutdown(ksl_ssl *);
 /* Ends a session whose application failed with a fatal internal_error alert instead of close_notify (RFC 9846 section 6.1), where
    OpenSSL 3.5 can send one: a TLS 1.3 server, a TLS 1.2 client. KSL_OK: the alert is queued, drain it (ksl_tcp_drain); KSL_ERROR
@@ -761,7 +766,7 @@ int ksl_dns_query(const char *name, uint16_t type, const uint8_t *server, int ti
                   size_t *len);
 /* class IN. name: 1..253 printable ASCII bytes, labels of 1..63 (else KSL_ERROR before any lookup). server: NULL for the system's
             resolvers, or a KSL_UDP_ADDR_LEN address to ask instead (Linux: IPv4; Windows: IPv4 on port 53; Apple: KSL_DNS_NOT_SUPPORTED);
-            for tests. Blocks for about max(timeout_ms, nameservers x 1 s) at most on Linux (every configured nameserver is asked, two tries when the budget allows 2 s per nameserver, one below; a truncated answer retried over TCP may add one more wait; the per-server wait follows glibc send_dg, see ksl_dns.c) and about timeout_ms on Apple; Windows
+            for tests. Blocks for about max(timeout_ms, nameservers x 1 s) at most on Linux (every configured nameserver is asked, two tries when the budget allows 2 s per nameserver, one below; a truncated answer is asked again over TCP within the same bound; the per-server wait follows glibc send_dg, see ksl_dns.c) and about timeout_ms on Apple; Windows
             takes no timeout, the caller stops waiting. KSL_ERROR when the answer does not fit in cap: no byte is written past it */
 
 /* --- Addresses (additive under ABI 7): one family of a name, and what the system knows of one of its own addresses --- */

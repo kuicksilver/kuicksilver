@@ -2838,6 +2838,77 @@ static void test_shutdown_without_room_says_so(void) {
     END();
 }
 
+static void test_shutdown_sends_what_is_queued_first(void) {
+    SECTION("tcp_shutdown_sends_what_is_queued_first");
+    /* RFC 9846 section 6.1: "Each party MUST send a "close_notify" alert before closing its write side of the connection, unless it
+       has already sent some error alert". Also while a post-handshake message is queued and nothing was written since: a
+       KeyUpdate the caller asked for (0, 1: with update_requested), the automatic one of the record bound (2), a server's ticket
+       (3). OpenSSL refuses to shut down in that state, so ksl sends the message first, then the close_notify. */
+    for (int role = 0; role < 2; role++)
+        for (int kind = 0; kind < 4; kind++) {
+            if (kind == 3 && role == 0)
+                continue;
+            ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+            ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+            CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.3 handshake");
+            ksl_ssl *me = role ? s : c, *peer = role ? c : s;
+            uint8_t b = 9, r[64];
+            size_t n, want = 0;
+            (void)ksl_tcp_read(c, r, sizeof r, &n); /* the tickets */
+            if (kind < 2)
+                CHECK(ksl_ssl_key_update(me, kind) == KSL_OK, "a KeyUpdate is queued");
+            else if (kind == 2) {
+                ksl_tcp_set_key_update_records_for_test(me, 1);
+                CHECK(ksl_tcp_write(me, &b, 1, &n) == KSL_OK, "the last write reaches the KeyUpdate point");
+                want = 1;
+            } else
+                CHECK(ksl_ssl_new_session_ticket(me) == KSL_OK, "a ticket is queued");
+            CHECK(SSL_in_init(me->ssl), "setup: the message is still to be sent");
+            CHECK(ksl_tcp_shutdown(me) == KSL_WANT_READ, "close_notify is queued behind it");
+            CHECK(shuttle(me, peer) > 0, "both leave");
+            for (size_t i = 0; i < want; i++)
+                CHECK(ksl_tcp_read(peer, r, sizeof r, &n) == KSL_OK && n == 1 && r[0] == 9, "the peer reads the data");
+            CHECK(ksl_tcp_read(peer, r, sizeof r, &n) == KSL_EOF, "and then a clean end");
+            CHECK(ksl_tcp_shutdown(peer) == KSL_OK, "the peer answers with its own");
+            shuttle(peer, me);
+            CHECK(ksl_tcp_read(me, r, sizeof r, &n) == KSL_EOF && ksl_tcp_shutdown(me) == KSL_OK,
+                  "and both alerts are exchanged");
+            ksl_ssl_free(c);
+            ksl_ssl_free(s);
+            ksl_ctx_free(cc);
+            ksl_ctx_free(sc);
+        }
+    /* no room in the pair for the queued message: KSL_WANT_WRITE, and the call after a drain sends both */
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+    ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+    CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.3 handshake");
+    uint8_t big[16384] = {0}, r[16384];
+    size_t n;
+    (void)ksl_tcp_read(c, r, sizeof r, &n);
+    size_t room0 = BIO_ctrl_get_write_guarantee(SSL_get_wbio(c->ssl));
+    CHECK(ksl_tcp_write(c, big, sizeof big, &n) == KSL_OK, "a full record into the client's pair");
+    size_t room = BIO_ctrl_get_write_guarantee(SSL_get_wbio(c->ssl)), overhead = room0 - room - sizeof big;
+    CHECK(room > overhead + 5 && ksl_tcp_write(c, big, room - overhead - 5, &n) == KSL_OK,
+          "setup: a record that leaves 5 bytes");
+    CHECK(ksl_ssl_key_update(c, 0) == KSL_OK && ksl_tcp_shutdown(c) == KSL_WANT_WRITE &&
+              ksl_tcp_shutdown(c) == KSL_WANT_WRITE,
+          "negative: without room nothing is sent, and every call says so");
+    int rc = KSL_WANT_READ;
+    for (int i = 0; i < 16; i++) {
+        shuttle(c, s);
+        while ((rc = ksl_tcp_read(s, r, sizeof r, &n)) == KSL_OK && n) {
+        }
+    }
+    CHECK(rc == KSL_WANT_READ && ksl_tcp_shutdown(c) == KSL_WANT_READ, "after a drain the next call sends both");
+    shuttle(c, s);
+    CHECK(ksl_tcp_read(s, r, sizeof r, &n) == KSL_EOF, "and the peer reads the end");
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
+    ksl_ctx_free(cc);
+    ksl_ctx_free(sc);
+    END();
+}
+
 static void test_client_keeps_every_ticket(void) {
     SECTION("tcp_client_keeps_every_ticket");
     /* RFC 9846 appendix C.4: "Servers that issue tickets SHOULD offer at least as many tickets as the number of connections that a
@@ -3166,6 +3237,62 @@ static void test_write_waiting_for_the_peer_says_so(void) {
           "no alert can follow, and the error says what is missing");
     ksl_ssl_free(c);
     ksl_ssl_free(s);
+    ksl_ctx_free(cc);
+    ksl_ctx_free(sc);
+    END();
+}
+/* The first record of a NewSessionTicket longer than the server's records (512 bytes) goes to the client; the rest stays in rest */
+static size_t half_a_ticket(ksl_ssl *c, ksl_ssl *s, uint8_t *rest, size_t cap) {
+    uint8_t wire[8192], r[64];
+    size_t len = 0, n, used;
+    if (ksl_ssl_new_session_ticket(s) != KSL_OK || ksl_tcp_write(s, NULL, 0, &n) != KSL_OK)
+        return 0;
+    while (len < sizeof wire && ksl_tcp_drain(s, wire + len, sizeof wire - len, &n) == KSL_OK && n)
+        len += n;
+    size_t first = 5 + ((size_t)wire[3] << 8 | wire[4]);
+    if (len <= first || len - first > cap || ksl_tcp_feed(c, wire, first, &used) != KSL_OK || used != first ||
+        ksl_tcp_read(c, r, sizeof r, &n) != KSL_WANT_READ)
+        return 0;
+    memcpy(rest, wire + first, len - first);
+    return len - first;
+}
+static void test_shutdown_waiting_for_the_peer_says_so(void) {
+    SECTION("tcp_shutdown_waiting_for_the_peer_says_so");
+    /* While a handshake message of the peer has arrived only in part (RFC 9846 section 5.1: "fragmented across several records")
+       OpenSSL sends nothing, a close_notify neither: the shutdown answers KSL_WANT_PEER, the session goes on, and the call after
+       the message's rest sends it. A close_notify sent before the message began is not asked for again. */
+    uint8_t keys[80] = {7}, r[64], rest[8192];
+    size_t n, used;
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = mtls_server(keys, NULL);
+    blob ch = chain_of(1, "client");
+    size_t kl;
+    uint8_t *k = key_of("client", &kl);
+    CHECK(ksl_ctx_set_identity(cc, ch.buf, ch.len, k, kl) == KSL_OK, "client identity");
+    free(ch.buf);
+    free(k);
+    for (int sent = 0; sent < 2; sent++) {
+        ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+        CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK && echo_bytes(c, s, 100), "TLS 1.3 handshake");
+        CHECK(SSL_set_max_send_fragment(ksl_ssl_raw_for_test(s), 512) == 1, "setup: records of 512 bytes");
+        if (sent)
+            CHECK(ksl_tcp_shutdown(c) == KSL_WANT_READ, "close_notify goes out first");
+        size_t left = half_a_ticket(c, s, rest, sizeof rest);
+        CHECK(left > 0, "setup: the client read the first record of a ticket");
+        if (sent) {
+            CHECK(ksl_tcp_shutdown(c) == KSL_WANT_READ, "sent already: only the peer's is awaited");
+            CHECK(ksl_tcp_feed(c, rest, left, &used) == KSL_OK && used == left && ksl_tcp_shutdown(c) == KSL_WANT_READ,
+                  "and still so with the rest of the ticket");
+        } else {
+            CHECK(ksl_tcp_shutdown(c) == KSL_WANT_PEER && ksl_tcp_shutdown(c) == KSL_WANT_PEER,
+                  "negative: close_notify waits for the peer's message, and every call says so");
+            CHECK(ksl_tcp_drain(c, r, sizeof r, &n) == KSL_OK && n == 0, "nothing was sent");
+            CHECK(ksl_tcp_feed(c, rest, left, &used) == KSL_OK && used == left && ksl_tcp_shutdown(c) == KSL_WANT_READ,
+                  "with the rest of the message close_notify goes out");
+        }
+        CHECK(shuttle(c, s) > 0 && ksl_tcp_read(s, r, sizeof r, &n) == KSL_EOF, "and the server reads a clean end");
+        ksl_ssl_free(c);
+        ksl_ssl_free(s);
+    }
     ksl_ctx_free(cc);
     ksl_ctx_free(sc);
     END();
@@ -3670,6 +3797,8 @@ void run_tcp(void) {
     test_read_waiting_for_room_says_so();
     test_write_waiting_for_the_peer_says_so();
     test_shutdown_without_room_says_so();
+    test_shutdown_sends_what_is_queued_first();
+    test_shutdown_waiting_for_the_peer_says_so();
     test_client_keeps_every_ticket();
     test_default_versions_and_tls12_profile();
     test_tls12_server_suite_choice();

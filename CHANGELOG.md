@@ -1237,6 +1237,32 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor server: a start that fails, and a stop, return once the TCP ports of the connectors are free, as they did for the
   HTTP/3 ports. The listening socket is closed on its selector's thread, so a server started again on the same port at
   once could fail with "Address already in use", mostly on Kotlin/Native. The wait is at most 5 s, then it is logged.
+- TLS over TCP: closing a connection right after `TlsConnection.keyUpdate()`, or after the write that reached the
+  automatic key update, sends the `KeyUpdate` and then `close_notify` (RFC 9846 section 6.1). OpenSSL refuses to close
+  while such a message is queued, so the session failed, the peer got no `close_notify` and the transport was reset after
+  a complete exchange. While a handshake message of the peer has arrived only in part, a close waits for its rest within
+  the bound of `shutdown()` and then sends `close_notify` too.
+- UDP on Linux and Apple: opening `::` on an explicit port that an IPv4 socket holds fails with the bind error
+  (`KSL_E_BIND`), as on Windows and as documented. It opened an IPv6-only socket instead, with nothing to tell: a Ktor
+  server on its default host started normally and answered no HTTP/3 over IPv4.
+- TLS: an `ECHConfigList` of 1500 bytes or more is offered, from an HTTPS record, from `ech { configList }` or as the
+  retry after a rejection (RFC 9849 section 6.1.6). OpenSSL reads no longer list, so every connection with one failed with
+  `TlsException.Config` before it sent a ClientHello; it now gets as many whole configurations, in the list's order, as it
+  reads.
+- Kotlin/Native: a client that got a Retry with a zero-length Source Connection ID derives its new Initial keys (RFC 9001
+  section 5.2) and goes on; the handshake ended there before.
+- Kotlin/Native: `exportKeyingMaterial` with an empty context in TLS 1.2 gives the value RFC 5705 section 4 defines for an
+  empty context, as on the JVM and as the peer computes it; it gave the value for no context.
+- Linux: a DNS lookup whose resolver state cannot be set up (no file descriptor left) no longer closes descriptor 0 of the
+  process, which can be a socket or a file of the application.
+- JVM on Linux: the library loads on a glibc system that has its distribution's `musl` package installed. The loader took
+  the presence of musl's dynamic loader for a musl system; it now looks at the C library the process runs on.
+- JVM: Kuicksilver works in several class loaders of one JVM (two web applications, two IDE plugins, a redeployment whose
+  old class loader still lives). The JVM binds a library file to one class loader, so every one after the first failed with
+  "already loaded in another classloader"; each now loads a copy of its own, verified like the first.
+- JVM: the native library stays mapped when the class loader that loaded it is collected (an undeployed application, an
+  unloaded plugin), as documented. The JVM closed it, although OpenSSL's thread destructors in it were still registered
+  with every thread that had used it and outlives the loader.
 
 ### Security
 
@@ -1407,6 +1433,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   it no longer makes the request SVCB-optional (an origin whose only usable endpoints have `ech` is no longer reached
   without ECH, RFC 9848 section 5.1) nor fails a request that has no usable record (it goes to the origin, section 3),
   and it no longer turns an `http://` request into a redirect to `https://` (section 9.5).
+- Kotlin/Native: a host name with a NUL character is not looked up, as on the JVM; cipher and group lists, a name to verify
+  and an HKDF label with one are refused.
+- Linux: an HTTPS-record lookup keeps its time limit over TCP as well (a truncated answer asked again, or `options use-vc`
+  in resolv.conf), so it always gives its place among the lookups running at once back.
 
 ## [0.3.0-rc1] - 2026-12-09
 

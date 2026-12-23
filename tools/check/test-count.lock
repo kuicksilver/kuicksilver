@@ -5336,6 +5336,10 @@ kuicksilver-native/src/commonTest	io.kuicksilver.config.RateLimitTest.smallestVa
 kuicksilver-native/src/commonTest	io.kuicksilver.config.RateLimitTest.zeroOrNegativeBurstIsRefusedWithItsName
 kuicksilver-native/src/commonTest	io.kuicksilver.config.RateLimitTest.zeroOrNegativeRateIsRefusedWithItsName
 kuicksilver-native/src/commonTest	io.kuicksilver.native.ConcurrentSessionsTest.eightParallelHandshakesWithPrivateEventBuffers
+kuicksilver-native/src/commonTest	io.kuicksilver.native.KslArgumentsTest.anEmptyExporterContextIsAContext
+kuicksilver-native/src/commonTest	io.kuicksilver.native.KslArgumentsTest.initialKeysOfAZeroLengthConnectionId
+kuicksilver-native/src/commonTest	io.kuicksilver.native.KslArgumentsTest.negative_aNameWithANulIsNotLookedUp
+kuicksilver-native/src/commonTest	io.kuicksilver.native.KslArgumentsTest.negative_aStringWithANulIsRefused
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslAvailabilityCommonTest.availableOnABuiltPlatform
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.abiVersionMatches
 kuicksilver-native/src/commonTest	io.kuicksilver.native.KslSmokeTest.cryptoHelpers
@@ -5394,6 +5398,7 @@ kuicksilver-native/src/commonTest	io.kuicksilver.native.SpinLockTest.aNonLocalRe
 kuicksilver-native/src/commonTest	io.kuicksilver.native.SpinLockTest.aSectionReturnsItsValue
 kuicksilver-native/src/commonTest	io.kuicksilver.native.SpinLockTest.aSectionThatThrowsReleasesTheLock
 kuicksilver-native/src/commonTest	io.kuicksilver.native.SpinLockTest.sectionsExcludeEachOther
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.aGlibcProcessPassesWithTheMuslPackageInstalled
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.aMissingLibraryOnAndroidIsRecognizedInBothTexts
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.concurrentFirstCallsMakeOneAttempt
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.ensureLoadedFirstSharesItsAttemptWithAvailability
@@ -5402,12 +5407,17 @@ kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.forkedJ
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.hostLibraryIsAvailable
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.missingExplicitPathIsUnavailableWithoutThrowing
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.muslIsNoLibraryForPlatform
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.negative_aMuslProcessIsRefusedWithAGlibcLoaderPresent
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.negative_glibcAndOtherSystemsPassTheLibcCheck
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.negative_otherAndroidLinkErrorsAreNoMissingLibrary
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.negative_tamperedResourceIsIntegrityMismatchAndNeverLoaded
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.noResourceForTheHostIsNoLibraryForPlatform
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.noexecHintOnlyForAMappingRefusal
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslAvailabilityTest.unavailableIsCachedAndEnsureLoadedThrowsTheSameException
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslClassLoadersTest.aThreadOutlivesTheClassLoaderThatLoadedTheLibrary
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslClassLoadersTest.copiesAreVerifiedAndReused
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslClassLoadersTest.everyClassLoaderGetsALibrary
+kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslClassLoadersTest.negative_anExplicitPathIsNeverCopied
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslConstHeaderTest.everyConstantEqualsTheHeader
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslConstHeaderTest.negative_aCommentedOutPinIsNotCounted
 kuicksilver-native/src/jvmTest	io.kuicksilver.native.KslConstHeaderTest.negative_aPlantedDriftIsReported
@@ -6935,6 +6945,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.packetNum
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.retransmittedInitialWithTokenRoutesToExistingConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.retryNotCountedAsCongestion
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.retryRoundTripCompletesHandshake
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.retryWithAZeroLengthScidIsAnswered
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.rfc9001A4RetryBytes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.rfc9369A4RetryBytes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.RetryTest.secondRetryDropped
@@ -8408,6 +8419,7 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConfigTest.quicRequiresTls1
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConfigTest.serverNeedsIdentityOrSelector
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConfigTest.serverPauseModesRejected
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConfigTest.sessionTicketLimits
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConnectionTest.aCloseAfterAKeyUpdateIsCleanForThePeer
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConnectionTest.aConnectionThatCannotStartLeaksNoNativeObject
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConnectionTest.aFailedClientOutputCannotSendAnAlert
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsConnectionTest.aFailedTransportIsTheCauseOfAHandshakeFailure
@@ -8442,9 +8454,14 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIdentityTest.emptyChainReje
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIdentityTest.fromDerZeroesKeyAndKeepsChain
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIdentityTest.fromPemRoundTrip
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIdentityTest.keyMismatchRejected
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIncompleteMessageTest.aCloseEndsAHeldCloseNotify
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIncompleteMessageTest.aCloseEndsAHeldWrite
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIncompleteMessageTest.aCloseWaitsForTheRestOfAMessage
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIncompleteMessageTest.aHeldCloseKeepsWhatWasWritten
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIncompleteMessageTest.aMessageCompletedBeforeTheWriteHoldsNothing
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIncompleteMessageTest.anAbortedOutputUnderAHeldWriteIsReportedInTimeAndEndsWithTheClose
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIncompleteMessageTest.negative_aHeldCloseEndsWithTheTransport
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIncompleteMessageTest.negative_aHeldCloseIsBounded
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIncompleteMessageTest.negative_aShutdownOverAHeldWriteIsBounded
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIncompleteMessageTest.negative_aWriteAfterTheTransportEndedOnAnIncompleteMessageFails
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TlsIncompleteMessageTest.negative_aWriteHeldAsTheTransportEndsFails

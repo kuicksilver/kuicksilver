@@ -612,7 +612,8 @@ ksl_udp *ksl_udp_open(const uint8_t addr[KSL_UDP_ADDR_LEN], int flags, uint32_t 
     u->wake[0] = u->wake[1] = -1;
     u->fd = u->fd4 = -1;
     /* a wildcard (0.0.0.0 or ::) takes both families on one dual-stack socket, as NIO's DatagramChannel: a client bound to 0.0.0.0
-       reaches IPv6 servers and a server on 0.0.0.0 answers IPv6 clients. Without IPv6 (or with :: taken) the requested family alone.
+       reaches IPv6 servers and a server on 0.0.0.0 answers IPv6 clients. Without IPv6 the requested family alone,
+       0.0.0.0 also with :: taken; a port that is taken on either side fails a :: request.
        A wildcard asked with KSL_UDP_DF whose dual-stack socket gets no DF for a lasting reason (RFC 9000 section 14: "In IPv4, the
        Don't Fragment (DF) bit MUST be set if possible") is two sockets on one port instead (KSL_UDP_SPLIT, open_split): IPV6_V6ONLY on
        :: and AF_INET on 0.0.0.0, each with DF, so neither family is lost. Where the AF_INET one gets no DF for good, the IPv6 one
@@ -649,9 +650,12 @@ ksl_udp *ksl_udp_open(const uint8_t addr[KSL_UDP_ADDR_LEN], int flags, uint32_t 
             }
         }
     } else if (u->fd < 0 && strcmp(step, DF_STEP) != 0 &&
-               (!wildcard || strcmp(step, "socket") != 0 || socket_lasting(errno))) {
-        /* the requested family alone: a specific address, or no dual-stack socket to be had (no IPv6 here, :: taken); a dual-stack
-           socket() refused for want of a resource (EMFILE, ENFILE, ENOBUFS, ENOMEM) fails the open instead of losing IPv6 */
+               (!wildcard || strcmp(step, "socket") != 0 || socket_lasting(errno)) &&
+               !(wildcard && addr[0] == 6 && strcmp(step, "bind") == 0)) {
+        /* the requested family alone: a specific address, or no dual-stack socket to be had (no IPv6 here; :: taken, for a 0.0.0.0
+           request). A dual-stack socket() refused for want of a resource (EMFILE, ENFILE, ENOBUFS, ENOMEM) fails the open instead of
+           losing IPv6, and so does the refused bind of a :: request: alone, with IPV6_V6ONLY, it would bind beside the IPv4 socket
+           that holds the port and never see an IPv4 datagram, with nothing to tell the caller */
         u->granted = 0;
         u->fd = bind_socket(u, addr, 0, flags, 0, &step);
     }

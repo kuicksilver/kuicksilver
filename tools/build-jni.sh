@@ -35,7 +35,7 @@ case "$os" in
     [ "${KSL_KEEP_DEBUG:-0}" = 1 ] || strip -x "$dir/$lib" ;;
   linux)
     JH="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"; printf '{ global: JNI_OnLoad; JNI_OnLoad_ksl; local: *; };\n' > "$dir/exports.map"
-    ${CC:-gcc} $cflags -fPIC -I"$JH/include" -I"$JH/include/linux" ${user_cflags[@]+"${user_cflags[@]}"} -shared -Wl,--version-script="$dir/exports.map" -Wl,--exclude-libs,ALL -Wl,--no-undefined -Wl,-z,noexecstack -Wl,--gc-sections \
+    ${CC:-gcc} $cflags -fPIC -I"$JH/include" -I"$JH/include/linux" ${user_cflags[@]+"${user_cflags[@]}"} -shared -Wl,--version-script="$dir/exports.map" -Wl,--exclude-libs,ALL -Wl,--no-undefined -Wl,-z,noexecstack -Wl,-z,nodelete -Wl,--gc-sections \
       ${user_ldflags[@]+"${user_ldflags[@]}"} $src "$O/lib/libssl.a" "$O/lib/libcrypto.a" -lresolv -lpthread -ldl -lm -o "$dir/$lib"
     [ "${KSL_KEEP_DEBUG:-0}" = 1 ] || strip --strip-unneeded "$dir/$lib" ;;
   windows)

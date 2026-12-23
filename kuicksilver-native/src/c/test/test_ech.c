@@ -110,8 +110,8 @@ static void free_pki(void) {
 
 /* ---------- ECH keys of this run ---------- */
 typedef struct {
-    char *pem;         /* the key and its ECHCONFIG block, as `openssl ech` writes them */
-    uint8_t list[512]; /* its ECHConfigList, binary */
+    char *pem;          /* the key and its ECHCONFIG block, as `openssl ech` writes them */
+    uint8_t list[4096]; /* its ECHConfigList, binary (or a longer list a test made) */
     size_t list_len;
 } echkey;
 static echkey make_echkey_mnl(const char *public_name, uint8_t max_name_length) {
@@ -1566,6 +1566,45 @@ static void test_outcomes(void) {
         CHECK(ok, "ech_long_retry_list: 6 retry configurations past 1500 bytes are reported whole (carried patch M1)");
         if (!ok)
             report("long retry list", r);
+        /* RFC 9849 section 6.1.6: "It SHOULD retry the handshake with a new transport connection using the retry configurations
+           supplied by the server": the whole list is offered, although OpenSSL reads none of 1500 bytes or more */
+        echkey offered = key_a;
+        memcpy(offered.list, r.retry, r.retry_len);
+        offered.list_len = r.retry_len;
+        run again[2] = {quic_run(cc, sbig, &offered, NULL), tcp_run(cc, sbig, &offered)};
+        for (int m = 0; m < 2; m++) {
+            CHECK(ACCEPTED(again[m]), "ech_long_list_is_offered: the retry with those 6 configurations is accepted");
+            if (!ACCEPTED(again[m]))
+                report("long list offered", again[m]);
+        }
+        /* at OpenSSL's bound: five configurations and one that brings the list to 1499 bytes, 1500 or 1501; and a last one far past it */
+        static const size_t totals[] = {1499, 1500, 1501, 1560};
+        for (size_t i = 0; i < sizeof totals / sizeof *totals; i++) {
+            char pn[256];
+            name_of(pn, 200);
+            echkey five = make_echkey(pn);
+            size_t e = five.list_len - 2, last = totals[i] - 2 - 5 * e;
+            name_of(pn, last - (e - 200));
+            echkey sixth = make_echkey(pn);
+            uint8_t l[2048];
+            size_t n = 2;
+            for (int j = 0; j < 5; j++, n += e)
+                memcpy(l + n, five.list + 2, e);
+            memcpy(l + n, sixth.list + 2, sixth.list_len - 2);
+            n += sixth.list_len - 2;
+            l[0] = (uint8_t)((n - 2) >> 8), l[1] = (uint8_t)(n - 2);
+            uint8_t checked[2048];
+            size_t kept = 0;
+            ksl_ssl *s = ksl_ssl_new(cc, KSL_MODE_TCP);
+            CHECK(n == totals[i], "setup: the list's length");
+            CHECK(ksl_ech_config_list_check(l, n, checked, sizeof checked, &kept) == KSL_OK && kept == n,
+                  "every configuration of the list is reported usable");
+            CHECK(ksl_ssl_set(s, KSL_SET_ECH_CONFIG_LIST, l, n) == KSL_OK,
+                  "ech_list_at_the_bound: and the list is taken");
+            ksl_ssl_free(s);
+            free(five.pem);
+            free(sixth.pem);
+        }
         ksl_ctx_free(sbig);
         free(kbig.buf);
         for (int i = 0; i < 6; i++)

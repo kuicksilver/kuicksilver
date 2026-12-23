@@ -8,6 +8,7 @@
 
 package io.kuicksilver.tls
 
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CoroutineScope
@@ -187,6 +188,62 @@ class TlsIncompleteMessageTest {
                 assertEquals(TlsConnection.SHUTDOWN_TIMEOUT.inWholeMilliseconds, currentTime)
             }
             assertEquals(false, side.server.closeNotifySent)
+        }
+
+    /** Until the server's close_notify waits for its peer. */
+    private suspend fun awaitHeldClose(s: TlsConnection) = withTimeout(10.seconds) { while (!s.writeAwaitsPeerForTest) yield() }
+
+    /** RFC 9846 section 6.1: a side sends close_notify before it closes; here once the peer's message is whole. */
+    @Test fun aCloseWaitsForTheRestOfAMessage() =
+        withIncompleteMessage { side ->
+            side.server.output.flushAndClose()
+            awaitHeldClose(side.server)
+            assertEquals(false, side.server.closeNotifySent)
+            side.send(side.records.seal(Tls13Records.HANDSHAKE, keyUpdateBody))
+            assertEquals(-1, withTimeout(10.seconds) { side.client.input.readAvailable(ByteArray(1), 0, 1) }, "a clean end")
+            assertEquals(0, side.server.writesTriedForTest)
+        }
+
+    /** What the application wrote goes out ahead of it. */
+    @Test fun aHeldCloseKeepsWhatWasWritten() =
+        withIncompleteMessage { side ->
+            side.server.output.writeFully(byteArrayOf(1, 2, 3))
+            side.server.output.flushAndClose()
+            awaitHeldWrite(side.server)
+            side.send(side.records.seal(Tls13Records.HANDSHAKE, keyUpdateBody))
+            assertContentEquals(byteArrayOf(1, 2, 3), withTimeout(10.seconds) { side.client.input.readExactly(3) })
+            assertEquals(-1, withTimeout(10.seconds) { side.client.input.readAvailable(ByteArray(1), 0, 1) }, "a clean end")
+        }
+
+    /** The rest of the message does not come: shutdown() ends within its bound, and close_notify does not count as sent. */
+    @Test fun negative_aHeldCloseIsBounded() =
+        withIncompleteMessage { side ->
+            side.server.output.flushAndClose()
+            awaitHeldClose(side.server)
+            runTest {
+                side.server.shutdown()
+                assertEquals(TlsConnection.SHUTDOWN_TIMEOUT.inWholeMilliseconds, currentTime)
+            }
+            assertEquals(false, side.server.closeNotifySent)
+        }
+
+    /** The transport ends with the message incomplete: nothing more comes, and the close does not wait for it. */
+    @Test fun negative_aHeldCloseEndsWithTheTransport() =
+        withIncompleteMessage { side ->
+            side.server.output.flushAndClose()
+            awaitHeldClose(side.server)
+            side.pair.clientOut.flushAndClose()
+            withTimeout(10.seconds) { side.server.shutdown(drainTimeout = null) }
+            assertEquals(false, side.server.closeNotifySent)
+        }
+
+    /** close() releases the session under a held close_notify. */
+    @Test fun aCloseEndsAHeldCloseNotify() =
+        withIncompleteMessage { side ->
+            side.server.output.flushAndClose()
+            awaitHeldClose(side.server)
+            side.server.close()
+            withTimeout(10.seconds) { while (!side.server.nativeFreedForTest) yield() }
         }
 
     /**

@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>119 controls in 45 test classes</summary>
+<details><summary>121 controls in 45 test classes</summary>
 
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
@@ -70,7 +70,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerWebSocketCloseOrderTest`: `negative_h3ClientWithoutFinIsStoppedWithNoErrorAfterTheCloseWait`
 - `StreamManagerGapsTest`: `negative_closingOurStreamGrantsThePeerNoStreams`
 - `StreamStateTest`: `negative_repeatedResetRaisesOneEvent`, `negative_theRecordOfRetiredFinalSizesIsBounded`
-- `TlsIncompleteMessageTest`: `negative_aShutdownOverAHeldWriteIsBounded`, `negative_aWriteAfterTheTransportEndedOnAnIncompleteMessageFails`, `negative_aWriteHeldAsTheTransportEndsFails`, `negative_aWriteWaitsForTheRestOfAMessageWithoutRetrying`, `negative_anAlertInsideTheMessageEndsAHeldWrite`, `negative_everyFurtherPieceIsOneMoreTryAtMost`
+- `TlsIncompleteMessageTest`: `negative_aHeldCloseEndsWithTheTransport`, `negative_aHeldCloseIsBounded`, `negative_aShutdownOverAHeldWriteIsBounded`, `negative_aWriteAfterTheTransportEndedOnAnIncompleteMessageFails`, `negative_aWriteHeldAsTheTransportEndsFails`, `negative_aWriteWaitsForTheRestOfAMessageWithoutRetrying`, `negative_anAlertInsideTheMessageEndsAHeldWrite`, `negative_everyFurtherPieceIsOneMoreTryAtMost`
 - `TlsShutdownReleasesTest`: `negative_aFailedAfterSentReleasesTheSession`, `negative_aShutdownCancelledWhileItDrainsReleasesTheSession`, `negative_aShutdownCancelledWhileItWaitsForThePeerReleasesTheSession`, `negative_aShutdownInACancelledCoroutineReleasesTheSession`
 - `TlsWriteFailureTest`: `negative_aFailedWriteEndsAnIdleInput`, `negative_aShutdownAfterAFailedWriteDoesNotWaitForTheApplication`, `negative_whatIsReadAfterAFailedWriteIsBounded`
 - `WtTurnsTest`: `negative_costOverTheQuantumIsRefused`
@@ -258,7 +258,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-10"></a>3.10 Parsing errors and memory
 
-<details><summary>78 controls in 32 test classes</summary>
+<details><summary>80 controls in 33 test classes</summary>
 
 - `AckTrackerTest`: `negative_packetAtTheAcknowledgedAckFloorIsADuplicate`
 - `AlpnExtensionAlertTest`: `negative_aMalformedAlpnExtensionIsDecodeErrorWithOrWithoutTheFallback`
@@ -270,6 +270,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `FlowControlTest`: `negative_aCreditNearTheEndOfTheVarintRangeIsClamped`, `negative_floorAndConnectionWindowRaisesAreClampedToo`
 - `FrameCodecTest`: `negative_ackRangeLengthBelowZeroIsFrameEncodingError`, `negative_cryptoAndStreamEndAtMostTwoPow62Minus1`, `negative_emptyNewTokenIsFrameEncodingError`, `negative_nonMinimalFrameTypeIsProtocolViolation`, `negative_retireConnectionIdInZeroRttIsProtocolViolation`, `negative_streamsBlockedAbove2Pow60`, `negative_truncatedNewConnectionIdIsFrameEncodingError`
 - `KeyPhaseOrderingTest`: `negative_ackOfNewPhaseCarriedWithOldKeys`, `negative_afterOwnUpdateNewPhaseBelowOldPacket`, `negative_afterOwnUpdateOldPacketAboveNewPhaseIsNotOpenedWithOldKeys`, `negative_currentPhaseLoweredBelowAnOldPacket`, `negative_newPhaseBelowReorderedPreviousPhasePacket`, `negative_previousKeyBelowAnOlderGeneration`, `negative_samePacketNumberUnderNewerKeys`
+- `KslArgumentsTest`: `negative_aNameWithANulIsNotLookedUp`, `negative_aStringWithANulIsRefused`
 - `KslSmokeTest`: `negative_packetProtectionBoundsDoNotOverflow`, `negative_tcpArrayBoundsChecked`
 - `LeftAddressIdsTest`: `negative_lookupLongerThanAnIdIsRejected`
 - `LifecycleTest`: `negative_closingConnectionProcessesOnlyConnectionClose`, `negative_framesBehindTheClosingFrameAreNotApplied`, `negative_packetsBehindTheClosingPacketAreNotProcessed`
@@ -692,12 +693,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-29"></a>3.29 CONNECT-UDP proxy (RFC 9298 §7)
 
-<details><summary>23 controls in 5 test classes</summary>
+<details><summary>25 controls in 6 test classes</summary>
 
 - `ClientConnectUdpProxyTest`: `negative_tunnelsDoNotShareTicketsWithDirectConnections`
 - `ConnectGapTest`: `negative_connectAnswered300IsRejected`
 - `ConnectUdpTest`: `negative_aClientsTunnelsShareOneRate`, `negative_aMappedLiteralTargetIsIpv4`, `negative_aPacketTooBigTheSenderRefusesIsCounted`, `negative_aSocketFactoryThatBlocksIsGivenUpOn`, `negative_aSocketFactoryThatNeverReturnsIsCancelled`, `negative_aSocketFactoryWithoutDontFragmentRefusesTheTunnel`, `negative_aTargetFamilyWithoutDontFragmentIsRefused`, `negative_localhostNamesAreLoopbackAndNeverLookedUp`, `negative_localhostNamesAreTheResolutionsOnes`, `negative_oneClientCannotTakeEveryLookup`, `negative_packetTooBigLimitsArePerTargetAndProxyWide`, `negative_refusedPayloadsDoNotCountTowardTheUnansweredLimit`, `negative_reopeningATunnelDoesNotResetTheUnansweredLimit`, `negative_theProxysOwnAddressIsRefused`, `negative_theSystemResolverAnswersLocalhostNamesItself`, `negative_theSystemResolverBoundsItsBlockedLookups`, `negative_wildcardBindWithoutDestinationsSendsNoPacketTooBig`, `negative_withoutThePrivilegeAnOversizedTargetPayloadIsOnlyDropped`
 - `PortableTruncationTest`: `negative_aTargetDatagramAboveTheLinkMtuIsDroppedNotCut`
+- `test_dns.c`: `negative_dns_tcp_other_messages`, `negative_dns_tcp_wait_is_bounded`
 - `UdpUriTemplateTest`: `negative_literalReadAsAQueryPairIsRejected`, `negative_oddNamesAndOperatorsAreRejected`
 
 </details>

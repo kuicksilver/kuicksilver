@@ -152,6 +152,7 @@ import io.kuicksilver.native.cinterop.KSL_UNREACH_PORT
 import io.kuicksilver.native.cinterop.KSL_VERIFY_NONE
 import io.kuicksilver.native.cinterop.KSL_VERIFY_OPENSSL
 import io.kuicksilver.native.cinterop.KSL_VERIFY_PAUSE
+import io.kuicksilver.native.cinterop.KSL_WANT_PEER
 import io.kuicksilver.native.cinterop.KSL_WANT_READ
 import io.kuicksilver.native.cinterop.KSL_WANT_SNI
 import io.kuicksilver.native.cinterop.KSL_WANT_VERIFY
@@ -190,6 +191,7 @@ class KslConstNativeTest {
         pin("WANT_SNI", KslConst.WANT_SNI, KSL_WANT_SNI)
         pin("EOF", KslConst.EOF, KSL_EOF)
         pin("WANT_WRITE", KslConst.WANT_WRITE, KSL_WANT_WRITE)
+        pin("WANT_PEER", KslConst.WANT_PEER, KSL_WANT_PEER)
         pin("ERROR", KslConst.ERROR, KSL_ERROR)
         pin("CLIENT", KslConst.CLIENT, KSL_CLIENT)
         pin("SERVER", KslConst.SERVER, KSL_SERVER)

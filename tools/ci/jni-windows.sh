@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The Windows x64 JVM library (libksl_<abi>_windows_x86_64.dll), cross-built by tools/build-jni.sh with mingw-w64 in the
 # kuicksilver-openssl-mingw image against build/openssl/mingw-x64, with the JNI headers of the Windows JDK pinned in
-# gradle/toolchains.toml [windows] (only include/ is kept, in build/jdk-windows), then the export whitelist.
+# gradle/toolchains.toml [windows] (only include/ is kept, in build/jdk-windows), then the export whitelist and the module pin.
 # Usage: jni-windows.sh [out dir relative to the repository root, default build/jni-windows]
 # Output as tools/build-jni.sh: <out>/windows-x86_64/<dll> and <out>/resources/META-INF/native/{<dll>,manifest.sha256}.
 set -euo pipefail
@@ -29,4 +29,5 @@ bash tools/openssl/build-docker.sh --image mingw-x64
 bash tools/ci/docker-run.sh linux/amd64 kuicksilver-openssl-mingw "set -e; JAVA_HOME=/w/$jh bash tools/build-jni.sh windows-x86_64 $out
   dll=\$(ls $out/windows-x86_64/libksl_*_windows_x86_64.dll)
   bash tools/check/exports.sh \"\$dll\" windows \"\$(command -v llvm-nm)\"
+  bash tools/check/stays-mapped.sh \"\$dll\" windows
   x86_64-w64-mingw32-objdump -p \"\$dll\" | grep -q 'JNI_OnLoad_ksl' || { echo \"FAIL: JNI_OnLoad_ksl not in the export directory of \$dll\"; exit 1; }"

@@ -8,6 +8,9 @@
 #include <string.h>
 #include <errno.h>
 #include <openssl/crypto.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "ksl.h"
 
 #define H(x) ((jlong)(intptr_t)(x))
@@ -1212,6 +1215,14 @@ static jint on_load(JavaVM *vm, jint version) {
 #endif
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     (void)reserved;
+#ifdef _WIN32
+    /* The library stays mapped when its class loader is collected and the JVM frees it, as with -z nodelete on Linux
+       (tools/build-jni.sh) and by dyld on macOS: code of it may still be due on a thread that outlives the loader. */
+    HMODULE self;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                            (LPCWSTR)(void *)&pb_buffer_field, &self))
+        return JNI_ERR;
+#endif
     return on_load(vm, KSL_JNI_VERSION);
 }
 /* static JNI (java -Djava.library.path / GraalVM): the library name is "ksl" */
