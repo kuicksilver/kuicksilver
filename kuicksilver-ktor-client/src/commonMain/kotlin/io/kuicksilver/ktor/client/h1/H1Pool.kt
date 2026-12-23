@@ -937,6 +937,15 @@ internal class H1Pool(
             else -> key
         }
 
+    /** Whether a connection of [data]'s route is open that may take it now: an idle one, or one that carries HTTP/2. */
+    fun hasOpen(
+        data: HttpRequestData,
+        proxy: ResolvedProxy?,
+    ): Boolean {
+        val key = keyOf(data, proxy)
+        return pool.hasIdle(key) || (h2Allowed(data, key) && h2.usable(key).isNotEmpty())
+    }
+
     /**
      * A connection for [data]: an idle pooled one, else a new one (the HTTP/1.1 side of the h3/h1 race). [Opened.reused]
      * travels with it to [execute], so a pooled connection the server closed still earns the stale-connection retry.
@@ -1237,8 +1246,9 @@ internal class H1Pool(
         val held = webSocketKeys?.let { webSocketConnecting.acquire(it) }
         val h2Ok = webSocketKeys == null && h2Allowed(data, key)
         val webSocketOverH2 = webSocketKeys != null && h2Usable(data, h2RouteOf(key))
+        val openOnly = data.attributes.contains(io.kuicksilver.ktor.client.OpenConnectionOnlyKey)
         // a stream on another origin's connection when this route has none free (RFC 9113 section 9.1.1, ADR-0018)
-        val coalesce = h2Ok && config.mayCoalesce(data, proxy != null)
+        val coalesce = h2Ok && !openOnly && config.mayCoalesce(data, proxy != null)
         var conn: H1Connection? = null
         var stream: H2Conn? = null
         var reused = false
@@ -1320,6 +1330,12 @@ internal class H1Pool(
                                         return@attempt
                                     }
                                 }
+                            }
+                            if (openOnly) {
+                                conn = pool.acquireIdle(key) ?: throw io.kuicksilver.ktor.client
+                                    .NoOpenConnection()
+                                reused = true
+                                return@attempt
                             }
                             waitingFor = io.kuicksilver.ktor.client.ConnectStage.PoolWait
                             // a connection the pool hands out is the request's at once, so obtain's catch below settles it

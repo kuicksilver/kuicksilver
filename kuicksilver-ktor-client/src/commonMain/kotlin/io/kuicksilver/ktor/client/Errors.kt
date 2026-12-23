@@ -160,6 +160,17 @@ internal val ConnectBudgetKey: io.ktor.util.AttributeKey<ConnectBudget> =
     io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.ConnectBudget")
 
 /**
+ * Set while the request may only go on a connection that is open: its origin's HTTPS records are not known, and a client that
+ * offers ECH from them, or takes them from a protected source, sets up none before they are (RFC 9848 section 5.3, RFC 9460
+ * section 3.1). Where a pool would connect, [NoOpenConnection] is thrown instead.
+ */
+internal val OpenConnectionOnlyKey: io.ktor.util.AttributeKey<Unit> =
+    io.ktor.util.AttributeKey("io.kuicksilver.ktor.client.OpenConnectionOnly")
+
+/** A request under [OpenConnectionOnlyKey] needs a new connection: it did not go out, or may go again. */
+internal class NoOpenConnection : Exception("no open connection takes the request")
+
+/**
  * Set once the call repeated a request that went out and failed before its response (h3Alone moving on to the next
  * endpoint, or HTTP/3's fallback to TCP): RFC 9110 section 9.2.2, "A client SHOULD NOT automatically retry a failed
  * automatic retry", so a later failure of a request that went out is the call's. A new one per call (execute removes

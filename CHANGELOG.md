@@ -191,6 +191,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client with `network { httpsRecords }`: a request that an open connection of its origin can take waits for the HTTPS
+  records `httpsRecordWait` (50 ms) at most, and not at all when the records or `Alt-Svc` led to an open HTTP/3 connection. With ECH from the records (the default) or a protected source, every request waited for the lookup, up to
+  the connect timeout, and a protected lookup that failed also failed requests beside a healthy connection. A new connection
+  still waits for the records.
 - Ktor client with `network { httpsRecords }`: a resolver that answers for one address family and drops the other family's
   queries and the HTTPS ones no longer holds an `http` request, or an `https` one without ECH from the records, until the
   connect timeout; it goes on `httpsRecordWait` after the first family's addresses.

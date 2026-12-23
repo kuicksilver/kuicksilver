@@ -268,20 +268,40 @@ internal class ConnectionPool<C : PooledConnection>(
      * its watch over ([PooledConnection.stopIdleWatch]): the caller is its input's only reader.
      */
     suspend fun acquire(route: String): C? {
+        while (true) return stopWatch(take(route) ?: return null) ?: continue
+    }
+
+    /** [acquire] without a permit and without a wait: an idle connection of [route], or null when there is none. */
+    suspend fun acquireIdle(route: String): C? {
         while (true) {
-            val c = take(route) ?: return null
-            afterTakeForTest?.invoke(c)
-            // the connection left the idle list under the lock, so the watch can no longer close it ([closeIfIdle]); its
-            // end is waited for also by a caller cancelled meanwhile, who settles what it got as any other
-            withContext(NonCancellable) { c.stopIdleWatch() }
-            // the watch signalled between the take's look and its own end: the server closed the connection, or sent bytes
-            // no request asked for (an unsolicited 408), which the caller would read as its response (RFC 9112 section 9.2:
-            // the client "MUST NOT consider that data to be a valid response" and "SHOULD close the connection"). The
-            // caller never sees it: it is closed here and another one taken, or a permit given. A close or bytes that
-            // come once the watch is over are the exchange's to see
-            if (!c.signalledWhileIdle) return c
-            c.close()
+            val toClose = ArrayList<PooledConnection>()
+            val c =
+                lock.withLock {
+                    if (shutDown) throw ClientEngineClosedException()
+                    routes[route]?.let { takeIdle(it, toClose) }
+                }
+            toClose.forEach { it.close() }
+            return stopWatch(c ?: return null) ?: continue
         }
+    }
+
+    /** Whether [route] has an idle connection. */
+    fun hasIdle(route: String): Boolean = lock.withLock { routes[route]?.idle?.isNotEmpty() == true }
+
+    /** Ends the watch of [c], just taken from the idle list, for [acquire]; null when it had signalled: [c] is closed. */
+    private suspend fun stopWatch(c: C): C? {
+        afterTakeForTest?.invoke(c)
+        // the connection left the idle list under the lock, so the watch can no longer close it ([closeIfIdle]); its
+        // end is waited for also by a caller cancelled meanwhile, who settles what it got as any other
+        withContext(NonCancellable) { c.stopIdleWatch() }
+        // the watch signalled between the take's look and its own end: the server closed the connection, or sent bytes
+        // no request asked for (an unsolicited 408), which the caller would read as its response (RFC 9112 section 9.2:
+        // the client "MUST NOT consider that data to be a valid response" and "SHOULD close the connection"). The
+        // caller never sees it: it is closed here and another one taken, or a permit given. A close or bytes that
+        // come once the watch is over are the exchange's to see
+        if (!c.signalledWhileIdle) return c
+        c.close()
+        return null
     }
 
     /** Runs after a take and before the taken connection's watch is stopped (tests: a signal in between). */

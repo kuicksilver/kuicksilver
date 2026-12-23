@@ -186,7 +186,10 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
 - the request waits for the records while the origin's addresses resolve (one address family is enough: the other one is
   waited for 50 ms at most) and at most `network { httpsRecordWait }` (50 ms) longer; a lookup that answers later, fails or times out leaves the request on the origin as without records,
   and a late answer is cached for the next request (`httpsRecordWait` is 50 ms to 1 s: RFC 9460 section 5.1 asks for at
-  least 50 ms before connecting without the records). While an AliasMode chain is followed, the addresses of each
+  least 50 ms before connecting without the records). With ECH from the records it waits for the lookup itself instead, up to
+  the connect timeout. Those waits are for a new connection: an open HTTP/3 connection to an endpoint of the records or
+  to the `Alt-Svc` alternative takes a request at once, and beside an open connection to the origin itself, HTTP/3 or TCP,
+  the request waits for the records `httpsRecordWait` at most, whatever the source and `ech`, then goes there; if that connection turns out closed, the request waits as for a new one. While an AliasMode chain is followed, the addresses of each
   alias target are looked up in parallel (section 5). A malformed answer always counts as "no records". With
   `HttpsRecordSource.Exchange(secure = true) { ... }` (an exchange whose answers are protected: DNS over HTTPS or TLS, or
   validated DNSSEC) the request waits for the records instead, up to the connect timeout, and a failed lookup (an error

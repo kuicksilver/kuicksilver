@@ -176,7 +176,19 @@ internal class H3Target(
     /** The CONNECT-UDP proxy the connection runs through ([H3Pool.connectThroughUdpProxy]), or null for a direct one. */
     @property:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     val udpProxy: io.kuicksilver.ktor.client.ConnectUdpProxy? = null,
+    /** How the client came to it, for the diagnostics; null: not told. */
+    @property:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    val source: io.kuicksilver.ktor.client.AlternativeSource? = null,
+    /** The `Alt-Used` value of the alternative service it belongs to (RFC 7838 section 5); null: to none. */
+    val altUsed: String? = null,
 ) {
+    /** Whether the origin's HTTPS records or an alternative service led here, not the origin's own name alone. */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    val isAlternative: Boolean
+        get() =
+            source == io.kuicksilver.ktor.client.AlternativeSource.AltSvc ||
+                source == io.kuicksilver.ktor.client.AlternativeSource.HttpsRecord
+
     val originHost: String =
         io.kuicksilver.ktor.client
             .asciiLowercase(originHost)
@@ -573,6 +585,9 @@ internal class H3Entry(
      * carries that origin's requests by coalescing (ADR-0018, [H3Pool]'s `shareSameAddress`).
      */
     val origin: String,
+    /** Where the connection goes, and the key of the origin ([io.kuicksilver.ktor.client.originKeyOf]) it was set up for. */
+    val target: H3Target? = null,
+    val originKey: String? = null,
 ) {
     /** The other origins this connection was checked for, and those that got 421 on it (ADR-0018). */
     val hosts =
@@ -1440,6 +1455,9 @@ internal class H3Pool(
                     }
                 if (found != null) {
                     found to false
+                } else if (data.attributes.contains(io.kuicksilver.ktor.client.OpenConnectionOnlyKey)) {
+                    throw io.kuicksilver.ktor.client
+                        .NoOpenConnection()
                 } else {
                     val e = H3Entry(CompletableDeferred(), clock(), webTransport = true, pool = this@H3Pool, origin = t.originHost)
                     e.use()
@@ -2448,10 +2466,20 @@ internal class H3Pool(
         // the entry this setup replaces while it stays in use ([tunnelLeaving])
         var replaces: H3Entry? = null
         val route = t.ech ?: dns.echRoute(t.originHost) { config.tls.ech.listFor(it) }
+        val openOnly = data.attributes.contains(io.kuicksilver.ktor.client.OpenConnectionOnlyKey)
         // another origin's connection only for a request that may coalesce (ADR-0018); never a WebTransport session
-        val coalesce = !wt && config.mayCoalesce(data, viaProxy = t.udpProxy != null)
+        val coalesce = !wt && !openOnly && config.mayCoalesce(data, viaProxy = t.udpProxy != null)
         // a tunnelled connection is never shared by address: its origin's name is the proxy's to resolve, not resolved here
-        val checked = if (t.udpProxy == null) shareSameAddress(t, dns, wt, coalesce) else null
+        val checked = if (t.udpProxy == null && !openOnly) shareSameAddress(t, dns, wt, coalesce) else null
+        val originKey = originKeyOf(data.url)
+
+        fun newEntry(): H3Entry {
+            if (openOnly) {
+                throw io.kuicksilver.ktor.client
+                    .NoOpenConnection()
+            }
+            return H3Entry(CompletableDeferred(), clock(), wt, pool = this@H3Pool, origin = t.originHost, target = t, originKey = originKey)
+        }
         val (e, connect) =
             lock.withLock {
                 // another origin's connection filed here serves only the request that checked it (shareSameAddress); for any
@@ -2467,14 +2495,15 @@ internal class H3Pool(
                     if (done != null && existing.awaitsNewTunnel(done)) {
                         // its proxy is going away: a new tunnel first, this one stays filed until that is up. The new entry is
                         // among the retired ones meanwhile, where goAwayAll finds it (replaceTunnel files it)
+                        val replacement = newEntry()
                         existing.replacement = H3Entry.Replacement.Running
                         replaces = existing
-                        H3Entry(CompletableDeferred(), clock(), webTransport = wt, pool = this@H3Pool, origin = t.originHost)
-                            .also(::addRetired) to true
+                        replacement.also(::addRetired) to true
                     } else {
                         existing to false
                     }
                 } else {
+                    val made = newEntry()
                     // past its lifetime, or not WebTransport-capable when a session needs it (RFC 9114 section 3.3: one
                     // connection per origin, the capable one serving the requests from now on): it finishes what it carries
                     // first ([evictExpired] closes it); one still being set up is closed once set up and unused
@@ -2483,8 +2512,7 @@ internal class H3Pool(
                     ) {
                         retireUnderEveryKey(existing)
                     }
-                    H3Entry(CompletableDeferred(), clock(), webTransport = wt, pool = this@H3Pool, origin = t.originHost)
-                        .also { connections[t.key] = it } to true
+                    made.also { connections[t.key] = it } to true
                 }
             }
         val d = e.deferred
@@ -3614,6 +3642,26 @@ internal class H3Pool(
             // another origin's connection filed here is checked per request (connectionEntry): not "existing" for [t]
             ?.takeIf { it.origin == t.originHost }
             ?.takesRequests()
+
+    /**
+     * Where the connection goes that was set up for the origin [originKey] ([io.kuicksilver.ktor.client.originKeyOf]) and
+     * takes a new request now, through [udpProxy] or directly: the origin itself, an alternative or an endpoint of its HTTPS
+     * records (these before the origin itself); null when none does. Of the alternative services only [altUsed] counts, the
+     * one the origin names now. With [webTransport], only one that carries WebTransport sessions.
+     */
+    suspend fun openTarget(
+        originKey: String,
+        altUsed: String? = null,
+        udpProxy: io.kuicksilver.ktor.client.ConnectUdpProxy? = null,
+        webTransport: Boolean = false,
+    ): H3Target? =
+        lock.withLock {
+            connections.values
+                .filter { e -> e.originKey == originKey && (!webTransport || e.webTransport) && e.takesRequests() != null }
+                .mapNotNull { e -> e.target?.takeIf { connections[it.key] === e } }
+                .filter { it.udpProxy?.routeKey == udpProxy?.routeKey && (it.altUsed == null || it.altUsed == altUsed) }
+                .maxByOrNull { it.isAlternative }
+        }
 
     /**
      * Whether an open connection to [t] exists that may still carry a new request (no GOAWAY from its peer, after which

@@ -66,6 +66,17 @@ the next endpoint only when it is idempotent and its body can be sent again, bef
 - **Resolution**:
   - It waits while the origin's addresses resolve, then at most `httpsRecordWait` (50 ms) longer (RFC 9460 section 5.1).
   - With ECH from the records, or a protected source, it waits for the HTTPS answer itself (RFC 9848 section 5.3).
+  - **A request beside an open connection.** Those waits precede a new connection, and a request that needs none does not
+    make them. An open HTTP/3 connection set up for the origin to its cached Alt-Svc alternative or to an endpoint of
+    its records takes the request before the records are asked for. Beside an open HTTP/3 connection to the origin itself,
+    or an open TCP connection of the request's route, the records are waited for `httpsRecordWait` at most and the
+    addresses not at all: records that are in decide as ever (RFC 9460 section 5.1 reuses a connection the record is
+    consistent with); when the answer is
+    not in by then (or a protected lookup failed) and a new connection would have to wait for it, the request goes on an
+    open connection or, when none takes it any more, starts the records phase anew with the waits above. So no ClientHello
+    precedes the resolution (RFC 9848 section 5.3), and a protected source still abandons a request that would have to
+    reach the service anew (RFC 9460 section 3.1). WebTransport sessions join an open connection the same way; WebSockets
+    keep the waits, as they choose their connection by the addresses.
   - Every wait of the resolution is at most ct and inside the records phase: R ≤ ct.
   - An answer that does not come within that wait counts as no records over a non-protected source (section 3), and as
     a failure over a protected one (section 3.1).

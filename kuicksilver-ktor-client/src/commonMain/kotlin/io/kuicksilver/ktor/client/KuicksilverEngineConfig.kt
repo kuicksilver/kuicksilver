@@ -711,7 +711,10 @@ public class ClientNetworkConfig {
     /**
      * How long a request waits for the HTTPS records after the origin's addresses resolved (50 ms by default, as Chromium):
      * an answer that comes later is cached for the next request. 50 ms (RFC 9460 section 5.1) to 1 s; any other value
-     * fails the engine's creation with IllegalArgumentException. The connect timeout bounds the whole wait.
+     * fails the engine's creation with IllegalArgumentException. The connect timeout bounds the whole wait. With
+     * `tls { ech { fromHttpsRecords } }` or a protected source, a new connection waits for the answer itself; a request
+     * beside an open connection to its origin waits this long at most, and an open HTTP/3 connection to an endpoint of the
+     * records takes it at once.
      */
     @ExperimentalKuicksilverApi
     public var httpsRecordWait: Duration = 50.milliseconds
