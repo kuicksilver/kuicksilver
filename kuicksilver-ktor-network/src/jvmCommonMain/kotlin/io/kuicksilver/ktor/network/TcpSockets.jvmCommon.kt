@@ -132,7 +132,8 @@ public actual suspend fun bindTcp(
     if (!isIpv4Wildcard(host)) return KslNioServerSocket(aSocket(selector).tcp().bind(host, port), selector)
     // the JDK's plain server socket channel is AF_INET6 where the system has IPv6, and on it 0.0.0.0 is :: (sun.nio.ch.Net):
     // 0.0.0.0 would take IPv6 clients too
-    val inet = inetProviderForTest?.invoke(selector.provider) ?: InetServerProvider.of(selector.provider)
+    val seam = inetProviderForTest
+    val inet = if (seam != null) seam(selector.provider) else InetServerProvider.of(selector.provider)
     val listener = aSocket(if (inet == null) selector else InetBinding(selector, inet)).tcp().bind(host, port)
     return KslNioServerSocket(listener, selector, refuseIpv6 = inet == null)
 }
