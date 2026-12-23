@@ -17,12 +17,15 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.ktor.client.h3.QuicPath
 import io.kuicksilver.ktor.network.TcpAddress
+import io.kuicksilver.ktor.server.KuicksilverApplicationEngine
+import io.kuicksilver.ktor.server.webTransport
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.tls.ServerTlsOverride
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,19 +68,27 @@ class ClientEarlyDataAddressTest {
         ios: FaultyIos = FaultyIos(),
         timeout: Duration = 5.seconds,
         ipv4Answers: MutableStateFlow<Boolean> = MutableStateFlow(true),
+        server: KuicksilverApplicationEngine.Configuration.() -> Unit = {},
         engine: KuicksilverEngineConfig.() -> Unit = {},
         block: suspend (HttpClient, String, tried: MutableList<String>) -> Unit,
     ) = h3Test {
         if (!ipv6LoopbackAvailable()) return@h3Test skipTest("no IPv6 loopback")
-        val (server, silent, port) =
+        val configure: KuicksilverApplicationEngine.Configuration.() -> Unit = {
+            http3 { earlyData { enabled = true } }
+            server()
+        }
+        val (running, silent, port) =
             bindOnSamePort(
                 { p ->
                     testServer(
                         port = p,
-                        configure = { http3 { earlyData { enabled = true } } },
+                        configure = configure,
                         tls = { tls { sniSelector = { ServerTlsOverride(ClientFixtures.identity()) } } },
                     ) {
-                        routing { get("/") { call.respondText("ok") } }
+                        routing {
+                            get("/") { call.respondText("ok") }
+                            webTransport("/wt") { awaitCancellation() }
+                        }
                     }.let { (s, bound) -> s to bound }
                 },
                 { it.stop(100, 500) },
@@ -113,7 +124,7 @@ class ClientEarlyDataAddressTest {
             }
         } finally {
             silent.close()
-            server.stop(100, 500)
+            running.stop(100, 500)
         }
     }
 
@@ -297,6 +308,55 @@ class ClientEarlyDataAddressTest {
             assertEquals("ok", c.get(url).bodyAsText())
             assertEquals(listOf("::1", "127.0.0.1"), tried)
             until { c.pool.reachabilityForTest.silent(path(loopback6, url)) }
+        }
+
+    /** The race was over before the address had a connection attempt delay to answer in: that says nothing about it. */
+    @Test fun negative_anAddressCutShortIsNotSilent() {
+        val ipv6Answers = MutableStateFlow(true)
+        resumedBehindASilentAddress(engine = {
+            network { happyEyeballsDelay = 1.seconds }
+            familyResolverForTest = { _, v6 ->
+                if (v6) ipv6Answers.first { it }
+                listOf(if (v6) loopback6 else loopback4)
+            }
+        }) { c, url, tried ->
+            c.pool.clearResumptionBackoff(null)
+            ipv6Answers.value = false
+            val second = CompletableDeferred<Unit>()
+            c.pool.endpointChosenForTest = { remote, _ ->
+                tried += remote.ipLiteral()
+                ipv6Answers.value = true
+                if (tried.size == 2) second.complete(Unit)
+            }
+            c.pool.attemptConnectedForTest = { second.await() } // 127.0.0.1 wins as soon as ::1 was started
+            assertEquals("ok", c.get(url).bodyAsText())
+            assertEquals(listOf("127.0.0.1", "::1"), tried)
+            assertFalse(c.pool.reachabilityForTest.silent(path(loopback6, url)))
+        }
+    }
+
+    /** An attempt that ended itself without an answer, before the next one was due, counts as silent too. */
+    @Test fun anAddressWhoseHandshakeTimedOutIsNoted() =
+        resumedBehindASilentAddress(engine = {
+            network { happyEyeballsDelay = 2.seconds }
+            quicHandshakeTimeoutForTest = 1.seconds
+        }) { c, url, _ ->
+            assertTrue(c.pool.reachabilityForTest.silent(path(loopback6, url)))
+        }
+
+    /** A further WebTransport connection of an origin goes by the same knowledge as its first one. */
+    @Test fun aFurtherWebTransportConnectionPassesTheSilentAddress() =
+        resumedBehindASilentAddress(server = {
+            http3 {
+                webTransport {
+                    enabled = true
+                    maxSessionsPerConnection = 1
+                }
+            }
+        }) { c, url, tried ->
+            val sessions = List(2) { c.webTransport("${url}wt") }
+            assertEquals(listOf("127.0.0.1", "127.0.0.1"), tried)
+            sessions.forEach { it.close() }
         }
 
     /** A call cancelled while its resumed attempt waits for the silent address's handshake closes that connection. */
