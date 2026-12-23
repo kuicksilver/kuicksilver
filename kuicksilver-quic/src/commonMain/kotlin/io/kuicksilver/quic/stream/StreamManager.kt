@@ -83,6 +83,7 @@ internal class StreamManager(
     private val streams = HashMap<Long, Entry>()
     private val scheduler = StreamScheduler()
     private val budget = RangeBudget(config.limits.reassemblyRangesPerConnection, config.maxConnectionWindow)
+    private val ringBudget = SendRingBudget(config.maxSendBuffer)
     private val control = ArrayDeque<ControlFrame>()
     private val controlPool = ArrayList<ControlFrame>() // frames come back through releaseControlFrame: no allocation per MAX_DATA
 
@@ -357,6 +358,9 @@ internal class StreamManager(
     /** Test hook: the reassembly buffer bytes allocated across the receiving halves of every stream. */
     internal fun receiveCapacityForTest(): Long = streams.values.sumOf { (it.recv?.capacityForTest ?: 0).toLong() }
 
+    /** Bytes the send rings of all live streams hold allocated (threat-model 3.2). */
+    internal fun sendCapacityForTest(): Long = streams.values.sumOf { (it.send?.capacityForTest ?: 0).toLong() }
+
     /** Sets the floor of the connection's receive window ([RecvFlowController.setFloor]); a MAX_DATA goes out when it grew. */
     fun setConnectionWindowFloor(bytes: Long) {
         if (connFlow.setFloor(bytes)) queueOnce(ControlKind.MaxData, 0, connFlow.limit)
@@ -415,6 +419,12 @@ internal class StreamManager(
         if (allocated != budget.bytes) return "reassembly buffers hold $allocated bytes, counted ${budget.bytes}"
         if (allocated > allowed) return "reassembly buffers hold $allocated bytes, above $allowed"
         if (sendBufferedBytes < 0) return "negative send buffer $sendBufferedBytes"
+        // the allocation of the send rings, the same way
+        val rings = sendCapacityForTest()
+        val most =
+            ringBudget.maxBytes + streams.values.sumOf { e -> e.send?.let { 2 * maxOf(it.buffered, SendStream.MIN_RING.toLong()) } ?: 0L }
+        if (rings != ringBudget.bytes) return "send rings hold $rings bytes, counted ${ringBudget.bytes}"
+        if (rings > most) return "send rings hold $rings bytes, above $most"
         val unsent = streams.values.sumOf { e -> e.send?.let { unsentOf(it) } ?: 0L }
         if (unsent != connUnsent) return "streams hold $unsent bytes unsent, counted $connUnsent"
         if (connSend.used + connUnsent > connSend.maxLimit) {
@@ -688,7 +698,7 @@ internal class StreamManager(
             bidi
         ) {
             e.send =
-                SendStream(id, StreamPriority.Default).also { s ->
+                SendStream(id, StreamPriority.Default, ringBudget).also { s ->
                     sendLimit[id] =
                         SendFlowController(
                             if (!bidi) {
