@@ -195,7 +195,7 @@ internal open class H2Response(
 
     private fun mismatch(what: String): Nothing {
         val e = IOException("HTTP/2 response of stream ${h2.id}: $what (RFC 9113 section 8.1.1); the stream was reset")
-        contentError = e // before the reset, which cancels the call: its handler reports the reason, not the cancellation
+        wrongLength = e // before the reset, which is no more than its consequence
         // Ktor logs an I/O failure at debug, as the client's doing; this one is the application's
         call.application.environment.log
             .warn("${call.request.local.uri}: ${e.message}")
@@ -249,7 +249,7 @@ internal open class H2Response(
     override suspend fun respondWriteChannelContent(content: OutgoingContent.WriteChannelContent) {
         if (hasNoContent()) return sendHead(endStream = true)
         try {
-            super.respondWriteChannelContent(content)
+            super.respondWriteChannelContent(Written(content))
             pump?.join()
         } catch (e: CancellationException) {
             // cut as a response of bytes in hand is (sendBody): the stream is reset with CANCEL, unless it had ended
@@ -257,22 +257,35 @@ internal open class H2Response(
             withContext(NonCancellable) { pump?.join() }
             if (call.coroutineContext.isActive) throw e // the handler's own, a timeout
             if (!contentSent) throw contentError ?: e
-        } catch (e: IOException) {
-            // the writer met a channel closed under it; the reason it was closed for, if that was not the writer's own doing
-            if (!endedByApplication) contentError?.let { throw it }
-            throw e
         }
         contentError?.let { throw it }
+    }
+
+    /**
+     * The application's [content]. An I/O failure its writer ends with once the engine or the client has cut the response came
+     * of that (its write met a channel closed under it): it becomes the reason of the cut. That is decided here, before Ktor
+     * ends the channel with the failure: the stream then fails with it, and could not be told from one that failed before.
+     */
+    private inner class Written(
+        private val content: OutgoingContent.WriteChannelContent,
+    ) : OutgoingContent.WriteChannelContent() {
+        override suspend fun writeTo(channel: ByteWriteChannel) {
+            try {
+                content.writeTo(channel)
+            } catch (e: IOException) {
+                throw wrongLength ?: h2.failure ?: e
+            }
+        }
     }
 
     /** All of the content handed to [responseChannel] went to the stream, its end included. */
     @Volatile private var contentSent = false
 
-    /** The application ended the channel handed out by [responseChannel] with a failure of its own ([contentError] is that). */
-    @Volatile private var endedByApplication = false
-
-    /** Why the content did not go out whole. */
+    /** Why the content did not go out whole; set as the [pump] ends. */
     @Volatile private var contentError: Throwable? = null
+
+    /** The content did not match its length, and the engine reset the stream for it ([mismatch]). */
+    @Volatile private var wrongLength: IOException? = null
 
     override suspend fun respondFromChannel(readChannel: ByteReadChannel) {
         if (hasNoContent()) {
@@ -301,12 +314,9 @@ internal open class H2Response(
                     send(channel)
                     contentSent = true
                 } catch (e: Throwable) {
-                    if (contentError == null) {
-                        endedByApplication = channel.closedCause != null
-                        // a cancellation says nothing, the pump's or one the writer ended the channel with: the stream's failure
-                        // cancelled the call, or the call was
-                        contentError = h2.failure ?: e
-                    }
+                    // a cancellation says nothing, the pump's or one the writer ended the channel with: the stream's failure
+                    // cancelled the call, or the call was
+                    contentError = if (e is CancellationException) h2.failure ?: e else e
                     // the stream failed (a reset, the stall deadline, the connection): the application's writes fail with it
                     channel.cancel(keptCause(e))
                 }

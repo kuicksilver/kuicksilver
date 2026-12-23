@@ -24,6 +24,7 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -435,6 +436,63 @@ class ServerStreamedResponseEndTest {
                 h3(port) { assertEquals("the source: 3 bytes of content, content-length 10", ended.await(2)[1]?.message) }
             }
             assertEquals(emptyList(), log.lines.filter { it.level == "WARN" })
+        }
+
+    private class SourceFailed : IOException("the source failed")
+
+    /** The writer's own I/O failure is the call's as the writer threw it, not as the channel and the reset it led to say it. */
+    @Test fun negative_aWritersOwnIoFailureStaysItself() =
+        h3ServerTest {
+            withServer(
+                module = {
+                    answers { call ->
+                        call.respondBytesWriter {
+                            writeFully(ByteArray(3))
+                            throw SourceFailed()
+                        }
+                    }
+                },
+            ) { port ->
+                h2(port) { assertIs<SourceFailed>(ended.await(1)[0]) }
+                h3(port) { assertIs<SourceFailed>(ended.await(2)[1]) }
+            }
+        }
+
+    /**
+     * An I/O failure the writer ends with after the client's reset came of it, whether the reset ended a write or another wait
+     * of the writer's ([wait]): the reset is the call's failure.
+     */
+    private fun ioFailureAfterTheReset(wait: suspend ByteWriteChannel.() -> Unit) =
+        serverTest {
+            withServer(
+                module = {
+                    answers { call ->
+                        call.respondBytesWriter {
+                            try {
+                                wait()
+                            } catch (_: Throwable) {
+                                throw SourceFailed()
+                            }
+                        }
+                    }
+                },
+            ) { port ->
+                h2(port, window = 100) { raw ->
+                    assertNotNull(raw.await { it.type == RawFrame.DATA })
+                    raw.rstStream(1, 0x8)
+                    assertIs<Http2Exception.StreamReset>(oneCause())
+                }
+            }
+            assertEquals(emptyList(), log.lines)
+        }
+
+    @Test fun negative_aWritersIoFailureAfterTheClientsResetIsTheReset() = ioFailureAfterTheReset { writeOn() }
+
+    @Test fun negative_anIoFailureOfAWriterTheResetCancelledIsTheReset() =
+        ioFailureAfterTheReset {
+            writeFully(ByteArray(10))
+            flush()
+            awaitCancellation()
         }
 
     /** The client cuts a response whose application still writes: its reset is the call's failure, not the failed write. */
