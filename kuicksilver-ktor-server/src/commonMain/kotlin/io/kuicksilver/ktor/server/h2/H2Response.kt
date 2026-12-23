@@ -243,22 +243,28 @@ internal open class H2Response(
      */
     override suspend fun respondWriteChannelContent(content: OutgoingContent.WriteChannelContent) {
         if (hasNoContent()) return sendHead(endStream = true)
-        super.respondWriteChannelContent(content)
-        val pump = pump ?: return
         try {
-            pump.join()
+            super.respondWriteChannelContent(content)
+            pump?.join()
         } catch (e: CancellationException) {
             // cut as a response of bytes in hand is (sendBody): the stream is reset with CANCEL, unless it had ended
-            pump.cancel(e)
-            withContext(NonCancellable) { pump.join() }
+            pump?.cancel(e)
+            withContext(NonCancellable) { pump?.join() }
             if (call.coroutineContext.isActive) throw e // the handler's own, a timeout
             if (!contentSent) throw contentError ?: e
+        } catch (e: IOException) {
+            // the writer met a channel closed under it; the reason it was closed for, if that was not the writer's own doing
+            if (!endedByApplication) contentError?.let { throw it }
+            throw e
         }
         contentError?.let { throw it }
     }
 
     /** All of the content handed to [responseChannel] went to the stream, its end included. */
     @Volatile private var contentSent = false
+
+    /** The application ended the channel handed out by [responseChannel] with a failure of its own ([contentError] is that). */
+    @Volatile private var endedByApplication = false
 
     /** Why the content did not go out whole. */
     @Volatile private var contentError: Throwable? = null
@@ -290,8 +296,12 @@ internal open class H2Response(
                     send(channel)
                     contentSent = true
                 } catch (e: Throwable) {
-                    // a cancellation of the pump alone says nothing: the stream's failure cancelled the call, or the call was
-                    if (contentError == null) contentError = if (e is CancellationException) h2.failure ?: e else e
+                    if (contentError == null) {
+                        endedByApplication = channel.closedCause != null
+                        // a cancellation says nothing, the pump's or one the writer ended the channel with: the stream's failure
+                        // cancelled the call, or the call was
+                        contentError = h2.failure ?: e
+                    }
                     // the stream failed (a reset, the stall deadline, the connection): the application's writes fail with it
                     channel.cancel(keptCause(e))
                 }

@@ -1248,8 +1248,22 @@ internal class ResponseWriterImpl(
     /** The pump ended the stream itself, with all of the content: [finish] has nothing left to do but trailers. */
     @Volatile private var ended = false
 
+    /** [finish] ended the stream, with all of the content and the trailers. */
+    @Volatile private var finSent = false
+
     /** Why the pump abandoned the response (set before it ends): [finish] reports it, also once the channel was closed. */
     @Volatile private var abandoned: Throwable? = null
+
+    /** The content did not match [declaredLength]: set before the response is abandoned for it ([contentLengthFailure]). */
+    @Volatile
+    internal var mismatch: ContentLengthMismatch? = null
+        private set
+
+    private fun mismatch(
+        declared: Long,
+        actual: Long,
+        more: Boolean,
+    ): ContentLengthMismatch = ContentLengthMismatch(declared, actual, more).also { mismatch = it }
 
     /** The cause the channel is cancelled with once the stream's owner reset its send side ([sendSideReset]). */
     private class SendSideReset : kotlinx.io.IOException("the stream's send side was reset")
@@ -1278,7 +1292,7 @@ internal class ResponseWriterImpl(
                         if (declaredLength != null &&
                             sent + n > declaredLength
                         ) {
-                            throw ContentLengthMismatch(declaredLength, sent + n, more = true)
+                            throw mismatch(declaredLength, sent + n, more = true)
                         }
                         st.output.writeFrame(FrameType.DATA, buf, 0, n)
                         session.qlog { it.frameCreated(st.id, FrameType.DATA, n.toLong(), H3Qlog.DATA) }
@@ -1289,7 +1303,7 @@ internal class ResponseWriterImpl(
                 }
                 session.atResponseContentEndForTest?.invoke(st)
                 channel.closedCause?.let { throw ApplicationSideFailure(it) }
-                if (declaredLength != null && sent != declaredLength) throw ContentLengthMismatch(declaredLength, sent, more = false)
+                if (declaredLength != null && sent != declaredLength) throw mismatch(declaredLength, sent, more = false)
                 if (!finishing) {
                     request?.finalFlushStarting()
                     try {
@@ -1363,13 +1377,21 @@ internal class ResponseWriterImpl(
         finishing = true
         // the pump leaves the stream's end to this call from here: a caller cancelled before the FIN went out abandons the
         // response, or the stream would be left without FIN or reset and the request registered for good
-        var finSent = false
         try {
-            finishStream(trailers) { finSent = true }
+            finishStream(trailers)
         } catch (e: CancellationException) {
             if (!finSent && !ended) abandonCancelledFinish(e)
             throw e
         }
+    }
+
+    /**
+     * The application's write was cancelled: the response is abandoned at once ([abandonCancelledFinish]), also while the pump
+     * waits for the client to take what it holds; without effect on one that went out whole.
+     */
+    internal suspend fun giveUp(e: CancellationException) {
+        finishing = true
+        if (!finSent && !ended) abandonCancelledFinish(e)
     }
 
     /**
@@ -1386,10 +1408,7 @@ internal class ResponseWriterImpl(
         }
     }
 
-    private suspend fun finishStream(
-        trailers: Http3Headers?,
-        onFinSent: () -> Unit,
-    ) {
+    private suspend fun finishStream(trailers: Http3Headers?) {
         channel.flushAndClose()
         pump.join()
         // [output] was closed before this call, and the pump sent it all and the FIN: what ends the connection from then on
@@ -1426,7 +1445,7 @@ internal class ResponseWriterImpl(
                     session.beforeResponseFinForTest?.invoke(st)
                     request?.finalFlushStarting()
                     st.output.flushAndClose()
-                    onFinSent()
+                    finSent = true
                 } catch (
                     e: CancellationException,
                 ) {

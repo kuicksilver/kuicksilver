@@ -30,10 +30,11 @@ import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
-import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3ResponseWriter
 import io.kuicksilver.http3.Http3ServerRequest
+import io.kuicksilver.http3.contentLengthFailure
+import io.kuicksilver.http3.giveUp
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.server.ConnectUdpRequestKey
 import io.kuicksilver.ktor.server.ConnectUdpUpgrade
@@ -50,6 +51,7 @@ import io.kuicksilver.ktor.server.settleContentLength
 import io.kuicksilver.ktor.server.uriHost
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.tls.Certificate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.io.IOException
 import kotlin.coroutines.CoroutineContext
@@ -321,26 +323,37 @@ internal open class H3Response(
 
     override suspend fun responseChannel(): ByteWriteChannel = start().output
 
+    private var mismatchLogged = false
+
     /**
-     * Ends the response, or fails with the reason its content did not go out whole. Ktor logs an I/O failure at debug, as the
-     * client's doing: content that does not match its length is the application's, and gets a warning.
+     * Content that does not match its length (RFC 9114 section 4.1.2) fails every kind of response here: whatever the write
+     * or the wait it ended threw (a closed channel, the call's cancellation), the call fails with the reason, unless the
+     * application's own exception came of it. Ktor logs an I/O failure at debug, as the client's doing; this one is the
+     * application's, and gets a warning, one also for content in a wrapper, which comes through here twice. A response whose
+     * writing or wait was cancelled (the handler's own timeout, the call's end) is cut at once, as over HTTP/2.
      */
-    private suspend fun finish(writer: Http3ResponseWriter) {
+    override suspend fun respondOutgoingContent(content: OutgoingContent) {
         try {
-            writer.finish()
-        } catch (e: IOException) {
-            if (e !is Http3Exception) {
-                call.application.environment.log
-                    .warn("${call.request.local.uri}: HTTP/3 response: ${e.message}")
+            super.respondOutgoingContent(content)
+        } catch (e: Throwable) {
+            val mismatch = writer?.contentLengthFailure
+            if (mismatch == null) {
+                if (e is CancellationException) writer?.giveUp(e)
+                throw e
             }
-            throw e
+            if (!mismatchLogged) {
+                mismatchLogged = true
+                call.application.environment.log
+                    .warn("${call.request.local.uri}: HTTP/3 response: ${mismatch.message}")
+            }
+            throw if (e is IOException || e is CancellationException) mismatch else e
         }
     }
 
     override suspend fun respondFromBytes(bytes: ByteArray) {
         val w = start()
         if (!hasNoContent()) w.output.writeFully(bytes)
-        finish(w)
+        w.finish()
     }
 
     override suspend fun respondNoContent(content: OutgoingContent.NoContent) {
@@ -354,7 +367,7 @@ internal open class H3Response(
     override suspend fun respondWriteChannelContent(content: OutgoingContent.WriteChannelContent) {
         if (hasNoContent()) return start().finish()
         super.respondWriteChannelContent(content)
-        finish(start())
+        start().finish()
     }
 
     /**
@@ -369,7 +382,7 @@ internal open class H3Response(
         }
         val w = start()
         w.output.use { copyContentFrom(readChannel, headers[HttpHeaders.ContentLength]?.toLong()) }
-        finish(w)
+        w.finish()
     }
 
     override suspend fun respondUpgrade(upgrade: OutgoingContent.ProtocolUpgrade) {

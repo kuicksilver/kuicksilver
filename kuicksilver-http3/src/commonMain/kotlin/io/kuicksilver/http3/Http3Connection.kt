@@ -440,6 +440,25 @@ public val Http3Stream.contentHandedToTransport: Long?
     get() = (this as? io.kuicksilver.http3.runtime.Http3StreamImpl)?.handedToTransport
 
 /**
+ * Why [this] response was abandoned when its content did not match its content-length (RFC 9114 section 4.1.2), null
+ * otherwise: an engine tells the application's mistake by it, whatever failure the application's write met. Set before
+ * that write fails or the request's handler is cancelled for it. Null for writers of other implementations.
+ */
+@InternalKuicksilverApi
+public val Http3ResponseWriter.contentLengthFailure: kotlinx.io.IOException?
+    get() = (this as? io.kuicksilver.http3.runtime.ResponseWriterImpl)?.mismatch
+
+/**
+ * Abandons [this] response, whose content the application's cancellation [e] ended: reset with H3_REQUEST_CANCELLED (RFC 9114
+ * section 4.1.1) at once, not when the client next takes some of it, as [Http3ResponseWriter.finish] does when cancelled.
+ * Without effect on a response that went out whole, and on writers of other implementations.
+ */
+@InternalKuicksilverApi
+public suspend fun Http3ResponseWriter.giveUp(e: kotlinx.coroutines.CancellationException) {
+    (this as? io.kuicksilver.http3.runtime.ResponseWriterImpl)?.giveUp(e)
+}
+
+/**
  * Whether the peer reset its direction of [this] stream (RESET_STREAM, whatever its code: RFC 9220 section 3 makes any of
  * them an abort of a tunnel), read from the QUIC stream itself. False for streams of other implementations.
  */

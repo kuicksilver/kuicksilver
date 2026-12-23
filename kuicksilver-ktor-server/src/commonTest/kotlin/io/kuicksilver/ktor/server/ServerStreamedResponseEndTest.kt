@@ -4,11 +4,17 @@
 
 package io.kuicksilver.ktor.server
 
+import io.ktor.http.content.OutgoingContent
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http2.runtime.Http2Exception
 import io.kuicksilver.http3.Http3Endpoint
@@ -16,10 +22,12 @@ import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.IOException
 import kotlin.test.BeforeTest
@@ -28,7 +36,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.time.Duration.Companion.milliseconds
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -69,22 +77,23 @@ class ServerStreamedResponseEndTest {
         }
     }
 
-    /** `/` streams [size] bytes with a length of [declared], within [within] if any, and tells how it ended. */
+    /** `/` streams [size] bytes with a length of [declared], and tells how it ended. */
     private fun Application.streams(
         size: Int,
         declared: Long?,
-        within: kotlin.time.Duration? = null,
-    ) {
+    ) = answers { call ->
+        call.respondBytesWriter(contentLength = declared) {
+            writeFully(ByteArray(size))
+            written.complete(Unit)
+        }
+    }
+
+    /** `/` answers with [answer], and tells how it ended. */
+    private fun Application.answers(answer: suspend (ApplicationCall) -> Unit) {
         routing {
             get("/") {
                 try {
-                    val respond: suspend () -> Unit = {
-                        call.respondBytesWriter(contentLength = declared) {
-                            writeFully(ByteArray(size))
-                            written.complete(Unit)
-                        }
-                    }
-                    if (within == null) respond() else withTimeout(within) { respond() }
+                    answer(call)
                     thrown.complete(null)
                 } catch (e: Throwable) {
                     thrown.complete(e)
@@ -217,27 +226,74 @@ class ServerStreamedResponseEndTest {
             assertEquals(emptyList(), log.lines)
         }
 
-    /** The handler's own timeout ends its wait for the client, as that timeout, and the response is cut. */
-    @Test fun aHandlersTimeoutEndsItsResponseOverH2() =
-        serverTest {
-            withServer(module = { streams(1000, null, within = 200.milliseconds) }) { port ->
-                h2(port, window = 0) { raw ->
-                    val reset = assertNotNull(raw.await { it.type == RawFrame.RST_STREAM })
-                    assertEquals(0x8L, reset.errorCode)
-                    assertIs<TimeoutCancellationException>(withTimeout(10.seconds) { thrown.await() })
-                    assertNotNull(oneCause())
+    /** The handler's own end of its response, as a timeout around it is; not the call's cancellation. */
+    private class GaveUp : CancellationException("the handler gave up")
+
+    /**
+     * The handler gives up a response its client takes no more of, once the client has the start of it: the wait or the write
+     * ends with the handler's own cancellation, and the client sees the response cut without taking any more.
+     */
+    private fun givenUp(respond: suspend (ApplicationCall) -> Unit) =
+        h3ServerTest {
+            for (protocol in listOf("HTTP/2", "HTTP/3")) {
+                val giveUp = CompletableDeferred<Unit>()
+                val thrown = CompletableDeferred<Throwable?>()
+                val gaveUp: suspend (ApplicationCall) -> Unit = { call ->
+                    coroutineScope {
+                        val response =
+                            launch {
+                                try {
+                                    respond(call)
+                                    thrown.complete(null)
+                                } catch (e: Throwable) {
+                                    thrown.complete(e)
+                                }
+                            }
+                        giveUp.await()
+                        response.cancel(GaveUp())
+                    }
+                    throw IllegalStateException("given up")
+                }
+                withServer(module = { answers(gaveUp) }) { port ->
+                    if (protocol == "HTTP/2") {
+                        h2(port, window = 100) { raw ->
+                            assertNotNull(raw.await { it.type == RawFrame.DATA })
+                            giveUp.complete(Unit)
+                            assertIs<GaveUp>(withTimeout(10.seconds) { thrown.await() }, protocol)
+                            assertEquals(0x8L, assertNotNull(raw.await { it.type == RawFrame.RST_STREAM }).errorCode)
+                        }
+                    } else {
+                        h3(port, window = 4096) { st ->
+                            st.receivedOffset!!.first { it == 4096L }
+                            giveUp.complete(Unit)
+                            assertIs<GaveUp>(withTimeout(10.seconds) { thrown.await() }, protocol)
+                            withTimeout(10.seconds) { st.receivedFinalSize!!.await() } // the reset, nothing read
+                        }
+                    }
                 }
             }
         }
 
-    @Test fun aHandlersTimeoutEndsItsResponseOverH3() =
-        h3ServerTest {
-            withServer(module = { streams(100_000, null, within = 200.milliseconds) }) { port ->
-                h3(port, window = 4096) {
-                    assertIs<TimeoutCancellationException>(withTimeout(10.seconds) { thrown.await() })
-                    assertNotNull(oneCause())
-                }
+    @Test fun negative_aHandlerThatGivesUpItsWaitCutsTheResponse() =
+        givenUp { call ->
+            call.respondBytesWriter {
+                writeFully(
+                    ByteArray(10_000),
+                )
             }
+        }
+
+    @Test fun negative_aHandlerThatGivesUpUnderItsWriterCutsTheResponse() = givenUp { call -> call.respondBytesWriter { writeOn() } }
+
+    @Test fun negative_aHandlerThatGivesUpBytesInHandCutsTheResponse() = givenUp { call -> call.respondBytes(ByteArray(3_000_000)) }
+
+    @Test fun negative_aHandlerThatGivesUpAChannelCutsTheResponse() =
+        givenUp { call ->
+            call.respond(
+                object : OutgoingContent.ReadChannelContent() {
+                    override fun readFrom() = ByteReadChannel(ByteArray(3_000_000))
+                },
+            )
         }
 
     /** The engine stops while a response waits for its client: the call ends with the stop, not after the client. */
@@ -250,5 +306,147 @@ class ServerStreamedResponseEndTest {
                 server.stopSuspend(100, 5_000)
                 assertNotNull(oneCause())
             }
+        }
+
+    /**
+     * An answer whose content does not match its length of 10, over HTTP/2 and HTTP/3: the call fails with that, whatever
+     * [answer] sees of it, and one warning says so.
+     */
+    private fun negativeLength(
+        actual: String,
+        answer: suspend (ApplicationCall) -> Unit,
+    ) = h3ServerTest {
+        withServer(module = { answers(answer) }) { port ->
+            h2(port) { raw ->
+                assertNotNull(raw.await { it.type == RawFrame.RST_STREAM })
+                assertReason("HTTP/2", ended.await(1)[0], actual)
+            }
+            h3(port) { assertReason("HTTP/3", ended.await(2)[1], actual) }
+        }
+        assertEquals(2, log.lines.size, "${log.lines}")
+        for (l in log.lines) assertTrue(l.level == "WARN" && actual in l.message && "content-length 10" in l.message, "$l")
+    }
+
+    private fun assertReason(
+        protocol: String,
+        cause: Throwable?,
+        actual: String,
+    ) {
+        val e = assertIs<IOException>(cause, "$protocol: $cause")
+        assertTrue(actual in e.message.orEmpty() && "content-length 10" in e.message.orEmpty(), "$protocol: $e")
+    }
+
+    /** Writes until the response takes no more. */
+    private suspend fun ByteWriteChannel.writeOn(): Nothing {
+        while (true) {
+            writeFully(ByteArray(10_000))
+            flush()
+        }
+    }
+
+    /** The content passes its length while the application still writes: its write fails, by whatever the engine ended it with. */
+    @Test fun negative_aContentThatPassesItsLengthFailsItsWriter() =
+        negativeLength("more content") { call -> call.respondBytesWriter(contentLength = 10) { writeOn() } }
+
+    /** The writer that takes no notice of its failed write ends as if all were well. */
+    @Test fun negative_aWriterThatHidesItsFailedWriteHidesNothingFromTheCall() =
+        negativeLength("more content") { call ->
+            call.respondBytesWriter(contentLength = 10) {
+                try {
+                    writeOn()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+    @Test fun negative_bytesInHandThatPassTheirLengthFailTheCall() =
+        negativeLength("more content") { call ->
+            call.respond(
+                object : OutgoingContent.ByteArrayContent() {
+                    override val contentLength = 10L
+
+                    override fun bytes() = ByteArray(3_000_000) // more than the response's channel holds
+                },
+            )
+        }
+
+    /** Content the application says is empty and has a length. */
+    @Test fun negative_noContentWithALengthFailsTheCall() =
+        negativeLength("content") { call ->
+            call.respond(
+                object : OutgoingContent.NoContent() {
+                    override val contentLength = 10L
+                },
+            )
+        }
+
+    /** A plugin's wrapper around the content is answered by a second pass of the engine: the warning goes out once. */
+    @Test fun negative_wrappedContentWithAWrongLengthIsReportedOnce() =
+        negativeLength("3 bytes") { call ->
+            val inner =
+                object : OutgoingContent.WriteChannelContent() {
+                    override val contentLength = 10L
+
+                    override suspend fun writeTo(channel: ByteWriteChannel) = channel.writeFully(ByteArray(3))
+                }
+            call.respond(
+                object : OutgoingContent.ContentWrapper(inner) {
+                    override fun copy(delegate: OutgoingContent) = error("not used")
+                },
+            )
+        }
+
+    /** What a writer throws of its own is the call's failure, with the response cut for it or for its length. */
+    @Test fun negative_aWritersOwnFailureIsTheCalls() =
+        h3ServerTest {
+            withServer(
+                module = {
+                    answers { call ->
+                        call.respondBytesWriter(contentLength = 10) {
+                            try {
+                                writeOn()
+                            } catch (e: Throwable) {
+                                throw IllegalStateException("the writer's own", e)
+                            }
+                        }
+                    }
+                },
+            ) { port ->
+                h2(port) { assertEquals("the writer's own", ended.await(1)[0]?.message) }
+                h3(port) { assertEquals("the writer's own", ended.await(2)[1]?.message) }
+            }
+            assertEquals(2, log.lines.count { it.level == "WARN" && "content-length 10" in it.message }, "${log.lines}")
+        }
+
+    /** A source of the application's that fails is no fault of the response's length, though it says the same of itself. */
+    @Test fun negative_aFailedSourceIsNoWrongLength() =
+        h3ServerTest {
+            withServer(
+                module = {
+                    answers { call ->
+                        call.respondBytesWriter(contentLength = 10) {
+                            writeFully(ByteArray(3))
+                            throw IOException("the source: 3 bytes of content, content-length 10")
+                        }
+                    }
+                },
+            ) { port ->
+                h2(port) { assertEquals("the source: 3 bytes of content, content-length 10", ended.await(1)[0]?.message) }
+                h3(port) { assertEquals("the source: 3 bytes of content, content-length 10", ended.await(2)[1]?.message) }
+            }
+            assertEquals(emptyList(), log.lines.filter { it.level == "WARN" })
+        }
+
+    /** The client cuts a response whose application still writes: its reset is the call's failure, not the failed write. */
+    @Test fun negative_anH2ResponseTheClientCutsUnderItsWriterFailsWithTheReset() =
+        serverTest {
+            withServer(module = { answers { call -> call.respondBytesWriter { writeOn() } } }) { port ->
+                h2(port, window = 100) { raw ->
+                    assertNotNull(raw.await { it.type == RawFrame.DATA })
+                    raw.rstStream(1, 0x8)
+                    assertIs<Http2Exception.StreamReset>(oneCause())
+                }
+            }
+            assertEquals(emptyList(), log.lines)
         }
 }
