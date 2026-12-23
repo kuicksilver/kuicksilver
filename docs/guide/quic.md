@@ -1066,7 +1066,8 @@ A server decides per new client Initial whether to create a connection. `handleD
 unknown Initial (1200 bytes, a supported version, a DCID of at least 8 bytes, no reflective source port such as 53 or
 123) and copies it into a bounded queue of `expert { initialAdmissionQueue }` (1024) entries; the loop then calls `processPending` once
 per receive batch. That step checks the Retry token, the accept queue, the hard limits (`maxConnections`,
-`maxConnectionsPerIp`, 256 per IP by default; both count the whole endpoint, every loop, as `acceptQueue` does) and asks `ConnectionAdmission.admit(attempt)`, which answers `Allow`,
+`maxConnectionsPerIp`, 256 per IP by default; both count the whole endpoint, every loop, as `acceptQueue` does; a client
+beyond one is refused as for a full accept queue, below) and asks `ConnectionAdmission.admit(attempt)`, which answers `Allow`,
 `Retry`, `Drop` or `Close(code)`. `acceptQueue` (128 by default, shared by all loops) counts only the connections
 waiting for `accept()`, not the handshakes in flight (unvalidated Initials from spoofed sources must not lock real
 clients out). While it is full, a new client Initial is answered statelessly with an Initial CONNECTION_CLOSE carrying
@@ -1290,7 +1291,7 @@ few seconds from any thread (fields are read without a lock and may lag the loop
 | Handshakes | `handshakesCompleted`, `handshakesFailedTimeout`, `handshakesFailedTls` (a TLS alert either way), `handshakesFailedOther` |
 | 0-RTT | `zeroRttOffered`, `zeroRttAccepted`, `zeroRttRejected` |
 | Datagrams | `datagramsReceived`, `datagramsSent`, `datagramsDroppedSocket`, `datagramsDroppedQueue`, `datagramsDroppedUndecryptable`, `datagramsDroppedStateless` |
-| Stateless work | `initialsDropped` (new Initials discarded: a full Initial queue, `maxConnections`, `maxConnectionsPerIp`, reflective source ports, admission `Drop`), `retriesSent`, `invalidTokens`, `versionNegotiations`, `statelessResets`, `statelessRateLimited` |
+| Stateless work | `initialsDropped` (new Initials discarded: a full Initial queue, reflective source ports, admission `Drop`, a connection that could not be set up), `retriesSent`, `invalidTokens`, `versionNegotiations`, `statelessResets`, `statelessRateLimited` |
 | Address tokens | `newTokensIssued`, `newTokensAccepted`, `newTokensRejected` (NEW_TOKEN; see [Admission and endpoint limits](#admission-and-endpoint-limits)) |
 | Paths | `pathValidations`, `pathValidationFailures` |
 | Internal failures | `uncaughtFailures`, `sendFailures`, `listenerFailures`, `admissionContractViolations` |

@@ -1634,8 +1634,8 @@
      "anchor": "s5-2-2-refusing-a-connection-the-server-cannot",
      "heading": "§5.2.2, §10.2.3 — refusing a connection the server cannot take",
      "status": "✅",
-     "since": "0.2.0",
-     "summary": "With a full accept queue a new Initial is refused statelessly with CONNECTION_REFUSED."
+     "since": "0.3.0",
+     "summary": "With a full accept queue or at a connection limit a new Initial is refused statelessly with CONNECTION_REFUSED."
     },
     {
      "anchor": "s21-7-reassembly-memory-of-a-stream",
@@ -2667,7 +2667,7 @@
      "level": "SHOULD",
      "req": "A server that refuses a new connection sends an Initial with a CONNECTION_CLOSE carrying CONNECTION_REFUSED.",
      "status": "done",
-     "since": "0.2.0",
+     "since": "0.3.0",
      "code": [
       {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/EndpointCore.admission.kt",
@@ -2701,6 +2701,24 @@
        "name": "LoopGroupTest.initialWhileTheSharedAcceptQueueIsFullIsRefusedStatelessly",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt"
+       ]
+      },
+      {
+       "name": "AdmissionTest.negative_theHardLimitsRefuseStatelessly",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/AdmissionTest.kt"
+       ]
+      },
+      {
+       "name": "AdmissionTest.negative_limitRefusalsAreRateLimited",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/AdmissionTest.kt"
+       ]
+      },
+      {
+       "name": "AdmissionTest.negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/AdmissionTest.kt"
        ]
       }
      ],
@@ -6368,13 +6386,13 @@
      ],
      "tests": [
       {
-       "name": "EndpointCoreTest.maxConnectionsDropsNewInitials",
+       "name": "EndpointCoreTest.maxConnectionsRefusesNewInitials",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/EndpointCoreTest.kt"
        ]
       },
       {
-       "name": "AdmissionTest.maxConnectionsPerIpDrops",
+       "name": "AdmissionTest.negative_theHardLimitsRefuseStatelessly",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/AdmissionTest.kt"
        ]

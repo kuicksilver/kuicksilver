@@ -182,6 +182,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a new client beyond `maxConnections` or `maxConnectionsPerIp` is refused at once with CONNECTION_REFUSED, as for a
+  full accept queue and under the same stateless rate limits (RFC 9000 section 5.2.2: "it SHOULD send an Initial packet
+  containing a CONNECTION_CLOSE frame with error code CONNECTION_REFUSED"), so an HTTP/3 client falls back to TCP without
+  waiting for its handshake timeout. `EndpointStats.connectionsRefusedLimits` counts these refusals; `initialsDropped`
+  no longer does.
 - QUIC: the token of a Retry makes one connection. Its connection ID is the ID the Retry carried, which no later
   connection may use (RFC 9000 section 10.3.2), so an Initial with a token that made its connection already is refused with
   INVALID_TOKEN. An attempt that made no connection leaves its token usable.

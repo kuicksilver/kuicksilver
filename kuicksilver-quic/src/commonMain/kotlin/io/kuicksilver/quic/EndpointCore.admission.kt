@@ -83,9 +83,9 @@ internal fun EndpointCore.admitOne(
     }
     // ---- hard limits: no policy may lift them; a loop group's loops share them (EndpointCore.slots) ----
     if (slots.total >= config.maxConnections) {
-        initialsDropped++
         refusedLimits++
         refused(from, RefusalReason.ConnectionLimit, now)
+        statelessInitialClose(data, profile, from, TransportError.CONNECTION_REFUSED, now) // as for a full accept queue below
         return false
     }
     if (acceptBacklog() >= config.acceptQueue) {
@@ -100,10 +100,10 @@ internal fun EndpointCore.admitOne(
     // both limits at once, atomically across the group's loops; the slot goes back below unless a connection takes it
     val fromIp = slots.acquire(ipKey, config.maxConnections, config.maxConnectionsPerIp)
     if (fromIp < 0) {
-        initialsDropped++
         refusedLimits++
         val perIp = fromIp == ConnectionSlots.PER_IP_FULL
         refused(from, if (perIp) RefusalReason.PerIpLimit else RefusalReason.ConnectionLimit, now)
+        statelessInitialClose(data, profile, from, TransportError.CONNECTION_REFUSED, now)
         // behind NAT or a proxy many clients share an address: say why they are refused, at most once per 5 minutes
         if (fromIp == ConnectionSlots.PER_IP_FULL && slots.perIpWarningDue(now.nanos)) {
             config.logger.emit(LogLevel.Warn) {

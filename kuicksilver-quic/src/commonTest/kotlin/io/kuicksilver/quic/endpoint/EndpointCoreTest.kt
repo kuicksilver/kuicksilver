@@ -548,13 +548,15 @@ class EndpointCoreTest {
         assertEquals(0, cid[1].toInt())
     }
 
-    @Test fun maxConnectionsDropsNewInitials() {
+    @Test fun maxConnectionsRefusesNewInitials() {
         val srv = server(maxConnections = 1)
         val cep = clientEndpoint()
         assertNotNull(feed(srv, firstInitial(cep.connect(clientConfig(), a2, now)), a1))
         assertNull(feed(srv, firstInitial(cep.connect(clientConfig(), a2, now)), InetSocketAddress("10.0.0.9", 9)))
         assertEquals(1, srv.connectionCount)
-        assertTrue(stateless(srv).isEmpty())
+        assertEquals(1, stateless(srv).size, "CONNECTION_REFUSED (RFC 9000 section 5.2.2)")
+        assertEquals(1L, srv.stats.connectionsRefusedLimits)
+        assertEquals(0L, srv.stats.initialsDropped)
     }
 
     /** Two loops' cores sharing a group's slots, a limit of one connection per address. */
@@ -575,7 +577,7 @@ class EndpointCoreTest {
     }
 
     /**
-     * `maxConnectionsPerIp` over two cores of a group: the second connection of an address is dropped on the other loop too,
+     * `maxConnectionsPerIp` over two cores of a group: the second connection of an address is refused on the other loop too,
      * and the slot comes back when the first connection is removed.
      */
     @Test fun negative_sharedSlotsBoundTheGroup() {

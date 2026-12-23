@@ -6674,14 +6674,15 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.dropD
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.handshakeBufferBytesTriggersRetry
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.initialWhileAcceptQueueFullIsRefusedStatelessly
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.maxConnectionLifetimeClosesWithNoError
-kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.maxConnectionsPerIpDrops
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_aFailedSetUpDoesNotStopTheBatch
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_admitRetryForValidatedAttemptRejected
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_inflightHandshakeRetry
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_initialQueueCap
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_limitRefusalsAreRateLimited
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_noTokenHandlerDoesNotValidate
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_refusalIsAmplificationLimited
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_theHardLimitsRefuseStatelessly
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.perIpLimitWarnsAtMostOncePerFiveMinutes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.processPendingHonoursMax
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.reflectiveSourcePortsDropped
@@ -6718,7 +6719,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.gr
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.initialDatagramBelow1200Ignored
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.initialFromSourcePortZeroDropped
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.issuedConnectionIdsKeepFormatAndRoutingByte
-kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.maxConnectionsDropsNewInitials
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.maxConnectionsRefusesNewInitials
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.negative_aServerConnectionIgnoresVersionNegotiation
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.negative_clientIdThatKeepsCollidingFailsTheConnect
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.EndpointCoreTest.negative_initialOnPreferredSocketIsDropped

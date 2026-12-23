@@ -27,9 +27,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>122 controls in 47 test classes</summary>
+<details><summary>124 controls in 47 test classes</summary>
 
-- `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`
+- `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`, `negative_limitRefusalsAreRateLimited`, `negative_theHardLimitsRefuseStatelessly`
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
 - `CidGapsTest`: `negative_allowMultipleIssuesUpToThePeerLimit`, `negative_preferredAddressCidIsAdoptedOnceWithinTheLimit`, `negative_retiredLocalIdsLeaveTheRegistryAtTheCap`, `negative_retirementBacklogBoundary`

@@ -837,6 +837,7 @@
 3.7 negative_lb_key_wrong_kind
 3.10 negative_lengthMismatchWithEndpointRejected
 3.10 negative_lengthsBeyondBuffersAreRejected
+3.2 negative_limitRefusalsAreRateLimited
 3.29 negative_literalReadAsAQueryPairIsRejected
 3.29 negative_localhostNamesAreLoopbackAndNeverLookedUp
 3.25 negative_localhostNamesAreLoopbackWhateverTheResolver
@@ -1322,6 +1323,7 @@
 3.10 negative_theFinalSizeOfARetiredStreamHoldsHoweverItEnded
 3.16 negative_theFirstLostPacketAcknowledgedAfterAllDisprovesTheBlackHole
 3.1 negative_theFlightIsBroughtForwardOnlyOnce
+3.2 negative_theHardLimitsRefuseStatelessly
 3.20.1 negative_theHeldEndIsOverWithinTwoCloseWaitsWhenTheLockStaysTaken
 3.20.1 negative_theHeldTransportEndsAtTheCloseWait
 3.2 negative_theHostListIsBounded

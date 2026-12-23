@@ -12,20 +12,27 @@ import io.kuicksilver.quic.AdmissionDecision
 import io.kuicksilver.quic.CapturingLogger
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.ConnectionAttempt
+import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.ConnectionState
+import io.kuicksilver.quic.CoreFixtures
+import io.kuicksilver.quic.EndpointCore
 import io.kuicksilver.quic.LeakTrackingCrypto
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.NullCryptoProvider
 import io.kuicksilver.quic.PacketBatch
+import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.core.AddressClass
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
 import io.kuicksilver.quic.wire.PacketType
 import io.kuicksilver.tls.KslQuicCrypto
 import io.kuicksilver.tls.TlsRole
+import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -362,29 +369,67 @@ class AdmissionTest {
         }
     }
 
-    @Test fun maxConnectionsPerIpDrops() {
-        val rec = Recording()
+    /**
+     * RFC 9000 section 5.2.2: "If a server refuses to accept a new connection, it SHOULD send an Initial packet containing a
+     * CONNECTION_CLOSE frame with error code CONNECTION_REFUSED": a client over `maxConnectionsPerIp` or `maxConnections`
+     * is told at once, statelessly, and the policy is not asked.
+     */
+    @Test fun negative_theHardLimitsRefuseStatelessly() {
+        for (perIp in listOf(true, false)) {
+            val rec = Recording()
+            val p =
+                EndpointPair(crypto = KslQuicCrypto) {
+                    admission = rec
+                    if (perIp) maxConnectionsPerIp = 4 else maxConnections = 4
+                }
+            p.use { _ ->
+                val held = List(4) { p.connect() }
+                assertTrue(p.runUntil { held.all { it.state == ConnectionState.Confirmed } }, "four clients of one address are served")
+                assertEquals(1, rec.attempts[1].connectionsFromAddress)
+                val asked = rec.attempts.size
+                val fifth = p.connect()
+                assertTrue(p.runUntil(200.milliseconds) { p.closed(fifth) != null }, "refused within a round trip (perIp $perIp)")
+                val lost = assertIs<QuicException.ConnectionLost.TransportClosed>(p.closed(fifth))
+                assertEquals(TransportError.CONNECTION_REFUSED, lost.code)
+                assertEquals(4, p.server.connectionCount)
+                assertEquals(asked, rec.attempts.size, "the hard limits are checked before admit")
+                val st = p.server.stats
+                assertTrue(st.connectionsRefusedLimits >= 1, "$st")
+                assertEquals(0L, st.initialsDropped, "refused with an answer, not dropped: $st")
+                if (perIp) {
+                    val other = p.connect()
+                    p.clientSource = InetSocketAddress("10.0.0.77", 40000)
+                    assertTrue(p.runUntil { other.state == ConnectionState.Confirmed }, "another address is not affected")
+                    p.clientSource = p.clientAddr
+                }
+                p.server
+                    .connections()
+                    .first()
+                    .let { p.remove(p.server, it) }
+                val sixth = p.connect()
+                assertTrue(p.runUntil { sixth.state == ConnectionState.Confirmed }, "a removed connection frees its slot")
+            }
+        }
+    }
+
+    /** The refusal of a hard limit answers a spoofable datagram: far below 3x the Initial and under the stateless rate limits. */
+    @Test fun negative_limitRefusalsAreRateLimited() {
         val p =
             EndpointPair {
-                admission = rec
-                maxConnectionsPerIp = 2
+                maxConnections = 4
+                expert { statelessPerAddressPerSecond = 2 }
+                expert { statelessTotalPerSecond = 3 }
             }
         p.use { _ ->
-            val ip = InetSocketAddress("10.9.9.9", 1)
-            val same = (0 until 3).map { InetSocketAddress("10.9.9.9", 1000 + it) }
-            assertNotNull(p.feed(p.server, firstInitial(p), same[0]))
-            assertNotNull(p.feed(p.server, firstInitial(p), same[1]))
-            assertNull(p.feed(p.server, firstInitial(p), same[2]))
-            assertEquals(2, p.server.connectionCount)
-            assertEquals(1L, p.server.stats.initialsDropped)
-            assertEquals(2, rec.attempts.size, "the per-IP limit is checked before admit")
-            assertEquals(1, rec.attempts[1].connectionsFromAddress)
-            assertNotNull(p.feed(p.server, firstInitial(p), InetSocketAddress("10.9.9.10", 1)), "another IP is not affected")
-            p.server.connections().first { it.remoteAddressForTest == same[0] }.let {
-                it.close(0, "", p.now)
-                p.remove(p.server, it)
-            }
-            assertNotNull(p.feed(p.server, firstInitial(p), ip), "a removed connection frees its IP slot")
+            repeat(4) { p.server.slots.acquireUnchecked() } // the endpoint is full
+            for (i in 0 until 8) assertNull(p.feed(p.server, firstInitial(p), addr(if (i < 5) 1 else i)))
+            val answers = p.stateless(p.server)
+            assertEquals(3, answers.size, "two to one address, three in all")
+            assertTrue(answers.all { packetType(it) == PacketType.Initial && 3 * it.size <= 1200 }, "${answers.map { it.size }}")
+            assertEquals(5L, p.server.stats.statelessRateLimited)
+            assertEquals(8L, p.server.stats.connectionsRefusedLimits)
+            assertEquals(0, p.server.connectionCount)
+            assertEquals(4, p.server.slots.total, "a refused Initial takes no slot")
         }
     }
 
@@ -504,7 +549,8 @@ class AdmissionTest {
                 observability { logger = capture }
             }
         p.use { _ ->
-            assertNotNull(p.feed(p.server, firstInitial(p), InetSocketAddress("10.9.9.9", 1)))
+            // the address holds its one connection
+            p.server.slots.acquire(AddressClass.ipKey(InetSocketAddress("10.9.9.9", 1)), Int.MAX_VALUE, null)
             assertNull(p.feed(p.server, firstInitial(p), InetSocketAddress("10.9.9.9", 2)))
             assertEquals(
                 listOf(

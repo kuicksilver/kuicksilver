@@ -875,8 +875,8 @@ public class EndpointCore internal constructor(
 
     /**
      * Decides up to [max] queued client Initials: a duplicate of a connection created meanwhile is routed to it;
-     * a forged or expired Retry token is refused with INVALID_TOKEN; a full accept queue is refused with CONNECTION_REFUSED;
-     * the hard limits `maxConnections` and `maxConnectionsPerIp` drop; then [QuicEndpointConfig.Builder.admission] decides. Returns the number of connections created.
+     * a forged or expired Retry token is refused with INVALID_TOKEN; a full accept queue, `maxConnections` and
+     * `maxConnectionsPerIp` refuse with CONNECTION_REFUSED; then [QuicEndpointConfig.Builder.admission] decides. Returns the number of connections created.
      * A connection that cannot be set up (its TLS session, its keys) costs its own Initial, refused with CONNECTION_REFUSED:
      * the call goes on with the next one and never throws for it.
      * The runtime calls it after every receive batch; what it leaves waits for the next one.
