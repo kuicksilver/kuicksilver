@@ -983,6 +983,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor engines on the JVM: an application packed into one jar with a version of its own in the manifest starts. The check
   of the Ktor version reads `Implementation-Version` only where `Implementation-Title` names the Ktor artifact; before, it
   took the application's version for Ktor's and refused to start unless `kuicksilver.ktor.versionCheck` was off.
+- TCP sockets of the Ktor engines: a connection ends in order (a FIN) only when the application ended its output and all of
+  it was sent; output that stopped any other way (a cancelled handler, a server stop whose grace period ended, a close
+  whose bound dropped the rest) ends with a reset, on Kotlin/Native and the JVM alike. A body delimited by the
+  connection's close counts as complete unless the connection reports an error (RFC 9112 section 8).
 
 ### Security
 

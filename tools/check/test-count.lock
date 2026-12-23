@@ -3562,6 +3562,15 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CloseWhileWr
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CloseWhileWritingTest.negative_anAbortUnderARunningWriteLeavesTheStreamWhole
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CloseWhileWritingTest.negative_closeWhileAWriteWaitsForRoomEndsItAsClosed
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CloseWhileWritingTest.tlsCloseSendsEverythingQueuedBeforeCloseNotify
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CutOutputTest.aCancellationAfterTheEndKeepsTheCleanEnd
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CutOutputTest.aCloseWithNothingLeftIsACleanEnd
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CutOutputTest.aSocketWithoutOutputEndsInOrder
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CutOutputTest.negative_aCancelledWriteLoopEndsWithAReset
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CutOutputTest.negative_aCloseCancelledWhileItDrainsEndsWithAReset
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CutOutputTest.negative_aCloseThatDropsTheRestEndsWithAReset
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CutOutputTest.negative_aSocketWhoseJobIsCancelledEndsWithAReset
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CutOutputTest.negative_outputCancelledByTheApplicationEndsWithAReset
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.CutOutputTest.outputTheApplicationEndedIsACleanEndAndTheOtherDirectionGoesOn
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.EngineSelectorTest.socketClosedWhileTheSelectorIsIdleIsReleased
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.negative_elementsSurviveEmptyElementsOwsAndLineSplits
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.negative_emptyListsHaveNoElements
@@ -4285,6 +4294,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.g
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.handshakeFailureClosesOnlyThatConnection
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.identityTurnsPortConnectorIntoTls
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.keepAliveTwoRequests
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_aResponseCutByTheStopDoesNotEndAsComplete
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_aThrowingLoggerDoesNotStopTheListener
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_gracefulStopWaitsForALargeResponseInFlight
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_ipv6ConnectorListensOnItsAddressOnly

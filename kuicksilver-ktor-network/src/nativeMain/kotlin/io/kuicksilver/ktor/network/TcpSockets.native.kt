@@ -482,6 +482,12 @@ internal class NativeTcpSocket(
     /** Set once the connection ends with a reset ([reset]): no shutdown may then send a FIN ahead of it. */
     private val resetFlag = AtomicBoolean(false)
 
+    /**
+     * The application ended its output and the write loop sent all of it: only then does the connection end with a FIN. A
+     * write loop that ended any other way (failed, cancelled, never started) leaves a cut stream, which ends with a reset.
+     */
+    @Volatile private var outputEnded = false
+
     /** Bytes the kernel has taken from the write loop ([bytesSent]): the progress of a drain. */
     val bytesWritten = AtomicLong(0L)
     private val actualCloseFlag = AtomicBoolean(false)
@@ -554,7 +560,7 @@ internal class NativeTcpSocket(
                 val bound = closeTimeout
                 // bounded, as on the JVM: a peer that stops reading would hold the drain, and with it the descriptor, as long
                 // as it likes. Past the bound the write loop is cancelled: what is unsent in the application's channel is
-                // dropped, and the socket closes as after any writer
+                // dropped, and the connection ends with a reset, as after any output that was cut
                 if (drain != null) {
                     if (bound == null) {
                         drain.join()
@@ -611,8 +617,8 @@ internal class NativeTcpSocket(
     /**
      * Ends the connection with a reset: `SO_LINGER` 0, then closed with the loops cancelled and no shutdown, so the
      * descriptor's close sends a reset instead of a FIN and the kernel drops what was unsent. The peer sees an error, not
-     * the end of a stream that was cut. A failed write loop ends by itself with its failure ([cancelWriteLoop] false): a
-     * cancellation would hide that failure from the application's channel. Nothing is set on a descriptor the socket has
+     * the end of a stream that was cut. A write loop that failed or was cancelled ends by itself ([cancelWriteLoop] false):
+     * a cancellation would hide a failure from the application's channel. Nothing is set on a descriptor the socket has
      * already released (its number may belong to another socket by now). Returns why `SO_LINGER` 0 could not be set, if
      * it could not: the socket is closed all the same.
      */
@@ -776,6 +782,9 @@ internal class NativeTcpSocket(
                     }
                 }
                 channel.closedCause?.let { throw it }
+                // the end of the output, while this loop still holds the descriptor
+                outputEnded = true
+                if (!resetFlag.load() && !aborted) tcpShutdown(descriptor, TCP_SHUT_WR)
             } catch (e: Throwable) {
                 // a send error, or the application's channel failed (a handler that threw mid-response): the stream is cut,
                 // and a FIN would end it as if complete (a peer reading a close-delimited body to the end would take the cut
@@ -800,7 +809,9 @@ internal class NativeTcpSocket(
             } finally {
                 room.cancel()
             }
-        }.apply { invokeOnCompletion { if (!resetFlag.load() && !aborted) tcpShutdown(descriptor, TCP_SHUT_WR) } }
+            // cancelled, also before it started, by the socket's job, a close past its bound or the application (whose channel
+            // may end with a cancellation): the stream is cut as after a failure, which has reset the connection already
+        }.apply { invokeOnCompletion { if (!outputEnded) reset(cancelWriteLoop = false) } }
 
     /**
      * The read loop's wait for data: a READ select, given up after [readRecheck] (when set) so the loop tries the receive
@@ -913,7 +924,10 @@ internal class NativeTcpSocket(
         // once the selector closed its own ([closeLastReference]).
         val spare = if (local == null) tcpDupForClose(descriptor) else null
         return try {
-            if (!resetFlag.load() && !aborted) tcpShutdown(descriptor, TCP_SHUT_RDWR)
+            if (!resetFlag.load() && !aborted) {
+                // the loops' end and this close can run before the write loop's own handler asks for the reset
+                if (readerJob.load() != null && !outputEnded) tcpLingerZero(descriptor) else tcpShutdown(descriptor, TCP_SHUT_RDWR)
+            }
             null
         } catch (cause: Throwable) {
             cause

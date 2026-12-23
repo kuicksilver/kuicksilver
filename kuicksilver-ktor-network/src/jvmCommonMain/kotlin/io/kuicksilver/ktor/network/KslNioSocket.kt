@@ -69,7 +69,8 @@ import kotlin.time.Duration.Companion.seconds
  * does), and then the ktor socket is closed, which closes the descriptor once its reader has ended; when the writer had ended
  * already, at once. The drain is bounded by [closeTimeout] when one is set: past it the writer is cancelled. A writer that is cancelled (by that bound or
  * by the socket's job) or fails (a reset, or a failed channel) closes the descriptor itself, so a socket never stays open
- * behind a stalled write; a failed one with a reset, so the peer sees the stream cut, not ended.
+ * behind a stalled write, and with a reset, so the peer sees the stream cut, not ended: a FIN goes out only for output the
+ * application ended and the writer sent in full.
  * Writing after [close] fails with an IOException, as with ktor's sockets. The local and remote addresses are taken at
  * construction and stay readable after [close].
  *
@@ -119,6 +120,9 @@ internal class KslNioSocket(
 
     /** Set by [abort] before it cancels the writer: the writer then ends without shutting the output down. */
     @Volatile private var aborted = false
+
+    /** The application ended its output and the writer sent all of it: only then does the connection end with a FIN. */
+    @Volatile private var outputEnded = false
 
     @Volatile private var writer: ReaderJob? = null
 
@@ -283,9 +287,9 @@ internal class KslNioSocket(
         val job = delegate.reader(Dispatchers.IO + CoroutineName("ksl-tcp-writer"), channel) { writeLoop(this.channel) }
         writeChannel = channel
         writer = job
-        // cancelled (the socket's job, or close()'s bound): nothing will drain the rest, release the descriptor; a failed writer
-        // closed it already (writeLoop), since `reader` completes its job normally after a failure
-        job.job.invokeOnCompletion { cause -> if (cause != null) closeDescriptor() }
+        // cancelled (the socket's job, or close()'s bound), maybe before it started: nothing will drain the rest, release the
+        // descriptor; a failed writer closed it already (writeLoop), since `reader` completes its job normally after a failure
+        job.job.invokeOnCompletion { cause -> if (cause != null) cutOff() }
         inAttachForTest?.invoke()
         // a close() between the check above and the assignment found no write loop to end (as in attachForReading): this
         // one ends it. Left running, the loop waited on the application's channel for good, and the socket's job, whose
@@ -332,18 +336,7 @@ internal class KslNioSocket(
                     }
                 }
             }
-        } catch (e: Throwable) {
-            // a reset, another I/O error, or the application's channel failed (a handler that threw mid-response): `reader`
-            // closes the channel with it (the application's writes fail) and completes the job normally, so the descriptor
-            // is closed here, with a reset (SO_LINGER 0) as abort() does: a FIN would end the stream as if complete, and a
-            // peer reading to the end of a close-delimited body would take the cut one for the whole
-            if (e !is CancellationException) {
-                runCatching { nio.setOption(StandardSocketOptions.SO_LINGER, 0) }
-                closeDescriptor()
-            }
-            throw e
-        } finally {
-            selectable.interestOp(SelectInterest.WRITE, false)
+            outputEnded = true
             // an aborted socket ends with the reset of its close: a FIN first would reach the peer as a clean end
             if (!aborted) {
                 try {
@@ -352,7 +345,23 @@ internal class KslNioSocket(
                 } catch (_: IOException) {
                 }
             }
+        } catch (e: Throwable) {
+            // a reset, another I/O error, the application's channel failed (a handler that threw mid-response, or was
+            // cancelled) or this writer was cancelled: `reader` closes the channel with it (the application's writes fail)
+            // and completes the job normally unless it was cancelled itself, so the descriptor is closed here, with a reset
+            // as abort() does: a FIN would end the stream as if complete, and a peer reading to the end of a close-delimited
+            // body would take the cut one for the whole
+            cutOff()
+            throw e
+        } finally {
+            selectable.interestOp(SelectInterest.WRITE, false)
         }
+    }
+
+    /** Closes the descriptor after a writer that did not end the output: with a reset (`SO_LINGER` 0) unless it had ended. */
+    private fun cutOff() {
+        if (!outputEnded) runCatching { nio.setOption(StandardSocketOptions.SO_LINGER, 0) }
+        closeDescriptor()
     }
 
     /**
