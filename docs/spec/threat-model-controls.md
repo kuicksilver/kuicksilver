@@ -118,8 +118,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>152 controls in 50 test classes</summary>
+<details><summary>156 controls in 51 test classes</summary>
 
+- `(no test)`: `negative_aLeafNotValidYetIsNotYetValidWithItsAlert`, `negative_anExpiredIntermediateIsExpired`, `negative_anExpiredLeafIsExpiredWithItsAlert`, `negative_theSubjectInAMessageChoosesNoReason`
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
 - `CertificatePemTest`: `negative_certificateWithBytesAfterItFailsOnItsFields`, `negative_parsePemRejectsBytesAfterTheCertificate`

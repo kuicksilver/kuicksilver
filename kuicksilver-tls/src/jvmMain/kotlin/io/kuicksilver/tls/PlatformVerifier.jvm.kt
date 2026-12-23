@@ -10,7 +10,6 @@ import java.security.cert.CertPathValidatorException
 import java.security.cert.CertStore
 import java.security.cert.CertificateEncodingException
 import java.security.cert.CertificateException
-import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateFactory
 import java.security.cert.CollectionCertStoreParameters
 import java.security.cert.PKIXBuilderParameters
@@ -130,13 +129,13 @@ internal object JvmTrust {
                     val asked = path.toTypedArray()
                     if (role == TlsRole.Client) base.checkServerTrusted(asked, authType) else base.checkClientTrusted(asked, authType)
                 } catch (e: CertificateException) {
-                    return rejected(reasonOf(e))
+                    return rejected(trustRefusalReason(e))
                 }
             }
             val built = path.map { Certificate(it.encoded) } + Certificate(anchor.trustedCert.encoded)
             PlatformVerdict(VerifyResult.Accepted(built), built)
         } catch (e: CertPathValidatorException) {
-            rejected(reasonOf(CertificateException(e)))
+            rejected(trustRefusalReason(CertificateException(e)))
         } catch (_: GeneralSecurityException) {
             rejected(VerifyReason.UnknownIssuer)
         }
@@ -202,7 +201,7 @@ internal object JvmTrust {
             val built = validatedPath(tm, x509)
             PlatformVerdict(VerifyResult.Accepted(built ?: listOf(Certificate(x509[0].encoded))), built)
         } catch (e: CertificateException) {
-            PlatformVerdict(VerifyResult.Rejected(reasonOf(e)), null)
+            PlatformVerdict(VerifyResult.Rejected(trustRefusalReason(e)), null)
         }
     }
 
@@ -242,29 +241,6 @@ internal object JvmTrust {
     }
 
     @Volatile private var lastAnchors: Pair<List<X509Certificate>, Set<TrustAnchor>>? = null
-
-    internal fun reasonOf(e: CertificateException): VerifyReason {
-        val cause =
-            generateSequence<Throwable>(
-                e,
-            ) { it.cause }.firstOrNull { it is CertPathValidatorException } as? CertPathValidatorException
-        return when {
-            e is CertificateExpiredException || cause?.reason == CertPathValidatorException.BasicReason.EXPIRED -> VerifyReason.Expired
-
-            cause?.reason == CertPathValidatorException.BasicReason.NOT_YET_VALID -> VerifyReason.NotYetValid
-
-            cause?.reason == CertPathValidatorException.BasicReason.REVOKED -> VerifyReason.Revoked
-
-            cause?.reason == CertPathValidatorException.BasicReason.UNDETERMINED_REVOCATION_STATUS -> VerifyReason.UnknownRevocationStatus
-
-            cause?.reason == CertPathValidatorException.BasicReason.INVALID_SIGNATURE -> VerifyReason.BadSignature
-
-            e.message?.contains("Pin verification failed") == true -> VerifyReason.PinMismatch(emptyList())
-
-            // Android NSC pin-set
-            else -> VerifyReason.UnknownIssuer
-        }
-    }
 }
 
 /** Migration from `https { trustManager = ... }`: the given manager decides trust; the name is still checked by the shared matcher. */

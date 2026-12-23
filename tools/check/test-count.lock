@@ -8315,6 +8315,15 @@ kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.SecretsJvmTest.negative_keylogFil
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.SharedServerContextStressJvmTest.sessionsReloadsAndEvictionsAtOnce
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.SharedServerContextStressJvmTest.sessionsWithIdentityAndClientCaReloadsAtOnce
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.TlsHandshakeDeadlineRaceTest.negative_aHandshakeCompletedAsItsDeadlineFiresIsAConnection
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.TrustRefusalTest.aCycleOfCausesEnds
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.TrustRefusalTest.aDateBelowTheValidatorsVerdictIsNotThePeers
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.TrustRefusalTest.negative_aLeafNotValidYetIsNotYetValidWithItsAlert
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.TrustRefusalTest.negative_anExpiredIntermediateIsExpired
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.TrustRefusalTest.negative_anExpiredLeafIsExpiredWithItsAlert
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.TrustRefusalTest.negative_theSubjectInAMessageChoosesNoReason
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.TrustRefusalTest.theDateExceptionsThemselves
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.TrustRefusalTest.thePlatformsPolicyRefusals
+kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.TrustRefusalTest.theValidatorsOtherReasons
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.fuzz.CampaignTableTest.aCorpusInputNamedByTheSha1OfItsBytesPasses
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.fuzz.CampaignTableTest.aWellFormedTablePasses
 kuicksilver-tls/src/jvmTest	io.kuicksilver.tls.fuzz.CampaignTableTest.negative_aCorpusInputWhoseBytesChangedUnderItsNameFails

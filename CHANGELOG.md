@@ -169,6 +169,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS, Android and JVM: why the platform's trust manager refused a chain is read from the exceptions it throws, not from
+  the words of the message. On Android an expired or not yet valid certificate now fails with `VerifyReason.Expired` or
+  `NotYetValid` and the alert `certificate_expired` (RFC 9846 section 6.2), a revoked one with `Revoked`; they were
+  `UnknownIssuer`. A certificate's own text, its subject for example, has no say in the reason on either platform.
 - TLS: `Certificate.matchesHost` no longer drops a trailing dot from a certificate's dNSName entry. It now gives the answer
   a new handshake with that host would give for every certificate, which a connection used for a further host must meet
   (RFC 9113 section 9.1.1): no host matched only there any more.
