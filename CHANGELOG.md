@@ -1205,6 +1205,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   clients reached a server bound to IPv4 (on Android their TCP connections are now closed as they are accepted). For both
   families leave `host` out of a `tlsConnector { }` or `plainConnector { }`, or set `"::"`. `QuicEndpoint.bind`,
   `Http3Endpoint.bind` and `DatagramIo.open` on `0.0.0.0` stay dual-stack.
+- `loops` above 1 without a usable accelerated socket: the `UnsupportedOperationException` of `bind` (and the Ktor server's
+  "HTTP/3 is not served" line) ends with the reason, and no line about a fallback to the portable socket is logged, which
+  several loops do not have. An address that does not resolve is an `IOException`, as a port in use is.
 
 ### Security
 

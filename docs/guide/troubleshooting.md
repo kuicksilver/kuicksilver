@@ -540,8 +540,10 @@ no nonce may repeat across restarts (draft section 9.6), so give it a `QuicLbNon
 
 Since 0.3.0 `loops > 1` runs on every platform: where the kernel does not balance `SO_REUSEPORT` sockets (macOS, iOS,
 Windows) or with a custom `io`, the loops share one socket ([QUIC: Several loops on one port](quic.md#several-loops-on-one-port)).
-`bind` still throws "loops > 1 needs the accelerated transport" where the accelerated socket cannot open (a sandbox
-that refuses `bind`, a platform without `ksl_udp`) and no `io` is given: use `loops = 1` there (Ktor server:
+`bind` still throws "loops > 1 needs the accelerated transport, which cannot serve ..." where the accelerated socket cannot
+be used and no `io` is given; the message ends with the reason: the socket is unavailable in this process (a sandbox that
+refuses `bind`, a platform without `ksl_udp`), the system grants it no Don't Fragment, or an older `libksl`
+(`kuicksilver.native.path`) cannot open a Ktor connector's `0.0.0.0` for IPv4 alone (load the matching one). Otherwise use `loops = 1` there (Ktor server:
 `http3 { endpoint { loops = 1 } }`), or several processes behind a QUIC-aware load balancer (a QUIC-LB one: [QUIC: Behind a load balancer](quic.md#behind-a-load-balancer))
 ([Deploying the HTTP/3 server: Connection IDs and several instances](deployment.md#connection-ids-and-several-instances)).
 

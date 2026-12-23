@@ -15,6 +15,7 @@ import io.kuicksilver.quic.CapturingLogger
 import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.DatagramIo
+import io.kuicksilver.quic.KslDatagramIo
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.MemoryDatagramIo
@@ -34,6 +35,7 @@ import io.kuicksilver.quic.endpoint.QuicLbFixtures
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.KslQuicCrypto
+import io.kuicksilver.tls.KslUdpSocket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -50,6 +52,7 @@ import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -250,11 +253,76 @@ class LoopGroupTest {
             }
         }
 
-    /** No accelerated socket for a group (none here, or one the system gave no DF and that is not used): the error names DF. */
-    @Test fun loopsAboveOneWithoutTheAcceleratedSocketNamesDontFragment() =
+    /** Binds the group of [config] on [local] with accelerated sockets that are not granted [withheld]; what it fails with. */
+    private suspend fun bindFailure(
+        local: InetSocketAddress,
+        withheld: Int = 0,
+        configure: QuicEndpointConfig.Builder.() -> Unit = {},
+    ): Pair<Throwable, List<String>> {
+        val log = CapturingLogger()
+        val real = KslDatagramIo.socketOpener
+        KslDatagramIo.socketOpener = { a, f, failed -> real(a, f and withheld.inv(), failed) }
+        KslDatagramIo.resetFallbackWarningForTest() // once per process: a line of this bind must not go unseen
+        try {
+            val used = configWith(log).toBuilder().apply(configure).build()
+            val e = assertFails { QuicEndpoint.bind(local, used).closeAndJoin() }
+            return e to log.lines.map { it.message }
+        } finally {
+            KslDatagramIo.socketOpener = real
+            KslDatagramIo.resetFallbackWarningForTest()
+        }
+    }
+
+    /** A group without a socket fails with the reason it got none, and logs no fallback, for it has none. */
+    @Test fun loopsAboveOneWithoutTheAcceleratedSocketNamesTheReason() =
         runBlocking {
-            val e = assertFailsWith<UnsupportedOperationException> { LoopGroup.bindWith(serverAddr, config) { null } }
-            assertTrue("Don't Fragment" in e.message!!, e.message)
+            val loopback = InetSocketAddress("127.0.0.1", 0)
+            val wildcard = InetSocketAddress("0.0.0.0", 0)
+            val prefix = "loops > 1 needs the accelerated transport, which cannot serve "
+
+            val reasons = ArrayList<String>()
+            val realReason = KslDatagramIo.unsupportedReason
+            KslDatagramIo.unsupportedReason = { "probe refused" }
+            try {
+                val (e, lines) = bindFailure(loopback)
+                assertTrue(assertIs<UnsupportedOperationException>(e).message!!.startsWith(prefix), e.message)
+                assertEquals(emptyList(), lines)
+                reasons += e.message!!.substringAfter(": ")
+            } finally {
+                KslDatagramIo.unsupportedReason = realReason
+            }
+            if (KslUdpSocket.supported) {
+                val noDf = bindFailure(loopback, withheld = KslUdpSocket.DF)
+                val noInet = bindFailure(wildcard, withheld = KslUdpSocket.INET) { wildcardIpv4Only = true }
+                for ((e, lines) in listOf(noDf, noInet)) {
+                    assertTrue(assertIs<UnsupportedOperationException>(e).message!!.startsWith(prefix), e.message)
+                    assertEquals(emptyList(), lines)
+                    reasons += e.message!!.substringAfter(": ")
+                }
+                assertEquals("the system granted the accelerated UDP socket no Don't Fragment", reasons[1])
+                assertEquals("the loaded libksl cannot open 0.0.0.0 for IPv4 alone", reasons[2])
+            }
+            assertEquals("the accelerated UDP socket is unavailable in this process (probe refused)", reasons[0])
+        }
+
+    /** An address that does not resolve and a refused bind are an IOException, not a missing transport. */
+    @Test fun negative_aGroupOnAnAddressItCannotBindFailsWithTheBindsError() =
+        runBlocking<Unit> {
+            if (!KslUdpSocket.supported) return@runBlocking
+            val real = KslDatagramIo.addressResolver
+            KslDatagramIo.addressResolver = { null }
+            try {
+                val (e, _) = bindFailure(InetSocketAddress("127.0.0.1", 0))
+                assertTrue("could not be resolved" in assertIs<IOException>(e).message!!, e.message)
+            } finally {
+                KslDatagramIo.addressResolver = real
+            }
+            val held = KslDatagramIo.open(InetSocketAddress("127.0.0.1", 0))!!
+            try {
+                assertIs<IOException>(bindFailure(InetSocketAddress("127.0.0.1", held.localAddress.port)).first)
+            } finally {
+                held.close()
+            }
         }
 
     /**
