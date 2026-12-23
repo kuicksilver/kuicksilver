@@ -541,7 +541,8 @@ thread of `Dispatchers.IO` before some stops reach the engine, though:
   where handlers may block all of its threads.
 - **Kotlin/Native:** `stop` and `stopSuspend` both do. Calls have 64 threads of their own there, so handlers that block those
   do not matter, but code that blocks all of `Dispatchers.IO` itself (`withContext(Dispatchers.IO) { … }` around blocking
-  calls) holds both up until it ends, and the stop on SIGTERM with them. The engine's own stop,
+  calls) holds both up until it ends, and the stop on SIGTERM with them; so does a coroutine launched in the
+  `Application`'s scope that blocks its thread. The engine's own stop,
   `server.engine.stop(gracePeriodMillis, timeoutMillis)`, needs no such thread: call it first where that can happen.
 
 A blocked thread cannot be cancelled: once the stop has returned, `start(wait = true)` still waits for the handlers that block.

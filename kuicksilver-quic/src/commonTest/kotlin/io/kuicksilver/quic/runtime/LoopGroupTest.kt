@@ -320,14 +320,17 @@ class LoopGroupTest {
             val real = KslDatagramIo.addressResolver
             KslDatagramIo.addressResolver = { null }
             try {
-                val (e, _) = bindFailure(InetSocketAddress("127.0.0.1", 0))
+                val (e, lines) = bindFailure(InetSocketAddress("127.0.0.1", 0))
                 assertTrue("could not be resolved" in assertIs<IOException>(e).message!!, e.message)
+                assertEquals(emptyList(), lines)
             } finally {
                 KslDatagramIo.addressResolver = real
             }
             val held = KslDatagramIo.open(InetSocketAddress("127.0.0.1", 0))!!
             try {
-                assertIs<IOException>(bindFailure(InetSocketAddress("127.0.0.1", held.localAddress.port)).first)
+                val (e, lines) = bindFailure(InetSocketAddress("127.0.0.1", held.localAddress.port))
+                assertIs<IOException>(e)
+                assertEquals(emptyList(), lines)
             } finally {
                 held.close()
             }

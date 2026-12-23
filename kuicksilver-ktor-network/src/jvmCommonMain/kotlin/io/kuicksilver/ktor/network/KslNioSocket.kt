@@ -623,7 +623,8 @@ internal fun ktorAddress(address: java.net.SocketAddress?): SocketAddress {
  * selector with nothing pending waits on its queue and never selects again until the next interest. Its socket stayed
  * open behind the closed channel: an aborted connection sent no reset and no FIN (the peer waited for ever), and a closed
  * one kept its descriptor (its peer's writes were still taken). A listener closed on an idle selector after an accept
- * was given up refused connections at once when tried (ktor's server socket), so [KslNioServerSocket] does not ask for it.
+ * was given up refused connections at once when tried (ktor's server socket); who needs its descriptor gone waits for that
+ * ([KslNioServerSocket.released]).
  *
  * The selection is asked for with an interest that is ready at once: WRITE on a new datagram channel (the sink of a pipe
  * where none can be opened, see [openWaker]). Requests are coalesced per selector: one round runs at a time, and a request

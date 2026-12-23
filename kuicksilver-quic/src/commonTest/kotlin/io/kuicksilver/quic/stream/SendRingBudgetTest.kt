@@ -190,16 +190,14 @@ class SendRingBudgetTest {
         assertTrue(budget.bytes <= (1L shl 20) + 4 * 4 * 41L * chunk, "allocation ${budget.bytes}")
     }
 
-    /** Writes [bytes] to [s] and sends them all; returns the offset they start at. */
+    /** Writes [bytes] to [s] and sends them all. */
     private fun fill(
         s: SendStream,
         bytes: Int,
-    ): Long {
-        val from = s.written
+    ) {
         s.enqueue(ByteArray(bytes), 0, bytes, false)
         val r = SendRange()
         while (s.nextRange(16_384, r)) s.markSent(r.offset, r.length)
-        return from
     }
 
     /**
@@ -211,9 +209,9 @@ class SendRingBudgetTest {
             val budget = SendRingBudget(4L shl 20)
             val other = SendStream(0, StreamPriority.Default, budget)
             if (idle > 0) fill(other, idle)
-            // rings of drained streams keep the connection over its budget to the end
-            val drained = List(4) { SendStream(4L * it + 8, StreamPriority.Default, budget) }
-            if (idle == 0) drained.forEach { fill(it, 1 shl 20) }
+            // four streams that hold what they sent keep the connection over its budget to the end
+            val holding = List(4) { SendStream(4L * it + 8, StreamPriority.Default, budget) }
+            if (idle == 0) holding.forEach { fill(it, 1 shl 20) }
             val s = SendStream(4, StreamPriority.Default, budget)
             fill(s, tail)
             val grown = s.bytesMovedForTest
