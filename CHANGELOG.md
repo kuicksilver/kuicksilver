@@ -192,6 +192,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor server, HTTP/3 and HTTP/1.1: the memory a `respondBytes` holds besides the application's array is bounded: the
   array goes out in pieces of 16 KiB, with about 2 MiB queued at most, as over HTTP/2. The whole array was copied for each
   response and kept until the client had taken it.
+- HTTP/3: a response or a tunnel whose application gives it up (its output cancelled with a cause, a handler cancelled in
+  `respondBytes`) resets its stream with `H3_REQUEST_CANCELLED` at once (RFC 9114 section 4.1.1), also while the client
+  takes nothing of it. The reset waited for the client to take what was under way, and a cancelled `respondBytes` left
+  its stream without an end.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

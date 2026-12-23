@@ -8,6 +8,7 @@
 package io.kuicksilver.http3.runtime
 
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
@@ -23,8 +24,10 @@ import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.receiveAborted
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +35,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.io.IOException
+import kotlinx.io.readString
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -185,15 +190,7 @@ class SendStallTest {
 
     @Test fun negative_aTunnelTheClientTakesNothingOfEndsAtTheBound() {
         open(settings = http3Settings { enableConnectProtocol = true })
-        val connect =
-            listOf(
-                ":method" to "CONNECT",
-                ":protocol" to "websocket",
-                ":scheme" to "https",
-                ":authority" to "server.test",
-                ":path" to "/ws",
-            )
-        val (st, req) = request(connect)
+        val (st, req) = request(WEBSOCKET)
         val tunnel = now { req.acceptConnect() }
         assertStalls(
             st,
@@ -297,7 +294,72 @@ class SendStallTest {
         assertFalse(client.closed.isCompleted)
     }
 
+    /**
+     * An application that cancels its output while the client takes nothing abandons the response at once, not when the
+     * client takes the piece that waits, nor at the bound (RFC 9114 section 4.1.1).
+     */
+    @Test fun negative_anOutputCancelledWhileTheClientTakesNothingResetsAtOnce() {
+        for (cause in listOf(IOException("the source failed"), CancellationException("given up"))) {
+            open(stall = null)
+            val (st, req) = request()
+            val w =
+                now {
+                    val w = req.respond(200)
+                    w.output.writeFully(ByteArray(100_000))
+                    w.output.flush()
+                    w
+                }
+            assertFalse(assertNotNull(st.receiveAborted).isCompleted)
+            now { w.output.cancel(cause) }
+            assertReset(st)
+            val end = scope.async { w.finish() }
+            scheduler.runCurrent()
+            // the application's own failure, not the reset it led to
+            val failure = assertNotNull(end.getCompletionExceptionOrNull(), "a cancelled response passed for a whole one")
+            assertTrue(cause.message!! in failure.toString(), "$failure")
+            pair.close()
+        }
+    }
+
+    /** The same in a tunnel: both its directions end (RFC 9114 section 4.4). */
+    @Test fun negative_aTunnelCancelledWhileTheClientTakesNothingResetsAtOnce() {
+        open(stall = null, settings = http3Settings { enableConnectProtocol = true })
+        val (st, req) = request(WEBSOCKET)
+        val tunnel =
+            now {
+                val t = req.acceptConnect()
+                t.output.writeFully(ByteArray(100_000))
+                t.output.flush()
+                t
+            }
+        now { tunnel.output.cancel(IOException("the session failed")) }
+        assertReset(st)
+        assertEquals(Http3ErrorCode.REQUEST_CANCELLED, now { st.awaitSendStopped() })
+    }
+
+    /** An output cancelled after its end ends nothing: the response already went out in order. */
+    @Test fun aCancelAfterTheEndIsNoAbort() {
+        open()
+        val (st, req) = request()
+        now {
+            val w = req.respond(200)
+            w.output.writeFully("whole".encodeToByteArray())
+            w.finish()
+            w.output.cancel(IOException("late"))
+        }
+        assertFalse(assertNotNull(st.receiveAborted).isCompleted)
+        assertTrue(now { st.input.readBuffer().readString() }.endsWith("whole"))
+    }
+
     private companion object {
+        val WEBSOCKET =
+            listOf(
+                ":method" to "CONNECT",
+                ":protocol" to "websocket",
+                ":scheme" to "https",
+                ":authority" to "server.test",
+                ":path" to "/ws",
+            )
         val STALL = 5.minutes
     }
 }

@@ -1207,9 +1207,29 @@ internal class ResponseWriterImpl(
 
     // ended by the application with a cancellation (ktor's `use` under a cancelled call), the response is reset, never
     // finished with a FIN (KeptCauseWriteChannel)
-    private val keptOutput = KeptCauseWriteChannel(channel)
+    private val keptOutput = KeptCauseWriteChannel(channel, ::outputCancelled)
     override val output: ByteWriteChannel get() = keptOutput
     private var finishing = false
+
+    /** The pump is handing a piece to the stream, which waits for as long as the peer lets nothing go out. Session dispatcher only. */
+    private var sending = false
+
+    /** The application cancelled [output] while the pump was [sending]. Session dispatcher only. */
+    private var cancelledWhileSending = false
+
+    /**
+     * The application cancelled [output]: the response is abandoned now (RFC 9114 section 4.1.1), also when the pump waits
+     * for the peer. It would meet the failure only after the peer took the piece it holds, so a peer that takes nothing
+     * kept the stream open after the application had given it up.
+     */
+    private fun outputCancelled() {
+        if (channel.closedCause == null) return // it ended in order before
+        session.scope.launch {
+            if (!sending || channel.closedCause is SendSideReset) return@launch // the pump meets it, or the owner reset the stream
+            cancelledWhileSending = true
+            request?.abandon() ?: runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
+        }
+    }
 
     /**
      * The bytes of [output] the pump has handed to the QUIC stream so far, each piece counted once the stream's own
@@ -1278,9 +1298,11 @@ internal class ResponseWriterImpl(
                         ) {
                             throw ContentLengthMismatch(declaredLength, sent + n, more = true)
                         }
+                        sending = true
                         st.output.writeFrame(FrameType.DATA, buf, 0, n)
                         session.qlog { it.frameCreated(st.id, FrameType.DATA, n.toLong(), H3Qlog.DATA) }
                         st.output.flush()
+                        sending = false
                         sent += n
                         handed.value = sent
                     }
@@ -1300,8 +1322,10 @@ internal class ResponseWriterImpl(
                     request?.applicationDone()
                 }
             } catch (thrown: Throwable) {
-                val ofApplication = thrown is ApplicationSideFailure
-                val e = if (thrown is ApplicationSideFailure) thrown.failure else thrown
+                // the stream's own failure is then what [outputCancelled] did to it
+                val cancelled = if (cancelledWhileSending && isActive) channel.closedCause else null
+                val ofApplication = thrown is ApplicationSideFailure || cancelled != null
+                val e = cancelled ?: if (thrown is ApplicationSideFailure) thrown.failure else thrown
                 // the pump itself was cancelled (the connection is gone): nothing more goes out
                 if (e is CancellationException && !isActive) throw e
                 // the application's content failed mid-body, a channel cancelled with a CancellationException included: the

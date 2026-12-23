@@ -338,7 +338,16 @@ internal open class H3Response(
 
     override suspend fun respondFromBytes(bytes: ByteArray) {
         val w = start()
-        if (!hasNoContent()) w.output.writeInPieces(bytes)
+        if (!hasNoContent()) {
+            try {
+                w.output.writeInPieces(bytes)
+            } catch (e: Throwable) {
+                // the head is out, and the engine resets only a stream without an answer: the writer resets this one with
+                // H3_REQUEST_CANCELLED (RFC 9114 section 4.1.1), as Ktor's `use` has it do for the other contents
+                w.output.cancel(e)
+                throw e
+            }
+        }
         w.finish()
     }
 

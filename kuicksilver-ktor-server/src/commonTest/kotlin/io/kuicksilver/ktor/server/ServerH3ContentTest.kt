@@ -23,9 +23,13 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.receiveAborted
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -169,6 +173,45 @@ class ServerH3ContentTest {
                         assertEquals(null, ended.await(n + 1).last(), "$method $status")
                     }
                     assertEquals(emptyList(), ran.value)
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * `respondBytes` cancelled while its content waits for the client (an application's own time limit around it): the
+     * response is abandoned after partial processing, so its stream is reset with H3_REQUEST_CANCELLED (RFC 9114 section
+     * 4.1.1), never left without a FIN or a reset.
+     */
+    @Test fun negative_aRespondBytesCancelledMidwayResetsItsStream() =
+        h3ServerTest {
+            val cut = CompletableDeferred<Unit>()
+            val ended = EndedCalls()
+            val (server, port) =
+                tlsServer(configure = { observability { eventListener = ended.listener } }) {
+                    routing {
+                        get("/cut") {
+                            coroutineScope {
+                                // more than the response's channel holds, so it is still writing when it is cancelled
+                                val answer = launch { call.respondBytes(ByteArray(8 shl 20)) }
+                                cut.await()
+                                answer.cancelAndJoin()
+                            }
+                        }
+                        get("/") { call.respondText("ok") }
+                    }
+                }
+            try {
+                h3(port) { c ->
+                    val st = c.rawGet("/cut")
+                    // all the credit the stream has: the head went out, and content after it
+                    withTimeout(10.seconds) { st.input.awaitContent(1024) }
+                    cut.complete(Unit)
+                    assertCancelled(st)
+                    ended.await(1)
+                    val r = withTimeout(10.seconds) { c.request(http3Request("GET", "server.test", "/")) }
+                    assertEquals("ok", r.body.readFullBody().decodeToString())
                 }
             } finally {
                 server.stop(100, 500)
