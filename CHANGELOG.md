@@ -1193,6 +1193,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   resources, as they do with a file given by `-config` or an `application.yaml`. Ktor lays the JVM's system properties
   over a bundled file, and the start failed with "is not a Kuicksilver key". Written in the configuration itself, where
   nothing reads them, they are refused with a message that says where they belong.
+- Ktor server: `tlsConnector { tls { reloadInterval } }` watches the files that connector inherits from an engine
+  `tls { }` without an interval: `pemFiles`, `clientCaFile` and `ocspStaplingFile`. The option was accepted and nothing
+  watched them, so the port kept the first certificate, client CA and OCSP response until a restart. The engine's other
+  ports keep what the engine read. Whether an OCSP response the engine's block names is stapled is also logged when only
+  a connector has the certificate for it, and an interval next to a cleared `identity`, which leaves nothing to watch, is
+  refused.
 
 ### Security
 

@@ -81,9 +81,8 @@ public class ServerTlsConfig internal constructor() {
     internal var identityFiles: Pair<String, String>? = null
         private set
 
-    /** The files of the identity this block inherits from the engine's (a connector's block), watched by the engine's watcher. */
-    internal var inheritedIdentityFiles: Boolean = false
-        private set
+    /** The engine's TLS a connector's block started from ([inherit]); null for the engine's own block. */
+    private var inherited: ResolvedServerTls? = null
 
     /**
      * Reads the server certificate chain (PEM, leaf first) from [certificateChain] and the unencrypted PKCS#8 key
@@ -121,8 +120,10 @@ public class ServerTlsConfig internal constructor() {
      * theirs (docs/guide/engine-tls.md, "Certificate rotation"). It needs [pemFiles]: the start fails without them (call
      * `TlsIdentity.Reloadable.reload` yourself for an identity of your own). A connector's block that sets no interval has
      * the engine's, which asks for no [pemFiles] there: next to an [identity] of the connector's own it serves the block's
-     * [clientCaFile] and [ocspStaplingFile]. With it a chain file that also holds the private key is refused, as the watcher
-     * would refuse it. At least 1 second.
+     * [clientCaFile] and [ocspStaplingFile]. A connector's own interval covers the files it inherits too: where the engine's
+     * block has no interval, they are read again when the server starts and watched for that connector alone; where it has
+     * one, the engine watches them at its interval for every connector that inherits them. With it a chain file that also
+     * holds the private key is refused, as the watcher would refuse it. At least 1 second.
      *
      * @throws IllegalArgumentException when set below 1 second.
      */
@@ -321,12 +322,12 @@ public class ServerTlsConfig internal constructor() {
 
     /**
      * A block for a connector that starts from [base] (the engine's resolved TLS): what it does not set is inherited, what it
-     * sets overrides, an identity or trust of its own included (the inherited files stay the engine's to watch).
+     * sets overrides, an identity or trust of its own included ([resolve] settles who watches the inherited files).
      */
     @OptIn(DelicateKuicksilverApi::class)
     internal fun inherit(base: ResolvedServerTls) {
+        inherited = base
         identityValue = base.identity
-        inheritedIdentityFiles = base.identityFiles != null || base.inheritedIdentityFiles
         clientTrustValue = base.trust
         ocspValue = base.ocspStapling
         reloadInterval = base.reloadInterval
@@ -342,14 +343,34 @@ public class ServerTlsConfig internal constructor() {
     }
 
     /**
-     * These settings with what they read from files made reloadable when [reloadInterval] is set. Throws
-     * IllegalArgumentException for a combination that cannot work, naming the options ([where] is the block's path).
+     * These settings with what they read from files made reloadable when [reloadInterval] is set. Every file they come from
+     * has one watcher when an interval applies to it: an inherited file is the engine's where its block has an interval,
+     * and this connector's where only the connector's has; the connector then gets an identity, a trust and a stapling of
+     * its own over the file, so a reload changes (and closes) nothing the engine's other ports serve. Throws
+     * IllegalArgumentException for a combination that cannot work, naming the options ([where] is the block's path); a
+     * failure closes the identity this block read, which nothing will serve.
      */
+    internal fun resolve(where: String): ResolvedServerTls =
+        try {
+            resolved(where)
+        } catch (e: Throwable) {
+            (ownedIdentity as? AutoCloseable)?.close()
+            throw e
+        }
+
     @OptIn(DelicateKuicksilverApi::class)
-    internal fun resolve(where: String): ResolvedServerTls {
+    private fun resolved(where: String): ResolvedServerTls {
         val reload = reloadInterval
-        val files = identityFiles
-        val inheritedFiles = inheritedIdentityFiles && identitySource == Source.None
+        val base = inherited
+        // what this block still has of the engine's: neither replaced nor cleared
+        val baseIdentity = base?.takeIf { it.identity != null && it.identity === identityValue }
+        val baseTrust = base?.takeIf { it.trust != null && it.trust === clientTrustValue }
+        val baseOcsp = base?.takeIf { it.ocspStapling != null && it.ocspStapling === ocspValue }
+        // whether the interval is over inherited files too: nothing else watches them where the engine's block has none
+        val adopts = reload != null && base != null && base.reloadInterval == null
+        val adoptedFiles = if (adopts) baseIdentity?.identityFiles else null
+        val files = identityFiles ?: adoptedFiles
+        val inheritedFiles = baseIdentity?.identityFiles != null && files == null
         // the engine's interval came with the engine's files: next to an identity of the connector's own there are none to ask for
         require(reload == null || files != null || inheritedFiles || inheritedReloadInterval) {
             "$where { reloadInterval } watches the files of $where { pemFiles(...) }: set them, or call " +
@@ -359,26 +380,46 @@ public class ServerTlsConfig internal constructor() {
             "$where { clientAuth = $clientAuth } needs $where { clientTrust } or $where { clientCaFile(...) }: the client " +
                 "certificates are verified against it"
         }
+        var trust = clientTrustValue
+        val caFile = clientCaFile ?: if (adopts) baseTrust?.clientCaFile else null
+        var reloadableCa: TrustConfig.ReloadableCa? = null
+        if (reload != null && caFile != null) {
+            reloadableCa = TrustConfig.reloadable(trust as TrustConfig.AnchoredCa)
+            trust = reloadableCa
+        }
+        var stapling = ocspValue
+        var staplingFile = ocspFile
+        if (staplingFile == null) {
+            val inheritedStaple = baseOcsp?.ocspFile
+            if (inheritedStaple != null && adopts) {
+                stapling = OcspStapling(readOcspResponseFile(inheritedStaple))
+                staplingFile = inheritedStaple
+            } else if (inheritedStaple != null && base.identity == null) {
+                // the engine has no certificate to check the response for: this connector says whether it is stapled
+                staplingFile = inheritedStaple
+            }
+        }
+        // the identity last: nothing after it can fail and leave its native key behind
         var identity = identityValue
         var reloadableIdentity: TlsIdentity.Reloadable? = null
         if (reload != null && files != null) {
             // the watcher's checks at startup too: a chain file that holds the key (a combined PEM) is refused, and an
             // expired or not yet valid leaf is refused as every later reload would refuse it
-            try {
-                readPemText(files.first, refusePrivateKey = true)
-                reloadableIdentity = TlsIdentity.reloadable(identity as TlsIdentity.InMemory)
-            } catch (e: Throwable) {
-                // the engine never serves it: its native key goes now
-                (ownedIdentity as? AutoCloseable)?.close()
-                throw e
-            }
+            val chain = readPemText(files.first, refusePrivateKey = true)
+            reloadableIdentity =
+                if (files === adoptedFiles) {
+                    // the engine's object goes on serving its other ports, so a watched connector has one of its own
+                    val own = TlsIdentity.fromPem(chain, readPemKey(files.second))
+                    try {
+                        TlsIdentity.reloadable(own)
+                    } catch (e: Throwable) {
+                        own.close()
+                        throw e
+                    }
+                } else {
+                    TlsIdentity.reloadable(identity as TlsIdentity.InMemory)
+                }
             identity = reloadableIdentity
-        }
-        var trust = clientTrustValue
-        var reloadableCa: TrustConfig.ReloadableCa? = null
-        if (reload != null && clientCaFile != null) {
-            reloadableCa = TrustConfig.reloadable(trust as TrustConfig.AnchoredCa)
-            trust = reloadableCa
         }
         return ResolvedServerTls(
             identity = identity,
@@ -386,7 +427,7 @@ public class ServerTlsConfig internal constructor() {
             trust = trust,
             cipherSuites = cipherSuites,
             sniSelector = sniSelector,
-            ocspStapling = ocspValue,
+            ocspStapling = stapling,
             versions = versions,
             keyExchangeGroups = keyExchangeGroups,
             echKeys = echKeys,
@@ -397,9 +438,9 @@ public class ServerTlsConfig internal constructor() {
             inheritedIdentityFiles = inheritedFiles,
             reloadableIdentity = reloadableIdentity,
             ownedIdentity = if (identitySource == Source.Files) ownedIdentity else null,
-            clientCaFile = clientCaFile,
+            clientCaFile = caFile,
             reloadableCa = reloadableCa,
-            ocspFile = ocspFile,
+            ocspFile = staplingFile,
             settle = settleForTest ?: 1.seconds,
             readText = readTextForTest,
         )
@@ -429,9 +470,12 @@ internal class ResolvedServerTls(
     val sessionTickets: SessionTicketConfig,
     val keylog: KeylogSink?,
     val reloadInterval: Duration?,
-    /** The chain and key files this block read (not inherited ones): the identity watcher's. */
+    /**
+     * The chain and key files this TLS was read from: the identity watcher's where [reloadInterval] is set. Null for files
+     * the engine's block read, unless this connector watches them.
+     */
     val identityFiles: Pair<String, String>?,
-    /** Whether [identity] is the engine's, read from files the engine's watcher already watches. */
+    /** Whether [identity] is the engine's own object, read from files its block named: the engine's to watch and to close. */
     val inheritedIdentityFiles: Boolean = false,
     val reloadableIdentity: TlsIdentity.Reloadable? = null,
     /** What the engine closes when it stops: the identity read from files (the reloadable over it, when there is one). */

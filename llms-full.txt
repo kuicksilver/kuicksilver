@@ -2428,7 +2428,10 @@ seconds before SIGTERM lets it notice first.
 An HTTP-to-HTTPS redirect or an ACME HTTP-01 webroot needs a cleartext port next to the TLS one. Leave the engine's
 `tls { }` without an identity and give it to the `tlsConnector`: the plain connector then stays cleartext HTTP/1.1, and
 HTTP/3 and `Alt-Svc` belong to the TLS port alone. `reloadInterval` watches the connector's own `pemFiles` as it does the
-engine's.
+engine's. Set in a connector's block, it covers the files the connector inherits from the engine's `tls { }` too
+(`pemFiles`, `clientCaFile`, `ocspStaplingFile`): where the engine's block has no interval, that connector reads them again
+at the start and watches them for itself, and the engine's other ports keep what the engine read; where it has one, the
+engine watches them at its own interval for every connector that inherits them.
 
 ```kotlin
 val chain = "/etc/letsencrypt/live/example.com/fullchain.pem"
@@ -5814,7 +5817,7 @@ does not set is the engine's, and an identity or a trust set there replaces the 
 |---|---|---|---|---|---|---|
 | `identity` | `TlsIdentity?` | `null` | 0.3.0 | stable | 🔒 | the certificate chain and key, for TCP and QUIC; a `TlsIdentity.Reloadable` can be replaced at run time ([Certificate rotation](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/engine-tls.md#certificate-rotation)); setting it in a block that called `pemFiles` fails |
 | `pemFiles(certificateChain, privateKey)` | function | | 0.3.0 | stable | 🔒 | reads the chain (PEM, leaf first) and the unencrypted PKCS#8 key (`-----BEGIN PRIVATE KEY-----`) now, as `identity`; with `reloadInterval` the engine watches both files; a file larger than 1 MiB, a damaged one, an encrypted key or a key that does not match the chain is refused |
-| `reloadInterval` | `Duration?` | `null` (read once) | 0.3.0 | stable | | how often the files of `pemFiles`, `clientCaFile` and `ocspStaplingFile` are checked; a new chain is applied once two reads a second apart agree and the key matches it, a failure keeps what is in use and is retried; needs `pemFiles` (the start fails without), except the engine's interval a connector's block inherits: next to an `identity` of its own it serves that block's `clientCaFile` and `ocspStaplingFile`; at least 1 s |
+| `reloadInterval` | `Duration?` | `null` (read once) | 0.3.0 | stable | | how often the files of `pemFiles`, `clientCaFile` and `ocspStaplingFile` are checked; a new chain is applied once two reads a second apart agree and the key matches it, a failure keeps what is in use and is retried; needs `pemFiles` (the start fails without), except the engine's interval a connector's block inherits: next to an `identity` of its own it serves that block's `clientCaFile` and `ocspStaplingFile`; a connector's own interval also watches the files it inherits from an engine block without one ([server](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md#tls-on-443-and-a-cleartext-port)); at least 1 s |
 | `clientAuth` | `ClientAuth` | `ClientAuth.None` | 0.3.0 | stable | 🔒 | ask for (`Optional`) or require (`Required`) client certificates; other than `None` it needs `clientTrust` or `clientCaFile` ([Mutual TLS](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/engine-tls.md#mutual-tls-client-certificates)) |
 | `clientTrust` | `TrustConfig?` | `null` | 0.3.0 | stable | 🔒 | verifies client certificates: `AnchoredCa` or `ReloadableCa` (rotated for TCP and QUIC alike), optionally under `Pinned` |
 | `clientCaFile(path)` | function | | 0.3.0 | stable | 🔒 | reads the CA certificates client certificates are verified against from a PEM file now, as `clientTrust`; watched with `reloadInterval`; a file that holds a private key is refused |

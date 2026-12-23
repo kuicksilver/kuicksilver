@@ -558,7 +558,10 @@ seconds before SIGTERM lets it notice first.
 An HTTP-to-HTTPS redirect or an ACME HTTP-01 webroot needs a cleartext port next to the TLS one. Leave the engine's
 `tls { }` without an identity and give it to the `tlsConnector`: the plain connector then stays cleartext HTTP/1.1, and
 HTTP/3 and `Alt-Svc` belong to the TLS port alone. `reloadInterval` watches the connector's own `pemFiles` as it does the
-engine's.
+engine's. Set in a connector's block, it covers the files the connector inherits from the engine's `tls { }` too
+(`pemFiles`, `clientCaFile`, `ocspStaplingFile`): where the engine's block has no interval, that connector reads them again
+at the start and watches them for itself, and the engine's other ports keep what the engine read; where it has one, the
+engine watches them at its own interval for every connector that inherits them.
 
 ```kotlin
 val chain = "/etc/letsencrypt/live/example.com/fullchain.pem"
