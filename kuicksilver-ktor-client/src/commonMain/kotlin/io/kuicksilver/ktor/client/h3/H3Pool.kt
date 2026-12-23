@@ -1545,13 +1545,14 @@ internal class H3Pool(
         // set inside the timeout: a handshake that completes as the timeout fires still lands here, never orphaned
         var made: Http3Connection? = null
         val failures = ArrayList<Throwable>()
+        val paths = pathsOf(dns)
         try {
             // withTimeoutOrNull: only this setup's own timeout is a connect timeout. The caller's (an application's
             // withTimeout around the session) cancels the call, and the sessions waiting for it set up another
             withTimeoutOrNull(left) {
                 extraConnectForTest?.invoke()
                 made =
-                    raceQuic(originHost, port, dns, failures) { remote, _ ->
+                    raceQuic(originHost, port, dns, failures, { _, a -> paths?.answered(a) }, paths = paths) { remote, _ ->
                         connectFrom(remote) { ep, to ->
                             // ECH (RFC 9849), retried once on a new connection after a rejection (section 6.1.6)
                             withEchRetry(
@@ -1578,6 +1579,11 @@ internal class H3Pool(
                     .SetupTimedOut(data.budgetCapped()),
             ).withAttempts(failures)
     }
+
+    /** What a setup knows of the addresses, kept where a connection may be handed out before its handshake (0-RTT). */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private fun pathsOf(dns: RequestDns): QuicPaths? =
+        if (config.http3.earlyData.enabled) QuicPaths(reachability.load(), dns.sort()) else null
 
     /**
      * Happy Eyeballs over QUIC (RFC 8305, [raceAddresses]): the handshakes to [host]'s addresses, as [dns] resolves them
@@ -2474,9 +2480,7 @@ internal class H3Pool(
             // every attempt the race started, for the report of a connect timeout (those it cancelled)
             val started = kotlin.concurrent.atomics.AtomicReference(emptyList<QuicAttemptProgress>())
 
-            // kept where a connection may be handed out before its handshake (0-RTT)
-            @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-            val paths = if (config.http3.earlyData.enabled) QuicPaths(reachability.load(), dns.sort()) else null
+            val paths = pathsOf(dns)
             try {
                 beforeSetupForTest?.invoke()
                 // a connection the race made as the connect timeout fires is the connection: made is set as the race
