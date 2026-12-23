@@ -519,7 +519,7 @@ class GivenUpHandshakeTest {
             }
         }
 
-    /** The deadline passes while a refusal's alert waits for room: the refusal stays the failure, and is not said twice. */
+    /** The deadline passes while a refusal's alert waits for room: the refusal stays the failure, and room is not awaited again. */
     @Test fun negative_aDeadlineOverARefusalsAlertLeavesTheRefusal() =
         runTest {
             val pair = HeldPair { }
@@ -538,6 +538,7 @@ class GivenUpHandshakeTest {
                 pair.room = CompletableDeferred()
                 peer.speak()
                 assertIs<VerifyReason.PinMismatch>(assertIs<TlsException.Verify>(start.await()).reason)
+                assertTrue(currentTime <= 5_000, "the end comes with the deadline: $currentTime ms")
                 assertEquals(FAILED, rest(pair.clientIn))
             }
         }

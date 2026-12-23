@@ -375,7 +375,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   handshake completed, from a TLS 1.3 server and a TLS 1.2 client; a `TofuStore` that fails is reported the same way. In the
   other states `transportOut` is cancelled with a `TlsException`, so that its owner can reset the transport: between the
   ServerHello and the end of a TLS 1.3 handshake, and between this side's ChangeCipherSpec and the end of a TLS 1.2 one,
-  OpenSSL can send nothing; from a TLS 1.3
+  OpenSSL can send nothing, nor can a side whose flight of more than about 17 KiB stopped inside a record; from a TLS 1.3
   client and a TLS 1.2 server whose handshake completed it can send `close_notify` but no alert, and that alone would tell
   the peer of a complete, empty stream. The transport ended in order with neither an alert nor `close_notify` in all of
   these cases. The engines' own sockets are reset; ktor-network's (`aSocket(...).tcp()` under `Socket.tls`) may still end
