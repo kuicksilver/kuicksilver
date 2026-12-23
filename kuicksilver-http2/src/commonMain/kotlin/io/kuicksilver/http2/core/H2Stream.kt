@@ -65,8 +65,11 @@ internal class H2Stream(
     /** In the core's [DataScheduler]: a DATA frame is queued, or the writer was told to hand over its next one by [refillBy]. */
     var dataReady = false
 
-    /** The [DataScheduler]'s count of frames sent when this stream last sent one (its round-robin position). */
-    var servedAt = 0L
+    /**
+     * Its place in the [DataScheduler]'s round-robin, the lowest first: behind every stream there when it first had something
+     * to send, and again after each frame it sent; 0 before the first.
+     */
+    var place = 0L
 
     /**
      * Until when (nanoseconds, the core's clock) the other streams' DATA waits for this stream's writer, which was just
@@ -89,6 +92,16 @@ internal class H2Stream(
     /** [H2ConnectionCore.sendData] accepted less than offered: report [H2Event.WindowAvailable] when it can take more. */
     var wantsWindow = false
 
+    /** How many bytes its writer still held then. */
+    var wanted = 0
+
+    /** In the core's [DataScheduler] among those that only the connection window holds back. */
+    var awaitsConnection = false
+
+    /** Connection window set aside for its writer, which was told of it, until [grantUntil] ([H2ConnectionCore.wakeBlocked]). */
+    var grant = 0L
+    var grantUntil = 0L
+
     /** Stream credit (WINDOW_UPDATE increment) waiting to be written; dropped when the stream closes (section 6.4). */
     var pendingCredit = 0L
 
@@ -104,8 +117,17 @@ internal class H2Stream(
     /** Send side: the first field section was written (its HPACK encoding is on the wire): the stream is no longer idle to the peer. */
     var headersSent = false
 
-    /** The driver said it is done with the stream ([H2ConnectionCore.release]). */
+    /** Counts toward the limit of the side that opened it ([H2ConnectionCore.localOpen]). */
+    var counted = true
+
+    /** The driver said it is done with the stream ([H2ConnectionCore.release]), or does not know it yet ([held]). */
     var released = false
+
+    /** Server: the request waits for a handler to return, and what came for it is kept here; null once it is reported. */
+    var held: HeldRequest? = null
+
+    /** Ours, released while it still counted ([H2ConnectionCore.releasedOpen]). */
+    var releasedOpen = false
 
     /** Released after a complete response with the request still open: RST_STREAM NO_ERROR follows the last frame (section 8.1). */
     var stopPeerAfterFlush = false

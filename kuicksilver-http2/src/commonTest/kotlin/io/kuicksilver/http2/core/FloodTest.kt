@@ -266,9 +266,12 @@ class FloodTest {
             maxRunning = maxOf(maxRunning, s.core.activeStreams)
             s.read()
         }
+        // a request past those 100 waits for a handler to return ([HeldRequest]) and is gone with its reset
         assertEquals(100, maxRunning)
-        assertTrue(s.resets().count { it.errorCode == Http2ErrorCode.REFUSED_STREAM.code } in 300..400)
-        s.assertConnectionError(Http2ErrorCode.ENHANCE_YOUR_CALM) // more than 4 x 100 refused in a row
+        assertEquals(100, s.allEvents.count { it is H2Event.HeadersReceived })
+        assertEquals(emptyList(), s.resets())
+        assertEquals(1 + 2 * 500, s.core.lastPeerStreamId)
+        s.assertConnectionError(Http2ErrorCode.ENHANCE_YOUR_CALM) // more than 4 x 100 in a row that no handler could take
     }
 
     @Test
@@ -314,11 +317,14 @@ class FloodTest {
             )
         s.send(s.headers(1, endStream = false), s.headers(3, endStream = false))
         s.send(FrameEncoder.rstStream(1, 8), FrameEncoder.rstStream(3, 8)) // reset, but their handlers have not returned
-        s.send(s.headers(5, endStream = true))
-        s.assertStreamError(5, Http2ErrorCode.REFUSED_STREAM)
+        s.send(s.headers(5, endStream = true), s.headers(7, endStream = true)) // within the client's limit: they wait
+        assertEquals(listOf(1, 3), s.events().filterIsInstance<H2Event.HeadersReceived>().map { it.streamId })
         s.core.release(1)
-        s.send(s.headers(7, endStream = true))
-        assertEquals(listOf(1, 3, 7), s.events().filterIsInstance<H2Event.HeadersReceived>().map { it.streamId })
+        assertEquals(listOf(5), s.events().filterIsInstance<H2Event.HeadersReceived>().map { it.streamId })
+        s.core.release(3)
+        assertEquals(listOf(7), s.events().filterIsInstance<H2Event.HeadersReceived>().map { it.streamId })
+        s.read()
+        assertEquals(emptyList(), s.resets())
     }
 
     @Test

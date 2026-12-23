@@ -62,6 +62,12 @@ internal object H2 {
     /** The initial SETTINGS_HEADER_TABLE_SIZE (section 6.5.2). */
     const val DEFAULT_HEADER_TABLE_SIZE: Int = 4_096
 
+    /**
+     * The most parameters one SETTINGS frame of the peer's may hold (nghttp2's `NGHTTP2_DEFAULT_MAX_SETTINGS`): the protocol
+     * and its extensions define about ten, and each one is applied on its own, a window change to every open stream.
+     */
+    const val MAX_SETTINGS_ENTRIES: Int = 32
+
     /** The highest stream identifier, 2^31 - 1 (section 5.1.1). */
     const val MAX_STREAM_ID: Int = Int.MAX_VALUE
 

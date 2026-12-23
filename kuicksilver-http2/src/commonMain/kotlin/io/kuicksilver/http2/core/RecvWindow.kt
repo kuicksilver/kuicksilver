@@ -19,7 +19,8 @@ internal class RecvWindow(
         private set
     var received: Long = 0
         private set
-    private var consumed: Long = 0
+    var consumed: Long = 0
+        private set
     private var epochStart = Long.MIN_VALUE
     private var epochStartOffset = 0L
 

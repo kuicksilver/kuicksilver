@@ -12,6 +12,8 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.http2.Http2ErrorCode
 import io.kuicksilver.http2.Http2Settings
+import io.kuicksilver.http2.core.ContentPiece
+import io.kuicksilver.http2.core.ContentQueue
 import io.kuicksilver.http2.core.H2ConnectionCore
 import io.kuicksilver.http2.core.H2ConnectionUnusable
 import io.kuicksilver.http2.core.H2Event
@@ -80,12 +82,9 @@ internal class StreamRt(
      * Content delivered by the core and not yet pulled by [body]: not credited to the peer yet, so never more than the
      * stream's receive window. Dropped when the stream fails before its message is complete ([H2Runtime.fail]).
      */
-    val chunks = ArrayDeque<ByteArray>()
+    val content = ContentQueue()
 
-    /** How many bytes of the first of [chunks] were pulled already. */
-    var chunkOffset = 0
-
-    /** The peer's END_STREAM arrived and the message passed its checks: [chunks] hold the rest of the content. */
+    /** The peer's END_STREAM arrived and the message passed its checks: [content] holds the rest of it. */
     var remoteEnded = false
 
     /**
@@ -293,7 +292,13 @@ internal class H2Runtime(
     /** Streams reserved by the pool and not released (under lock). */
     private var reserved = 0
 
-    /** When [reserved] last fell to 0, on [clock]. */
+    /**
+     * Streams that count toward the peer's SETTINGS_MAX_CONCURRENT_STREAMS (under lock): those reserved, and those released
+     * whose last frame the writer has not taken yet, which the peer still has open (RFC 9113 section 5.1.2).
+     */
+    private val slotsTaken: Int get() = reserved + core.releasedOpen
+
+    /** When [slotsTaken] last fell to 0, on [clock]. */
     @Volatile var idleSince: Long = clock()
         private set
 
@@ -400,6 +405,7 @@ internal class H2Runtime(
                 goAwayReceived = true
             }
             if (e is H2Event.Closed && closeCause == null) closeCause = closedCause(e)
+            if (e is H2Event.SlotFreed && slotsTaken == 0) idleSince = clock()
             pending.addLast(e)
         }
     }
@@ -486,6 +492,10 @@ internal class H2Runtime(
 
             is H2Event.WindowAvailable -> {
                 lock.withLock { streams[e.streamId] }?.writable?.trySend(Unit)
+            }
+
+            is H2Event.SlotFreed -> {
+                onChange() // a request waiting for a stream can take it ([tryReserve])
             }
 
             is H2Event.AltSvc -> {
@@ -664,8 +674,8 @@ internal class H2Runtime(
                     s.received += e.data.size
                     if (s.readDropped) {
                         unread = true
-                    } else if (e.data.isNotEmpty()) {
-                        s.chunks.addLast(e.data)
+                    } else {
+                        s.content.add(e.data)
                     }
                 }
             }
@@ -818,10 +828,7 @@ internal class H2Runtime(
         // content of a message that will never be complete is not read (the body fails with the cause): it is not held
         // until the application lets go of the stream. The core gave its window back to the connection when the stream
         // was reset, so the peer may already be filling that window again
-        if (!s.remoteEnded) {
-            s.chunks.clear()
-            s.chunkOffset = 0
-        }
+        if (!s.remoteEnded) s.content.clear()
         return true
     }
 
@@ -1200,7 +1207,7 @@ internal class H2Runtime(
             // before the peer's preface one stream (the request that opened the connection): its SETTINGS_MAX_CONCURRENT_STREAMS
             // is not known yet, and a burst under the initial "unlimited" (RFC 9113 section 6.5.2) would only be refused
             val limit = if (core.peerPrefaceReceived) core.peerMaxConcurrentStreams else 1L
-            if (!usableLocked() || reserved >= limit) {
+            if (!usableLocked() || slotsTaken >= limit) {
                 false
             } else {
                 reserved++
@@ -1212,7 +1219,7 @@ internal class H2Runtime(
         val drained =
             lock.withLock {
                 reserved--
-                if (reserved == 0) idleSince = clock()
+                if (slotsTaken == 0) idleSince = clock()
                 reserved == 0 && !core.streamIdsLeft && !core.isClosed
             }
         // a connection without identifiers left has nothing more to do: GOAWAY and close, now that its streams are done
@@ -1221,12 +1228,16 @@ internal class H2Runtime(
         onChange()
     }
 
-    /** Streams reserved and not released. */
-    val reservedStreams: Int get() = lock.withLock { reserved }
+    /** Streams reserved and not released, and those released that the peer still has open ([slotsTaken]). */
+    val reservedStreams: Int get() = lock.withLock { slotsTaken }
 
     /** Bytes of content the streams hold for their bodies, delivered and not yet pulled (tests: the memory a connection holds). */
     internal val contentHeld: Long
-        get() = lock.withLock { streams.values.sumOf { s -> s.chunks.sumOf { it.size.toLong() } - s.chunkOffset } }
+        get() = lock.withLock { streams.values.sumOf { it.content.size } }
+
+    /** How many arrays hold [contentHeld] (tests). */
+    internal val contentArrays: Int
+        get() = lock.withLock { streams.values.sumOf { it.content.arrayCount } }
 
     /** The peer's SETTINGS_MAX_CONCURRENT_STREAMS. */
     val peerMaxConcurrentStreams: Long get() = lock.withLock { core.peerMaxConcurrentStreams }
@@ -1518,27 +1529,9 @@ internal class H2Runtime(
         s: StreamRt,
         max: Long,
     ): List<ContentPiece> {
-        var n = 0L
-        val taken =
-            lock.withLock {
-                if (s.chunks.isEmpty()) return emptyList()
-                val l = ArrayList<ContentPiece>(minOf(s.chunks.size, 8))
-                while (n < max) {
-                    val c = s.chunks.firstOrNull() ?: break
-                    val from = s.chunkOffset
-                    val k = minOf((c.size - from).toLong(), max - n).toInt()
-                    l += ContentPiece(c, from, from + k)
-                    n += k
-                    if (from + k == c.size) {
-                        s.chunks.removeFirst()
-                        s.chunkOffset = 0
-                    } else {
-                        s.chunkOffset = from + k
-                    }
-                }
-                l
-            }
-        withCore { consumed(s.id, n, clock()) }
+        val taken = lock.withLock { s.content.take(max) }
+        if (taken.isEmpty()) return taken
+        withCore { consumed(s.id, taken.sumOf { (it.to - it.from).toLong() }, clock()) }
         return taken
     }
 
@@ -1557,10 +1550,7 @@ internal class H2Runtime(
         if (client && !lock.withLock { s.remoteEnded }) return abandon(s, cause)
         withCore {
             s.readDropped = true
-            val held = s.chunks.sumOf { it.size.toLong() } - s.chunkOffset
-            s.chunks.clear()
-            s.chunkOffset = 0
-            consumed(s.id, held, clock())
+            consumed(s.id, s.content.clear(), clock())
         }
     }
 
@@ -1592,9 +1582,8 @@ internal class H2Runtime(
             step(failures) {
                 lock.withLock {
                     streams.remove(s.id)
-                    s.cutByRelease = !s.remoteEnded || s.chunks.isNotEmpty()
-                    s.chunks.clear()
-                    s.chunkOffset = 0
+                    s.cutByRelease = !s.remoteEnded || !s.content.isEmpty()
+                    s.content.clear()
                 }
                 s.readable.trySend(Unit) // a read still waiting for content that is dropped from now on
             }
@@ -1918,13 +1907,6 @@ internal class H2Runtime(
         const val WRITE_BUFFER = 65_536
     }
 }
-
-/** Bytes [from] until [to] of [bytes]: content a body pulled off its stream ([H2Runtime.pull]). */
-internal class ContentPiece(
-    val bytes: ByteArray,
-    val from: Int,
-    val to: Int,
-)
 
 /** Whether a request field section is a CONNECT (classic or Extended): its `:method` pseudo-header field. */
 private fun isConnect(fields: List<Pair<String, String>>): Boolean = fields.firstOrNull { it.first == ":method" }?.second == "CONNECT"

@@ -661,15 +661,18 @@ with the engine-level flood defences and h2spec 2.6.0 passing all 146 cases).
   HEADERS of ours since the previous PING, and every stream error the peer causes: WINDOW_UPDATE of 0, DATA on a closed
   stream, MadeYouReset, a malformed request or response the engine resets (RFC 9113 §8.1.1, a zero-length field block
   included), a request refused while the peer's open and half-closed streams fill SETTINGS_MAX_CONCURRENT_STREAMS once the SETTINGS
-  carrying it are acknowledged (§5.1.2; a refusal only because our handlers still hold streams the protocol has closed is
-  free, bounded by the 4 x limit in a row)), one reset per stream; DATA dropped before it was written gives its window back; on a
+  carrying it are acknowledged (§5.1.2)), one reset per stream; DATA dropped before it was written gives its window back; on a
   server, the client's RST_STREAM frames take from a reset budget (1000, 33 per second, as nghttp2; a client keeps none,
   since a server may legitimately end a response with RST_STREAM NO_ERROR); a stream the peer reset counts toward
-  SETTINGS_MAX_CONCURRENT_STREAMS until its handler returns (`release`), and more than 4 x that limit refused in a row ends
-  the connection; a response's interim (1xx) field sections together stay within SETTINGS_MAX_HEADER_LIST_SIZE (past it
+  SETTINGS_MAX_CONCURRENT_STREAMS until its handler returns (`release`), and so does one that ended; a request within the
+  client's own count of open streams that finds every place taken that way waits in the core until a handler returns
+  (`HeldRequest`: at most as many as the limit, their content within the windows, gone at once when they are reset), and
+  more than 4 x that limit refused or waiting in a row, with no handler returning, ends the connection; a response's interim (1xx) field sections together stay within SETTINGS_MAX_HEADER_LIST_SIZE (past it
   the client discards the response); receive windows grow only as the application reads, and a reset or released
-  stream's unread content goes back to the connection (memory per connection stays within the connection window, 15 MiB
-  at most); a sender holds at most one DATA frame per stream; per-frame work does not grow with the number of streams.
+  stream's unread content goes back to the connection (the content a connection holds stays within the connection window, 15
+  MiB at most, in arrays of at most about twice that: small DATA frames share arrays of up to 4 KiB, `ContentQueue.kt`); a sender holds at most one DATA frame per stream; per-frame work does not grow with the number of streams,
+  except for SETTINGS, which moves every open stream's window: such a frame holds at most 32 parameters (checked on its
+  header, else ENHANCE_YOUR_CALM, as nghttp2) and takes a glitch.
   WINDOW_UPDATE (§10.5: "Providing tiny increments to flow control in WINDOW_UPDATE frames can cause a sender to
   generate a large number of DATA frames"; "Implementations SHOULD track the use of these features and set limits on
   their use"): each DATA frame we write on a window (the stream's, or the connection's) allows one increment below
@@ -880,7 +883,7 @@ with the engine-level flood defences and h2spec 2.6.0 passing all 146 cases).
   `connectionServer` within 7 s, three of them with no seeds at all; the targets as they were before missed all four in
   60 s each (2.2 million executions per run).
 
-- **Negative controls by name:** 104 further controls: see [controls §3.23](threat-model-controls.md#s3-23).
+- **Negative controls by name:** 110 further controls: see [controls §3.23](threat-model-controls.md#s3-23).
 
 #### <a id="3-23-1-h2c"></a>3.23.1 h2c: HTTP/2 over cleartext TCP (RFC 9113 §3.3, §10; CWE-319)
 

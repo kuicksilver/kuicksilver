@@ -182,6 +182,24 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2, both engines: where the peer's connection-level flow-control window limits the sending, the window it gives
+  back goes to the streams in the order of RFC 9218 section 10, as over HTTP/3: the most urgent first, incremental ones
+  in turn, a tunnel with its share. A stream that waits behind others there is not taken for one the peer holds up.
+- HTTP/2, both engines: an incremental response (or request body, or tunnel) that starts takes its turn behind those of
+  its urgency already being sent, not ahead of them all (RFC 9218 section 10, "sharing bandwidth among them"). A long
+  response no longer waits while short ones keep coming.
+- Ktor server, HTTP/2: a request that keeps to SETTINGS_MAX_CONCURRENT_STREAMS is no longer refused with REFUSED_STREAM
+  because handlers of requests that are over (cancelled by the client, or answered while the handler still works) take
+  up the limit: only open and half-closed streams count (RFC 9113 section 5.1.2). It waits, with its content, until one
+  of them returns; handlers never pass the limit, as before. With the Ktor client, calls cancelled on a full connection
+  made the next ones fail over to another connection, or fail when their streamed body was used up.
+- Ktor client, HTTP/2: a request keeps its place in the server's SETTINGS_MAX_CONCURRENT_STREAMS until its last frame is
+  written, as the server counts it (RFC 9113 section 5.1.2, "Endpoints MUST NOT exceed the limit set by their peer"). A
+  response that came whole before the request's end went out freed the place too early, and the next request could reach
+  the server above its limit and be refused.
+- HTTP/2, both engines: a connection that ends because the peer sent GOAWAY and its last stream is done now answers with
+  a GOAWAY of its own, naming the last stream it took, before it closes (RFC 9113 section 6.8, SHOULD); it closed
+  without one.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and
@@ -1208,6 +1226,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- HTTP/2, both engines: the memory behind content the application has not read yet follows its size, at most about twice
+  the bytes, whatever the size of the DATA frames it came in: small frames are gathered in arrays of up to 4 KiB.
+- HTTP/2, both engines: one SETTINGS frame holds at most 32 parameters, nghttp2's limit, checked on the frame's header
+  before anything of it is buffered; more end the connection with ENHANCE_YOUR_CALM (RFC 9113 section 10.5), so the
+  work of a SETTINGS frame is bounded whatever `maxFrameSize` allows.
 - TLS over TCP: a write that has to wait for the rest of a handshake message the peer sent in several records (RFC 9846
   section 5.1) waits for it without doing any work meanwhile, goes out once it came, and fails with the connection when
   the peer's side ends before it.

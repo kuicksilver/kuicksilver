@@ -6,6 +6,7 @@ import io.kuicksilver.http2.Http2ErrorCode
 import io.kuicksilver.http2.frame.Frame
 import io.kuicksilver.http2.frame.FrameEncoder
 import io.kuicksilver.http2.frame.H2
+import io.kuicksilver.http2.http2Settings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -258,5 +259,79 @@ class GoAwayTest {
         val ev = c.events()
         assertEquals(id, ev.only<H2Event.StreamReset>().streamId)
         assertEquals(Http2ErrorCode.INTERNAL_ERROR, ev.only<H2Event.Closed>().code)
+    }
+
+    /**
+     * RFC 9113 section 6.8: "a receiver of a GOAWAY that has no more use for the connection SHOULD still send a GOAWAY frame
+     * before terminating the connection": the peer's GOAWAY and our last stream end the connection with one of ours, behind
+     * that stream's frames, whose last stream identifier tells the peer what was processed.
+     */
+    @Test
+    fun aConnectionEndedByThePeersGoAwayAnswersWithOurs() {
+        val s = RawH2Peer(Role.SERVER)
+        s.handshake()
+        s.send(s.headers(1))
+        s.send(FrameEncoder.goAway(0, Http2ErrorCode.NO_ERROR.code, ByteArray(0)))
+        s.core.sendHeaders(1, OK, endStream = true)
+        s.core.release(1) // the response is still queued
+        assertEquals(false, s.core.isClosed)
+        val out = s.read()
+        assertTrue(s.core.isClosed)
+        assertEquals(listOf("Headers", "GoAway"), out.map { it::class.simpleName })
+        assertEquals(1, s.goAway()?.lastStreamId)
+        assertEquals(Http2ErrorCode.NO_ERROR.code, s.goAway()?.errorCode)
+        assertEquals(true, s.events().only<H2Event.Closed>().byPeer)
+        s.core.assertWriterCanSleep()
+
+        // with no stream left, as the GOAWAY arrives
+        val c = RawH2Peer(Role.CLIENT)
+        c.handshake()
+        c.send(FrameEncoder.goAway(0, Http2ErrorCode.NO_ERROR.code, ByteArray(0)))
+        assertEquals(listOf(0), c.read().filterIsInstance<Frame.GoAway>().map { it.lastStreamId })
+        assertTrue(c.core.isClosed)
+        c.core.goAway(Http2ErrorCode.NO_ERROR, ByteArray(0), graceful = false, now = c.now) // the driver's own close: one is enough
+        assertEquals(emptyList(), c.read())
+    }
+
+    /**
+     * Between the two steps of our graceful GOAWAY (2^31 - 1 first) the peer's own GOAWAY can end the connection: the second
+     * step, with the real last stream, still goes out. A connection whose real one went out sends no other.
+     */
+    @Test
+    fun thePeersGoAwayDuringOursStillGetsTheRealLastStream() {
+        val s = RawH2Peer(Role.SERVER)
+        s.handshake()
+        s.send(s.headers(1))
+        s.core.goAway(Http2ErrorCode.NO_ERROR, ByteArray(0), graceful = true, now = s.now)
+        s.send(FrameEncoder.goAway(0, Http2ErrorCode.NO_ERROR.code, ByteArray(0)))
+        s.core.sendHeaders(1, OK, endStream = true)
+        s.read()
+        s.core.release(1)
+        s.read()
+        assertEquals(listOf(H2.MAX_STREAM_ID, 1), s.written.filterIsInstance<Frame.GoAway>().map { it.lastStreamId })
+        assertTrue(s.core.isClosed)
+        assertEquals(null, s.core.nextTimeout())
+
+        val sent = RawH2Peer(Role.SERVER)
+        sent.handshake()
+        sent.send(sent.headers(1))
+        sent.core.goAway(Http2ErrorCode.NO_ERROR, ByteArray(0), graceful = false, now = sent.now)
+        sent.send(FrameEncoder.goAway(0, Http2ErrorCode.NO_ERROR.code, ByteArray(0)))
+        sent.core.sendHeaders(1, OK, endStream = true)
+        sent.core.release(1)
+        sent.read()
+        assertEquals(listOf(1), sent.written.filterIsInstance<Frame.GoAway>().map { it.lastStreamId })
+    }
+
+    /** Our GOAWAY counts against the bound of the control queue here too: a peer that left it full gets ENHANCE_YOUR_CALM. */
+    @Test
+    fun negative_ourGoAwayAfterThePeersStaysWithinTheControlQueue() {
+        val s = RawH2Peer(Role.SERVER, http2Settings { floodLimits { maxControlFramesQueued = 4 } })
+        s.handshake()
+        repeat(4) { s.send(FrameEncoder.settings(IntArray(0), LongArray(0))) }
+        assertEquals(4, s.core.controlQueued)
+        s.send(FrameEncoder.goAway(0, Http2ErrorCode.NO_ERROR.code, ByteArray(0)))
+        assertTrue(s.core.controlQueued <= 4)
+        s.assertConnectionError(Http2ErrorCode.ENHANCE_YOUR_CALM)
     }
 }

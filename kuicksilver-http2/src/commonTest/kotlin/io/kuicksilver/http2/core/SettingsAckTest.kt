@@ -655,8 +655,8 @@ class SettingsAckTest {
             }
             if (m.p.core.isClosed) {
                 m.p.read()
-                // after the peer's GOAWAY a connection with no streams left ends normally (section 6.8)
-                if (goneAway && m.p.goAway() == null &&
+                // after the peer's GOAWAY a connection with no streams left ends normally, with ours (section 6.8)
+                if (goneAway && m.p.goAway()?.errorCode == Http2ErrorCode.NO_ERROR.code &&
                     m.p.core.streams
                         .isEmpty()
                 ) {

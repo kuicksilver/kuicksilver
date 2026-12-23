@@ -52,7 +52,7 @@ internal fun H2ConnectionCore.onData(
     val padding = f.flowLength - f.data.size
     if (padding > 0) credit(s, padding.toLong(), now) // padding is never read by the application
     s.unconsumed += f.data.size
-    emit(H2Event.Data(id, f.data, f.endStream))
+    deliver(s, H2Event.Data(id, f.data, f.endStream))
     if (f.endStream) remoteEnded(s)
 }
 
@@ -161,27 +161,7 @@ internal fun H2ConnectionCore.onHeaders(
         if (blockDependency == id && !peerNoRfc7540Priorities) {
             return streamError(id, Http2ErrorCode.PROTOCOL_ERROR, "stream depends on itself", now)
         }
-        if (peerStreams >= settings.maxConcurrentStreams) {
-            // section 5.1.2: REFUSED_STREAM; a peer that keeps opening past the limit is flooding (golang/go#63417: Go's
-            // server.go scheduleHandler allows 4 x the limit of unstarted handlers)
-            if (++refusedInARow > 4 * maxOf(settings.maxConcurrentStreams, 1)) {
-                calm("more than ${4 * settings.maxConcurrentStreams} refused streams in a row")
-            }
-            // "An endpoint that receives a HEADERS frame that causes its advertised concurrent stream limit to be exceeded
-            // MUST treat this as a stream error", where "Streams that are in the "open" state or in either of the
-            // "half-closed" states count toward the maximum": once the SETTINGS
-            // that carried the limit are acknowledged the peer knows it, so a refusal while its open streams fill the
-            // limit is its error and a glitch (handlers that finish in between reset the count above, not this budget).
-            // A burst before that acknowledgement is not, and neither is a refusal only because our handlers still hold
-            // streams that are closed for the protocol: those stay bounded by the count above
-            val peerOpen = streams.values.count { !it.local && it.state != StreamState.CLOSED }
-            return resetStream(
-                id,
-                Http2ErrorCode.REFUSED_STREAM,
-                now,
-                causedByPeer = concurrencyLimitAcknowledged && peerOpen >= settings.maxConcurrentStreams,
-            )
-        }
+        val wait = mustWait(id, now) ?: return // refused
         val ns =
             H2Stream(
                 id,
@@ -193,8 +173,17 @@ internal fun H2ConnectionCore.onHeaders(
         ns.finalHeadersReceived = true
         ns.tunnel = isConnect(fields)
         streams[id] = ns
+        peerOpen++
+        val head =
+            H2Event.HeadersReceived(id, fields, endStream, !fits, opening = true, priorityUpdate = early, neverIndexed = neverIndexed)
+        if (wait) {
+            ns.held = HeldRequest(head)
+            ns.released = true // nobody else holds it: when it ends it is gone at once
+            held += ns
+            return
+        }
         peerStreams++
-        emit(H2Event.HeadersReceived(id, fields, endStream, !fits, opening = true, priorityUpdate = early, neverIndexed = neverIndexed))
+        emit(head)
         return
     }
     if (s.state == StreamState.CLOSED) {
@@ -230,7 +219,7 @@ internal fun H2ConnectionCore.onHeaders(
             s.finalHeadersReceived = true
         }
     }
-    emit(H2Event.HeadersReceived(id, fields, endStream, !fits, neverIndexed = neverIndexed))
+    deliver(s, H2Event.HeadersReceived(id, fields, endStream, !fits, neverIndexed = neverIndexed))
     if (endStream) remoteEnded(s)
 }
 
@@ -338,7 +327,7 @@ internal fun H2ConnectionCore.onRstStream(
     }
     val code = Http2ErrorCode.of(f.errorCode)
     closeStream(s, weReset = false)
-    emit(H2Event.StreamReset(id, code, byPeer = true, notProcessed = code == Http2ErrorCode.REFUSED_STREAM))
+    deliver(s, H2Event.StreamReset(id, code, byPeer = true, notProcessed = code == Http2ErrorCode.REFUSED_STREAM))
 }
 
 internal fun H2ConnectionCore.onSettings(
@@ -396,10 +385,9 @@ internal fun H2ConnectionCore.onSettings(
                         throw H2ConnectionError(Http2ErrorCode.FLOW_CONTROL_ERROR, "stream ${s.id} window above 2^31 - 1")
                     }
                 }
-                if (delta > 0) {
-                    for (s in writers.toList()) tryWake(s)
-                    unstall()
-                }
+                for (s in writers.toList()) file(s)
+                if (delta > 0) unstall()
+                wakeBlocked()
             }
 
             SettingId.MAX_FRAME_SIZE -> {
@@ -561,7 +549,7 @@ internal fun H2ConnectionCore.onWindowUpdate(
             throw H2ConnectionError(Http2ErrorCode.FLOW_CONTROL_ERROR, "connection window above 2^31 - 1")
         }
         unstall(takeConnection = true) // DATA waiting for the connection window first, then the writers
-        for (s in blockedOnConnection.toList()) tryWake(s)
+        wakeBlocked()
         return
     }
     val s = streams[id]
@@ -605,17 +593,15 @@ internal fun H2ConnectionCore.onPriorityUpdate(
     if (!peerInitiated(id)) throw H2ConnectionError(Http2ErrorCode.PROTOCOL_ERROR, "PRIORITY_UPDATE for idle push stream $id")
     val s = streams[id]
     if (s != null) {
-        if (s.state == StreamState.OPEN || s.state == StreamState.HALF_CLOSED_REMOTE) emit(H2Event.PriorityUpdate(id, f.value))
+        if (s.state == StreamState.OPEN || s.state == StreamState.HALF_CLOSED_REMOTE) deliver(s, H2Event.PriorityUpdate(id, f.value))
         return
     }
     if (!isIdle(id)) return // closed
     if (id !in earlyPriority) {
-        var active = 0
-        for (o in streams.values) if (!o.local && o.state != StreamState.CLOSED) active++
-        if (active + earlyPriority.size + 1 > settings.maxConcurrentStreams) {
+        if (peerOpen + earlyPriority.size + 1 > settings.maxConcurrentStreams) {
             throw H2ConnectionError(
                 Http2ErrorCode.PROTOCOL_ERROR,
-                "PRIORITY_UPDATE: ${earlyPriority.size + 1} prioritized idle and $active active streams above ${settings.maxConcurrentStreams}",
+                "PRIORITY_UPDATE: ${earlyPriority.size + 1} prioritized idle and $peerOpen active streams above ${settings.maxConcurrentStreams}",
             )
         }
     }
