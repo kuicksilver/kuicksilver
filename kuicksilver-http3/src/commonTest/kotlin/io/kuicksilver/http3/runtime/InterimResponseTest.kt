@@ -5,6 +5,7 @@ package io.kuicksilver.http3.runtime
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
+import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.QuicPair
 import io.kuicksilver.http3.frame.FrameHeaders
@@ -196,8 +197,11 @@ class InterimResponseTest {
         withoutCredit(trailers = true) {
             blockedInterim()
             val big = List(8) { "x-$it" to "y".repeat(1000) }
-            client.output.writeFully(raw.headers(client.id, big))
-            client.output.flushAndClose()
+            // the runtime refuses the trailers from their frame's length and stops the rest of the request
+            peerStopped(Http3ErrorCode.EXCESSIVE_LOAD) {
+                client.output.writeFully(raw.headers(client.id, big))
+                client.output.flushAndClose()
+            }
             awaitCondition("the runtime's claim of the response") { r.responseStarted }
             val got = frames(withTimeout(5.seconds) { client.input.readAllBytes() })
             assertEquals(3, got.size)

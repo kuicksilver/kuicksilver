@@ -37,6 +37,7 @@ import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.awaitOutputStopped
 import io.kuicksilver.http3.runtime.h3Test
+import io.kuicksilver.http3.runtime.peerStopped
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.webtransport.readHeaders
 import io.kuicksilver.native.KslLoader
@@ -646,7 +647,7 @@ class ConnectUdpTest {
                     val st =
                         r.pair.client.quic
                             .openBidi()
-                    st.output.writeFully(
+                    val request =
                         RawPeer(r.pair.client.quic).headers(
                             st.id,
                             listOf(
@@ -657,9 +658,11 @@ class ConnectUdpTest {
                                 ":path" to "/.well-known/masque/udp/192.0.2.50/5000/",
                                 field,
                             ),
-                        ),
-                    )
-                    st.output.flush()
+                        )
+                    peerStopped(Http3ErrorCode.MESSAGE_ERROR) {
+                        st.output.writeFully(request)
+                        st.output.flush()
+                    }
                     assertEquals("400", readHeaders(st)[":status"], "$field")
                     assertEquals(Http3ErrorCode.MESSAGE_ERROR, awaitOutputStopped(st), "$field")
                 }
