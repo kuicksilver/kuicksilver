@@ -317,7 +317,15 @@ public class TlsConnection private constructor(
             sniOf(config)?.let { Ksl.sslSet(ssl, KslConst.SET_SNI, it.encodeToByteArray()) }
             Ksl.sslSet(ssl, KslConst.SET_VERIFY_NAME, host.value.encodeToByteArray())
             echOffered = offerEch(ssl, config)
-            cacheKey = SessionCache.key(config.serverName, host.value, config.trust, config.identity, ech = echOffered)
+            cacheKey =
+                SessionCache.key(
+                    config.serverName,
+                    host.value,
+                    config.trust,
+                    config.identity,
+                    ech = echOffered,
+                    revocation = config.revocation,
+                )
         } else {
             stapleFor(ssl, config)
         }
@@ -1762,7 +1770,7 @@ public enum class TlsVersion {
 }
 
 /**
- * Client session cache: keyed by SNI, reference identifier, trust configuration and client identity; tickets are single-use;
+ * Client session cache: keyed by SNI, reference identifier, trust configuration, client identity and whether a staple was asked for; tickets are single-use;
  * entries expire after 7 days, whatever the wall clock does meanwhile, and the cache holds at most [maxEntries] sessions (the least recently stored one goes first).
  * A session is a native `ksl_session` handle: the ticket and its resumption secret stay in native memory and are cleansed
  * when the entry is used, replaced, evicted, expired or [clear]ed (threat model 3.7). Each engine owns an instance and clears
@@ -1875,6 +1883,9 @@ public class SessionCache(
          * connection counts as one without ECH (section 6.2.1: it "MAY offer to resume sessions established without ECH").
          * Connections with different ECH configurations of the origin (a retry's, a rotated record's) share them: the
          * identity stays encrypted there.
+         *
+         * Sessions made under [RevocationPolicy.Off] are kept apart from the others': no staple was asked for, so nothing
+         * says whether the server's would have ended the handshake, as every other policy lets it.
          */
         internal fun key(
             sni: String?,
@@ -1882,9 +1893,10 @@ public class SessionCache(
             trust: TrustConfig,
             identity: TlsIdentity?,
             ech: Boolean = false,
+            revocation: RevocationPolicy = RevocationPolicy.StapledIfPresent,
         ): String =
             "$sni|$reference|${trust.cacheKey()}|id:${identity?.chain?.firstOrNull()?.spkiSha256 ?: "none"}" +
-                if (ech) "|ech" else ""
+                (if (ech) "|ech" else "") + if (revocation == RevocationPolicy.Off) "|no-status" else ""
     }
 
     /** Removes and returns the newest live ticket of [key]: a ticket is used at most once (RFC 9846 appendix C.4). */
@@ -2093,6 +2105,7 @@ public class SessionCache(
                 config.trust,
                 config.identity,
                 ech = config.echConfigList?.isUsable == true,
+                revocation = config.revocation,
             )
 }
 

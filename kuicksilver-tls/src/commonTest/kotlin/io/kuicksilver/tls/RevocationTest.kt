@@ -4,6 +4,8 @@
 
 package io.kuicksilver.tls
 
+import io.ktor.utils.io.readByte
+import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
@@ -19,6 +21,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -668,6 +671,88 @@ class RevocationTest {
             // the same certificate as the default identity, without a response of its own: the default's is not stapled
             val none = sniServer { ServerTlsOverride(overrideIdentity(RevocationCerts.rvLeaf, RevocationCerts.rvLeafKey)) }
             assertEquals(VerifyReason.UnknownRevocationStatus, requiredStapleOutcome(none))
+        }
+
+    private fun revokedServer(tcp: Boolean): TlsConfig {
+        val stapling = OcspStapling(RevocationCerts.ocspRevoked)
+        return if (tcp) {
+            tcpServer(RevocationCerts.rvLeafRevoked, RevocationCerts.rvLeafRevokedKey, stapling)
+        } else {
+            server(RevocationCerts.rvLeafRevoked, RevocationCerts.rvLeafRevokedKey, stapling)
+        }
+    }
+
+    /**
+     * A session made under [RevocationPolicy.Off], for which nobody asked for a staple, serves only clients that ask for none:
+     * another client on the same cache makes its own handshake, which checks the staple and refuses a revoked certificate.
+     */
+    @Test fun negative_aSessionMadeWithoutAStatusRequestIsNotResumedUnderAnotherPolicy(): Unit =
+        runBlocking {
+            val cache = caches.new()
+            val server = revokedServer(tcp = true)
+
+            suspend fun connected(): Boolean {
+                val (c, s) = tcp(tcpClient(RevocationPolicy.Off), server, cache)
+                try {
+                    s.output.writeFully(byteArrayOf(1))
+                    s.output.flush()
+                    withTimeout(10.seconds) { c.input.readByte() } // the tickets before it are cached now
+                    return c.sessionReused
+                } finally {
+                    c.close()
+                    s.close()
+                }
+            }
+            assertFalse(connected())
+            assertTrue(cache.size() > 0, "a ticket is cached")
+            for (policy in listOf(RevocationPolicy.StapledIfPresent, RevocationPolicy.RequireStapled)) {
+                val (cd, sd) = connect(tcpClient(policy), server, clientCache = cache)
+                val e = assertFailsWith<TlsException.Verify>("$policy") { withTimeout(20.seconds) { cd.await() }.close() }
+                assertEquals(VerifyReason.Revoked, e.reason, "$policy")
+                sd.closeIfMade()
+            }
+            assertTrue(connected(), "the policy it was made under still resumes")
+        }
+
+    /** The same for the tickets of QUIC connections that share a cache. */
+    @Test fun negative_aQuicTicketMadeWithoutAStatusRequestIsNotGivenToAnotherPolicy(): Unit =
+        runBlocking {
+            val cache = caches.new()
+            val off = client(RevocationPolicy.Off)
+            val got =
+                quicTickets(
+                    KslQuicCrypto.newSession(off, earlyData = true),
+                    KslQuicCrypto.newSession(revokedServer(tcp = false), earlyData = true),
+                )
+            assertTrue(got.isNotEmpty())
+            for (t in got) cache.putQuic(off, t)
+            assertNull(cache.takeQuic(client(RevocationPolicy.StapledIfPresent)), "asks for a staple")
+            assertNull(cache.takeQuic(client(RevocationPolicy.RequireStapled)), "requires one")
+            val own = cache.takeQuic(off)
+            assertTrue(own != null && !own.closed, "the policy it was made under still resumes")
+            own.close()
+        }
+
+    /** A session whose staple was asked for serves both policies that ask: the freshness rule below decides, not the key. */
+    @Test fun aCheckedStapleServesBothPoliciesThatAsk(): Unit =
+        runBlocking {
+            val cache = caches.new()
+            val asked = client(RevocationPolicy.StapledIfPresent)
+            val got =
+                quicTickets(
+                    KslQuicCrypto.newSession(asked, earlyData = true),
+                    KslQuicCrypto.newSession(server(stapling = good), earlyData = true),
+                )
+            for (t in got) cache.putQuic(asked, t)
+            assertNull(cache.takeQuic(client(RevocationPolicy.Off)))
+            val t = cache.takeQuic(client(RevocationPolicy.RequireStapled))
+            assertTrue(t != null, "a fresh good response was checked")
+            val c = KslQuicCrypto.newSession(client(RevocationPolicy.RequireStapled), earlyData = true)
+            try {
+                assertTrue(c.resume(t))
+            } finally {
+                c.close()
+            }
         }
 
     /** A session resumes only while the response its full handshake checked is fresh, and never without one when required. */
