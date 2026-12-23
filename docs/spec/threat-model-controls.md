@@ -27,9 +27,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>124 controls in 47 test classes</summary>
+<details><summary>128 controls in 47 test classes</summary>
 
-- `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`, `negative_limitRefusalsAreRateLimited`, `negative_theHardLimitsRefuseStatelessly`
+- `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`, `negative_limitRefusalsAreRateLimited`, `negative_theHardLimitsRefuseStatelessly`, `negative_theLastPlacesKeepThePolicysRefusal`, `negative_unvalidatedHandshakesGiveTheirPlacesBack`, `negative_unvalidatedHandshakesNeverFillALimit`
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
 - `CidGapsTest`: `negative_allowMultipleIssuesUpToThePeerLimit`, `negative_preferredAddressCidIsAdoptedOnceWithinTheLimit`, `negative_retiredLocalIdsLeaveTheRegistryAtTheCap`, `negative_retirementBacklogBoundary`
@@ -45,7 +45,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `DatagramFairnessJvmTest`: `negative_aBlackoutEndingJustAfterAProbeLeavesTheOtherGroupItsShare`, `negative_aFloodDuringABlackoutLeavesTheOtherGroupItsShare`
 - `DatagramSendQueueTest`: `negative_aDrainPassIsBoundedByWhatWasAdmitted`
 - `DispatchedGroupTest`: `negative_maxConnectionsHoldsAcrossLoops`, `negative_perIpLimitHoldsAcrossLoops`, `negative_perIpSlotHeldUntilClose`
-- `EndpointCoreTest`: `negative_noSlotKeptWithoutAConnection`, `negative_rttMemoryBoundedAndClientOnly`, `negative_sharedSlotsBoundTheGroup`
+- `EndpointCoreTest`: `negative_noSlotKeptWithoutAConnection`, `negative_rttMemoryBoundedAndClientOnly`, `negative_sharedSlotsBoundTheGroup`, `negative_unvalidatedHandshakesOnEveryLoopLeaveTheLastPlaces`
 - `FlowBlockedTest`: `negative_dataBlockedFloodIsRateLimited`
 - `FrameDispatcherGapsTest`: `negative_datagramWithLengthFieldCountsTheFieldAgainstTheLimit`, `negative_repeatedStreamsBlockedAtTheSameLimitSpendsATokenEach`
 - `GlitchBucketTest`: `negative_forgedShortHeadersFromStrangerSpendNothing`

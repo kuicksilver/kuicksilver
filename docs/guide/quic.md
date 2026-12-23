@@ -1075,7 +1075,9 @@ CONNECTION_REFUSED (0x02), under the same rate limits as Retry and Version Negot
 at once with `ConnectionLost.TransportClosed(code = 0x02)` and no TLS handshake is spent on it. The queue never holds
 more: a handshake admitted earlier that completes while `acceptQueue` connections wait is closed with
 CONNECTION_REFUSED as well. An application whose `accept()` loop lags behind bursts raises `acceptQueue`. Handshakes in
-flight are bounded by `maxConnections`, `maxConnectionsPerIp` and the admission policy (Retry).
+flight are bounded by `maxConnections`, `maxConnectionsPerIp` and the admission policy (Retry). They never fill the two
+limits by themselves: the last quarter of the places of each (at least one, at most 256) goes only to clients whose
+address a Retry or NEW_TOKEN token proved, and an unvalidated client that the policy allows gets a Retry for one of them.
 
 ```kotlin
 // guide:quic:admission

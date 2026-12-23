@@ -6398,6 +6398,12 @@
        ]
       },
       {
+       "name": "AdmissionTest.negative_unvalidatedHandshakesNeverFillALimit",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/AdmissionTest.kt"
+       ]
+      },
+      {
        "name": "AdmissionTest.maxConnectionLifetimeClosesWithNoError",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/AdmissionTest.kt"

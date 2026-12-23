@@ -677,7 +677,8 @@ public class ServerEndpointConfig internal constructor() {
     /**
      * The most QUIC connections each HTTP/3 listener holds at once, handshakes in flight included, over all its [loops]
      * together: beyond it a new client is refused at once with CONNECTION_REFUSED (RFC 9000 section 5.2.2), under the
-     * stateless rate limits, and counted in `EndpointStats.connectionsRefusedLimits`
+     * stateless rate limits, and counted in `EndpointStats.connectionsRefusedLimits`. The last quarter of the places (256 at
+     * most) is for clients whose address a Retry or a token proved; another one is asked for a Retry first
      * ([KuicksilverApplicationEngine.http3Stats]). At least 1; default 10,000.
      *
      * @throws IllegalArgumentException when set below 1.
@@ -691,7 +692,7 @@ public class ServerEndpointConfig internal constructor() {
 
     /**
      * The most QUIC connections one client IP holds at once on each HTTP/3 listener, over all its [loops] together, ports
-     * ignored; null turns the limit off. Beyond it a new client is refused as beyond [maxConnections], counted in `EndpointStats.connectionsRefusedLimits`, and logged once per 5 minutes. Behind a NAT,
+     * ignored; null turns the limit off. Beyond it a new client is refused as beyond [maxConnections] (the last places are kept the same way), counted in `EndpointStats.connectionsRefusedLimits`, and logged once per 5 minutes. Behind a NAT,
      * Kubernetes `kube-proxy` with `externalTrafficPolicy: Cluster`, or a UDP load balancer that does not keep client
      * addresses, every client shares one address: set null there (docs/guide/deployment.md, "QUIC connection limits"). On
      * by default (256), unlike `tcp { maxConnectionsPerIp }`: QUIC Initials come unvalidated and cost more state, and a proxy

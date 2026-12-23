@@ -193,6 +193,16 @@ internal sealed class ConnectionSlots {
         /** [acquire]: the address holds `maxConnectionsPerIp`. */
         const val PER_IP_FULL: Int = -2
 
+        /** The most places [reserved] keeps, whatever the limit. */
+        const val MAX_RESERVED: Int = 256
+
+        /**
+         * The last places of a [limit] that only a client whose address a token proved may take: a quarter of them, at least
+         * one, at most [MAX_RESERVED]. An Initial's source address costs its sender nothing, so handshakes nobody proved an
+         * address for never hold every place; a Retry gets a client one of these (RFC 9000 section 8.1).
+         */
+        fun reserved(limit: Int): Int = minOf(limit / 4 + (if (limit % 4 == 0) 0 else 1), MAX_RESERVED)
+
         /** The least time between two log lines about the per-address limit. */
         val PER_IP_WARNING_INTERVAL: kotlin.time.Duration = kotlin.time.Duration.parse("5m")
     }

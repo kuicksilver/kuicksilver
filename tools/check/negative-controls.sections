@@ -1329,6 +1329,7 @@
 3.2 negative_theHostListIsBounded
 3.5 negative_theIdTheClientUsedOnANewPathIsNoted
 3.20 negative_theIdleWatchIsTheOnlyReaderOfAnIdleConnectionsInput
+3.2 negative_theLastPlacesKeepThePolicysRefusal
 3.20 negative_theLoopbackRuleTakesTheResolutionsLocalhostNames
 3.3 negative_theLoopsOfAGroupShareOneClockOrigin
 3.5 negative_theMirrorEndsWithTheClientsHandshakeKeys
@@ -1445,6 +1446,9 @@
 3.6 negative_untrustedServerFails
 3.6 negative_untrustedServerIsRefused
 3.6a negative_unused_status_4
+3.2 negative_unvalidatedHandshakesGiveTheirPlacesBack
+3.2 negative_unvalidatedHandshakesNeverFillALimit
+3.2 negative_unvalidatedHandshakesOnEveryLoopLeaveTheLastPlaces
 3.20.1 negative_upgradeFieldsAreTheEnginesOwn
 3.20 negative_upgradeOffersFollowTheListRules
 3.20 negative_upgradeResponsesFollowSection7_8

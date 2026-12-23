@@ -78,6 +78,14 @@ class AdmissionTest {
         validated: Boolean = false,
     ) = ConnectionAttempt(InetSocketAddress("10.0.0.1", 1), inflight, inflight, 1, buffer, validated)
 
+    /** [firstInitial] of a client that never answers. */
+    private fun silentInitial(p: EndpointPair): ByteArray {
+        val before = p.client.connections().toList()
+        val d = firstInitial(p)
+        (p.client.connections() - before.toSet()).forEach { p.remove(p.client, it) }
+        return d
+    }
+
     /** First datagram of a fresh client core on [p]'s client endpoint. */
     private fun firstInitial(p: EndpointPair): ByteArray {
         val c = p.connect()
@@ -430,6 +438,99 @@ class AdmissionTest {
             assertEquals(8L, p.server.stats.connectionsRefusedLimits)
             assertEquals(0, p.server.connectionCount)
             assertEquals(4, p.server.slots.total, "a refused Initial takes no slot")
+        }
+    }
+
+    /**
+     * Handshakes whose address nobody proved never take the last places of a limit: whoever asks for one of those gets a
+     * Retry first, whatever the policy says, so a client that answers it is served while they are in flight.
+     */
+    @Test fun negative_unvalidatedHandshakesNeverFillALimit() {
+        for (perIp in listOf(true, false)) {
+            for (limit in listOf(1, 2, 4, 8)) {
+                val rec = Recording()
+                val p =
+                    EndpointPair(crypto = KslQuicCrypto) {
+                        admission = rec
+                        if (perIp) maxConnectionsPerIp = limit else maxConnections = limit
+                    }
+                p.use { _ ->
+                    // as many first Initials as the limit has places, from ports that never answer
+                    repeat(limit * 2) {
+                        p.feed(p.server, silentInitial(p), if (perIp) InetSocketAddress("10.0.0.1", 1000 + it) else addr(it))
+                    }
+                    val halfOpen = p.server.connectionCount
+                    assertTrue(halfOpen < limit, "limit $limit: $halfOpen unvalidated handshakes hold every place (perIp $perIp)")
+                    val retries = p.stateless(p.server)
+                    assertEquals(limit * 2 - halfOpen, retries.size)
+                    assertTrue(retries.all { packetType(it) == PacketType.Retry })
+                    val c = p.connect()
+                    assertTrue(p.runUntil(1.seconds) { c.state == ConnectionState.Confirmed }, "limit $limit: ${p.closed(c)}")
+                    assertEquals(0L, p.server.stats.connectionsRefusedLimits)
+                    assertEquals(0L, p.server.stats.admissionContractViolations)
+                    assertEquals(1, rec.attempts.count { it.addressValidated }, "the policy decides about the client that answered")
+                }
+            }
+        }
+    }
+
+    /**
+     * Beside clients an address already has, handshakes that never go on take only the places before the last ones, and give
+     * them back at their timeout: the address's own clients are what it holds then.
+     */
+    @Test fun negative_unvalidatedHandshakesGiveTheirPlacesBack() {
+        val p = EndpointPair(crypto = KslQuicCrypto) { maxConnectionsPerIp = 8 } // two places for proven addresses
+        p.use { _ ->
+            val real = List(3) { p.connect() }
+            assertTrue(p.runUntil { real.all { it.state == ConnectionState.Confirmed } })
+            repeat(10) { p.feed(p.server, silentInitial(p), InetSocketAddress("10.0.0.1", 1000 + it)) }
+            assertEquals(6, p.server.connectionCount, "three clients and three half-open handshakes")
+            val more = List(2) { p.connect() }
+            assertTrue(p.runUntil(1.seconds) { more.all { it.state == ConnectionState.Confirmed } }, "${more.map { p.closed(it) }}")
+            assertEquals(8, p.server.connectionCount, "a proven address gets the last places too")
+            val ended = { p.server.connections().filter { p.closed(it) != null } }
+            assertTrue(p.runUntil(11.seconds) { ended().size == 3 }, "the handshake timeout ends the half-open ones")
+            ended().forEach { p.remove(p.server, it) } // as the loop does
+            assertEquals(5, p.server.slots.total)
+            assertTrue((real + more).all { it.state == ConnectionState.Confirmed })
+            val direct = p.server.stats.retriesSent
+            val sixth = p.connect()
+            assertTrue(p.runUntil { sixth.state == ConnectionState.Confirmed })
+            assertEquals(direct, p.server.stats.retriesSent, "back below the last places: no Retry")
+        }
+    }
+
+    /** A NEW_TOKEN token proves the address too: its holder takes one of the last places without a Retry. */
+    @Test fun aNewTokenHolderTakesTheLastPlaceWithoutARetry() {
+        val p = EndpointPair(crypto = KslQuicCrypto) { maxConnectionsPerIp = 2 }
+        p.use { _ ->
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            val s = p.server.connections().single()
+            assertTrue(p.runUntil { s.newTokenSendsForTest.isNotEmpty() })
+            assertEquals(0L, p.server.stats.retriesSent, "the first place needs no proof")
+            val c2 = p.connect()
+            c2.initialToken = s.newTokenSendsForTest[0]
+            assertTrue(p.runUntil { c2.state == ConnectionState.Confirmed }, "${p.closed(c2)}")
+            assertEquals(0L, p.server.stats.retriesSent)
+            assertEquals(2, p.server.connectionCount)
+        }
+    }
+
+    /** The Retry of the last places replaces only an Allow: a policy that refuses or drops the attempt still does. */
+    @Test fun negative_theLastPlacesKeepThePolicysRefusal() {
+        for (decision in listOf(AdmissionDecision.Drop, AdmissionDecision.Close(TransportError.CONNECTION_REFUSED))) {
+            val p =
+                EndpointPair {
+                    admission = Recording(decision)
+                    maxConnectionsPerIp = 1
+                }
+            p.use { _ ->
+                assertNull(p.feed(p.server, firstInitial(p), addr(1)))
+                assertEquals(0L, p.server.stats.retriesSent, "$decision")
+                assertEquals(1L, p.server.stats.connectionsRefusedAdmission)
+                assertEquals(0, p.server.slots.total)
+            }
         }
     }
 

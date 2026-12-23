@@ -14,7 +14,9 @@ import io.kuicksilver.http3.http3Request
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.ConnectionListener
 import io.kuicksilver.quic.QuicEndpointConfig
+import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.RefusalReason
+import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -103,8 +105,8 @@ class ServerQuicLimitsTest {
     }
 
     /**
-     * With `http3 { endpoint { maxConnectionsPerIp = 2 } }` a third connection from the same address is dropped at its first Initial (the client
-     * times out), and the engine's statistics count it as refused by the limits; the two before it are served.
+     * With `http3 { endpoint { maxConnectionsPerIp = 2 } }` a third connection from the same address is refused at its first Initial with
+     * CONNECTION_REFUSED, and the engine's statistics count it as refused by the limits; the two before it are served.
      */
     @Test fun negative_perIpLimitOfTwoRefusesTheThirdConnection() =
         h3ServerTest {
@@ -119,8 +121,8 @@ class ServerQuicLimitsTest {
                 val first = client.connect(remote, tls)
                 val second = client.connect(remote, tls)
                 for (c in listOf(first, second)) assertEquals(200, c.request(http3Request("GET", "server.test", "/")).status)
-                val third = runCatching { client.connect(remote, tls, quicConfig { handshakeTimeout = 2.seconds }) }
-                assertTrue(third.isFailure, "a third connection from one address was served with maxConnectionsPerIp = 2")
+                val third = assertFailsWith<QuicException.ConnectionLost.TransportClosed> { client.connect(remote, tls) }
+                assertEquals(TransportError.CONNECTION_REFUSED, third.code)
                 val stats = server.engine.http3Stats.single()
                 assertTrue(stats.connectionsRefusedLimits >= 1, "the refusal is not counted: $stats")
                 assertEquals(2L, stats.connectionsAccepted, "$stats")
@@ -173,7 +175,7 @@ class ServerQuicLimitsTest {
                 assertEquals(200, first.request(http3Request("GET", "server.test", "/")).status)
                 assertTrue(refused.value.isEmpty(), "a served client is no refusal: ${refused.value}")
                 coroutineScope {
-                    // the second client of the address: its Initial is dropped, so it only waits; cancelled once it was reported
+                    // the second client of the address is refused
                     val second: Job = launch { runCatching { client.connect(remote, tls, quicConfig { handshakeTimeout = 30.seconds }) } }
                     try {
                         val seen = withTimeout(30.seconds) { refused.first { it.isNotEmpty() } }

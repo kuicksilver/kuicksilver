@@ -625,6 +625,10 @@ Each bounds the listener as a whole, over all its `loops`, whatever loop a conne
 | `maxConnectionsPerIp` | 256 (`null` is off) | the same, per client IP address (ports ignored) |
 | `acceptQueue` | 128 | handshaken connections the accept loop has not taken yet; a new client is refused with CONNECTION_REFUSED (`connectionsRefusedAcceptQueue`) |
 
+The last quarter of the places of `maxConnections` and of `maxConnectionsPerIp` (at least one, at most 256) goes only to clients
+whose address is proven: a client without a token gets a Retry first (one more round trip), whatever the admission policy
+says. An Initial's source address proves nothing, so handshakes in flight alone never fill either limit.
+
 The per-address limit counts the address the server sees. Raise it (up to `maxConnections`) or set it to `null` (`kuicksilver.http3.endpoint.maxConnectionsPerIp = off`)
 when many clients reach the server from one address:
 

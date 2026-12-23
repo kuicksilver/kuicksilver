@@ -198,7 +198,7 @@ private fun EndpointCore.admitValidated(
     val server = config.server!!
     val tokens = addressTokens!!
     val validated = check is TokenCheck.Valid || check is TokenCheck.NewTokenValid
-    val decision =
+    val asked =
         try {
             config.admission.admit(ConnectionAttempt(from, inflight, slots.total - 1, fromIp, handshakeBuffer, validated))
         } catch (
@@ -208,6 +208,8 @@ private fun EndpointCore.admitValidated(
             admissionContractViolations++
             AdmissionDecision.Drop
         } // fail closed
+    // the last places of both limits are for proven addresses, whatever policy let this one in
+    val decision = if (asked == AdmissionDecision.Allow && !validated && lastPlaces(fromIp)) AdmissionDecision.Retry else asked
     when (decision) {
         AdmissionDecision.Allow -> {}
 
@@ -392,6 +394,17 @@ private fun EndpointCore.adopt(
         // the client keeps using the original DCID (or the Retry SCID) until it learns ours (RFC 9000 section 7.2)
         registry.add(retryScid, core)
     }
+}
+
+/**
+ * The place an attempt from an address with [fromIp] other connections holds is one of those [ConnectionSlots.reserved] keeps,
+ * of `maxConnections` or of `maxConnectionsPerIp`.
+ */
+private fun EndpointCore.lastPlaces(fromIp: Int): Boolean {
+    val total = config.maxConnections
+    val perIp = config.maxConnectionsPerIp
+    return slots.total > total - ConnectionSlots.reserved(total) ||
+        (perIp != null && fromIp >= perIp - ConnectionSlots.reserved(perIp))
 }
 
 /**

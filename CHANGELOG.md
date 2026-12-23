@@ -182,6 +182,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: handshakes in flight from addresses nobody proved never fill `maxConnections` or `maxConnectionsPerIp`. The last
+  quarter of the places of each (at least one, at most 256) goes only to clients whose address a Retry or NEW_TOKEN token
+  validated; another client gets a Retry there, one more round trip, whatever the `ConnectionAdmission` policy allows
+  (RFC 9000 section 8.1). With a limit of 1 every client without a token is asked for a Retry.
 - QUIC: a new client beyond `maxConnections` or `maxConnectionsPerIp` is refused at once with CONNECTION_REFUSED, as for a
   full accept queue and under the same stateless rate limits (RFC 9000 section 5.2.2: "it SHOULD send an Initial packet
   containing a CONNECTION_CLOSE frame with error code CONNECTION_REFUSED"), so an HTTP/3 client falls back to TCP without

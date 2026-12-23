@@ -36,7 +36,10 @@ public class ConnectionAttempt internal constructor(
 
 /** The policy's answer to a [ConnectionAttempt]. */
 public sealed interface AdmissionDecision {
-    /** Create the connection. */
+    /**
+     * Create the connection. An attempt whose address no token proved gets a [Retry] instead when only the last places of
+     * `maxConnections` or `maxConnectionsPerIp` are left.
+     */
     public object Allow : AdmissionDecision {
         /** For logs. */
         override fun toString(): String = "Allow"
@@ -95,7 +98,8 @@ public fun interface ConnectionAdmission {
          * otherwise [AdmissionDecision.Retry] when the attempt would be more than [maxInflightHandshakes] concurrent
          * handshakes (the 257th with the defaults) or the unfinished handshakes already hold more than
          * [maxHandshakeBufferBytes], and [AdmissionDecision.Allow] below that. The hard limits (`maxConnections`,
-         * `maxConnectionsPerIp`, `acceptQueue`) still apply to validated clients.
+         * `maxConnectionsPerIp`, `acceptQueue`) still apply to validated clients; an unvalidated one also gets a
+         * Retry for one of the last places of the first two (a quarter, at most 256), under any policy.
          */
         public fun default(
             maxInflightHandshakes: Int = 256,
