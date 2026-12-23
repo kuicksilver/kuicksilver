@@ -38,6 +38,7 @@ import kotlinx.io.readString
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import io.ktor.server.websocket.WebSockets as ServerWebSockets
 import io.ktor.server.websocket.webSocket as serverWebSocket
 
@@ -131,7 +132,7 @@ class RequestFieldsTest {
      */
     @Test fun negative_aCopiedContentLengthDoesNotReplaceTheContents() =
         overEveryProtocol { c, url, protocol ->
-            for (given in listOf("12", "3", "0", "abc", "5")) {
+            for (given in listOf("12", "3", "0", "5")) {
                 for (body in listOf(TextContent("hello", ContentType.Text.Plain), "hello".encodeToByteArray())) {
                     val r =
                         c.post(url) {
@@ -140,6 +141,19 @@ class RequestFieldsTest {
                         }
                     assertEquals(protocol, r.version)
                     assertEquals("5 hello", r.bodyAsText(), "$protocol, $given")
+                }
+            }
+        }
+
+    /** A Content-Length that is no number is the application's mistake, no copy of a message: the call fails, nothing goes out. */
+    @Test fun negative_aContentLengthThatIsNoNumberFailsTheCall() =
+        overEveryProtocol { c, url, protocol ->
+            for (given in listOf("abc", "+5", "")) {
+                assertFailsWith<IllegalArgumentException>("$protocol, $given") {
+                    c.post(url) {
+                        headers.append("content-length", given)
+                        setBody("hello")
+                    }
                 }
             }
         }

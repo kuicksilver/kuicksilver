@@ -352,11 +352,21 @@ class ServerResponseLengthTest {
     /** Lines that do not say one length fail the response before its head goes out. */
     @Test fun negative_lengthsThatDisagreeNeverGoOut() =
         lengthTest { port ->
-            for (path in listOf("/disagree", "/ok-5", "/no-number")) {
+            for (path in listOf("/disagree", "/ok-5")) {
                 each(port, path) { what, a ->
                     assertEquals(null, a.lengths, what)
                     assertFalse(a.complete, what)
                 }
+            }
+        }
+
+    /** A line that is no number is refused as the application sets it: the client gets the 500 of a failed call, whole. */
+    @Test fun negative_aLengthThatIsNoNumberNeverGoesOut() =
+        lengthTest { port ->
+            each(port, "/no-number") { what, a ->
+                assertEquals(listOf("${a.content.size}"), a.lengths, what)
+                assertTrue(a.complete, what)
+                assertTrue(" 500 " in a.head || "not 1*DIGIT" in a.content.decodeToString(), what)
             }
         }
 

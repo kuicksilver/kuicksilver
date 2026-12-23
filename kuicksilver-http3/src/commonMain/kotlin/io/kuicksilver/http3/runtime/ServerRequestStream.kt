@@ -1146,13 +1146,9 @@ internal class ServerRequestImpl(
                 headers["content-length"] == null,
             ) { "content-length in a $status response${if (method == "CONNECT") " to CONNECT" else ""}" }
         }
-        if (status == 205) {
+        if (status == 205) { // RFC 9110 section 15.3.6: "a server MUST NOT generate content in a 205 response"
             val length = headers["content-length"]
             require(length == null || parseContentLength(length) == 0L) { "content-length $length in a 205 response" }
-        }
-        // RFC 9110 section 15.3.6: "a server MUST NOT generate content in a 205 response"
-        if (status == 205) {
-            require(headers["content-length"].let { it == null || parseContentLength(it) == 0L }) { "content in a 205 response" }
         }
         // RFC 9297 section 3.4: "The Capsule-Protocol header field MUST NOT be used on HTTP responses with a status code that
         // is both different from 101 (Switching Protocols) and outside the 2xx (Successful) range" (HTTP/3 has no 101)

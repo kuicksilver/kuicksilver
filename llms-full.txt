@@ -5873,8 +5873,8 @@ threads, or as many as the JVM has cores if that is more; on Kotlin/Native on 64
 `Dispatchers.IO`), and the engine's own work (sockets, protocols, deadlines, the stop) on threads that are not counted
 among those, so handlers that block all of them hold up only other calls. Ktor's own connectors (`port = …`,
 `connector { }`) serve TLS once `tls { }` has an identity, and bind as Ktor says (`0.0.0.0` by default). The
-deployment port of `EngineMain` without `ktor.deployment.host` (or `-host`) binds every interface as a `tlsConnector {
-}` without a `host` does ([HOCON keys](#hocon-keys)). A connector bound to `::` is reported with that host, so Ktor
+deployment port of `EngineMain` without `ktor.deployment.host` (or `-host`) binds every interface as a
+`tlsConnector { }` without a `host` does ([HOCON keys](#hocon-keys)). A connector bound to `::` is reported with that host, so Ktor
 logs `Responding at https://:::443` for `[::]:443`; `resolvedConnectors()` keeps the bare `::`, which socket APIs take
 back.
 

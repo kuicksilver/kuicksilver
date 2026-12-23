@@ -5327,24 +5327,6 @@
        ]
       },
       {
-       "name": "AckTrackerTest.theAckDelayCountsFromTheArrivalOfTheLargestPacket",
-       "files": [
-        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/recovery/AckTrackerTest.kt"
-       ]
-      },
-      {
-       "name": "BufferedAckRttTest.theAckDelayOfAHeldPacketCountsFromItsArrival",
-       "files": [
-        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/BufferedAckRttTest.kt"
-       ]
-      },
-      {
-       "name": "ZeroRttEndpointTest.earlyDatagramsHeldForTheirInitialKeepTheirArrivalTime",
-       "files": [
-        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/ZeroRttEndpointTest.kt"
-       ]
-      },
-      {
        "name": "AckTrackerTest.anAckLargerThanTheRoomCarriesTheMostRecentRangesThatFit",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/recovery/AckTrackerTest.kt"

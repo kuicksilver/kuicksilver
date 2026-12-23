@@ -149,7 +149,7 @@ internal fun checkSentRequest(
 ) {
     checkSentMethod(request.method.value)
     val body = request.body
-    // each as it is set, not as merged: which of two Content-Lengths goes out is the protocol's choice
+    // each as it is set, not as merged: the merge picks one of two Content-Lengths ([declaredContentLength])
     for (fields in listOf(request.headers, body.headers)) {
         fields.forEach {
             name,
