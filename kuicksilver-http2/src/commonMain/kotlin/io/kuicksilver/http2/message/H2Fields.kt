@@ -358,8 +358,17 @@ internal object H2Messages {
         return a == b || norm(a) == norm(b)
     }
 
-    /** A response field section (a client's view): `:status` only (section 8.3.2), three digits 100..599. */
-    fun parseResponse(fields: List<Pair<String, String>>): H2Response {
+    /**
+     * A response field section (a client's view): `:status` only (section 8.3.2), three digits 100..599. [connect]: the
+     * request was a CONNECT, whose 2xx has no content: "A client MUST ignore any Content-Length or Transfer-Encoding header
+     * fields received in a successful response to CONNECT" (RFC 9110 section 9.3.6), so its content-length is neither
+     * checked nor read, and stays among the fields as received. A transfer-encoding is malformed there too: it is a
+     * connection-specific field, which HTTP/2 does not carry (section 8.2.2).
+     */
+    fun parseResponse(
+        fields: List<Pair<String, String>>,
+        connect: Boolean = false,
+    ): H2Response {
         var status: String? = null
         val regular = ArrayList<Pair<String, String>>()
         for ((n, v) in fields) {
@@ -377,6 +386,7 @@ internal object H2Messages {
         if (s.length != 3 || !s.all { it in '0'..'9' }) throw MalformedMessage("invalid :status '$s'")
         val code = s.toInt()
         if (code !in 100..599) throw MalformedMessage(":status $code out of range")
+        if (connect && code in 200..299) return H2Response(code, regular, -1)
         val (checked, length) = H2Fields.checkContentLength(regular)
         return H2Response(code, checked, length)
     }

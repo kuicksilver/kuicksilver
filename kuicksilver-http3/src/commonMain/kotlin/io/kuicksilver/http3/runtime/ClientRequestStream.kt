@@ -454,7 +454,10 @@ private suspend fun H3Session.exchange(
                     val fields = decodeSection(st, f.block)
                     val (status, headers) =
                         try {
-                            PseudoHeaders.parseResponse(fields).let { (s, h) -> s to h.receivedNeverIndexed(fields) }
+                            PseudoHeaders.parseResponse(fields, connect = r.method == "CONNECT").let { (s, h) ->
+                                s to
+                                    h.receivedNeverIndexed(fields)
+                            }
                         } catch (
                             e: MalformedMessage,
                         ) {

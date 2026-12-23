@@ -1188,6 +1188,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   meanwhile (a handler that has not answered yet, a streamed response gone quiet, the connection's last request); such a
   handler used to run until the server stopped. A client's half-close after a complete request (a FIN, or close_notify
   over TLS) does not: RFC 9112 section 9.6 says it does not mean the client lost interest in the response.
+- Client, HTTP/2 and HTTP/3: the `content-length` of a 2xx to a CONNECT is ignored whatever it says, as RFC 9110 section
+  9.3.6 requires; one that is no length, or several that differ, failed the tunnel (a WebSocket's handshake). The headers
+  of a WebSocket session opened over HTTP/2 or HTTP/3 have none.
 
 ### Security
 

@@ -543,7 +543,7 @@ internal class H2Runtime(
         if (first) {
             val r =
                 try {
-                    H2Messages.parseResponse(e.fields)
+                    H2Messages.parseResponse(e.fields, s.connect)
                 } catch (m: MalformedMessage) {
                     return malformed(s, m.reason)
                 }
@@ -553,11 +553,12 @@ internal class H2Runtime(
             }
             // RFC 9110 section 9.3.6: a 2xx to CONNECT switches to tunnel mode right after the header section, and "A client
             // MUST ignore any Content-Length or Transfer-Encoding header fields received in a successful response to CONNECT"
+            // (parseResponse gave no length for it)
             val tunnel = s.connect && r.status in 200..299
             lock.withLock {
                 s.headReceived = true
                 s.tunnel = tunnel
-                s.contentLength = if (tunnel) -1 else r.contentLength
+                s.contentLength = r.contentLength
                 s.noContent = !tunnel && s.responseHasNoContent(r.status)
             }
             // the head first: a body waiting for an answer (`Expect: 100-continue`) that wakes on this one finds the final

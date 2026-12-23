@@ -7,6 +7,7 @@ package io.kuicksilver.ktor.client
 import io.ktor.client.plugins.websocket.WebSocketException
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.Headers
+import io.ktor.http.HeadersBuilder
 import io.ktor.http.HttpHeaders
 import io.ktor.http.websocket.websocketServerAccept
 import io.ktor.websocket.ProtocolViolationException
@@ -78,6 +79,15 @@ internal fun checkWebSocketUpgrade(
         handshakeFailure("the 101 response's Sec-WebSocket-Accept does not answer the request's key (RFC 6455 section 4.1)")
     }
 }
+
+/**
+ * The response headers of a WebSocket the server opened with a 2xx to an Extended CONNECT (RFC 8441, RFC 9220) carrying
+ * [fields]: without a content-length, which such a response has no content for ("A client MUST ignore any Content-Length
+ * or Transfer-Encoding header fields received in a successful response to CONNECT", RFC 9110 section 9.3.6) and which was
+ * not checked: Ktor would read it as the body's length.
+ */
+internal fun webSocketResponseHeaders(fields: List<Pair<String, String>>): Headers =
+    HeadersBuilder().apply { for ((n, v) in fields) if (n != "content-length") append(n, v) }.build()
 
 /**
  * What the server's frames may carry after the WebSocket handshake of [request], whose answer carried

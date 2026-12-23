@@ -372,7 +372,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-17"></a>3.17 HTTP/3 and QPACK (RFC 9114 §10, RFC 9204 §7)
 
-<details><summary>144 controls in 46 test classes</summary>
+<details><summary>146 controls in 47 test classes</summary>
 
 - `BodyCancelTest`: `negative_aCancelledResponsePumpFailsTheBodyWithAKeptCause`
 - `CapsuleGapTest`: `negative_capsuleExactlyAtTheCeiling`
@@ -382,10 +382,11 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ContentLengthTest`: `negative_onlyDigitsAreALength`
 - `DatagramGapTest`: `negative_quarterStreamIdOf2To60IsDatagramError`, `negative_quarterStreamIdOf2To60Minus1IsIdErrorNotDatagramError`
 - `EarlyDataTest`: `negative_acceptedZeroRttLeavesNoHeaderState`, `negative_encoderInstructionsForADroppedGenerationFailTheConnection`
-- `ExtendedConnectTest`: `negative_connectProtocolMustBeAToken`, `negative_connectRequestWithTrailersIsRefused`, `negative_serverTrailersOnAnEstablishedTunnelAreRefused`
+- `ExtendedConnectTest`: `negative_aContentLengthThatIsNoLengthFailsACapsuleTunnel`, `negative_aContentLengthThatIsNoLengthFailsARefusedConnect`, `negative_connectProtocolMustBeAToken`, `negative_connectRequestWithTrailersIsRefused`, `negative_serverTrailersOnAnEstablishedTunnelAreRefused`
 - `FrameGapTest`: `negative_priorityUpdateOfEitherTypeOnARequestStream`, `negative_pushPromiseOnTheControlStream`
 - `FrameRulesTest`: `negative_misplacedWtStreamTakesTheCodeOfTheDraft`
 - `GoAwayTest`: `negative_anUnstartedStreamBelowTheGoAwayIdIsRejectedAtTheHeaderDeadline`
+- `H2ExtendedConnectTest`: `negative_aContentLengthThatIsNoLengthFailsARefusedConnect`
 - `H3DatagramTest`: `negative_datagramBeyondTheStreamLimitIsIdErrorOnTheClient`, `negative_datagramBeyondTheStreamLimitIsIdErrorOnTheServer`, `negative_datagramForAGetAbortsItsStreamOnTheClient`, `negative_datagramForAGetAbortsItsStreamOnTheServer`, `negative_datagramForAWebSocketStreamAbortsItOnTheClient`, `negative_datagramForAWebSocketStreamAbortsItOnTheServer`
 - `HeaderBudgetTest`: `negative_aReservationAboveTheCapacityIsRefused`, `negative_abandonedWaiterLeavesTheLineWithItsReason`, `negative_cancelledWaiterLeavesTheLine`, `negative_connectionEndEndsTheWait`, `negative_grantedThenCancelledReturnsTheReservation`
 - `HeaderLimitsTest`: `negative_aStalledTypeIsNeverStoppedWhileItMayBeACriticalStream`, `negative_aStalledTypeThatCannotBeCriticalIsStopped`, `negative_emptyDataFloodInAResponseIsExcessiveLoad`, `negative_onlyAsManyStalledStreamsAsCriticalTypesAreMissingAreSpared`, `negative_requestHeadsThatNeverCompleteAreRejected`, `negative_responseHeadThatNeverCompletesCancelsTheRequest`, `negative_trailersThatNeverCompleteCancelTheRequest`, `negative_trailersWaitingForTheBudgetStayInTheWindow`, `negative_unfinishedRequestHeadsHoldNoMoreThanTheBudget`, `negative_unfinishedResponseHeadsHoldNoMoreThanTheBudget`, `negative_unidirectionalStreamWithoutItsTypeIsStopped`, `negative_webTransportHeadsThatNeverCompleteAreRejected`, `negative_webTransportUnidirectionalStreamWithoutItsSessionIdIsStopped`

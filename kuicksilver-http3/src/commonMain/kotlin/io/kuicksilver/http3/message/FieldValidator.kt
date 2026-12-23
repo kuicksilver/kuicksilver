@@ -321,7 +321,17 @@ internal object PseudoHeaders {
         return Request(method, scheme, authority ?: host, path, protocol, Http3Headers(FieldValidator.checkContentLength(regular)))
     }
 
-    fun parseResponse(fields: List<Pair<String, String>>): Pair<Int, Http3Headers> {
+    /**
+     * A response's field section (RFC 9114 section 4.3.2). [connect]: the request was a CONNECT, whose 2xx has no content:
+     * "A client MUST ignore any Content-Length or Transfer-Encoding header fields received in a successful response to
+     * CONNECT" (RFC 9110 section 9.3.6), so its content-length is not checked, and stays among the fields as received (where
+     * the Capsule Protocol runs it is a violation whatever it says, [CapsuleRules.violation]). A transfer-encoding is
+     * malformed there too: it is a connection-specific field, which HTTP/3 does not carry (section 4.2).
+     */
+    fun parseResponse(
+        fields: List<Pair<String, String>>,
+        connect: Boolean = false,
+    ): Pair<Int, Http3Headers> {
         var status: String? = null
         val regular = ArrayList<Pair<String, String>>()
         for ((n, v) in fields) {
@@ -339,7 +349,7 @@ internal object PseudoHeaders {
         if (s.length != 3 || !s.all { it in '0'..'9' }) throw MalformedMessage("invalid :status '$s'")
         val code = s.toInt()
         if (code !in 100..599) throw MalformedMessage(":status $code out of range")
-        return code to Http3Headers(FieldValidator.checkContentLength(regular))
+        return code to Http3Headers(if (connect && code in 200..299) regular else FieldValidator.checkContentLength(regular))
     }
 
     fun parseTrailers(fields: List<Pair<String, String>>): Http3Headers {

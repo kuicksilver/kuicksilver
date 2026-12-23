@@ -92,6 +92,7 @@ import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.statusRepeatOf
 import io.kuicksilver.ktor.client.tlsConfigFor
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
+import io.kuicksilver.ktor.client.webSocketResponseHeaders
 import io.kuicksilver.ktor.client.wireAuthority
 import io.kuicksilver.ktor.client.wirePath
 import io.kuicksilver.ktor.client.withEchRetry
@@ -4280,7 +4281,7 @@ internal class H3Pool(
                 throw e
             }
         // e.g. sec-websocket-protocol
-        val responseHeaders = HeadersBuilder().apply { for ((n, v) in stream.headers.fields) append(n, v) }.build()
+        val responseHeaders = webSocketResponseHeaders(stream.headers.fields)
         return HttpResponseData(
             HttpStatusCode.SwitchingProtocols,
             requestTime,
