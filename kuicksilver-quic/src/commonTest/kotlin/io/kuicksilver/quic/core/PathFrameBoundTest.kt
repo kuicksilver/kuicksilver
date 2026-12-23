@@ -300,7 +300,7 @@ class PathFrameBoundTest {
     /**
      * While the active path's frames wait, a packet of the client gets at most one ACK-only packet (RFC 9000 section 13.2.1: "MUST NOT
      * send more than one such packet in response to receiving an ack-eliciting packet"), and the budget of a new address is left
-     * for its PATH_CHALLENGE. The window has some room, less than a full datagram, and the address's 3x budget less than that.
+     * for its PATH_CHALLENGE. The window has some room, less than a full datagram and than the address's 3x budget.
      */
     @Test fun negative_framesThatWaitAtTheBoundCauseNoAckOnlyPackets() {
         for (room in listOf(300L, 600L, 1000L, 1199L)) {
@@ -314,7 +314,7 @@ class PathFrameBoundTest {
                 p.clientListensOnSource = false
                 repeat(6) { k ->
                     val before = p.serverSent.size
-                    c.writeStream(id, ByteArray(100), 0, 100, false)
+                    c.writeStream(id, ByteArray(1000), 0, 1000, false)
                     val packets = c.packetsSent
                     p.step()
                     val to =
@@ -329,6 +329,45 @@ class PathFrameBoundTest {
                 }
                 assertTrue(s.holdsPathFrames(s.path) && s.path.challengePending, "room $room: the challenge waits")
                 assertTrue(s.path.amplification.budget() > 1200, "room $room: ${s.path.amplification.budget()} bytes of budget left")
+            }
+        }
+    }
+
+    /**
+     * What counts is the datagram that would leave: to a new address the 3x budget (RFC 9000 section 8.1) may allow only a small one,
+     * and with that much room in the window its PATH_CHALLENGE leaves at once, past the bound too, and stays inside the window.
+     */
+    @Test fun negative_aDatagramTheBudgetCutsLeavesWhenItFitsTheWindow() {
+        for (room in listOf(500L, 600L, 1000L, 1199L)) {
+            val (p, c, s) = connected(quicConfig { congestionController = { FixedWindow() } })
+            p.use { _ ->
+                p.untilHeld(c, s)
+                val id = c.openStream(true)
+                val cc = assertIs<FixedWindow>(s.cc)
+                cc.cwnd = cc.bytesInFlight + room
+                val before = p.serverSent.size
+                p.clientSource = InetSocketAddress("10.0.0.1", 45000)
+                p.clientListensOnSource = false
+                c.writeStream(id, ByteArray(100), 0, 100, false)
+                val packets = c.packetsSent
+                p.step()
+                val to =
+                    p.serverSent
+                        .drop(before)
+                        .filter { it.first == p.clientSource }
+                        .map { it.second.size }
+                assertEquals(p.clientSource, s.path.remote)
+                assertEquals(1, s.path.sentChallengeCount, "room $room: datagrams of $to bytes")
+                assertTrue(!s.path.challengePending)
+                assertEquals(1, to.size, "room $room: datagrams of $to bytes")
+                assertTrue(cc.bytesInFlight <= cc.cwnd, "room $room: ${cc.bytesInFlight} of ${cc.cwnd}")
+                repeat(5) {
+                    c.writeStream(id, ByteArray(100), 0, 100, false)
+                    p.step()
+                    assertTrue(cc.bytesInFlight <= cc.cwnd, "room $room: ${cc.bytesInFlight} of ${cc.cwnd}")
+                }
+                val all = p.serverSent.drop(before).filter { it.first == p.clientSource }
+                assertTrue(all.size - 1 <= c.packetsSent - packets, "room $room: datagrams of ${all.map { it.second.size }} bytes")
             }
         }
     }
