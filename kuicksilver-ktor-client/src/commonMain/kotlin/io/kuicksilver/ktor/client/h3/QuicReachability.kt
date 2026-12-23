@@ -11,10 +11,21 @@ import io.kuicksilver.native.SharedMap
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * What the pool's QUIC setups learned about the addresses they went to, on one network: a new network gets a new instance
- * (RFC 8305 section 4: "This historical data MUST NOT be used across different network interfaces and SHOULD be flushed
- * whenever a device changes the network to which it is attached"), and a setup writes to the one it started with, so an
- * attempt that outlives a network change says nothing about the new network. Kept for setups with 0-RTT only ([H3Pool]).
+ * An address as a setup reaches it: [source] is the local address the system sends from to it. It belongs to an interface,
+ * so what is known of a path says nothing about the same address through another interface.
+ */
+internal data class QuicPath(
+    val address: TcpAddress,
+    val source: TcpAddress,
+)
+
+/**
+ * What the pool's QUIC setups learned about the addresses they went to. RFC 8305 section 4: "This historical data MUST NOT
+ * be used across different network interfaces and SHOULD be flushed whenever a device changes the network to which it is
+ * attached". It is kept by [QuicPath], so an address reached from another source is a new one whether or not the engine is
+ * told of networks; and a new network, when it is told, gets a new instance, while a setup writes to the one it started
+ * with, so an attempt that outlives the change says nothing about the new network. Kept for clients with 0-RTT only
+ * ([H3Pool]).
  *
  * - [answers]: a QUIC handshake with the address completed. Only there may a resumed connection be handed out before its
  *   handshake completed: it ends the address race at once, and an address that never answers would hold every request on it.
@@ -33,10 +44,10 @@ internal class QuicReachability(
         val earlyFailed: (() -> Boolean)? = null,
     )
 
-    private val seen = SharedMap<TcpAddress, Seen>()
+    private val seen = SharedMap<QuicPath, Seen>()
 
     private fun put(
-        a: TcpAddress,
+        a: QuicPath,
         s: Seen,
     ) = seen.update { m ->
         val next = LinkedHashMap(m)
@@ -47,28 +58,28 @@ internal class QuicReachability(
     }
 
     /** A QUIC handshake with [a] completed. */
-    fun answered(a: TcpAddress) = put(a, Seen(answered = true))
+    fun answered(a: QuicPath) = put(a, Seen(answered = true))
 
     /**
      * A connection to [a] was handed out before its handshake completed. [failed] is asked by every later setup: a request
      * can see that connection fail, and the next one start, before a coroutine watching the handshake ran.
      */
     fun handedOutEarly(
-        a: TcpAddress,
+        a: QuicPath,
         failed: () -> Boolean,
     ) = put(a, Seen(answered = true, earlyFailed = failed))
 
     /** A connection to [a] that was handed out early failed its handshake: the next setup races it again. */
-    fun failed(a: TcpAddress) = seen.update { if (it[a]?.answered == true) it - a else it }
+    fun failed(a: QuicPath) = seen.update { if (it[a]?.answered == true) it - a else it }
 
     /** An attempt at [a] got no packet while another address answered. */
-    fun wasSilent(a: TcpAddress) = put(a, Seen(answered = false, silentUntil = clock() + SILENT_MILLIS))
+    fun wasSilent(a: QuicPath) = put(a, Seen(answered = false, silentUntil = clock() + SILENT_MILLIS))
 
     /** Whether a handshake with [a] completed, and no later one failed. */
-    fun answers(a: TcpAddress): Boolean = seen.load()[a]?.let { it.answered && it.earlyFailed?.invoke() != true } == true
+    fun answers(a: QuicPath): Boolean = seen.load()[a]?.let { it.answered && it.earlyFailed?.invoke() != true } == true
 
     /** Whether [a] counts as unreachable now. */
-    fun silent(a: TcpAddress): Boolean = seen.load()[a]?.let { !it.answered && it.silentUntil > clock() } == true
+    fun silent(a: QuicPath): Boolean = seen.load()[a]?.let { !it.answered && it.silentUntil > clock() } == true
 
     companion object {
         /** How long a silent address goes last: as the first period of a broken alternative. */
@@ -88,27 +99,61 @@ internal class QuicPaths(
     private val reachable: QuicReachability,
     private val sort: DestinationSort,
 ) {
-    /** The addresses received so far, with whether each was a used one when it came: the order stays one order. */
-    private val received = SharedMap<TcpAddress, Boolean>()
+    /** An address of the race: its path (null: the system has no source for it) and whether it was a used one when it came. */
+    private class Received(
+        val path: QuicPath?,
+        val used: Boolean,
+    )
+
+    /** The addresses received so far. Each is looked at once, as it comes: the order stays one order. */
+    private val received = SharedMap<TcpAddress, Received>()
+
+    private fun look(a: TcpAddress): Received =
+        received.load()[a] ?: run {
+            val path = sort.sourceOf(a)?.let { QuicPath(a, it) }
+            Received(path, path != null && reachable.answers(path)).also { r -> received.update { it + (a to r) } }
+        }
+
+    private fun pathTo(a: TcpAddress): QuicPath? = received.load()[a]?.path
 
     /**
      * RFC 8305 section 4: the RFC 6724 sort with the rule "which prefers used addresses over unused ones", the used ones
      * being those a QUIC handshake completed with ([QuicReachability.answers]), then the families interleaved.
      */
-    fun order(list: List<TcpAddress>): List<TcpAddress> =
-        interleaveFamilies(
-            sort.sort(list) { a -> received.load()[a] ?: reachable.answers(a).also { used -> received.update { it + (a to used) } } },
-        )
+    fun order(list: List<TcpAddress>): List<TcpAddress> = interleaveFamilies(sort.sort(list) { look(it).used })
 
     /** Whether [a] is known to be unreachable: it goes last. */
-    fun unreachable(a: TcpAddress): Boolean = reachable.silent(a)
+    fun unreachable(a: TcpAddress): Boolean = look(a).path?.let(reachable::silent) == true
 
     /** Whether a connection to [a] may be handed out before its handshake completed. */
-    fun mayGoEarly(a: TcpAddress): Boolean = reachable.answers(a)
+    fun mayGoEarly(a: TcpAddress): Boolean = pathTo(a)?.let(reachable::answers) == true
 
     /**
      * Whether an attempt at [a] may resume. A server's ticket is used once and one is kept, so an address that never
      * answered leaves it to one that did, when the race has such an address: only there does it save a round trip.
      */
-    fun mayResume(a: TcpAddress): Boolean = reachable.answers(a) || received.load().keys.none(reachable::answers)
+    fun mayResume(a: TcpAddress): Boolean = mayGoEarly(a) || received.load().values.none { it.path?.let(reachable::answers) == true }
+
+    /** [QuicReachability.answered] for [a]'s path. */
+    fun answered(a: TcpAddress) {
+        pathTo(a)?.let(reachable::answered)
+    }
+
+    /** [QuicReachability.handedOutEarly] for [a]'s path. */
+    fun handedOutEarly(
+        a: TcpAddress,
+        failed: () -> Boolean,
+    ) {
+        pathTo(a)?.let { reachable.handedOutEarly(it, failed) }
+    }
+
+    /** [QuicReachability.failed] for [a]'s path. */
+    fun failed(a: TcpAddress) {
+        pathTo(a)?.let(reachable::failed)
+    }
+
+    /** [QuicReachability.wasSilent] for [a]'s path. */
+    fun wasSilent(a: TcpAddress) {
+        pathTo(a)?.let(reachable::wasSilent)
+    }
 }

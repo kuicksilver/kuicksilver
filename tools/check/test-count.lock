@@ -2232,6 +2232,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDat
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.negative_aNewNetworkTrustsNoAddressBeforeItAnswered
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.negative_anAddressThatNeverAnsweredDoesNotTakeTheTicket
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.negative_anAddressThatStoppedAnsweringIsRacedAgain
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.negative_anotherSourceAddressTrustsNoAddressBeforeItAnswered
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.aWebTransportSessionGoesThroughAnEchRecordEndpoint
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.acceptedOverHttp3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.configListKeysAreComparedAsHostNames
@@ -3765,6 +3766,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachab
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.negative_anEarlyConnectionThatFailedIsNotTrustedBeforeItsWatcherRan
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.negative_anUnknownAddressIsNeitherTrustedNorAvoided
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.negative_theOldestAddressesAreForgottenPastTheBound
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.negative_whatOneSourceLearnedIsNotUsedFromAnother
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.silenceEndsWithAnAnswerOrItsTime
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffConcurrencyTest.marksAndClearsOnEightThreadsAtOnceKeepEveryHost
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.aPeriodEndsWhenItsClockPassesIt

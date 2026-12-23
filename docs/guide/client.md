@@ -466,7 +466,8 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   there: its requests go out early, and if its handshake then fails they fail and fall back as any HTTP/3 failure does, and
   the next setup races the addresses again. Any other address has to complete its handshake to win, and does not use the
   ticket while the race has one that completed a handshake. One that sent nothing back while another answered goes last for
-  5 minutes. A network change forgets both, when the engine sees it (`network { networkId }` or `http3 { migration }`). When
+  5 minutes. Both are forgotten on a network change the engine sees (`network { networkId }` or `http3 { migration }`), and
+  hold only while the system sends to the address from the same source address, so not through another interface. When
   every address fails, a server's CONNECTION_REFUSED counts as a refusal (no broken mark) only when every address refused. The [h3/h1 race](client-http3.md#racing-and-fallback) runs on top: each
   side races the addresses of the request's one resolution. An `Alt-Svc` alternative's host and an HTTPS record's
   endpoint are raced the same way, and [connection migration](client-http3.md#connection-migration) follows the connection that won.

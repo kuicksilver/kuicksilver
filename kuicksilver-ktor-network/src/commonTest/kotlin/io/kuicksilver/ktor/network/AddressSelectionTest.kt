@@ -99,11 +99,26 @@ class AddressSelectionTest {
 
     @Test fun negative_aUsedAddressDoesNotOverruleRules1To8() {
         val scope = sorter(mapOf("2001:db8:1::1" to "2001:db8:1::2", "fe80::1" to "fe80::2"))
-        assertEquals(listOf("fe80::1", "2001:db8:1::1").map(::ip), scope.sort(listOf("2001:db8:1::1", "fe80::1").map(::ip)) { it == ip("2001:db8:1::1") })
+        assertEquals(
+            listOf("fe80::1", "2001:db8:1::1").map(::ip),
+            scope.sort(listOf("2001:db8:1::1", "fe80::1").map(::ip)) {
+                it ==
+                    ip("2001:db8:1::1")
+            },
+        )
         val family = sorter(mapOf("2001:db8:1::1" to "2001:db8:1::2", "10.1.2.3" to "10.1.2.4"))
-        assertEquals(listOf("2001:db8:1::1", "10.1.2.3").map(::ip), family.sort(listOf("10.1.2.3", "2001:db8:1::1").map(::ip)) { !it.isIpv6 })
+        assertEquals(
+            listOf("2001:db8:1::1", "10.1.2.3").map(::ip),
+            family.sort(listOf("10.1.2.3", "2001:db8:1::1").map(::ip)) { !it.isIpv6 },
+        )
         val route = sorter(mapOf("192.0.2.1" to "192.0.2.9"))
-        assertEquals(listOf("192.0.2.1", "192.0.2.2").map(::ip), route.sort(listOf("192.0.2.2", "192.0.2.1").map(::ip)) { it == ip("192.0.2.2") })
+        assertEquals(
+            listOf("192.0.2.1", "192.0.2.2").map(::ip),
+            route.sort(listOf("192.0.2.2", "192.0.2.1").map(::ip)) {
+                it ==
+                    ip("192.0.2.2")
+            },
+        )
     }
 
     @Test fun rule9StopsAtTheSourcesPrefixLength() {

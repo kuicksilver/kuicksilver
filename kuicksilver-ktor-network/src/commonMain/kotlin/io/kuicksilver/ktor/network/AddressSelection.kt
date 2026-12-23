@@ -72,6 +72,14 @@ public class DestinationSort(
         known.clear()
     }
 
+    /** Source(D) of [destination] as [sort] uses it (port 0): asked of the system once; null when the system has none. */
+    public fun sourceOf(destination: TcpAddress): TcpAddress? = source(destination)?.address
+
+    private fun source(destination: TcpAddress): SourceInfo? {
+        val key = destination.withPort(0)
+        return if (key in known) known[key] else sourceFor(key)?.let(sourceInfo).also { known[key] = it }
+    }
+
     /**
      * [list] sorted by the rules of RFC 6724 section 6 (stable: Rule 10 keeps the original order of ties). [used]: the
      * addresses the caller used in the past, on the network it is on now (RFC 8305 section 4); asked once per address and call.
@@ -81,12 +89,7 @@ public class DestinationSort(
         used: (TcpAddress) -> Boolean = { false },
     ): List<TcpAddress> {
         if (list.size < 2) return list
-        val dests =
-            list.map { a ->
-                val key = a.withPort(0)
-                val s = if (key in known) known[key] else sourceFor(key)?.let(sourceInfo).also { known[key] = it }
-                Dest(a, s, used(a))
-            }
+        val dests = list.map { a -> Dest(a, source(a), used(a)) }
         return dests.sortedWith { x, y -> compare(x, y) }.map { it.d }
     }
 

@@ -13,7 +13,12 @@ class QuicReachabilityTest {
     private var now = 0L
     private val r = QuicReachability { now }
 
-    private fun address(n: Int) = TcpAddress(byteArrayOf(10, 0, (n shr 8).toByte(), n.toByte()), 443)
+    private val source = TcpAddress(byteArrayOf(10, 0, 0, 9), 0)
+
+    private fun address(
+        n: Int,
+        port: Int = 443,
+    ) = QuicPath(TcpAddress(byteArrayOf(10, 0, (n shr 8).toByte(), n.toByte()), port), source)
 
     @Test fun negative_anUnknownAddressIsNeitherTrustedNorAvoided() {
         assertFalse(r.answers(address(1)))
@@ -57,7 +62,18 @@ class QuicReachabilityTest {
 
     @Test fun anotherPortIsAnotherAddress() {
         r.answered(address(1))
-        assertFalse(r.answers(address(1).withPort(8443)))
+        assertFalse(r.answers(address(1, port = 8443)))
+    }
+
+    /** RFC 8305 section 4: the data "MUST NOT be used across different network interfaces". */
+    @Test fun negative_whatOneSourceLearnedIsNotUsedFromAnother() {
+        val other = TcpAddress(byteArrayOf(192.toByte(), 168.toByte(), 0, 9), 0)
+        r.answered(address(1))
+        r.wasSilent(address(2))
+        assertFalse(r.answers(address(1).copy(source = other)))
+        assertFalse(r.silent(address(2).copy(source = other)))
+        r.wasSilent(address(1).copy(source = other))
+        assertTrue(r.answers(address(1)), "nor does it change what the first one learned")
     }
 
     @Test fun negative_theOldestAddressesAreForgottenPastTheBound() {

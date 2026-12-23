@@ -37,42 +37,45 @@ class ClientEarlyDataAddressTest {
      * and an `H3Only` client with 0-RTT whose first connection got a ticket and is closed. [tried] is every address a
      * connection attempt went to, in order.
      */
-    private fun resumedBehindASilentAddress(block: suspend (HttpClient, String, tried: MutableList<String>) -> Unit) =
-        h3Test {
-            if (!ipv6LoopbackAvailable()) return@h3Test skipTest("no IPv6 loopback")
-            val (server, silent, port) =
-                bindOnSamePort(
-                    { p ->
-                        testServer(port = p, configure = { http3 { earlyData { enabled = true } } }) {
-                            routing { get("/") { call.respondText("ok") } }
-                        }.let { (s, bound) -> s to bound }
-                    },
-                    { it.stop(100, 500) },
-                    { p -> DatagramIo.open(InetSocketAddress("::1", p)).let { it to it.localAddress.port } },
-                    { it.close() },
-                )
-            val tried = ArrayList<String>()
-            try {
-                testClient(Http3Discovery.H3Only, engine = {
-                    connectTimeout = 5.seconds
-                    http3 { earlyData { enabled = true } }
-                    familyResolverForTest = { _, v6 -> listOf(if (v6) loopback6 else loopback4) }
-                }).use { c ->
-                    val pool = (c.engine as KuicksilverEngine).h3
-                    pool.endpointChosenForTest = { remote, _ -> tried += remote.ipLiteral() }
-                    val url = "https://server.test:$port/"
-                    repeat(2) { assertEquals("ok", c.get(url).bodyAsText()) } // the ticket arrives meanwhile
-                    assertEquals(listOf("::1", "127.0.0.1"), tried)
-                    assertTrue(pool.ticketsForTest() > 0, "no ticket to resume with")
-                    pool.dropConnectionsForTest().forEach { it.close() }
-                    tried.clear()
-                    block(c, url, tried)
-                }
-            } finally {
-                silent.close()
-                server.stop(100, 500)
+    private fun resumedBehindASilentAddress(
+        source: (TcpAddress) -> TcpAddress? = { it },
+        block: suspend (HttpClient, String, tried: MutableList<String>) -> Unit,
+    ) = h3Test {
+        if (!ipv6LoopbackAvailable()) return@h3Test skipTest("no IPv6 loopback")
+        val (server, silent, port) =
+            bindOnSamePort(
+                { p ->
+                    testServer(port = p, configure = { http3 { earlyData { enabled = true } } }) {
+                        routing { get("/") { call.respondText("ok") } }
+                    }.let { (s, bound) -> s to bound }
+                },
+                { it.stop(100, 500) },
+                { p -> DatagramIo.open(InetSocketAddress("::1", p)).let { it to it.localAddress.port } },
+                { it.close() },
+            )
+        val tried = ArrayList<String>()
+        try {
+            testClient(Http3Discovery.H3Only, engine = {
+                connectTimeout = 5.seconds
+                http3 { earlyData { enabled = true } }
+                familyResolverForTest = { _, v6 -> listOf(if (v6) loopback6 else loopback4) }
+                sourceForTest = source
+            }).use { c ->
+                val pool = (c.engine as KuicksilverEngine).h3
+                pool.endpointChosenForTest = { remote, _ -> tried += remote.ipLiteral() }
+                val url = "https://server.test:$port/"
+                repeat(2) { assertEquals("ok", c.get(url).bodyAsText()) } // the ticket arrives meanwhile
+                assertEquals(listOf("::1", "127.0.0.1"), tried)
+                assertTrue(pool.ticketsForTest() > 0, "no ticket to resume with")
+                pool.dropConnectionsForTest().forEach { it.close() }
+                tried.clear()
+                block(c, url, tried)
             }
+        } finally {
+            silent.close()
+            server.stop(100, 500)
         }
+    }
 
     /** The resumed connection goes to the address the first one completed its handshake with, and its request goes early. */
     @Test fun aResumedConnectionGoesToTheAddressThatAnswered() =
@@ -104,6 +107,25 @@ class ClientEarlyDataAddressTest {
                 "handed out before its handshake",
             )
         }
+
+    /** The same when the engine is told of no network: the system sends from another address, so through another interface. */
+    @Test fun negative_anotherSourceAddressTrustsNoAddressBeforeItAnswered() {
+        val otherInterface = listOf(TcpAddress(ByteArray(16).also { it[15] = 2 }, 0), TcpAddress(byteArrayOf(127, 0, 0, 9), 0))
+        var moved = false
+        resumedBehindASilentAddress(source = { d -> if (moved) otherInterface.first { it.isIpv6 == d.isIpv6 } else d }) { c, url, tried ->
+            val pool = (c.engine as KuicksilverEngine).h3
+            moved = true
+            assertEquals("ok", c.get(url).bodyAsText())
+            assertEquals(listOf("::1", "127.0.0.1"), tried)
+            assertTrue(
+                pool
+                    .connectionsForTest()
+                    .single()
+                    .quic.isHandshakeComplete,
+                "handed out before its handshake",
+            )
+        }
+    }
 
     /**
      * An address that answered and then went silent costs the requests of one setup: its 0-RTT connection fails at the
