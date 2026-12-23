@@ -311,8 +311,8 @@ public interface Http3ServerRequest {
      * current priority (RFC 9218 section 8: a parameter it leaves out keeps that value). Either way later PRIORITY_UPDATEs
      * from the client no longer change the scheduling. A CONNECT without a signal from its client has the defaults
      * (section 4), and a field such as `u=1` keeps i=?0.
-     * A response to HEAD, and a 204 or 304, has no content (RFC 9110 sections 9.3.2, 15.3.5, 15.4.5): what is written to
-     * its writer is dropped, while its `content-length` is sent as given. Fields the client would have to treat as malformed
+     * A response to HEAD, and a 204, 205 or 304, has no content (RFC 9110 sections 9.3.2, 15.3.5, 15.3.6, 15.4.5): what is
+     * written to its writer is dropped, while its `content-length` is sent as given (a 205 takes none but 0). Fields the client would have to treat as malformed
      * throw IllegalArgumentException and reset the stream with H3_REQUEST_CANCELLED, among them `capsule-protocol` outside
      * a 2xx (RFC 9297 section 3.4) and, for a CONNECT, a 2xx that enables the Capsule Protocol with `content-length`,
      * `content-type` or `transfer-encoding`, or as a 204, 205 or 206 (section 3.2).

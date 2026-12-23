@@ -1064,9 +1064,9 @@ internal class ServerRequestImpl(
                         if (!stoppedByPeer(e)) throw session.map(e)
                     }
                 }
-                // HEAD, 204 and 304 carry no content (RFC 9110 sections 9.3.2, 15.3.5, 15.4.5): what the application writes is
-                // dropped
-                val discard = method == "HEAD" || status == 204 || status == 304
+                // HEAD, 204, 205 and 304 carry no content (RFC 9110 sections 9.3.2, 15.3.5, 15.3.6, 15.4.5): what the
+                // application writes is dropped
+                val discard = method == "HEAD" || status == 204 || status == 205 || status == 304
                 // the content must match its content-length (RFC 9114 section 4.1.2); a tunnel's says nothing about its bytes
                 val declared =
                     if (discard || tunnel) {
@@ -1105,7 +1105,8 @@ internal class ServerRequestImpl(
 
     /**
      * Response fields: no pseudo-headers, no connection-specific fields, and no `te` (a request-only field, RFC 9110 section
-     * 10.1.4); no `content-length` in a 1xx or 204 (RFC 9110 section 8.6) nor in a 2xx to CONNECT (section 9.3.6); no
+     * 10.1.4); no `content-length` in a 1xx or 204 (RFC 9110 section 8.6) nor in a 2xx to CONNECT (section 9.3.6), and none
+     * but 0 in a 205, which has no content (section 15.3.6); no
      * `capsule-protocol` outside 2xx (RFC 9297 section 3.4), and a 2xx to CONNECT that enables the Capsule Protocol follows
      * section 3.2.
      */
@@ -1129,6 +1130,10 @@ internal class ServerRequestImpl(
             require(
                 headers["content-length"] == null,
             ) { "content-length in a $status response${if (method == "CONNECT") " to CONNECT" else ""}" }
+        }
+        if (status == 205) {
+            val length = headers["content-length"]
+            require(length == null || parseContentLength(length) == 0L) { "content-length $length in a 205 response" }
         }
         // RFC 9297 section 3.4: "The Capsule-Protocol header field MUST NOT be used on HTTP responses with a status code that
         // is both different from 101 (Switching Protocols) and outside the 2xx (Successful) range" (HTTP/3 has no 101)

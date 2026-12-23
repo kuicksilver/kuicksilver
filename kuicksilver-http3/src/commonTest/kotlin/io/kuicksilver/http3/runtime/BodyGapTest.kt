@@ -5,6 +5,7 @@ package io.kuicksilver.http3.runtime
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.H3Pair
+import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.http3Settings
@@ -15,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /** A request body that matches its declared length exactly. */
 class BodyGapTest {
@@ -66,6 +68,29 @@ class BodyGapTest {
                     assertEquals(body, resp.body.readAllBytes().decodeToString())
                     served.await()
                 }
+            }
+        }
+
+    /**
+     * RFC 9110 section 15.3.6: "a server MUST NOT generate content in a 205 response". What the server writes to one is
+     * dropped, and it declares no length but 0.
+     */
+    @Test fun negative_a205ResponseCarriesNoContent() =
+        h3Test {
+            H3Pair.open().use { p ->
+                val served =
+                    async {
+                        val w = p.server.acceptRequest().respond(205, Http3Headers.of("content-length" to "0"))
+                        w.output.writeFully("not for a 205".encodeToByteArray())
+                        w.finish()
+                        val second = p.server.acceptRequest()
+                        assertFailsWith<IllegalArgumentException> { second.respond(205, Http3Headers.of("content-length" to "13")) }
+                    }
+                val resp = p.client.request(get())
+                assertEquals(205, resp.status)
+                assertEquals(0, resp.body.readAllBytes().size)
+                assertFailsWith<Http3Exception> { p.client.request(get()) }
+                served.await()
             }
         }
 

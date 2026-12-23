@@ -182,6 +182,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: a 205 (Reset Content) goes out without content (RFC 9110 section 15.3.6: "a server MUST NOT generate content in a
+  205 response"): what the application writes to its `Http3ResponseWriter` is dropped, as for a 204 or a 304, and a 205
+  with a `content-length` other than 0 is refused.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

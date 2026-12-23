@@ -816,6 +816,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.ne
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.negative_theReadersReasonIsNotThePumpsOwnFailure
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.bodyOfExactlyTheDeclaredLengthIsSent
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.interimResponsesExactlyAtTheLimitAreRead
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.negative_a205ResponseCarriesNoContent
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.negative_a304ResponseCarriesNoContent
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.responseBodyOfExactlyTheDeclaredLengthIsSent
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyReadChannelTest.negative_aFailureBetweenTheReadsIsNoEnd

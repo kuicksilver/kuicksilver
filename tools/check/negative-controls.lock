@@ -1,5 +1,6 @@
 # The negative_* tests that are no security check's control, so the threat model does not list them
 # (tools/check/negative-controls.py). One name per line; regenerate with --update in the commit that adds one.
+negative_a205ResponseCarriesNoContent
 negative_a304ResponseCarriesNoContent
 negative_a417AfterTheBodyWentOutRepeatsAReplayableBody
 negative_a417WithoutTheExpectationIsTheAnswer
