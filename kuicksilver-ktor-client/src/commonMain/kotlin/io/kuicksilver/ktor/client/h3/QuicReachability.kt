@@ -24,8 +24,8 @@ internal data class QuicPath(
  * be used across different network interfaces and SHOULD be flushed whenever a device changes the network to which it is
  * attached". It is kept by [QuicPath], so an address reached from another source is a new one whether or not the engine is
  * told of networks; and a new network, when it is told, gets a new instance: a setup writes to the one it started with, so
- * an attempt that outlives the change says nothing about the new network, and reads nothing from it any more ([end]). Kept for clients with 0-RTT only
- * ([H3Pool]).
+ * an attempt that outlives the change says nothing about the new network, and reads nothing of the old one any more
+ * ([end]). Kept for clients with 0-RTT only ([H3Pool]).
  *
  * - [answers]: a QUIC handshake with the address completed. Only there may a resumed connection be handed out before its
  *   handshake completed: it ends the address race at once, and an address that never answers would hold every request on it.
