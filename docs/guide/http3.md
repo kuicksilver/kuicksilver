@@ -210,8 +210,9 @@ field the validator rejects makes `respond` throw and resets the stream with `H3
 9114 section 4.1.1), never ended with a FIN. A request body the
 application has not finished reading when its response is complete is dropped with `STOP_SENDING H3_NO_ERROR`; the
 client's upload then ends with `QuicException.StreamError.Stopped` (code `H3_NO_ERROR`) in its body channel, and the
-stream is retired as soon as the client's FIN or reset arrives, so unread uploads never exhaust the stream credit. Field
-names and values are octets: a character above U+00FF is rejected rather than truncated. A response to HEAD may carry
+stream is retired as soon as the client's FIN or reset arrives, so unread uploads never exhaust the stream credit. A field
+name is an ASCII token; a field value outside ASCII is sent as UTF-8 and read as UTF-8, or as ISO-8859-1 when it is not
+that (RFC 9110 section 5.5). A response to HEAD may carry
 a `content-length` without a body; the server drops whatever the application writes to a HEAD, 204 or 304 response
 rather than sending DATA the client must treat as malformed. A request whose header
 section is above `maxFieldSectionSize` once decoded is answered with 431 and `STOP_SENDING H3_EXCESSIVE_LOAD` by the

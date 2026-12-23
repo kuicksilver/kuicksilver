@@ -1196,6 +1196,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/2 and HTTP/3: `:authority` and `host` follow RFC 3986 as the HTTP/1.1 `Host` does: a port may have any number of
   leading zeros (`example.com:000443`), an IPv6 literal that is no address (`[::::]`) makes the request malformed, and so
   does an IPv6 zone (RFC 9844 obsoletes RFC 6874).
+- HTTP/2 and HTTP/3, client and server: a header or trailer value with characters outside ASCII is sent as UTF-8 and read as
+  UTF-8, or as ISO-8859-1 when its octets are not that, as HTTP/1.1 already did (RFC 9110 section 5.5). Before, a
+  character above U+00FF failed the request or the response, one from U+0080 to U+00FF went out as one ISO-8859-1 octet,
+  and a peer's UTF-8 arrived as one character per octet.
 
 ### Security
 

@@ -22,6 +22,7 @@ import io.kuicksilver.http3.frame.SettingsId
 import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.message.PriorityField
+import io.kuicksilver.http3.message.withOctetValues
 import io.kuicksilver.http3.qpack.entrySize
 import io.kuicksilver.http3.runtime.H3Session.Companion.beforeControlFrameForTest
 import io.kuicksilver.http3.runtime.H3Session.Companion.transportCause
@@ -410,7 +411,7 @@ internal fun H3Session.checkPeerFieldLimit(
     val ps = peerSettings.value
     val limit = (if (ps != null) ps.maxFieldSectionSize else storedPeerSettings?.get(SettingsId.MAX_FIELD_SECTION_SIZE)) ?: return
     var size = 0L
-    for ((n, v) in fields) {
+    for ((n, v) in fields.withOctetValues()) {
         size += entrySize(n, v)
         if (size > limit) throw Http3Exception.FieldSectionTooLarge(streamId, limit)
     }

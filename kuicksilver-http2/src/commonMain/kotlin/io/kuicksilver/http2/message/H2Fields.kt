@@ -52,19 +52,26 @@ internal object H2Fields {
     /**
      * null when [v] is a valid field value, else the reason. RFC 9113 section 8.2.1 forbids NUL, LF and CR and leading or
      * trailing whitespace (SP, HTAB) and lets a recipient treat any other value outside RFC 9110 section 5.5's grammar as
-     * malformed: as the HTTP/3 copy, every control character but HTAB, DEL and anything above U+00FF (field values are
-     * octets; a wider char would be truncated to its low byte on the wire).
+     * malformed: as the HTTP/3 copy, every control character but HTAB, and DEL. A character outside ASCII is obs-text there:
+     * allowed, and sent as UTF-8 ([fieldOctets]), which an unpaired surrogate has not.
      */
     fun checkValue(v: String): String? {
         for (c in v) {
             if ((c < ' ' && c != '\t') || c == '\u007F') return "control character 0x${c.code.toString(16).padStart(2, '0')} in field value"
-            if (c.code > 0xFF) return "character U+${c.code.toString(16).uppercase()} outside ISO-8859-1 in field value"
         }
+        if (v.hasUnpairedSurrogate()) return "an unpaired surrogate in field value"
         if (v.isNotEmpty() && (v.first() == ' ' || v.first() == '\t' || v.last() == ' ' || v.last() == '\t')) {
             return "leading or trailing whitespace in field value"
         }
         return null
     }
+
+    /**
+     * null when [v] is a valid value of a pseudo-header field, else the reason: [checkValue], and nothing above U+00FF. The
+     * control data is not text the application chose (a path is percent-encoded): no octets are made of a wider character.
+     */
+    fun checkPseudoValue(v: String): String? =
+        checkValue(v) ?: v.firstOrNull { it.code > 0xFF }?.let { "character U+${it.code.toString(16).uppercase()} in field value" }
 
     private const val SUB_DELIMS = "!$&'()*+,;="
 
@@ -285,7 +292,7 @@ internal object H2Messages {
                 if (regular.isNotEmpty()) throw MalformedMessage("pseudo-header $n after regular fields")
                 if (n !in REQUEST_PSEUDO) throw MalformedMessage("pseudo-header $n not allowed in a request")
                 if (n in pseudo) throw MalformedMessage("duplicate $n")
-                H2Fields.checkValue(v)?.let { throw MalformedMessage("$it in $n") }
+                H2Fields.checkPseudoValue(v)?.let { throw MalformedMessage("$it in $n") }
                 pseudo[n] = v
             } else {
                 H2Fields.checkRegular(n, v, request = true)

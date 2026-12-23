@@ -252,6 +252,7 @@
 3.18 negative_aRuleForAnIpv6AddressHoldsForEverySpellingOfIt
 3.31 negative_aSecondEarlyRequestOnARejectedRetryTakesNoRetryConfiguration
 3.6 negative_aSecondReadChannelIsRefused
+3.23 negative_aSectionIsMeasuredInOctets
 3.6 negative_aSelectorThatThrowsEndsWithInternalError
 3.6 negative_aSelectorsOwnCancellationEndsWithInternalError
 3.9 negative_aServerConnectionIgnoresVersionNegotiation
@@ -412,6 +413,7 @@
 3.22 negative_anOversizedHeadBehindAFullQueueGets431
 3.1 negative_anUndersizedChallengesAnswerStartsASecondValidation
 3.2 negative_anUnknownVersionIsNotReported
+3.23 negative_anUnpairedSurrogateHasNoOctets
 3.2 negative_anUnreadStreamHoldsNothingPastItsCredit
 3.17 negative_anUnstartedStreamBelowTheGoAwayIdIsRejectedAtTheHeaderDeadline
 3.21 negative_anUnwrittenCloseIsBoundedByTheCloseWait
@@ -796,6 +798,7 @@
 3.23 negative_initialWindowSizeAboveMaximumIsFlowControlError
 3.17 negative_integerAtTheCeiling
 3.17 negative_integerRemainderOf128
+3.23 negative_interimResponsesAreMeasuredInOctets
 3.20 negative_invalidHostIsRejected
 3.14 negative_invalidOrListAgeHandledAsRfc9111Says
 3.23 negative_invalidPrefaceOrFirstFrame

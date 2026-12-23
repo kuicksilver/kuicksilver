@@ -18,6 +18,7 @@ import io.kuicksilver.http2.frame.SettingId
 import io.kuicksilver.http2.hpack.HpackDecoder
 import io.kuicksilver.http2.hpack.HpackEncoder
 import io.kuicksilver.http2.hpack.entrySize
+import io.kuicksilver.http2.message.withOctetValues
 
 /** Which end of the connection this core is. */
 internal enum class Role { CLIENT, SERVER }
@@ -425,7 +426,8 @@ internal class H2ConnectionCore(
         if (closed || goAwayReceived || goAwaySentLastId >= 0) throw H2ConnectionUnusable("the connection is going away")
         if (nextLocalId > H2.MAX_STREAM_ID || nextLocalId < 0) throw H2ConnectionUnusable("stream identifiers exhausted (section 5.1.1)")
         if (localOpen >= peerMaxConcurrent) throw H2StreamLimit("the peer allows $peerMaxConcurrent concurrent streams")
-        checkListSize(fields)
+        val wire = fields.withOctetValues() // measured, indexed and sent as octets
+        checkListSize(wire)
         val id = nextLocalId
         nextLocalId += 2
         val s =
@@ -441,7 +443,7 @@ internal class H2ConnectionCore(
         s.incremental = incremental
         streams[id] = s
         localOpen++
-        enqueue(s, OutItem.Fields(fields, endStream, neverIndexed))
+        enqueue(s, OutItem.Fields(wire, endStream, neverIndexed))
         return id
     }
 
@@ -457,8 +459,9 @@ internal class H2ConnectionCore(
     ) {
         val s = streams[streamId] ?: throw IllegalStateException("stream $streamId is closed")
         check(canSend(s)) { "stream $streamId cannot send" }
-        checkListSize(fields)
-        enqueue(s, OutItem.Fields(fields, endStream, neverIndexed))
+        val wire = fields.withOctetValues()
+        checkListSize(wire)
+        enqueue(s, OutItem.Fields(wire, endStream, neverIndexed))
         if (endStream) localEnded(s)
     }
 

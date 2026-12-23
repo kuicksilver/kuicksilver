@@ -60,7 +60,12 @@ internal object HttpFieldVectors {
             Single("a ", false),
             Single("\u0009a", false),
             Single("a\u0009", false),
-            Single("a\u010ab", false),
+            Single("a\u010ab", true),
+            Single("\u20ac \u0416", true),
+            Single("\u1f600", true),
+            Single("\u0080", true),
+            Single("\ud83d", false),
+            Single("\ude00a", false),
         )
 
     val AUTHORITIES: List<Authority> =

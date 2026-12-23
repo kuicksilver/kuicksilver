@@ -14,6 +14,7 @@ import io.kuicksilver.http2.frame.H2ConnectionError
 import io.kuicksilver.http2.frame.SettingId
 import io.kuicksilver.http2.hpack.HpackError
 import io.kuicksilver.http2.hpack.entrySize
+import io.kuicksilver.http2.message.withTextValues
 
 // The frames a peer sends, one handler per type (RFC 9113 section 6); the checks of section 5.1 and 4.3 live in the handlers.
 
@@ -194,7 +195,17 @@ internal fun H2ConnectionCore.onHeaders(
         ns.tunnel = isConnect(fields)
         streams[id] = ns
         peerStreams++
-        emit(H2Event.HeadersReceived(id, fields, endStream, !fits, opening = true, priorityUpdate = early, neverIndexed = neverIndexed))
+        emit(
+            H2Event.HeadersReceived(
+                id,
+                fields.withTextValues(),
+                endStream,
+                !fits,
+                opening = true,
+                priorityUpdate = early,
+                neverIndexed = neverIndexed.withTextValues(),
+            ),
+        )
         return
     }
     if (s.state == StreamState.CLOSED) {
@@ -230,7 +241,7 @@ internal fun H2ConnectionCore.onHeaders(
             s.finalHeadersReceived = true
         }
     }
-    emit(H2Event.HeadersReceived(id, fields, endStream, !fits, neverIndexed = neverIndexed))
+    emit(H2Event.HeadersReceived(id, fields.withTextValues(), endStream, !fits, neverIndexed = neverIndexed.withTextValues()))
     if (endStream) remoteEnded(s)
 }
 

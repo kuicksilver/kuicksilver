@@ -27,7 +27,12 @@
     {"input": "a ", "valid": false},
     {"input": "\ta", "valid": false},
     {"input": "a\t", "valid": false},
-    {"input": "aĊb", "valid": false}
+    {"input": "aĊb", "valid": true},
+    {"input": "€ Ж", "valid": true},
+    {"input": "\ud83d\ude00", "valid": true},
+    {"input": "\u0080", "valid": true},
+    {"input": "\ud83d", "valid": false},
+    {"input": "\ude00a", "valid": false}
   ],
   "authorities": [
     {"input": "example.com", "userinfo": false, "hostRequired": true, "portRequired": false, "valid": true},

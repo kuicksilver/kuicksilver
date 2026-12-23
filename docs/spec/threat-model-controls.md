@@ -592,10 +592,12 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>109 controls in 29 test classes</summary>
+<details><summary>112 controls in 32 test classes</summary>
 
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`
+- `FieldTextTest`: `negative_anUnpairedSurrogateHasNoOctets`
+- `FieldTextWireTest`: `negative_aSectionIsMeasuredInOctets`, `negative_interimResponsesAreMeasuredInOctets`
 - `FloodClassesTest`: `negative_dataDribbleHoldsOneFramePerStream`, `negative_emptyFrameFloodsWithoutReading`, `negative_onlyThePrefaceSettingsIsFree`, `negative_pingFloodFillsTheQueueBeforeTheGlitchBudget`, `negative_pingFloodWithoutReading`, `negative_priorityShufflingWithoutReading`, `negative_refusalWhileOnlyOurHandlerHoldsTheStreamIsNoGlitch`, `negative_refusedStreamsBetweenFinishedRoundsEndCalm`, `negative_resetsWeAreMadeToSendWithoutReading`, `negative_settingsFloodWithoutReading`, `negative_tinyWindowUpdateFloodEndsCalm`, `negative_zeroLengthFieldBlockFloodWithoutReading`
 - `FloodTest`: `negative_ourGoAwayKeepsTheControlBound`, `negative_settingsFloodWithQueuedDataBounded`
 - `FlowControlTest`: `negative_clientDroppedRequestDataReturnsConnectionWindow`, `negative_droppedDataReturnsConnectionWindow`, `negative_initialWindowChangeOverflowingAHalfClosedLocalStreamIsFlowControlError`, `negative_windowOverflowIsFlowControlError`, `negative_windowOverflowOnAHalfClosedLocalStreamIsFlowControlError`, `negative_windowUpdateOfZero`
@@ -603,6 +605,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `GoAwayTest`: `negative_goAwayLastStreamIdOfTheWrongParityIsProtocolError`, `negative_goAwayRaisingTheLastStreamIdIsProtocolError`, `negative_newStreamAfterGoAwayRefused`
 - `H2ExtendedConnectTest`: `negative_protocolOnlyWithConnect`
 - `H2FailedMessageEndTest`: `negative_aBodyReadAfterItsStreamWasReleasedIsNotComplete`, `negative_aReaderThatTookTheContentStillFindsTheFailure`, `negative_aRequestPastItsLengthFailsTheHandlersReadWithTrailersBehindIt`, `negative_aRequestShorterThanItsLengthEndedByTrailersFailsTheHandlersRead`, `negative_aStreamCancelledAsItsHeadArrivesDoesNotEndInOrder`, `negative_contentPastItsLengthFailsTheBodyWithTrailersBehindIt`, `negative_requestTrailersDispatchedAfterTheStreamFailedDoNotEndTheRequest`, `negative_theTrailersOfAMessageShorterThanItsLengthAreNotDelivered`, `negative_trailersDispatchedAfterTheSenderFailedDoNotEndTheBody`
+- `H2FieldTextTest`: `negative_aSectionIsMeasuredInOctets`
 - `H2InteropTest`: `negative_tls12RenegotiationIsAProtocolError`
 - `H2ReceiveCreditTest`: `negative_contentIsCreditedAsItIsReadNotAsItArrives`, `negative_contentOfACancelledResponseIsNotHeld`, `negative_contentOfAResetRequestIsNotHeld`, `negative_contentOfAResetResponseIsNotHeld`
 - `H2ResponseStatusTest`: `negative_aStatusThatIsNotThreeDigitsIsMalformed`

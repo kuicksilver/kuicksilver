@@ -178,7 +178,7 @@ class H2RuntimeTest {
 
     /**
      * RFC 9113 sections 8.2.1, 8.2.2, 8.3.2: a response head or trailers the server would generate against the rules are
-     * never sent (a character above U+00FF would reach HPACK as its low byte: U+010D as CR); the stream is reset with
+     * never sent; the stream is reset with
      * INTERNAL_ERROR and the handler's call fails with IllegalArgumentException.
      */
     @Test fun negative_invalidResponseFieldsAreNeverSent() =
@@ -186,7 +186,7 @@ class H2RuntimeTest {
             val (client, server, _) = pair()
             val heads =
                 listOf<Pair<Int, List<Pair<String, String>>>>(
-                    200 to listOf("x-name" to "a\u010Db"), // U+010D: CR as its low byte
+                    200 to listOf("x-name" to "a\ud83db"), // half a character: no UTF-8
                     200 to listOf("x-name" to "a\rb"),
                     200 to listOf("X-Upper" to "v"),
                     200 to listOf("x-del\u007F" to "v"),
@@ -216,7 +216,7 @@ class H2RuntimeTest {
             backgroundScope.launch {
                 val r = server.requests.receive()
                 r.respond(200)
-                failure.complete(runCatching { r.trailers(listOf("x-t" to "a\u0100")) }.exceptionOrNull())
+                failure.complete(runCatching { r.trailers(listOf("x-t" to "a\u0001")) }.exceptionOrNull())
                 r.release()
             }
             val s = client.get()

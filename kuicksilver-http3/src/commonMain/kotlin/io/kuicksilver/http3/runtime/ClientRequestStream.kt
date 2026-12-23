@@ -25,7 +25,6 @@ import io.kuicksilver.http3.message.PriorityField
 import io.kuicksilver.http3.message.PseudoHeaders
 import io.kuicksilver.http3.message.priorityFieldValue
 import io.kuicksilver.http3.qpack.QpackError
-import io.kuicksilver.http3.qpack.entrySize
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
@@ -467,7 +466,7 @@ private suspend fun H3Session.exchange(
                         // RFC 9110 section 15.2: "A client MUST be able to parse one or more 1xx responses ... even if the client
                         // does not expect one": no count limit, but all interim field sections of a request together hold at most
                         // maxFieldSectionSize decoded bytes (RFC 9114 section 4.2.2 sizes), so endless 1xx still end
-                        for ((n, v) in fields) interimBytes += entrySize(n, v)
+                        interimBytes += fields.octets
                         if (interimBytes > settings.maxFieldSectionSize) {
                             throw StreamFailure(
                                 Http3ErrorCode.EXCESSIVE_LOAD,

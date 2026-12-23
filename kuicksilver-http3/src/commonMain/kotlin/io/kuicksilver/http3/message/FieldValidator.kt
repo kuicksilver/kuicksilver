@@ -47,22 +47,18 @@ internal object FieldValidator {
     }
 
     /**
-     * null when [v] has no control character other than HTAB (NUL, CR, LF, 0x01-0x1F, 0x7F), no leading or trailing
-     * whitespace and no character above U+00FF, else the reason: RFC 9114 section 10.3 makes a character outside the RFC
-     * 9110 section 5.5 field-value grammar malformed. Field values are octets (ISO-8859-1 on the wire): a wider char would
-     * be truncated to its low byte, and U+010A would become a raw LF.
+     * null when [v] has no control character other than HTAB (NUL, CR, LF, 0x01-0x1F, 0x7F) and no leading or trailing
+     * whitespace, else the reason: RFC 9114 section 10.3 makes a character outside the RFC 9110 section 5.5 field-value
+     * grammar malformed. A character outside ASCII is obs-text there: allowed, and sent as UTF-8 ([fieldOctets]), which an
+     * unpaired surrogate has not.
      */
     fun checkValue(v: String): String? {
         for (c in v) {
             if ((c < ' ' && c != '\t') || c == '\u007F') {
                 return "control character 0x${c.code.toString(16).padStart(2, '0')} in field value"
             }
-            if (c.code >
-                0xFF
-            ) {
-                return "character U+${c.code.toString(16).uppercase()} outside ISO-8859-1 in field value"
-            }
         }
+        if (v.hasUnpairedSurrogate()) return "an unpaired surrogate in field value"
         if (v.isNotEmpty() &&
             (v.first() == ' ' || v.first() == '\t' || v.last() == ' ' || v.last() == '\t')
         ) {
@@ -70,6 +66,13 @@ internal object FieldValidator {
         }
         return null
     }
+
+    /**
+     * null when [v] is a valid value of a pseudo-header field, else the reason: [checkValue], and nothing above U+00FF. The
+     * control data is not text the application chose (a path is percent-encoded): no octets are made of a wider character.
+     */
+    fun checkPseudoValue(v: String): String? =
+        checkValue(v) ?: v.firstOrNull { it.code > 0xFF }?.let { "character U+${it.code.toString(16).uppercase()} in field value" }
 
     private const val SUB_DELIMS = "!$&'()*+,;="
 
@@ -236,7 +239,7 @@ internal object PseudoHeaders {
                 if (regular.isNotEmpty()) throw MalformedMessage("pseudo-header $n after regular fields")
                 if (n !in REQUEST_PSEUDO) throw MalformedMessage("pseudo-header $n not allowed in a request")
                 if (n in pseudo) throw MalformedMessage("duplicate $n")
-                FieldValidator.checkValue(v)?.let { throw MalformedMessage("$it in $n") }
+                FieldValidator.checkPseudoValue(v)?.let { throw MalformedMessage("$it in $n") }
                 pseudo[n] = v
             } else {
                 FieldValidator.checkRegular(n, v, request = true)
