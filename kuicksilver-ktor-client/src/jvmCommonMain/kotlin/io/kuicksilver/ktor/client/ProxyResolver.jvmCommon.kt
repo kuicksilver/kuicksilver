@@ -18,17 +18,18 @@ import java.net.URI
  * name (path and query). RFC 6455 section 4.1: "the URI to pass the function MUST be constructed from /host/, /port/,
  * /resource name/, and the /secure/ flag"; the selectors know only `http` and `https` (the JDK's gives `ws` and `wss` no
  * proxy at all), so `ws` maps to `http` and `wss` to `https`, the secure flag kept. Other requests give the
- * path `/` (the answers are kept per scheme, host and port).
+ * path `/` (the answers are kept per scheme, host and port). The authority is given as text, so a name `java.net.URI`
+ * takes for no server's (`my_service`) stays in it as a registry-based authority, which the JDK's selector reads; an IPv6
+ * zone, this host's own, is left out ([wireHost]).
  */
 internal fun selectorUri(url: Url): URI {
-    val host = socketHost(url.host)
-    val scheme = if (url.protocol.isSecure()) "https" else "http"
+    val origin = "${if (url.protocol.isSecure()) "https" else "http"}://${url.wireHostWithPort()}"
     if (url.protocol.name == "ws" || url.protocol.name == "wss") {
-        runCatching { URI("$scheme://${uriHost(host)}:${url.port}${url.encodedPathAndQuery.ifEmpty { "/" }}") }
+        runCatching { URI(origin + url.encodedPathAndQuery.ifEmpty { "/" }) }
             .getOrNull()
             ?.let { return it }
     }
-    return URI(scheme, null, host, url.port, "/", null, null)
+    return URI("$origin/")
 }
 
 internal actual fun platformGetenv(name: String): String? = System.getenv(name)

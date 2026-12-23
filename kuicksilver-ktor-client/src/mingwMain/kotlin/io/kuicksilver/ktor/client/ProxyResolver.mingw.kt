@@ -46,7 +46,7 @@ internal object WindowsSystemProxyResolver : WarningProxyResolver {
     private val wpad = WpadFailures()
     private val bounded = BoundedPac(PAC_TIMEOUT_MILLIS)
 
-    override fun onNetworkChanged() = wpad.onNetworkChanged()
+    override suspend fun onNetworkChanged() = wpad.onNetworkChanged()
 
     override suspend fun proxyFor(
         url: Url,

@@ -38,6 +38,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** The built-in proxy resolvers' parsing (environment, Windows strings, CFNetwork answers) and the engine's use of them. */
@@ -494,6 +495,65 @@ class ProxyResolverTest {
             }
         }
 
+    /**
+     * A cancellation the resolver throws while the request goes on (its own `withTimeout`, or work of a scope that ended)
+     * is a failed lookup: the request fails with [ProxyException], as for a `Dns` that does so. A cancellation would end
+     * the caller's coroutine without a word.
+     */
+    @Test fun negative_aCancellationTheResolverThrowsFailsTheCall() =
+        clientTest {
+            val resolvers =
+                listOf(
+                    ProxyResolver { throw kotlinx.coroutines.CancellationException("its own") },
+                    ProxyResolver { withTimeout(1) { kotlinx.coroutines.awaitCancellation() } },
+                    ProxyResolver {
+                        kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!.cancel()
+                        yield()
+                        null
+                    },
+                )
+            for ((i, r) in resolvers.withIndex()) {
+                testClient(engine = { proxies { resolver = r } }).use { c ->
+                    val e = assertFailsWith<ProxyException>("resolver $i") { c.get("https://x.test/") }
+                    assertTrue("cancelled by the resolver itself" in e.message!!, "resolver $i: ${e.message}")
+                    // and a coroutine that made the request sees a failure, not its own cancellation
+                    val failure = CompletableDeferred<Throwable?>()
+                    val job =
+                        kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch(
+                            kotlinx.coroutines.CoroutineExceptionHandler { _, t -> failure.complete(t) },
+                        ) { c.get("https://x.test/") }
+                    job.invokeOnCompletion { failure.complete(null) }
+                    assertTrue(failure.await() is ProxyException, "resolver $i: the launched request failed without a word")
+                }
+            }
+        }
+
+    /** The request's own cancellation while the resolver runs stays one. */
+    @Test fun negative_aCallCancelledDuringTheProxyLookupStaysCancelled() =
+        clientTest {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            try {
+                testClient(engine = {
+                    proxies {
+                        resolver =
+                            ProxyResolver {
+                                entered.complete(Unit)
+                                release.await()
+                                null
+                            }
+                    }
+                }).use { c ->
+                    val call = kotlinx.coroutines.CoroutineScope(Dispatchers.Default).async { c.get("https://x.test/") }
+                    entered.await()
+                    call.cancel()
+                    assertFailsWith<kotlinx.coroutines.CancellationException> { call.await() }
+                }
+            } finally {
+                release.complete(Unit)
+            }
+        }
+
     @Test fun cfAnswerPicked() {
         var warnings = 0
         val pac = listOf(CfProxy(CfProxy.Type.AutoConfiguration, null, null), CfProxy(CfProxy.Type.Http, "p", 1))
@@ -695,6 +755,109 @@ class ProxyResolverTest {
                 // the late calls end on their own, their answers dropped; then calls run again
                 bounded.unfinished.first { it == 0 }
                 assertEquals(WinPacAnswer.Direct, bounded.run { WinPacAnswer.Direct })
+            }
+        }
+
+    /**
+     * Windows: a lookup that finds every call slot taken by calls still inside their bound waits for one: a healthy
+     * script answers every lookup of a burst, however many hosts it has.
+     */
+    @Test fun windowsPacLookupsOverTheLimitWaitForASlot() =
+        runBlocking<Unit> {
+            withTimeout(30.seconds) {
+                val bounded = BoundedPac(timeoutMillis = 20_000)
+                val gate = CompletableDeferred<Unit>()
+                val running = AtomicInt(0)
+                val most = AtomicInt(0)
+                val script = {
+                    val n = running.incrementAndFetch()
+                    while (true) {
+                        val m = most.load()
+                        if (n <= m || most.compareAndSet(m, n)) break
+                    }
+                    runBlocking { gate.await() }
+                    running.addAndFetch(-1)
+                    WinPacAnswer.Direct
+                }
+                val held = (1..BoundedPac.MAX_IN_FLIGHT).map { async(Dispatchers.Default) { bounded.run(script) } }
+                bounded.unfinished.first { it == BoundedPac.MAX_IN_FLIGHT }
+                // unconfined: each has asked for a slot when launch returns
+                val waiting = (1..12).map { async(Dispatchers.Unconfined) { bounded.run(script) } }
+                assertTrue(waiting.none { it.isCompleted }, "a lookup did not wait: ${waiting.map { it.isCompleted }}")
+                gate.complete(Unit)
+                assertTrue((held + waiting).awaitAll().all { it == WinPacAnswer.Direct })
+                assertTrue(most.load() <= BoundedPac.MAX_IN_FLIGHT, "${most.load()} calls at once")
+                bounded.unfinished.first { it == 0 }
+            }
+        }
+
+    /**
+     * Windows: a wait for a slot counts against the lookup's bound, and a call that so got only the rest of it is not one
+     * that overran when its lookup gives up: other lookups still run theirs.
+     */
+    @Test fun negative_windowsPacCallAfterAWaitIsNoOverrunWhenItsLookupGivesUp() =
+        runBlocking<Unit> {
+            withTimeout(30.seconds) {
+                val time = kotlin.time.TestTimeSource()
+                val bounded = BoundedPac(timeoutMillis = 25_000, time)
+                val gate = CompletableDeferred<Unit>()
+                val late = CompletableDeferred<Unit>()
+
+                fun held(until: CompletableDeferred<Unit>) =
+                    {
+                        runBlocking { until.await() }
+                        WinPacAnswer.Direct
+                    }
+                val first = (1..BoundedPac.MAX_IN_FLIGHT).map { async(Dispatchers.Default) { bounded.run(held(gate)) } }
+                bounded.unfinished.first { it == BoundedPac.MAX_IN_FLIGHT }
+                val waiter = async(Dispatchers.Unconfined) { bounded.run(held(late)) }
+                time += 24_900.milliseconds // the wait took nearly the whole bound
+                gate.complete(Unit)
+                assertTrue(first.awaitAll().all { it == WinPacAnswer.Direct })
+                assertEquals(WinPacAnswer.Failed, waiter.await(), "what is left of the bound is all it gets")
+                bounded.unfinished.first { it == 1 }
+                assertEquals(WinPacAnswer.Direct, bounded.run { WinPacAnswer.Direct }, "its call has not overrun")
+                late.complete(Unit)
+                bounded.unfinished.first { it == 0 }
+            }
+        }
+
+    /** Windows: a lookup that waits for a slot is told at once of a call that overran, and one cancelled takes no slot. */
+    @Test fun negative_windowsPacWaitForASlotEndsWithAnOverrunAndACancellation() =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val bounded = BoundedPac(timeoutMillis = 20_000)
+                val gate = CompletableDeferred<Unit>()
+                val held =
+                    (1..BoundedPac.MAX_IN_FLIGHT).map {
+                        async(Dispatchers.Default) {
+                            bounded.run {
+                                runBlocking { gate.await() }
+                                WinPacAnswer.Direct
+                            }
+                        }
+                    }
+                bounded.unfinished.first { it == BoundedPac.MAX_IN_FLIGHT }
+                var ran = false
+                val gone =
+                    async(Dispatchers.Unconfined) {
+                        bounded.run {
+                            ran = true
+                            WinPacAnswer.Direct
+                        }
+                    }
+                gone.cancel()
+                gone.join()
+                // one lookup's call overruns: whoever waits for a slot is told at once, not at its own bound
+                val waiter = async(Dispatchers.Unconfined) { bounded.run { WinPacAnswer.Direct } }
+                held.first().cancel() // its call goes on past the lookup: counted as one that overran
+                assertEquals(WinPacAnswer.Failed, waiter.await())
+                gate.complete(Unit)
+                held.drop(1).forEach { assertEquals(WinPacAnswer.Direct, it.await()) }
+                bounded.unfinished.first { it == 0 }
+                assertFalse(ran, "the cancelled lookup's call ran")
+                // no slot was lost
+                repeat(2 * BoundedPac.MAX_IN_FLIGHT) { assertEquals(WinPacAnswer.Direct, bounded.run { WinPacAnswer.Direct }) }
             }
         }
 

@@ -7,59 +7,86 @@ import io.kuicksilver.ktor.client.PAC_TIMEOUT_MILLIS
 import io.kuicksilver.ktor.client.PacOutcome
 import kotlin.time.Duration.Companion.milliseconds
 
-/** How long one run of `FindProxyForURL` may take. */
+/** How long a script may run for one lookup; its waits for DNS answers come on top ([PacRunner]). */
 internal const val PAC_EVAL_TIMEOUT_MILLIS: Long = 2_000
 
 /**
  * The engine's own PAC engine on Apple platforms: the script of a system setting's PAC entry ([CfProxy.pacUrl], a script
  * given inline, or WPAD's discovery when [CfProxy.wpad]) run on JavaScriptCore by [PacRunner] with the URI [target] and
- * [host], within [PAC_TIMEOUT_MILLIS] in all. [PacOutcome.NoWpad] when WPAD found no script; [PacOutcome.Failed] when the
+ * [host], within [timeoutMillis] in all. [PacOutcome.NoWpad] when WPAD found no script; [PacOutcome.Failed] when the
  * script could not be had or run, or its answer could not be read.
+ *
+ * The download and the run each end by themselves within what is left of [timeoutMillis]; no timeout around both cuts a
+ * download off before it is remembered as failed ([PacScripts]). What a URL answers counts as its script only when it
+ * loads as one: a page (a captive portal's, say) is a failed download, and WPAD goes on with its next candidate ([wpadUrls]).
  */
 internal suspend fun evaluatePac(
     entry: CfProxy,
     target: String,
     host: String,
-): PacOutcome =
-    // keptWithin: an answer had as the bound fires is the answer, not Failed
-    io.kuicksilver.ktor.client.keptWithin(PAC_TIMEOUT_MILLIS.milliseconds) {
-        val deadline = PacRunner.now() + PAC_TIMEOUT_MILLIS
-        val (key, script) =
-            when {
-                entry.pacScript != null -> {
-                    "script:${entry.pacScript.hashCode()}:${entry.pacScript.length}" to entry.pacScript
-                }
+    timeoutMillis: Long = PAC_TIMEOUT_MILLIS,
+    wpadUrls: () -> List<String> = { wpadCandidates(dhcpWpadUrl(), dnsSearchDomains()) },
+): PacOutcome {
+    val deadline = PacRunner.now() + timeoutMillis
 
-                entry.wpad -> {
-                    wpadScript(deadline) ?: return@keptWithin PacOutcome.NoWpad
-                }
+    fun left(): Long = deadline - PacRunner.now()
 
-                entry.pacUrl != null -> {
-                    entry.pacUrl to (PacScripts.script(entry.pacUrl, PAC_TIMEOUT_MILLIS) ?: return@keptWithin PacOutcome.Failed)
-                }
+    suspend fun run(
+        key: String,
+        script: String,
+    ): PacOutcome {
+        // keptWithin: an answer had as the bound fires is the answer, not Failed
+        val answer =
+            io.kuicksilver.ktor.client.keptWithin(left().milliseconds) {
+                PacRunner.findProxy(key, script, target, host, PAC_EVAL_TIMEOUT_MILLIS)
+            } ?: return PacOutcome.Failed
+        val proxies = parsePacResult(answer)
+        return if (proxies.isEmpty()) PacOutcome.Failed else PacOutcome.Answer(proxies)
+    }
+    val script = entry.pacScript
+    val pacUrl = entry.pacUrl
+    return when {
+        script != null -> {
+            try {
+                run("script:${script.hashCode()}:${script.length}", script)
+            } catch (_: PacNotAScriptException) {
+                PacOutcome.Failed
+            }
+        }
 
-                else -> {
-                    return@keptWithin PacOutcome.Failed
+        entry.wpad -> {
+            // the first candidate with a script; each gets an equal share of what is left (one that hangs cannot take the
+            // others' time), and one without a script is remembered by PacScripts for a minute
+            var unusable = false
+            val urls = wpadUrls()
+            for ((i, url) in urls.withIndex()) {
+                val share = left() / (urls.size - i)
+                if (share <= 0) break
+                val found = PacScripts.script(url, share, discovered = true) ?: continue
+                try {
+                    return run(url, found)
+                } catch (_: PacNotAScriptException) {
+                    PacScripts.notAScript(url, found)
+                    unusable = true
                 }
             }
-        val answer = PacRunner.findProxy(key, script, target, host, PAC_EVAL_TIMEOUT_MILLIS) ?: return@keptWithin PacOutcome.Failed
-        val proxies = parsePacResult(answer)
-        if (proxies.isEmpty()) PacOutcome.Failed else PacOutcome.Answer(proxies)
-    } ?: PacOutcome.Failed
+            if (unusable) PacOutcome.Failed else PacOutcome.NoWpad
+        }
 
-/**
- * The first WPAD candidate whose script downloads ([wpadCandidates]), with its URL as the key. Each candidate gets an
- * equal share of what remains before [deadline] (a candidate that hangs cannot take the others' time), and a failed or
- * timed-out one is remembered by [PacScripts] for a minute. Discovered URLs are `http` or `https` only.
- */
-private suspend fun wpadScript(deadline: Long): Pair<String, String>? {
-    val candidates = wpadCandidates(dhcpWpadUrl(), dnsSearchDomains())
-    for ((i, url) in candidates.withIndex()) {
-        val share = (deadline - PacRunner.now()) / (candidates.size - i)
-        if (share <= 0) return null
-        PacScripts.script(url, share, allowFile = false)?.let { return url to it }
+        pacUrl != null -> {
+            val found = PacScripts.script(pacUrl, left()) ?: return PacOutcome.Failed
+            try {
+                run(pacUrl, found)
+            } catch (_: PacNotAScriptException) {
+                PacScripts.notAScript(pacUrl, found)
+                PacOutcome.Failed
+            }
+        }
+
+        else -> {
+            PacOutcome.Failed
+        }
     }
-    return null
 }
 
 /**

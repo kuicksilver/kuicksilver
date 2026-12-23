@@ -16,9 +16,12 @@ import io.kuicksilver.ktor.network.isLocalhostName
 import io.kuicksilver.ktor.network.parseIpv4Literal
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,7 +31,9 @@ import kotlin.concurrent.atomics.AtomicInt
  * Chooses the proxy for each request the engine's explicit `proxy` does not cover: `engine { proxies { resolver = ... } }`.
  * [proxyFor] returns null for a direct connection. It may throw (UnsupportedOperationException for a proxy the engine
  * cannot use): the request then fails rather than going around the proxy. A request through a proxy uses HTTP/1.1 only
- * (HTTP/3 is UDP, which no supported proxy carries). The engine keeps an answer for 30 seconds per scheme, host and port.
+ * (HTTP/3 is UDP, which no supported proxy carries). A `CancellationException` it throws while the request goes on (a
+ * `withTimeout` of its own) is a failed lookup, not a cancellation: the request fails with [ProxyException]. The engine
+ * keeps an answer for 30 seconds per scheme, host and port.
  * [ResolvedProxy.https] is a proxy spoken to in TLS (an `https://` proxy).
  */
 @ExperimentalKuicksilverApi
@@ -73,7 +78,9 @@ public object ProxyResolvers {
      * (inline, or from an `https` or local `file` URL; never WPAD's) a `wss://` URI whole. A script that cannot be fetched or run
      * in that time means the next setting (on Windows the fixed proxy, if any) or a direct connection, and the engine
      * logs one warning. On Windows a WPAD detection that found no script is remembered for 5 minutes (detection is not
-     * run again in that time).
+     * run again in that time). On Apple platforms a script is kept for 30 minutes, one WPAD found for 5 and a failed
+     * download for one, all of them only until the engine sees a network change (`network { networkId }`, or
+     * `http3 { migration }`).
      */
     public val System: ProxyResolver get() = platformSystemProxyResolver
 }
@@ -87,8 +94,11 @@ internal interface WarningProxyResolver : ProxyResolver {
 
     override suspend fun proxyFor(url: Url): ResolvedProxy? = proxyFor(url) {}
 
-    /** The engine saw a network change: what the resolver remembers of the last network goes (a failed WPAD detection). */
-    fun onNetworkChanged() {}
+    /**
+     * The engine saw a network change: what the resolver remembers of the last network goes (a failed WPAD detection, the
+     * PAC scripts downloaded there and what they computed).
+     */
+    suspend fun onNetworkChanged() {}
 
     /**
      * [proxyFor] where a PAC script the settings name (a PAC URL or the script, never one WPAD found) gets a `wss` URL
@@ -241,7 +251,7 @@ private fun splitHostPort(
 }
 
 /** RFC 3986 `unreserved` and `sub-delims` (section 3.2.2 `reg-name`, without `pct-encoded`; also IPv4 addresses). */
-private val HOST_CHARS: Set<Char> = (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._~!$&'()*+,;=".toList()).toSet()
+internal val HOST_CHARS: Set<Char> = (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._~!$&'()*+,;=".toList()).toSet()
 
 /**
  * `localhost` or a name under it (RFC 6761 section 6.3, the names the resolution answers with loopback: ktor-network's
@@ -909,11 +919,27 @@ internal class ProxyRouting(
         // completedWithin: an answer that came as the timeout fires is the answer, not a ProxyException
         val answer =
             io.kuicksilver.tls.completedWithin(timeout) {
-                listOf(callFor(resolver, key, url).await()).also { answeredForTest?.invoke() }
+                listOf(answerOf(callFor(resolver, key, url), url)).also { answeredForTest?.invoke() }
             }
                 ?: throw ProxyException("the proxy lookup for ${url.host} took longer than the connect timeout ($timeout)", null)
         return answer.single()
     }
+
+    /**
+     * [call]'s answer. Nothing here cancels a call, so one that ends cancelled while the caller is still active was
+     * cancelled by the resolver itself (its own `withTimeout`, say): a failed lookup, which must not pass for the request's
+     * cancellation (as `Dns`, whose lookups are treated so too).
+     */
+    private suspend fun answerOf(
+        call: kotlinx.coroutines.Deferred<ResolvedProxy?>,
+        url: Url,
+    ): ResolvedProxy? =
+        try {
+            call.await()
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw ProxyException("the proxy lookup for ${url.host} was cancelled by the resolver itself", null, e)
+        }
 
     /**
      * The call in flight for [key], or a new one once one of the [MAX_ROUTES] slots is free (a caller queues for it). It

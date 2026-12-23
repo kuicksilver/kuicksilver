@@ -20,7 +20,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.darwin.inet_ntop
 import platform.darwin.inet_pton
 import platform.posix.AF_INET
@@ -42,7 +43,6 @@ import platform.posix.sockaddr_in6
 import platform.posix.socket
 import platform.posix.socklen_tVar
 import kotlin.concurrent.AtomicReference
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * What a PAC script may learn of the host, through the four native functions of [PacContext]: name resolution and the
@@ -172,48 +172,62 @@ internal object SystemPacHost : PacHost {
 }
 
 /**
- * The most distinct lookups one run of a script may make, 20 per run in total (Chromium's `kMaxUniqueResolveDnsPerExec`):
+ * The most distinct lookups a script may make for one proxy lookup, 20 in total (Chromium's `kMaxUniqueResolveDnsPerExec`):
  * a name looked up by both families (`dnsResolve` or `isResolvable`, and `dnsResolveEx` or `isResolvableEx`) counts
  * twice; later new lookups resolve to nothing.
  */
 internal const val PAC_MAX_DNS_LOOKUPS: Int = 20
 
 /**
- * Name resolution for a script's `dnsResolve` and `dnsResolveEx`: during a run of [PacRunner] each lookup runs on one of
- * [PacDns.THREADS] threads of [Dispatchers.IO] and is waited for at most what remains of the run's DNS budget ([PacRun.remaining]); a
- * lookup that does not answer in time resolves to nothing (its thread ends with `getaddrinfo`, its answer dropped), so a
- * slow resolver cannot make a script overrun its limit. Answers are kept for the rest of the run; a run resolves at most
- * [PAC_MAX_DNS_LOOKUPS] distinct names (a name and its family), later new ones resolve to nothing without a lookup.
- * Outside a run (tests of the utility functions) the lookup is made directly.
+ * Name resolution for a script's `dnsResolve` and `dnsResolveEx`. A run of [PacRunner] never waits for it: a name without
+ * an answer yet ends the run ([answer] gives null), its lookup is waited for off the PAC thread ([resolve]) and the script runs
+ * again with the answer, as Chromium does, so other scripts run meanwhile. A lookup that does not answer in the time its
+ * script has for DNS resolves to nothing (its thread ends with `getaddrinfo`, its answer dropped). Answers are kept for
+ * the script's lookup; it resolves at most [PAC_MAX_DNS_LOOKUPS] distinct names (a name and its family), later new ones
+ * resolve to nothing without a lookup. Outside a run (tests of the utility functions) the lookup is made directly.
  */
 @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 internal object PacDns {
     /**
      * The threads lookups run on: at most [THREADS] of `Dispatchers.IO`, so lookups stuck in `getaddrinfo` (given up by
-     * their runs, their threads still blocked) hold at most that many; later lookups queue and are given up in time.
+     * their scripts, their threads still blocked, up to the resolver's own 30 seconds or so) hold at most that many; later
+     * lookups queue and are given up in time. Enough of them that the names a few dozen origins' scripts wait for in vain
+     * do not keep one that resolves waiting.
      */
-    const val THREADS: Int = 4
+    const val THREADS: Int = 64
     private val lookups = Dispatchers.IO.limitedParallelism(THREADS)
 
-    fun resolve(
+    /** On the PAC thread: the addresses of [name] when they are known (or cannot be asked for), null when they are missing. */
+    fun answer(
         name: String,
         ipv4Only: Boolean,
-    ): List<String> {
-        if (PacRun.deadline == 0L) return PacHost.current.resolve(name, ipv4Only)
-        PacRun.answers[name to ipv4Only]?.let { return it }
-        if (PacRun.answers.size >= PAC_MAX_DNS_LOOKUPS) return emptyList() // as Chromium: the run goes on, the name fails
-        val remaining = PacRun.remaining()
-        if (remaining <= 0) return emptyList()
+    ): List<String>? {
+        val known = PacRun.answers ?: return PacHost.current.resolve(name, ipv4Only)
+        val lookup = name to ipv4Only
+        known[lookup]?.let { return it }
+        // as Chromium: the run goes on, the name fails
+        if (lookup !in PacRun.missing && known.size + PacRun.missing.size >= PAC_MAX_DNS_LOOKUPS) return emptyList()
+        PacRun.missing += lookup
+        PacRun.interruptions++
+        return null
+    }
+
+    /** The addresses of each of [names] (a name and its family), empty for one that does not resolve within [millis]. */
+    suspend fun resolve(
+        names: Collection<Pair<String, Boolean>>,
+        millis: Long,
+    ): Map<Pair<String, Boolean>, List<String>> {
+        if (millis <= 0) return names.associateWith { emptyList() }
         val host = PacHost.current
-        val lookup = GlobalScope.async(lookups) { host.resolve(name, ipv4Only) }
-        val answer =
-            // keptWithin: a lookup that answered as the bound fires is the answer, not an empty one
-            runBlocking {
-                io.kuicksilver.ktor.client
-                    .keptWithin(remaining.milliseconds) { lookup.await() }
+        val running = names.associateWith { (name, ipv4Only) -> GlobalScope.async(lookups) { host.resolve(name, ipv4Only) } }
+        try {
+            withTimeoutOrNull(millis) { running.values.joinAll() }
+            // a lookup keeps its answer: one that came as the bound fired counts
+            return running.mapValues { (_, l) ->
+                if (l.isCompleted && l.getCompletionExceptionOrNull() == null) l.getCompleted() else emptyList()
             }
-                ?: emptyList<String>().also { lookup.cancel() }
-        PacRun.answers[name to ipv4Only] = answer
-        return answer
+        } finally {
+            for (l in running.values) l.cancel()
+        }
     }
 }

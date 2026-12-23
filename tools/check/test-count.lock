@@ -1729,15 +1729,26 @@ kuicksilver-ktor-client/src/androidDeviceTest	io.kuicksilver.ktor.client.HttpsRe
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.ClientMigrationAppleTest.connectionFollowingTheDefaultNetworkServes
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.SystemProxyAppleTest.parsesCfProxyDictionary
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.SystemProxyAppleTest.systemProxiesCallRuns
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.aDiscoveredScriptIsKeptForLess
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.aHeldScriptIsPreparedOnce
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.aRedirectedDownloadClosesEachConnection
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.aScriptThatFailsForOneUrlIsKept
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.answersAreParsed
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.downloadsAreSingleFlight
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.httpsAnswerIsTlsToTheProxy
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aCallerGoneDuringPreparationLeavesNoRun
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aCancelledLookupDoesNotBreakTheOthers
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aDownloadNeverUsesTheConnectionOfAnEarlierOne
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aLookupCancelledDuringItsDnsWaitLeavesNothing
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aLookupsHangingDownloadIsRemembered
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aNetworkChangeDuringADownloadLeavesItsConnectionBehind
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aNetworkChangeForgetsTheLastNetworksScripts
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aNulDoesNotEndTheScript
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aNulInADnsNameResolvesNothing
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aNulInTheAnswerFailsTheRun
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aRunWithLessTimeLeftDoesNotGiveUpTheOneBeforeIt
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aScriptThatCatchesTheDnsInterruptionGetsTheAnswer
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_anAnswerThatIsNoScriptIsAFailedDownload
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_busyLoopIsAbandonedAndPacRecovers
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_deepRecursionFailsAndPacRecovers
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_discoveredUrlIsHttpOnly
@@ -1747,6 +1758,7 @@ kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAp
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_failedScriptFallsToTheNextEntry
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_hugeAnswerIsRefused
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_hugeThrownValueIsNotCopied
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_interruptedRunsShareTheLimitsOfOneLookup
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_malformedAnswersFail
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_malformedEntriesAreSkipped
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_overrunAfterTheCallerGaveUpIsFoundByTheNextRun
@@ -1766,6 +1778,7 @@ kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAp
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.pacFileIsReadAndRun
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.plainHttpPacUrlIsFetchedAndRun
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.scriptsAreKeptUntilTheyExpire
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.scriptsWaitForDnsSideBySide
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.wpadCandidatesAreTheSearchDomainsExactly
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacUtilsAppleTest.dateRange
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacUtilsAppleTest.dnsDomainIs
@@ -2075,6 +2088,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aDnsThatThrowsFailsTheCall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aHugeAnswerIsBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aLiteralIsNeverAskedFor
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aNetworkChangeForgetsTheNameLookupsBeforeTheProxyScripts
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aRefusedLocalhostConnectDoesNotWaitForTheResolver
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aRequestsResolutionAnswersLocalhostNamesItself
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aStalledBlockingDnsEndsAtTheConnectTimeout
@@ -2678,6 +2692,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.contentLengthOnConnectResponseIsIgnored
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.interimResponsesBeforeTheConnectAnswerAreSkipped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_aHostPlatformsReadDifferentlyIsNotSentThroughAConnectProxy
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_aHostWithACharacterNoHostNameHasReachesNoProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_aZonedAddressGoesThroughNoProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_connectCarriesNoProxyConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_h3OnlyWithAProxyFails
@@ -2961,6 +2976,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negati
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aCallerThatStopsWaitingLeavesNoQueuedBlockingLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aCancellationTheDnsThrowsOnItsOwnIsAFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aDnsFailureIsTheLookupsFailure
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHostWithACharacterNoHostNameHasIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHostWithAnEmptyLabelIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHostWithMoreThanOneReadingIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_aHugeAnswerIsCappedPerFamily
@@ -3042,6 +3058,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.MsquicProvisio
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.MsquicProvisionalScidTest.negative_theRetryAfterAResumedServerCidChangeStoresNoTicket
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.MsquicProvisionalScidTest.theServerNeverSeesTheAcknowledgmentOfTheRelaysProvisionalInitial
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.MsquicProvisionalScidTest.withoutTheProvisionalInitialTheRigConnectsOverHttp3
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.Nat64Test.aLinkLocalIpv4SourceIsNoRouteToTheDestination
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.Nat64Test.addressRecordsAfterCnameAndNegativeTtl
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.Nat64Test.concurrentNeedsShareOneQuery
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.Nat64Test.discoveryFindsEveryPrefixInOrder
@@ -3110,6 +3127,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.httpsProxyUsedForWss
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.ipLiterals
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.loopbackAlwaysDirect
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aCallCancelledDuringTheProxyLookupStaysCancelled
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aCancellationTheResolverThrowsFailsTheCall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aDotlessNumericHostIsNotLocalToWinInet
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aLookupFromTheOldNetworkIsNotJoinedNorKeptAfterAChange
@@ -3129,8 +3148,10 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_unsupportedOnlyPacAnswerFailsClosed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_unsupportedProxySchemeFailsClosed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_webTransportRefusedThroughResolvedProxy
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_windowsPacCallAfterAWaitIsNoOverrunWhenItsLookupGivesUp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_windowsPacCallThatHangsIsBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_windowsPacOverrunIsUncountedBeforeTheCallEnds
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_windowsPacWaitForASlotEndsWithAnOverrunAndACancellation
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_wpadNotFoundIsInfoNotWarn
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_wpadScriptOnWindowsGetsTheOriginOnly
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.noProxyMatchesOnDomainBoundary
@@ -3147,6 +3168,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.uppercaseHttpProxyIgnored
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.userinfoDecodedToCredentials
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.webSocketAnswersAreKeptPerResource
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.windowsPacLookupsOverTheLimitWaitForASlot
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.windowsPacSendsCredentialsOnlyWhenAsked
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.windowsRemembersThatWpadFoundNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.windowsRunsPacBeforeTheFixedProxy
@@ -3663,6 +3685,7 @@ kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.KtorArtifactsTest
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.LiveEchTest.hostConfigurationIsAcceptedByCloudflareOverTcpAndHttp3
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.LiveEchTest.httpsRecordEchIsAcceptedByCloudflare
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SkipTestJvmTest.negative_aSkipIsReportedNotPassed
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.hostsJavaNetUriTakesForNoServerNameAreAskedAbout
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.negative_blockingSelectorFailsAtConnectTimeout
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.selectorGetsAWebSocketsResourceName
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.systemResolverFollowsDefaultProxySelector

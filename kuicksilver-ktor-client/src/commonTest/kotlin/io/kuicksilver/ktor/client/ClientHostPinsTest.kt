@@ -459,8 +459,8 @@ class ClientHostPinsTest {
     // ---- escapes (review B1, M2) ----
 
     /**
-     * Every spelling of a pinned host that could reach a server fails: the OWS spellings (B1: `" server.test"` was served
-     * unpinned through a custom `dns`) meet the host's pins, and the address forms the TLS layer does not take as a
+     * Every spelling of a pinned host that could reach a server fails: one with white space (B1: `" server.test"`) is no
+     * host name and is refused, another case or a final dot meets the host's pins, and the address forms the TLS layer does not take as a
      * reference identifier (`2130706433`, `127.1`, `0x7f.0.0.1`, an IPv6 zone) fail closed, never unpinned.
      */
     @Test fun negative_noSpellingOfAPinnedHostEscapesThePins() =
@@ -476,6 +476,7 @@ class ClientHostPinsTest {
                     }
                 }.use { c ->
                     for (host in listOf(" server.test", "server.test ", "\tserver.test", "SERVER.test.", " 127.0.0.1")) {
+                        val refused = host.any { it <= ' ' } // no host name: the request fails before any connection
                         val e =
                             assertFailsWith<Throwable>("[$host]") {
                                 c.get {
@@ -486,8 +487,11 @@ class ClientHostPinsTest {
                                     }
                                 }
                             }
-                        val m = pinMismatch(e)
-                        assertEquals(if ('1' in host) "127.0.0.1" else "server.test", m.host, "[$host]: the normalized host")
+                        if (refused) {
+                            assertTrue("which no host name has" in e.message.orEmpty(), "[$host]: $e")
+                        } else {
+                            assertEquals("server.test", pinMismatch(e).host, "[$host]: the normalized host")
+                        }
                     }
                     for (url in listOf(
                         "https://2130706433:$port/",

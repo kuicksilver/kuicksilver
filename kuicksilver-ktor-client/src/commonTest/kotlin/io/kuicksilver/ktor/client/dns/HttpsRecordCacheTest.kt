@@ -208,6 +208,8 @@ class HttpsRecordCacheTest {
         strict = true
         assertEquals(true, source.isSecure())
         assertEquals(false, HttpsRecordSource.ProtectedSystem { throw IllegalStateException("no network") }.isSecure())
+        // a cancellation of its own (a timeout inside it) is no cancellation of the request
+        assertEquals(false, HttpsRecordSource.ProtectedSystem { throw kotlinx.coroutines.CancellationException("its own") }.isSecure())
         assertEquals(false, HttpsRecordSource.System.isSecure())
         assertEquals(true, HttpsRecordSource.Exchange(secure = true) { it }.isSecure())
     }

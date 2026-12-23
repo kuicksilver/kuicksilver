@@ -1297,6 +1297,31 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - JVM: the native library stays mapped when the class loader that loaded it is collected (an undeployed application, an
   unloaded plugin), as documented. The JVM closed it, although OpenSSL's thread destructors in it were still registered
   with every thread that had used it and outlives the loader.
+- Ktor client, system proxy settings, macOS and iOS: a PAC script that waits for DNS no longer holds up the lookups of
+  other hosts, which could run out of their 5 seconds and connect directly: it runs again once the name is there, as in
+  Chrome, and other scripts run meanwhile.
+- Ktor client, macOS and iOS: a network change the engine sees (`network { networkId }`, `http3 { migration }`) forgets
+  the PAC scripts of the last network and the downloads that failed there; a script WPAD found is kept for 5 minutes
+  instead of 30 in any case. Each download of a script uses a connection of its own, and its request says so
+  (`Connection: close`), so a connection left open to the last network's server is never used again. The name lookups
+  of the last network are forgotten before its scripts, so a new download of a script asks for its host's address anew.
+- Ktor client, macOS and iOS: a PAC or WPAD download that hangs for the lookup's whole 5 seconds is remembered as failed
+  for a minute, as documented, so the following requests do not wait for it again; and an answer that is no script (a
+  captive portal's page) counts as a failed download instead of being kept for 30 minutes, WPAD going on with its next
+  candidate.
+- Ktor client, macOS and iOS: `timeRange` in a PAC script reads its ranges as Firefox and Chrome do: `timeRange(8, 17)`
+  includes the hour from 17:00, and a range with minutes that ends before it starts (`timeRange(22, 0, 6, 0)`) goes past
+  midnight.
+- Ktor client, Windows (Kotlin/Native): when more than four hosts are looked up in a PAC or WPAD script at once, the
+  others wait for their turn, within the same 5 seconds, instead of using the fixed proxy or a direct connection for 30
+  seconds with a warning that the script failed.
+- Ktor client: a `ProxyResolver` that throws a `CancellationException` of its own (a `withTimeout` inside it) fails the
+  request with `ProxyException`, as a `Dns` that does so fails it; the caller's coroutine ended as if it had been
+  cancelled. `HttpsRecordSource.ProtectedSystem` takes such an exception from its check as "not protected", as any other.
+- Ktor client, JVM: a request to a host such as `my_service` (an underscore, a label that ends with `-`) works with the
+  default `ProxyResolvers.System`; it failed with `URISyntaxException`.
+- Ktor client: on an IPv6-only network with NAT64, IPv4 addresses are synthesized also when the host gave itself a
+  link-local IPv4 address with a default route (RFC 8305 section 7).
 
 ### Security
 
@@ -1308,6 +1333,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - TLS over TCP: a write that has to wait for the rest of a handshake message the peer sent in several records (RFC 9846
   section 5.1) waits for it without doing any work meanwhile, goes out once it came, and fails with the connection when
   the peer's side ends before it.
+- Ktor client: a URL host with a character no host name has (RFC 3986 section 3.2.2: a control character, a space, a URI
+  delimiter such as `/` or `@`), which only a `Url` built from parts can hold, fails the request with an `IOException`
+  before any connection, so a proxy is given exactly the host the proxy rules judged (RFC 9112 section 3.2).
 - Release privacy scan (`tools/check/build-paths.py`): it now also reads UTF-16 LE and BE strings, the members of gzip,
   bzip2, xz, tar and static archives and what those containers hold outside their members (a zip's comment and extra
   fields, gzip and pax headers), and the base64 payload of the provenance bundle, and fails on an e-mail address off an

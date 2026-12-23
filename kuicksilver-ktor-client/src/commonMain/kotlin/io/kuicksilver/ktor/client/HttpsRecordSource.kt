@@ -143,10 +143,8 @@ internal fun HttpsRecordSource.isSecure(): Boolean =
         is HttpsRecordSource.ProtectedSystem -> {
             try {
                 isProtected()
-            } catch (e: CancellationException) {
-                throw e
             } catch (_: Exception) {
-                false
+                false // a CancellationException too: it is the check's own, which does not run in the request's coroutine
             }
         }
 

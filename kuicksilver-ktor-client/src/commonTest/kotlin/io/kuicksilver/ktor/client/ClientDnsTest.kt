@@ -18,12 +18,16 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.kuicksilver.ktor.network.TcpAddress
+import io.kuicksilver.ktor.network.resolveFamily
 import io.kuicksilver.ktor.network.setSystemLookupForTest
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.tls.ServerTlsOverride
 import io.kuicksilver.tls.TlsException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -598,6 +602,74 @@ class ClientDnsTest {
                     val e = assertFailsWith<IOException> { c.get("http://localhost:$port/") }
                     assertTrue(e !is ConnectTimeoutException, "$e")
                     assertEquals(0, asked.load(), "localhost was asked from the system's resolver")
+                }
+            } finally {
+                gate.complete(Unit)
+                setSystemLookupForTest(null)
+            }
+        }
+
+    /**
+     * On a network change the last network's name lookups go before anything that looks names up again: once the proxy
+     * resolver is told to forget the last network's scripts, a script's host is asked for anew, not taken from a lookup the
+     * last network's resolver still has to answer.
+     */
+    @Test
+    fun negative_aNetworkChangeForgetsTheNameLookupsBeforeTheProxyScripts() =
+        clientTest {
+            val old = TcpAddress(byteArrayOf(10, 0, 0, 1), 0)
+            val new = TcpAddress(byteArrayOf(10, 0, 0, 2), 0)
+            val entered = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val asked = kotlin.concurrent.atomics.AtomicInt(0)
+            setSystemLookupForTest { name, _ ->
+                when {
+                    name != "wpad.test" -> {
+                        emptyList()
+                    }
+
+                    asked.addAndFetch(1) == 1 -> {
+                        entered.complete(Unit)
+                        runBlocking { gate.await() }
+                        listOf(old)
+                    }
+
+                    else -> {
+                        listOf(new)
+                    }
+                }
+            }
+            try {
+                coroutineScope {
+                    val scope = this
+                    val afterwards = CompletableDeferred<Deferred<List<TcpAddress>>>()
+                    val resolver =
+                        object : WarningProxyResolver {
+                            override suspend fun proxyFor(
+                                url: io.ktor.http.Url,
+                                warn: (String) -> Unit,
+                            ): ResolvedProxy? = null
+
+                            // undispatched: once this returns, the lookup was started or joined the one under way
+                            override suspend fun onNetworkChanged() {
+                                afterwards.complete(scope.async(start = CoroutineStart.UNDISPATCHED) { resolveFamily("wpad.test", false) })
+                            }
+                        }
+                    val network = kotlin.concurrent.atomics.AtomicReference("wifi")
+                    testClient(engine = {
+                        network { networkId = { network.load() } }
+                        proxies { this.resolver = resolver }
+                    }).use { c ->
+                        val engine = c.engine as KuicksilverEngine
+                        engine.checkNetwork()
+                        val before = async { resolveFamily("wpad.test", false) }
+                        entered.await()
+                        network.store("cellular")
+                        engine.checkNetwork()
+                        gate.complete(Unit)
+                        assertEquals(listOf(new), afterwards.await().await(), "asked on the new network")
+                        assertEquals(listOf(old), before.await(), "the old lookup keeps its own answer")
+                    }
                 }
             } finally {
                 gate.complete(Unit)

@@ -1211,14 +1211,16 @@ internal class KuicksilverEngine(
                 if (changed) {
                     withContext(NonCancellable) {
                         networkClearsForTest?.invoke()
+                        // the old network's resolver answered those; before the clears below, after which a request may look a
+                        // name up for the new network (a PAC script's host) and would join a lookup still under way
+                        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                        io.kuicksilver.ktor.network
+                            .clearLookupCache()
                         h3.clearResumptionBackoff(null) // the backoff and the tickets stored during it
                         h1.h2Refused.onNetworkChanged()
                         proxies.onNetworkChanged() // the answers (a PAC script's included) and a WPAD detection that found nothing
                         httpsRecords?.onNetworkChanged()
                         Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
-                        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-                        io.kuicksilver.ktor.network
-                            .clearLookupCache() // the old network's resolver answered those
                     }
                 } else if (flushRecords) {
                     withContext(NonCancellable) {

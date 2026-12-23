@@ -282,6 +282,32 @@ class Nat64Test {
             assertEquals(listOf("10.1.2.3:443"), n.synthesize(routed10.toByteArray(), 443).map { it.toString() })
         }
 
+    /**
+     * A host whose only IPv4 address is a link-local one it gave itself is on an IPv6-only network (RFC 8305 section 7:
+     * "does not offer routable IPv4 addressing"), and a default route out of that interface is no route to a destination
+     * either: the address is synthesized, by the platform's own synthesis or the network's prefix.
+     */
+    @Test fun aLinkLocalIpv4SourceIsNoRouteToTheDestination() =
+        runTest {
+            val linkLocal4 = TcpAddress(byteArrayOf(169.toByte(), 254.toByte(), 1, 1), 0)
+            val own = ip6("2001:db8:64::5db8:d822")
+
+            fun on(platform: List<ByteArray>?) =
+                Nat64(
+                    ExpiryClock { 0L },
+                    sourceFor = { if (it.isIpv6) globalV6 else linkLocal4 },
+                    query = { aaaaAnswer(600) },
+                    platformSynthesize = { platform },
+                    platformPrefixes = { null },
+                    scope = backgroundScope,
+                )
+            assertEquals(listOf("[64:ff9b::5db8:d822]:443"), on(null).synthesize(global4, 443).map { it.toString() })
+            assertEquals(listOf("[2001:db8:64::5db8:d822]:443"), on(listOf(own)).synthesize(global4, 443).map { it.toString() })
+            // the link's own addresses are reached as they are
+            val onLink = byteArrayOf(169.toByte(), 254.toByte(), 7, 7)
+            assertEquals(listOf("169.254.7.7:80"), on(null).synthesize(onLink, 80).map { it.toString() })
+        }
+
     @Test fun negative_loopbackAndNonGlobalAreNotSynthesizedWithTheWellKnownPrefix() =
         runTest {
             val n = nat({ 0L }) { aaaaAnswer(600) }
