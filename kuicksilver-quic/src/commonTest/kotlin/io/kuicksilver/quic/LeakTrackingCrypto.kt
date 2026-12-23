@@ -40,6 +40,8 @@ internal class LeakTrackingCrypto(
     var failInitialKeysOf: TlsRole? = null,
     /** How many calls of [failTransportParameters]'s role still succeed before it takes effect. */
     var transportParametersToPass: Int = 0,
+    /** Runs right before [failTransportParameters] fails a call: a test sees how far the connection had come. */
+    var onTransportParametersFailure: () -> Unit = {},
 ) : QuicCrypto by inner {
     private var nextCalls = 0
 
@@ -95,6 +97,7 @@ internal class LeakTrackingCrypto(
                 if (failTransportParameters == role &&
                     transportParametersToPass-- <= 0
                 ) {
+                    onTransportParametersFailure()
                     throw IllegalStateException("transport parameters refused (test)")
                 }
                 s.setTransportParameters(encoded)

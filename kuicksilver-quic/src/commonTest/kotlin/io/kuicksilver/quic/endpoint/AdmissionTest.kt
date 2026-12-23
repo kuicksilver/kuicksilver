@@ -552,6 +552,8 @@ class AdmissionTest {
                     val first = p.connect()
                     assertTrue(p.confirmed(first))
                     val routed = p.server.registry.size
+                    val attachedAtFailure = mutableListOf<Int>()
+                    crypto.onTransportParametersFailure = { attachedAtFailure += p.server.connectionCount }
                     val second = p.connect()
                     when (failing) {
                         "session" -> {
@@ -567,10 +569,11 @@ class AdmissionTest {
                         }
 
                         else -> {
-                            // the parameters are encoded a second time once the connection is attached and routes
+                            // after a Retry they are encoded in the constructor, again with the IDs of the Retry, and, for the
+                            // hook, a third time once the connection is attached and routes: that call fails
                             if (!retry) return@use
                             p.server.testForgeRetryScidInTp = true
-                            crypto.transportParametersToPass = 1
+                            crypto.transportParametersToPass = 2
                             crypto.failTransportParameters = TlsRole.Server
                         }
                     }
@@ -580,6 +583,11 @@ class AdmissionTest {
                     if (told) {
                         val lost = assertIs<QuicException.ConnectionLost.TransportClosed>(p.closed(second))
                         assertEquals(TransportError.CONNECTION_REFUSED, lost.code)
+                    }
+                    when (failing) {
+                        "transport parameters" -> assertEquals(1, attachedAtFailure.first(), "it failed before it was attached")
+                        "transport parameters again" -> assertEquals(2, attachedAtFailure.first(), "it failed once it was attached")
+                        else -> assertEquals(emptyList(), attachedAtFailure)
                     }
                     assertEquals(1, p.server.connectionCount, "$failing: only the first connection")
                     assertEquals(1, p.server.slots.total, "$failing: its slot is back")
