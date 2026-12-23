@@ -5421,6 +5421,8 @@ kuicksilver-quic/src/appleTest	io.kuicksilver.quic.AppleNetworksTest.pathUpdates
 kuicksilver-quic/src/appleTest	io.kuicksilver.quic.NwPathIdentityTest.liveSourceAnswers
 kuicksilver-quic/src/appleTest	io.kuicksilver.quic.NwPathIdentityTest.negative_identityToStringRevealsNoAddress
 kuicksilver-quic/src/appleTest	io.kuicksilver.quic.NwPathIdentityTest.negative_sameInterfaceAnotherNetworkIsAnotherIdentity
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.AddressLookupTest.lookupsAreBoundedAndAWaitingOneCanBeGivenUp
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.AddressLookupTest.negative_aClosedEndpointEndsTheWaitAndAFailureComesAsItIs
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ApiLocationTest.versionProfileLivesInTheRootPackage
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ConfigGroupsTest.clientAndServerConfigsCopyWithToBuilder
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ConfigGroupsTest.derivedOptionsAreRecordedWhenAssigned
@@ -7879,6 +7881,10 @@ kuicksilver-quic/src/nativeTest	io.kuicksilver.quic.NativeServerLoopbackTest.nat
 kuicksilver-quic/src/nativeTest	io.kuicksilver.quic.QueuedReceiveNativeTest.acceleratedQueuedAndInterrupted
 kuicksilver-quic/src/nativeTest	io.kuicksilver.quic.QueuedReceiveNativeTest.portableQueuedAndInterrupted
 kuicksilver-quic/src/nativeTest	io.kuicksilver.quic.SendRefusalNativeTest.posixEmsgsize
+kuicksilver-quic/src/nativeTest	io.kuicksilver.quic.SlowLookupNativeTest.aCancelledConnectDoesNotWaitForTheLookup
+kuicksilver-quic/src/nativeTest	io.kuicksilver.quic.SlowLookupNativeTest.bindByNameLeavesTheCallersThreadFree
+kuicksilver-quic/src/nativeTest	io.kuicksilver.quic.SlowLookupNativeTest.connectByNameLeavesTheCallersThreadFree
+kuicksilver-quic/src/nativeTest	io.kuicksilver.quic.SlowLookupNativeTest.negative_closingTheEndpointEndsAConnectThatWaitsForItsName
 kuicksilver-quic/src/nativeTest	io.kuicksilver.quic.core.AddressClassNativeTest.ipBytesNeverResolvesHostnames
 kuicksilver-quic/src/nativeTest	io.kuicksilver.quic.core.AddressClassNativeTest.ipv4LiteralsAreParsed
 kuicksilver-quic/src/nativeTest	io.kuicksilver.quic.core.AddressClassNativeTest.ipv6SpellingsOfOneAddressGiveTheSameBytes

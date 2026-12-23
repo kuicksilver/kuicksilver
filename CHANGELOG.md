@@ -182,6 +182,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC on Kotlin/Native: `QuicEndpoint.connect`, `connectEarly` and `bind` with a host name no longer hold the calling thread
+  while the system resolver looks the name up (on iOS, the main thread for the resolver's whole timeout), and a cancelled
+  call, a `withTimeout` or the endpoint's close ends the wait at once.
 - QUIC server with `loops > 1` on Linux and Android: a Stateless Reset from the peer of a connection reaches that
   connection whichever loop's socket the kernel hands it to (RFC 9000 section 10.3.1). It ended a connection only when it
   arrived on the socket of the connection's own loop; else the connection waited for its idle timeout.

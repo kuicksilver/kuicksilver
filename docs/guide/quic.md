@@ -172,7 +172,9 @@ client.close()
   `TransportClosed(code = 0x0178)` ([troubleshooting](troubleshooting.md#the-handshake-fails-with-an-alpn-mismatch)).
 - **Names.** `connect` resolves a host name in the `InetSocketAddress` once, through the system resolver, and uses the
   first address; `serverName` in the TLS configuration is what goes into SNI and what the certificate is checked against,
-  so connecting to an IP literal with `serverName` set works.
+  so connecting to an IP literal with `serverName` set works. The lookup runs off the calling thread, and cancelling `connect`
+  or closing the endpoint ends the wait; `handshakeTimeout` counts from its answer. On the JVM and Android the lookup comes
+  earlier: the `InetSocketAddress` constructor resolves the name on the thread that builds the address.
 - **Reading lines.** `readLine(LineEnding.Lenient)` (ktor-io) reads one line and accepts both `\n` and `\r\n`; it returns
   null at the end of the stream. The other samples on this page and the README read the same way.
 - **Datagrams.** `sendDatagram` takes a `ByteArray`; `datagrams` is a `Flow<Datagram>` whose `data` is the payload. Both

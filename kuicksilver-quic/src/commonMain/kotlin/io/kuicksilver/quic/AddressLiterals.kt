@@ -43,6 +43,7 @@ public fun InetSocketAddress.withLiteralHost(port: Int = this.port): InetSocketA
  * Ktor's `resolveAddress()` with a name that does not resolve as null on every platform. On the JVM and Android it answers
  * null for an unresolved address; on Kotlin/Native it throws instead, a `PosixException` built from `errno` after
  * `getaddrinfo` failed, whose errno is stale (`getaddrinfo` reports through its return code: the iOS simulator said ENOTCONN).
+ * It blocks the thread there until the resolver answered.
  */
 @InternalKuicksilverApi
 public fun InetSocketAddress.resolveAddressOrNull(): ByteArray? =
@@ -54,7 +55,8 @@ public fun InetSocketAddress.resolveAddressOrNull(): ByteArray? =
 
 /**
  * The lookup behind [resolveAddressOrNull], the endpoint loop's connect target and [KslDatagramIo]'s bind address: Ktor's
- * `resolveAddress()`, which throws on Kotlin/Native for a name that does not resolve. A test replaces it (no DNS answer is
+ * `resolveAddress()`, which throws on Kotlin/Native for a name that does not resolve, and blocks its thread there meanwhile
+ * (`connect` and `bind` run it through [AddressLookup]). A test replaces it (no DNS answer is
  * certain); volatile, since the loops read it on their own threads.
  */
 @kotlin.concurrent.Volatile

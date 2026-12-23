@@ -289,7 +289,11 @@ internal class LoopGroup private constructor(
             }
             // the first socket logs through the endpoint's logger (a split socket's Info line, once per endpoint); its twins quietly
             var first = true
-            return bindWith(local, config) { at ->
+            return bindWith(
+                io.kuicksilver.quic.AddressLookup
+                    .bindAddress(local),
+                config,
+            ) { at ->
                 val logger = if (first) config.logger else io.kuicksilver.quic.KuicksilverLogger.None
                 first = false
                 KslDatagramIo.open(at, reusePort = true, logger = logger)?.let { SharedPortSocket(it, it.reusePortGranted) }

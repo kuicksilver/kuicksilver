@@ -9,6 +9,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.LeakRegistry
 import io.kuicksilver.native.PacketBuffer
+import io.kuicksilver.quic.AddressLookup
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionCreated
 import io.kuicksilver.quic.DatagramIo
@@ -588,14 +589,19 @@ internal class EndpointLoop private constructor(
      * the target. A name that could not be resolved fails here, the same on every platform:
      * [QuicException.ConnectionLost.NoViablePath] caused by an `IOException` naming it, with the resolver's failure as its
      * cause (on the JVM an unresolved name's datagrams were lost until the handshake timeout; on Kotlin/Native the lookup's
-     * stale-errno `PosixException` escaped). Resolution may fail transiently (EAI_AGAIN): a later connect may succeed.
+     * stale-errno `PosixException` escaped). Resolution may fail transiently (EAI_AGAIN): a later connect may succeed. The
+     * lookup runs off the caller's thread, and its cancellation or the endpoint's close ends the wait ([AddressLookup]).
      */
-    private fun resolveOnce(remote: InetSocketAddress): InetSocketAddress {
+    private suspend fun resolveOnce(remote: InetSocketAddress): InetSocketAddress {
         if (closing || shuttingDown) throw QuicException.EndpointClosing()
         if (remote.ipBytesNoDns() != null) return remote.withLiteralHost()
         val bytes =
             try {
-                addressLookup(remote)
+                AddressLookup.find(remote, closed = drained, lookup = addressLookup)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: QuicException.EndpointClosing) {
+                throw e
             } catch (e: Exception) {
                 throw unresolvable(remote, e)
             } ?: throw unresolvable(remote, null)
@@ -960,7 +966,7 @@ internal class EndpointLoop private constructor(
             val io =
                 config.io?.invoke(local)
                     ?: if (config.server != null && !portableServerSupported) {
-                        acceleratedForServer(local, config)
+                        acceleratedForServer(AddressLookup.bindAddress(local), config)
                     } else {
                         io.kuicksilver.quic.openDatagramIo(local, io.kuicksilver.quic.IoPreference.Accelerated, config.logger)
                     }
