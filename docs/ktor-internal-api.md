@@ -34,6 +34,7 @@ then move `KtorVersionPolicy.SUPPORTED` (`kuicksilver-ktor-network`), the major.
 
 | What | Where | Why | Risk |
 |---|---|---|---|
+| `SelectorManager`, `Selectable.descriptor`, `SelectInterest`, implemented by Kuicksilver on Kotlin/Native | `ktor-network` (Native), public | `engineSelector()` returns a selector of our own there (`PollSelector`, over `poll` and `WSAPoll`): it takes a descriptor of any number, and a failure of its loop is reported and fails the waits on it, as on the JVM | the interface only; ktor-network's own sockets are never put on it |
 | `Selectable`, `InterestSuspensionsMap`, `SelectorManager.select` on a selectable of our own | `ktor-network` (JVM), public but meant for Ktor's own sockets | `engineSelector()` keeps a pipe registered on the engines' `SelectorManager` so it never goes idle: an idle `ActorSelectorManager` never deregisters the key of a closed socket and NIO then never closes its descriptor (reported to Ktor as [KTOR-10016](https://youtrack.jetbrains.com/issue/KTOR-10016)) | relies on `ActorSelectorManager` selecting while an interest is pending and resuming suspensions with an error when it closes; `EngineSelectorTest` checks the effect, and the workaround goes once Ktor is fixed |
 
 The vendored engine contract tests (`src/*Test/.../contract` of both engine modules, in their common, JVM, Android and Native

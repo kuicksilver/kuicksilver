@@ -1427,6 +1427,28 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   default `ProxyResolvers.System`; it failed with `URISyntaxException`.
 - Ktor client: on an IPv6-only network with NAT64, IPv4 addresses are synthesized also when the host gave itself a
   link-local IPv4 address with a default route (RFC 8305 section 7).
+- Kotlin/Native on Linux and Apple: a stopped server can listen on its port again at once. The listening socket sets
+  `SO_REUSEADDR` for a fixed port, as on the JVM; before, the start failed with "Address already in use" for as long as
+  the system remembered connections the server had closed first (30 s on macOS, 60 s on Linux). The address and port
+  another socket listens on are still refused. On Apple systems that is the same address only: a listener on a wildcard
+  address (`0.0.0.0`, `::`) and one on a specific address may hold one port side by side, where Linux refuses the second.
+- Ktor server on Kotlin/Native and the JVM: accepting fails only for the listener's own failures. A connection that cannot
+  be set up is closed at once, its descriptor with it, and the next one is accepted without a pause.
+- Ktor engines on the JVM: an application packed into one jar with a version of its own in the manifest starts. The check
+  of the Ktor version reads `Implementation-Version` only where `Implementation-Title` names the Ktor artifact; before, it
+  took the application's version for Ktor's and refused to start unless `kuicksilver.ktor.versionCheck` was off.
+- TCP sockets of the Ktor engines: a connection ends in order (a FIN) only when the application ended its output and all of
+  it was sent; output that stopped any other way (a cancelled handler, a server stop whose grace period ended, a close
+  whose bound dropped the rest) ends with a reset, on Kotlin/Native and the JVM alike. A body delimited by the
+  connection's close counts as complete unless the connection reports an error (RFC 9112 section 8).
+- Ktor engines on Kotlin/Native: a server or client may hold as many TCP connections as the system gives it descriptors.
+  The engines wait on their sockets with a selector of their own over `poll` (`WSAPoll` on Windows), which takes a
+  descriptor of any number. On macOS one connector or client engine waits on 10,239 sockets at most, and one past that
+  fails alone. A selector that fails is logged on Kotlin/Native too, and a listener on it closes, as on the JVM.
+- `TlsSocket`: when a write meets the connection's failure while the application is still behind with its reading, all the
+  plaintext the session holds reaches the application before the failure, and the peer's `close_notify` among it still
+  ends the stream cleanly. Only what the read channel itself had room for did. A write that fails with the connection
+  reports that failure, never this side's end (`ConnectionEndedException.LocalClose`), whichever is seen first.
 
 ### Security
 

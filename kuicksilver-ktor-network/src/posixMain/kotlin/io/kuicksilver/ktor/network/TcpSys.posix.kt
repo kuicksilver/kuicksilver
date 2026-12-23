@@ -49,6 +49,7 @@ import platform.posix.SOL_SOCKET
 import platform.posix.SO_ERROR
 import platform.posix.SO_LINGER
 import platform.posix.SO_RCVBUF
+import platform.posix.SO_REUSEADDR
 import platform.posix.TCP_NODELAY
 import platform.posix.addrinfo
 import platform.posix.bind
@@ -172,11 +173,30 @@ internal actual fun tcpDualStack(fd: Int) {
     }
 }
 
+/**
+ * `SO_REUSEADDR` on the listening [fd], before its bind: a server that stopped can listen on its port again while the
+ * kernel still remembers the connections it closed first (TIME_WAIT). The JDK sets it on every listener on POSIX. The
+ * address and port another socket listens on stay refused. Linux refuses any address that overlaps with it as well; Apple's
+ * kernels let a wildcard address and a specific one hold the same port side by side. Windows gives the option another
+ * meaning (it shares the port): never there.
+ */
+private fun tcpReuseAddress(fd: Int) {
+    memScoped {
+        val one = alloc<IntVar>()
+        one.value = 1
+        if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, one.ptr, sizeOf<IntVar>().convert()) != 0) {
+            throw PosixException.forErrno(errno, "setsockopt(SO_REUSEADDR)")
+        }
+    }
+}
+
 internal actual fun tcpBindListen(
     fd: Int,
     to: Sockaddr,
     backlog: Int,
 ) {
+    // not for a port the system picks: it takes a free one, and with the option it may pick one in use on another address
+    if (to.port != 0) tcpReuseAddress(fd)
     val (bound, bindError) =
         to.bytes.usePinned {
             val r = bind(fd, it.addressOf(0).reinterpret(), to.bytes.size.convert())
@@ -208,13 +228,16 @@ internal actual fun tcpAccept(
     if (tcpAtomicFlags == 0 &&
         (fcntl(client, F_SETFL, fcntl(client, F_GETFL) or O_NONBLOCK) < 0 || fcntl(client, F_SETFD, FD_CLOEXEC) < 0)
     ) {
-        val e = errno
         close(client)
-        throw PosixException.forErrno(e, "fcntl")
+        return null
     }
+    // what fails from here on is the accepted connection, which is dropped, never the listener
     try {
         tcpNoSigpipe(client)
         tcpNoDelay(client)
+    } catch (_: PosixException) {
+        close(client)
+        return null
     } catch (e: Throwable) {
         close(client)
         throw e

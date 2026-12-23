@@ -311,7 +311,8 @@ major.minor is not supported even when it happens to link.
   `ktor-client-core`, `ktor-http-cio`, `ktor-network`, `ktor-io` and `ktor-websockets`; starting a server engine checks
   `ktor-server-core`, `ktor-http-cio`, `ktor-network` and `ktor-io` (every artifact whose internals the engines use or
   whose code they adapt). On the JVM and Android the version is the `Implementation-Version` in the manifest of the jar
-  that holds each class; when the major.minor is not 3.6, the engine fails with an `IllegalStateException` naming the
+  that holds each class, when its `Implementation-Title` is that artifact's (an application packed into one jar has its
+  own title and version there); when the major.minor is not 3.6, the engine fails with an `IllegalStateException` naming the
   artifact, its version and the fix. Where no version can be read (shaded or repackaged jars, classes from a directory)
   the check passes silently, and so it does on every Android app: dexing drops the jars' manifests, so the check
   never fires there.

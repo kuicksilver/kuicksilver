@@ -3,9 +3,9 @@
 package io.kuicksilver.ktor.network
 
 import io.ktor.network.selector.SelectorManager
+import kotlin.coroutines.CoroutineContext
 
-/** Kotlin/Native's selector closes a socket's descriptor itself when the socket closes (`EngineSelectorTest`). */
-internal actual fun keepSelecting(
-    selector: SelectorManager,
+internal actual fun platformSelector(
+    context: CoroutineContext,
     onDeath: ((Throwable) -> Unit)?,
-) {}
+): SelectorManager = PollSelector(context, onDeath)

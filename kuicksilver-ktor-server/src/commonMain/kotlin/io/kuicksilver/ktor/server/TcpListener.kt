@@ -653,7 +653,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                         }
                     } catch (e: IOException) {
                         // the listening socket closed under the loop, not by the stop (which cancels this coroutine first):
-                        // on the JVM and Android its selector closed (KslNioServerSocket). Nothing reopens it: an error
+                        // its selector closed (KslNioServerSocket, NativeTcpServerSocket). Nothing reopens it: an error
                         if (isActive) logGuarded { log.error("${l.config}: accepting ended, the listener is closed: $e", e) }
                         coroutineContext.cancel()
                     } catch (e: CancellationException) {

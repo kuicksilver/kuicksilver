@@ -470,7 +470,8 @@ major.minor is not supported even when it happens to link.
   `ktor-client-core`, `ktor-http-cio`, `ktor-network`, `ktor-io` and `ktor-websockets`; starting a server engine checks
   `ktor-server-core`, `ktor-http-cio`, `ktor-network` and `ktor-io` (every artifact whose internals the engines use or
   whose code they adapt). On the JVM and Android the version is the `Implementation-Version` in the manifest of the jar
-  that holds each class; when the major.minor is not 3.6, the engine fails with an `IllegalStateException` naming the
+  that holds each class, when its `Implementation-Title` is that artifact's (an application packed into one jar has its
+  own title and version there); when the major.minor is not 3.6, the engine fails with an `IllegalStateException` naming the
   artifact, its version and the fix. Where no version can be read (shaded or repackaged jars, classes from a directory)
   the check passes silently, and so it does on every Android app: dexing drops the jars' manifests, so the check
   never fires there.
@@ -2062,7 +2063,9 @@ the descriptors in use can briefly exceed the limit).
 - The default 10,000 does not protect a process whose descriptor limit is lower (`ulimit -n`: 256 in a macOS shell,
   often 1024 on Linux): raise that limit, or set `tcp { maxConnections }` below it, leaving room for the UDP sockets, files
   and outgoing connections the application opens. Above it `accept()` fails with EMFILE; the engine then backs off
-  (5 ms doubling to 1 s) instead of spinning, but clients wait until descriptors free up.
+  (5 ms doubling to 1 s) instead of spinning, but clients wait until descriptors free up. The engine itself adds no lower
+  limit: on Kotlin/Native it waits with `poll` (`WSAPoll` on Windows), so a descriptor may have any number; macOS takes
+  10,239 waiting sockets per connector.
 - `EngineMain` keys `kuicksilver.tcp.maxConnections` and `kuicksilver.tcp.maxConnectionsPerIp` (`off` is off, `0` is
   refused).
 - HTTP/3 has its own limits in the QUIC endpoint, `http3 { endpoint { maxConnections } }` and
@@ -9869,10 +9872,12 @@ same name (no `io.ktor.network.sockets.openReadChannel` import is needed). It en
 `close_notify`, and that clean end stays, whatever the socket does afterwards (a `close()` or `abort()` that races the
 arrival of `close_notify` may report the end as a failure, never the reverse). A session that ends otherwise before
 `close_notify` (a record that does not authenticate, a fatal alert, a reset, or this side's `close()` or `abort()`) is
-never a clean end. The plaintext received before the failure stays readable, and every read after it throws the
-failure, whichever ktor helper reads: `readAvailable`, `read {}`, `peek`, `discard`, `copyTo`, `readRemaining`,
-`readLine` or `readBuffer`. The failure is a `ClosedByteChannelException` whose cause is the `TlsException` (RFC 9846
-section 6: only `close_notify` ends the data). `TlsSocket.connection()` hands out the same channel as its `input`.
+never a clean end. The plaintext received before the failure stays readable, also when a write of this side met the
+failure first and the reader is behind (open the read channel before the connection can fail: one opened after its end
+gets nothing but the failure), and every read after it throws the failure, whichever ktor helper reads:
+`readAvailable`, `read {}`, `peek`, `discard`, `copyTo`, `readRemaining`, `readLine` or `readBuffer`. The failure is a
+`ClosedByteChannelException` whose cause is the `TlsException` (RFC 9846 section 6: only `close_notify` ends the data).
+`TlsSocket.connection()` hands out the same channel as its `input`.
 A socket has one read channel. ktor's own `openReadChannel()` and `connection()` extensions are refused on a
 `TlsSocket` with an `IllegalStateException`, also through a reference typed `Socket`: their channel drops
 the unread plaintext on a failure and returns -1 to a read that comes after it. Cast back to `TlsSocket` to read.

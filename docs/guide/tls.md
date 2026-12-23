@@ -463,10 +463,12 @@ same name (no `io.ktor.network.sockets.openReadChannel` import is needed). It en
 `close_notify`, and that clean end stays, whatever the socket does afterwards (a `close()` or `abort()` that races the
 arrival of `close_notify` may report the end as a failure, never the reverse). A session that ends otherwise before
 `close_notify` (a record that does not authenticate, a fatal alert, a reset, or this side's `close()` or `abort()`) is
-never a clean end. The plaintext received before the failure stays readable, and every read after it throws the
-failure, whichever ktor helper reads: `readAvailable`, `read {}`, `peek`, `discard`, `copyTo`, `readRemaining`,
-`readLine` or `readBuffer`. The failure is a `ClosedByteChannelException` whose cause is the `TlsException` (RFC 9846
-section 6: only `close_notify` ends the data). `TlsSocket.connection()` hands out the same channel as its `input`.
+never a clean end. The plaintext received before the failure stays readable, also when a write of this side met the
+failure first and the reader is behind (open the read channel before the connection can fail: one opened after its end
+gets nothing but the failure), and every read after it throws the failure, whichever ktor helper reads:
+`readAvailable`, `read {}`, `peek`, `discard`, `copyTo`, `readRemaining`, `readLine` or `readBuffer`. The failure is a
+`ClosedByteChannelException` whose cause is the `TlsException` (RFC 9846 section 6: only `close_notify` ends the data).
+`TlsSocket.connection()` hands out the same channel as its `input`.
 A socket has one read channel. ktor's own `openReadChannel()` and `connection()` extensions are refused on a
 `TlsSocket` with an `IllegalStateException`, also through a reference typed `Socket`: their channel drops
 the unread plaintext on a failure and returns -1 to a read that comes after it. Cast back to `TlsSocket` to read.

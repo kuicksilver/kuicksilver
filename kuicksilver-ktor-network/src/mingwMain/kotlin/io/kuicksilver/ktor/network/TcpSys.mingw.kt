@@ -282,13 +282,16 @@ internal actual fun tcpAccept(
     }
     noInherit(client)
     val c = client.toInt()
-    val nbError = nonBlocking(c)
-    if (nbError != 0) {
+    // what fails from here on is the accepted connection, which is dropped, never the listener
+    if (nonBlocking(c) != 0) {
         closesocket(client)
-        throw PosixException.forErrno(nbError, "ioctlsocket")
+        return null
     }
     try {
         tcpNoDelay(c)
+    } catch (_: PosixException) {
+        closesocket(client)
+        return null
     } catch (e: Throwable) {
         closesocket(client)
         throw e

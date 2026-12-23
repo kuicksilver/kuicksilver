@@ -33,6 +33,7 @@ class KtorVersionPolicyTest {
     @Test fun runtimeKtorIsSupported() {
         KtorVersionPolicy.check("ktor-io" to ByteReadChannel::class)
         ktorArtifactVersion(
+            "ktor-io",
             ByteReadChannel::class,
         )?.let { assertEquals(KtorVersionPolicy.SUPPORTED, it.split('.').take(2).joinToString(".")) }
     }

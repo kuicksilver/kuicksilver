@@ -68,10 +68,16 @@ class WindowsTcpSocketTest {
      * within seconds instead of waiting for ever (review: the connect bound of 2a966ee4 exercised on Windows itself).
      */
     @Test fun aRefusedConnectFails() =
+        refusedConnectFails(
+            io.ktor.network.selector
+                .SelectorManager(kotlinx.coroutines.Dispatchers.IO),
+        )
+
+    /** The same through the engines' own selector, over `WSAPoll`, which older systems do not tell of a failed connect. */
+    @Test fun aRefusedConnectFailsOnTheEnginesSelector() = refusedConnectFails(engineSelector(kotlinx.coroutines.Dispatchers.IO))
+
+    private fun refusedConnectFails(selector: io.ktor.network.selector.SelectorManager) =
         kotlinx.coroutines.runBlocking {
-            val selector =
-                io.ktor.network.selector
-                    .SelectorManager(kotlinx.coroutines.Dispatchers.IO)
             // the port stays ours for the whole test: a socket bound with SO_EXCLUSIVEADDRUSE that never listens, so no
             // other process can take it between the probe and the connect, and a connect to it is refused
             tcpStartup()

@@ -4,13 +4,13 @@
 
 package io.kuicksilver.ktor.network
 
-import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.ServerSocket
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.io.ConnectionEndedException
@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -48,7 +49,7 @@ class TcpSocketContractTest {
 
     private fun pair(block: suspend CoroutineScope.(client: Socket, peer: Socket) -> Unit) =
         runBlocking {
-            val selector = SelectorManager(Dispatchers.IO)
+            val selector = engineSelector(Dispatchers.IO)
             val server = bindTcp(selector, "127.0.0.1", 0)
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
@@ -176,4 +177,89 @@ class TcpSocketContractTest {
 
     @Test fun negative_aCloseInsideTheSecondAttachForWritingReleasesTheSocket() =
         closeInsideAttach(abort = false, first = { it.openReadChannel() }) { it.openWriteChannel() }
+
+    /**
+     * What ends a connection before it is accepted is that connection's, not the listener's: `accept` goes on to the next.
+     */
+    @Test fun negative_theAcceptGoesOnPastConnectionsThatAreGone() =
+        runBlocking {
+            val selector = engineSelector(Dispatchers.IO)
+            val server = bindTcp(selector, "127.0.0.1", 0)
+            try {
+                val to = InetSocketAddress("127.0.0.1", server.port())
+                repeat(3) {
+                    val gone = connectTcp(selector, to)
+                    gone.abort()
+                    withTimeout(10.seconds) { awaitDescriptorClosed(gone) }
+                }
+                val client = connectTcp(selector, to)
+                val port = (client.localAddress as InetSocketAddress).port
+                withTimeout(10.seconds) {
+                    // a system may still hand the others out (Linux does); every accept answers with a connection
+                    while (true) {
+                        val accepted = server.accept()
+                        accepted.close()
+                        if ((accepted.remoteAddress as InetSocketAddress).port == port) break
+                    }
+                }
+                client.close()
+            } finally {
+                server.close()
+                selector.close()
+            }
+        }
+
+    /**
+     * The output's channel may be cancelled by someone else than the closer (the handler that writes it, its scope), at any
+     * moment around the close: before it, or between the close's look at the writer and the end of the channel ([inClose],
+     * the named writer's getter runs there). The close keeps its bound and releases the socket all the same, with a writer
+     * that waits on a full connection.
+     */
+    private fun closeOfOutputAnotherOwnerCancels(
+        autoFlush: Boolean,
+        inClose: Boolean,
+    ) = pair { client, peer ->
+        client.setCloseTimeout(200.milliseconds)
+        val out = client.openWriteChannel(autoFlush)
+        val writer = fillUntilStuck(out) { kernelBufferBytes(client, peer) } // the peer never reads
+        val cancelOutput = { out.cancel(CancellationException("the handler was cancelled")) }
+        var asked = false
+        client.guardWriteChannel(
+            writer = {
+                asked = true
+                if (inClose) cancelOutput()
+                null
+            },
+        )
+        if (!inClose) cancelOutput()
+        client.close()
+        assertNotNull(
+            withTimeoutOrNull(10.seconds) { client.socketContext.join() },
+            "the socket was not released after a close of output another owner cancelled",
+        )
+        withTimeout(10.seconds) {
+            awaitDescriptorClosed(client)
+            writer.await()
+        }
+        assertEquals(inClose && !autoFlush, asked, "the close looked at the writer")
+    }
+
+    @Test fun negative_aCloseAfterAnotherOwnerCancelledTheOutputIsBounded() {
+        for (autoFlush in listOf(false, true)) closeOfOutputAnotherOwnerCancels(autoFlush, inClose = false)
+    }
+
+    @Test fun negative_aCloseWhileAnotherOwnerCancelsTheOutputIsBounded() {
+        for (autoFlush in listOf(false, true)) closeOfOutputAnotherOwnerCancels(autoFlush, inClose = true)
+    }
+
+    /** Ending a channel from the socket's close never throws what another owner ended it with. */
+    @Test fun aCloseOfACancelledChannelDoesNotThrow() {
+        for (autoFlush in listOf(false, true)) {
+            for (cause in listOf(null, CancellationException("the handler was cancelled"), IllegalStateException("failed"))) {
+                ByteChannel(autoFlush).also { it.cancel(cause) }.closeFromSocketClose(null)
+                val inClose = ByteChannel(autoFlush)
+                inClose.closeFromSocketClose(WriterGuard({ null.also { _ -> inClose.cancel(cause) } }, null))
+            }
+        }
+    }
 }

@@ -18,6 +18,8 @@ internal actual val bsdSockaddr: Boolean = false
 
 internal actual val tcpSendFlags: Int = MSG_NOSIGNAL
 
+internal actual val pollLimit: Int = Int.MAX_VALUE
+
 internal actual fun tcpNoSigpipe(fd: Int) {}
 
 internal actual val tcpAtomicFlags: Int = SOCK_NONBLOCK or SOCK_CLOEXEC
