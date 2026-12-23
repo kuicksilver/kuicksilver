@@ -139,7 +139,7 @@ internal class StreamScheduler {
     }
 
     /**
-     * Like [next], restricted to the queues of streams with bytes queued for retransmission (a PTO probe repairs loss first, RFC
+     * Like [next], restricted to the queues of streams with bytes or a FIN to retransmit (a PTO probe repairs loss first, RFC
      * 9002 section 6.2.4); the tunnel turn is not taken here. Null when no stream has a retransmission queued.
      */
     fun nextRetransmit(): SendStream? {

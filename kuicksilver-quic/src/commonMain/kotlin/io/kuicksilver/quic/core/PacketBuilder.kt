@@ -503,8 +503,11 @@ internal class PacketBuilder(
             c.testInjectDataBlocked > 0 ||
             c.testInjectRepeatNewCid > 0 ||
             c.testInjectDatagramBytes > 0 ||
-            (c.datagramSender?.hasPending() == true && c.datagramPayloadLimit >= 0)
+            hasDatagram()
     }
+
+    /** A datagram waits, and the peer's limit has room for one. */
+    private fun hasDatagram(): Boolean = c.datagramSender?.hasPending() == true && c.datagramPayloadLimit >= 0
 
     private fun wantsToSend(
         space: SpaceId,
@@ -516,7 +519,8 @@ internal class PacketBuilder(
         if (spaceLevel(space) == 1) {
             return !congested &&
                 (
-                    c.streams.hasControlFrames() || c.streams.hasStreamData() || c.testInjectFrames.firstOrNull()?.first == 1 ||
+                    c.streams.hasControlFrames() || c.streams.hasStreamData() || hasDatagram() ||
+                        c.testInjectFrames.firstOrNull()?.first == 1 ||
                         c.probePending[SpaceId.Application.ordinal] > 0
                 ) // a probe of 0-RTT data in flight goes as a 0-RTT PING when nothing is left to resend
         }
@@ -596,6 +600,69 @@ internal class PacketBuilder(
             pacerWakeup = t
             congested = true
         }
+    }
+
+    /** Datagrams and stream data, in a 0-RTT or 1-RTT packet, a PTO [probe] or not; true when a frame was written. */
+    private fun writeApplicationData(
+        w: WireWriter,
+        frames: SentFrames,
+        probe: Boolean,
+    ): Boolean {
+        var wrote = false
+        // a PTO probe carries the stream data of the packets it took over (requeueForProbe) ahead of any DATAGRAM: RFC 9002
+        // section 6.2.4 lets a probe send "Previously sent data", which a DATAGRAM, never retransmitted (RFC 9221 section
+        // 5.2), would otherwise crowd out of the one or two packets a PTO allows
+        if (probe) while (w.remaining > 8 && c.streams.writeStreamFrame(w, frames, retransmitOnly = true)) wrote = true
+        // a datagram with an urgency (DatagramSender.nextUrgency) lets strictly more urgent stream data go first
+        // (RFC 9218 section 10 as WebTransport applies it to datagrams, draft-ietf-webtrans-http3-16 section 3.4)
+        c.datagramSender?.takeIf { it.hasPending() }?.nextUrgency()?.let { u ->
+            if (u >= 0) while (w.remaining > 8 && c.streams.writeStreamFrame(w, frames, below = u)) wrote = true
+        }
+        // RFC 9221: outside a PTO probe, datagrams before stream data, inside the congestion window
+        c.datagramSender?.let { s ->
+            val max = c.datagramPayloadLimit // 0: an empty datagram still goes (a peer limit of 2)
+            if (max >= 0 && w.remaining > 3) {
+                c.datagramWriter.bind(w, frames, max)
+                try {
+                    s.onTransmit(c.datagramWriter)
+                } finally {
+                    c.datagramWriter.unbind()
+                }
+                if (c.datagramWriter.wrote) wrote = true
+            }
+        }
+        if (c.testInjectDatagramBytes > 0 && w.remaining > c.testInjectDatagramBytes + 4) {
+            FrameEncoder.datagram(w, ByteArray(c.testInjectDatagramBytes), 0, c.testInjectDatagramBytes)
+            c.testInjectDatagramBytes = 0
+            wrote = true
+        }
+        while (w.remaining > 8 && c.streams.writeStreamFrame(w, frames)) wrote = true
+        return wrote
+    }
+
+    /**
+     * What an ACK frame may take of the [remaining] bytes of a packet. One that is owed, now or at its deadline, takes what it needs,
+     * and a datagram that no longer fits goes in the next packet. There the same ranges are only repeated: they leave room for the
+     * largest datagram ([ConnectionCore.datagramPayloadLimit]), the most recent ones that fit beside it going along (RFC 9000 section
+     * 13.2.3: "Receivers MAY also limit ACK frame size further to preserve space for other frames"), so many ranges never keep a
+     * datagram from leaving.
+     */
+    private fun ackRoom(
+        space: SpaceId,
+        remaining: Int,
+        now: TimeMark,
+    ): Int {
+        if (space != SpaceId.Application || congested ||
+            c.loss
+                .space(space)
+                .ack.ackElicitingPending ||
+            hasAckToSend(space, now)
+        ) {
+            return remaining
+        }
+        if (!hasDatagram()) return remaining
+        val datagram = c.datagramPayloadLimit
+        return maxOf(0, remaining - (1 + VarInt.size(datagram.toLong()) + datagram))
     }
 
     private var lastWasAckEliciting = false
@@ -842,7 +909,7 @@ internal class PacketBuilder(
             ) {
                 // the most recent ranges that fit when not all do (a large Initial token, a small anti-amplification budget):
                 // RFC 9000 section 13.2.3 limits the ranges, it does not drop the frame, and an ACK that never fits is never sent
-                val fit = a.rangesThatFit(now, c.config.ackDelayExponent, w.remaining)
+                val fit = a.rangesThatFit(now, c.config.ackDelayExponent, ackRoom(space, w.remaining, now))
                 if (fit > 0) {
                     ackFrom = w.pos
                     ackOwed = a.ackElicitingPending
@@ -1069,48 +1136,13 @@ internal class PacketBuilder(
                         }
                     }
                     if (writeControlFrames(w, frames)) ackEliciting = true
-                    // a PTO probe carries the stream data of the packets it took over (requeueForProbe) ahead of any DATAGRAM: RFC 9002
-                    // section 6.2.4 lets a probe send "Previously sent data", which a DATAGRAM, never retransmitted (RFC 9221 section
-                    // 5.2), would otherwise crowd out of the one or two packets a PTO allows
-                    if (probe) while (w.remaining > 8 && c.streams.writeStreamFrame(w, frames, retransmitOnly = true)) ackEliciting = true
-                    // a datagram with an urgency (DatagramSender.nextUrgency) lets strictly more urgent stream data go first
-                    // (RFC 9218 section 10 as WebTransport applies it to datagrams, draft-ietf-webtrans-http3-16 section 3.4)
-                    c.datagramSender?.takeIf { it.hasPending() }?.nextUrgency()?.let { u ->
-                        if (u >= 0) {
-                            while (w.remaining > 8 && c.streams.writeStreamFrame(w, frames, below = u)) ackEliciting = true
-                        }
-                    }
-                    c.datagramSender?.let { s ->
-                        val max = c.datagramPayloadLimit // 0: an empty datagram still goes (a peer limit of 2)
-                        if (max >= 0 &&
-                            w.remaining > 3
-                        ) {
-                            c.datagramWriter.bind(w, frames, max)
-                            try {
-                                s.onTransmit(c.datagramWriter)
-                            } finally {
-                                c.datagramWriter.unbind()
-                            }
-                            if (c.datagramWriter.wrote) {
-                                ackEliciting =
-                                    true
-                            }
-                        }
-                    } // RFC 9221: outside a PTO probe, datagrams before stream data, inside the congestion window
-                    if (c.testInjectDatagramBytes > 0 &&
-                        w.remaining > c.testInjectDatagramBytes + 4
-                    ) {
-                        FrameEncoder.datagram(w, ByteArray(c.testInjectDatagramBytes), 0, c.testInjectDatagramBytes)
-                        c.testInjectDatagramBytes =
-                            0
-                        ackEliciting = true
-                    }
-                    while (w.remaining > 8 && c.streams.writeStreamFrame(w, frames)) ackEliciting = true
+                    if (writeApplicationData(w, frames, probe)) ackEliciting = true
                 }
                 if (type == PacketType.ZeroRtt) {
-                    // 0-RTT carries stream data and its control frames only: no ACK, CRYPTO, connection IDs or path frames (RFC 9000 section 12.4)
+                    // 0-RTT carries datagrams, stream data and its control frames only: no ACK, CRYPTO, connection IDs or path frames
+                    // (RFC 9000 section 12.4)
                     if (writeControlFrames(w, frames)) ackEliciting = true
-                    while (w.remaining > 8 && c.streams.writeStreamFrame(w, frames)) ackEliciting = true
+                    if (writeApplicationData(w, frames, probe)) ackEliciting = true
                 }
             }
         }

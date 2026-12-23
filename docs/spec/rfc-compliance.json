@@ -4663,6 +4663,18 @@
        ]
       },
       {
+       "name": "LostFinTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/stream/LostFinTest.kt"
+       ]
+      },
+      {
+       "name": "SendStreamModelTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/stream/SendStreamModelTest.kt"
+       ]
+      },
+      {
        "name": "StreamFinalSizeTest.negative_stopSendingIsReportedBeforeTheFinalSizeItFixes",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/StreamFinalSizeTest.kt"

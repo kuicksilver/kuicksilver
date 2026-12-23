@@ -49,8 +49,10 @@ public class ConnectionStats internal constructor(
     /**
      * Sum of the per-connection memory ceilings (threat-model 3.2): what the limits let the peer make this connection hold. Its
      * receive part is the allocation of the stream reassembly buffers, not only the unread bytes: 3 x `maxConnectionWindow`
-     * (unread, kept after reads, doubling slack) plus 1 KiB for each stream the peer may open. Streams the application opens are
-     * not counted (up to 1 KiB each more), nor are the runtime's and the application's own buffers.
+     * (unread, kept after reads, doubling slack) plus 1 KiB for each stream the peer may open. Its send part is the allocation
+     * of the streams' send buffers: 5 x `maxSendBuffer` (once kept after acknowledgements, four times for what is
+     * unacknowledged) plus 4 KiB for each bidirectional stream the peer may open. Streams the application opens are not counted
+     * (up to 5 KiB each more), nor are the runtime's and the application's own buffers.
      */
     public val memoryCeiling: Long,
     public val packetsReceived: Long,
@@ -82,7 +84,7 @@ public class ConnectionStats internal constructor(
     /** CE marks counted on received datagrams over all packet number spaces; congestion events those marks caused on our sending (one per recovery period). */
     public val ecnCeReceived: Long,
     public val ecnCeEvents: Long,
-    /** Datagrams the send queue dropped because they no longer fit the path MTU (after a black hole) or by policy. */
+    /** Datagrams the send queue dropped because they no longer fit the path MTU (after a black hole), because the server that refused the 0-RTT they were queued in takes none, or by policy. */
     public val datagramsDroppedSend: Long,
     /**
      * UDP datagrams of this connection the socket did not take: a send that failed (a filter, an unreachable route) or took

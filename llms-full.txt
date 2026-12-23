@@ -6160,7 +6160,7 @@ are the endpoint's ([`quicEndpointConfig { }`](#quicendpointconfig--)). Guide: [
 | `initialConnectionWindow` | `Long` (bytes) | 786 432 (768 KiB) | 0.3.0 | stable | | receive window of the connection at its start (`initial_max_data`), 1..`maxConnectionWindow`; kept at least 1.5 x the largest stream window |
 | `maxStreamWindow` | `Long` (bytes) | 6 291 456 (6 MiB) | 0.3.0 | stable | | ceiling of a stream's receive window, at least `initialStreamWindow`, at most 2^30 (1 GiB: a stream's unread data is held in one buffer): the most unread data one stream holds |
 | `maxConnectionWindow` | `Long` (bytes) | 15 728 640 (15 MiB) | 0.3.0 | stable | | ceiling of the connection's receive window, at least `initialConnectionWindow`, at most 2^60 (`QuicConfig.MAX_WINDOW`); the Ktor engines raise the default to fit their WebTransport sessions, and refuse sessions whose need exceeds 2^60 |
-| `maxSendBuffer` | `Long` (bytes) | 4 194 304 (4 MiB) | 0.3.0 | stable | | unacknowledged send data the connection buffers over all streams, 1..2^30 (1 GiB); writers wait beyond it; a write takes no byte beyond the peer's credit for the stream or the connection, so a stalled stream never fills it |
+| `maxSendBuffer` | `Long` (bytes) | 4 194 304 (4 MiB) | 0.3.0 | stable | | unacknowledged send data the connection buffers over all streams, 1..2^30 (1 GiB); writers wait beyond it; the memory allocated for it stays within five times this size plus 4 KiB per stream; a write takes no byte beyond the peer's credit for the stream or the connection, so a stalled stream never fills it |
 
 #### `quicConfig { pathMtu { } }`
 
@@ -7146,8 +7146,9 @@ moves it, with `http3 { migration }`) and opens the next one from a new socket. 
 #### Transfers stall over a VPN or tunnel (MTU black hole)
 
 DPLPMTUD raises the packet size above 1200 bytes only on sockets that set DF. A path that silently drops large packets
-(a tunnel with a small MTU that does not send ICMP) is detected: three lost packets above 1200 bytes, or two PTOs in a
-row while a large packet is unanswered, bring the connection back to 1200 and pause the search for 60 s
+(a tunnel with a small MTU that does not send ICMP) is detected: three lost packets above 1200 bytes with none as large
+delivered since, or two PTOs in a row while a large packet is unanswered, bring the connection back to 1200 and pause the
+search for 60 s
 ([QUIC: Path MTU](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md#path-mtu)). Each drop costs a few round trips.
 
 - Watch `ConnectionStats.pathMtu`, `ConnectionEvent.MtuUpdated` and the qlog.
@@ -7163,7 +7164,8 @@ row while a large packet is unanswered, bring the connection back to 1200 and pa
 - **Receive windows**: a slow reader keeps the initial windows (512 KiB per stream, 768 KiB per connection); they grow
   to `maxStreamWindow` (6 MiB) and `maxConnectionWindow` (15 MiB) only while the application reads a whole window in
   under four RTTs. On a long fat path, raise `initialStreamWindow` / `initialConnectionWindow` and the maxima.
-- **Send buffer**: `maxSendBuffer` (4 MiB) bounds unacknowledged data per connection; writers wait beyond it. A write
+- **Send buffer**: `maxSendBuffer` (4 MiB) bounds unacknowledged data per connection; writers wait beyond it. The memory
+  behind it follows: at most as much again is kept allocated once the data was acknowledged. A write
   takes no byte beyond the peer's flow-control credit (its MAX_STREAM_DATA for the stream, its MAX_DATA for the
   connection), so a peer that stops reading one stream (without STOP_SENDING) holds that stream's writer only, and a
   `flush()` of more than the peer's credit waits for the peer to read.
@@ -8348,6 +8350,10 @@ after the first `connect` usually finds none and does a full handshake (`earlyDa
   `earlyDataAccepted` is false. The connection goes on with the server's new limits; send again on new streams what you
   still want. `Http3Connection.request` does that itself for its early requests. If the server chose another ALPN, or
   `EarlyDataState.Required` was asked for, the connection closes with `QuicException.ConnectionLost.ZeroRttRejected`.
+- **Datagrams.** `sendDatagram` works before the handshake completed too: the ticket remembers whether the server takes
+  datagrams and how large, and they leave in 0-RTT with the same replay risk as early streams. When the server refuses
+  0-RTT, the datagrams sent are lost, as any lost datagram is; those still queued go after the handshake, or are dropped
+  when the server's new limit no longer lets them through (`stats.datagramsDroppedSend`).
 - **Server side.** With `acceptEarlyData = true`, `accept()` returns a connection as soon as its 0-RTT is accepted, so the
   application can answer in 0.5-RTT. `QuicStream.receivedEarly` marks streams whose data came in 0-RTT;
   read it once you have read the data, as a stream can be accepted before any of it arrived.
@@ -9147,7 +9153,7 @@ up to date from its first read on, which catches up with what was released befor
 Both sides advertise `max_datagram_frame_size` (65 535 by default; `datagrams { maxFrameSize = null }` turns the extension off and
 rejects DATAGRAM frames). On the sans-IO core, `maxDatagramPayload` says how many bytes fit one frame for the current
 peer and MTU, less 32 bytes kept for a short ACK next to a full-size datagram (0 when the peer does not support datagrams); a `DatagramSender` set on the core is asked for frames while
-each 1-RTT packet is built with an open congestion window, and learns through `onAcked` / `onLost` what became of each
+each 0-RTT or 1-RTT packet is built with an open congestion window, and learns through `onAcked` / `onLost` what became of each
 id — datagrams are never retransmitted. Received payloads wait in a queue of 128 (`datagrams { receiveQueue }`); when it is
 full the oldest is dropped and counted in `stats.datagramsDropped` (which also counts received UDP datagrams the connection
 discarded unprocessed: from an unknown server address, a late Initial, a full undecryptable-packet buffer). The core raises `DatagramsReadable` and hands them out

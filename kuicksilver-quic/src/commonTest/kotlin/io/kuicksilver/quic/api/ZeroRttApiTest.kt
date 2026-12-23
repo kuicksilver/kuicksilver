@@ -13,6 +13,8 @@ import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.Ecn
+import io.kuicksilver.quic.DatagramSendResult
+import io.kuicksilver.quic.DatagramUnsupportedReason
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
@@ -30,6 +32,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -582,6 +586,86 @@ class ZeroRttApiTest {
                     assertEquals("after!", second.echo("after"), "a stream opened after the handshake on a 0-RTT connection")
                     u.output.flushAndClose()
                     server.await()
+                }
+            }
+        }
+
+    /** Datagrams of a connection in 0-RTT: the ticket remembers the server's support and size, and they leave with the first flight. */
+    @Test fun datagramsLeaveIn0Rtt(): Unit =
+        runBlocking {
+            ApiPair.open(crypto = KslQuicCrypto, serverEarlyData = true).use { p ->
+                withTimeout(20.seconds) {
+                    ticketFrom(p)
+                    val received = CompletableDeferred<List<Int>>()
+                    val server =
+                        async {
+                            val c = p.server.accept()
+                            received.complete(
+                                c.datagrams
+                                    .take(2)
+                                    .toList()
+                                    .map { it.data.size },
+                            )
+                            c
+                        }
+                    p.net.hold(p.clientIo.localAddress) // no answer reaches the client before the server read the datagrams
+                    val second = p.client.connectEarly(p.server.localAddress, clientConfig())
+                    assertTrue(second.peerSupportsDatagrams)
+                    val size = second.maxDatagramSize.value
+                    assertTrue(size > 1100, "$size")
+                    assertEquals(DatagramSendResult.Sent, second.trySendDatagram(ByteArray(size)))
+                    second.sendDatagram(ByteArray(5))
+                    assertEquals(DatagramSendResult.TooLarge(size), second.trySendDatagram(ByteArray(size + 1)))
+                    assertEquals(listOf(5, size), received.await().sorted())
+                    assertEquals(false, second.isHandshakeComplete)
+                    p.net.release(p.clientIo.localAddress)
+                    second.awaitHandshake()
+                    assertEquals(true, second.earlyDataAccepted)
+                    second.close()
+                    server.await()
+                }
+            }
+        }
+
+    /**
+     * The server refuses the 0-RTT and takes no datagrams any more: those still queued (the congestion window let only some leave) are
+     * dropped, none is sent, and the connection goes on.
+     */
+    @Test fun negative_datagramsQueuedEarlyAreDroppedWhenTheServerTakesNone(): Unit =
+        runBlocking {
+            ApiPair.open(crypto = KslQuicCrypto, serverEarlyData = true).use { p ->
+                withTimeout(20.seconds) {
+                    ticketFrom(p)
+                    val server = p.restartServer(quicConfig { datagrams { maxFrameSize = null } }, KslQuicCrypto)
+                    try {
+                        val serving =
+                            async {
+                                val s = server.accept().acceptStream()
+                                s.output.writeFully(s.input.readAll().encodeToByteArray())
+                                s.output.flushAndClose()
+                            }
+                        p.net.hold(p.clientIo.localAddress)
+                        val second = p.client.connectEarly(server.localAddress, clientConfig())
+                        val rt = second as ConnectionRuntime
+                        repeat(30) { assertEquals(DatagramSendResult.Sent, second.trySendDatagram(ByteArray(1000))) }
+                        while (withContext(rt.loopDispatcherForTest) { rt.core.zeroRttPacketsSealed } == 0L) yield()
+                        assertTrue(rt.datagramsQueuedForTest > 0, "the window took all of them")
+                        p.net.release(p.clientIo.localAddress)
+                        second.awaitHandshake()
+                        assertEquals(false, second.earlyDataAccepted)
+                        assertEquals(false, second.peerSupportsDatagrams)
+                        assertEquals(0, second.maxDatagramSize.value)
+                        while (rt.datagramsQueuedForTest > 0) yield()
+                        assertEquals(
+                            DatagramSendResult.Unsupported(DatagramUnsupportedReason.PeerDoesNotSupport),
+                            second.trySendDatagram(ByteArray(1)),
+                        )
+                        assertEquals("on", second.echo("on"))
+                        serving.await()
+                        second.close()
+                    } finally {
+                        server.close()
+                    }
                 }
             }
         }

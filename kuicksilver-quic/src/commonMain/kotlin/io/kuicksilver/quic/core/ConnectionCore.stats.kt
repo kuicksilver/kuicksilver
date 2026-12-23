@@ -9,6 +9,7 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.recovery.SpaceId
 import io.kuicksilver.quic.stream.Reassembler
+import io.kuicksilver.quic.stream.SendStream
 
 // Memory accounting of one connection.
 
@@ -53,12 +54,15 @@ internal fun ConnectionCore.sizesForTest(): Map<String, Long> {
 
 // the receive term is what the reassembly buffers may hold allocated (RangeBudget): the connection window unread, as much again
 // kept after reads, the doubling slack on what is unread, and twice the smallest buffer of each stream the peer may open
-// (saturating at Long.MAX_VALUE: 2^60 streams of each kind times the smallest buffer would overflow a Long)
+// (saturating at Long.MAX_VALUE: 2^60 streams of each kind times the smallest buffer would overflow a Long). The send term is what the
+// streams' rings may hold allocated (SendRingBudget): the send buffer kept after acknowledgements, and SendStream.ringBound of what is
+// unacknowledged: four times the send buffer, and four times the smallest ring of each bidirectional stream the peer may open
 internal fun ConnectionCore.memoryCeiling(): Long =
     listOf(
         satMul(3L, config.maxConnectionWindow),
         satMul(2L * Reassembler.MIN_WINDOW, satAdd(config.maxBidiStreams, config.maxUniStreams)),
-        config.maxSendBuffer,
+        satMul(5L, config.maxSendBuffer),
+        satMul(4L * SendStream.MIN_RING, config.maxBidiStreams),
         satMul(3L, config.limits.cryptoOutOfOrderPerLevel.toLong()),
         config.limits.cryptoPostHandshake.toLong(),
         satMul(config.limits.undecryptablePackets.toLong(), path.mtu.toLong()),

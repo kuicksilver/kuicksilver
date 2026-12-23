@@ -10,6 +10,8 @@ import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.Cubic
+import io.kuicksilver.quic.DatagramPacketWriter
+import io.kuicksilver.quic.DatagramSender
 import io.kuicksilver.quic.IoCapabilities
 import io.kuicksilver.quic.PathId
 import io.kuicksilver.quic.PathState
@@ -481,6 +483,56 @@ class PmtudTest {
                 c.nextTimeoutOrNever() > p.now,
                 "deadline ${c.nextTimeoutOrNever()} is not in the past at ${p.now} (a stale PMTUD pause on the former path)",
             )
+        }
+    }
+
+    /** Sends one datagram of the size [next] gives on every packet round. */
+    private class Flow(
+        var next: () -> Int,
+    ) : DatagramSender {
+        var due = false
+
+        override fun hasPending(): Boolean = due
+
+        override fun onTransmit(packet: DatagramPacketWriter) {
+            if (!due) return
+            val size = minOf(next(), packet.maxPayload)
+            if (size <= packet.remaining && packet.write(ByteArray(size), 0, size, 1L)) due = false
+        }
+    }
+
+    /**
+     * A connection that sends DATAGRAM frames only: its largest packets stay below the path MTU, as each leaves room for an ACK. One
+     * lost now and then among hundreds delivered is no black hole; a path that stopped carrying them is one.
+     */
+    @Test fun negative_aDatagramFlowKeepsItsMtuUnderRandomLoss() {
+        val (p, c) = pair(clientQuic = noIdle, serverQuic = noIdle)
+        p.use { _ ->
+            val flow = Flow { Int.MAX_VALUE }
+            c.datagramSender = flow
+
+            fun run(
+                rounds: Int,
+                check: () -> Boolean,
+            ): Boolean {
+                repeat(rounds) {
+                    flow.due = true
+                    p.step()
+                    if (check()) return true
+                }
+                return false
+            }
+            assertTrue(run(2000) { c.stats.pathMtu == 1452 }, "the search: ${c.stats.pathMtu}")
+            var large = 0
+            p.filterToServer = { _, b -> b.size <= 1200 || ++large % 100 != 0 }
+            assertTrue(!run(6000) { c.stats.pathMtu < 1452 }, "after $large datagrams, ${c.stats.lostPackets} lost: ${c.stats.pathMtu}")
+            assertTrue(c.stats.lostPackets >= 50, "${c.stats.lostPackets} lost")
+            // every other datagram is small and gets through
+            p.filterToServer = { _, _ -> true }
+            p.linkMtuToServer = 1280
+            var k = 0
+            flow.next = { if (k++ % 2 == 0) Int.MAX_VALUE else 500 }
+            assertTrue(run(200) { c.stats.pathMtu == 1200 }, "a black hole: ${c.stats.pathMtu}")
         }
     }
 

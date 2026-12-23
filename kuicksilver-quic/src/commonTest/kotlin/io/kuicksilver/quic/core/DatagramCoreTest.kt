@@ -10,9 +10,13 @@ import io.kuicksilver.native.of
 import io.kuicksilver.native.toByteArray
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
+import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.DatagramPacketWriter
 import io.kuicksilver.quic.DatagramSender
+import io.kuicksilver.quic.IoCapabilities
+import io.kuicksilver.quic.PacketBatch
+import io.kuicksilver.quic.PathId
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.StreamPriority
@@ -391,6 +395,100 @@ class DatagramCoreTest {
             )
         }
     }
+
+    /** A pair whose client keeps [ranges] or more ACK ranges it already reported, with nothing to acknowledge or in flight. */
+    private fun withManyAckRanges(
+        ranges: Int = 20,
+        clientQuic: QuicConfig = QuicConfig.Default,
+        mtu: Int = 1200,
+        block: (CorePair) -> Unit,
+    ) {
+        val p = CorePair(clientQuic = clientQuic)
+        p.use { _ ->
+            assertTrue(p.handshake())
+            if (mtu > 1200) {
+                p.client.setPathCapabilities(
+                    PathId.Initial,
+                    IoCapabilities(ecnSend = false, ecnReceive = false, gsoMaxSegments = 1, gro = false, df = true, batch = 1),
+                )
+                p.client.writeStream(p.client.openStream(true), ByteArray(10), 0, 10, false) // the search begins with data
+                assertTrue(p.runUntil(10.seconds) { p.client.stats.pathMtu == mtu }, "mtu ${p.client.stats.pathMtu}")
+            }
+            p.runUntil(1.seconds) { false }
+            val server = p.server!!
+            val sid = server.openStream(true)
+            var k = 0
+            p.filterToClient = { _, _ -> k++ % 2 == 0 }
+            repeat(3 * ranges) {
+                server.writeStream(sid, ByteArray(10), 0, 10, false)
+                p.step()
+                p.advance(1.milliseconds)
+            }
+            p.filterToClient = { _, _ -> true }
+            p.runUntil(2.seconds) { false }
+            assertTrue(p.client.stats.ackRanges >= ranges, "ranges ${p.client.stats.ackRanges}")
+            assertEquals(0L, p.client.stats.bytesInFlight)
+            block(p)
+        }
+    }
+
+    /**
+     * A full-size datagram beside an ACK of many ranges that is not owed: the datagram leaves at once, with the ranges that still fit
+     * (RFC 9000 section 13.2.3), also when stream data waits with it, and no packet acknowledges alone (section 13.2.1).
+     */
+    @Test fun negative_anAckThatIsNotOwedLeavesTheDatagramItsRoom() {
+        for (withStream in listOf(false, true)) {
+            withManyAckRanges { p ->
+                val s = Sender()
+                repeat(3) { s.queue += ByteArray(p.client.maxDatagramPayload) { 3 } to it.toLong() }
+                p.client.datagramSender = s
+                if (withStream) {
+                    val id = p.client.openStream(bidi = false, StreamPriority.Default)
+                    p.client.writeStream(id, ByteArray(500), 0, 500, false)
+                }
+                val batch = PacketBatch(32)
+                val n = p.client.poll(batch, p.now)
+                assertEquals(3, s.writes, "stream $withStream: $n packets")
+                assertEquals(if (withStream) 4 else 3, n, "stream $withStream")
+                batch.close()
+            }
+        }
+    }
+
+    /** A window that has room for a smaller datagram only: nothing leaves in the waiting one's place, and it goes once the window opened. */
+    @Test fun negative_aDatagramThatWaitsForTheWindowSendsNoAckInItsPlace() =
+        withManyAckRanges(clientQuic = quicConfig { congestionController = { PathFrameBoundTest.FixedWindow() } }, mtu = 1452) { p ->
+            val s = Sender()
+            val size = p.client.maxDatagramPayload
+            s.queue += ByteArray(size) { 3 } to 1L
+            p.client.datagramSender = s
+            val cc = assertIs<PathFrameBoundTest.FixedWindow>(p.client.cc)
+            val batch = PacketBatch(32)
+            for (room in listOf(1200L, 1300L, 1400L)) {
+                cc.cwnd = cc.bytesInFlight + room
+                assertEquals(0, p.client.poll(batch, p.now), "room $room")
+            }
+            cc.cwnd = cc.bytesInFlight + 1452
+            assertEquals(1, p.client.poll(batch, p.now))
+            assertEquals(1, s.writes)
+            batch.close()
+        }
+
+    /** The same with an ACK that is owed: it goes whole, in one packet, and the datagram in the next one. */
+    @Test fun anOwedAckOfManyRangesGoesOnceBeforeTheDatagram() =
+        withManyAckRanges { p ->
+            val server = p.server!!
+            server.writeStream(server.openStream(true), ByteArray(10), 0, 10, false)
+            p.poll(server, p.toClient, CoreFixtures.serverAddr, false)
+            p.deliver(p.client, p.toClient)
+            val s = Sender()
+            s.queue += ByteArray(p.client.maxDatagramPayload) { 3 } to 1L
+            p.client.datagramSender = s
+            val batch = PacketBatch(32)
+            assertEquals(2, p.client.poll(batch, p.now))
+            assertEquals(1, s.writes)
+            batch.close()
+        }
 
     /** RFC 9221 section 3: max_datagram_frame_size covers the whole frame; a type 0x30 frame (no Length field) of exactly that size is accepted, one byte more is not. */
     @Test fun typeWithoutLengthAtExactMax() {

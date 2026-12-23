@@ -452,8 +452,9 @@ moves it, with `http3 { migration }`) and opens the next one from a new socket. 
 ### Transfers stall over a VPN or tunnel (MTU black hole)
 
 DPLPMTUD raises the packet size above 1200 bytes only on sockets that set DF. A path that silently drops large packets
-(a tunnel with a small MTU that does not send ICMP) is detected: three lost packets above 1200 bytes, or two PTOs in a
-row while a large packet is unanswered, bring the connection back to 1200 and pause the search for 60 s
+(a tunnel with a small MTU that does not send ICMP) is detected: three lost packets above 1200 bytes with none as large
+delivered since, or two PTOs in a row while a large packet is unanswered, bring the connection back to 1200 and pause the
+search for 60 s
 ([QUIC: Path MTU](quic.md#path-mtu)). Each drop costs a few round trips.
 
 - Watch `ConnectionStats.pathMtu`, `ConnectionEvent.MtuUpdated` and the qlog.
@@ -469,7 +470,8 @@ row while a large packet is unanswered, bring the connection back to 1200 and pa
 - **Receive windows**: a slow reader keeps the initial windows (512 KiB per stream, 768 KiB per connection); they grow
   to `maxStreamWindow` (6 MiB) and `maxConnectionWindow` (15 MiB) only while the application reads a whole window in
   under four RTTs. On a long fat path, raise `initialStreamWindow` / `initialConnectionWindow` and the maxima.
-- **Send buffer**: `maxSendBuffer` (4 MiB) bounds unacknowledged data per connection; writers wait beyond it. A write
+- **Send buffer**: `maxSendBuffer` (4 MiB) bounds unacknowledged data per connection; writers wait beyond it. The memory
+  behind it follows: at most as much again is kept allocated once the data was acknowledged. A write
   takes no byte beyond the peer's flow-control credit (its MAX_STREAM_DATA for the stream, its MAX_DATA for the
   connection), so a peer that stops reading one stream (without STOP_SENDING) holds that stream's writer only, and a
   `flush()` of more than the peer's credit waits for the peer to read.

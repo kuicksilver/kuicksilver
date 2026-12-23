@@ -1135,6 +1135,24 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: a RESET_STREAM or RESET_STREAM_AT is not sent again once a copy of it was acknowledged (RFC 9000 section 3.1:
   no such frame from "Reset Recvd"). A copy that a PTO probe had repeated and whose first packet was declared lost
   after the acknowledgment went out a third time.
+- QUIC: the end of a stream (FIN) is not sent again once it was acknowledged (RFC 9000 section 3.3: no STREAM frame
+  from "Data Recvd"). A FIN queued again by a PTO or a loss still went out after the acknowledgment of another copy.
+- QUIC: a lost end of a stream (FIN) is sent again ahead of new data of the same urgency, and in a PTO probe ahead of
+  datagrams, as lost bytes are (RFC 9000 section 13.3 SHOULD). It was queued as new data, so a peer that had every byte
+  could wait for the end of the stream as long as a stream with a lower ID had data.
+- QUIC: the memory the streams' send buffers keep allocated is bounded over the whole connection, by five times
+  `flowControl { maxSendBuffer }` plus 4 KiB for each stream, and by `maxSendBuffer` alone once everything was
+  acknowledged. `ConnectionStats.memoryCeiling` counts it, with the bidirectional streams the peer may open.
+- QUIC: a datagram of the largest size (`maxDatagramSize`) leaves also while the connection reports many ACK ranges (after
+  losses in the other direction). It waited until the ranges were fewer; the ranges that only repeat what was
+  acknowledged now leave it its room (RFC 9000 section 13.2.3).
+- QUIC: a connection that sends only datagrams keeps its path MTU when single packets are lost. Three lost packets above
+  1200 bytes, however far apart, put the MTU back to 1200 for 60 seconds unless a packet of exactly the path MTU was
+  acknowledged in between, and a packet with a datagram never fills it. An acknowledged packet at least as large as the
+  lost one now counts (RFC 8899 section 4.3).
+- QUIC client: datagrams can be sent in 0-RTT. Until the server's transport parameters arrived, a connection from
+  `connectEarly` answered `Unsupported(PeerDoesNotSupport)` with `maxDatagramSize` 0, although its ticket remembers the
+  server's `max_datagram_frame_size`; that value now counts from the start (RFC 9000 section 7.4.1, RFC 9221 section 3).
 - QUIC: data beyond the final size of a stream, or a reset with another final size, is FINAL_SIZE_ERROR also after
   the stream was closed (RFC 9000 section 4.5 SHOULD), for the 64 streams retired most recently; such frames were
   ignored. Late retransmissions within the final size are still ignored.

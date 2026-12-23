@@ -390,6 +390,10 @@ after the first `connect` usually finds none and does a full handshake (`earlyDa
   `earlyDataAccepted` is false. The connection goes on with the server's new limits; send again on new streams what you
   still want. `Http3Connection.request` does that itself for its early requests. If the server chose another ALPN, or
   `EarlyDataState.Required` was asked for, the connection closes with `QuicException.ConnectionLost.ZeroRttRejected`.
+- **Datagrams.** `sendDatagram` works before the handshake completed too: the ticket remembers whether the server takes
+  datagrams and how large, and they leave in 0-RTT with the same replay risk as early streams. When the server refuses
+  0-RTT, the datagrams sent are lost, as any lost datagram is; those still queued go after the handshake, or are dropped
+  when the server's new limit no longer lets them through (`stats.datagramsDroppedSend`).
 - **Server side.** With `acceptEarlyData = true`, `accept()` returns a connection as soon as its 0-RTT is accepted, so the
   application can answer in 0.5-RTT. `QuicStream.receivedEarly` marks streams whose data came in 0-RTT;
   read it once you have read the data, as a stream can be accepted before any of it arrived.
@@ -1189,7 +1193,7 @@ up to date from its first read on, which catches up with what was released befor
 Both sides advertise `max_datagram_frame_size` (65 535 by default; `datagrams { maxFrameSize = null }` turns the extension off and
 rejects DATAGRAM frames). On the sans-IO core, `maxDatagramPayload` says how many bytes fit one frame for the current
 peer and MTU, less 32 bytes kept for a short ACK next to a full-size datagram (0 when the peer does not support datagrams); a `DatagramSender` set on the core is asked for frames while
-each 1-RTT packet is built with an open congestion window, and learns through `onAcked` / `onLost` what became of each
+each 0-RTT or 1-RTT packet is built with an open congestion window, and learns through `onAcked` / `onLost` what became of each
 id — datagrams are never retransmitted. Received payloads wait in a queue of 128 (`datagrams { receiveQueue }`); when it is
 full the oldest is dropped and counted in `stats.datagramsDropped` (which also counts received UDP datagrams the connection
 discarded unprocessed: from an unknown server address, a late Initial, a full undecryptable-packet buffer). The core raises `DatagramsReadable` and hands them out
