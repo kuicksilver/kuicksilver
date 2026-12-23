@@ -77,6 +77,11 @@ internal class H2NotProcessed(
     override val cause: Http2Exception,
     /** A body that cannot be produced again was (partly) taken: the request cannot go again. */
     val bodyConsumed: Boolean,
+    /**
+     * The call's own wait for the server's preface ended first: the connect budget is spent, so the pool makes no repeat of
+     * it, on this connection or another.
+     */
+    val setupTimedOut: Boolean = false,
 ) : Exception(cause.message, cause)
 
 /** `cookie` alone, never indexed on a connection other origins may share (one set for every request). */
@@ -231,6 +236,8 @@ internal suspend fun h2Exchange(
     // test hook (H2Pool.continueWaitForTest): the wait of an `Expect: 100-continue` body for the answer, in place of
     // CONTINUE_TIMEOUT's
     continueWaitForTest: (suspend (H2ClientStream) -> Unit)? = null,
+    // test hook (H2Pool.prefaceWaitForTest): the call's own wait for the server's preface, in place of its budget's end
+    prefaceWaitForTest: (suspend () -> Unit)? = null,
     onReleased: (kept: Boolean) -> Unit,
 ): HttpResponseData {
     val requestTime = GMTDate()
@@ -330,7 +337,7 @@ internal suspend fun h2Exchange(
     val prefaceWatch =
         if (stream.openedBeforeServerSettings && !conn.client.serverSettingsReceived && ownWait < data.baseConnectTimeoutMillis(config)) {
             GlobalScope.launch(callContext.minusKey(Job) + CoroutineName("kuicksilver-h2-preface-wait")) {
-                kotlinx.coroutines.delay(ownWait)
+                prefaceWaitForTest?.invoke() ?: kotlinx.coroutines.delay(ownWait)
                 if (!conn.client.serverSettingsReceived) {
                     prefaceCut.store(true)
                     stream.cancel()
@@ -434,15 +441,9 @@ internal suspend fun h2Exchange(
         releaseUnder(events, stream, e) { release(e) }
         prefaceWatch?.cancel()
         // RFC 9113 section 3.4: the call's own wait for the preface ended (prefaceWatch) before the connection's. A request
-        // whose HEADERS had not left by then was never sent, as one whose wait ended before it got its stream
-        if (prefaceCut.load() && !bodyStarted) {
-            val missed =
-                if ((e as? Http2Exception)?.notProcessed == true) {
-                    io.kuicksilver.ktor.client.H2NotProcessedKey
-                } else {
-                    io.kuicksilver.ktor.client.H2PrefaceMissedKey
-                }
-            data.attributes.put(missed, Unit)
+        // whose HEADERS had not left by then was never sent, whether its content had started or not: not processed (below)
+        if (prefaceCut.load() && !bodyStarted && (e as? Http2Exception)?.notProcessed != true) {
+            data.attributes.put(io.kuicksilver.ktor.client.H2PrefaceMissedKey, Unit)
             throw data.connectTimeoutException(config, e)
         }
         if (e !is Http2Exception) throw e
@@ -483,7 +484,7 @@ internal suspend fun h2Exchange(
         ) {
             conn.client.shutdown()
         }
-        if (e.notProcessed) throw H2NotProcessed(e, consumed)
+        if (e.notProcessed) throw H2NotProcessed(e, consumed, setupTimedOut = prefaceCut.load())
         throw e
     }
 }

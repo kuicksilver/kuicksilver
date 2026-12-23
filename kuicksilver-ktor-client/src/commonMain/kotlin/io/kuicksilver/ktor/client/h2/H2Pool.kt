@@ -401,6 +401,13 @@ internal class H2Pool(
     @kotlin.concurrent.Volatile
     internal var continueWaitForTest: (suspend (io.kuicksilver.http2.runtime.H2ClientStream) -> Unit)? = null
 
+    /**
+     * Test hook: replaces a request's own wait for the server's preface, which ends with the request's connect budget and
+     * before the connection's, so a test ends it at an event.
+     */
+    @kotlin.concurrent.Volatile
+    internal var prefaceWaitForTest: (suspend () -> Unit)? = null
+
     /** Tests: the open connections. */
     internal fun connectionsForTest(): List<H2Conn> = lock.withLock { routes.values.flatMap { it.conns } }
 

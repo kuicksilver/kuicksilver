@@ -86,6 +86,9 @@ class ConnectionPlanTest {
          * answer without the 1 s bound, so its body has not started when the connection's preface wait ends.
          */
         LateStreamedPut,
+
+        /** A [Post] whose content a writer makes, afresh for each attempt; it says when it starts ([contentStarts]). */
+        WrittenPost,
     }
 
     /** What stands behind an endpoint of the records. */
@@ -834,6 +837,65 @@ class ConnectionPlanTest {
                 sends = 1,
                 retryEvents = 0,
                 unanswered = 0,
+            ),
+            // the call's own wait, which ends with its budget, while the connection waits on: the same rules
+            Row(
+                "HS Auto, a GET whose own HTTP/2 preface wait ended while its HEADERS were still queued: never sent, the next endpoint",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                connectTimeout = 20.seconds,
+                before = { engine, _ -> engine.h1.endsTheCallsPrefaceWait(headSent = false) },
+                sends = 1,
+                retryEvents = 0,
+                unanswered = 0,
+            ),
+            Row(
+                "HS Auto, a streamed PUT whose own HTTP/2 preface wait ended while its HEADERS were still queued, its body not started",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                call = Call.LateStreamedPut,
+                connectTimeout = 20.seconds,
+                before = { engine, _ -> engine.h1.endsTheCallsPrefaceWait(headSent = false) },
+                sends = 1,
+                retryEvents = 0,
+                unanswered = 0,
+            ),
+            Row(
+                "HS Auto, a POST whose own HTTP/2 preface wait ended while its HEADERS and its content were queued: never sent either",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                call = Call.WrittenPost,
+                connectTimeout = 20.seconds,
+                before = { engine, _ -> engine.h1.endsTheCallsPrefaceWait(headSent = false, contentStarted = true) },
+                sends = 1,
+                retryEvents = 0,
+                unanswered = 0,
+            ),
+            Row(
+                "HS Auto, a streamed PUT whose own HTTP/2 preface wait ended while its HEADERS and its content were queued: its body cannot go again",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Fails(RequestBodyConsumedException::class, outer = true)),
+                call = Call.StreamedPut,
+                connectTimeout = 20.seconds,
+                before = { engine, _ -> engine.h1.endsTheCallsPrefaceWait(headSent = false, contentStarted = true) },
+                sends = 0,
+                retryEvents = 0,
+                unanswered = 0,
+            ),
+            Row(
+                "PM Auto, a GET whose own HTTP/2 preface wait ended after its HEADERS went out: the call's one repeat goes to the next endpoint",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                connectTimeout = 20.seconds,
+                before = { engine, _ -> engine.h1.endsTheCallsPrefaceWait(headSent = true) },
+                sends = 1,
+                retryEvents = 1,
+                unanswered = 1,
             ),
             Row(
                 "PM Auto, a preface missed after the request, then one missed before its stream: one repeat, then the next endpoint",
@@ -1918,6 +1980,36 @@ class ConnectionPlanTest {
         }
     }
 
+    /** The content of the running row's [Call.WrittenPost] or [Call.StreamedPut] was asked for. */
+    @kotlin.concurrent.Volatile private var contentStarts: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    /** The running row's [Ep.NoH2Preface] server has the request. */
+    @kotlin.concurrent.Volatile private var requestArrives: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    /**
+     * A request's own wait for the HTTP/2 preface ends, as with its connect budget, while the connection's goes on: once the
+     * server has the request ([headSent]), or with a writer that takes nothing, once the request's content was asked for
+     * ([contentStarted]) or at once.
+     */
+    private fun io.kuicksilver.ktor.client.h1.H1Pool.endsTheCallsPrefaceWait(
+        headSent: Boolean,
+        contentStarted: Boolean = false,
+    ) {
+        val content = kotlinx.coroutines.CompletableDeferred<Unit>().also { contentStarts = it }
+        val arrival = kotlinx.coroutines.CompletableDeferred<Unit>().also { requestArrives = it }
+        afterH2StartForTest = { client, _ ->
+            if (!headSent) client.writerPassForTest = { kotlinx.coroutines.awaitCancellation() }
+            // the setup took some of the budget: only then has the call a wait of its own, shorter than the connection's
+            val now = TimeSource.Monotonic.markNow()
+            while (now.elapsedNow() < 2.milliseconds) kotlinx.coroutines.yield()
+        }
+        h2.continueWaitForTest = { it.awaitAnswer(20_000) } // ends with the stream
+        h2.prefaceWaitForTest = {
+            if (headSent) arrival.await()
+            if (contentStarted) content.await()
+        }
+    }
+
     /**
      * The first HTTP/2 connection is lost once a request has its stream reserved there and before the stream opens, so the
      * pool repeats the request (RFC 9113 section 8.7). Then [atRepeat] meets each later connection as it started, before
@@ -2228,6 +2320,7 @@ class ConnectionPlanTest {
                                     runCatching {
                                         awaitH2Request(input, whole = row.call != Call.LateStreamedPut)
                                         unanswered.incrementAndFetch()
+                                        requestArrives?.complete(Unit)
                                         // the request was sent after its connection started: that one is in the list by now
                                         h2Started.load().forEach { it.endPrefaceWaitForTest() }
                                         input.readBuffer()
@@ -2674,6 +2767,22 @@ class ConnectionPlanTest {
                     Result(r.version, r.kuicksilverDiagnostics?.reason, null, m.elapsedNow())
                 }
 
+                Call.WrittenPost -> {
+                    val r =
+                        c.post("https://server.test:$port/") {
+                            setBody(
+                                object : io.ktor.http.content.OutgoingContent.WriteChannelContent() {
+                                    override suspend fun writeTo(channel: io.ktor.utils.io.ByteWriteChannel) {
+                                        contentStarts?.complete(Unit)
+                                        channel.writeStringUtf8("x")
+                                    }
+                                },
+                            )
+                        }
+                    assertEquals("ok", r.bodyAsText())
+                    Result(r.version, r.kuicksilverDiagnostics?.reason, null, m.elapsedNow())
+                }
+
                 Call.LateStreamedPut -> {
                     kotlinx.coroutines.coroutineScope {
                         val late =
@@ -2708,9 +2817,11 @@ class ConnectionPlanTest {
                         c.put("https://server.test:$port/") {
                             setBody(
                                 object : io.ktor.http.content.OutgoingContent.ReadChannelContent() {
-                                    override fun readFrom(): io.ktor.utils.io.ByteReadChannel =
-                                        io.ktor.utils.io
+                                    override fun readFrom(): io.ktor.utils.io.ByteReadChannel {
+                                        contentStarts?.complete(Unit)
+                                        return io.ktor.utils.io
                                             .ByteReadChannel("x")
+                                    }
                                 },
                             )
                         }

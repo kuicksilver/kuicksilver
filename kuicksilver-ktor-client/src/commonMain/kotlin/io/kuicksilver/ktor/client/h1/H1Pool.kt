@@ -1801,7 +1801,17 @@ internal class H1Pool(
                         events.emit("connectionReleased") { connectionReleased(data, HttpProtocolVersion.HTTP_2_0, kept) }
                     }
                     if (webSocketKeys == null) {
-                        return h2Exchange(h2c, data, callContext, events, config, obtained.coalesced, h2.continueWaitForTest, released)
+                        return h2Exchange(
+                            h2c,
+                            data,
+                            callContext,
+                            events,
+                            config,
+                            obtained.coalesced,
+                            h2.continueWaitForTest,
+                            h2.prefaceWaitForTest,
+                            released,
+                        )
                     }
                     // RFC 8441: the WebSocket's Extended CONNECT; it holds its keys (RFC 6455 section 4.1) until the server
                     // answered, and that answer comes within the connect timeout, as over HTTP/1.1
@@ -1832,12 +1842,14 @@ internal class H1Pool(
                             e.cause,
                         )
                     }
-                    // the connection this call set up spent the connect timeout: its preface wait (what TCP and TLS left, 1 ms
-                    // at least) ended before the request got its stream. The setup timed out (RFC 9113 section 3.4), so it is
-                    // not repeated here, where a repeat would get another connect timeout or, at an endpoint of the records,
-                    // nothing of the spent budget: the call's connect timeout, or the next endpoint, as nothing was sent
-                    // (H2NotProcessedKey). On a pooled connection the wait was another call's: repeated below
-                    if (!obtained.reused && h2c.client.serverPrefaceMissed) {
+                    // the connection this call set up spent the connect timeout: its preface wait (what TCP and TLS left, 1
+                    // ms at least) ended before the request got its stream or before its HEADERS left; or the call's own
+                    // wait for the preface did, on whatever connection (setupTimedOut). The setup timed out (RFC 9113
+                    // section 3.4), so it is not repeated here, where a repeat would get another connect timeout or, at an
+                    // endpoint of the records, nothing of the spent budget: the call's connect timeout, or the next
+                    // endpoint, as nothing was sent (H2NotProcessedKey). On a pooled connection the wait was another
+                    // call's: repeated below
+                    if (e.setupTimedOut || (!obtained.reused && h2c.client.serverPrefaceMissed)) {
                         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                         diagnostics?.connectionWide(h2c.client.closeCause)
                         data.attributes.put(io.kuicksilver.ktor.client.H2NotProcessedKey, Unit)
