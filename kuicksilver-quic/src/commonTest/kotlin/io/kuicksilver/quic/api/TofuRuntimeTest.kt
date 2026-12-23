@@ -252,6 +252,52 @@ class TofuRuntimeTest {
         }
 
     /**
+     * RFC 9000 section 10.2: the closing state lasts at least three PTOs. A slow store names another key long after the
+     * connection's last packet: the period counts from the refusal, not from that packet, or the CONNECTION_CLOSE would not be
+     * repeated for a server that missed it.
+     */
+    @Test fun negative_theClosingPeriodStartsWhenTheStoreRefuses(): Unit =
+        runBlocking {
+            val others = SpkiSha256.parse("sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+            val p = ApiPair.open(crypto = ksl)
+            try {
+                val loop = p.client as io.kuicksilver.quic.runtime.EndpointLoop
+                var core: io.kuicksilver.quic.ConnectionCore? = null
+                var answered: io.kuicksilver.quic.TimeMark? = null
+                val store =
+                    object : TofuStore {
+                        override suspend fun get(name: String): SpkiSha256? {
+                            if (core == null) {
+                                core =
+                                    withContext(loop.dispatcher) {
+                                        loop.runtimes.values
+                                            .single()
+                                            .core
+                                    }
+                                return null
+                            }
+                            answered = loop.now()
+                            return others
+                        }
+
+                        override suspend fun put(
+                            name: String,
+                            pin: SpkiSha256,
+                        ) = error("the stored key was replaced")
+                    }
+                val refused = runCatching { withTimeout(10.seconds) { p.client.connect(p.server.localAddress, clientConfig(store)) } }
+                assertIs<QuicException.ConnectionLost.TransportClosed>(refused.exceptionOrNull())
+                withContext(loop.dispatcher) {
+                    val timers = assertNotNull(core).timers
+                    val end = assertNotNull(timers.closeDeadline)
+                    assertTrue(end >= assertNotNull(answered) + assertNotNull(timers.closePto) * 3, "the period began before the refusal")
+                }
+            } finally {
+                p.close()
+            }
+        }
+
+    /**
      * RFC 9000 section 11.1: "Errors that result in the connection being unusable ... MUST be signaled using a CONNECTION_CLOSE
      * frame". The server completed its handshake with the client's Finished, before the client's store answered: it learns that
      * the client gave the connection up from a CONNECTION_CLOSE, whose reason names nothing of the client's store.

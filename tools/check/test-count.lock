@@ -6467,6 +6467,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative_aStoreThatFailsFailsTheConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative_aStoreThatFinishesAsTheDeadlineFiresCommits
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative_theClosingPeriodStartsWhenTheStoreRefuses
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative_theServerLearnsOfAStoreThatFailed
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TofuRuntimeTest.negative_theServerLearnsOfAStoreThatNeverAnswered
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TokenStoreTest.keyedByAddressWithoutServerName

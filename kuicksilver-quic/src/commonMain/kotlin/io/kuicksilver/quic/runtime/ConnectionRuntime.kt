@@ -37,7 +37,7 @@ import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.core.Path
 import io.kuicksilver.quic.core.closeInternal
 import io.kuicksilver.quic.core.dropHandshakeCandidate
-import io.kuicksilver.quic.core.fail
+import io.kuicksilver.quic.core.failAt
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.handshakeTimeout
 import io.kuicksilver.quic.core.idleDeadline
@@ -586,7 +586,7 @@ internal class ConnectionRuntime(
             "a $size-byte datagram refused as above the path MTU the system cached (EMSGSIZE: DF in DO mode after an ICMP message " +
                 "claiming less than 1200); closing the connection: no viable path"
         }
-        core.fail(TransportError.NO_VIABLE_PATH, 0, "path MTU below 1200 (EMSGSIZE)", null)
+        core.failAt(loop.now(), TransportError.NO_VIABLE_PATH, "path MTU below 1200 (EMSGSIZE)", null)
         loop.core.markDirty(core)
         drainEvents()
     }
@@ -613,7 +613,7 @@ internal class ConnectionRuntime(
             return
         }
         loop.observer.logger.emit(LogLevel.Warn) { "${e.message}; closing the connection: no viable path" }
-        core.fail(TransportError.NO_VIABLE_PATH, 0, "no Don't Fragment for this address family", e)
+        core.failAt(loop.now(), TransportError.NO_VIABLE_PATH, "no Don't Fragment for this address family", e)
         loop.core.markDirty(core)
         drainEvents()
     }
@@ -1193,7 +1193,7 @@ internal class ConnectionRuntime(
                 // the server's key is not the one another connection's first contact stored meanwhile: refused as a chain is
                 failure is TlsException.Verify -> {
                     val alert = core.tlsConfig.refusalAlert(failure.reason)
-                    core.fail(TransportError.crypto(alert), 0, failure.message ?: "TLS failure", failure)
+                    core.failAt(loop.now(), TransportError.crypto(alert), failure.message ?: "TLS failure", failure)
                     loop.flush(core)
                 }
 

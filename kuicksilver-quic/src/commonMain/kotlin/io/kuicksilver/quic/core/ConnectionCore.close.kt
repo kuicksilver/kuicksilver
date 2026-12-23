@@ -236,6 +236,21 @@ internal fun ConnectionCore.fail(
     enterClosing(QuicException.ConnectionLost.TransportClosed(code, frameType, reason, bytes, Initiator.Local, cause))
 }
 
+/**
+ * [fail] from outside a core event, at [now]: the core's own time is that of its last event, and a closing period counted from
+ * it is short, or over before it began (RFC 9000 section 10.2: at least three PTOs).
+ */
+internal fun ConnectionCore.failAt(
+    now: TimeMark,
+    code: Long,
+    reason: String,
+    cause: Throwable?,
+) {
+    if (state == ConnectionState.Closed) return
+    this.now = now
+    fail(code, 0, reason, cause)
+}
+
 internal fun ConnectionCore.peerClosed(
     application: Boolean,
     code: Long,

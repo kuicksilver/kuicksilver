@@ -324,9 +324,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   frame with its current value (quinn, picoquic) had it taken for a mere repeat.
 - QUIC server: a client that probes a new path before it moves there gets a NEW_TOKEN token for its new IP (RFC 9000 section
   9.3), as one that moves first does.
-- QUIC: the closing period of a connection that ends with a certificate verdict, a refused server name or the loss of a
-  preferred-address socket runs from that moment, at least three PTOs (RFC 9000 section 10.2), so the CONNECTION_CLOSE is
-  repeated for a peer that missed it.
+- QUIC: the closing period of a connection that ends with a certificate verdict, a refused server name, a refused
+  datagram, a full accept queue or the loss of a preferred-address socket runs from that moment, at least three PTOs (RFC
+  9000 section 10.2), so the CONNECTION_CLOSE is repeated for a peer that missed it.
 - QUIC: the ACK Delay of a packet that waited for its decryption keys counts from its arrival, 0-RTT held until the
   client's Initial came included (RFC 9000 section 13.2.5), and its acknowledgement is due `max_ack_delay` after that.
 - QUIC: a preferred-address socket that refuses a datagram of 1200 bytes, or has lost Don't Fragment, ends the connection that

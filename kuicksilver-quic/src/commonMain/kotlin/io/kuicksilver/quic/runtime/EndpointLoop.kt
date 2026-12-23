@@ -33,7 +33,7 @@ import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.addressLookup
 import io.kuicksilver.quic.core.AddressClass
-import io.kuicksilver.quic.core.fail
+import io.kuicksilver.quic.core.failAt
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.zeroRttWritable
 import io.kuicksilver.quic.emit
@@ -571,7 +571,7 @@ internal class EndpointLoop private constructor(
             val n = pendingAccept.load()
             if (n >= config.acceptQueue) {
                 acceptOverflows++
-                rt.core.fail(TransportError.CONNECTION_REFUSED, 0, "accept queue full", null)
+                rt.core.failAt(now(), TransportError.CONNECTION_REFUSED, "accept queue full", null)
                 core.markDirty(rt.core)
                 return
             }
