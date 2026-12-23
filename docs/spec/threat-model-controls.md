@@ -639,7 +639,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>140 controls in 40 test classes</summary>
+<details><summary>142 controls in 41 test classes</summary>
 
 - `ClientBodyCancellationTest`: `negative_aBodyThatCancelsItselfFailsTheCallWithItsReasonH2`, `negative_aCancelledCallWithABodyStaysCancelledH2`
 - `ClientH2StreamedBodyTest`: `negative_aCallThatEndsWithItsAnswerEndsAStreamedBody`, `negative_aCancelledCallEndsAStreamedBody`, `negative_aLostConnectionEndsAStreamedBody`, `negative_aResetEndsAStreamedBody`, `negative_anEarlyAnswerEndsAStreamedBody`
@@ -669,6 +669,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `Http2SettingsBuilderTest`: `negative_countLimitsAboveTheirCeilingAreRefused`, `negative_floodBudgetsAboveTheirCeilingAreRefused`
 - `PriorityTest`: `negative_silentUrgentWriterDoesNotStallTheConnection`
 - `PriorityUpdateTest`: `negative_forAPushStream`, `negative_forStreamZero`, `negative_onARequestStream`
+- `RecvWindowTuningTest`: `negative_creditPastUnreadContentDoesNotSlowTheWindowsGrowth`, `negative_theSameReadingGivesTheSameWindow`
 - `RenegotiationJvmTest`: `negative_renegotiationOnH2FailsTheInputAfterTheDataBeforeIt`
 - `RequestTest`: `negative_ownTrailersRefuseHostAndContentLength`
 - `ServerFieldCountTest`: `negative_h2ConfiguredLimitAndCookieCrumbsCountAsOne`, `negative_h2HeaderSectionOverTheFieldLimitGets431`

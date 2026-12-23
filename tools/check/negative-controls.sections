@@ -707,6 +707,7 @@
 3.23 negative_countLimitsAboveTheirCeilingAreRefused
 3.3 negative_counterNeverWraps
 3.23 negative_creditAndUnreadContentNeverPassTheLargestWindow
+3.23 negative_creditPastUnreadContentDoesNotSlowTheWindowsGrowth
 3.17 negative_creditStopsAtTheLargestVarInt
 3.6a negative_critical_responder
 3.6a negative_crlIssuerOutsideThePathFails
@@ -1530,6 +1531,7 @@
 3.20 negative_theRequestAfterOneWithoutContentArrivesWhole
 3.9 negative_theRestartedAttemptPresentsNoTokenOfTheFirstVersion
 3.5 negative_theRevertAtTheDeadlineRestoresTheValidatedAddress
+3.23 negative_theSameReadingGivesTheSameWindow
 3.6 negative_theScopeIsLeafByDefault
 3.6 negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey
 3.22 negative_theSocketClosesOnlyAfterTheResponseWriterStopped

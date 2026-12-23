@@ -222,6 +222,8 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.PriorityUpdateTest.ne
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.PriorityUpdateTest.negative_tooManyPrioritizedIdleStreams
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.PriorityUpdateTest.negative_tooShort
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.PriorityUpdateTest.updateForAClosedStreamIsDiscarded
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.RecvWindowTuningTest.negative_creditPastUnreadContentDoesNotSlowTheWindowsGrowth
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.RecvWindowTuningTest.negative_theSameReadingGivesTheSameWindow
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SendMovedAtTest.aFrameWaitingForItsTurnMovesWithTheTransport
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SendMovedAtTest.anOwnFrameTakenMoves
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.SendMovedAtTest.negative_aFrameWithoutWindowDoesNotMove

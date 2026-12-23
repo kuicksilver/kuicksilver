@@ -7,7 +7,8 @@ package io.kuicksilver.http2.core
  * [limit] bytes in total; credit goes back with WINDOW_UPDATE only as the application consumes (back-pressure), once a
  * quarter of the window was consumed. Auto-tuning as in kuicksilver-quic's `RecvFlowController` (after quic-go's
  * `maybeAdjustWindowSize`): when more than half a window was read in an epoch shorter than 4 x fraction x RTT, the
- * window doubles up to [maxWindow]. A client's connection also gets credit past content that nobody reads ([makeRoom]).
+ * window doubles up to [maxWindow]. A client's connection also gets credit past content that nobody reads ([makeRoom]),
+ * which leaves the auto-tuning as it is: the window grows with what the application reads alone.
  * Every count is a Long; a window never exceeds 2^31 - 1.
  */
 internal class RecvWindow(
@@ -22,6 +23,9 @@ internal class RecvWindow(
         private set
     var consumed: Long = 0
         private set
+
+    /** The limit for the application's reading alone, at most [limit]: [makeRoom] moves only [limit]. It paces the auto-tuning. */
+    private var readLimit = initialWindow
     private var epochStart = Long.MIN_VALUE
     private var epochStartOffset = 0L
 
@@ -37,6 +41,7 @@ internal class RecvWindow(
         newWindow: Long,
     ) {
         limit += delta
+        readLimit += delta
         window = newWindow
     }
 
@@ -54,7 +59,7 @@ internal class RecvWindow(
             epochStartOffset = consumed
         }
         consumed += minOf(n, received - consumed) // never more than arrived: a driver error cannot open the window further
-        if (limit - consumed > window - window / 4) return 0
+        if (readLimit - consumed > window - window / 4) return 0
         val inEpoch = consumed - epochStartOffset
         if (inEpoch > window / 2) {
             // elapsed < 4 x (inEpoch / window) x RTT, multiplied out in doubles (no division, no Long overflow)
@@ -63,10 +68,10 @@ internal class RecvWindow(
             epochStart = now
             epochStartOffset = consumed
         }
-        val newLimit = consumed + window
-        if (newLimit <= limit) return 0
-        val inc = newLimit - limit
-        limit = newLimit
+        readLimit = consumed + window
+        if (readLimit <= limit) return 0 // [makeRoom] gave that credit already
+        val inc = readLimit - limit
+        limit = readLimit
         return inc.toInt()
     }
 
