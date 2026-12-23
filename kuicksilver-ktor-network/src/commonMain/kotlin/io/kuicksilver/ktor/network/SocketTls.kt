@@ -988,10 +988,10 @@ public class TlsSocket private constructor(
          * The context of the TLS session on [raw]: [context], but a job of its own where that has the job of the TCP socket.
          * That job fails with the transport, and a session that is its child would end with it at once, with the plaintext
          * the application has not read yet ([endAfterInput] ends it instead). A cancellation ends the session as a parent's
-         * does; the job's normal end ends it as its failure does.
+         * does; the job's normal end ends it as its failure does. Internal for the tests.
          */
         @OptIn(InternalCoroutinesApi::class)
-        private fun sessionContext(
+        internal fun sessionContext(
             raw: Socket,
             context: CoroutineContext,
         ): CoroutineContext {
