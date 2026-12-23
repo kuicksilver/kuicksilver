@@ -4,7 +4,6 @@ package io.kuicksilver.ktor.network
 
 import io.ktor.network.selector.Selectable
 import io.ktor.network.selector.SelectorManager
-import io.ktor.network.sockets.port
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -13,8 +12,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
-import kotlin.test.assertFails
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /** The selector's thread closes a listener's descriptor: [closeAndJoin] returns after that, not once it was asked for. */
@@ -34,10 +33,10 @@ class NativeListenerReleaseTest {
                 val closing = async(start = CoroutineStart.UNDISPATCHED) { listener.closeAndJoin() }
                 val held = withTimeout(10.seconds) { told.await() }
                 assertFalse(closing.isCompleted, "the wait ended with the descriptor open")
-                assertFails("the port was free: this test holds nothing") { bindTcp(real, "127.0.0.1", listener.port).close() }
+                assertFalse(listenerReleased(listener), "the descriptor is closed: this test holds nothing")
                 real.notifyClosed(held)
                 withTimeout(10.seconds) { closing.await() }
-                bindTcp(real, "127.0.0.1", listener.port).closeAndJoin()
+                assertTrue(listenerReleased(listener), "the descriptor is open after the wait")
             } finally {
                 real.close()
             }

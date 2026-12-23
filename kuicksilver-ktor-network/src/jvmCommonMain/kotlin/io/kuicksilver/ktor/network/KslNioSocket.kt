@@ -460,6 +460,9 @@ internal class KslNioServerSocket(
     /** False once the descriptor is closed (tests). */
     internal val isOpen: Boolean get() = nio.isOpen
 
+    /** A selector still knows the channel, so its descriptor is open behind the closed channel. */
+    internal val isRegisteredForTest: Boolean get() = nio.isRegistered
+
     /** An accept was asked for, so the channel may be registered with the selector. */
     @Volatile private var accepts = false
 

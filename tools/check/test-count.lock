@@ -3754,8 +3754,8 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionP
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionPolicyTest.runtimeKtorIsSupported
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionPolicyTest.sameMinorPasses
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionPolicyTest.unknownVersionPasses
-kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ListenerReleaseTest.thePortOfAListenerThatAcceptedBindsAgainWhileTheConnectionStaysOpen
-kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ListenerReleaseTest.thePortOfAListenerThatNeverAcceptedBindsAgain
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ListenerReleaseTest.aListenerThatAcceptedIsReleasedWhileTheConnectionStaysOpen
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ListenerReleaseTest.aListenerThatNeverAcceptedIsReleased
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.ListenerReleaseTest.theWaitEndsWhateverBecameOfTheListenerAndItsSelector
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.RateLimitedLogTest.firstAtOnceThenOncePerIntervalWithTheCountLeftOut
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.RateLimitedLogTest.negative_aFrozenClockLogsOnce

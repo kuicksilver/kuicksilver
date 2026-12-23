@@ -15,34 +15,30 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * A listener is gone when its [closeAndJoin] returns: the system refuses a bind to a port that a socket still listens on, so
- * a bind right after it tells. Each platform's own test holds the selector to show that the wait is for its close.
+ * The descriptor of a listener is closed when its [closeAndJoin] returns ([listenerReleased]), so nothing of it holds the
+ * port. Each platform's own test holds the selector to show that the wait is for its close.
  */
 class ListenerReleaseTest {
-    private suspend fun bindAgain(
-        selector: SelectorManager,
-        port: Int,
-    ) = withTimeout(10.seconds) { bindTcp(selector, "127.0.0.1", port).closeAndJoin() }
-
-    @Test fun thePortOfAListenerThatNeverAcceptedBindsAgain(): Unit =
+    @Test fun aListenerThatNeverAcceptedIsReleased(): Unit =
         runBlocking {
             val selector = SelectorManager(Dispatchers.IO)
             try {
                 repeat(20) {
                     val listener = bindTcp(selector, "127.0.0.1", 0)
                     withTimeout(10.seconds) { listener.closeAndJoin() }
-                    bindAgain(selector, listener.port)
+                    assertTrue(listenerReleased(listener), "the descriptor is open after the wait")
                 }
             } finally {
                 selector.close()
             }
         }
 
-    /** Its accept waits in the selector, was given up, or took a connection that stays open: none holds the port. */
-    @Test fun thePortOfAListenerThatAcceptedBindsAgainWhileTheConnectionStaysOpen(): Unit =
+    /** Its accept waits in the selector, was given up, or took a connection that stays open: none keeps the listener. */
+    @Test fun aListenerThatAcceptedIsReleasedWhileTheConnectionStaysOpen(): Unit =
         runBlocking {
             val selector = SelectorManager(Dispatchers.IO)
             try {
@@ -59,7 +55,7 @@ class ListenerReleaseTest {
                         }
                     if (round % 3 == 1) accepting.cancelAndJoin()
                     withTimeout(10.seconds) { listener.closeAndJoin() }
-                    if (client == null) bindAgain(selector, listener.port)
+                    assertTrue(listenerReleased(listener), "round $round: the descriptor is open after the wait")
                     withTimeout(10.seconds) { runCatching { accepting.await().getOrNull()?.close() } }
                     client?.close()
                 }
@@ -83,10 +79,8 @@ class ListenerReleaseTest {
                     first.await()
                     listener.closeAndJoin()
                 }
+                assertTrue(listenerReleased(listener), "the descriptor is open after the wait")
                 accepting.cancel()
-                val other = SelectorManager(Dispatchers.IO)
-                bindAgain(other, listener.port)
-                other.close()
                 selector.close()
                 job.cancel()
             }

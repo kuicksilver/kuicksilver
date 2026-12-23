@@ -5,7 +5,6 @@ package io.kuicksilver.ktor.network
 import io.ktor.network.selector.SelectInterest
 import io.ktor.network.selector.Selectable
 import io.ktor.network.selector.SelectorManager
-import io.ktor.network.sockets.port
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +55,6 @@ class NioListenerReleaseTest {
                 go.complete(Unit)
                 withTimeout(10.seconds) { closing.await() }
                 assertTrue(!channel.isOpen && !channel.isRegistered, "the listener is still the selector's")
-                bindTcp(real, "127.0.0.1", listener.port).closeAndJoin()
             } finally {
                 real.close()
             }

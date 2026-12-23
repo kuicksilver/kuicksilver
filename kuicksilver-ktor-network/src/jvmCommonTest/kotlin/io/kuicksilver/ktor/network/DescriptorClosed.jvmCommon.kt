@@ -3,6 +3,7 @@
 package io.kuicksilver.ktor.network
 
 import io.ktor.network.sockets.ASocket
+import io.ktor.network.sockets.ServerSocket
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -15,3 +16,6 @@ internal actual suspend fun awaitDescriptorClosed(socket: ASocket) {
         }
     while (open()) delay(1.milliseconds)
 }
+
+internal actual fun listenerReleased(listener: ServerSocket): Boolean =
+    (listener as KslNioServerSocket).let { !it.isOpen && !it.isRegisteredForTest }

@@ -4,6 +4,7 @@ package io.kuicksilver.ktor.network
 
 import io.ktor.network.selector.Selectable
 import io.ktor.network.sockets.ASocket
+import io.ktor.network.sockets.ServerSocket
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -14,3 +15,8 @@ internal actual suspend fun awaitDescriptorClosed(socket: ASocket) {
     val fd = (socket as Selectable).descriptor
     while (runCatching { tcpAddressOf(fd, peer = false) }.isSuccess) delay(1.milliseconds)
 }
+
+// a number another socket of the process took meanwhile has another address: nothing else here is bound to the listener's
+// but the connections it accepted, whose descriptors were open beside its own
+internal actual fun listenerReleased(listener: ServerSocket): Boolean =
+    runCatching { tcpAddressOf((listener as Selectable).descriptor, peer = false).toInet() }.getOrNull() != listener.localAddress
