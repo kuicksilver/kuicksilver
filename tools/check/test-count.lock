@@ -2820,6 +2820,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStor
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.removeAndClearNonPersistentArePersisted
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.shorterMaxAgeReplacesCachedExpiry
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.FileAltSvcStoreTest.writesBehindTheCacheAreDeferredAndOrdered
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsSharingTest.negative_aConnectionFindsEveryViewOfThePinsMade
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsSharingTest.theChecksLeaveThePinsAsTheyWere
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsTest.anExactHostMatchesItselfOnly
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsTest.canonicalPatternsKeepTheirWildcard
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsTest.caseOwsAndOneTrailingDotChangeNothing

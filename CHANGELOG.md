@@ -630,6 +630,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: several `proxies { tls { } }` blocks add up, as every other block of the engine's configuration does. The
   last one replaced the ones before it, so trust, pins or versions a shared base configuration set for the proxy's
   connection were lost.
+- Ktor client on Kotlin/Native: the per-host pins (`tls { pins { } }`) are made safe to read from several threads when the
+  engine is created, as the other shared tables are; the first connections of an engine read them at once.
 - TLS: the code that decides trust and is not the library's (the platform's verifier, a `CertificateVerifier`, a
   `TofuStore`, a server's `sniSelector`) sits behind one boundary. An exception from it is a refusal: the handshake
   ends with its alert (RFC 9846 section 4.5.2.4; `internal_error` for a selector) and fails with a `TlsException`, over

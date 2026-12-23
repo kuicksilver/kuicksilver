@@ -210,10 +210,11 @@ public class ClientTlsConfig {
     /**
      * The refusals of [pins] when the engine is created ([outer]: the block around this one, `proxies` for the proxies'):
      * with a `Pinned` [trust] (two sources of pins), and with a trust pins cannot sit on (`TrustConfig.Pinned`'s own
-     * refusals: `Tofu`, `Custom`, `ExpectedName` over `Custom`).
+     * refusals: `Tofu`, `Custom`, `ExpectedName` over `Custom`). From here on the connections may read the pins at once
+     * ([HostPinsConfig.share]).
      */
     internal fun checkPins(outer: String? = null) {
-        val any = pins.anyPins() ?: return
+        val any = pins.share() ?: return
 
         fun path(inner: String) = if (outer == null) "tls { $inner }" else "$outer { tls { $inner } }"
         require(trust !is TrustConfig.Pinned) {
