@@ -1846,7 +1846,7 @@ internal class KuicksilverEngine(
                 // none through a proxy that takes names (a Job that never ends: the records alone decide)
                 val addresses: kotlinx.coroutines.Job =
                     if (dns != null) {
-                        records.background { lookupQuietly(dns, url.host, url.port, connectTimeout) }
+                        resolving(records, dns, url.host, connectTimeout)
                     } else {
                         kotlinx.coroutines.Job()
                     }
@@ -2565,12 +2565,12 @@ internal class KuicksilverEngine(
         // section 5: "clients SHOULD issue speculative A and/or AAAA queries in parallel with each SVCB query, based on a
         // predicted value of TargetName": an alias target, looked up into the request's resolution
         val prefetch: (String) -> Unit = { name ->
-            if (ownLookups) records.background { lookupQuietly(dns, name, url.port, phase.forWait()) }
+            if (ownLookups) resolving(records, dns, name, phase.forWait())
         }
         // the origin's addresses, for the TCP side: in the background, so records that are in do not wait for them; none
         // through a proxy (a Job that never ends: the records alone decide)
         val addresses: kotlinx.coroutines.Job =
-            if (ownLookups) records.background { lookupQuietly(dns, url.host, url.port, phase.forWait()) } else kotlinx.coroutines.Job()
+            if (ownLookups) resolving(records, dns, url.host, phase.forWait()) else kotlinx.coroutines.Job()
         val originProgress = AliasProgress()
         val altProgress = AliasProgress()
 
@@ -2626,21 +2626,22 @@ internal class KuicksilverEngine(
         return resolved ?: (cut(originProgress) to (if (altAuthority == null) HttpsResolution.None else cut(altProgress)))
     }
 
-    /** [dns]'s answer for [name], within [timeout] (the call's); a failure stays in [dns] for the connection that needs it. */
-    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-    private suspend fun lookupQuietly(
+    /**
+     * Looks [name] up into [dns] in the background, within [timeout] (the call's). The job returned ends as soon as the
+     * addresses are known ([RequestDns.prefetch]): a family that stalls holds back the connection no more here than in the
+     * race (RFC 8305 section 3), and its lookup goes on.
+     */
+    private fun resolving(
+        records: HttpsRecords,
         dns: RequestDns,
         name: String,
-        port: Int,
         timeout: kotlin.time.Duration,
-    ) {
-        try {
-            withTimeoutOrNull(timeout) { dns.lookup(name, port) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            // kept in dns: the connection that needs it reports it
-        }
+    ): kotlinx.coroutines.Job {
+        val known = kotlinx.coroutines.Job()
+        records
+            .background { withTimeoutOrNull(timeout) { dns.prefetch(name) { known.complete() } } }
+            .invokeOnCompletion { known.complete() }
+        return known
     }
 
     /**

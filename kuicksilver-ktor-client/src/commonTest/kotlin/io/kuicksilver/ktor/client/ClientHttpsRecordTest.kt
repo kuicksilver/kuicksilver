@@ -227,6 +227,25 @@ class ClientHttpsRecordTest {
             }
         }
 
+    /** One family's address is enough (RFC 8305 section 3): the extra wait starts though the other lookup stalls. */
+    @Test fun negative_aStalledAddressFamilyDoesNotDelayBeyondExtraWait() =
+        h3Test {
+            val (server, port) = h1h3()
+            try {
+                client(HttpsRecordsForTest { awaitCancellation() }, more = {
+                    connectTimeout = 300.seconds
+                    tls { ech { fromHttpsRecords = false } }
+                    familyResolverForTest = { _, v6 -> if (v6) awaitCancellation() else listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), 0)) }
+                }).use { c ->
+                    // far from the 300 s the stalled lookup would take of the call
+                    val r = withTimeout(30.seconds) { c.get("https://server.test:$port/") }
+                    assertEquals(HttpProtocolVersion.HTTP_1_1, r.version)
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
     /** Addresses the HTTPS answer carried are used while the system's lookup of the same name is still out (RFC 9460 section 5). */
     @Test fun negative_carriedAddressesAreUsedWhileTheLookupIsOut() =
         h3Test {

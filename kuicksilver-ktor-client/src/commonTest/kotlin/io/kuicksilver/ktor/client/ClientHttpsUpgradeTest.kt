@@ -133,6 +133,26 @@ class ClientHttpsUpgradeTest {
             }
         }
 
+    /** One family's address is enough: a lookup of the other family that stalls (dropped AAAA queries) holds up nothing. */
+    @Test fun negative_aStalledAddressFamilyDoesNotStallHttp() =
+        clientTest {
+            val (plain, port) = testServer(plain = true) { routing { get("/") { call.respondText("plain") } } }
+            try {
+                client(emptyMap(), source = HttpsRecordsForTest { kotlinx.coroutines.awaitCancellation() }, more = {
+                    connectTimeout = 300.seconds
+                    familyResolverForTest = { _, v6 ->
+                        if (v6) kotlinx.coroutines.awaitCancellation() else listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), 0))
+                    }
+                }).use { c ->
+                    // far from the 300 s the stalled lookup would take of the call
+                    val r = kotlinx.coroutines.withTimeout(30.seconds) { c.get("http://server.test:$port/") }
+                    assertEquals("plain", r.bodyAsText())
+                }
+            } finally {
+                plain.stopSuspend(0, 0)
+            }
+        }
+
     @Test fun postSeesThe307WithKtorsDefaultRedirectRules() =
         clientTest {
             // HttpRedirect's checkHttpMethod (default on) follows GET and HEAD only: documented in the guide

@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -171,6 +172,41 @@ internal class RequestDns private constructor(
                     answers[name to v6] = CompletableDeferred(Result.success(family))
                 }
             }
+        }
+    }
+
+    /**
+     * Looks up both families of [host], AAAA first, for the connection to come, and calls [known] once its addresses are
+     * known as far as a connection waits for them: with the first family that has an address, and the other one when it
+     * answers within the Resolution Delay (RFC 8305 section 3), or with both answers when neither has any. Returns once
+     * both answered: the slower family goes on for the race. A failure stays with the answers.
+     */
+    suspend fun prefetch(
+        host: String,
+        known: () -> Unit,
+    ) {
+        val name = socketHost(host)
+        if (':' in name || parseIpv4Literal(name) != null) return known()
+        coroutineScope {
+            val (v6, v4) =
+                listOf(true, false).map { v6 ->
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            family(name, v6).isNotEmpty()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            false // kept: the connection that needs it reports it
+                        }
+                    }
+                }
+            val (found, other) =
+                select {
+                    v6.onAwait { it to v4 }
+                    v4.onAwait { it to v6 }
+                }
+            if (found) withTimeoutOrNull(RESOLUTION_DELAY) { other.join() } else other.join()
+            known()
         }
     }
 

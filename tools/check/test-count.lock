@@ -2694,6 +2694,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRec
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.httpsRecordWithH3GoesStraightToH3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.ipLiteralIsNotLookedUp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_aRequestDuringASameValueUpdateWaitsForTheFlush
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_aStalledAddressFamilyDoesNotDelayBeyondExtraWait
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_aliasLoopStops
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_carriedAddressesAreUsedWhileTheLookupIsOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_connectionMigrationNetworksFlushTheCache
@@ -2715,6 +2716,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpg
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.incompatibleServiceModeDoesNotRedirect
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.negative_aQuicOnlyRecordDoesNotRedirectWhileSwitchedOff
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.negative_aQuicOnlyRecordDoesNotRedirectWithHttp3Off
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.negative_aStalledAddressFamilyDoesNotStallHttp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.negative_failedSecureLookupAbandonsTheHttpRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.negative_hangingSourceDoesNotStallHttp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsUpgradeTest.negative_proxiedRequestsOverASecureResolverThatIsNotPrivateAreNotUpgraded
@@ -3387,6 +3389,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aNameWithAaaaNeverWaitsForTheNat64Prefix
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aResolversOwnCancellationEndsTheLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aRoutedPrivateIpv4AnswerStaysIpv4
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aStalledFamilyDoesNotHoldUpTheAddresses
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_anAnswerAtTheEndOfTheResolutionDelayIsUsed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_anUnusableLiteralIsNoDestination
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_cancelledLookUpUnderAContendedLockLeavesNoStuckEntry
@@ -3402,6 +3405,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.seededBothFamiliesNeedNoLookupAndAreSorted
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.seededIpv4IsUsedAndIpv6StillLookedUp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.seededIpv6AloneIsUsedOnADns64Network
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.theAddressesAreNotKnownWhileTheOneAnswerHasNone
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.hostFieldDiffersComparesAuthorities
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aContentLengthThatIsNoNumberFailsTheCall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_aCopiedContentLengthDoesNotReplaceTheContents

@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client with `network { httpsRecords }`: a resolver that answers for one address family and drops the other family's
+  queries and the HTTPS ones no longer holds an `http` request, or an `https` one without ECH from the records, until the
+  connect timeout; it goes on `httpsRecordWait` after the first family's addresses.
 - Ktor client: A and AAAA records that come with an HTTPS record (`HttpsRecordSource.Exchange`) are used at once. While the
   system's lookup of the same name was still out, or had failed, the request waited for it or failed with it.
 - Name lookups through the system's resolver (`HttpClient(Kuicksilver)` and the engine's proxies): one that still waits for
