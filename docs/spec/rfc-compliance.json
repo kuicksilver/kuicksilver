@@ -4182,6 +4182,18 @@
        ]
       },
       {
+       "name": "LateVerdictTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LateVerdictTest.kt"
+       ]
+      },
+      {
+       "name": "LateVerdictApiTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/LateVerdictApiTest.kt"
+       ]
+      },
+      {
        "name": "LifecycleTest.drainingSendsNothing",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"

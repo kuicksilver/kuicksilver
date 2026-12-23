@@ -93,6 +93,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- QUIC (breaking): `ConnectionCore.resumeVerify` and `ConnectionCore.resumeSni` take the time of the call, `now`, as every
+  other entry point of the core does. Only code that drives a `ConnectionCore` itself calls them.
 - Documentation site: the landing page says what the library is, that it is experimental, the dependency to install and where to go for Android, iOS, the Ktor client and the Ktor server; the full feature table stays in the README. The header links the quickstart.
 - Quickstart: one path from the dependency block to the client's output, each program in one block with its imports; the parts about certbot, the engines' defaults, the server's log and key formats are in the deployment, configuration, server and troubleshooting guides.
 - Internal: the engines' rate-limited warnings (the client's failing network check and `http3 { allowed }`
@@ -187,6 +189,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   frame with its current value (quinn, picoquic) had it taken for a mere repeat.
 - QUIC server: a client that probes a new path before it moves there gets a NEW_TOKEN token for its new IP (RFC 9000 section
   9.3), as one that moves first does.
+- QUIC: the closing period of a connection that ends with a certificate verdict, a refused server name or the loss of a
+  preferred-address socket runs from that moment, at least three PTOs (RFC 9000 section 10.2), so the CONNECTION_CLOSE is
+  repeated for a peer that missed it.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

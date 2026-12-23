@@ -726,9 +726,10 @@ private fun ConnectionCore.moveToPreferredSocket(p: Path) {
  * Server: the preferred-address sockets went down (the endpoint degrades, docs/guide/quic.md). A connection whose active path is there
  * is closed with INTERNAL_ERROR (the close may not reach the client: no socket is left on that address); a path there still under
  * validation or waiting for the move is given up and the connection stays on its original path (RFC 9000 section 9.6.1). True when
- * something changed.
+ * something changed. [now]: the time of the call, from which the closing period runs (section 10.2).
  */
-internal fun ConnectionCore.preferredSocketDown(): Boolean {
+internal fun ConnectionCore.preferredSocketDown(now: TimeMark): Boolean {
+    this.now = now
     if (paths.active.socket == PREFERRED_SOCKET) {
         fail(TransportError.INTERNAL_ERROR, 0, "the server's preferred-address socket failed", null)
         return true

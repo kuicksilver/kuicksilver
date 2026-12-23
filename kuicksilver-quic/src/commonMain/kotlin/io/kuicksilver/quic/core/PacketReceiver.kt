@@ -824,6 +824,7 @@ internal class PacketReceiver(
      */
     fun replayBuffered(level: Int) {
         if (buffered.none { it.level == level }) return
+        now = c.now // the keys may come with a late verdict or a poll, long after the last datagram ([onDatagram])
         val again = buffered.filter { it.level == level }
         buffered.removeAll { it.level == level }
         val savedSocket = socket

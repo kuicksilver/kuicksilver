@@ -84,7 +84,7 @@ class StatelessResetTest {
                 val e =
                     c.nextEvent() ?: break
                 l += e
-                if (e is ConnectionEvent.VerifyRequested) c.resumeVerify(runBlocking { e.session.verifyPeer(e.chain) })
+                if (e is ConnectionEvent.VerifyRequested) c.resumeVerify(runBlocking { e.session.verifyPeer(e.chain) }, now)
             }
         }
 

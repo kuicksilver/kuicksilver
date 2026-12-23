@@ -119,8 +119,8 @@ public final class io/kuicksilver/quic/ConnectionCore {
 	public final fun readStream (J[BII)I
 	public final fun resetStream (JJ)V
 	public final fun resetStreamAt (JJJ)V
-	public final fun resumeSni (Lio/kuicksilver/tls/SniSelection;)V
-	public final fun resumeVerify (Lio/kuicksilver/tls/VerifyResult;)V
+	public final fun resumeSni-R7_EaNg (Lio/kuicksilver/tls/SniSelection;J)V
+	public final fun resumeVerify-R7_EaNg (Lio/kuicksilver/tls/VerifyResult;J)V
 	public final fun setDatagramSender (Lio/kuicksilver/quic/DatagramSender;)V
 	public final fun setPathCapabilities-pqKNJPU (ILio/kuicksilver/quic/IoCapabilities;)V
 	public final fun setPriority (JLio/kuicksilver/quic/StreamPriority;)V

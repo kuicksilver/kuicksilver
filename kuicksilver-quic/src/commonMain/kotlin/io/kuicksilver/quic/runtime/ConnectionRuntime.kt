@@ -1149,7 +1149,7 @@ internal class ConnectionRuntime(
                 return@withContext
             }
             try {
-                core.resumeVerify(r)
+                core.resumeVerify(r, loop.now())
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
@@ -1189,7 +1189,7 @@ internal class ConnectionRuntime(
                     return@withContext
                 }
                 try {
-                    core.resumeSni(selection)
+                    core.resumeSni(selection, loop.now())
                     // the chosen identity's chain: a connection accepted with 0-RTT is served before HandshakeCompleted
                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                     sniChosenFor = core.sniSelectedFor

@@ -5568,6 +5568,8 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.receivedOf
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.resetAtGivesBothSidesTheSameFinalSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.resetGivesBothSidesTheSameFinalSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.FinalSizeTest.stopSendingStillTellsTheReceiverTheFinalSize
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LateVerdictApiTest.aRefusedServerNamesClosingPeriodRunsFromTheVerdict
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LateVerdictApiTest.aRejectedChainsClosingPeriodRunsFromTheVerdict
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.aServerPathDroppedForAFifthAddressClosesItsRuntimeBeforeTheNextEvent
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.aServersPreviousPathShowsItsRevalidationAfterAPeerMigration
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.addPathBeyondFourThrows
@@ -6103,6 +6105,11 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.KeyUpdateTest.ownUpdate
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.KeyUpdateTest.peerInitiatedUpdateUpdatesOurWriteKeys
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.KeyUpdateTest.reorderedPreviousPhaseAcrossTwoUpdates
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LateDatagramTest.datagramLatePastTheDecodeWindowIsDropped
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LateVerdictTest.aLateAcceptanceCompletesTheHandshakeAtThatTime
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LateVerdictTest.aLateRefusalOfTheServerNameOpensAWholeClosingPeriod
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LateVerdictTest.aLateRejectionOpensAWholeClosingPeriod
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LateVerdictTest.aQuietConnectionOnAFailedPreferredSocketGetsAWholeClosingPeriod
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LateVerdictTest.negative_aVerdictWhileClosingDoesNotExtendThePeriod
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.aPacketWithoutRoomForTheCloseTakesNoPacketNumber
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.applicationCloseAfterConfirmed
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.applicationCloseBeforeConfirmedCarriesCodeIn1Rtt

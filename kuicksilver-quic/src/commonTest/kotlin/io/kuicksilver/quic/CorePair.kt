@@ -163,6 +163,9 @@ internal class CorePair(
     var lastClientInitial: ByteArray? = null
     val batch = PacketBatch(16)
     var autoVerify = true
+
+    /** Off: the test answers [ConnectionEvent.SniRequested] itself, when it likes. */
+    var autoSni = true
     var onServerCreated: (ConnectionCore) -> Unit = {}
 
     /**
@@ -253,9 +256,9 @@ internal class CorePair(
             if (e is ConnectionEvent.VerifyRequested &&
                 autoVerify
             ) {
-                core.resumeVerify(runBlocking { e.session.verifyPeer(e.chain) })
+                core.resumeVerify(runBlocking { e.session.verifyPeer(e.chain) }, now)
             }
-            if (e is ConnectionEvent.SniRequested) core.resumeSni(runBlocking { e.session.selectSni(e.clientHello) })
+            if (e is ConnectionEvent.SniRequested && autoSni) core.resumeSni(runBlocking { e.session.selectSni(e.clientHello) }, now)
         }
     }
 

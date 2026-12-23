@@ -63,7 +63,7 @@ public class CoreHandshakes(
             client.poll(toServer, now)
             if (server == null && toServer.count > 0) server = ConnectionCore.server(quic, serverTls, crypto, clientAddr, random, now, toServer.buffer(0), toServer.length(0))
             server?.poll(toClient, now)
-            while (true) { val e = client.nextEvent() ?: break; if (e is ConnectionEvent.VerifyRequested) client.resumeVerify(VerifyResult.Accepted(e.chain)); if (e === ConnectionEvent.HandshakeCompleted) clientDone = true }
+            while (true) { val e = client.nextEvent() ?: break; if (e is ConnectionEvent.VerifyRequested) client.resumeVerify(VerifyResult.Accepted(e.chain), now); if (e === ConnectionEvent.HandshakeCompleted) clientDone = true }
             server?.let { s -> while (true) { val e = s.nextEvent() ?: break; if (e === ConnectionEvent.HandshakeCompleted) serverDone = true } }
             if (!closing && clientDone && serverDone && toServer.count == 0 && toClient.count == 0) { closing = true; client.close(0, "", now) }
             if (client.state == ConnectionState.Closed && server?.state == ConnectionState.Closed) { completed++; toServer.clear(); toClient.clear(); return true }
