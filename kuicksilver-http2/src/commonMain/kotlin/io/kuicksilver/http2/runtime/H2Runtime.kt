@@ -573,8 +573,7 @@ internal class H2Runtime(
                 } catch (m: MalformedMessage) {
                     return malformed(s, m.reason)
                 }
-            lock.withLock { if (s.failure == null) s.trailers = t }
-            endOfMessage(s)
+            endOfMessage(s, t)
         }
     }
 
@@ -685,15 +684,20 @@ internal class H2Runtime(
 
     /**
      * END_STREAM: RFC 9113 section 8.1.1, the content must match a content-length (not for a response without content). A
-     * stream that failed first does not end in order: its unread content was dropped with it ([failLocked]).
+     * stream that failed first does not end in order: its unread content was dropped with it ([failLocked]). The [trailers]
+     * that ended the message are delivered with its end, so a message that is malformed or failed has none.
      */
-    private fun endOfMessage(s: StreamRt) {
+    private fun endOfMessage(
+        s: StreamRt,
+        trailers: List<Pair<String, String>>? = null,
+    ) {
         val bad =
             lock.withLock {
                 if (s.failure != null) return
                 if (!s.noContent && s.contentLength >= 0 && s.received != s.contentLength) {
                     "content of ${s.received} bytes, content-length ${s.contentLength}"
                 } else {
+                    s.trailers = trailers
                     s.remoteEnded = true
                     null
                 }
