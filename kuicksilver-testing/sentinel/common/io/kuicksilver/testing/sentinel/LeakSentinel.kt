@@ -87,7 +87,10 @@ internal object LeakSentinel {
         LeakRegistry.onChange { changes.trySend(Unit) }
     }
 
-    /** What was open when a test or a class started, and how much [shared] had made by then. */
+    /**
+     * What was open when a test or a class started, and how much [shared] had made by then. [native] is null when the native
+     * library was not loaded yet: none of its objects were open then.
+     */
     class Scope internal constructor(
         val mark: Long,
         val native: LongArray?,
@@ -385,11 +388,10 @@ internal object LeakSentinel {
                     ids = entries.map { it.id },
                 )
         }
-        val before = scope.native
-        val now = if (before != null) LeakRegistry.nativeObjects() else null
-        if (before != null && now != null) {
+        val now = LeakRegistry.nativeObjects()
+        if (now != null) {
             for ((i, kind) in nativeKinds) {
-                val more = now[i] - before[i] - (sharedNow.second[i] - scope.sharedNative[i])
+                val more = now[i] - (scope.native?.get(i) ?: 0L) - (sharedNow.second[i] - scope.sharedNative[i])
                 if (more > 0 && "*" !in allowed && kind !in allowed) out += Leak(kind, more, emptyList(), native = true)
             }
         }
