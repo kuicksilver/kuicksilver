@@ -152,7 +152,7 @@ internal class CountedOutput(
     override val writeBuffer: kotlinx.io.Sink
         get() =
             if (detached) {
-                lost = true
+                cutShort()
                 dropped.also { it.clear() }
             } else {
                 inner.writeBuffer
@@ -166,7 +166,10 @@ internal class CountedOutput(
 
     override suspend fun flushAndClose() {
         // as ktor-io's own: an end does not throw (a close in a cleanup stays quiet); it moves nothing once detached
-        if (detached) return
+        if (detached) {
+            ended = true
+            return
+        }
         handed += unflushed
         inner.flushAndClose()
     }
@@ -195,7 +198,7 @@ internal class CountedOutput(
     }
 
     override fun cancel(cause: Throwable?) {
-        if (detached) return
+        if (detached) return cutShort() // the handler's word that its response is not whole; the pipeline cuts it
         // a cancellation's cause kept on every runtime (keptCause, as KeptCauseWriteChannel): a response cancelled with a
         // job's own cancellation is cut, never read as ended cleanly
         inner.cancel(keptCause(cause))
@@ -215,12 +218,21 @@ internal class CountedOutput(
 
     private val dropped = kotlinx.io.Buffer()
 
-    /** The handler wrote something after [detach]; read once it stopped. */
+    /** The handler ended its response ([flushAndClose]) after [detach], and nothing it does then takes from it. */
+    @kotlin.concurrent.Volatile private var ended = false
+
+    /** The handler wrote more after [detach], or failed its response; read once it stopped. */
     @kotlin.concurrent.Volatile private var lost = false
 
+    /** On a write or a failure after [detach]: the response is not whole, unless the handler had ended it before. */
+    private fun cutShort() {
+        if (!ended) lost = true
+    }
+
     /**
-     * Once a handler returned without a failure and [detached] is set: its response had begun before, and nothing of it was
-     * lost since, so it is as whole as any response of a handler that returned.
+     * Once a handler returned without a failure and [detached] is set: its response had begun before, and since then the
+     * handler neither wrote more of it nor failed it (content short of its declared length, a source that broke), so it is as
+     * whole as any response of a handler that returned.
      */
     val keptWhole: Boolean get() = !lost && (handed > 0 || unflushed > 0)
 

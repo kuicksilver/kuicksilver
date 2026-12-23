@@ -10,19 +10,27 @@ import io.ktor.server.application.Application
 import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.receiveText
+import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.ktor.network.connectTcp
+import io.kuicksilver.ktor.server.h1.bodyReadForTest
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withTimeout
+import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -36,10 +44,24 @@ import kotlin.time.Duration.Companion.seconds
 class ServerH1MalformedChunkTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
+    @AfterTest fun resetHook() {
+        bodyReadForTest = null
+    }
+
     private val routes: Application.() -> Unit = {
         routing {
             post("/ignore") { awaitCancellation() } // reads nothing, writes nothing
             post("/read") { call.respondText(call.receiveText()) }
+            // the content reads the body once it has begun; the call goes on as if nothing had happened when that fails
+            post("/begin") {
+                runCatching {
+                    call.respondBytesWriter(contentLength = call.parameters["length"]?.toLong()) {
+                        writeStringUtf8("begun")
+                        flush()
+                        call.receiveText()
+                    }
+                }
+            }
         }
     }
 
@@ -58,6 +80,29 @@ class ServerH1MalformedChunkTest {
             assertEquals("", got, "an answer to a request the client cut short")
         }
 
+    /**
+     * The handler of a response that had begun meets the broken body in its content, and its call ends before the pipeline
+     * sees how the read ended (held here): the response is cut, short of its last chunk or of its length, and the connection
+     * ends with a failure, not with a clean close over it (RFC 9112 section 8).
+     */
+    @Test fun negative_aResponseBegunBeforeTheMalformedChunkIsCutWhenItsHandlerReturns() {
+        for (path in listOf("/begin", "/begin?length=100")) {
+            bodyReadForTest = { awaitCancellation() } // until the handler's end stops the read
+            connected { r, w ->
+                w.writeStringUtf8("POST $path HTTP/1.1\r\nHost: s\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello")
+                w.flush()
+                val got = StringBuilder()
+                r.readInto(got) { "begun" in got }
+                w.writeStringUtf8("XX")
+                w.flush()
+                val end = runCatching { r.readInto(got) { false } }.exceptionOrNull()
+                assertTrue("\r\n0\r\n" !in got && "400" !in got, "$path: more came after what was begun: '$got'")
+                assertNotNull(end, "$path: the cut response ended cleanly: '$got'")
+                assertFalse(end is TimeoutCancellationException, "$path: the connection did not end")
+            }
+        }
+    }
+
     private fun assertBadRequestThenClose(got: String) {
         assertTrue(got.startsWith("HTTP/1.1 400 Bad Request\r\n"), "no 400: '$got'")
         val head = got.substringBefore("\r\n\r\n")
@@ -72,49 +117,57 @@ class ServerH1MalformedChunkTest {
         body: String,
         halfClose: Boolean,
         check: (String) -> Unit,
-    ) = serverTest {
-        val server =
-            embeddedServer(Kuicksilver, configure = {
-                connector {
-                    host = "127.0.0.1"
-                    port = 0
-                }
-            }, module = routes)
-        server.startSuspend(false)
-        val selector = SelectorManager(Dispatchers.IO)
-        try {
-            val port =
-                server.engine
-                    .resolvedConnectors()
-                    .first()
-                    .port
-            val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
-            try {
-                val w = socket.openWriteChannel(autoFlush = true)
-                val r = socket.openReadChannel()
-                w.writeStringUtf8("POST $path HTTP/1.1\r\nHost: s\r\nTransfer-Encoding: chunked\r\n\r\n$body")
-                w.flush()
-                if (halfClose) w.flushAndClose()
-                val got = StringBuilder()
-                val b = ByteArray(8192)
-                val end =
-                    runCatching {
-                        withTimeout(20.seconds) {
-                            while (true) {
-                                val n = r.readOrFail(b)
-                                if (n < 0) break
-                                got.append(b.decodeToString(0, n))
-                            }
-                        }
-                    }.exceptionOrNull()
-                assertEquals(null, end, "the connection did not end cleanly after: '$got'")
-                check(got.toString())
-            } finally {
-                socket.close()
-            }
-        } finally {
-            selector.close()
-            server.stop(100, 500)
+    ) = connected { r, w ->
+        w.writeStringUtf8("POST $path HTTP/1.1\r\nHost: s\r\nTransfer-Encoding: chunked\r\n\r\n$body")
+        w.flush()
+        if (halfClose) w.flushAndClose()
+        val got = StringBuilder()
+        val end = runCatching { r.readInto(got) { false } }.exceptionOrNull()
+        assertEquals(null, end, "the connection did not end cleanly after: '$got'")
+        check(got.toString())
+    }
+
+    /** Adds what comes to [got] until [enough], or the connection's end. */
+    private suspend fun ByteReadChannel.readInto(
+        got: StringBuilder,
+        enough: () -> Boolean,
+    ) = withTimeout(20.seconds) {
+        val b = ByteArray(8192)
+        while (!enough()) {
+            val n = readOrFail(b)
+            if (n < 0) break
+            got.append(b.decodeToString(0, n))
         }
     }
+
+    /** Runs [block] with a connection to a server with [routes]. */
+    private fun connected(block: suspend (ByteReadChannel, ByteWriteChannel) -> Unit) =
+        serverTest {
+            val server =
+                embeddedServer(Kuicksilver, configure = {
+                    connector {
+                        host = "127.0.0.1"
+                        port = 0
+                    }
+                }, module = routes)
+            server.startSuspend(false)
+            val selector = SelectorManager(Dispatchers.IO)
+            try {
+                val port =
+                    server.engine
+                        .resolvedConnectors()
+                        .first()
+                        .port
+                val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                try {
+                    val w = socket.openWriteChannel(autoFlush = true)
+                    block(socket.openReadChannel(), w)
+                } finally {
+                    socket.close()
+                }
+            } finally {
+                selector.close()
+                server.stop(100, 500)
+            }
+        }
 }

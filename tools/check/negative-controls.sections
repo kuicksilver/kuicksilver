@@ -2,6 +2,7 @@
 # name (tools/check/negative-controls.py; --update writes docs/spec/threat-model-controls.md and the count lines from it).
 3.20 negative_2xxToConnectIsAnswered501
 3.20 negative_2xxToConnectReports501
+3.20 negative_aBegunResponseItsHandlerFailsIsCutWhenTheHandlerReturns
 3.17 negative_aBidiStreamBelowTheConnectStreamIsNoneOfTheSessions
 3.2 negative_aBlackoutEndingJustAfterAProbeLeavesTheOtherGroupItsShare
 3.20 negative_aBodyCancelledWithAJobsCancellationKeepsTheCause
@@ -216,6 +217,7 @@
 3.20 negative_aResetTheReadGetsKeepsTheBytesReceivedBefore
 3.4 negative_aResetToThePreferredAddressIsRecognised
 3.20 negative_aResponseBegunBeforeTheBodyBrokeIsCutWhereItStood
+3.20 negative_aResponseBegunBeforeTheMalformedChunkIsCutWhenItsHandlerReturns
 3.1 negative_aResponseBeyondTheAmplificationBudgetWaitsForMoreBytes
 3.22 negative_aResponseCutAfterItsFirstBytesEndsTheConnectionWithItsFailure
 3.23 negative_aResponseHeadAboveTheListSizeIsResetBeforeItsFailureWakesAnyone

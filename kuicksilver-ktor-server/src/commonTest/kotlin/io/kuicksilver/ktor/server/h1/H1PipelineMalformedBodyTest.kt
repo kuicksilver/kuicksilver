@@ -339,6 +339,75 @@ class H1PipelineMalformedBodyTest {
             }
         }
 
+    /**
+     * A handler that fails its begun response over the failure of its read, and returns, has said that the response is not
+     * whole: it is cut, as if the body had not broken. With the close as its only end (RFC 9112 section 6.3 item 8) a clean end
+     * would pass it for complete (section 8), and a declared length would be left short.
+     */
+    @Test fun negative_aBegunResponseItsHandlerFailsIsCutWhenTheHandlerReturns() =
+        runTest {
+            val toTheClose = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"
+            val declared = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n"
+            val cases =
+                listOf<Triple<String, String, suspend H1RequestScope.(DeclaredLengthOutput, Throwable) -> Unit>>(
+                    Triple("closes it with a cause", toTheClose) { _, read -> output.close(read) },
+                    Triple("cancels it", toTheClose) { _, _ -> output.cancel(IOException("the application gave up")) },
+                    Triple("cancels it, then ends it", toTheClose) { _, read ->
+                        output.cancel(read)
+                        output.flushAndClose()
+                    },
+                    Triple("ends it short of its length", declared) { content, _ -> runCatching { content.flushAndClose() } },
+                    Triple("closes its content with a cause", declared) { content, read -> content.close(read) },
+                    Triple("writes past its length", declared) { content, _ ->
+                        runCatching {
+                            content.writeStringUtf8("x".repeat(100))
+                            content.flush()
+                        }
+                    },
+                )
+            for ((what, head, reaction) in cases) {
+                val received = Job()
+                val seen =
+                    malformedUnder(
+                        // the fault comes once the client has what was begun
+                        fault = { text ->
+                            while (text.length < head.length + 5) yield()
+                            received.complete()
+                        },
+                    ) { request ->
+                        request.release()
+                        output.writeStringUtf8(head)
+                        val content = DeclaredLengthOutput(output, 100)
+                        content.writeStringUtf8("begun")
+                        content.flush()
+                        reaction(content, readToTheFault())
+                    }
+                assertTrue(received.isCompleted, "$what: the response did not begin: '${seen.text}'")
+                assertEquals(head + "begun", seen.text, what)
+                assertNotNull(seen.failure, "$what: the cut response ended cleanly, as if whole")
+            }
+        }
+
+    /** What a handler does to a response it has ended changes nothing: one ended before or after the body broke is whole. */
+    @Test fun aResponseItsHandlerEndedStaysWholeWhateverFollows() =
+        runTest {
+            val whole = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+            for (endedFirst in listOf(true, false)) {
+                val seen =
+                    brokenChunkUnder { request ->
+                        request.release()
+                        output.writeStringUtf8(whole)
+                        output.flush()
+                        if (endedFirst) output.flushAndClose()
+                        readToTheFault()
+                        if (!endedFirst) output.flushAndClose()
+                        output.cancel(IOException("a cleanup after the end"))
+                    }
+                assertEquals(whole, seen.text, "ended first: $endedFirst")
+                assertNull(seen.failure, "ended first: $endedFirst: the response did not end cleanly")
+            }
+        }
+
     /** The handler wrote nothing yet (it neither read the body nor answered): the 400 is the answer, then a clean end. */
     @Test fun negative_aMalformedBodyBeforeAnyResponseGets400() =
         runTest {
