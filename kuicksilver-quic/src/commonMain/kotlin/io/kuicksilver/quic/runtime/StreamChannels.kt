@@ -99,6 +99,7 @@ internal class StreamInput(
                 pendingCause?.let { if (buffer.size >= min) return@withContext true else throw failNow(it) }
                 var pulled = 0
                 var touched = false
+                stream.noteEarly() // before the bytes: the core may forget the stream with the last of them
                 // what is taken from the core leaves its flow-control window: never past [readLimit] (a stream offset), unless
                 // the reader asks for those bytes itself
                 val limit = maxOf(readLimit, takenTotal - buffer.size + min)

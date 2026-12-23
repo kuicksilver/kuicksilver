@@ -1679,6 +1679,71 @@ class EarlyDataTest {
             }
         }
 
+    /**
+     * RFC 8470 section 3: every request in early data that is not safe to repeat waits for the handshake, or gets 425, also
+     * next to a safe one that runs at once.
+     */
+    @Test fun negative_everyUnsafeEarlyRequestIsGated(): Unit =
+        runBlocking {
+            for (policy in listOf(Http3EarlyDataPolicy.WaitForHandshake(), Http3EarlyDataPolicy.Reject425())) {
+                val waits = policy is Http3EarlyDataPolicy.WaitForHandshake
+                Fixture(policy).use { f ->
+                    withTimeout(20.seconds) {
+                        f.start()
+                        f.warmUp()
+                        f.last = null
+                        val released = AtomicInt(0)
+                        f.holdServerFlightUntil { released.load() == 1 }
+                        val serverAnswers = checkNotNull(f.net.drop)
+                        val c = f.connectEarly()
+                        val raw = RawPeer(c.quic)
+
+                        fun request(
+                            id: Long,
+                            method: String,
+                        ) = raw.headers(
+                            id,
+                            listOf(":method" to method, ":scheme" to "https", ":authority" to "server.test", ":path" to "/"),
+                        )
+                        val unsafe = c.quic.openBidi()
+                        val safe = c.quic.openBidi()
+                        val kept =
+                            kotlin.concurrent.atomics.AtomicReference(
+                                emptyList<Triple<InetSocketAddress, InetSocketAddress, ByteArray>>(),
+                            )
+                        f.net.drop = { from, to, b ->
+                            serverAnswers(from, to, b) ||
+                                (to == f.server.localAddress).also { if (it) kept.store(kept.load() + Triple(from, to, b)) }
+                        }
+                        unsafe.output.writeFully(request(unsafe.id, "POST"))
+                        unsafe.output.flushAndClose()
+                        assertTrue(kept.load().isNotEmpty(), "the unsafe request left in 0-RTT")
+                        f.net.drop = serverAnswers
+                        safe.output.writeFully(request(safe.id, "GET"))
+                        safe.output.flushAndClose()
+                        awaitCondition("the later request served") { f.last?.method == "GET" }
+                        assertTrue(f.last!!.early)
+                        for ((from, to, b) in kept.load()) f.net.deliver(from, to, b)
+                        if (waits) {
+                            awaitCondition("the unsafe request held") { f.heldEarly == 1 }
+                            assertFalse(
+                                f.accepted
+                                    .last()
+                                    .quic.isHandshakeComplete,
+                            )
+                            assertEquals(0, f.executions.load(), "not before the handshake")
+                        }
+                        released.store(1)
+                        c.quic.awaitHandshake()
+                        assertTrue(unsafe.input.readAllBytes().isNotEmpty(), "answered: 200 after the handshake, or 425")
+                        assertEquals(if (waits) 1 else 0, f.executions.load())
+                        assertEquals(if (waits) "POST" else "GET", f.last!!.method)
+                        assertTrue(!waits || f.last!!.handshakeDone)
+                    }
+                }
+            }
+        }
+
     @Test fun reject425PolicyAndOneRetry(): Unit =
         runBlocking {
             Fixture(Http3EarlyDataPolicy.Reject425()).use { f ->

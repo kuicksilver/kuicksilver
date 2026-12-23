@@ -27,8 +27,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>119 controls in 45 test classes</summary>
+<details><summary>122 controls in 47 test classes</summary>
 
+- `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
 - `CidGapsTest`: `negative_allowMultipleIssuesUpToThePeerLimit`, `negative_preferredAddressCidIsAdoptedOnceWithinTheLimit`, `negative_retiredLocalIdsLeaveTheRegistryAtTheCap`, `negative_retirementBacklogBoundary`
@@ -61,6 +62,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `QuicSniTest`: `negative_aHotSetOfAnswersSurvivesManyOthers`, `negative_answersNeverEvictTheBaseConfigurationsContexts`, `negative_selectionsThatAreNeverAppliedLeakNoContext`, `negative_theAnswerCacheIsBounded`
 - `ReassemblerTest`: `negative_bufferSizesStayWithinOneBufferAtTheBoundOfTheWindow`
 - `RefusalReportTest`: `negative_aFloodOfRefusalsIsBoundedPerSecond`, `negative_anUnknownVersionIsNotReported`, `negative_noListenerKeepsNothing`
+- `ReloadIdentityQuicTest`: `negative_aClosedIdentityFailsOnlyNewHandshakes`
 - `ResumptionBackoffTest`: `negative_theHostListIsBounded`
 - `RetiredFinalSizesTest`: `negative_keepsNoMoreThanItsBoundAndForgetsTheOldestFirst`, `negative_removedStreamsAreForgottenAndTheRestKeepTheirAge`, `negative_removingEverythingLeavesAnEmptyRecordThatStillWorks`
 - `SendReleasedTest`: `negative_anUnreadStreamHoldsNothingPastItsCredit`
@@ -215,9 +217,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-8"></a>3.8 0-RTT and replay
 
-<details><summary>21 controls in 13 test classes</summary>
+<details><summary>24 controls in 14 test classes</summary>
 
-- `EarlyDataTest`: `negative_qpackCapacityChangedAfter0RttIsDecoderStreamError`, `negative_settingsIncompatibleWithTheStoredOnesAreSettingsError`, `negative_webTransportFlowControlLoweredAfter0RttIsSettingsError`
+- `EarlyDataTest`: `negative_everyUnsafeEarlyRequestIsGated`, `negative_qpackCapacityChangedAfter0RttIsDecoderStreamError`, `negative_settingsIncompatibleWithTheStoredOnesAreSettingsError`, `negative_webTransportFlowControlLoweredAfter0RttIsSettingsError`
 - `QuicEarlyDataTest`: `negative_renewedTicketWithoutEarlyDataCarriesNo0Rtt`
 - `QuicSniApiTest`: `negative_zeroRttRejectedUnderAnotherIdentity`
 - `QuicSniTest`: `negative_overrideWithClientCertificatesGetsNoTicketsAndNo0Rtt`
@@ -227,6 +229,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `StoredSettingsTest`: `negative_aDefaultTheServerNowRestrictsIsIncompatible`, `negative_lowerChangedOrOmittedIsIncompatible`, `negative_qpackCapacityChangeIsDecoderStreamErrorOthersSettingsError`
 - `test_early.c`: `negative_quic_early_data_rejected_after_hello_retry_request`, `negative_quic_renewed_ticket_without_early_data_refuses_0rtt`, `negative_quic_sni_override_without_early_data_refuses_0rtt`, `negative_session_set_again_drops_the_early_copy`
 - `WebTransportFlowControlTest`: `negative_serverTicketsBindTheFlowControlValues`
+- `ZeroRttApiTest`: `negative_earlyDataReadBeforeItsEventSaysSo`, `negative_everyStreamWithEarlyDataSaysSo`
 - `ZeroRttInvariantControlsTest`: `negative_serverProcessingRejectedZeroRttIsCaught`
 - `ZeroRttReplayRegisterTest`: `negative_noReplayGetsThroughAGrowth`, `negative_replayAcrossRotationAfterIdleStripeRefused`
 - `ZeroRttTest`: `negative_resetStreamAtIsPartOfTheEarlyDataContext`

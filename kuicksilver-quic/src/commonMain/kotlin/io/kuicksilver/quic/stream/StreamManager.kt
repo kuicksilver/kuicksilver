@@ -198,7 +198,7 @@ internal class StreamManager(
         if (streams.containsKey(id)) early += id
     }
 
-    fun receivedEarly(id: Long): Boolean = id in early
+    fun receivedEarly(id: Long): Boolean = early.isNotEmpty() && id in early // asked per read: no boxed ID without 0-RTT
 
     /**
      * Bytes [id] could still send now without waiting for a MAX_STREAM_DATA or MAX_DATA: the smaller of its own and the

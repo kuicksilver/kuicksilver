@@ -919,6 +919,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.nega
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_acceptedZeroRttReleasesTheEarlyControlCopy
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_answerBetweenTheDeadlineReadsStillGetsTheDeadline
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_encoderInstructionsForADroppedGenerationFailTheConnection
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_everyUnsafeEarlyRequestIsGated
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_qpackCapacityChangedAfter0RttIsDecoderStreamError
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_rejectedZeroRttLeavesNoHeaderState
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.negative_rejectionWithFewerUniStreamsDuringTheAttemptGetsTheDeadline
@@ -5594,6 +5595,8 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NegotiatedVersionTest.aS
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NegotiatedVersionTest.aServersEarlyConnectionHasItsVersionBeforeTheHandshakeCompleted
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NegotiatedVersionTest.aVersionNegotiationRestartReportsTheVersionItRestartedIn
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NegotiatedVersionTest.compatibleNegotiationFromV1ToV2
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NegotiatedVersionTest.negative_alpnOfAConnectionLostInTheHandshakeStaysNull
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NegotiatedVersionTest.negative_alpnReadDuringTheHandshakeNeverAsksTheTlsSession
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NegotiatedVersionTest.v1Only
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NegotiatedVersionTest.v2Negotiated
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.NetworkMigratorTest.closeBeforeSwitchAbandonsTheMigration
@@ -5685,6 +5688,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ReadAheadTest.readsInPie
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ReceiveAbortedTest.aResetBeforeTheQuestionIsSeenToo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ReceiveAbortedTest.aResetCompletesItWithTheReset
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ReceiveAbortedTest.negative_aFinIsNoAbort
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ReloadIdentityQuicTest.negative_aClosedIdentityFailsOnlyNewHandshakes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ReloadIdentityQuicTest.negative_earlyDataOfTicketFromBeforeReloadRefused
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ReloadIdentityQuicTest.newQuicHandshakeSeesReloadedLeaf
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.RuntimeRobustnessTest.aFullSocketIsWaitedOnOncePerFlush
@@ -5771,9 +5775,11 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.earlyData
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.earlyStreamResetBeforeTheAnswerHasItsSizeOnAccept
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.earlyStreamResetThroughARetryHasItsSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.keysOfResumedConnectionsAreFreed
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_earlyDataReadBeforeItsEventSaysSo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_earlyStreamResetBeforeARejectionFailsItsSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_earlyStreamResetThenConnectionLossFailsItsSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_earlyStreamResetThroughARetryThenARejectionFailsItsSize
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_everyStreamWithEarlyDataSaysSo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_rejectedEarlyStreamsResetAndNeverAcknowledgedFailAndGo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_sendStoppedWatcherOfARejectedStreamEnds
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.rejectedZeroRttFailsEarlyStreamsAndTheConnectionGoesOn
@@ -6669,6 +6675,8 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.hands
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.initialWhileAcceptQueueFullIsRefusedStatelessly
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.maxConnectionLifetimeClosesWithNoError
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.maxConnectionsPerIpDrops
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_aFailedSetUpDoesNotStopTheBatch
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_admitRetryForValidatedAttemptRejected
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_inflightHandshakeRetry
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.AdmissionTest.negative_initialQueueCap

@@ -182,6 +182,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC and HTTP/3, 0-RTT: `QuicStream.receivedEarly` is true for every stream with data from 0-RTT packets once that data
+  can be read, so every HTTP/3 request in early data that is not safe to repeat waits for the handshake, or gets 425, as
+  `Http3EarlyDataPolicy` says (RFC 8470 section 3, RFC 9846 section 8).
 - QUIC: `QuicConnection.negotiatedAlpn` may be read from any thread at any time, as its other properties: it is null until
   the handshake settled it, and then stays, also after the connection closed. Read during the handshake (through
   `ConnectionInfo.connection` of `ConnectionListener.onOpened`), it asked the TLS session, which belongs to the endpoint's

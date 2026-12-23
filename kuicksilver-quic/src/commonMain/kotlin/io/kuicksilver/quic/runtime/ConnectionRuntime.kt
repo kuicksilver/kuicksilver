@@ -937,7 +937,7 @@ internal class ConnectionRuntime(
                 is ConnectionEvent.StreamOpened -> {
                     accepted.trySend(
                         stream(e.id).also {
-                            it.receivedEarly = core.streamReceivedEarly(e.id)
+                            it.noteEarly()
                             it.handOut.store(StreamRuntime.QUEUED)
                         },
                     )
@@ -947,6 +947,7 @@ internal class ConnectionRuntime(
                     wrapper(e.id)?.let {
                         it.noteReceived(core.streamHighestReceived(e.id))
                         it.updateReceivedAll()
+                        it.noteEarly()
                         it.signalReadable()
                     }
                 }

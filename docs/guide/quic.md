@@ -389,7 +389,8 @@ after the first `connect` usually finds none and does a full handshake (`earlyDa
   still want. `Http3Connection.request` does that itself for its early requests. If the server chose another ALPN, or
   `EarlyDataState.Required` was asked for, the connection closes with `QuicException.ConnectionLost.ZeroRttRejected`.
 - **Server side.** With `acceptEarlyData = true`, `accept()` returns a connection as soon as its 0-RTT is accepted, so the
-  application can answer in 0.5-RTT. `QuicStream.receivedEarly` marks streams whose data came in 0-RTT.
+  application can answer in 0.5-RTT. `QuicStream.receivedEarly` marks streams whose data came in 0-RTT;
+  read it once you have read the data, as a stream can be accepted before any of it arrived.
   `earlyDataContext` binds application settings into tickets, and `Http3Endpoint` puts its SETTINGS there.
 - **Client certificates.** A server that asks for client certificates cannot accept 0-RTT: building a
   `QuicServerConfig` with `acceptEarlyData = true` and a `clientAuth` other than `None` throws `IllegalArgumentException`
