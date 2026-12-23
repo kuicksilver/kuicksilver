@@ -7333,6 +7333,11 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.sen
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.staleBlockedIsAnsweredOncePerRtt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.staleDataBlockedIsAnsweredWithTheCurrentMaxData
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.staleStreamDataBlockedIsAnsweredWithTheCurrentMaxStreamData
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.aLostFinNeedsNoCredit
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.negative_aFinWhoseCopyWasAcknowledgedIsNotSentAgain
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.negative_anAcknowledgedFinIsNotSentAgain
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.negative_anAcknowledgedFinLeavesNoScheduledStream
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.LostFinTest.negative_lostBytesOfAStreamWhoseFinArrivedGoWithoutIt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.ReassemblerTest.aFrameAtTheReadOffsetIsTakenAtTheGapLimit
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.ReassemblerTest.aSmallStreamGetsASmallWindow
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.ReassemblerTest.drainedLargeWindowShrinks

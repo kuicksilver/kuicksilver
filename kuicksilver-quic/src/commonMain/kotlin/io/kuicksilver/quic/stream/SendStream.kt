@@ -99,6 +99,13 @@ internal class SendStream(
     var finAcked: Boolean = false
         private set
 
+    /**
+     * The FIN has to go out, for the first time or again after a loss. Never once it was acknowledged, also when it was queued
+     * again before the acknowledgment came: RFC 9000 section 3.3, "A sender MUST NOT send any of these frames from a terminal
+     * state ("Data Recvd" or "Reset Recvd")".
+     */
+    private val finDue: Boolean get() = finQueued && !finSent && !finAcked
+
     /** Bytes still buffered (not yet released by acknowledgement). */
     var buffered: Long = 0
         private set
@@ -173,7 +180,7 @@ internal class SendStream(
         ) {
             return false
         }
-        return lostCount > 0 || sentEnd < written || (finQueued && !finSent)
+        return lostCount > 0 || sentEnd < written || finDue
     }
 
     fun enqueue(
@@ -232,7 +239,7 @@ internal class SendStream(
                 finQueued && e == written
             return out.length > 0
         }
-        if (finQueued && !finSent) {
+        if (finDue) {
             out.offset = written
             out.length = 0
             out.fin = true

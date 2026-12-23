@@ -14,8 +14,8 @@ import kotlin.test.assertTrue
 /**
  * [SendStream] against a byte-level model of RFC 9000 section 3.1 and 13.3: whatever order writes, sends, acknowledgements and
  * losses come in, the next range is the lowest lost byte run (never with a FIN) or else new data, the bytes handed out are the
- * bytes written, only unacknowledged bytes are resent, the buffer releases exactly the acknowledged prefix, and the stream is
- * "Data Recvd" exactly when every byte and the FIN are acknowledged.
+ * bytes written, only what is unacknowledged is resent (the FIN too), the buffer releases exactly the acknowledged prefix, and the
+ * stream is "Data Recvd" exactly when every byte and the FIN are acknowledged.
  */
 class SendStreamModelTest {
     private class Model {
@@ -31,6 +31,9 @@ class SendStreamModelTest {
         var finEverSent = false
         var finAcked = false
         var everWritten = false
+
+        /** The FIN has to go, for the first time or again: section 3.3 allows none once it was acknowledged. */
+        val finDue: Boolean get() = finQueued && !finSent && !finAcked
     }
 
     private class Sent(
@@ -86,7 +89,7 @@ class SendStreamModelTest {
             } else if (m.sentEnd < m.data.size) {
                 val end = minOf(m.data.size, m.sentEnd + max)
                 Triple(m.sentEnd, end - m.sentEnd, m.finQueued && end == m.data.size)
-            } else if (m.finQueued && !m.finSent) {
+            } else if (m.finDue) {
                 Triple(m.data.size, 0, true)
             } else {
                 null
@@ -142,7 +145,7 @@ class SendStreamModelTest {
         m: Model,
     ) {
         assertEquals(m.lost.isNotEmpty(), s.hasRetransmit, "retransmission queue ${m.lost}")
-        assertEquals(m.lost.isNotEmpty() || m.sentEnd < m.data.size || (m.finQueued && !m.finSent), s.hasPending, "pending")
+        assertEquals(m.lost.isNotEmpty() || m.sentEnd < m.data.size || m.finDue, s.hasPending, "pending")
         assertEquals(m.released.toLong(), s.releasedUpTo)
         assertEquals((m.data.size - m.released).toLong(), s.buffered)
         assertEquals(m.sentEnd.toLong(), s.sentEnd)
