@@ -643,13 +643,15 @@ public class TlsConnection private constructor(
      * The last this side says when [start] gives the connection up for [failure] (null: its context ended with the handshake).
      * RFC 9846 section 6.1: "Each party MUST send a "close_notify" alert before closing its write side of the connection,
      * unless it has already sent some error alert"; for a handshake cancelled "for some reason unrelated to a protocol
-     * failure", user_canceled before it. OpenSSL has no call for either during a handshake, so what can be sent depends on
-     * where it stopped:
+     * failure", user_canceled before it. OpenSSL has no call for either during a handshake, so what is sent depends on where
+     * it stopped:
      * - the certificate's verdict is awaited: the verdict becomes a refusal with internal_error, OpenSSL's to send;
      * - what this side writes is still plaintext: the records are written here ([closureRecords]);
-     * - the handshake completed: internal_error where OpenSSL can send one (`ksl_tcp_abort`);
-     * - elsewhere (the handshake keys are in use, or a record is half written) nothing: the transport fails instead of
-     *   ending ([mayEndTransport]).
+     * - the handshake keys are in use, or a record is half written: nothing can be sent;
+     * - the handshake completed: internal_error where OpenSSL can send one (`ksl_tcp_abort`). From a TLS 1.3 client and a
+     *   TLS 1.2 server it can send close_notify alone, which is withheld: a peer whose handshake succeeded reads a complete,
+     *   empty stream in it, from a side that failed or never took the connection into use.
+     * Where nothing is sent the transport fails instead of ending ([mayEndTransport]).
      * What ksl still holds goes out first: it needs the room, and the peer the bytes before the alert. A refusal whose own
      * alert was cut short ([refuse]) is not tried again.
      */
@@ -1709,12 +1711,13 @@ public class TlsConnection private constructor(
          * [TlsException.Verify], [TlsException.AlertReceived], or [TlsException.Protocol] (also after
          * [TlsConfig.handshakeTimeout]). On failure `transportOut` ends behind what RFC 9846 section 6.1 asks for: the
          * alert, or for a call that is cancelled or runs out its deadline while the handshake is in plaintext,
-         * user_canceled and close_notify. Where OpenSSL can send neither, `transportOut` is cancelled with a
-         * [TlsException] instead: reset the transport then, so that the server does not take the end for a complete stream.
-         * That is so under TLS 1.3 from the ServerHello on, a certificate under verification excepted, also once the
-         * handshake had completed (a server refused for its pins over a trust OpenSSL verifies, a [TofuStore] that fails);
-         * under TLS 1.2 from this side's ChangeCipherSpec to the end of the handshake. The wait for room on `transportOut`
-         * is bounded: a server that reads nothing gets the failed transport.
+         * user_canceled and close_notify. Elsewhere `transportOut` is cancelled with a [TlsException] instead: reset the
+         * transport then, so that the server does not take the end for a complete stream. That is so where OpenSSL can send
+         * neither: under TLS 1.3 from the ServerHello to the end of the handshake, a certificate under verification excepted,
+         * and under TLS 1.2 from this side's ChangeCipherSpec to there. It is so too under TLS 1.3 once the handshake had
+         * completed (a server refused for its pins over a trust OpenSSL verifies, a [TofuStore] that fails): OpenSSL can
+         * send close_notify there and no alert, and close_notify alone would tell the server of a complete, empty stream.
+         * The wait for room on `transportOut` is bounded: a server that reads nothing gets the failed transport.
          */
         public suspend fun client(
             transportIn: ByteReadChannel,

@@ -277,11 +277,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   same holds when the alert is cut short.
 - TLS over TCP: a handshake given up says so (RFC 9846 section 6.1): when its deadline passes or its caller is cancelled,
   the peer gets `user_canceled` and `close_notify` while the handshake is in plaintext, `internal_error` while the
-  certificate is under verification or, once the handshake completed, where OpenSSL can send an alert (a TLS 1.3 server, a
-  TLS 1.2 client); a `TofuStore` that fails is reported the same way. Where OpenSSL can send nothing (under TLS 1.3 from the
-  ServerHello on) `transportOut` is cancelled and its owner resets the transport. The transport ended in order with neither
-  an alert nor `close_notify` in all of these cases. The end waits for room on the transport for 1 s at most, and
-  `Socket.tls` reads what the peer still sends before it closes unless the deadline passed waiting for a silent peer.
+  certificate is under verification or, once the handshake completed, from a TLS 1.3 server and a TLS 1.2 client; a
+  `TofuStore` that fails is reported the same way. In the other states `transportOut` is cancelled and its owner resets the
+  transport: between the ServerHello and the end of a TLS 1.3 handshake, and between this side's ChangeCipherSpec and the
+  end of a TLS 1.2 one, OpenSSL can send nothing; from a TLS 1.3 client and a TLS 1.2 server whose handshake completed it
+  can send `close_notify` but no alert, and that alone would tell the peer of a complete, empty stream. The transport ended
+  in order with neither an alert nor `close_notify` in all of these cases. The end waits for room on the transport for 1 s
+  at most, and `Socket.tls` reads what the peer still sends before it closes unless the deadline passed waiting for a
+  silent peer.
 - TLS over TCP: a peer's `close_notify` after a `user_canceled` (RFC 9846 section 6.1) ends `TlsConnection.input` cleanly
   under TLS 1.3, and a handshake it cancels fails with a message that says so; both were reported as a truncation.
 - TLS over TCP: what the peer sent before this side's writes failed stays readable: `TlsConnection.input` delivers it, then
