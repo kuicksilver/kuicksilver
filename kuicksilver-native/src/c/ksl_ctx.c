@@ -127,20 +127,27 @@ static int ticket_cb(SSL *ssl, unsigned char key_name[16], unsigned char iv[EVP_
     ksl_ssl *s = SSL_get_ex_data(ssl, 1);
     ksl_ctx *c = s->owner;
     const uint8_t *k = NULL;
-    if (!c->ticket_keys && !c->ticket_rotate)
+    /* the ticket ksl_tcp_refuse asked for is built and never sent (abort_ticket_ext_cb fails its message after this callback). It
+       needs a key whatever the context has: without one OpenSSL skips the message, and the alert with it */
+    int refusing = enc && s->abort_alert;
+    if (!c->ticket_keys && !c->ticket_rotate && !refusing)
         return 0; /* an override context without keys: no ticket (TLS 1.3 sends none), none decrypts */
     /* KSL_OPT_NUM_TICKETS 0: tickets only from ksl_ssl_new_session_ticket (after Kotlin's pin verdict); 0 here makes TLS 1.3 send none, so a
        ticket can never precede the verdict, whatever count the SSL carries. TLS 1.2 issues its ticket inside the handshake, before any
        verdict: 0 sends an empty one, so no 1.2 session is resumable. SSL_OP_NO_TICKET would switch TLS 1.3 to stateful tickets, which
        need the server cache ksl keeps off. */
-    if (enc && c->num_tickets == 0 && (SSL_version(ssl) < TLS1_3_VERSION || !s->ticket_authorized))
+    if (enc && !refusing && c->num_tickets == 0 && (SSL_version(ssl) < TLS1_3_VERSION || !s->ticket_authorized))
         return 0;
-    if (enc && s->skip_ticket)
+    if (enc && !refusing && s->skip_ticket)
         return 0; /* ticket_gen_cb: the session's authentication window or leaf has no time left */
     /* the process's generated keys are looked up now (rotated when due): a context lives as long as its server configuration */
     uint8_t gk[80];
     int current = 0;
-    if (c->ticket_rotate) {
+    if (refusing) {
+        if (RAND_bytes(gk, sizeof gk) != 1)
+            return -1;
+        k = gk;
+    } else if (c->ticket_rotate) {
         int r = ksl_default_ticket_key(c->ticket_rotate, enc ? NULL : key_name, gk, &current);
         if (r <= 0) {
             OPENSSL_cleanse(gk, sizeof gk);
@@ -269,8 +276,10 @@ static int ticket_gen_cb(SSL *ssl, void *arg) {
     (void)arg;
     ksl_ssl *s = SSL_get_ex_data(ssl, 1);
     SSL_SESSION *sess = SSL_get0_session(ssl);
-    if (!s || !sess || s->abort_alert)
+    if (!s || !sess || s->abort_alert == SSL_AD_INTERNAL_ERROR)
         return 0; /* 0: OpenSSL fails the NewSessionTicket with internal_error (ksl_tcp_abort) */
+    if (s->abort_alert)
+        return 1; /* another alert: the ticket's extensions fail it (abort_ticket_ext_cb) */
     uint8_t data[KSL_TICKET_HEAD + sizeof s->early_ctx];
     uint32_t v = ticket_version(s, 1);
     int64_t not_after = 0;
@@ -415,7 +424,7 @@ static int server_name_cb(SSL *ssl, int *al, void *arg) {
     return SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name) ? SSL_TLSEXT_ERR_OK : SSL_TLSEXT_ERR_NOACK;
 }
 /* A client extension that is never sent: its callback runs while OpenSSL builds a TLS 1.2 ClientHello, before any of it is written,
-   and fails it with internal_error once ksl_tcp_abort asked for that (a renegotiation ClientHello). The type is from the Private Use
+   and fails it with the alert ksl_tcp_abort or ksl_tcp_refuse asked for (a renegotiation ClientHello). The type is from the Private Use
    range (RFC 9846 section 11: "Values with the first byte 255 (decimal) are reserved for Private Use"); OpenSSL refuses a server's
    answer to an extension the client did not send (RFC 9846 section 4.3).
    Registered only on a client context that allows TLS 1.2 (KSL_OPT_MIN_VERSION KSL_TLS1_2), the only one where it can matter: a
@@ -431,10 +440,21 @@ static int abort_ext_add_cb(SSL *ssl, unsigned int type, const unsigned char **o
     (void)arg;
     ksl_ssl *s = SSL_get_ex_data(ssl, 1);
     if (s && s->abort_alert) {
-        *al = SSL_AD_INTERNAL_ERROR;
+        *al = s->abort_alert;
         return -1;
     }
     return 0;
+}
+/* The same on a server, whose TLS 1.3 NewSessionTicket has extensions too: never sent, and it fails the message with the alert
+   ksl_tcp_refuse asked for. Registered for the ClientHello as well, only so that a client may send this type: OpenSSL refuses an
+   extension registered for other messages than the one it came in, and RFC 9846 section 4.2.2 wants a server to ignore the ones it
+   does not know. */
+static int abort_ticket_ext_cb(SSL *ssl, unsigned int type, unsigned int context, const unsigned char **out,
+                               size_t *outlen, X509 *x, size_t chainidx, int *al, void *arg) {
+    (void)context;
+    (void)x;
+    (void)chainidx;
+    return abort_ext_add_cb(ssl, type, out, outlen, al, arg);
 }
 /* A TCP client keeps every NewSessionTicket until ksl_ssl_get1_session hands it out: a server sends several (RFC 9846 appendix C.4:
    "at least as many tickets as the number of connections that a client might use"), and two that arrive in one read would leave
@@ -822,6 +842,13 @@ ksl_ctx *ksl_ctx_new(int role) {
     /* every server stamps its tickets (the flag byte of ticket_gen_cb) and checks them on resumption */
     if (role == KSL_SERVER)
         SSL_CTX_set_session_ticket_cb(c->ctx, ticket_gen_cb, ticket_dec_cb, NULL);
+    if (role == KSL_SERVER &&
+        SSL_CTX_add_custom_ext(c->ctx, KSL_ABORT_EXT_TYPE, SSL_EXT_CLIENT_HELLO | SSL_EXT_TLS1_3_NEW_SESSION_TICKET,
+                               abort_ticket_ext_cb, NULL, NULL, NULL, NULL) != 1) {
+        SSL_CTX_free(c->ctx);
+        free(c);
+        return NULL;
+    }
     /* the ticket key callback too, keys or not: without it OpenSSL would fall back to random keys of its own for this SSL_CTX, so a
        context without keys would issue and accept tickets, and an SNI override's keys would be ignored under a keyless base context
        (OpenSSL takes the callback from the session context). ticket_cb without keys issues no ticket, which RFC 9846 section 4.7.1

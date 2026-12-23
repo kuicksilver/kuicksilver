@@ -200,3 +200,10 @@ platforms, Windows). New function, no `KSL_OPT` or `KSL_GET` number. JNI
 Recount (2026-12-11): `ksl.h` declares 101 functions. The running totals above were counted by hand per entry and fell
 behind the header before the ICMP entries; no function was added after the last entry. Count the declarations of `ksl.h`
 for the next entry rather than adding to the last total.
+
+A peer refused after the handshake, additive under 7 (0.3.0): `ksl_tcp_refuse(ssl, alert)` ends an established TCP session
+that carried no application data with the fatal alert it is given, where `ksl_tcp_abort` can send one (a TLS 1.3 server, a
+TLS 1.2 client), else with `close_notify` (RFC 9846 sections 6.1 and 6.2); `alert` 0 asks for `close_notify`. On a server the
+alert comes from a custom extension of the NewSessionTicket, of the same private type as the client's and never sent. It is
+registered for the ClientHello too, because OpenSSL refuses a known extension in a message it was not registered for, and
+a client may send that type. JNI `KslNative.tcpRefuse`, Kotlin `Ksl.tcpRefuse`. `ksl.h` declares 102 functions.

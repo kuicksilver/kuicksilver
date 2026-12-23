@@ -273,6 +273,11 @@ internal object KslNative {
 
     @JvmStatic external fun tcpAbort(ssl: Long): Int
 
+    @JvmStatic external fun tcpRefuse(
+        ssl: Long,
+        alert: Int,
+    ): Int
+
     @JvmStatic external fun keyInitial(
         dcid: ByteArray,
         isServer: Int,

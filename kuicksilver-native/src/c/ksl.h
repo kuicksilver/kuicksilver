@@ -536,6 +536,12 @@ int ksl_tcp_shutdown(ksl_ssl *);
    when it has no room for them, no alert follows and the error message says so. The session is failed either way: it takes no more
    data and never sends close_notify. Additive in ABI 7. */
 int ksl_tcp_abort(ksl_ssl *);
+/* Refuses the peer of a session whose handshake completed and that carried no application data: sends the fatal `alert` (a TLS
+   AlertDescription, 1..255) where ksl_tcp_abort can send one, under the same conditions, else close_notify, so that the write side
+   never ends without either (RFC 9846 sections 6.1 and 6.2). 0 asks for close_notify at once (a caller that gives up on its own).
+   KSL_OK: the alert is queued; KSL_WANT_READ: close_notify is queued instead; either way drain it. KSL_ERROR: neither (a session not
+   established, one that failed already, no room). The session is failed after it. Additive in ABI 7. */
+int ksl_tcp_refuse(ksl_ssl *, int alert);
 
 /* --- packet protection keys --- */
 ksl_key *ksl_key_initial(const uint8_t *dcid, size_t len, int is_server, int direction, uint32_t version);

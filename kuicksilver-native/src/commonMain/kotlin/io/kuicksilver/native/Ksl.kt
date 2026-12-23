@@ -332,6 +332,16 @@ public expect object Ksl {
      */
     public fun tcpAbort(ssl: Long): Boolean
 
+    /**
+     * `ksl_tcp_refuse`: ends an established session that carried no application data with the fatal [alert], or with
+     * close_notify where OpenSSL can send no alert (a TLS 1.3 client, a TLS 1.2 server) and for [alert] 0. True when one of
+     * the two is queued (drain it with [tcpDrain]); false when the session is not established or failed already.
+     */
+    public fun tcpRefuse(
+        ssl: Long,
+        alert: Int,
+    ): Boolean
+
     // keys
     public fun keyInitial(
         dcid: ByteArray,

@@ -2019,6 +2019,132 @@ static size_t read_all_after_abort_from(ksl_ssl *aborted, ksl_ssl *peer, int *al
 static size_t read_all_after_abort(ksl_ssl *peer, int *alert, int *rc) {
     return read_all_after_abort_from(NULL, peer, alert, rc);
 }
+/* A client's private extension of the type ksl_tcp_refuse's own has, sent in the ClientHello */
+static int private_ext_add(SSL *ssl, unsigned int type, const unsigned char **out, size_t *outlen, int *al, void *arg) {
+    (void)ssl;
+    (void)type;
+    (void)al;
+    (void)arg;
+    *out = (const unsigned char *)"x";
+    *outlen = 1;
+    return 1;
+}
+/* tcp_pump, then the peer refuses: what `refusing` answers and what the other side reads */
+static int refuse_and_read(ksl_ssl *refusing, ksl_ssl *peer, int alert, int *read_alert, int *rc) {
+    int r = ksl_tcp_refuse(refusing, alert);
+    shuttle(refusing, peer);
+    *read_alert = 0;
+    read_all_after_abort(peer, read_alert, rc);
+    return r;
+}
+static void test_refuse(void) {
+    SECTION("tcp_refuse_names_the_reason_or_closes");
+    /* RFC 9846 section 6.2: "Whenever an implementation encounters a fatal error condition, it SHOULD send an appropriate fatal
+       alert"; section 6.1: close_notify before the write side closes, "unless it has already sent some error alert". A peer refused
+       after the handshake gets the alert where OpenSSL can send one, close_notify elsewhere, never nothing. */
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+    ksl_ctx *cc12 = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *none = server_ctx("server");
+    ksl_ctx_set_option(cc12, KSL_OPT_MIN_VERSION, KSL_TLS1_2);
+    ksl_ctx_set_option(cc12, KSL_OPT_MAX_VERSION, KSL_TLS1_2);
+    ksl_ctx_set_option(sc, KSL_OPT_MIN_VERSION, KSL_TLS1_2);
+    ksl_ctx_set_option(none, KSL_OPT_NUM_TICKETS, 0);
+    uint8_t keys[80], out[512];
+    memset(keys, 0x5a, sizeof keys);
+    CHECK(ksl_ctx_set_ticket_keys(sc, keys, 1) == KSL_OK, "ticket keys");
+    ksl_ctx_set_option(sc, KSL_OPT_NUM_TICKETS, 1);
+    int alert, rc;
+    size_t n;
+    ksl_ssl *c, *s;
+    /* a TLS 1.3 server: with ticket keys, and without any or a ticket allowed (the message that carries the alert needs a key) */
+    for (int i = 0; i < 2; i++) {
+        c = tcp_client(cc, "server.test");
+        s = ksl_ssl_new(i ? none : sc, KSL_MODE_TCP);
+        CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.3 handshake");
+        CHECK(refuse_and_read(s, c, SSL_AD_BAD_CERTIFICATE, &alert, &rc) == KSL_OK && rc == KSL_ERROR &&
+                  alert == (SSL_AD_BAD_CERTIFICATE | 0x100),
+              "a TLS 1.3 server's refusal names its alert");
+        CHECK(ksl_tcp_write(s, out, 1, &n) == KSL_ERROR && ksl_tcp_shutdown(s) == KSL_ERROR &&
+                  ksl_tcp_refuse(s, SSL_AD_BAD_CERTIFICATE) == KSL_ERROR &&
+                  ksl_tcp_drain(s, out, sizeof out, &n) == KSL_OK && n == 0,
+              "negative: nothing follows the alert");
+        ksl_ssl_free(c);
+        ksl_ssl_free(s);
+    }
+    /* tickets, or a KeyUpdate, asked for and not yet written */
+    for (int i = 0; i < 2; i++) {
+        c = tcp_client(cc, "server.test");
+        s = ksl_ssl_new(sc, KSL_MODE_TCP);
+        CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.3 handshake");
+        CHECK(i ? ksl_ssl_key_update(s, 0) == KSL_OK
+                : ksl_ssl_new_session_ticket(s) == KSL_OK && ksl_ssl_new_session_ticket(s) == KSL_OK,
+              "messages under way");
+        CHECK(refuse_and_read(s, c, SSL_AD_CERTIFICATE_EXPIRED, &alert, &rc) == KSL_OK && rc == KSL_ERROR &&
+                  alert == (SSL_AD_CERTIFICATE_EXPIRED | 0x100),
+              "the refusal still names its alert");
+        ksl_ssl_free(c);
+        ksl_ssl_free(s);
+    }
+    /* a TLS 1.2 client, after a full handshake and after a resumed one */
+    ksl_session *sess = NULL;
+    for (int i = 0; i < 3; i++) {
+        c = tcp_client(cc12, "server.test");
+        s = ksl_ssl_new(sc, KSL_MODE_TCP);
+        CHECK(i < 2 || ksl_ssl_set_session(c, sess) == KSL_OK, "the session is offered");
+        uint8_t reused = 2;
+        CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK &&
+                  ksl_ssl_get(c, KSL_GET_SESSION_REUSED, &reused, 1, &n) == KSL_OK && reused == (i == 2),
+              "TLS 1.2 handshake, resumed the last time");
+        if (i == 1) /* from a connection of its own: a fatal alert makes its connection's session not resumable */
+            CHECK((sess = ksl_ssl_get1_session(c)) != NULL, "a ticket");
+        else
+            CHECK(refuse_and_read(c, s, SSL_AD_BAD_CERTIFICATE, &alert, &rc) == KSL_OK && rc == KSL_ERROR &&
+                      alert == (SSL_AD_BAD_CERTIFICATE | 0x100),
+                  "a TLS 1.2 client's refusal names its alert");
+        ksl_ssl_free(c);
+        ksl_ssl_free(s);
+    }
+    ksl_session_free(sess);
+    /* the two roles OpenSSL gives no alert, and a caller that asks for none: close_notify */
+    for (int i = 0; i < 3; i++) {
+        c = tcp_client(i == 1 ? cc12 : cc, "server.test");
+        s = ksl_ssl_new(sc, KSL_MODE_TCP);
+        CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "handshake");
+        ksl_ssl *refusing = i == 0 ? c : s, *peer = i == 0 ? s : c;
+        CHECK(refuse_and_read(refusing, peer, i == 2 ? 0 : SSL_AD_BAD_CERTIFICATE, &alert, &rc) == KSL_WANT_READ &&
+                  rc == KSL_EOF,
+              "a TLS 1.3 client, a TLS 1.2 server, alert 0: close_notify, a clean end");
+        CHECK(ksl_tcp_write(refusing, out, 1, &n) == KSL_ERROR, "negative: the refused session takes no data");
+        ksl_ssl_free(c);
+        ksl_ssl_free(s);
+    }
+    /* before the handshake completed, and an alert that is none */
+    s = ksl_ssl_new(sc, KSL_MODE_TCP);
+    CHECK(ksl_tcp_refuse(s, 256) == KSL_ERROR && last_code(s, NULL) == KSL_E_BAD_ARG, "negative: no such alert");
+    CHECK(ksl_tcp_refuse(s, SSL_AD_BAD_CERTIFICATE) == KSL_ERROR && ksl_tcp_drain(s, out, sizeof out, &n) == KSL_OK &&
+              n == 0,
+          "negative: nothing leaves a session that is not established");
+    ksl_ssl_free(s);
+    /* RFC 9846 section 4.2.2: "Servers MUST ignore unrecognized extensions", the type of ksl's own included, in both versions */
+    for (int i = 0; i < 2; i++) {
+        ksl_ctx *px = client_ctx("test-ca", KSL_VERIFY_OPENSSL);
+        CHECK(SSL_CTX_add_client_custom_ext(px->ctx, 0xff5a, private_ext_add, NULL, NULL, NULL, NULL) == 1, "0xff5a");
+        if (i) /* not KSL_OPT_MIN_VERSION, which registers ksl's own extension of that type */
+            SSL_CTX_set_min_proto_version(px->ctx, TLS1_2_VERSION),
+                SSL_CTX_set_max_proto_version(px->ctx, TLS1_2_VERSION);
+        c = tcp_client(px, "server.test");
+        s = ksl_ssl_new(sc, KSL_MODE_TCP);
+        CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK && echo_bytes(c, s, 100),
+              "a client that sends the type 0xff5a is served");
+        ksl_ssl_free(c);
+        ksl_ssl_free(s);
+        ksl_ctx_free(px);
+    }
+    ksl_ctx_free(cc);
+    ksl_ctx_free(cc12);
+    ksl_ctx_free(sc);
+    ksl_ctx_free(none);
+    END();
+}
 static void test_abort_after_pending_messages(void) {
     SECTION("tcp_abort_flushes_what_is_pending");
     /* ksl_tcp_abort on a TLS 1.3 server sends its internal_error also when the connection was busy: a KeyUpdate queued and not yet
@@ -3518,6 +3644,7 @@ void run_tcp(void) {
     test_key_update_before_record_limit();
     test_abort_sends_an_alert();
     test_abort_after_pending_messages();
+    test_refuse();
     test_record_limits_per_cipher();
     test_legacy_version_must_be_0303();
     test_key_update_request_waits_for_the_peer();

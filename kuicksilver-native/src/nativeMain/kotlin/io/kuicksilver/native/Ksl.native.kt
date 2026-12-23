@@ -537,6 +537,11 @@ public actual object Ksl {
 
     public actual fun tcpAbort(ssl: Long): Boolean = ksl_tcp_abort(ssl(ssl)) == KSL_OK
 
+    public actual fun tcpRefuse(
+        ssl: Long,
+        alert: Int,
+    ): Boolean = ksl_tcp_refuse(ssl(ssl), alert).let { it == KSL_OK || it == KSL_WANT_READ }
+
     public actual fun keyInitial(
         dcid: ByteArray,
         isServer: Boolean,

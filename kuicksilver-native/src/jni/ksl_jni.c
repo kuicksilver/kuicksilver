@@ -563,6 +563,11 @@ static jint j_tcp_abort(JNIEnv *e, jclass c, jlong h) {
     (void)c;
     return ksl_tcp_abort(SSLP(h));
 }
+static jint j_tcp_refuse(JNIEnv *e, jclass c, jlong h, jint alert) {
+    (void)e;
+    (void)c;
+    return ksl_tcp_refuse(SSLP(h), alert);
+}
 
 static jlong j_key_initial(JNIEnv *e, jclass c, jbyteArray dcid, jint is_server, jint dir, jint version) {
     (void)c;
@@ -1143,6 +1148,7 @@ static const JNINativeMethod methods[] = {
     {"tcpRead", "(J[BII)I", (void *)j_tcp_read},
     {"tcpShutdown", "(J)I", (void *)j_tcp_shutdown},
     {"tcpAbort", "(J)I", (void *)j_tcp_abort},
+    {"tcpRefuse", "(JI)I", (void *)j_tcp_refuse},
     {"keyInitial", "([BIII)J", (void *)j_key_initial},
     {"keyNext", "(J)J", (void *)j_key_next},
     {"keyFree", "(J)V", (void *)j_key_free},
