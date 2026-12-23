@@ -2184,6 +2184,8 @@ internal class KuicksilverEngine(
             val endsWithPhase = phase.endsWithPhase(left)
             // ct, or what is left of the phase: every setup of this endpoint reads it (connectTimeoutMillis)
             data.attributes.put(ConnectBudgetKey, phase.attempt(left))
+            // the diagnostics keep the HTTP/3 failure of an attempt before this one: another server's, not the alternative's
+            val earlierH3Failure = d.h3Failure
             try {
                 val r =
                     try {
@@ -2208,7 +2210,7 @@ internal class KuicksilverEngine(
                         data.attributes.remove(H2NotProcessedKey)
                     }
                 markFailedAlone()
-                if (a.altSvc && alt != null) removeMisdirecting(url, alt, d.h3Failure)
+                if (a.altSvc && alt != null) removeMisdirecting(url, alt, d.h3Failure.takeIf { it !== earlierH3Failure })
                 if (learn) learnAltSvc(url, r, verifiedTls = true)
                 // a 421 from an Alt-Svc alternative removes it (RFC 7838 section 6); the request goes on without it
                 if (!a.altSvc || alt == null || r.statusCode.value != 421 || r.version != HttpProtocolVersion.HTTP_3_0) return r
@@ -2229,7 +2231,7 @@ internal class KuicksilverEngine(
                 lastFailure = e.cause
                 // over QUIC alone the 421 is the cause; after a race it is what the fallback, which failed too, was for
                 if (a.altSvc && alt != null &&
-                    removeMisdirecting(url, alt, if (tcpDns == null) e.cause else d.h3Failure)
+                    removeMisdirecting(url, alt, if (tcpDns == null) e.cause else d.h3Failure.takeIf { it !== earlierH3Failure })
                 ) {
                     misdirected = true
                 }
