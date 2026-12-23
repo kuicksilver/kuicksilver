@@ -14,9 +14,11 @@ import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.Dgram
 import io.kuicksilver.quic.PREFERRED_SOCKET
 import io.kuicksilver.quic.PathState
+import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.ksl
+import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.TrustConfig
 import io.kuicksilver.tls.VerifyReason
 import io.kuicksilver.tls.VerifyResult
@@ -42,9 +44,12 @@ class LateVerdictTest {
     private val rejected = VerifyResult.Rejected(VerifyReason.Custom("test: not this one"))
 
     /** A pair whose client waits for its verdict, both sides quiet, and [wait] gone by since without a call into the client. */
-    private fun waiting(before: (CorePair) -> Unit = {}): CorePair {
+    private fun waiting(
+        serverQuic: QuicConfig = QuicConfig.Default,
+        before: (CorePair) -> Unit = {},
+    ): CorePair {
         val trust = TrustConfig.Custom { chain, _, _ -> VerifyResult.Accepted(chain) }
-        val p = CorePair(clientTls = CoreFixtures.client(trust = trust), crypto = ksl)
+        val p = CorePair(clientTls = CoreFixtures.client(trust = trust), serverQuic = serverQuic, crypto = ksl)
         p.autoVerify = false
         assertTrue(p.runUntil(limit = 500.milliseconds) { p.clientEvents.any { it is ConnectionEvent.VerifyRequested } })
         before(p)
@@ -112,6 +117,32 @@ class LateVerdictTest {
             assertEquals(p.now, p.client.timers.lastActivity, "the idle timer restarts when the held packet is processed")
             p.autoVerify = true
             assertTrue(p.handshake(), "client ${p.closedReason(p.clientEvents)}, server ${p.closedReason(p.serverEvents)}")
+        }
+    }
+
+    /**
+     * RFC 9000 section 13.2.5: "endpoints SHOULD include buffering delays caused by unavailability of decryption keys" in the ACK
+     * Delay. The server's 1-RTT packet waited for the verdict, and the client's acknowledgement of it says so.
+     */
+    @Test fun theAckOfAPacketHeldForTheVerdictReportsTheWait() {
+        val delays = AckDelays()
+        val p =
+            waiting(quicConfig { qlog = delays }) { p ->
+                p.server!!.openStream(false, StreamPriority.Default).let { p.server!!.writeStream(it, ByteArray(10), 0, 10, false) }
+            }
+        p.use { _ ->
+            assertTrue(p.client.receiver.bufferedCount > 0, "the server's 1-RTT packet waited for its keys")
+            val req = p.clientEvents.filterIsInstance<ConnectionEvent.VerifyRequested>().single()
+            p.client.resumeVerify(runBlocking { req.session.verifyPeer(req.chain) }, p.now)
+            assertTrue(p.runUntil(1.seconds) { delays.seen.isNotEmpty() }, "the client acknowledged it")
+            assertTrue(delays.seen.first() >= wait, "ACK Delay ${delays.seen.first()}")
+            // nothing waits any more
+            p.autoVerify = true
+            delays.seen.clear()
+            val s = p.server!!
+            s.openStream(false, StreamPriority.Default).let { s.writeStream(it, ByteArray(10), 0, 10, false) }
+            assertTrue(p.runUntil(1.seconds) { delays.seen.isNotEmpty() })
+            assertTrue(delays.seen.first() <= 30.milliseconds, "ACK Delay ${delays.seen.first()} of a packet that was not held")
         }
     }
 

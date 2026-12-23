@@ -1575,7 +1575,7 @@
    "rfc": "RFC 9000",
    "title": "RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport",
    "counts": {
-    "done": 41,
+    "done": 42,
     "partial": 1,
     "open": 0,
     "n-a": 0
@@ -1769,6 +1769,13 @@
      "status": "🔶",
      "since": "0.3.0",
      "summary": "Each path searches its MTU from 1200 bytes with PADDING probes and reacts to Packet Too Big; on Apple before Darwin 24, DF on IPv4-mapped traffic is unverified."
+    },
+    {
+     "anchor": "s13-2-5-ack-delay-of-a-packet-held-for",
+     "heading": "§13.2.5 — the ACK Delay of a packet held for its keys",
+     "status": "✅",
+     "since": "0.3.0",
+     "summary": "The ACK Delay counts from a packet's arrival, so it includes the time the packet waited for its keys."
     },
     {
      "anchor": "s13-4-ecn",
@@ -6126,6 +6133,47 @@
       "interop"
      ],
      "open": "Apple before Darwin 24 (macOS 12 to 14, iOS 15 to 17), where IPV6_DONTFRAG is said not to cover v4-mapped traffic, is unverified (no such host), and so is whether a forged IPv4 Fragmentation Needed lowers what a DF socket may send there."
+    },
+    {
+     "id": "r-13-2-5-ack-delay-of-a-packet-held-for",
+     "section": "s13-2-5-ack-delay-of-a-packet-held-for",
+     "clause": "§13.2.5",
+     "level": "SHOULD",
+     "req": "The ACK Delay counts from a packet's arrival, so it includes the time the packet waited for its keys.",
+     "status": "done",
+     "since": "0.3.0",
+     "code": [
+      {
+       "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketReceiver.kt",
+       "symbol": "PacketReceiver.arrivedAt"
+      },
+      {
+       "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/AckTracker.kt",
+       "symbol": "AckTracker.writeAck"
+      }
+     ],
+     "tests": [
+      {
+       "name": "BufferedAckRttTest.theAckOfAHeldPacketCountsFromItsArrival",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/BufferedAckRttTest.kt"
+       ]
+      },
+      {
+       "name": "LateVerdictTest.theAckOfAPacketHeldForTheVerdictReportsTheWait",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LateVerdictTest.kt"
+       ]
+      },
+      {
+       "name": "ZeroRttTest.aSlowChoiceOfIdentityStaysOutOfTheClientsRtt",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ZeroRttTest.kt"
+       ]
+      }
+     ],
+     "verify": [],
+     "open": "none"
     },
     {
      "id": "r-13-4-ecn",

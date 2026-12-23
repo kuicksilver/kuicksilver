@@ -5827,6 +5827,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.BlockedBackoffTest.repe
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.BlockedBackoffTest.repeatGapsStayFastThenDoubleUpToAThirdOfTheIdleTimeout
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.BlockedBackoffTest.withoutIdleTimeoutTheGapStopsAtTheFixedCap
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.BufferedAckRttTest.anAckHeldForItsKeysIsSampledAtItsArrival
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.BufferedAckRttTest.theAckOfAHeldPacketCountsFromItsArrival
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.CeRecoveryTest.ceAndLossShareOneRecoveryPeriodAgainstAppendixBModel
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.CeRecoveryTest.negative_ceAfterLossStartedRecoveryIsANewCongestionEvent
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.CeRecoveryTest.negative_ceAfterPersistentCongestionIsANewCongestionEvent
@@ -6121,6 +6122,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LateVerdictTest.aLateRe
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LateVerdictTest.aLateRejectionOpensAWholeClosingPeriod
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LateVerdictTest.aQuietConnectionOnAFailedPreferredSocketGetsAWholeClosingPeriod
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LateVerdictTest.negative_aVerdictWhileClosingDoesNotExtendThePeriod
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LateVerdictTest.theAckOfAPacketHeldForTheVerdictReportsTheWait
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.aPacketWithoutRoomForTheCloseTakesNoPacketNumber
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.applicationCloseAfterConfirmed
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.applicationCloseBeforeConfirmedCarriesCodeIn1Rtt
@@ -6614,6 +6616,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.VersionUpgradeTest.vers
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.WindowAutoTuneTest.fastReaderGrowsTheWindow
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.WindowAutoTuneTest.slowReaderKeepsTheInitialWindow
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.aServerStreamOfTheHalfRttFlightIsReportedAfterTheRejection
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.aSlowChoiceOfIdentityStaysOutOfTheClientsRtt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.anAcceptedZeroRttReadsTheHalfRttFlightAfterTheAcceptance
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.applicationDataRidesWithTheRememberedParameters
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.concurrentSameTicketGetsEarlyDataOnce

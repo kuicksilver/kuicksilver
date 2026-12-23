@@ -192,6 +192,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: the closing period of a connection that ends with a certificate verdict, a refused server name or the loss of a
   preferred-address socket runs from that moment, at least three PTOs (RFC 9000 section 10.2), so the CONNECTION_CLOSE is
   repeated for a peer that missed it.
+- QUIC: the ACK Delay of a packet that waited for its keys counts from the packet's arrival (RFC 9000 section 13.2.5), so a slow
+  certificate check, choice of identity or handshake does not raise the peer's RTT estimate and PTO.
 - QUIC: a preferred-address socket that refuses a datagram of 1200 bytes, or has lost Don't Fragment, ends the connection that
   moved there with NO_VIABLE_PATH at once, as the endpoint's own socket does (RFC 9000 section 14); a path still being
   validated there is given up and the connection goes on where it was. A failed ECN validation there turns the marking off on

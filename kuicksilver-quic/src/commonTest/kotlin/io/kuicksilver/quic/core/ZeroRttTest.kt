@@ -31,10 +31,12 @@ import io.kuicksilver.tls.EncryptionLevel
 import io.kuicksilver.tls.QuicCrypto
 import io.kuicksilver.tls.QuicSessionTicket
 import io.kuicksilver.tls.QuicTlsSession
+import io.kuicksilver.tls.ServerTlsOverride
 import io.kuicksilver.tls.SessionTicketConfig
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsEvent
 import io.kuicksilver.tls.TlsRole
+import kotlinx.coroutines.runBlocking
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -118,11 +120,13 @@ class ZeroRttTest {
         serverQuic: QuicConfig = QuicConfig.Default,
         mode: EarlyDataState = EarlyDataState.Allowed,
         clientQuic: QuicConfig = QuicConfig.Default,
+        serverTls: TlsConfig = CoreFixtures.server(),
     ): Pair<CorePair, Long> {
         var id = -1L
         val p =
             CorePair(
                 clientQuic = clientQuic,
+                serverTls = serverTls,
                 crypto = ksl,
                 clientEarly = mode,
                 serverEarly = serverEarly,
@@ -135,6 +139,37 @@ class ZeroRttTest {
                 },
             )
         return p to id
+    }
+
+    /**
+     * The server's choice of identity takes a second while the client's 0-RTT request waits for its keys. RFC 9000 section 13.2.5:
+     * "endpoints SHOULD include buffering delays caused by unavailability of decryption keys" in the ACK Delay, so the client's RTT
+     * estimate stays that of the network (10 ms here).
+     */
+    @Test fun aSlowChoiceOfIdentityStaysOutOfTheClientsRtt() {
+        val ticket = ticket()
+        val delays = AckDelays()
+        val identity = ServerTlsOverride(CoreFixtures.server().identity!!)
+        val tls = CoreFixtures.server { sniSelector = { identity } }
+        val (p, id) = resumed(ticket, clientQuic = quicConfig { qlog = delays }, serverTls = tls)
+        p.autoSni = false
+        p.use { _ ->
+            assertTrue(p.runUntil(limit = 500.milliseconds) { p.serverEvents.any { it is ConnectionEvent.SniRequested } })
+            val e = p.serverEvents.filterIsInstance<ConnectionEvent.SniRequested>().single()
+            val selection = runBlocking { e.session.selectSni(e.clientHello) }
+            val s = p.server!!
+            assertTrue(s.receiver.bufferedCount > 0, "the 0-RTT packet waits for its keys")
+            p.filterToServer = { _, _ -> false } // the client's probes are lost: the first packet stays the largest one
+            p.runUntil(limit = 1.seconds) { false }
+            p.filterToServer = { _, _ -> true }
+            s.resumeSni(selection, p.now)
+            assertTrue(p.handshake(), "${p.closedReason(p.clientEvents)} / ${p.closedReason(p.serverEvents)}")
+            assertTrue(p.runUntil(limit = 2.seconds) { delays.seen.isNotEmpty() })
+            assertEquals("GET /index.html", streamText(s, id))
+            val rtt = p.client.rtt
+            assertTrue(delays.seen.first() >= 1.seconds, "ACK Delay ${delays.seen.first()}, smoothed RTT ${rtt.smoothed}")
+            assertTrue(rtt.smoothed < 50.milliseconds, "smoothed RTT ${rtt.smoothed}")
+        }
     }
 
     /**
