@@ -14,12 +14,14 @@ import io.kuicksilver.native.KslException
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -134,15 +136,19 @@ class GivenUpConnectionTest {
         }
     }
 
-    /** [config] against a raw peer held to [version]: how this side failed, and what the peer read. */
+    /**
+     * [config] against a raw peer held to [version]: how this side failed, and what the peer read. In [virtualTime] a deadline
+     * passes once both sides have nothing left to do.
+     */
     private fun run(
         config: TlsConfig,
         version: Int,
         pair: ChannelPair = ChannelPair(),
         context: CoroutineContext = EmptyCoroutineContext,
+        virtualTime: Boolean = false,
         meanwhile: suspend (Job) -> Unit = {},
-    ): Pair<Throwable?, Int> =
-        runBlocking(Dispatchers.Default) {
+    ): Pair<Throwable?, Int> {
+        val body: suspend CoroutineScope.() -> Pair<Throwable?, Int> = {
             val client = config.role == TlsRole.Client
             // this side decides nothing after its handshake before the peer's is complete: a transport that fails drops what the
             // peer has not read yet
@@ -169,6 +175,11 @@ class GivenUpConnectionTest {
                 failure to peer.await()
             }
         }
+        if (!virtualTime) return runBlocking(Dispatchers.Default, body)
+        var result: Pair<Throwable?, Int>? = null
+        runTest { result = body() }
+        return checkNotNull(result)
+    }
 
     private fun client(
         trust: TrustConfig,
@@ -184,10 +195,11 @@ class GivenUpConnectionTest {
         tls12: Int,
         tls13: Int,
         config: () -> TlsConfig,
+        virtualTime: Boolean = false,
         check: (Throwable?) -> Unit,
     ) {
         for ((version, expected) in listOf(KslConst.TLS1_2 to tls12, KslConst.TLS1_3 to tls13)) {
-            val (failure, read) = run(config(), version)
+            val (failure, read) = run(config(), version, virtualTime = virtualTime)
             check(failure)
             assertEquals(expected, read, "TLS ${if (version == KslConst.TLS1_2) "1.2" else "1.3"}")
         }
@@ -252,6 +264,7 @@ class GivenUpConnectionTest {
             INTERNAL_ERROR,
             FAILED,
             { client(TrustConfig.Tofu(Store(onPut = { awaitCancellation() }))) { handshakeTimeout = 2.seconds } },
+            virtualTime = true,
         ) { assertTrue(assertIs<TlsException.Protocol>(it).isHandshakeTimeout) }
 
     /** What follows a server's last flight holds it past the deadline (its tickets wait for room, say). */
@@ -263,7 +276,9 @@ class GivenUpConnectionTest {
                 handshakeTimeout = 2.seconds
             }
         }
-        bothVersions(FAILED, INTERNAL_ERROR, server) { assertTrue(assertIs<TlsException.Protocol>(it).isHandshakeTimeout) }
+        bothVersions(FAILED, INTERNAL_ERROR, server, virtualTime = true) {
+            assertTrue(assertIs<TlsException.Protocol>(it).isHandshakeTimeout)
+        }
     }
 
     /** The caller gives up while the store is asked. */
