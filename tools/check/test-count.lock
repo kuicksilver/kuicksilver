@@ -1811,8 +1811,10 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMa
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.echBlockReachesTheEngine
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.knownServers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.lowLevelBlocksReachTheEngine
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.negative_aSecondProxyTlsBlockKeepsTheFirst
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.negative_contradictoryCombinationsFailAtCreation
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.negative_derivedOptionsAreRefusedByName
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.negative_everyBlockAddsUp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.negative_explicitUniStreamsBelowThreeAreRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.negative_streamCreditBelow1024IsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.negative_webTransportMisfitIsNamedInTheEnginesTerms

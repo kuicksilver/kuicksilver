@@ -771,11 +771,22 @@ public class ProxiesConfig {
      * given. The block is checked when the engine is created as an `https://` proxy's TCP connection takes it (its
      * `versions` included, so key-exchange groups TLS 1.2 cannot use fail under the default `Tls12And13`), even when it
      * serves only a [connectUdp] proxy, whose QUIC connections are TLS 1.3 whatever it says: set `versions = Tls13` there.
+     * Calls add up, as for the other blocks: each block sees what the ones before it set. The blocks run again for every
+     * connection to the proxy, on the thread that sets it up, so they should only assign options.
      * docs/guide/client-proxies.md, "Proxies".
      */
     @SecuritySensitive
     public fun tls(block: ClientTlsConfig.() -> Unit) {
-        tlsBlock = block
+        val before = tlsBlock
+        tlsBlock =
+            if (before == null) {
+                block
+            } else {
+                {
+                    before()
+                    block()
+                }
+            }
     }
 
     /**

@@ -1784,6 +1784,7 @@ or the absolute-form request, its `Proxy-Authorization` and the CONNECT's target
   default it takes the engine's `tls { trust }` without what names the origin (an `ExpectedName` gives way to its base, a `Pinned` to its base:
   the proxy has another name and another key, as curl's `--pinnedpubkey` is not applied to its proxy) and without the
   client certificate; a `proxies { tls { } }` block starts from that same trust and no identity and may set anything.
+  Several blocks add up in their order, so a shared base configuration's pins or versions hold under a block of your own.
   Whatever it sets, the server name is the proxy's host and ALPN `http/1.1` alone.
 - Inside the tunnel the origin's TLS runs as without a proxy (TLS in TLS): its own SNI, certificate check, pins, ALPN
   (`h2` included). Plain `http` goes in the absolute form inside TLS to the proxy, and that connection is pooled per proxy

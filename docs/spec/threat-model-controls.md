@@ -670,8 +670,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-28"></a>3.28 HTTPS proxies: TLS to the proxy (CWE-295, CWE-319, CWE-522)
 
-<details><summary>1 control in 1 test class</summary>
+<details><summary>2 controls in 2 test classes</summary>
 
+- `ClientConfigMappingTest`: `negative_aSecondProxyTlsBlockKeepsTheFirst`
 - `ClientHttpsProxyTest`: `negative_proxyRequiringAClientCertificateGetsNoneOfTheOrigins`
 
 </details>

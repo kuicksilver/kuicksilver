@@ -627,6 +627,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   abandon requests there. The system resolver cannot be asked for HTTPS records below API 29, and this counted as a failed
   lookup over protected DNS: with strict Private DNS on Android 9 every request failed. Requests now go on without
   records, as documented and as with `HttpsRecordSource.System`.
+- Ktor client: several `proxies { tls { } }` blocks add up, as every other block of the engine's configuration does. The
+  last one replaced the ones before it, so trust, pins or versions a shared base configuration set for the proxy's
+  connection were lost.
 - TLS: the code that decides trust and is not the library's (the platform's verifier, a `CertificateVerifier`, a
   `TofuStore`, a server's `sniSelector`) sits behind one boundary. An exception from it is a refusal: the handshake
   ends with its alert (RFC 9846 section 4.5.2.4; `internal_error` for a selector) and fails with a `TlsException`, over
