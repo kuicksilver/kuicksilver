@@ -1543,6 +1543,42 @@ class ConnectionPlanTest {
                 sends = 1,
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
+            // RFC 7838 section 6 holds for the answer to an Extended CONNECT too: a WebSocket's 421 from the alternative removes it
+            Row(
+                "A5 WebSocket, no records, a cached Alt-Svc alternative that answers the CONNECT with 421: the origin over TCP serves, the alternative goes",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0), Outcome.Served(null, viaRecord = false)),
+                sequence = listOf(Call.Get, Call.WebSocket),
+                records = Records.Off,
+                misdirectingAltSvc = Duration.ZERO,
+                misdirectsConnectsOnly = true,
+                altSvcKept = false,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A5 WebSocket, records with a TCP endpoint, a cached Alt-Svc alternative that answers the CONNECT with 421: the alternative goes",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, listOf("h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0), Outcome.Served(null, viaRecord = false)),
+                sequence = listOf(Call.Get, Call.WebSocket),
+                misdirectingAltSvc = Duration.ZERO,
+                misdirectsConnectsOnly = true,
+                altSvcKept = false,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A5 WebSocket, reliant, a cached Alt-Svc alternative over QUIC alone that answers the CONNECT with 421: the endpoint serves, the alternative goes",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                call = Call.WebSocket,
+                ech = true,
+                misdirectingAltSvc = Duration.ZERO,
+                misdirectsConnectsOnly = true,
+                altSvcKept = false,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
             // a mark says HTTP/3 failed where another path worked: an endpoint whose two setups failed is marked once a later
             // attempt or the origin served the call, not when nothing did (this device's network may be down), and not for a
             // name that gave no address

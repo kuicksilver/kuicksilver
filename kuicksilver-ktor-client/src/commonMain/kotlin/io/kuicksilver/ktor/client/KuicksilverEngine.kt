@@ -1824,7 +1824,14 @@ internal class KuicksilverEngine(
             d.alternative(altHost, alt.port, AlternativeSource.AltSvc)
             if (!webSocket || h3.canConnectProtocol(t)) {
                 events.emit("altSvcUsed") { altSvcUsed(data, altUsedValue(altHost, alt.port)) }
-                val r = raced(t, data, callContext, network, listOf("alt-used" to altUsedValue(altHost, alt.port)), d)
+                val r =
+                    try {
+                        raced(t, data, callContext, network, listOf("alt-used" to altUsedValue(altHost, alt.port)), d)
+                    } catch (e: Throwable) {
+                        removeMisdirecting(url, alt, e)
+                        throw e
+                    }
+                removeMisdirecting(url, alt, d.h3Failure)
                 // the origin's Alt-Svc on any answer, over HTTP/3 as over HTTP/1.1 (broken alternative, lost race, fallback): a
                 // new list or `clear` replaces the cached one (RFC 7838 section 3); a 421 is not authoritative and changes
                 // nothing (RFC 9110 section 15.5.20), except that one from the alternative removes it (below, RFC 7838 section 6)
@@ -1851,6 +1858,20 @@ internal class KuicksilverEngine(
             ) { if (misdirected && d.fallback != FallbackReason.H2Refused) d.fallback = FallbackReason.MisdirectedRequest }
         learnAltSvc(url, r, verifiedTls = url.protocol.isSecure())
         return r
+    }
+
+    /**
+     * Removes [alt] when it answered this call's Extended CONNECT (a WebSocket's) with 421, which reaches the engine as
+     * HTTP/3's [failure] and not as a response: RFC 7838 section 6 holds for it as for a request's 421. True when it did.
+     */
+    private suspend fun removeMisdirecting(
+        url: io.ktor.http.Url,
+        alt: AltSvcEntry,
+        failure: Throwable?,
+    ): Boolean {
+        if ((failure as? Http3Exception.ConnectRejected)?.status != 421) return false
+        storeOr(Unit) { altSvc.removeAlternative(url, alt) }
+        return true
     }
 
     /**
@@ -2161,6 +2182,7 @@ internal class KuicksilverEngine(
                     } catch (e: EndpointUnreachable) {
                         throw e
                     } catch (e: Throwable) {
+                        if (a.altSvc && alt != null) removeMisdirecting(url, alt, e)
                         // RR over HTTP/2: the server did not process the request (RFC 9113 section 8.7), so the next
                         // endpoint (RFC 9460 section 3), whatever the method, as over HTTP/3 (rv-plat12 m-E). HS: it was
                         // never sent (the HTTP/2 preface wait ended before it got its stream, or a repeat's connection
@@ -2175,6 +2197,7 @@ internal class KuicksilverEngine(
                         data.attributes.remove(H2NotProcessedKey)
                     }
                 markFailedAlone()
+                if (a.altSvc && alt != null) removeMisdirecting(url, alt, d.h3Failure)
                 if (learn) learnAltSvc(url, r, verifiedTls = true)
                 // a 421 from an Alt-Svc alternative removes it (RFC 7838 section 6); the request goes on without it
                 if (!a.altSvc || alt == null || r.statusCode.value != 421 || r.version != HttpProtocolVersion.HTTP_3_0) return r
@@ -2193,6 +2216,12 @@ internal class KuicksilverEngine(
                 if (tcpDns != null) triedTcp -= tcpKey!!
             } catch (e: EndpointUnreachable) {
                 lastFailure = e.cause
+                // over QUIC alone the 421 is the cause; after a race it is what the fallback, which failed too, was for
+                if (a.altSvc && alt != null &&
+                    removeMisdirecting(url, alt, if (tcpDns == null) e.cause else d.h3Failure)
+                ) {
+                    misdirected = true
+                }
                 if (endsWithPhase && e.cause?.isSetupTimeout() == true) outOfTime = true
                 // TCP to the origin as the alternative's TCP side ran under the alternative's budget, which its HTTP/3 side
                 // may have spent: the origin is still tried after the phase, with a connect timeout of its own (RFC 9460

@@ -466,6 +466,12 @@
        ]
       },
       {
+       "name": "ConnectionPlanTest.everyRowOfThePlan",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ConnectionPlanTest.kt"
+       ]
+      },
+      {
        "name": "AltSvcTest.removeAlternativeKeepsTheOthers",
        "files": [
         "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/AltSvcTest.kt"

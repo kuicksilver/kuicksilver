@@ -607,6 +607,11 @@ private fun classifyH3FailureByType(e: Throwable?): FallbackReason? =
             FallbackReason.GoAway
         }
 
+        // a WebSocket's Extended CONNECT; a request's 421 is a response
+        is Http3Exception.ConnectRejected -> {
+            if (e.status == 421) FallbackReason.MisdirectedRequest else FallbackReason.Other
+        }
+
         is Http3Exception.Protocol -> {
             if (e.streamId == null) FallbackReason.Http3Error else FallbackReason.StreamFailed
         }

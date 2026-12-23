@@ -49,7 +49,8 @@ with an `Alt-Used` header; SNI and certificate verification still use the origin
   3: "including those specified in the same response"); this applies to every response, over HTTP/1.1, HTTP/2 and
   HTTP/3, including the ones served while a cached alternative is broken or lost the race. A 421 from the origin
   changes nothing (it is not authoritative for the origin, RFC 9110 section 15.5.20, so its `Alt-Svc` is ignored too);
-  a 421 over HTTP/3 from an alternative removes that alternative and keeps the others (RFC 7838 section 6);
+  a 421 over HTTP/3 from an alternative, to a request or to a WebSocket's CONNECT, removes that alternative and keeps
+  the others (RFC 7838 section 6);
 - `ma` defaults to 86400 seconds and counts from the response's generation (section 3.1): the response's `Age` and the
   time from sending the request to the response are subtracted, so a copy a CDN kept for a day does not get a fresh
   day; expired entries are ignored;

@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: a 421 from an HTTP/3 alternative to a WebSocket's Extended CONNECT removes the alternative (RFC 7838 section
+  6), as one to a request does, and `http3Fallback` says `MisdirectedRequest`. The alternative stayed, and each later
+  WebSocket asked it again.
 - Ktor client, HTTPS records: an endpoint whose HTTP/3 and TCP connections both failed is marked broken only once another
   endpoint or the origin served the call, as an endpoint with HTTP/3 alone, and not when its name did not resolve. A call
   made while the device had no network marked it, and HTTP/3 stayed off for 5 minutes and more after the network was back.
