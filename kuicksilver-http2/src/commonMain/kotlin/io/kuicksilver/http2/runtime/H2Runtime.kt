@@ -553,7 +553,7 @@ internal class H2Runtime(
         if (first) {
             val r =
                 try {
-                    H2Messages.parseResponse(e.fields)
+                    H2Messages.parseResponse(e.fields, s.connect)
                 } catch (m: MalformedMessage) {
                     return malformed(s, m.reason)
                 }
@@ -563,16 +563,17 @@ internal class H2Runtime(
             }
             // RFC 9110 section 9.3.6: a 2xx to CONNECT switches to tunnel mode right after the header section, and "A client
             // MUST ignore any Content-Length or Transfer-Encoding header fields received in a successful response to CONNECT"
+            // (parseResponse gave no length for it)
             val tunnel = s.connect && r.status in 200..299
             lock.withLock {
                 s.headReceived = true
                 s.tunnel = tunnel
-                s.contentLength = if (tunnel) -1 else r.contentLength
+                s.contentLength = r.contentLength
                 s.noContent = !tunnel && s.responseHasNoContent(r.status)
             }
             // the head first: a body waiting for an answer (`Expect: 100-continue`) that wakes on this one finds the final
             // response there (H2ClientStream.hasResponse) and is not sent, never woken between the two
-            s.head.complete(H2ResponseHead(r.status, r.fields, e.neverIndexed.regularOnly()))
+            s.head.complete(H2ResponseHead(r.status, r.fields, e.neverIndexed.regularOnly(), r.receivedStatus))
             s.answered.complete(Unit)
             if (e.endStream) endOfMessage(s)
         } else {
@@ -583,8 +584,7 @@ internal class H2Runtime(
                 } catch (m: MalformedMessage) {
                     return malformed(s, m.reason)
                 }
-            lock.withLock { if (s.failure == null) s.trailers = t }
-            endOfMessage(s)
+            endOfMessage(s, t)
         }
     }
 
@@ -695,15 +695,20 @@ internal class H2Runtime(
 
     /**
      * END_STREAM: RFC 9113 section 8.1.1, the content must match a content-length (not for a response without content). A
-     * stream that failed first does not end in order: its unread content was dropped with it ([failLocked]).
+     * stream that failed first does not end in order: its unread content was dropped with it ([failLocked]). The [trailers]
+     * that ended the message are delivered with its end, so a message that is malformed or failed has none.
      */
-    private fun endOfMessage(s: StreamRt) {
+    private fun endOfMessage(
+        s: StreamRt,
+        trailers: List<Pair<String, String>>? = null,
+    ) {
         val bad =
             lock.withLock {
                 if (s.failure != null) return
                 if (!s.noContent && s.contentLength >= 0 && s.received != s.contentLength) {
                     "content of ${s.received} bytes, content-length ${s.contentLength}"
                 } else {
+                    s.trailers = trailers
                     s.remoteEnded = true
                     null
                 }
@@ -1914,7 +1919,10 @@ private fun isConnect(fields: List<Pair<String, String>>): Boolean = fields.firs
 /** A response head (RFC 9113 section 8.3.2): the status and the regular fields, validated. */
 @io.kuicksilver.annotations.InternalKuicksilverApi
 public class H2ResponseHead internal constructor(
-    /** The status code, 200..599 (interim responses are not reported here). */
+    /**
+     * The status code, 200..599 (interim responses are not reported here); 500 when the server sent an invalid one, three
+     * digits outside 100..599 (RFC 9110 section 15; [receivedStatus]).
+     */
     public val status: Int,
     /** The regular fields, lowercase names, in the order received. */
     public val fields: List<Pair<String, String>>,
@@ -1923,6 +1931,8 @@ public class H2ResponseHead internal constructor(
      * intermediary that forwards one MUST keep that representation (section 7.1.3).
      */
     public val neverIndexed: List<Pair<String, String>> = emptyList(),
+    /** The status code as the server sent it: [status], unless it was invalid. */
+    public val receivedStatus: Int = status,
 )
 
 /** The regular fields of a decoded never-indexed list (pseudo-header fields are not forwarded as such). */

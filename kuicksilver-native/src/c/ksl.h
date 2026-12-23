@@ -50,7 +50,8 @@ extern "C" {
    ksl_ech_config_list_check,
    ksl_ech_keys_new, ksl_ech_keys_free, ksl_ctx_set_ech_keys (15 to 17) and KSL_LIVE_ECH_KEYS (7; KSL_LIVE_COUNT is 8);
    ksl_udp_waiter_new, ksl_udp_wait, ksl_udp_waiter_wake and ksl_udp_waiter_free (one thread waits for many UDP sockets);
-   KSL_GET_HANDSHAKE_PLAINTEXT (20: a handshake given up while its caller may still write the alerts itself, RFC 9846 section 6.1) */
+   KSL_GET_RECORD_LIMIT_NEAR (19); KSL_GET_HANDSHAKE_PLAINTEXT (20: a handshake given up while its caller may still write the
+   alerts itself, RFC 9846 section 6.1) */
 
 /* return codes */
 #define KSL_OK 0
@@ -198,6 +199,10 @@ extern "C" {
                                       it, before a TLS 1.2 side's ChangeCipherSpec), else 0. A caller that gives the handshake up
                                       then writes its alerts itself, as plaintext records behind what ksl_tcp_drain gave: OpenSSL
                                       has no call that sends one (SSL_shutdown refuses during a handshake). Additive in ABI 7 */
+#define KSL_GET_RECORD_LIMIT_NEAR 19 /* TCP, 1 byte: 1 once the sending keys have written 7/8 of the records they may protect and no
+                                      KeyUpdate can replace them (TLS 1.2): the session will end at the limit (ksl_tcp_write), so the
+                                      caller winds the connection down now, while what runs on it can still finish (RFC 9325 section
+                                      4.4: "approaching CL"). Additive in ABI 7 */
 /* clang-format on */
 /* KSL_GET_ECH_STATUS values */
 #define KSL_ECH_NONE                                                                                                   \

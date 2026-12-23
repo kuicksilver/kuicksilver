@@ -199,6 +199,9 @@ final class io.kuicksilver.ktor.server/KuicksilverApplicationEngine : io.ktor.se
         final val webSockets // io.kuicksilver.ktor.server/KuicksilverApplicationEngine.Configuration.webSockets|{}webSockets[0]
             final fun <get-webSockets>(): io.kuicksilver.ktor.server/ServerWebSocketsConfig // io.kuicksilver.ktor.server/KuicksilverApplicationEngine.Configuration.webSockets.<get-webSockets>|<get-webSockets>(){}[0]
 
+        final var allowNonAsciiFieldValues // io.kuicksilver.ktor.server/KuicksilverApplicationEngine.Configuration.allowNonAsciiFieldValues|{}allowNonAsciiFieldValues[0]
+            final fun <get-allowNonAsciiFieldValues>(): kotlin/Boolean // io.kuicksilver.ktor.server/KuicksilverApplicationEngine.Configuration.allowNonAsciiFieldValues.<get-allowNonAsciiFieldValues>|<get-allowNonAsciiFieldValues>(){}[0]
+            final fun <set-allowNonAsciiFieldValues>(kotlin/Boolean) // io.kuicksilver.ktor.server/KuicksilverApplicationEngine.Configuration.allowNonAsciiFieldValues.<set-allowNonAsciiFieldValues>|<set-allowNonAsciiFieldValues>(kotlin.Boolean){}[0]
         final var requestHeaderTimeout // io.kuicksilver.ktor.server/KuicksilverApplicationEngine.Configuration.requestHeaderTimeout|{}requestHeaderTimeout[0]
             final fun <get-requestHeaderTimeout>(): kotlin.time/Duration // io.kuicksilver.ktor.server/KuicksilverApplicationEngine.Configuration.requestHeaderTimeout.<get-requestHeaderTimeout>|<get-requestHeaderTimeout>(){}[0]
             final fun <set-requestHeaderTimeout>(kotlin.time/Duration) // io.kuicksilver.ktor.server/KuicksilverApplicationEngine.Configuration.requestHeaderTimeout.<set-requestHeaderTimeout>|<set-requestHeaderTimeout>(kotlin.time.Duration){}[0]

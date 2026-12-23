@@ -76,6 +76,7 @@ import io.kuicksilver.ktor.client.toInet
 import io.kuicksilver.ktor.client.withEchRetry
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.network.TcpAddress
+import io.kuicksilver.ktor.network.TlsSocket
 import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.bytesSent
 import io.kuicksilver.ktor.network.isAtWebSocketFrameBoundary
@@ -177,6 +178,9 @@ internal class H1Connection(
         get() =
             when {
                 closed -> false
+
+                // a session has few records left (RFC 9325 section 4.4): the next request goes on a connection with new keys
+                tls.nearsRecordLimit() || socket.proxySession.nearsRecordLimit() -> false
 
                 // the watch reads the input while the connection is idle: what it saw answers, the input is not looked
                 // into from here (the pool's thread)
@@ -2666,6 +2670,8 @@ internal class H1Pool(
                                 throw e
                             }
                         h2Owned = true
+                        client.shutdownNearRecordLimit(tls)
+                        client.shutdownNearRecordLimit(tcp.proxySession)
                         try {
                             afterH2StartForTest?.invoke(client, tcp)
                             // a direct connection may carry other origins (coalescing): where it goes and what its server
@@ -2750,6 +2756,7 @@ internal class H1Pool(
                             onAltSvc = null,
                         )
                     h2Owned = true
+                    client.shutdownNearRecordLimit(tcp.proxySession)
                     try {
                         afterH2StartForTest?.invoke(client, tcp)
                         H2Conn(
@@ -3181,6 +3188,25 @@ private fun Throwable.failedVerification(): Boolean =
     generateSequence(this) { it.cause }.any {
         it is io.kuicksilver.tls.TlsException.Verify && it.reason != io.kuicksilver.tls.VerifyReason.UnknownRevocationStatus
     }
+
+/**
+ * The TLS session with the `https://` proxy this connection's socket goes through (`H1Pool.proxyTls`), null without one. All
+ * the connection carries is in that session's records, a tunnel's own TLS included, so its keys may near their record limit
+ * whatever the origin's session is, and also where there is none (the absolute form, h2c in a tunnel).
+ */
+private val Socket.proxySession: TlsConnection? get() = (this as? TlsSocket)?.tls
+
+/** Whether the session's keys near their last record ([TlsConnection.recordLimitNear]); false without a session. */
+private fun TlsConnection?.nearsRecordLimit(): Boolean = this?.recordLimitNear?.isCompleted == true
+
+/**
+ * GOAWAY once the keys of [session], which carries this connection, near their last record (RFC 9325 section 4.4, TLS 1.2):
+ * the requests in flight finish and the next ones go on a connection with new keys (RFC 9113 section 6.8). Called at once
+ * when it is so already; dropped with the session, which lives as long as the connection.
+ */
+private fun H2ClientConnection.shutdownNearRecordLimit(session: TlsConnection?) {
+    session?.recordLimitNear?.invokeOnCompletion { shutdown() }
+}
 
 /**
  * The route key of a TCP request to [url] through the proxy whose route key is [proxyRouteKey] (null: direct): the

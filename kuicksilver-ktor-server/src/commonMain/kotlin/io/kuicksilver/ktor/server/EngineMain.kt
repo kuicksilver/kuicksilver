@@ -77,6 +77,7 @@ public object EngineMain {
     internal val KNOWN_KEYS: Set<String> =
         linkedSetOf(
             "kuicksilver.requestHeaderTimeout",
+            "kuicksilver.allowNonAsciiFieldValues",
             "kuicksilver.tls.certificateChain",
             "kuicksilver.tls.privateKey",
             "kuicksilver.tls.reloadInterval",
@@ -253,6 +254,7 @@ public object EngineMain {
         }
         checkKeys(config)
         k.duration("kuicksilver.requestHeaderTimeout") { requestHeaderTimeout = it }
+        k.boolean("kuicksilver.allowNonAsciiFieldValues") { allowNonAsciiFieldValues = it }
         loadTls(config, k)
         k.boolean("kuicksilver.connector.allowMisdirectedHosts") { deploymentAllowMisdirectedHosts = it }
         k.enum("kuicksilver.connector.h2c", H2cMode.entries) {

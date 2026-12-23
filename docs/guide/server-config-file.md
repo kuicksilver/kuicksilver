@@ -40,6 +40,7 @@ connector, which has no DSL block) and Ktor's own `ktor.deployment.connectionIdl
 | Key | Meaning |
 |---|---|
 | `kuicksilver.requestHeaderTimeout` | `requestHeaderTimeout`: the time for a complete request head on every protocol (`30s`); see [Server](server.md) |
+| `kuicksilver.allowNonAsciiFieldValues` | `allowNonAsciiFieldValues`: `false` refuses a response header value with characters outside ASCII (`true`); see [Server](server.md) |
 | `kuicksilver.tls.certificateChain`, `kuicksilver.tls.privateKey` | PEM files (`tls { pemFiles(…) }`); the deployment port then serves TLS, HTTP/2 and HTTP/3 |
 | `kuicksilver.tls.reloadInterval` | `tls { reloadInterval }`: how often those PEM files, and the `kuicksilver.tls.clientCa` and `kuicksilver.tls.ocspStapling` files, are checked for a renewed certificate, CA bundle or response (`30m`, `1h`; `off` or unset: never; at least `1s`); see [Certificate rotation](engine-tls.md#certificate-rotation) |
 | `kuicksilver.tls.clientAuth` | `tls { clientAuth }`: ask for a client certificate on the deployment port: `none` (unset), `optional` or `required`; anything but `none` needs `kuicksilver.tls.clientCa`; needs the identity files (with `-sslPort`, set `ktor.security.ssl.trustStore` instead) |

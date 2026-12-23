@@ -453,6 +453,7 @@ public final class io/kuicksilver/ktor/client/Kuicksilver : io/ktor/client/engin
 
 public final class io/kuicksilver/ktor/client/KuicksilverEngineConfig : io/ktor/client/engine/HttpClientEngineConfig {
 	public fun <init> ()V
+	public final fun getAllowNonAsciiFieldValues ()Z
 	public final fun getConnectTimeout-UwyO8pc ()J
 	public final fun getHttp1 ()Lio/kuicksilver/ktor/client/Http1ClientConfig;
 	public final fun getHttp2 ()Lio/kuicksilver/ktor/client/Http2ClientConfig;
@@ -471,6 +472,7 @@ public final class io/kuicksilver/ktor/client/KuicksilverEngineConfig : io/ktor/
 	public final fun observability (Lkotlin/jvm/functions/Function1;)V
 	public final fun pool (Lkotlin/jvm/functions/Function1;)V
 	public final fun proxies (Lkotlin/jvm/functions/Function1;)V
+	public final fun setAllowNonAsciiFieldValues (Z)V
 	public final fun setConnectTimeout-LRDsOJo (J)V
 	public final fun setSocketTimeout-BwNAW2A (Lkotlin/time/Duration;)V
 	public final fun tls (Lkotlin/jvm/functions/Function1;)V

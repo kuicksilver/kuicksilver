@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client
 
+import io.ktor.http.HttpStatusCode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -10,6 +11,14 @@ import kotlin.test.assertSame
 
 /** The one table of the final statuses the engine repeats a request after (RFC 9110 sections 10.1.1 and 15.5.20). */
 class StatusRepeatTest {
+    /** An invalid code (RFC 9110 section 15) keeps its three digits as the description of the 500 it is read as. */
+    @Test fun aStatusTheServerSentInvalidIsDescribedByItsDigits() {
+        assertEquals(500 to "600", responseStatusOf(500, 600).let { it.value to it.description })
+        assertEquals(500 to "042", responseStatusOf(500, 42).let { it.value to it.description })
+        assertEquals(HttpStatusCode.InternalServerError.description, responseStatusOf(500, 500).description)
+        assertEquals(HttpStatusCode.NotFound.description, responseStatusOf(404, 404).description)
+    }
+
     @Test fun theTable() {
         assertEquals(StatusRepeat.Kind.ExpectationFailed, statusRepeatOf(417, expectsContinue = true, coalesced = false))
         assertEquals(StatusRepeat.Kind.ExpectationFailed, statusRepeatOf(417, expectsContinue = true, coalesced = true))

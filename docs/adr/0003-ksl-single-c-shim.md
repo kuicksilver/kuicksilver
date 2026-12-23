@@ -228,3 +228,10 @@ still unprotected. OpenSSL has no call that sends an alert during a handshake (`
 the plaintext records itself where they are what the peer expects, and fails the transport where they are not. The peer's
 `close_notify` is `KSL_EOF` from `ksl_drive` and `ksl_tcp_read` also behind a `user_canceled`, where a TLS 1.3 session of OpenSSL
 reports an end without one. No function added.
+
+Under ABI 7 as well: `KSL_GET_RECORD_LIMIT_NEAR` (19, one byte, TCP): 1 once the sending keys wrote 7/8 of the records they may
+protect and no KeyUpdate can replace them, which is TLS 1.2 with AES-GCM or AES-CCM (2^23 records; ChaCha20-Poly1305 has no
+limit), and a TLS 1.3 session only once its KeyUpdates are used up. The session still ends at the limit (`ksl_tcp_write`); the
+getter tells its owner in time to move to a new connection (RFC 9325 section 4.4). Kotlin:
+`KslConst.GET_RECORD_LIMIT_NEAR`, read by `TlsConnection` once per filled write buffer of a TLS 1.2 connection and told as
+`recordLimitNear`. No function is added.

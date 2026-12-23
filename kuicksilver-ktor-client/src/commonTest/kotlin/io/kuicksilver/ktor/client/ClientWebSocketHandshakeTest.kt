@@ -380,6 +380,13 @@ class ClientWebSocketHandshakeTest {
         }
     }
 
+    /** RFC 9110 section 9.3.6: the content-length of a 2xx to CONNECT is ignored, so the session's headers have none. */
+    @Test fun theHeadersOfATunnelledWebSocketHaveNoContentLength() {
+        val got = webSocketResponseHeaders(listOf("content-length" to "abc", "x-a" to "1", "content-length" to "0", "x-a" to "2"))
+        assertEquals(setOf("x-a"), got.names())
+        assertEquals(listOf("1", "2"), got.getAll("x-a"))
+    }
+
     private val closeCodes = Channel<Int>(Channel.UNLIMITED)
 
     private suspend fun closeCode(input: ByteReadChannel): Int =

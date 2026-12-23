@@ -55,6 +55,7 @@ import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
 import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
 import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.requestTarget
+import io.kuicksilver.ktor.client.responseStatusOf
 import io.kuicksilver.ktor.client.sentContent
 import io.kuicksilver.ktor.client.socketTimeoutException
 import io.kuicksilver.ktor.client.socketTimeoutMillis
@@ -385,7 +386,7 @@ internal suspend fun h2Exchange(
                 stream.response()
             }
         prefaceWatch?.cancel()
-        val status = HttpStatusCode.fromValue(head.status)
+        val status = responseStatusOf(head.status, head.receivedStatus)
         // the server is not authoritative for the request here (RFC 9110 section 7.4): its answer is dropped, and the catch
         // below gives the stream back (reset with CANCEL when unfinished) before the repeat, which then does not wait for it
         // a 417 to the expectation, while the request can still be sent whole (its content not started, or made anew): it

@@ -225,6 +225,36 @@ class H2ExtendedConnectTest {
             s.release()
         }
 
+    /** Ignored whatever it says: a value that is no length, and several that differ, open the tunnel as well. */
+    @Test fun aContentLengthThatIsNoLengthIsIgnoredInASuccessfulConnectResponse() =
+        runTest {
+            for (values in listOf(listOf("abc"), listOf("3", "4"), listOf("+5"), listOf(""), listOf("99999999999999999999"))) {
+                val (srv, client) = raw()
+                val s = client.webSocket()
+                runCurrent()
+                srv.read()
+                srv.write(srv.headers(s.id, listOf(":status" to "200") + values.map { "content-length" to it }, endStream = false))
+                srv.write(FrameEncoder.data(s.id, "abc".encodeToByteArray(), 0, 3, true))
+                assertEquals(200, s.response().status, "$values")
+                assertEquals("abc", s.body.readAll().decodeToString(), "$values")
+                s.release()
+            }
+        }
+
+    /** Only the 2xx: in a refusal of the CONNECT, which is a response with content, the same fields are malformed. */
+    @Test fun negative_aContentLengthThatIsNoLengthFailsARefusedConnect() =
+        runTest {
+            for (values in listOf(listOf("abc"), listOf("3", "4"))) {
+                val (srv, client) = raw()
+                val s = client.webSocket()
+                runCurrent()
+                srv.read()
+                srv.write(srv.headers(s.id, listOf(":status" to "404") + values.map { "content-length" to it }, endStream = false))
+                assertFailsWith<Http2Exception.MalformedMessage>("$values") { s.response() }
+                s.release()
+            }
+        }
+
     /**
      * RFC 9113 section 8.5: on a connected stream, "Frame types other than DATA or stream management frames ... MUST NOT
      * be sent on a connected stream and MUST be treated as a stream error (Section 5.4.2) if received": a HEADERS after the

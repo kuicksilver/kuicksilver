@@ -2,6 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client
 
+import io.ktor.http.HttpStatusCode
+
+/**
+ * The status of an HTTP/2 or HTTP/3 response as Ktor sees it. An invalid code, three digits outside 100..599, was read as a
+ * 500 (RFC 9110 section 15); the code the server sent ([received]) is then its description, as over HTTP/1.1, whose status
+ * line has a reason phrase after it.
+ */
+internal fun responseStatusOf(
+    status: Int,
+    received: Int,
+): HttpStatusCode =
+    if (received == status) HttpStatusCode.fromValue(status) else HttpStatusCode(status, received.toString().padStart(3, '0'))
+
 /**
  * The final statuses after which the engine sends a request once more on its own, one table for HTTP/1.1, HTTP/2 and
  * HTTP/3, with one body rule ([bodyGoesAgain]) for every row and protocol; the repeat's cause in the `retry` event is the

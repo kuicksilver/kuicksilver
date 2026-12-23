@@ -37,6 +37,7 @@ import io.kuicksilver.http3.awaitWebTransportExchangeEnd
 import io.kuicksilver.http3.connectUdp
 import io.kuicksilver.http3.contentHandedToTransport
 import io.kuicksilver.http3.http3Request
+import io.kuicksilver.http3.receivedStatus
 import io.kuicksilver.http3.runtime.cancelAndJoinSender
 import io.kuicksilver.http3.webTransport
 import io.kuicksilver.io.keptCancellation
@@ -88,12 +89,14 @@ import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.priorityUpdater
 import io.kuicksilver.ktor.client.proxyTlsConfigFor
 import io.kuicksilver.ktor.client.requestTarget
+import io.kuicksilver.ktor.client.responseStatusOf
 import io.kuicksilver.ktor.client.resumedServerCidChange
 import io.kuicksilver.ktor.client.sentContent
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.statusRepeatOf
 import io.kuicksilver.ktor.client.tlsConfigFor
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
+import io.kuicksilver.ktor.client.webSocketResponseHeaders
 import io.kuicksilver.ktor.client.wireAuthority
 import io.kuicksilver.ktor.client.withEchRetry
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
@@ -4052,7 +4055,7 @@ internal class H3Pool(
             data.attributes.remove(AbandonResponseKey)
             events.emit("connectionReleased") { connectionReleased(data, HttpProtocolVersion.HTTP_3_0, kept = !conn.ended()) }
         }
-        val status = HttpStatusCode.fromValue(response.status)
+        val status = responseStatusOf(response.status, response.receivedStatus)
         val headers = HeadersBuilder().apply { for ((n, v) in response.headers.fields) append(n, v) }.build()
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         response.headers.neverIndexed.takeIf { it.isNotEmpty() }?.let {
@@ -4292,7 +4295,7 @@ internal class H3Pool(
                 throw e
             }
         // e.g. sec-websocket-protocol
-        val responseHeaders = HeadersBuilder().apply { for ((n, v) in stream.headers.fields) append(n, v) }.build()
+        val responseHeaders = webSocketResponseHeaders(stream.headers.fields)
         return HttpResponseData(
             HttpStatusCode.SwitchingProtocols,
             requestTime,

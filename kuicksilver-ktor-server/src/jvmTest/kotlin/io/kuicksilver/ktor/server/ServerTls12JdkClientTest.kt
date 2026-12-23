@@ -75,57 +75,6 @@ class ServerTls12JdkClientTest {
         return s
     }
 
-    /** An RSA identity: RFC 9113 section 9.2.2 gives HTTP/2 over TLS 1.2 only to a deployment with one. */
-    private fun rsaIdentity() =
-        io.kuicksilver.tls.TlsIdentity
-            .fromDer(listOf(RsaTestCert.leaf), RsaTestCert.key.copyOf())
-
-    /**
-     * A JDK client context that trusts any server and checks no name: the RSA leaf is not under the test CA and names
-     * `server.test` only, both beside the point here (an [X509ExtendedTrustManager], so the JDK adds no host name check).
-     */
-    private fun trustAnyContext(): SSLContext {
-        val trustAny =
-            object : X509ExtendedTrustManager() {
-                override fun checkClientTrusted(
-                    c: Array<X509Certificate>,
-                    a: String,
-                ) = error("client side only")
-
-                override fun checkClientTrusted(
-                    c: Array<X509Certificate>,
-                    a: String,
-                    s: java.net.Socket,
-                ) = error("client side only")
-
-                override fun checkClientTrusted(
-                    c: Array<X509Certificate>,
-                    a: String,
-                    e: SSLEngine,
-                ) = error("client side only")
-
-                override fun checkServerTrusted(
-                    c: Array<X509Certificate>,
-                    a: String,
-                ) = Unit
-
-                override fun checkServerTrusted(
-                    c: Array<X509Certificate>,
-                    a: String,
-                    s: java.net.Socket,
-                ) = Unit
-
-                override fun checkServerTrusted(
-                    c: Array<X509Certificate>,
-                    a: String,
-                    e: SSLEngine,
-                ) = Unit
-
-                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-            }
-        return SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustAny), null) }
-    }
-
     private fun SSLSocket.http(request: String): String {
         outputStream.write(request.encodeToByteArray())
         outputStream.flush()
@@ -411,7 +360,7 @@ class ServerTls12JdkClientTest {
                         http3 { enabled = false }
                     }, connector = {
                         tls {
-                            if (rsa) identity = rsaIdentity()
+                            if (rsa) identity = tls12RsaIdentity()
                             versions = TlsVersions.Tls12And13
                         }
                         // the RSA leaf names server.test only: a request for 127.0.0.1 would get 421 (RFC 9110 section 7.4)
@@ -470,7 +419,7 @@ class ServerTls12JdkClientTest {
                     http3 { altSvc = false }
                 }, connector = {
                     tls {
-                        identity = rsaIdentity()
+                        identity = tls12RsaIdentity()
                         versions = TlsVersions.Tls12And13
                     }
                 }) { routing { get("/") { call.respondText("h2") } } }
@@ -665,6 +614,57 @@ class ServerTls12JdkClientTest {
 }
 
 /** The test CA as the JDK's trust, with the host name left out (the connection goes to 127.0.0.1). */
+
+/** An RSA identity: RFC 9113 section 9.2.2 gives HTTP/2 over TLS 1.2 only to a deployment with one. */
+internal fun tls12RsaIdentity() =
+    io.kuicksilver.tls.TlsIdentity
+        .fromDer(listOf(RsaTestCert.leaf), RsaTestCert.key.copyOf())
+
+/**
+ * A JDK client context that trusts any server and checks no name: the RSA leaf is not under the test CA and names
+ * `server.test` only, both beside the point here (an [X509ExtendedTrustManager], so the JDK adds no host name check).
+ */
+internal fun trustAnyContext(): SSLContext {
+    val trustAny =
+        object : X509ExtendedTrustManager() {
+            override fun checkClientTrusted(
+                c: Array<X509Certificate>,
+                a: String,
+            ) = error("client side only")
+
+            override fun checkClientTrusted(
+                c: Array<X509Certificate>,
+                a: String,
+                s: java.net.Socket,
+            ) = error("client side only")
+
+            override fun checkClientTrusted(
+                c: Array<X509Certificate>,
+                a: String,
+                e: SSLEngine,
+            ) = error("client side only")
+
+            override fun checkServerTrusted(
+                c: Array<X509Certificate>,
+                a: String,
+            ) = Unit
+
+            override fun checkServerTrusted(
+                c: Array<X509Certificate>,
+                a: String,
+                s: java.net.Socket,
+            ) = Unit
+
+            override fun checkServerTrusted(
+                c: Array<X509Certificate>,
+                a: String,
+                e: SSLEngine,
+            ) = Unit
+
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+    return SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustAny), null) }
+}
 
 /** The JDK's client context trusting the test CA; with [keys], it presents their certificate when a server asks for one. */
 internal fun jdkContext(keys: Array<javax.net.ssl.KeyManager>? = null): SSLContext {

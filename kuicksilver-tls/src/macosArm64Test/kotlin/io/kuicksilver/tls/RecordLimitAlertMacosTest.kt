@@ -16,4 +16,11 @@ class RecordLimitAlertMacosTest {
         recordLimitEndsWithInternalError { ssl, records ->
             ksl_test_hooks_set_record_limit(interpretCPointer<COpaque>(nativeNullPtr + ssl), records.toULong())
         }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun aTls12SessionTellsThatItsRecordLimitIsNear() =
+        recordLimitNearIsToldBeforeTheLimit { ssl, records ->
+            ksl_test_hooks_set_record_limit(interpretCPointer<COpaque>(nativeNullPtr + ssl), records.toULong())
+        }
 }

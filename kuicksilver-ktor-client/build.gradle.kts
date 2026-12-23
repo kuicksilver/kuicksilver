@@ -38,7 +38,16 @@ kotlin {
         }
     }
 }
-tasks.named<Test>("jvmTest") { useJUnitPlatform() }
+tasks.named<Test>("jvmTest") {
+    useJUnitPlatform()
+    // the native test hooks (kuicksilver-tls/build.gradle.kts): the tests that lower a session's record limit
+    dependsOn(":kuicksilver-native:buildTestHooksJni")
+    val ext = if (System.getProperty("os.name").lowercase().contains("mac")) "dylib" else "so"
+    systemProperty(
+        "ksl.testhooks.lib",
+        rootProject.projectDir.resolve("kuicksilver-native/build/test-hooks/jni/libksl_test_hooks.$ext").path,
+    )
+}
 // Linux and Apple share the system socket calls of the tests' IPv6 loopback check (Ipv6Loopback.posix.kt); Windows has its
 // own (mingwTest)
 kotlin.sourceSets {

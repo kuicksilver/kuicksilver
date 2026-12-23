@@ -1891,6 +1891,58 @@ static void test_key_update_before_record_limit(void) {
     END();
 }
 
+static int record_limit_near(ksl_ssl *s) {
+    uint8_t near = 0xff;
+    size_t len = 0;
+    return ksl_ssl_get(s, KSL_GET_RECORD_LIMIT_NEAR, &near, 1, &len) == KSL_OK && len == 1 ? near : -1;
+}
+static void test_record_limit_near(void) {
+    SECTION("tcp_record_limit_near");
+    /* RFC 9325 section 4.4: "When a sender is approaching CL": the session says so once 7/8 of the records are written and no
+       KeyUpdate can replace the keys (TLS 1.2), so that its owner winds it down before ksl_tcp_write ends it at the limit. */
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+    ksl_ctx_set_option(sc, KSL_OPT_MIN_VERSION, KSL_TLS1_2);
+    for (int tls12 = 1; tls12 >= 0; tls12--) {
+        ksl_ctx_set_option(cc, KSL_OPT_MIN_VERSION, tls12 ? KSL_TLS1_2 : KSL_TLS1_3);
+        ksl_ctx_set_option(cc, KSL_OPT_MAX_VERSION, tls12 ? KSL_TLS1_2 : KSL_TLS1_3);
+        for (int client = 1; client >= 0; client--) {
+            ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+            ksl_ssl *w = client ? c : s, *peer = client ? s : c;
+            CHECK(record_limit_near(w) == 0, "not before the handshake");
+            CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK && record_limit_near(w) == 0, "nor right after it");
+            ksl_tcp_set_record_limit_for_test(w, 800);
+            int first = -1, ok = 1;
+            uint8_t b = 7, r[16];
+            size_t n;
+            for (int k = 0; k < 790 && ok; k++) {
+                if (first < 0 && record_limit_near(w) == 1)
+                    first = k;
+                ok = ksl_tcp_write(w, &b, 1, &n) == KSL_OK && shuttle(w, peer) > 0 &&
+                     ksl_tcp_read(peer, r, sizeof r, &n) == KSL_OK && n == 1;
+            }
+            CHECK(ok, "the records before the limit go out");
+            if (tls12)
+                CHECK(first >= 690 && first <= 700, "TLS 1.2: near from 7/8 of the limit on");
+            else
+                CHECK(first < 0, "TLS 1.3: a KeyUpdate starts the count over, so never");
+            CHECK(record_limit_near(peer) == 0, "the other direction has keys and a count of its own");
+            ksl_ssl_free(c);
+            ksl_ssl_free(s);
+        }
+    }
+    ksl_ctx_set_option(cc, KSL_OPT_MIN_VERSION, KSL_TLS1_2);
+    ksl_ctx_set_option(cc, KSL_OPT_MAX_VERSION, KSL_TLS1_2);
+    ksl_ctx_set_ciphers(cc, NULL, "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305");
+    ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+    CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK && write_all(c, s, 1 << 20) && record_limit_near(c) == 0,
+          "ChaCha20-Poly1305 has no limit to come near");
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
+    ksl_ctx_free(cc);
+    ksl_ctx_free(sc);
+    END();
+}
+
 /* Counts the ClientHellos a server received (message callback) */
 static void client_hello_count_cb(int write_p, int version, int content_type, const void *buf, size_t len, SSL *ssl,
                                   void *arg) {
@@ -3857,6 +3909,7 @@ void run_tcp(void) {
     test_keyless_server_no_tickets();
     test_server_acknowledges_server_name();
     test_key_update_before_record_limit();
+    test_record_limit_near();
     test_abort_sends_an_alert();
     test_abort_with_a_chosen_alert();
     test_client_private_extension_is_ignored();

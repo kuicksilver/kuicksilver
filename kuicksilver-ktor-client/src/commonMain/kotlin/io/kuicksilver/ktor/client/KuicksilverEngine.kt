@@ -782,6 +782,7 @@ internal class KuicksilverEngine(
         // byte of the request: HTTP/3 sent it as a POST without a body and succeeded, HTTP/1.1 sent the head and reset the
         // connection (which could drop our TLS Finished still queued in front of the socket)
         if (takesOverTheConnection(data.body)) throw UnsupportedContentTypeException(data.body)
+        checkSentRequest(data, config.allowNonAsciiFieldValues)
         val url = data.url
         // a method, a target or a Content-Length that no protocol can send: before any connection as well
         requireSendable(data)

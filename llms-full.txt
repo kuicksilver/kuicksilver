@@ -1184,6 +1184,12 @@ How the engine behaves in detail, for when a guide above is not enough.
   Go's net/http and nginx tolerate) fails the response with "Whitespace before the end of a chunk size line" since
   0.3.0. A proxy's response to `CONNECT` has the same
   limits.
+- A request header no protocol can carry (a name that is no token, a value with a control character other than tab, a
+  `Content-Length` that is not only digits) fails the request with `IllegalArgumentException` before anything is sent, over
+  HTTP/1.1, HTTP/2 and HTTP/3 alike. A value may have characters outside ASCII: they are sent as UTF-8, and a received value
+  is read as UTF-8, or as ISO-8859-1 when it is not that (RFC 9110 section 5.5 allows the octets and names no encoding, so
+  a server may read them differently). `allowNonAsciiFieldValues = false` makes a request with such a value fail in the same
+  way; what is received does not change.
 - Requests go through a proxy when one applies (by default the platform's proxy settings): TCP only (HTTP/1.1, or HTTP/2
   inside the tunnel), see [Proxies](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-proxies.md#proxies).
 - Timeouts: see [Timeouts](#timeouts).
@@ -2024,8 +2030,14 @@ server.start(wait = true)
   and waits for running calls (HTTP/1.1, HTTP/2 and HTTP/3) until the grace period, then cuts what is left at the timeout.
   What a subscriber of that event throws is logged; the running calls keep their grace period. A start that fails has
   closed the TCP and UDP sockets of every connector when it throws, so the same process can start another server on them.
-- Optional whitespace around a response header value is trimmed before the value goes out over HTTP/3 (field values
-  carry none); a value HTTP/3 cannot carry (a character above U+00FF, or a control character other than tab) fails the call and resets its stream.
+- Optional whitespace around a response header value is trimmed before the value goes out over HTTP/2 and HTTP/3 (field
+  values carry none). A response header no protocol can carry (a name that is no token, a value with a control character
+  other than tab, a `Content-Length` that is not only digits) throws `IllegalArgumentException` where it is set, so the
+  client gets a 500, over HTTP/1.1, HTTP/2 and HTTP/3 alike.
+- A header value may have characters outside ASCII, over every protocol: they are sent as UTF-8, and a received value is read
+  as UTF-8, or as ISO-8859-1 when it is not that (RFC 9110 section 5.5 allows the octets and names no encoding, so another
+  recipient may read them differently). `allowNonAsciiFieldValues = false` makes setting one fail as above; what is received
+  does not change. A header name is always ASCII.
 
 ### The server's log
 
@@ -2608,6 +2620,7 @@ connector, which has no DSL block) and Ktor's own `ktor.deployment.connectionIdl
 | Key | Meaning |
 |---|---|
 | `kuicksilver.requestHeaderTimeout` | `requestHeaderTimeout`: the time for a complete request head on every protocol (`30s`); see [Server](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md) |
+| `kuicksilver.allowNonAsciiFieldValues` | `allowNonAsciiFieldValues`: `false` refuses a response header value with characters outside ASCII (`true`); see [Server](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md) |
 | `kuicksilver.tls.certificateChain`, `kuicksilver.tls.privateKey` | PEM files (`tls { pemFiles(…) }`); the deployment port then serves TLS, HTTP/2 and HTTP/3 |
 | `kuicksilver.tls.reloadInterval` | `tls { reloadInterval }`: how often those PEM files, and the `kuicksilver.tls.clientCa` and `kuicksilver.tls.ocspStapling` files, are checked for a renewed certificate, CA bundle or response (`30m`, `1h`; `off` or unset: never; at least `1s`); see [Certificate rotation](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/engine-tls.md#certificate-rotation) |
 | `kuicksilver.tls.clientAuth` | `tls { clientAuth }`: ask for a client certificate on the deployment port: `none` (unset), `optional` or `required`; anything but `none` needs `kuicksilver.tls.clientCa`; needs the identity files (with `-sslPort`, set `ktor.security.ssl.trustStore` instead) |
@@ -5608,7 +5621,8 @@ The DSL path of an option and its configuration-file key are the same (`http3 { 
 
 ### Ktor client
 
-`HttpClient(Kuicksilver) { engine { … } }` (`KuicksilverEngineConfig`): `connectTimeout` and `socketTimeout` at the top,
+`HttpClient(Kuicksilver) { engine { … } }` (`KuicksilverEngineConfig`): `connectTimeout`, `socketTimeout` and
+`allowNonAsciiFieldValues` at the top,
 everything else in the blocks `tls { ech { } }`, `http3 { earlyData { } stall { } webTransport { } quic { } settings { } expert { } }`,
 `http2 { settings { } }`, `http1 { }`, `pool { }`, `network { }`, `proxies { tls { } }`, `webSockets { }` and
 `observability { }`. Values are checked when the engine is created. Guide: [Client](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md).
@@ -5619,6 +5633,7 @@ everything else in the blocks `tls { ech { } }`, `http3 { earlyData { } stall { 
 |---|---|---|---|---|---|---|
 | `connectTimeout` | `Duration` | 10 s | 0.2.0 | stable | | the time one connection may take to set up when `HttpTimeout` sets no `connectTimeoutMillis`: name resolution, the wait for a pool slot, and TCP + TLS or the QUIC handshake. A call that tries several connections can take a multiple of it: [what it covers](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#what-the-connect-timeout-covers). Fails with `ConnectTimeoutException` |
 | `socketTimeout` | `Duration?` | 10 s (0.3.0; was none) | 0.3.0 | stable | | the time without progress on a call, in either direction, when `HttpTimeout` sets no `socketTimeoutMillis` (its `INFINITE_TIMEOUT_MS`: none for a request). Fails with `SocketTimeoutException`. By default not applied to WebSockets, SSE and WebTransport, and it stands still during an HTTP/3 stall: [timeouts](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#timeouts). `null` for none; at least 1 ms |
+| `allowNonAsciiFieldValues` | `Boolean` | `true` | 0.3.0 | stable | | whether a request header may have a value with characters outside ASCII, sent as UTF-8 over HTTP/1.1, HTTP/2 and HTTP/3 (WebSocket and WebTransport handshakes included). `false`: such a request fails with `IllegalArgumentException` before anything of it is sent. Received values are read as ever: [Client](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md) |
 | `proxy` (Ktor) | `ProxyConfig?` | `null` | 0.2.0 | stable | | an explicit proxy: TCP through it (HTTP/1.1, or HTTP/2 inside the tunnel; CONNECT for `https` and WebSockets, absolute form for `http`; SOCKS5 CONNECT with the proxy resolving names); off the JVM an `https://` proxy URL is TLS to the proxy; HTTP/3 is never proxied. Other proxies come from `proxies { resolver }` |
 
 `pipelining` and `threadsCount` (from Ktor's `HttpClientEngineConfig`) are not used.
@@ -5812,7 +5827,7 @@ limits `webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initialMaxDa
 ### Ktor server
 
 `embeddedServer(Kuicksilver, configure = { … })` (`KuicksilverApplicationEngine.Configuration`): `requestHeaderTimeout`
-at the top, everything else in the blocks `tls { }`, `tlsConnector { tls { } proxyProtocol { } }`,
+and `allowNonAsciiFieldValues` at the top, everything else in the blocks `tls { }`, `tlsConnector { tls { } proxyProtocol { } }`,
 `plainConnector { proxyProtocol { } }`, `http1 { }`, `http2 { settings { } }`,
 `http3 { earlyData { } webTransport { } quic { } settings { } endpoint { expert { } } }`, `webSockets { }`, `tcp { }`
 and `observability { }`. Values are checked when the server starts. Guide: [Server](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md).
@@ -5822,6 +5837,7 @@ and `observability { }`. Values are checked when the server starts. Guide: [Serv
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
 | `requestHeaderTimeout` | `Duration` | 30 s | 0.3.0 | stable | 🔒 | the time a client has to send a complete request head on every protocol: over HTTP/1.1 from the accepted connection (TLS handshake included) or the end of the previous response, then `408 Request Timeout` and close when part of a head arrived, a close without a response when nothing did; it also bounds `maxHeaderBlockTime` of `http2 { settings { } }` and `http3 { settings { } }` and the PROXY protocol header's wait (a connector with `proxyProtocol { }` needs at least 3 s) |
+| `allowNonAsciiFieldValues` | `Boolean` | `true` | 0.3.0 | stable | | whether a response header may have a value with characters outside ASCII, sent as UTF-8 over HTTP/1.1, HTTP/2 and HTTP/3 (WebSocket and WebTransport handshakes included). `false`: setting one throws `IllegalArgumentException`, and the client gets a 500. Received values are read as ever: [Server](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md) |
 | `shutdownGracePeriod`, `shutdownTimeout` (Ktor) | | Ktor's | 0.2.0 | stable | | `stop` sends GOAWAY and shuts the HTTP/3 endpoints down with the grace period ([Graceful stop](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md#graceful-stop)) |
 
 Ktor's `connectionGroupSize`, `workerGroupSize` and `callGroupSize` are not used (the engine runs on `Dispatchers.IO`). Ktor's
@@ -6072,6 +6088,7 @@ and a key of 0.2.x or of an earlier 0.3.0 snapshot names the key that replaced i
 | Key | Value | Default | Since | Sets |
 |---|---|---|---|---|
 | `kuicksilver.requestHeaderTimeout` | a duration | 30 s | 0.3.0 | `requestHeaderTimeout` |
+| `kuicksilver.allowNonAsciiFieldValues` | `true` or `false` | `true` | 0.3.0 | `allowNonAsciiFieldValues` |
 | `kuicksilver.tls.certificateChain` | a PEM file, leaf first | | 0.2.0 | with `privateKey`: `tls { pemFiles(…) }`, and the deployment port serves TLS and HTTP/3 |
 | `kuicksilver.tls.privateKey` | a PEM file, unencrypted PKCS#8 | | 0.2.0 | with `certificateChain` |
 | `kuicksilver.tls.reloadInterval` | a duration, or `off` | `off` | 0.3.0 | `tls { reloadInterval }`: how often the TLS files are checked for a renewed certificate, CA bundle or OCSP response |
@@ -10352,8 +10369,9 @@ field the validator rejects makes `respond` throw and resets the stream with `H3
 9114 section 4.1.1), never ended with a FIN. A request body the
 application has not finished reading when its response is complete is dropped with `STOP_SENDING H3_NO_ERROR`; the
 client's upload then ends with `QuicException.StreamError.Stopped` (code `H3_NO_ERROR`) in its body channel, and the
-stream is retired as soon as the client's FIN or reset arrives, so unread uploads never exhaust the stream credit. Field
-names and values are octets: a character above U+00FF is rejected rather than truncated. A response to HEAD may carry
+stream is retired as soon as the client's FIN or reset arrives, so unread uploads never exhaust the stream credit. A field
+name is an ASCII token; a field value outside ASCII is sent as UTF-8 and read as UTF-8, or as ISO-8859-1 when it is not
+that (RFC 9110 section 5.5). A response to HEAD may carry
 a `content-length` without a body; the server drops whatever the application writes to a HEAD, 204 or 304 response
 rather than sending DATA the client must treat as malformed. A request whose header
 section is above `maxFieldSectionSize` once decoded is answered with 431 and `STOP_SENDING H3_EXCESSIVE_LOAD` by the

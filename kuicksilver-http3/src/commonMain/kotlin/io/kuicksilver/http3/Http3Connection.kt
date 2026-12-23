@@ -429,6 +429,11 @@ public fun Http3ServerRequest.resetIfUnanswered(code: Long) {
 public val Http3Connection.activeRequestsForTest: kotlinx.coroutines.flow.StateFlow<Int>
     get() = session.activeRequestsForTest
 
+/** The `:status` as the server sent it: [Http3Response.status], unless that one was invalid (RFC 9110 section 15). */
+@InternalKuicksilverApi
+public val Http3Response.receivedStatus: Int
+    get() = (this as? io.kuicksilver.http3.runtime.ResponseImpl)?.receivedStatus ?: status
+
 /**
  * The bytes written to [this] stream's [Http3Stream.output] that have been handed to the QUIC stream and from there to
  * the connection's send buffer: once it equals what was written, nothing waits in front of the transport (a client

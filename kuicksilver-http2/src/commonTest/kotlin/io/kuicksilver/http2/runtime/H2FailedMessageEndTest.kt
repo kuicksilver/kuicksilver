@@ -15,6 +15,7 @@ import io.kuicksilver.http2.frame.FrameEncoder
 import io.kuicksilver.http2.frame.H2
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
@@ -74,16 +75,9 @@ class H2FailedMessageEndTest {
     /** A request's content past its content-length, with its trailers behind it: the handler's read fails too. */
     @Test fun negative_aRequestPastItsLengthFailsTheHandlersReadWithTrailersBehindIt() =
         runTest {
-            val w = MemoryWire()
-            val server = H2ServerConnection.start(w.toServer, w.toClient, Http2Settings.Default, backgroundScope, { w.close() }, nanos())
-            val peer = HandWrittenPeer(w.toClient, w.toServer, clientPreface = false, nanos())
-            peer.readIn(this)
-            val post =
-                listOf(":method" to "POST", ":scheme" to "https", ":authority" to "example.com", ":path" to "/", "content-length" to "5")
+            val (peer, server) = serverOfHandWrittenPeer()
             peer.write(
-                H2.PREFACE,
-                FrameEncoder.settings(IntArray(0), LongArray(0)),
-                peer.head(1, post),
+                peer.head(1, post(length = 5)),
                 peer.data(1, "hello"),
                 peer.data(1, "X"),
                 peer.head(1, listOf("a" to "b"), endStream = true),
@@ -124,6 +118,88 @@ class H2FailedMessageEndTest {
             assertNull(s.trailers)
             s.release()
         }
+
+    /**
+     * Content shorter than its content-length, ended by trailers: the message is malformed (RFC 9113 section 8.1.1), so
+     * its trailers are not delivered either.
+     */
+    @Test fun negative_theTrailersOfAMessageShorterThanItsLengthAreNotDelivered() =
+        runTest {
+            val (peer, client) = clientOfHandWrittenPeer()
+            val s = client.request()
+            runCurrent()
+            peer.write(
+                peer.head(s.id, listOf(":status" to "200", "content-length" to "5")),
+                peer.data(s.id, "hell"),
+                peer.head(s.id, listOf("grpc-status" to "0"), endStream = true),
+            )
+            assertEquals(200, s.response().status)
+            runCurrent()
+            assertNull(s.trailers, "the fields of a failed message are not delivered")
+            assertFailsWith<Http2Exception.MalformedMessage> { s.body.readAll() }
+            assertFalse(s.awaitServerEnd())
+            s.release()
+        }
+
+    /** The stream fails while the event that ends its message is being dispatched: it has failed, it does not end as well. */
+    @Test fun negative_aStreamCancelledAsItsHeadArrivesDoesNotEndInOrder() =
+        runTest {
+            val (peer, client) = clientOfHandWrittenPeer()
+            val s = client.request()
+            s.onAnsweredForTest { s.cancel() } // between the head's delivery and the end of the message
+            runCurrent()
+            peer.write(peer.head(s.id, listOf(":status" to "200"), endStream = true))
+            assertEquals(200, s.response().status)
+            runCurrent()
+            assertFailsWith<Http2Exception> { s.body.readAll() }
+            assertFalse(s.body.isClosedForRead)
+            assertFalse(s.awaitServerEnd())
+            s.release()
+        }
+
+    /** A request shorter than its content-length, ended by trailers: it fails, and its handler's read with it. */
+    @Test fun negative_aRequestShorterThanItsLengthEndedByTrailersFailsTheHandlersRead() =
+        runTest {
+            val (peer, server) = serverOfHandWrittenPeer()
+            peer.write(peer.head(1, post(length = 5)), peer.data(1, "hell"), peer.head(1, listOf("a" to "b"), endStream = true))
+            val r = server.requests.receive()
+            runCurrent()
+            assertTrue(r.failed)
+            assertFailsWith<Http2Exception.MalformedMessage> { r.body.readAll() }
+            assertFalse(r.awaitClientEnd())
+            r.release()
+            runCurrent()
+            assertEquals(listOf<Http2ErrorCode?>(Http2ErrorCode.PROTOCOL_ERROR), peer.resets(1))
+        }
+
+    /** The server's side of a failure between the trailers' reading and their dispatch: the request stays failed. */
+    @Test fun negative_requestTrailersDispatchedAfterTheStreamFailedDoNotEndTheRequest() =
+        runTest {
+            val (peer, server) = serverOfHandWrittenPeer()
+            peer.write(peer.head(1, post(length = 3)), peer.data(1, "abc"))
+            val r = server.requests.receive()
+            runCurrent()
+            server.rt.receiveWithoutDispatchForTest(peer.head(1, listOf("a" to "b"), endStream = true))
+            server.rt.holdDispatchForTest() // the reader's thread is between the lock and the dispatch
+            r.reset(Http2ErrorCode.CANCEL)
+            server.rt.releaseDispatchForTest()
+            runCurrent()
+            assertFailsWith<Http2Exception> { r.body.readAll() }
+            assertFalse(r.awaitClientEnd())
+            r.release()
+        }
+
+    private fun post(length: Int): List<Pair<String, String>> =
+        listOf(":method" to "POST", ":scheme" to "https", ":authority" to "example.com", ":path" to "/", "content-length" to "$length")
+
+    private suspend fun TestScope.serverOfHandWrittenPeer(): Pair<HandWrittenPeer, H2ServerConnection> {
+        val w = MemoryWire()
+        val server = H2ServerConnection.start(w.toServer, w.toClient, Http2Settings.Default, backgroundScope, { w.close() }, nanos())
+        val peer = HandWrittenPeer(w.toClient, w.toServer, clientPreface = false, nanos())
+        peer.readIn(this)
+        peer.write(H2.PREFACE, FrameEncoder.settings(IntArray(0), LongArray(0)))
+        return peer to server
+    }
 
     /** The other order: a message that ended first stays complete, whatever its sender does after. */
     @Test fun aMessageCompleteBeforeTheSenderFailedStaysComplete() =

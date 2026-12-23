@@ -204,22 +204,31 @@ public sealed class Http3Exception(
     /**
      * Extended CONNECT answered with a non-2xx [status][Http3Exception.ConnectRejected.status] (RFC 9220 section 3).
      *
-     * @property status the final `:status` the server sent, such as 501 for an unknown protocol.
+     * @property status the final `:status` the server sent, such as 501 for an unknown protocol; 500 for three digits outside
+     *   100..599, an invalid status code (RFC 9110 section 15), which the message then names.
      * @property headers the response fields that came with [status][Http3Exception.ConnectRejected.status].
      */
     public class ConnectRejected private constructor(
         public val status: Int,
         public val headers: Http3Headers,
+        private val received: Int,
         copied: ConnectRejected?,
-    ) : Http3Exception("CONNECT rejected with status $status", copied) {
+    ) : Http3Exception(
+            "CONNECT rejected with status $status" +
+                if (received == status) "" else " (the server sent ${received.toString().padStart(3, '0')})",
+            copied,
+        ) {
         /** Extended CONNECT answered with `status` and `headers`. */
-        public constructor(status: Int, headers: Http3Headers) : this(status, headers, null)
+        public constructor(status: Int, headers: Http3Headers) : this(status, headers, status, null)
+
+        /** The same with the status as [received], which is not `status` when it was invalid. */
+        internal constructor(status: Int, headers: Http3Headers, received: Int) : this(status, headers, received, null)
 
         /**
          * A copy of this exception, for the coroutines stack-trace recovery and for a closed channel, which throws a copy
          * per failed operation: this exception is the copy's cause, so the stack it was created with is still told.
          */
-        override fun createCopy(): ConnectRejected = ConnectRejected(status, headers, this).withSuppressedOf(this)
+        override fun createCopy(): ConnectRejected = ConnectRejected(status, headers, received, this).withSuppressedOf(this)
     }
 
     /** Conversion of transport errors into their HTTP/3 meaning. */

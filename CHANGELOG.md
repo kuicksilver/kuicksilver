@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Ktor engines: `allowNonAsciiFieldValues` on the client and on the server (`kuicksilver.allowNonAsciiFieldValues` for
+  `EngineMain`), `true` by default. With `false`, a header value with characters outside ASCII is refused before anything is
+  written, over HTTP/1.1, HTTP/2 and HTTP/3 and in WebSocket and WebTransport handshakes, with an exception that names the
+  header and not its value; receiving does not change.
 - Changelog: a release starts with its highlights, each linked to its guide page, here and on the documentation site.
 - Documentation site: the landing pages lead to a quickstart that runs, the search puts the page about a term first and
   finds pages by what they are about, and a release's date is the day of its tag.
@@ -1592,6 +1596,29 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   plaintext the session holds reaches the application before the failure, and the peer's `close_notify` among it still
   ends the stream cleanly. Only what the read channel itself had room for did. A write that fails with the connection
   reports that failure, never this side's end (`ConnectionEndedException.LocalClose`), whichever is seen first.
+- Client, HTTP/2 and HTTP/3: the `content-length` of a 2xx to a CONNECT is ignored whatever it says, as RFC 9110 section
+  9.3.6 requires; one that is no length, or several that differ, failed the tunnel (a WebSocket's handshake). The headers
+  of a WebSocket session opened over HTTP/2 or HTTP/3 have none.
+- Client, HTTP/2 and HTTP/3: a response whose status is three digits outside 100..599 is processed as a 500 described by
+  those digits (`500 600`), as RFC 9110 section 15 says and as over HTTP/1.1; it failed the call as malformed. The answer to
+  an Extended CONNECT over HTTP/3 is a `ConnectRejected` with status 500 whose message names them.
+- HTTP/2 and HTTP/3: `:authority` and `host` follow RFC 3986 as the HTTP/1.1 `Host` does: a port may have any number of
+  leading zeros (`example.com:000443`), an IPv6 literal that is no address (`[::::]`) makes the request malformed, and so
+  does an IPv6 zone (RFC 9844 obsoletes RFC 6874).
+- HTTP/2 and HTTP/3, client and server: a header or trailer value with characters outside ASCII is sent as UTF-8 and read as
+  UTF-8, or as ISO-8859-1 when its octets are not that, as HTTP/1.1 already did (RFC 9110 section 5.5). Before, a
+  character above U+00FF failed the request or the response, one from U+0080 to U+00FF went out as one ISO-8859-1 octet,
+  and a peer's UTF-8 arrived as one character per octet.
+- Ktor engines, client and server: a header field that does not match the grammar of RFC 9110 (a name that is no token, a
+  value with DEL or another control character, a `Content-Length` that is not only digits), and a request method that is
+  no token, is refused with `IllegalArgumentException` before anything goes out, over every version of HTTP (section 2.2,
+  MUST NOT): the client's request fails, the server answers 500. Before, HTTP/1.1 sent it and the peer refused it.
+- **HTTP over TLS 1.2 moves to a new connection before its keys run out** (RFC 9325 section 4.4, RFC 9113 section 6.8, RFC 9112
+  section 9.6): TLS 1.2 cannot replace the keys of a connection, which may protect 2^24.5 records with AES-GCM. With an eighth
+  of them left the HTTP/2 server and client send GOAWAY, the HTTP/1.1 server answers with `Connection: close` and the
+  HTTP/1.1 client takes the connection out of its pool; the requests in flight finish. The client does the same when its
+  TLS 1.2 session with an `https://` proxy comes to that point, whatever the connection carries. TLS 1.3 connections
+  replace their keys (KeyUpdate) and go on.
 
 ### Security
 

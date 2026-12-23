@@ -35,8 +35,8 @@ import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.core.Path
-import io.kuicksilver.quic.core.dropHandshakeCandidate
 import io.kuicksilver.quic.core.closeInternal
+import io.kuicksilver.quic.core.dropHandshakeCandidate
 import io.kuicksilver.quic.core.fail
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.handshakeTimeout

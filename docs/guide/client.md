@@ -588,6 +588,12 @@ How the engine behaves in detail, for when a guide above is not enough.
   Go's net/http and nginx tolerate) fails the response with "Whitespace before the end of a chunk size line" since
   0.3.0. A proxy's response to `CONNECT` has the same
   limits.
+- A request header no protocol can carry (a name that is no token, a value with a control character other than tab, a
+  `Content-Length` that is not only digits) fails the request with `IllegalArgumentException` before anything is sent, over
+  HTTP/1.1, HTTP/2 and HTTP/3 alike. A value may have characters outside ASCII: they are sent as UTF-8, and a received value
+  is read as UTF-8, or as ISO-8859-1 when it is not that (RFC 9110 section 5.5 allows the octets and names no encoding, so
+  a server may read them differently). `allowNonAsciiFieldValues = false` makes a request with such a value fail in the same
+  way; what is received does not change.
 - Requests go through a proxy when one applies (by default the platform's proxy settings): TCP only (HTTP/1.1, or HTTP/2
   inside the tunnel), see [Proxies](client-proxies.md#proxies).
 - Timeouts: see [Timeouts](#timeouts).

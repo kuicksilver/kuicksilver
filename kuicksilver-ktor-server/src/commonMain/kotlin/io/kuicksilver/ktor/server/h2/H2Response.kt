@@ -22,7 +22,9 @@ import io.kuicksilver.http2.runtime.H2ServerStream
 import io.kuicksilver.http3.message.PriorityField
 import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
 import io.kuicksilver.io.keptCause
+import io.kuicksilver.ktor.network.checkSentField
 import io.kuicksilver.ktor.server.NeverIndexKey
+import io.kuicksilver.ktor.server.checkSentFields
 import io.kuicksilver.ktor.server.h1.dropKtorsEmptyLengthNextToTheApplications
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.quic.StreamPriority
@@ -81,12 +83,16 @@ internal open class H2Response(
     /** Sends the content handed to [responseChannel]; joined before the stream is released. */
     private var pump: Job? = null
 
+    /** The engine's `allowNonAsciiFieldValues`, set as the call is made. */
+    internal var allowNonAsciiFieldValues: Boolean = true
+
     override val headers =
         object : ResponseHeaders() {
             override fun engineAppendHeader(
                 name: String,
                 value: String,
             ) {
+                checkSentField(name, value, allowNonAsciiFieldValues)
                 headersBuilder.append(name, value)
             }
 
@@ -160,7 +166,7 @@ internal open class H2Response(
         }
     }
 
-    /** The response's content-length, -1 without one (or with one that is not a number, which Ktor refuses earlier). */
+    /** The response's content-length, -1 without one (or with one too large to count; [checkSentField] lets only digits in). */
     private var declaredLength = -1L
 
     /**
@@ -196,6 +202,11 @@ internal open class H2Response(
     private fun mismatch(what: String): Nothing {
         runCatching { h2.reset(Http2ErrorCode.INTERNAL_ERROR) }
         throw IOException("HTTP/2 response of stream ${h2.id}: $what (RFC 9113 section 8.1.1); the stream was reset")
+    }
+
+    override suspend fun respondOutgoingContent(content: OutgoingContent) {
+        content.checkSentFields(allowNonAsciiFieldValues)
+        super.respondOutgoingContent(content)
     }
 
     override suspend fun respondFromBytes(bytes: ByteArray) {

@@ -74,8 +74,8 @@ public class KuicksilverApplicationEngine(
     internal val applicationProvider: () -> Application,
 ) : BaseApplicationEngine(environment, monitor, developmentMode) {
     /**
-     * The engine's configuration (docs/guide/configuration.md, "Ktor server"): [requestHeaderTimeout] at the top, everything
-     * else in blocks — [tls], connectors ([tlsConnector], [plainConnector], Ktor's own), [http1], [http2], [http3],
+     * The engine's configuration (docs/guide/configuration.md, "Ktor server"): [requestHeaderTimeout] and [allowNonAsciiFieldValues] at the
+     * top, everything else in blocks — [tls], connectors ([tlsConnector], [plainConnector], Ktor's own), [http1], [http2], [http3],
      * [webSockets], [tcp], [observability]. Ktor's own `connectors`, `shutdownGracePeriod`, `shutdownTimeout` and the group
      * sizes are inherited.
      */
@@ -97,6 +97,16 @@ public class KuicksilverApplicationEngine(
                 require(value.isPositive() && value.isFinite()) { "requestHeaderTimeout must be a positive, finite duration" }
                 field = value
             }
+
+        /**
+         * Whether a response header may have a value with characters outside ASCII, over HTTP/1.1, HTTP/2 and HTTP/3 alike, a
+         * WebSocket's or WebTransport session's handshake included; `true` by default. They are sent as UTF-8, which RFC 9110
+         * section 5.5 allows on the wire (obs-text) but which a recipient may read as another encoding or drop. With `false`
+         * such a value throws IllegalArgumentException where it is set, naming the field and not its value, so the client gets
+         * a 500. What the server receives does not change: a value is read as UTF-8, or as ISO-8859-1 when it is not that. A
+         * field name is always an ASCII token. The client engine has the same option.
+         */
+        public var allowNonAsciiFieldValues: Boolean = true
 
         /** The TLS of every TLS connector and of Ktor's own connectors once it has an identity; change it with [tls]. */
         public val tls: ServerTlsConfig = ServerTlsConfig()

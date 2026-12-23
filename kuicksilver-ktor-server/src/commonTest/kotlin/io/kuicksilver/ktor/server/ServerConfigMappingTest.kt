@@ -48,6 +48,7 @@ class ServerConfigMappingTest {
     @Test fun defaults() {
         val c = config()
         assertEquals(30.seconds, c.requestHeaderTimeout)
+        assertEquals(true, c.allowNonAsciiFieldValues) // its effect: ServerSentFieldsTest
         assertNull(c.tls.identity)
         assertNull(c.tls.reloadInterval)
         assertEquals(ClientAuth.None, c.tls.clientAuth)

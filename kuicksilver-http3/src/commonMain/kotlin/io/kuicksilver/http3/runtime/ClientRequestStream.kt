@@ -25,7 +25,6 @@ import io.kuicksilver.http3.message.PriorityField
 import io.kuicksilver.http3.message.PseudoHeaders
 import io.kuicksilver.http3.message.priorityFieldValue
 import io.kuicksilver.http3.qpack.QpackError
-import io.kuicksilver.http3.qpack.entrySize
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
@@ -110,7 +109,9 @@ private suspend fun H3Session.connectOnDispatcher(
             exchangeEnded()
             throw failure
         }
-        if (resp.status !in 200..299) abandon(Http3ErrorCode.REQUEST_CANCELLED, Http3Exception.ConnectRejected(resp.status, resp.headers))
+        if (resp.status !in 200..299) {
+            abandon(Http3ErrorCode.REQUEST_CANCELLED, Http3Exception.ConnectRejected(resp.status, resp.headers, resp.receivedStatus))
+        }
         // RFC 9297 section 3.2: a 2xx that enables the Capsule Protocol and breaks its rules is malformed, a stream error
         // H3_MESSAGE_ERROR (RFC 9114 section 4.1.2), found before the tunnel is handed out
         if (CapsuleRules.isEnabled(resp.headers)) {
@@ -472,20 +473,22 @@ private suspend fun H3Session.exchange(
 
                 is RequestFrame.Headers -> {
                     val fields = decodeSection(st, f.block)
-                    val (status, headers) =
+                    val parsed =
                         try {
-                            PseudoHeaders.parseResponse(fields).let { (s, h) -> s to h.receivedNeverIndexed(fields) }
+                            PseudoHeaders.parseResponse(fields, connect = r.method == "CONNECT")
                         } catch (
                             e: MalformedMessage,
                         ) {
                             throw malformed(st.id, e)
                         }
+                    val status = parsed.status
+                    val headers = parsed.headers.receivedNeverIndexed(fields)
                     if (status in 100..199) {
                         if (status == 101) throw malformed(st.id, MalformedMessage("101 is not allowed in HTTP/3"))
                         // RFC 9110 section 15.2: "A client MUST be able to parse one or more 1xx responses ... even if the client
                         // does not expect one": no count limit, but all interim field sections of a request together hold at most
                         // maxFieldSectionSize decoded bytes (RFC 9114 section 4.2.2 sizes), so endless 1xx still end
-                        for ((n, v) in fields) interimBytes += entrySize(n, v)
+                        interimBytes += fields.octets
                         if (interimBytes > settings.maxFieldSectionSize) {
                             throw StreamFailure(
                                 Http3ErrorCode.EXCESSIVE_LOAD,
@@ -520,6 +523,7 @@ private suspend fun H3Session.exchange(
                         this,
                         st,
                         status,
+                        parsed.receivedStatus,
                         headers,
                         frames,
                         sender,
@@ -711,6 +715,7 @@ internal class ResponseImpl(
     private val session: H3Session,
     internal val stream: QuicStream,
     override val status: Int,
+    internal val receivedStatus: Int,
     override val headers: Http3Headers,
     frames: RequestFrames,
     private val sender: Job?,

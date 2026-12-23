@@ -70,7 +70,8 @@ static int map_error(ksl_ssl *s, int r) {
    handshake", and for AES-GCM "it is RECOMMENDED that the same limit of 2^24.5 records is used for both versions". ksl allows no
    renegotiation (a new handshake on the connection), so a TLS 1.2 connection ends before its keys reach the same limit of its
    AEAD (the CCM figure is the AEAD's, not the version's), with internal_error where an alert can be sent (a TLS 1.2 client):
-   close_notify would end the application's stream as if it were complete. */
+   close_notify would end the application's stream as if it were complete. The new handshake is a new connection's, made by the
+   caller, which KSL_GET_RECORD_LIMIT_NEAR tells while an eighth of the records is left. */
 #define KSL_GCM_RECORD_LIMIT UINT64_C(23726566) /* 2^24.5, rounded down */
 #define KSL_CCM_RECORD_LIMIT (UINT64_C(1) << 23)
 #define KSL_NO_RECORD_LIMIT UINT64_MAX
@@ -117,6 +118,15 @@ static void count_records(ksl_ssl *s) {
 /* One more record under the sending keys would reach their limit (records ksl_tcp_write did not ask for count too) */
 static int at_record_limit(ksl_ssl *s) {
     return record_limit(s) != KSL_NO_RECORD_LIMIT && s->records_sent + 1 >= record_limit(s);
+}
+/* KSL_GET_RECORD_LIMIT_NEAR: an eighth of the records is left (some 3 million for AES-GCM), and no KeyUpdate starts the count over */
+int ksl_tcp_record_limit_near(ksl_ssl *s) {
+    if (s->mode != KSL_MODE_TCP || !s->done || s->fatal)
+        return 0;
+    uint64_t limit = record_limit(s);
+    if (limit == KSL_NO_RECORD_LIMIT || (key_update_records(s) != KSL_NO_RECORD_LIMIT && !s->key_updates_exhausted))
+        return 0;
+    return s->records_sent >= limit - limit / 8;
 }
 static int abort_session(ksl_ssl *s, int alert, const char *why);
 static void drop_pending_write(ksl_ssl *s) {

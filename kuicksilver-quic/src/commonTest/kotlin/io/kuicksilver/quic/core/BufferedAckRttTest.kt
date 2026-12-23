@@ -6,9 +6,9 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.Dgram
-import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.TestFrame
 import io.kuicksilver.quic.nullOneRttFrames
+import io.kuicksilver.quic.quicConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull

@@ -66,6 +66,7 @@ import io.kuicksilver.native.cinterop.KSL_GET_KEYLOG
 import io.kuicksilver.native.cinterop.KSL_GET_OCSP_STATUS
 import io.kuicksilver.native.cinterop.KSL_GET_QUIC_PENDING
 import io.kuicksilver.native.cinterop.KSL_GET_QUIC_VERSION
+import io.kuicksilver.native.cinterop.KSL_GET_RECORD_LIMIT_NEAR
 import io.kuicksilver.native.cinterop.KSL_GET_RENEGOTIATION
 import io.kuicksilver.native.cinterop.KSL_GET_SESSION_REUSED
 import io.kuicksilver.native.cinterop.KSL_GET_VERIFY_NAME
@@ -257,6 +258,7 @@ class KslConstNativeTest {
         pin("GET_EARLY_DATA", KslConst.GET_EARLY_DATA, KSL_GET_EARLY_DATA)
         pin("GET_QUIC_PENDING", KslConst.GET_QUIC_PENDING, KSL_GET_QUIC_PENDING)
         pin("GET_RENEGOTIATION", KslConst.GET_RENEGOTIATION, KSL_GET_RENEGOTIATION)
+        pin("GET_RECORD_LIMIT_NEAR", KslConst.GET_RECORD_LIMIT_NEAR, KSL_GET_RECORD_LIMIT_NEAR)
         pin("GET_OCSP_STATUS", KslConst.GET_OCSP_STATUS, KSL_GET_OCSP_STATUS)
         pin("GET_GROUP", KslConst.GET_GROUP, KSL_GET_GROUP)
         pin("GET_CERT_COMPRESSION", KslConst.GET_CERT_COMPRESSION, KSL_GET_CERT_COMPRESSION)
