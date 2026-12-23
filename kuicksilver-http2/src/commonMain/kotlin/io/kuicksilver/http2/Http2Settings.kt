@@ -97,7 +97,11 @@ public class Http2Settings private constructor(
         /** The connection's receive window, at least the protocol's 65 535; default 768 KiB. */
         public var initialConnectionWindow: Long = 786_432
 
-        /** The largest the connection's receive window grows to, at most 2^31 - 1; default 15 MiB. */
+        /**
+         * The largest the connection's receive window grows to, at most 2^31 - 1; default 15 MiB. On a client it is also the
+         * most content the responses of one connection hold unread: below it, a response the application does not read takes
+         * no credit from the others.
+         */
         public var maxConnectionWindow: Long = 15_728_640
 
         /** SETTINGS_MAX_FRAME_SIZE: the largest frame payload we accept, 16 384..16 777 215; default 16 384. */

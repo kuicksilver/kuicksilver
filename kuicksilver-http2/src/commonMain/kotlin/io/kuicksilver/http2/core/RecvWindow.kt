@@ -7,7 +7,8 @@ package io.kuicksilver.http2.core
  * [limit] bytes in total; credit goes back with WINDOW_UPDATE only as the application consumes (back-pressure), once a
  * quarter of the window was consumed. Auto-tuning as in kuicksilver-quic's `RecvFlowController` (after quic-go's
  * `maybeAdjustWindowSize`): when more than half a window was read in an epoch shorter than 4 x fraction x RTT, the
- * window doubles up to [maxWindow]. Every count is a Long; a window never exceeds 2^31 - 1.
+ * window doubles up to [maxWindow]. A client's connection also gets credit past content that nobody reads ([makeRoom]).
+ * Every count is a Long; a window never exceeds 2^31 - 1.
  */
 internal class RecvWindow(
     initialWindow: Long,
@@ -67,5 +68,25 @@ internal class RecvWindow(
         val inc = newLimit - limit
         limit = newLimit
         return inc.toInt()
+    }
+
+    /**
+     * Credit past what arrived and was not read: once less than a quarter of the window is left, a whole window more, while
+     * credit and unread content together stay within [maxWindow]. Returns the WINDOW_UPDATE increment that is due, or 0. At
+     * that bound the peer gets back what was read since in steps of a quarter window, or, when it has next to nothing left,
+     * of [SMALLEST_STEP]: the one stream that is read may have nothing else to go on with.
+     */
+    fun makeRoom(): Int {
+        val left = limit - received
+        if (left >= window / 4) return 0
+        val inc = minOf(received + window, consumed + maxWindow) - limit
+        if (inc < (if (left < SMALLEST_STEP) SMALLEST_STEP else window / 4)) return 0
+        limit += inc
+        return inc.toInt()
+    }
+
+    private companion object {
+        /** A peer may take smaller increments for a flood of tiny ones (section 10.5), as we do. */
+        const val SMALLEST_STEP = 1_024L
     }
 }

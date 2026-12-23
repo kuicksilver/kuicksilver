@@ -681,7 +681,8 @@ with the engine-level flood defences and h2spec 2.6.0 passing all 146 cases).
   client's own count of open streams that finds every place taken that way waits in the core until a handler returns
   (`HeldRequest`: at most as many as the limit, their content within the windows, gone at once when they are reset), and
   more than 4 x that limit refused or waiting in a row, with no handler returning, ends the connection; a response's interim (1xx) field sections together stay within SETTINGS_MAX_HEADER_LIST_SIZE (past it
-  the client discards the response); receive windows grow only as the application reads, and a reset or released
+  the client discards the response); receive windows grow only as the application reads (on a client the connection's also
+  moves past responses nobody reads yet, so that they do not stop its other requests, `RecvWindow.makeRoom`), and a reset or released
   stream's unread content goes back to the connection (the content a connection holds stays within the connection window, 15
   MiB at most, in arrays of at most about twice that: small DATA frames share arrays of up to 4 KiB, `ContentQueue.kt`); a sender holds at most one DATA frame per stream; per-frame work does not grow with the number of streams,
   except for SETTINGS, which moves every open stream's window: such a frame holds at most 32 parameters (checked on its
@@ -896,7 +897,7 @@ with the engine-level flood defences and h2spec 2.6.0 passing all 146 cases).
   `connectionServer` within 7 s, three of them with no seeds at all; the targets as they were before missed all four in
   60 s each (2.2 million executions per run).
 
-- **Negative controls by name:** 134 further controls: see [controls §3.23](threat-model-controls.md#s3-23).
+- **Negative controls by name:** 140 further controls: see [controls §3.23](threat-model-controls.md#s3-23).
 
 #### <a id="3-23-1-h2c"></a>3.23.1 h2c: HTTP/2 over cleartext TCP (RFC 9113 §3.3, §10; CWE-319)
 

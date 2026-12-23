@@ -5,6 +5,7 @@
 package io.kuicksilver.http2.runtime
 
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.readByte
 import io.ktor.utils.io.readByteArray
@@ -18,6 +19,8 @@ import io.kuicksilver.http2.frame.FrameEncoder
 import io.kuicksilver.http2.frame.H2
 import io.kuicksilver.http2.hpack.HpackEncoder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -167,6 +170,34 @@ class H2ReceiveCreditTest {
             assertContentEquals(content(s.id), read.toByteArray())
             assertEquals(0, client.notCredited(s))
             s.release()
+        }
+
+    /** Two large responses the application has not read yet: a third on the same connection is served whole. */
+    @Test fun negative_unreadResponsesDoNotStopTheConnectionsOthers() =
+        runTest {
+            val (client, server) = h2Pair()
+            client.awaitServerSettings()
+            val content = ByteArray(1 shl 20) { (it * 7).toByte() }
+            backgroundScope.launch {
+                for (r in server.requests) {
+                    launch {
+                        r.respond(200)
+                        r.sendBody(ByteReadChannel(content))
+                        r.release()
+                    }
+                }
+            }
+            val unread = List(2) { client.request().also { s -> assertEquals(200, s.response().status) } }
+            runCurrent() // each has sent what its stream's window takes
+            val third = client.request()
+            assertEquals(200, third.response().status)
+            val got = async { third.body.readBuffer().readByteArray() }
+            runCurrent()
+            assertTrue(got.isCompleted, "the third response is complete")
+            assertContentEquals(content, got.await())
+            // and those are whole when they are read
+            for (s in unread) assertContentEquals(content, s.body.readBuffer().readByteArray())
+            (unread + third).forEach { it.release() }
         }
 
     /** Content nobody reads takes memory by its bytes, whatever the size of the DATA frames it came in. */

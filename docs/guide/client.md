@@ -213,7 +213,9 @@ switch does not turn HTTP/2 off. `http2 { enabled = false }` offers only `http/1
   `settings { maxFieldSectionSize }` (64 KiB) fails its call, not the connection.
 - **Flow control follows the application's reading**: the server gets window back as the body is read, so a body the
   application does not read stops the server at the stream window (512 KiB, growing to 6 MiB while the application
-  keeps up) instead of filling memory.
+  keeps up) instead of filling memory. The other requests on the connection go on meanwhile, until the unread bodies of
+  the connection together hold `settings { maxConnectionWindow }` (15 MiB): from then on every response on it waits for
+  one of them to be read or cancelled.
 - **No wait for the server's SETTINGS.** The request that opens a connection goes out right after our preface (RFC 9113
   §3.4), saving a round trip on every new connection. It is the only one before the server's SETTINGS: other requests for
   the route wait for them and then open streams within their SETTINGS_MAX_CONCURRENT_STREAMS, so a burst never meets a

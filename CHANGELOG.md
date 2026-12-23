@@ -1722,6 +1722,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   its method, as docs/spec/endpoint-selection.md says. The call failed, although nothing of the request had been sent.
   The same holds for a request whose HEADERS had not left when the wait for the server's HTTP/2 preface ended, and in
   `kuicksilver-http2` `H2ClientStream.cancel` before the HEADERS left fails the stream with `notProcessed` true.
+- HTTP/2 client: responses the application has not read yet leave the connection's other responses their credit, until they
+  hold `maxConnectionWindow` (15 MiB) together. Each response still stops at its own stream window, and a server's
+  connection window follows its application's reading as before.
 
 ### Security
 

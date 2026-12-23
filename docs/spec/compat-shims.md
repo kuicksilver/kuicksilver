@@ -198,8 +198,8 @@ document. The description of frame fields and some of the mandatory handling is 
 of this document remain interoperable with implementations that use the priority signaling described in RFC 7540." RFC
 9113 has no self-dependency rule (§6.3 keeps only the stream 0 and frame length errors).
 
-**Where.** `kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.frames.kt:162` (HEADERS
-opening a stream), :204 (HEADERS on an open stream), :292 (PRIORITY).
+**Where.** `kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.frames.kt:163` (HEADERS
+opening a stream), :205 (HEADERS on an open stream), :293 (PRIORITY).
 
 **On by default.** Yes; no switch.
 
