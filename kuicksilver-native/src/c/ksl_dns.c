@@ -281,9 +281,8 @@ int ksl_dns_query(const char *name, uint16_t type, const uint8_t *server, int ti
         res_nclose(&st);
         return KSL_ERROR;
     }
-    /* res_nquery asks over UDP only (RES_IGNTC). It asks again over TCP itself when an answer is truncated, and asks nothing else
-       with `options use-vc`, but bounds no read there (send_vc): a server that takes the connection and stays silent would hold
-       the caller, and its place among the lookups at once, for good. So TCP is asked here, within what is left of the bound. */
+    /* res_nquery bounds only its UDP waits, so it asks over UDP only (RES_IGNTC); TCP, for a truncated answer and with `options
+       use-vc`, is asked here, within what is left of the call's bound. */
     int over_tcp = (st.options & RES_USEVC) != 0, r = KSL_ERROR; /* no answer in time, or a refusal */
     size_t n = 0;
     memset(buf, 0, NS_HFIXEDSZ);
