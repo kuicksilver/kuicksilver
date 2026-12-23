@@ -996,6 +996,38 @@ void run_udp_win(void) {
         if (s6)
             ksl_udp_close(s6);
     }
+    /* udp_win_wildcard_inet: 0.0.0.0 asked with KSL_UDP_INET is one AF_INET socket (also when a split was asked), its IPv6 side left
+       to others; :: with the flag stays dual-stack */
+    for (int k = 0; k < 2; k++) {
+        uint8_t any4[KSL_UDP_ADDR_LEN], lw[KSL_UDP_ADDR_LEN], to4[KSL_UDP_ADDR_LEN];
+        w4(any4, 0);
+        memset(any4 + 3, 0, 4);
+        ksl_udp *w = wopen(any4, KSL_UDP_INET | KSL_UDP_DF | (k ? KSL_UDP_SPLIT : 0), lw);
+        CHECK(w != NULL, "udp_win_wildcard_inet: opens");
+        if (!w)
+            continue;
+        uint32_t c = wcaps(w, NULL), rl[64];
+        CHECK((c & KSL_UDP_INET) && (c & KSL_UDP_DF) && !(c & (KSL_UDP_SPLIT | KSL_UDP_V4_ONLY | KSL_UDP_V6_ONLY)) &&
+                  wfamily(wfd(w)) == AF_INET && wfd2(w) == -1,
+              "udp_win_wildcard_inet: one AF_INET socket with DF");
+        CHECK(lw[0] == 4 && wport(lw) != 0 && !lw[3] && !lw[4] && !lw[5] && !lw[6],
+              "udp_win_wildcard_inet: 0.0.0.0 and the chosen port reported");
+        w4(to4, wport(lw));
+        CHECK(wping(a, w, to4, 1, 100, 0, NULL, NULL, rl) == 1 && rl[0] == 100, "udp_win_wildcard_inet: IPv4 arrives");
+        ksl_udp_close(w);
+    }
+    {
+        uint8_t any6[KSL_UDP_ADDR_LEN] = {6};
+        uint32_t err = 0;
+        char msg[128] = {0};
+        ksl_udp *w = ksl_udp_open(any6, KSL_UDP_INET, &err, msg, sizeof msg);
+        if (w) {
+            CHECK(!(wcaps(w, NULL) & KSL_UDP_INET) && wfamily(wfd(w)) == AF_INET6 && wv6only(wfd(w)) == 0,
+                  "negative_udp_win_wildcard_inet: :: stays dual-stack");
+            ksl_udp_close(w);
+        } else
+            printf("udp(win): no IPv6 sockets (%s), the :: case skipped\n", msg);
+    }
     /* udp_win_loopback6_df: a socket on ::1 carries IPv6 alone and gets DF on it, DO exactly when probe mode is missing: DF used to
        be asked for after the bind and for the IPv4 half too, and Windows Server 2025 granted none, so no QUIC on ::1 (CI's
        ClientH3EndpointChoiceTest.anIpv6LoopbackServerIsReachedFromLoopback); then a send and a receive on it */

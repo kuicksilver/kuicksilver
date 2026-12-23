@@ -3824,6 +3824,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketCon
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketContractTest.negative_anAbortInsideAttachForWritingReleasesTheSocket
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.bracketedLiteralConnects
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.connectReachesTheIpv6Listener
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.everyIpv4AddressTakesNoIpv6Client
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.failedConnectThrows
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.ipv4MappedLiteralReachesTheIpv4Listener
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.ipv4WorksAsBefore
@@ -4035,6 +4036,9 @@ kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.GuideSamplesTes
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.GuideSamplesTest.serverConfigSample
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.GuideSamplesTest.socketSample
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.GuideSamplesTest.trustSample
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.InetBindTest.aProviderWithoutFamiliesIsNotUsedForThem
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.InetBindTest.negative_withoutAnInetChannelAnIpv6ClientIsClosedAtAccept
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.InetBindTest.thisJvmOpensServerChannelsByFamily
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.noManifestIsUnknown
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.otherVersionFailsFastUnlessTurnedOff
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.propertyTurnsTheCheckOff
@@ -4309,6 +4313,8 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEarlyDat
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEchTest.connectorCarriesTheKeysToBothTlsConfigurations
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEchTest.keysRejectionSelectorAndRotation
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEchTest.negative_aPublicNameCertificateThatDoesNotCoverItFailsTheRejection
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEveryInterfaceTest.aConnectorOnEveryIpv4AddressServesNoIpv6
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEveryInterfaceTest.aPlainConnectorOnEveryIpv4AddressServesNoIpv6
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEveryInterfaceTest.connectorWithoutHostReportsTheWildcard
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEveryInterfaceTest.hostlessConnectorsFallBackToIpv4WithoutIpv6
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerEveryInterfaceTest.http3ServesBothFamiliesOnTwoSocketsWithoutDfOnTheIpv4Half
@@ -7719,6 +7725,12 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.UncaughtExceptionTest.throwingV
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.UnresolvableTargetJvmTest.negative_aClosingEndpointIsEndpointClosingEvenForAnUnresolvableTarget
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.UnresolvableTargetJvmTest.negative_aConnectToAnUnresolvableTargetIsNoViablePathAtOnce
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.UnresolvableTargetJvmTest.withLiteralHostKeepsAnUnresolvedName
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.WildcardIpv4OnlyTest.anEndpointBindsItWithOneLoopOrSeveral
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.WildcardIpv4OnlyTest.negative_anAcceleratedSocketThatTakesBothFamiliesIsNotUsed
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.WildcardIpv4OnlyTest.negative_thePortableSocketWithoutDfIsRefused
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.WildcardIpv4OnlyTest.theAcceleratedSocketTakesIpv4Alone
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.WildcardIpv4OnlyTest.thePortableSocketTakesIpv4Alone
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.WildcardIpv4OnlyTest.withoutItTheWildcardIsDualStack
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.api.CallNotImplementTest.libraryImplementedInterfacesRequireOptInToImplement
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.api.CallNotImplementTest.negative_aPlainInterfaceIsToldApart
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.api.DatagramDrainerLatencyJvmTest.negative_fourGroupedFloodersDoNotHoldTheLoop

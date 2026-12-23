@@ -1199,6 +1199,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   ports keep what the engine read. Whether an OCSP response the engine's block names is stapled is also logged when only
   a connector has the certificate for it, and an interval next to a cleared `identity`, which leaves nothing to watch, is
   refused.
+- Ktor server: a connector on `host = "0.0.0.0"` serves IPv4 clients alone, over TCP and UDP and on every platform, as the
+  guide says; so does Ktor's own `connector { }`, whose default host it is, and the fallback of a connector without a `host`
+  where the host has no IPv6. Its HTTP/3 socket was dual-stack everywhere and its TCP socket on the JVM and Android, so IPv6
+  clients reached a server bound to IPv4 (on Android their TCP connections are now closed as they are accepted). For both
+  families leave `host` out of a `tlsConnector { }` or `plainConnector { }`, or set `"::"`. `QuicEndpoint.bind`,
+  `Http3Endpoint.bind` and `DatagramIo.open` on `0.0.0.0` stay dual-stack.
 
 ### Security
 

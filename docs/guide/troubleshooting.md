@@ -556,7 +556,8 @@ loops are not held up. Use fewer loops than cores and keep blocking work off the
 - The accelerated socket is Winsock with `SO_EXCLUSIVEADDRUSE`: a port another socket holds is refused, and one socket serves the
   port: `loops` above 1 share it ([Several loops on one port](quic.md#several-loops-on-one-port)). ECN needs a Windows that accepts `IP_ECN` (probed when the socket opens, verified on Windows 11); USO/URO are used where Windows grants them
   (`DatagramIo.capabilities` tells).
-- A wildcard bind (`0.0.0.0` or `::`) is dual-stack; on a host without IPv6, `0.0.0.0` falls back to an IPv4 socket.
+- A wildcard bind of a QUIC endpoint (`0.0.0.0` or `::`) is dual-stack; on a host without IPv6, `0.0.0.0` falls back to an
+  IPv4 socket. A Ktor server connector on `0.0.0.0` takes IPv4 clients alone.
 - `TrustConfig.Platform` verifies with CryptoAPI and the Windows root store, fetching missing intermediates through
   AIA; a revoked leaf is `Revoked`, an unknown revocation status is ignored.
 - A server must be allowed through the Windows firewall for inbound UDP and TCP on its port

@@ -268,6 +268,12 @@ public object KslConst {
      * so the socket is IPV6_V6ONLY alone: it reaches no IPv4 destination.
      */
     public const val UDP_V6_ONLY: Int = 512
+
+    /**
+     * `KSL_UDP_INET` (additive in ABI 7): asked with 0.0.0.0, one AF_INET socket instead of the dual-stack one, so IPv4 alone;
+     * granted when the socket is so. Without meaning for any other address.
+     */
+    public const val UDP_INET: Int = 1024
     public const val UDP_ADDR_LEN: Int = 20
 
     /** `Ksl.dnsQuery` answer kind: a whole DNS message follows (`KSL_DNS_MESSAGE`). */

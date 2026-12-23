@@ -149,6 +149,16 @@ review, 2026-10-13). On Linux and Apple a wildcard (`0.0.0.0` or `::`) opens one
 lost, the handshake timed out) and a Ktor server on the default host answered HTTP/3 over IPv4 only while its TCP
 listener took IPv6.
 
+A server connector's `0.0.0.0` is the exception (0.3.0): there the address says which clients are served, and it names every
+IPv4 interface, so an administrator who chose it to stay off IPv6 must not be reached over it. The engine asks for
+`KSL_UDP_INET` (`QuicEndpointConfig.wildcardIpv4Only`, internal): with `0.0.0.0` one `AF_INET` socket, no dual-stack attempt
+and no split, before `KSL_UDP_SPLIT`; no meaning for another address (`udp_wildcard_inet`, `udp_win_wildcard_inet`). The
+portable NIO socket opens an `AF_INET` channel. Without DF on it there is no QUIC on that port, and no dual-stack socket is
+taken instead. A `libksl` that does not grant the flag (an older one loaded by path) is not used for such a bind. A raw
+endpoint on `0.0.0.0` stays dual-stack: it is the local address a client needs to reach both families. The TCP side does the
+same in `bindTcp`: `AF_INET` on Kotlin/Native, `openServerSocketChannel(INET)` on the JVM (ktor-network's plain channel is
+dual-stack, and `0.0.0.0` on it is `::`); Android has no such call, so there an IPv6 client's connection is closed at accept.
+
 Darwin binds the dual-stack socket without looking at the IPv4 sockets: port 0 can come back as a port an `AF_INET` socket
 holds (`127.0.0.1:P` or `0.0.0.0:P`), and an explicit `::` port succeeds beside `0.0.0.0:P`; that IPv4 socket then receives
 every IPv4 datagram for the port and ours none (with 4000 IPv4 ports in use, one wildcard open in five collided, and a client

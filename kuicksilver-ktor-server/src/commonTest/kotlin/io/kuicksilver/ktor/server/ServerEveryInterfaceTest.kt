@@ -5,9 +5,11 @@
 package io.kuicksilver.ktor.server
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -24,13 +26,15 @@ import kotlin.concurrent.atomics.update
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import io.kuicksilver.ktor.client.Kuicksilver as KuicksilverClient
 
 /**
  * A server connector without a host binds every interface of both families since 0.3.0 (ADR-0026): one dual-stack socket
- * per protocol on `::`, which IPv4 clients reach as IPv4-mapped addresses. Our client reaches it on `127.0.0.1` and `::1`,
+ * per protocol on `::`, which IPv4 clients reach as IPv4-mapped addresses. One on `0.0.0.0` binds every IPv4 interface and no
+ * IPv6 one, over TCP and UDP alike. Our client reaches it on `127.0.0.1` and `::1`,
  * over TCP (HTTP/2 and HTTP/1.1) and over UDP (HTTP/3).
  *
  * A wildcard bind may share its port number with another process's loopback socket on macOS (tools/check/wildcard-binds.py):
@@ -216,6 +220,73 @@ class ServerEveryInterfaceTest {
         if (words.first() != token) throw TokenMismatch("another server answered: $words")
         return words.drop(1)
     }
+
+    /** The answer's text, or null where [url] is not reached; another server's answer is a [TokenMismatch]. */
+    private suspend fun ownAnswer(
+        c: HttpClient,
+        url: String,
+        token: String,
+    ): String? {
+        val text =
+            try {
+                c.get(url) { timeout { connectTimeoutMillis = 2_000 } }.bodyAsText()
+            } catch (e: kotlinx.io.IOException) {
+                return null
+            }
+        return text.takeIf { it.startsWith("$token ") }
+    }
+
+    /**
+     * `host = "0.0.0.0"` is every IPv4 address and no IPv6 one on every protocol and platform, with one HTTP/3 loop or two: a
+     * server told to stay off IPv6 (its firewall covers IPv4 alone, say) is not reached on `::1`.
+     */
+    @Test fun aConnectorOnEveryIpv4AddressServesNoIpv6() =
+        h3ServerTest {
+            for (endpointLoops in listOf(1, 2)) {
+                startEverywhere({
+                    tlsConnector /* wildcard on purpose: every IPv4 address is the subject */ {
+                        tls { identity = ServerFixtures.identity() }
+                        host = "0.0.0.0"
+                        port = 0
+                    }
+                    http3 { endpoint { loops = endpointLoops } }
+                }) { port, token ->
+                    client(null).use { c ->
+                        assertEquals("HTTP/2", body(c.get("https://127.0.0.1:$port/").bodyAsText(), token))
+                        assertNull(ownAnswer(c, "https://[::1]:$port/", token), "TCP on ::1")
+                    }
+                    client(Http3Discovery.H3Only).use { c ->
+                        assertEquals("HTTP/3", body(c.get("https://127.0.0.1:$port/").bodyAsText(), token))
+                        assertNull(ownAnswer(c, "https://[::1]:$port/", token), "HTTP/3 on ::1, loops = $endpointLoops")
+                    }
+                }
+            }
+            skipWithoutIpv6()
+        }
+
+    /** The same for cleartext HTTP/1.1, and for Ktor's own `connector { }`, whose default host is `0.0.0.0`. */
+    @Test fun aPlainConnectorOnEveryIpv4AddressServesNoIpv6() =
+        serverTest {
+            for (ktors in listOf(false, true)) {
+                startEverywhere({
+                    if (ktors) {
+                        connector { port = 0 }
+                    } else {
+                        plainConnector /* wildcard on purpose: every IPv4 address is the subject */ {
+                            host = "0.0.0.0"
+                            port = 0
+                        }
+                    }
+                    http3 { enabled = false }
+                }) { port, token ->
+                    client(null).use { c ->
+                        assertEquals("HTTP/1.1", body(c.get("http://127.0.0.1:$port/").bodyAsText(), token))
+                        assertNull(ownAnswer(c, "http://[::1]:$port/", token), "Ktor's connector: $ktors")
+                    }
+                }
+            }
+            skipWithoutIpv6(udp = false)
+        }
 
     /**
      * A host without IPv6 (Windows with it turned off, a kernel without it, `java.net.preferIPv4Stack`): a host-less connector

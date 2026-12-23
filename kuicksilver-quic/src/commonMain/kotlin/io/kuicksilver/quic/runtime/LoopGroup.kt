@@ -292,7 +292,9 @@ internal class LoopGroup private constructor(
             return bindWith(local, config) { at ->
                 val logger = if (first) config.logger else io.kuicksilver.quic.KuicksilverLogger.None
                 first = false
-                KslDatagramIo.open(at, reusePort = true, logger = logger)?.let { SharedPortSocket(it, it.reusePortGranted) }
+                KslDatagramIo
+                    .open(at, reusePort = true, logger = logger, wildcardIpv4Only = config.wildcardIpv4Only)
+                    ?.let { SharedPortSocket(it, it.reusePortGranted) }
             }
         }
 

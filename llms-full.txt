@@ -579,9 +579,9 @@ Both engines therefore open their HTTP/1.1 TCP sockets through `kuicksilver-ktor
 the JVM and Android that is `ktor-network` as before; on Kotlin/Native it is a TCP socket of Kuicksilver on Ktor's selector
 that binds and connects the address `getaddrinfo` returned. So on every platform:
 
-- a server connector with a specific `host` (`::1`, `127.0.0.1`, a global address) listens on that address only; `::` and
-  `0.0.0.0` stay the wildcards, and a connector without a `host` binds `::` with `IPV6_V6ONLY` off, one dual-stack socket
-  that IPv4 clients reach as IPv4-mapped addresses;
+- a server connector with a specific `host` (`::1`, `127.0.0.1`, a global address) listens on that address only; `0.0.0.0` is
+  every IPv4 address and no IPv6 one (`ktor-network` on the JVM binds it dual-stack), and `::`, or no `host`, binds `::` with
+  `IPV6_V6ONLY` off, one dual-stack socket that IPv4 clients reach as IPv4-mapped addresses;
 - the client's HTTP/1.1 connection (and its connection to an HTTP proxy) goes to the address in the URL; an
   IPv4-mapped literal (`[::ffff:127.0.0.1]`) is connected over IPv4, as the JVM does. A host name is resolved to all its
   addresses and connected with Happy Eyeballs ([Happy Eyeballs](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#happy-eyeballs)); HTTP/3 races the same addresses over
@@ -1946,7 +1946,7 @@ server.start(wait = true)
   https://:::443`, which is `[::]:443`: `resolvedConnectors()` reports the bare `::`, which socket APIs take back), or
   `0.0.0.0` where the host has no IPv6 (logged at Info); so does the deployment port of `EngineMain` without
   `ktor.deployment.host`. Ktor's own `connector { }` keeps Ktor's default, `0.0.0.0`, and so does an explicit
-  `ktor.deployment.host = "0.0.0.0"`.
+  `ktor.deployment.host = "0.0.0.0"`: every IPv4 interface and no IPv6 one, over TCP and UDP.
 - **A cleartext port next to TLS.** Because an engine-level identity makes every connector a TLS one, a
   `plainConnector { port = 80 }` added for an HTTP-to-HTTPS redirect would speak TLS, and HTTP/3 with `Alt-Svc: h3=":80"`;
   put the identity in the `tlsConnector`'s own `tls { }` instead ([below](#tls-on-443-and-a-cleartext-port)).
@@ -4349,8 +4349,10 @@ Every `tlsConnector` serves HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on UDP **with 
 identity (with `EngineMain`, the `kuicksilver.tls.*` keys). A Kuicksilver connector without a `host` (the default since
 0.3.0; 0.2 bound `0.0.0.0`) binds every interface of both families: one dual-stack socket per protocol on `::`, IPv4
 clients arriving as IPv4-mapped addresses, or `0.0.0.0` on a host without IPv6, which the start logs at Info ("no IPv6 on
-this host, so every interface is every IPv4 one (0.0.0.0)"); `host = "0.0.0.0"` keeps IPv4 alone. The deployment port of
-`EngineMain` without `ktor.deployment.host` does the same; Ktor's own `connector { }` keeps Ktor's default, `0.0.0.0`. The engine binds both as a pair: a fixed port whose UDP side is taken fails the start
+this host, so every interface is every IPv4 one (0.0.0.0)"); `host = "0.0.0.0"` keeps IPv4 alone, for TCP and UDP
+alike and on every platform (on Android an IPv6 client's TCP connection is accepted and closed at once). The deployment port of
+`EngineMain` without `ktor.deployment.host` does the same as no `host`; Ktor's own `connector { }` keeps Ktor's default,
+`0.0.0.0`, so IPv6 clients do not reach it: use a Kuicksilver connector, or `host = "::"`. The engine binds both as a pair: a fixed port whose UDP side is taken fails the start
 ([HTTP/3 on the server](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md#http3-on-the-server)). Open, forward and publish **both** `<port>/tcp` and
 `<port>/udp` everywhere on the way.
 
@@ -5514,7 +5516,8 @@ UDP on the same port.
 Without configuring anything but the certificate, the server speaks HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on UDP of the
 same port, announces HTTP/3 with `Alt-Svc`, allows TLS 1.3 only (TLS 1.2 for old clients: `tls { versions }`), logs through
 Ktor's application log, and keeps 0-RTT and WebTransport off. A `tlsConnector` without a `host` listens on every
-interface, IPv6 and IPv4; Ktor's own `embeddedServer(..., port = ...)` connector listens on IPv4 `0.0.0.0` only.
+interface, IPv6 and IPv4; Ktor's own `embeddedServer(..., port = ...)` connector listens on IPv4 `0.0.0.0` only,
+so `[::1]` does not reach it.
 
 | Option | Type | Default | Status | What it is for |
 |---|---|---|---|---|
@@ -5838,7 +5841,7 @@ does not set is the engine's, and an identity or a trust set there replaces the 
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `host` | `String?` | `null` (every interface, IPv6 and IPv4) | 0.2.0 | stable | | the address to bind, for TCP and UDP alike; `null` binds `::` with one dual-stack socket per protocol (an IPv4 client arrives as an IPv4-mapped address, and `call.request.local` reports it as the IPv4 address it is), or `0.0.0.0` where the host has no IPv6 (logged at Info); `"0.0.0.0"` keeps IPv4 alone (0.2: `"0.0.0.0"` by default) |
+| `host` | `String?` | `null` (every interface, IPv6 and IPv4) | 0.2.0 | stable | | the address to bind, for TCP and UDP alike; `null` binds `::` with one dual-stack socket per protocol (an IPv4 client arrives as an IPv4-mapped address, and `call.request.local` reports it as the IPv4 address it is), or `0.0.0.0` where the host has no IPv6 (logged at Info); `"0.0.0.0"` keeps IPv4 alone, for TCP and UDP on every platform (0.2: `"0.0.0.0"` by default) |
 | `port` | `Int` | 443 | 0.2.0 | stable | | TCP port and UDP port of HTTP/3, 0..65 535; 0 picks a free pair (`resolvedConnectors()`) |
 | `proxyProtocol { }` | block | none | 0.3.0 | stable | 🔒 | the PROXY protocol on the TCP side ([below](#configure--tlsconnector--proxyprotocol----)) |
 | `allowMisdirectedHosts` | `Boolean` | `false` | 0.3.0 | delicate | 🔒 | `true` turns off the `421 Misdirected Request` for hosts the connection's certificate does not name (RFC 9110 section 7.4), on HTTP/1.1, HTTP/2 and HTTP/3: only for connectors whose every client is a trusted gateway ([Misdirected requests](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server-proxies.md#misdirected-requests)) |
@@ -5855,7 +5858,7 @@ alone: [Server: TLS on 443 and a cleartext port](https://github.com/kuicksilver/
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `host` | `String?` | `null` (every interface, IPv6 and IPv4) | 0.3.0 | stable | | the address to bind; `null` binds `::` dual-stack, or `0.0.0.0` where the host has no IPv6 |
+| `host` | `String?` | `null` (every interface, IPv6 and IPv4) | 0.3.0 | stable | | the address to bind; `null` binds `::` dual-stack, or `0.0.0.0` where the host has no IPv6; `"0.0.0.0"` keeps IPv4 alone |
 | `port` | `Int` | 80 | 0.3.0 | stable | | TCP port, 0..65 535; 0 picks a free one |
 | `allowMisdirectedHosts` | `Boolean` | `false` | 0.3.0 | delicate | 🔒 | `true` serves absolute-form `https://` targets, which a plain connection otherwise answers `421 Misdirected Request` (RFC 9110 section 7.4); only for connectors whose every client is a trusted gateway |
 | `h2c` | `H2cMode` | `H2cMode.Off` | 0.3.0 | experimental | 🔒 | HTTP/2 over cleartext TCP with prior knowledge (RFC 9113 section 3.3, ADR-0018): `WithHttp11` serves HTTP/1.1 and h2c, told apart by the client preface; `Only` serves h2c alone; `Upgrade: h2c` is never taken; cleartext, so only behind a trusted network or proxy; a connector the engine's `tls { }` identity makes TLS refuses it at start ([h2c on the server](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md#h2c-on-the-server)) |
@@ -7220,7 +7223,8 @@ loops are not held up. Use fewer loops than cores and keep blocking work off the
 - The accelerated socket is Winsock with `SO_EXCLUSIVEADDRUSE`: a port another socket holds is refused, and one socket serves the
   port: `loops` above 1 share it ([Several loops on one port](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md#several-loops-on-one-port)). ECN needs a Windows that accepts `IP_ECN` (probed when the socket opens, verified on Windows 11); USO/URO are used where Windows grants them
   (`DatagramIo.capabilities` tells).
-- A wildcard bind (`0.0.0.0` or `::`) is dual-stack; on a host without IPv6, `0.0.0.0` falls back to an IPv4 socket.
+- A wildcard bind of a QUIC endpoint (`0.0.0.0` or `::`) is dual-stack; on a host without IPv6, `0.0.0.0` falls back to an
+  IPv4 socket. A Ktor server connector on `0.0.0.0` takes IPv4 clients alone.
 - `TrustConfig.Platform` verifies with CryptoAPI and the Windows root store, fetching missing intermediates through
   AIA; a revoked leaf is `Revoked`, an unknown revocation status is ignored.
 - A server must be allowed through the Windows firewall for inbound UDP and TCP on its port
@@ -8221,7 +8225,9 @@ bound to `::` sends to and receives from IPv4 and IPv6 peers, and IPv4 peers app
 keeps its own family. On Windows (Kotlin/Native and the JVM) the `ksl` socket is Winsock: `WSASendMsg`/`WSARecvMsg`,
 USO/URO and ECN where the Windows version grants them (`io.capabilities` tells), DF, an exclusive bind and no
 `SO_REUSEPORT` (several loops share one socket); a wildcard address gives a dual-stack socket there too (on a host without IPv6,
-`0.0.0.0` falls back to an IPv4 socket).
+`0.0.0.0` falls back to an IPv4 socket). That goes for a server's endpoint too: `QuicEndpoint.bind` and `Http3Endpoint.bind`
+on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
+([Ktor server engine](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md)).
 With `IoPreference.Portable`, or where `ksl` cannot open its socket, the portable socket is used (NIO on the JVM,
 `ktor-network` on Native); `io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per
 path. A QUIC server on Kotlin/Native needs the accelerated socket (Linux, Apple, Windows): without it `bind` with a `server` throws

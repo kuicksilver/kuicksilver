@@ -624,20 +624,25 @@ ksl_udp *ksl_udp_open(const uint8_t addr[KSL_UDP_ADDR_LEN], int flags, uint32_t 
        alone where AF_INET gets none (KSL_UDP_V6_ONLY), AF_INET alone where the IPv6 one gets none (KSL_UDP_V4_ONLY), the
        dual-stack socket again without DF where neither (not used: RFC 9000 section 14). Here DF is set before bind but the
        dual-stack socket is bound before it is judged: another process may take an explicit port between its close and the next
-       bind, and the open then fails with KSL_E_BIND instead of reporting no DF. A transient refusal fails the open */
-    int wildcard = is_wildcard(addr), dual = addr[0] == 4 && wildcard, wsa = 0, need_df = (flags & KSL_UDP_DF) != 0;
+       bind, and the open then fails with KSL_E_BIND instead of reporting no DF. A transient refusal fails the open.
+       KSL_UDP_INET asked with 0.0.0.0 is that address on AF_INET, like a specific one: no IPv6 half to try or to split off */
+    int wildcard = is_wildcard(addr), wsa = 0, need_df = (flags & KSL_UDP_DF) != 0;
+    int inet = wildcard && addr[0] == 4 && (flags & KSL_UDP_INET), both = wildcard && !inet;
+    int dual = addr[0] == 4 && both;
     const char *step = "WSASocketW";
-    int no_df = !!(wildcard && (flags & KSL_UDP_SPLIT));
+    int no_df = both && (flags & KSL_UDP_SPLIT);
     if (!no_df) {
         u->fd = open_bound(u, addr, dual, &wsa, &step);
         if (u->fd == INVALID_SOCKET && dual && strcmp(step, DF_STEP) != 0 &&
             (strcmp(step, "WSASocketW") != 0 || socket_lasting(wsa))) /* a transient refusal is no missing IPv6 */
             u->fd = open_bound(u, addr, 0, &wsa, &step);
-        else if (u->fd != INVALID_SOCKET && wildcard && need_df && !(u->granted & KSL_UDP_DF)) {
+        else if (u->fd != INVALID_SOCKET && both && need_df && !(u->granted & KSL_UDP_DF)) {
             closesocket(u->fd); /* the dual-stack socket has no DF for good */
             u->fd = INVALID_SOCKET;
             no_df = 1;
         }
+        if (u->fd != INVALID_SOCKET && inet)
+            u->granted |= KSL_UDP_INET;
     }
     if (no_df) {
         if (open_split(u, addr, need_df, &wsa, &step) == 0)

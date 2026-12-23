@@ -433,10 +433,14 @@ internal class KslNioSocket(
     @Volatile internal var afterAbortChannelEndForTest: (() -> Unit)? = null
 }
 
-/** A ktor-network JVM listening socket whose accepted sockets are [KslNioSocket]s. */
+/**
+ * A ktor-network JVM listening socket whose accepted sockets are [KslNioSocket]s. [refuseIpv6]: it was bound to 0.0.0.0 on a
+ * dual-stack channel, for want of an AF_INET one, so a connection of an IPv6 client is closed here, before anything reads it.
+ */
 internal class KslNioServerSocket(
     private val delegate: ServerSocket,
     private val selector: SelectorManager,
+    private val refuseIpv6: Boolean = false,
 ) : ServerSocket by delegate {
     private val nio: SelectableChannel
 
@@ -463,15 +467,25 @@ internal class KslNioServerSocket(
      * accept fails with [SelectorClosedException], as on a closed listener, since no accept could ever wait again.
      */
     override suspend fun accept(): Socket {
-        val accepted =
-            try {
-                selectorClosedAsIo(selector) { delegate.accept() }
-            } catch (e: SelectorClosedException) {
-                runCatching { delegate.close() }
-                throw e
+        while (true) {
+            val accepted =
+                try {
+                    selectorClosedAsIo(selector) { delegate.accept() }
+                } catch (e: SelectorClosedException) {
+                    runCatching { delegate.close() }
+                    throw e
+                }
+            if (refuseIpv6 && isIpv6(accepted)) {
+                accepted.close()
+                continue
             }
-        return KslNioSocket(accepted, selector, closeTimeout = null, accepted = true) // the engine owns the bound
+            return KslNioSocket(accepted, selector, closeTimeout = null, accepted = true) // the engine owns the bound
+        }
     }
+
+    /** Whether the peer of [s] is an IPv6 client; an IPv4 one comes through a dual-stack channel as its IPv4 address. */
+    private fun isIpv6(s: Socket): Boolean =
+        (((s as Selectable).channel as? java.nio.channels.SocketChannel)?.socket()?.inetAddress) is java.net.Inet6Address
 
     override fun dispose(): Unit = delegate.close()
 }

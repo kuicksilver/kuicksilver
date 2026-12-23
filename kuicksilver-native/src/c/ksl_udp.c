@@ -620,12 +620,14 @@ ksl_udp *ksl_udp_open(const uint8_t addr[KSL_UDP_ADDR_LEN], int flags, uint32_t 
        as NioDatagramIo's AF_INET channel); where neither, the dual-stack socket again, reported without DF, so the caller does not
        use it. DF is set before bind, so a socket that lacks it never held the port. A transient refusal (df_refused) fails the open
        as that error, with no fallback (it is no missing IPv6). KSL_UDP_SPLIT asked goes to the two sockets without trying the
-       dual-stack one, as if it had no DF */
+       dual-stack one, as if it had no DF. KSL_UDP_INET asked with 0.0.0.0 is that address on AF_INET, like a specific one: no
+       IPv6 half to try or to split off */
     const char *step = "socket";
     int wildcard = is_wildcard(addr), need_df = (flags & KSL_UDP_DF) != 0;
-    if (wildcard && !(flags & KSL_UDP_SPLIT))
+    int inet = wildcard && addr[0] == 4 && (flags & KSL_UDP_INET), both = wildcard && !inet;
+    if (both && !(flags & KSL_UDP_SPLIT))
         u->fd = bind_socket(u, addr, 1, flags, need_df, &step);
-    else if (wildcard)
+    else if (both)
         step = NO_DF_STEP;
     if (u->fd < 0 && strcmp(step, NO_DF_STEP) == 0) {
         if (open_split(u, addr, flags, need_df, &step) == 0) {
@@ -649,11 +651,13 @@ ksl_udp *ksl_udp_open(const uint8_t addr[KSL_UDP_ADDR_LEN], int flags, uint32_t 
             }
         }
     } else if (u->fd < 0 && strcmp(step, DF_STEP) != 0 &&
-               (!wildcard || strcmp(step, "socket") != 0 || socket_lasting(errno))) {
+               (!both || strcmp(step, "socket") != 0 || socket_lasting(errno))) {
         /* the requested family alone: a specific address, or no dual-stack socket to be had (no IPv6 here, :: taken); a dual-stack
            socket() refused for want of a resource (EMFILE, ENFILE, ENOBUFS, ENOMEM) fails the open instead of losing IPv6 */
         u->granted = 0;
         u->fd = bind_socket(u, addr, 0, flags, 0, &step);
+        if (inet)
+            u->granted |= KSL_UDP_INET;
     }
     /* the failed step's code, as ksl_udp_win.c gives it: bind KSL_E_BIND; a resource running out (socket, DF) KSL_E_NO_MEMORY; any
        other refusal (socket for a lasting reason, DF, IPV6_V6ONLY, no DF for good) is the platform's, KSL_E_NOT_SUPPORTED: a bad

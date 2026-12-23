@@ -76,7 +76,7 @@ server.start(wait = true)
   https://:::443`, which is `[::]:443`: `resolvedConnectors()` reports the bare `::`, which socket APIs take back), or
   `0.0.0.0` where the host has no IPv6 (logged at Info); so does the deployment port of `EngineMain` without
   `ktor.deployment.host`. Ktor's own `connector { }` keeps Ktor's default, `0.0.0.0`, and so does an explicit
-  `ktor.deployment.host = "0.0.0.0"`.
+  `ktor.deployment.host = "0.0.0.0"`: every IPv4 interface and no IPv6 one, over TCP and UDP.
 - **A cleartext port next to TLS.** Because an engine-level identity makes every connector a TLS one, a
   `plainConnector { port = 80 }` added for an HTTP-to-HTTPS redirect would speak TLS, and HTTP/3 with `Alt-Svc: h3=":80"`;
   put the identity in the `tlsConnector`'s own `tls { }` instead ([below](#tls-on-443-and-a-cleartext-port)).
