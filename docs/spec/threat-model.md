@@ -172,7 +172,7 @@ Pre-release status: with `loops > 1` each loop answers with a stateless reset on
 
 0.3.0 status (openssl/openssl#33836: an OpenSSL TLS 1.3 server that accepted early data reads the whole early-data stage with plaintext alerts allowed, so someone on the path can end the connection with an unauthenticated alert): not reachable. 0-RTT exists on QUIC only, which carries no TLS records; a TLS-over-TCP session takes the context's `max_early_data`, which `ksl` never sets (0), also with `KSL_OPT_EARLY_DATA` on and under an SNI override, and nothing calls `SSL_read_early_data`, so OpenSSL's `final_early_data` rejects every early_data offer and its tickets offer none (`test_tcp.c` `tcp_never_accepts_or_offers_early_data`). The plaintext-alert window every TLS 1.3 server has between its ServerHello and the client's first protected record (RFC 9846 appendix A.2) remains; on TCP someone on the path can end the connection anyway. Enabling early data over TCP would need this OpenSSL fix first.
 
-- **Negative controls by name:** 24 further controls: see [controls §3.8](threat-model-controls.md#s3-8).
+- **Negative controls by name:** 25 further controls: see [controls §3.8](threat-model-controls.md#s3-8).
 
 ### 3.9 Version and protocol downgrade
 

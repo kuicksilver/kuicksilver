@@ -218,7 +218,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-8"></a>3.8 0-RTT and replay
 
-<details><summary>24 controls in 14 test classes</summary>
+<details><summary>25 controls in 14 test classes</summary>
 
 - `EarlyDataTest`: `negative_everyUnsafeEarlyRequestIsGated`, `negative_qpackCapacityChangedAfter0RttIsDecoderStreamError`, `negative_settingsIncompatibleWithTheStoredOnesAreSettingsError`, `negative_webTransportFlowControlLoweredAfter0RttIsSettingsError`
 - `QuicEarlyDataTest`: `negative_renewedTicketWithoutEarlyDataCarriesNo0Rtt`
@@ -230,7 +230,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `StoredSettingsTest`: `negative_aDefaultTheServerNowRestrictsIsIncompatible`, `negative_lowerChangedOrOmittedIsIncompatible`, `negative_qpackCapacityChangeIsDecoderStreamErrorOthersSettingsError`
 - `test_early.c`: `negative_quic_early_data_rejected_after_hello_retry_request`, `negative_quic_renewed_ticket_without_early_data_refuses_0rtt`, `negative_quic_sni_override_without_early_data_refuses_0rtt`, `negative_session_set_again_drops_the_early_copy`
 - `WebTransportFlowControlTest`: `negative_serverTicketsBindTheFlowControlValues`
-- `ZeroRttApiTest`: `negative_earlyDataReadBeforeItsEventSaysSo`, `negative_everyStreamWithEarlyDataSaysSo`
+- `ZeroRttApiTest`: `negative_earlyDataOfACancelledReaderSaysSo`, `negative_earlyDataReadBeforeItsEventSaysSo`, `negative_everyStreamWithEarlyDataSaysSo`
 - `ZeroRttInvariantControlsTest`: `negative_serverProcessingRejectedZeroRttIsCaught`
 - `ZeroRttReplayRegisterTest`: `negative_noReplayGetsThroughAGrowth`, `negative_replayAcrossRotationAfterIdleStripeRefused`
 - `ZeroRttTest`: `negative_resetStreamAtIsPartOfTheEarlyDataContext`

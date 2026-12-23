@@ -639,6 +639,7 @@
 3.22 negative_eachByteIsInspectedOnce
 3.10 negative_eachFrameTypeRefusesWhatTheDraftDoesNot
 3.3 negative_eachTokenKindHasItsOwnKeyAndCounter
+3.8 negative_earlyDataOfACancelledReaderSaysSo
 3.8 negative_earlyDataOfTicketFromBeforeReloadRefused
 3.8 negative_earlyDataReadBeforeItsEventSaysSo
 3.31 negative_echTicketsAreNotOfferedWithoutEch

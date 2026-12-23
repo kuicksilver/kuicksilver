@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.quic.api
 
+import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
@@ -24,8 +25,10 @@ import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -424,12 +427,17 @@ class ZeroRttApiTest {
      * `QuicStream.receivedEarly` holds for every stream with 0-RTT data: by the time a byte of it can be read, the stream
      * says it may be a replay.
      */
-    @Test fun negative_everyStreamWithEarlyDataSaysSo(): Unit = earlyDataOnTwoStreams(drained = true)
+    @Test fun negative_everyStreamWithEarlyDataSaysSo(): Unit = earlyDataOnTwoStreams(EarlyReader.AfterTheEvent)
 
     /** The same when a reader takes the bytes before the runtime saw the core's event for them. */
-    @Test fun negative_earlyDataReadBeforeItsEventSaysSo(): Unit = earlyDataOnTwoStreams(drained = false)
+    @Test fun negative_earlyDataReadBeforeItsEventSaysSo(): Unit = earlyDataOnTwoStreams(EarlyReader.BeforeTheEvent)
 
-    private fun earlyDataOnTwoStreams(drained: Boolean): Unit =
+    /** The same when the reader that took the bytes is cancelled while its flush waits: they are read before any event. */
+    @Test fun negative_earlyDataOfACancelledReaderSaysSo(): Unit = earlyDataOnTwoStreams(EarlyReader.CancelledInItsFlush)
+
+    private enum class EarlyReader { AfterTheEvent, BeforeTheEvent, CancelledInItsFlush }
+
+    private fun earlyDataOnTwoStreams(reader: EarlyReader): Unit =
         runBlocking {
             ApiPair.open(crypto = KslQuicCrypto, serverEarlyData = true).use { p ->
                 withTimeout(20.seconds) {
@@ -456,7 +464,7 @@ class ZeroRttApiTest {
                     val lowPackets = kept.load()
                     assertTrue(lowPackets.isNotEmpty(), "flushed")
                     p.net.lose = { from, _, b -> from == p.clientIo.localAddress && lowPackets.none { it === b } }
-                    if (drained) {
+                    if (reader == EarlyReader.AfterTheEvent) {
                         for (b in lowPackets) p.net.deliver(p.clientIo.localAddress, p.serverIo.localAddress, b)
                         assertEquals(3, first.input.readAvailable(buf, 0, buf.size))
                     } else {
@@ -471,7 +479,19 @@ class ZeroRttApiTest {
                                     data.close()
                                 }
                             }
-                            assertEquals(3, first.input.readAvailable(buf, 0, buf.size))
+                            if (reader == EarlyReader.CancelledInItsFlush) {
+                                (p.server as EndpointLoop).withFlushLockForTest {
+                                    // it takes the bytes from the core, then waits for the lock
+                                    val cut = launch(start = CoroutineStart.UNDISPATCHED) { first.input.awaitContent() }
+                                    assertEquals(3, first.input.availableForRead, "taken from the core")
+                                    assertTrue(cut.isActive, "it waits in its flush")
+                                    cut.cancelAndJoin()
+                                    assertEquals(3, first.input.readAvailable(buf, 0, buf.size))
+                                    assertTrue(first.receivedEarly, "its data came in 0-RTT, and no event was drained")
+                                }
+                            } else {
+                                assertEquals(3, first.input.readAvailable(buf, 0, buf.size))
+                            }
                         }
                     }
                     assertTrue(first.receivedEarly, "its data came in 0-RTT")

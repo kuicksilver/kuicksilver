@@ -5775,6 +5775,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.earlyData
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.earlyStreamResetBeforeTheAnswerHasItsSizeOnAccept
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.earlyStreamResetThroughARetryHasItsSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.keysOfResumedConnectionsAreFreed
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_earlyDataOfACancelledReaderSaysSo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_earlyDataReadBeforeItsEventSaysSo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_earlyStreamResetBeforeARejectionFailsItsSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_earlyStreamResetThenConnectionLossFailsItsSize
