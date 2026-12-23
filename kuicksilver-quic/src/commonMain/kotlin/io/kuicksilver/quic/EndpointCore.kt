@@ -442,9 +442,9 @@ public class EndpointCore internal constructor(
     internal var testHoldNewConnectionIds = false
 
     /**
-     * A loop group sharing one socket: the peers' reset tokens of every loop's connections, each with its loop, so the socket's
-     * receiver hands a Stateless Reset to the loop whose connection it ends (RFC 9000 section 10.3.1). Set before the core
-     * takes its first connection; null otherwise.
+     * A loop group: the peers' reset tokens of every loop's connections, each with its loop, so a Stateless Reset reaches the
+     * loop whose connection it ends (RFC 9000 section 10.3.1), whichever loop's socket it arrived on ([ownerLoop]) or
+     * through the receiver of the socket they share. Set before the core takes its first connection; null otherwise.
      */
     internal var peerResetTokens: io.kuicksilver.quic.endpoint.ResetTokenIndex? = null
 
@@ -689,7 +689,8 @@ public class EndpointCore internal constructor(
     }
 
     /**
-     * The loop that owns the connection a datagram belongs to, from its DCID in our format ([CidRoute.ownerLoop]: the routing
+     * The loop that owns the connection a datagram belongs to: another loop with a connection whose peer's reset token ends the
+     * datagram (a Stateless Reset, RFC 9000 section 10.3: its connection ID is random), else from its DCID in our format ([CidRoute.ownerLoop]: the routing
      * byte, or with a QUIC-LB configuration the loop the ID hashes to), or -1: a client endpoint, a DCID
      * not in our format, or a long header naming this loop or no loop of the group (an Initial is then admitted where it lands). The endpoint runtime forwards a datagram whose owner is another
      * loop: a flow the kernel hashed onto this socket after a rebind, or the answer to a group's client connection ([connect]),
@@ -699,11 +700,20 @@ public class EndpointCore internal constructor(
         data: PacketBuffer,
         length: Int,
     ): Int {
-        if (config.server == null || !PacketHeaderCodec.parse(data, 0, length, cidLength, hv)) return -1
+        if (config.server == null) return -1
+        val reset = resetOwner(data, length)
+        if (reset >= 0) return reset
+        if (!PacketHeaderCodec.parse(data, 0, length, cidLength, hv)) return -1
         val owner = route.ownerLoop(data, hv.dcidOff, hv.dcidLen)
         if (hv.type != PacketType.OneRtt) return if (routedElsewhere(owner)) owner else -1
         return owner
     }
+
+    /** The other loop of the group with a connection whose peer's reset token ends the datagram, or -1 ([peerResetTokens]). */
+    private fun resetOwner(
+        data: PacketBuffer,
+        length: Int,
+    ): Int = peerResetTokens?.loopOf(data, length, except = loopIndex) ?: -1
 
     /** In a group, connection IDs of client connections carry the routing byte too ([connect]), not only those of server connections. */
     private val grouped: Boolean get() = config.loops > 1
@@ -758,6 +768,7 @@ public class EndpointCore internal constructor(
         if (!PacketHeaderCodec.parse(data, 0, length, cidLength, hv)) {
             // RFC 9000 section 10.3: a reset may come in another version's long header that v1 cannot parse
             statelessResetFor(data, length, from, now)?.let { return it }
+            if (resetOwner(data, length) >= 0) return null // the group forwards it (ownerLoop)
             droppedUndecryptable++
             return null
         }
@@ -778,6 +789,7 @@ public class EndpointCore internal constructor(
         // incoming datagram either cannot be associated with a connection or cannot be decrypted", section 10.3.1)
         if (socket == PREFERRED_SOCKET) {
             statelessResetFor(data, length, from, now)?.let { return it }
+            if (resetOwner(data, length) >= 0) return null // the group forwards it (ownerLoop)
             droppedStateless++
             return null
         }
@@ -790,8 +802,10 @@ public class EndpointCore internal constructor(
         }
         // RFC 9000 section 10.3: an unknown DCID is either a Stateless Reset for one of our connections to that peer (any header
         // form: "endpoints MUST treat any packet ending in a valid stateless reset token as a Stateless Reset"), or, in a short
-        // header, a reason to send one
+        // header, a reason to send one. In a group it may be for another loop's connection: the group forwards it by the token
+        // (ownerLoop), whatever the random bytes in its place of a DCID look like here
         statelessResetFor(data, length, from, now)?.let { return it }
+        if (resetOwner(data, length) >= 0) return null
         if (hv.type != PacketType.OneRtt && grouped && routedElsewhere(route.ownerLoop(data, hv.dcidOff, hv.dcidLen))) {
             return null
         } // another loop's: the group forwards it (ownerLoop)

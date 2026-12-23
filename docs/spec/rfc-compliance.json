@@ -4062,11 +4062,39 @@
        "symbol": ""
       },
       {
+       "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/endpoint/ResetTokenIndex.kt",
+       "symbol": ""
+      },
+      {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/QuicException.kt",
        "symbol": "ConnectionLost.StatelessReset"
       }
      ],
      "tests": [
+      {
+       "name": "DispatchedGroupTest.statelessResetReachesTheLoopHoldingTheToken",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/DispatchedGroupTest.kt"
+       ]
+      },
+      {
+       "name": "LoopGroupTest.aStatelessResetOnAnotherLoopsSocketEndsItsConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt"
+       ]
+      },
+      {
+       "name": "LoopGroupTest.aStatelessResetOnAnotherLoopsPreferredSocketEndsItsConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt"
+       ]
+      },
+      {
+       "name": "LoopGroupTest.negative_aTokenFromAnotherAddressEndsNoConnectionOfAnotherLoop",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt"
+       ]
+      },
       {
        "name": "StatelessResetTest.negative_resetForTheHandshakeIdEndsAClientThatGotNoOtherId",
        "files": [

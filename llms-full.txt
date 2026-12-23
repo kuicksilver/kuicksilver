@@ -8842,14 +8842,15 @@ two ways, chosen by the platform (there is no switch):
 
 - **Kernel balancing** (Linux, Android): each loop has its own accelerated socket bound with `SO_REUSEPORT`, and the
   kernel hashes every client flow onto one of them. Receiving, decrypting and sending all run in parallel. A datagram
-  that lands on another loop after a NAT rebind is copied to the owner.
+  that lands on another loop after a NAT rebind is copied to the owner. A Stateless Reset from a peer, which names no
+  connection ID of ours, is copied to the loop whose connection holds the peer's reset token.
 - **In-process routing** (macOS, iOS, Windows, and any endpoint with a caller-supplied `io`): the loops share one socket.
   Darwin hands a port's unicast datagrams to one `SO_REUSEPORT` socket only, and Windows binds with `SO_EXCLUSIVEADDRUSE`,
   so neither can balance. One receiver thread reads the socket and hands each datagram to the loop its connection ID names
   (a new client's Initial goes to a loop chosen by a keyed hash of its connection ID, the same loop for its
   retransmissions); every loop sends through its own clone of the socket (`ksl_udp_sender`), or through the caller's
-  socket under a lock. A migrated or rebound client reaches its loop directly. A Stateless Reset from a peer, which names
-  no connection ID of ours, goes to the loop whose connection holds the peer's reset token, and an ICMP Packet Too Big
+  socket under a lock. A migrated or rebound client reaches its loop directly. A Stateless Reset goes to its loop by the
+  token here too, and an ICMP Packet Too Big
   (Linux and Android) to every loop, each checking it against its own connections. A loop that falls behind has 512
   datagrams waiting at most: the receiver drops the rest for that loop, counted in `EndpointStats.datagramsDispatchDropped`,
   and never waits for it, so the other loops go on. Each loop's ring holds 512 slots of 1500 bytes on the heap,

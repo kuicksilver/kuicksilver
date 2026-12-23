@@ -290,7 +290,8 @@ caller's socket under one lock; `EndpointLoop` is unchanged but for recognising 
 CONNECTION_CLOSEs. A receive failure fails every inbox of that socket, so the loops react as to a socket of their own: the
 main socket's failure ends the group, a preferred-address socket's takes the preferred address down group-wide. A
 Stateless Reset names no ID of ours: the loops record their connections' peer reset tokens in one `ResetTokenIndex`, and
-a datagram ending with one goes to its loop (RFC 9000 section 10.3.1). After each receive round the receiver drains the
+a datagram ending with one goes to its loop (RFC 9000 section 10.3.1). A group with a socket per loop has the index too:
+the kernel hands a reset to any loop's socket, and that loop copies it to the one with the token. After each receive round the receiver drains the
 socket's ICMP Packet Too Big ring (Linux, Android) and offers each message to every loop, which validates the quote
 against its own connections. The preferred-address sockets are shared the same way. Plain
 Darwin and Windows alternatives were not taken: separate ports with `preferred_address` (the handshake still lands on

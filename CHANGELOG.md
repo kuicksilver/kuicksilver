@@ -182,6 +182,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC server with `loops > 1` on Linux and Android: a Stateless Reset from the peer of a connection reaches that
+  connection whichever loop's socket the kernel hands it to (RFC 9000 section 10.3.1). It ended a connection only when it
+  arrived on the socket of the connection's own loop; else the connection waited for its idle timeout.
 - QUIC: several collectors of `QuicConnection.datagrams` all keep receiving. When one took a datagram and ended (`first()`), was
   cancelled, or worked on it for long, the others were not woken for the datagrams after it.
 - QUIC-LB (experimental): one `QuicLbNonceReservation` serves one key and nonce length (in clear, one nonce length), as its

@@ -10,10 +10,10 @@ import kotlin.concurrent.atomics.AtomicInt
 import kotlin.random.Random
 
 /**
- * The peers' stateless reset tokens of every connection of a loop group that shares one socket, each with the loops that hold
+ * The peers' stateless reset tokens of every connection of a loop group, each with the loops that hold
  * it: a Stateless Reset (RFC 9000 section 10.3) carries no connection ID of ours, only the token in its last 16 bytes, so
- * the receiver of the shared socket finds the loop by that token ([loopOf]) and the loop's connection checks it (section
- * 10.3.1: "an endpoint MUST" detect a reset for a connection it has). The loops add a token when a connection learns it
+ * the receiver of a shared socket, or the loop whose own socket the kernel handed it to, finds the loop by that token
+ * ([loopOf]) and the loop's connection checks it (section 10.3.1: "an endpoint MUST" detect a reset for a connection it has). The loops add a token when a connection learns it
  * (the `stateless_reset_token` transport parameter, NEW_CONNECTION_ID, `preferred_address`) and remove it when the peer ID
  * leaves or the connection is removed. A token several connections hold (a peer may repeat one) keeps a count per loop,
  * and routes to a loop that still holds it.
@@ -36,7 +36,9 @@ internal class ResetTokenIndex(
         val hash: Long,
         val token: ByteArray,
         val holders: IntArray,
-    )
+    ) {
+        fun holderOtherThan(loop: Int): Int = if (holders[0] != loop) holders[0] else holders.getOrElse(2) { -1 }
+    }
 
     private val buckets = AtomicArray(Array(BUCKETS) { EMPTY })
 
@@ -79,16 +81,17 @@ internal class ResetTokenIndex(
         }
     }
 
-    /** The loop holding the token in the last 16 bytes of `buf[0, end)`, or -1 (none, or the datagram is too short). */
+    /** A loop other than [except] holding the token in the last 16 bytes of `buf[0, end)`, or -1 (none, or the datagram is too short). */
     fun loopOf(
         buf: PacketBuffer,
         end: Int,
+        except: Int = -1,
     ): Int {
         if (end < StatelessReset.MIN_SIZE || live.load() == 0) return -1
         val off = end - TOKEN
         val h = SipHash.hash24(k0, k1, buf, off, TOKEN)
         val b = buckets.loadAt(bucketOf(h))
-        for (e in b) if (e.hash == h && ConstantTime.equals(buf, off, e.token, 0, TOKEN)) return e.holders[0]
+        for (e in b) if (e.hash == h && ConstantTime.equals(buf, off, e.token, 0, TOKEN)) return e.holderOtherThan(except)
         return -1
     }
 
