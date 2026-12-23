@@ -510,10 +510,12 @@ class PacEngineAppleTest {
     /**
      * Each download has a connection of its own, closed with it, also when the server would keep it open: a connection
      * of the last network leads to that network's server, so a download after a change never goes over one. Nor does the
-     * next download when the engine saw no change.
+     * next download when the engine saw no change. Its request says so (RFC 9112 section 9.6: "A sender SHOULD send a
+     * Connection header field [...] containing the "close" connection option when it intends to close a connection").
      */
-    @Test fun negative_aDownloadNeverUsesTheConnectionOfAnEarlierOne() =
-        keepAliveServer({ n -> answering("conn$n.test") }) { url, ended ->
+    @Test fun negative_aDownloadNeverUsesTheConnectionOfAnEarlierOne() {
+        val options = MutableStateFlow(emptyList<String>())
+        keepAliveServer({ n -> answering("conn$n.test") }, options) { url, ended ->
             var now = 0L
             PacScripts.nowForTest = { now }
 
@@ -526,7 +528,19 @@ class PacEngineAppleTest {
             assertEquals("conn3.test", ask())
             assertEquals(3, PacScripts.downloads)
             ended.first { it == 3 } // no connection stays open
+            assertEquals(List(3) { "close" }, options.value)
         }
+    }
+
+    /** A redirected download says on each of its connections that it closes it, and closes it. */
+    @Test fun aRedirectedDownloadClosesEachConnection() {
+        val options = MutableStateFlow(emptyList<String>())
+        keepAliveServer({ n -> answering("conn$n.test") }, options, location = { n -> if (n == 1) "/next.dat" else null }) { url, ended ->
+            assertEquals("conn2.test", evaluated(auto(wpad = true), wpadUrls = listOf(url)))
+            ended.first { it == 2 }
+            assertEquals(List(2) { "close" }, options.value)
+        }
+    }
 
     /**
      * A network change while a download waits on the last network's connection: the next lookup gets the script over a new
@@ -1167,10 +1181,13 @@ class PacEngineAppleTest {
 
     /**
      * A server that keeps its connections open and answers each request with [script] of the connection's number (from 1;
-     * null: never), at the URL given to [block] with the count of the connections the client closed.
+     * null: never), or with a redirect to [location] of it, at the URL given to [block] with the count of the connections
+     * the client closed. [options] gets each request's Connection field, empty when it has none.
      */
     private fun keepAliveServer(
         script: (Int) -> String?,
+        options: MutableStateFlow<List<String>> = MutableStateFlow(emptyList()),
+        location: (Int) -> String? = { null },
         block: suspend (String, StateFlow<Int>) -> Unit,
     ) = runBlocking {
         val selector = SelectorManager(Dispatchers.IO)
@@ -1188,7 +1205,18 @@ class PacEngineAppleTest {
                             val output = s.openWriteChannel(autoFlush = true)
                             runCatching {
                                 while (input.readLine(LineEnding.Lenient) != null) {
-                                    while (input.readLine(LineEnding.Lenient)?.isNotEmpty() == true) continue
+                                    var connection = ""
+                                    while (true) {
+                                        val line = input.readLine(LineEnding.Lenient)
+                                        if (line.isNullOrEmpty()) break
+                                        if (line.startsWith("Connection:", ignoreCase = true)) connection += line.substringAfter(':').trim()
+                                    }
+                                    options.update { it + connection }
+                                    val to = location(n)
+                                    if (to != null) {
+                                        output.writeStringUtf8("HTTP/1.1 302 Found\r\nLocation: $to\r\nContent-Length: 0\r\n\r\n")
+                                        continue
+                                    }
                                     val body = script(n) ?: continue
                                     output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n$body")
                                 }

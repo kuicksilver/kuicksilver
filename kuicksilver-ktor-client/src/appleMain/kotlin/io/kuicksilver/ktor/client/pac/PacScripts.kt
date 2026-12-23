@@ -11,6 +11,7 @@ package io.kuicksilver.ktor.client.pac
 import io.ktor.client.HttpClient
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpHeaders
 import io.ktor.http.Url
 import io.ktor.http.contentLength
 import io.ktor.http.decodeURLPart
@@ -255,7 +256,8 @@ internal object PacScripts {
             "http", "https" -> {
                 try {
                     client().use { client ->
-                        client.prepareGet(u).execute { r ->
+                        // its connection closes with it, and the request says so (RFC 9112 section 9.6; HTTP/2 drops the field)
+                        client.prepareGet(u) { headers.append(HttpHeaders.Connection, "close") }.execute { r ->
                             if (r.status.value != 200) return@execute null
                             // a declared length above the cap is refused before the body is read
                             if ((r.contentLength() ?: 0L) > PAC_MAX_SCRIPT_BYTES) return@execute null
