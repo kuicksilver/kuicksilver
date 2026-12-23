@@ -122,7 +122,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>170 controls in 53 test classes</summary>
+<details><summary>178 controls in 54 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -146,6 +146,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `KslSmokeTest`: `negative_derInputWithTrailingBytesIsRefused`
 - `PlatformBuiltPathJvmTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_jdkRefusalOfAWeakChainIsBadCertificate`, `negative_platformRefusesAWeakIntermediateOnItsPath`
 - `PlatformTrustJvmTest`: `negative_aCertificateTheJdkDoesNotParseIsBadEncoding`
+- `QuicEarlyDataTest`: `negative_aTicketHeldPastSevenDaysIsNotResumed`
 - `QuicHandshakeTest`: `negative_oddTimeCertificateNameMismatchFailsCleanly`
 - `QuicSniApiTest`: `negative_noSniWithoutDefaultIdentityClosesWithMissingExtension`, `negative_selectorFailureClosesWithInternalError`, `negative_unknownNameClosesWithUnrecognizedName`
 - `QuicSniTest`: `negative_overrideClientAuthAndPinsAreInEffect`, `negative_randomSelectorAnswersNeverCrossIdentities`, `negative_ticketIsNotOfferedUnderAnotherName`, `negative_ticketOfOneIdentityIsNotResumedUnderAnother`, `negative_unknownNameEndsWithUnrecognizedName`
@@ -156,7 +157,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ReloadableIdentityTest`: `negative_clientTicketOfAnotherClientIdentityNotResumed`, `negative_reloadRejectsExpiredLeaf`, `negative_reloadRejectsLeafExpiredOnTheClock`, `negative_reloadRejectsLeafNotYetValid`, `negative_ticketIssuedBeforeReloadIsNotResumed`
 - `ServerConfigMappingTest`: `negative_clientAuthWithoutTrustIsRefused`
 - `ServerSniHttp3Test`: `negative_aNameRestrictedToTcpIsNeitherServedNorAdvertisedOverHttp3`, `negative_unknownNameRefusedOverHttp3`
-- `SessionCacheTest`: `negative_dropQuicDropsEveryTicketOfTheNameWithoutVerifying`
+- `SessionCacheTest`: `negative_aTicketEndsAfterSevenDaysOnEitherClock`, `negative_aWallClockSetBackDoesNotKeepATicket`, `negative_dropQuicDropsEveryTicketOfTheNameWithoutVerifying`
 - `test_crypto.c`: `negative_der_input_long_max`, `negative_der_input_trailing_bytes`
 - `test_early.c`: `negative_quic_sni_ticket_not_resumed_under_another_identity`, `negative_session_not_resumed_under_an_sni_its_certificate_does_not_name`, `negative_session_of_another_server_name_is_not_offered`
 - `test_quic.c`: `negative_quic_sni_refusal_sends_the_alert`
@@ -167,7 +168,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `TlsConnectionTest`: `negative_aCancelledJobFailsTheInputWithACauseEveryRuntimeKeeps`, `negative_aFailedServerOutputSendsInternalError`, `negative_aJobCancelledBeforeTheReaderPumpRanFailsTheChannelsWithTheCancellation`
 - `TlsDeliveringReadTest`: `negative_aReadAfterTheAbortGetsTheDeliveredBytesThenTheLocalClose`, `negative_aSecondReadChannelIsRefused`, `negative_anAbortUnderABusyRelayDeliversThenThrows`, `negative_connectionInputAfterTheFailureThrows`, `negative_copyToAfterTheFailureThrows`, `negative_copyToLimitAfterTheFailureThrows`, `negative_copyToLimitWaitingAtTheFailureThrows`, `negative_copyToWaitingAtTheFailureThrows`, `negative_discardAfterTheFailureThrows`, `negative_discardWaitingAtTheFailureThrows`, `negative_ktorsOpenReadChannelOnATlsSocketIsRefused`, `negative_peekAfterTheFailureThrows`, `negative_peekWaitingAtTheFailureThrows`, `negative_readAvailableAfterTheFailureThrows`, `negative_readAvailableWaitingAtTheFailureThrows`, `negative_readBlockAfterTheFailureThrows`, `negative_readBlockWaitingAtTheFailureThrows`, `negative_readBufferAfterTheFailureThrows`, `negative_readBufferWaitingAtTheFailureThrows`, `negative_readLineAfterTheFailureThrows`, `negative_readLineWaitingAtTheFailureThrows`, `negative_readRemainingAfterTheFailureThrows`, `negative_readRemainingWaitingAtTheFailureThrows`
 - `TlsFailedStreamTest`: `negative_aCancelledStreamEndsWithInternalError`, `negative_aStreamFailingAsTheCloseBeginsEndsWithInternalError`
-- `TlsRefusalAlertTest`: `negative_aCallerCancelledAfterTheHandshakeFailsTheTransport`, `negative_aClientRefusedByATls12ServerReadsNoCleanEnd`, `negative_aClientRefusedByItsPinGetsBadCertificate`, `negative_aClientRefusedByThePinOfAnSniOverrideGetsBadCertificate`, `negative_aContextCancelledAfterTheHandshakeFailsTheTransport`, `negative_aRefusalWhoseAlertIsCutShortFailsTheTransport`, `negative_aServerRefusedByATls12ClientGetsBadCertificate`, `negative_aServerRefusedByATls13ClientReadsNoCleanEnd`, `negative_aStoreThatFailsAfterTheHandshakeFailsTheTransport`, `negative_genericAlertsHideTheReasonOfALateRefusalToo`
+- `TlsRefusalAlertTest`: `negative_aCallerCancelledAfterTheHandshakeFailsTheTransport`, `negative_aClientRefusedByATls12ServerReadsNoCleanEnd`, `negative_aClientRefusedByItsPinGetsBadCertificate`, `negative_aClientRefusedByThePinOfAnSniOverrideGetsBadCertificate`, `negative_aContextCancelledAfterTheHandshakeFailsTheTransport`, `negative_aHandshakeEndedByAnAlertClosesBothTransportsCleanly`, `negative_aRefusalWhoseAlertIsCutShortFailsTheTransport`, `negative_aServerCancelledBeforeTheClientsFinishedFailsTheTransport`, `negative_aServerRefusedByATls12ClientGetsBadCertificate`, `negative_aServerRefusedByATls13ClientReadsNoCleanEnd`, `negative_aServersContextCancelledBeforeTheClientsFinishedFailsTheTransport`, `negative_aServersDeadlineBeforeTheClientsFinishedFailsTheTransport`, `negative_aSideCancelledDuringTheHandshakeFailsTheTransport`, `negative_aStoreThatFailsAfterTheHandshakeFailsTheTransport`, `negative_genericAlertsHideTheReasonOfALateRefusalToo`
 - `TlsWriteFailureTest`: `negative_aCancelledTransportInputFailsTheInputWithATlsException`, `negative_aCancelledTransportOutputFailsTheOutput`, `negative_aCancelledTransportOutputMetByTheDrainerFailsBothChannels`, `negative_aTransportCancelledDuringTheHandshakeIsATlsFailure`, `negative_anOutputCancelledUnderHeldInputEndsTheInputWithItsCause`, `negative_anOutputCancelledWithACancellationFailsTheConnection`, `negative_plaintextReceivedBeforeAFailedDrainIsDelivered`, `negative_plaintextReceivedBeforeAFailedWriteIsDelivered`, `negative_whatAServerReceivedBeforeAFailedDrainIsDelivered`
 - `TofuCommitTest`: `negative_tcpStoreThatFailsFailsTheConnection`
 - `TofuRuntimeTest`: `negative_aConnectionClosedAtOncePinsItsKeyAndAnotherKeyIsRefused`, `negative_aStoreThatFailsFailsTheConnection`, `negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout`
@@ -182,11 +183,11 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6a"></a>3.6a Revoked certificates (RFC 9325 §7.5)
 
-<details><summary>97 controls in 4 test classes</summary>
+<details><summary>99 controls in 4 test classes</summary>
 
 - `OfflineTrustJvmTest`: `negative_offlineStillAsksTheManagerForItsOwnChecks`
 - `RealTrustManagerStapleJvmTest`: `negative_mustStapleLeafWithoutStapleFailsUnderTheJdkTrustManager`, `negative_revokedStapleFailsUnderTheJdkTrustManager`
-- `RevocationTest`: `negative_crlIssuerOutsideThePathFails`, `negative_crlNotCoveringTheLeafFails`, `negative_crlThatDoesNotVerifyFails`, `negative_declinedResumptionTicketCarriesTheNewStaple`, `negative_mustStapleEnforcedOnEveryTrustPath`, `negative_quicSniOverrideStaplesItsOwnResponseOnly`, `negative_quicUnknownRequired`, `negative_requireStapledNeedsKslVerifier`, `negative_responseLimitIsTheCertificateStatusMessage`, `negative_revokedStapleFailsOnThePausePath`, `negative_sniOverrideStaplesItsOwnResponseOnly`, `negative_staplingArgumentsRefused`, `negative_tcpRequiredStapleMissing`, `negative_unsupportedCrlsRefusedWhenTheTrustIsMade`, `negative_verifiersIssuerIsWhatTheStapleIsCheckedAgainst`
+- `RevocationTest`: `negative_aQuicTicketMadeWithoutAStatusRequestIsNotGivenToAnotherPolicy`, `negative_aSessionMadeWithoutAStatusRequestIsNotResumedUnderAnotherPolicy`, `negative_crlIssuerOutsideThePathFails`, `negative_crlNotCoveringTheLeafFails`, `negative_crlThatDoesNotVerifyFails`, `negative_declinedResumptionTicketCarriesTheNewStaple`, `negative_mustStapleEnforcedOnEveryTrustPath`, `negative_quicSniOverrideStaplesItsOwnResponseOnly`, `negative_quicUnknownRequired`, `negative_requireStapledNeedsKslVerifier`, `negative_responseLimitIsTheCertificateStatusMessage`, `negative_revokedStapleFailsOnThePausePath`, `negative_sniOverrideStaplesItsOwnResponseOnly`, `negative_staplingArgumentsRefused`, `negative_tcpRequiredStapleMissing`, `negative_unsupportedCrlsRefusedWhenTheTrustIsMade`, `negative_verifiersIssuerIsWhatTheStapleIsCheckedAgainst`
 - `test_revocation.c`: `negative_attr_crl`, `negative_bad_idp_crl`, `negative_bad_signature`, `negative_ber_indefinite_length`, `negative_cache_after_until`, `negative_cache_other_response`, `negative_cache_responder_expired`, `negative_candidate_not_the_issuer`, `negative_candidate_with_the_leafs_key`, `negative_client_mismatch`, `negative_client_stale`, `negative_client_unauthorized_responder`, `negative_critical_responder`, `negative_crl_anchor_revoked`, `negative_crl_client_revoked`, `negative_crl_intermediate_revoked`, `negative_crl_issuer_outside_path`, `negative_crl_not_covering`, `negative_crl_other_key`, `negative_crl_reverify`, `negative_crl_revoked`, `negative_crl_stale`, `negative_crl_tampered_signature`, `negative_crldp_full_revoked`, `negative_crldp_relative_revoked`, `negative_delta_crl`, `negative_error_status_with_response_bytes`, `negative_future`, `negative_impostor`, `negative_impostor_candidate`, `negative_impostor_first`, `negative_indirect_crl`, `negative_mismatch`, `negative_must_staple`, `negative_must_staple_non_successful`, `negative_must_staple_without_issuer`, `negative_no_next_update_old`, `negative_no_ocsp_signing`, `negative_non_minimal_enumerated`, `negative_non_minimal_length`, `negative_not_an_ocsp_response`, `negative_paused_candidate_revoked`, `negative_paused_impostor_before_the_issuer`, `negative_paused_impostor_candidate`, `negative_paused_impostor_issuer`, `negative_paused_issuer_not_presented`, `negative_paused_must_staple`, `negative_paused_must_staple_without_issuer`, `negative_paused_response_under_another_issuer_key`, `negative_paused_revoked`, `negative_paused_stale`, `negative_reasons_crl`, `negative_required_missing`, `negative_required_non_successful`, `negative_required_unknown`, `negative_required_without_issuer`, `negative_responder_bounds_until`, `negative_responder_expired`, `negative_responder_not_named`, `negative_revoked`, `negative_revoked_responder`, `negative_self_signed`, `negative_self_signed_twice`, `negative_server_foreign`, `negative_server_stale`, `negative_stale`, `negative_successful_revoked_still_fails`, `negative_successful_without_bytes`, `negative_trailing`, `negative_trailing_byte`, `negative_truncated`, `negative_try_later`, `negative_unauthorized`, `negative_undecodable_staple`, `negative_undefined_status_99`, `negative_unused_status_4`, `negative_userca_crl`, `negative_weak_responder`, `negative_wrong_issuer`
 
 </details>
@@ -215,7 +216,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-8"></a>3.8 0-RTT and replay
 
-<details><summary>21 controls in 13 test classes</summary>
+<details><summary>22 controls in 13 test classes</summary>
 
 - `EarlyDataTest`: `negative_qpackCapacityChangedAfter0RttIsDecoderStreamError`, `negative_settingsIncompatibleWithTheStoredOnesAreSettingsError`, `negative_webTransportFlowControlLoweredAfter0RttIsSettingsError`
 - `QuicEarlyDataTest`: `negative_renewedTicketWithoutEarlyDataCarriesNo0Rtt`
@@ -229,7 +230,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `WebTransportFlowControlTest`: `negative_serverTicketsBindTheFlowControlValues`
 - `ZeroRttInvariantControlsTest`: `negative_serverProcessingRejectedZeroRttIsCaught`
 - `ZeroRttReplayRegisterTest`: `negative_noReplayGetsThroughAGrowth`, `negative_replayAcrossRotationAfterIdleStripeRefused`
-- `ZeroRttTest`: `negative_resetStreamAtIsPartOfTheEarlyDataContext`
+- `ZeroRttTest`: `negative_resetStreamAtIsPartOfTheEarlyDataContext`, `negative_zeroRttWaitsForTheFreshStartsWindow`
 
 </details>
 

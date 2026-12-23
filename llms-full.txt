@@ -4242,10 +4242,15 @@ A replay can only repeat requests the policy runs early, and the server also lim
 **Several processes.** The register is per process. Session ticket keys are generated per process by default, so a
 ticket issued by one instance resumes nothing on another (the client just runs a full handshake there), and a replay
 sent to another instance gets no 0-RTT. With ticket keys shared between processes (`SessionTicketConfig(keys = …)`, as
-`tls { sessionTickets }` of the Ktor server engine or in a `TlsConfig` of the QUIC API), or a server restarted
-within the 10-second window with the same keys, a replayed flight can be accepted once per process: a replayable
-request may then run once more on each. Keep that in mind before calling a request replayable on a multi-instance
-deployment ([threat model 3.8](https://github.com/kuicksilver/kuicksilver/blob/main/docs/spec/threat-model.md#38-0-rtt-and-replay)).
+`tls { sessionTickets }` of the Ktor server engine or in a `TlsConfig` of the QUIC API), a replayed flight can be
+accepted once per process that runs at the time: a replayable request may then run once more on each. Keep that in mind
+before calling a request replayable on a multi-instance deployment
+([threat model 3.8](https://github.com/kuicksilver/kuicksilver/blob/main/docs/spec/threat-model.md#38-0-rtt-and-replay)).
+
+**After a start.** A server with explicit ticket keys refuses 0-RTT for the first 20 seconds after its first QUIC endpoint
+with 0-RTT started (RFC 9846 section 8.2), since a flight that the process before it accepted is not in its register.
+Clients that offer 0-RTT meanwhile see it rejected and go on in 1-RTT. If the wall clock is set back to before that
+point, the wait lasts until it is 20 seconds past the start again. With the generated keys there is no such wait.
 
 ### Check that it works
 
@@ -6315,7 +6320,7 @@ drives QUIC, TLS over TCP and `Socket.tls()`; its properties stay readable (a `T
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `keys` (constructor) | `List<ByteArray>?` | `null` (generated in the process) | 0.2.0 | stable | 🔒 | explicit ticket keys, 1 to 64 entries of 80 bytes, shared by the servers of one fleet |
+| `keys` (constructor) | `List<ByteArray>?` | `null` (generated in the process) | 0.2.0 | stable | 🔒 | explicit ticket keys, 1 to 64 entries of 80 bytes, shared by the servers of one fleet; a QUIC server with them accepts no 0-RTT in its first 20 seconds ([0-RTT](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/zero-rtt.md)) |
 | `rotateEvery` | `Duration` | 1 day | 0.2.0 | stable | | how often the active ticket key is replaced, positive, at most 7 days |
 | `ticketLifetime` | `Duration` | 12 hours | 0.2.0 | stable | | how long a ticket stays valid, at least 1 s, at most `rotateEvery / 2` |
 
@@ -9888,9 +9893,9 @@ all at the latest, also when the peer stopped reading. `close()` ends the connec
 without a `close()`. When the transport fails (a reset), the `TlsException.Protocol` of the handshake or of the input
 carries the transport's failure as its cause; what the peer sent before a write failed is read first.
 
-A handshake that fails closes `transportOut` after its alert. When it refused the peer and could send no alert (the pins of a
-TLS 1.3 client over a trust OpenSSL verifies, those of a TLS 1.2 server), or the call was cancelled or failed otherwise
-once the handshake had completed, `transportOut` is cancelled with a `TlsException` instead: reset the transport then, so
+A handshake that fails with an alert, sent or received, closes `transportOut` after it. When there was none (the call was
+cancelled, reached its deadline or failed otherwise, at any point; or it refused the peer and could send no alert: the
+pins of a TLS 1.3 client over a trust OpenSSL verifies, those of a TLS 1.2 server), `transportOut` is cancelled with a `TlsException` instead: reset the transport then, so
 that the peer does not take its end for a complete stream.
 
 ### Key logging
