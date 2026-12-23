@@ -93,6 +93,14 @@ internal suspend fun ByteReadChannel.readExactly(n: Int): ByteArray {
     return out
 }
 
+/** Reads to the end of a connection whose peer sends no data; the code of the alert that ended it. */
+internal suspend fun ByteReadChannel.alertThatEndsIt(): Int {
+    runCatching { withTimeout(20.seconds) { readExactly(1) } }
+    // ktor wraps the cause of a channel that was closed before the read
+    val causes = generateSequence(closedCause) { it.cause }.toList()
+    return causes.filterIsInstance<TlsException.AlertReceived>().firstOrNull()?.code ?: error("no alert ended it: $causes")
+}
+
 private val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
 /** Starts both handshakes concurrently; failures stay inside the Deferreds so tests can assert on them. */
@@ -1257,11 +1265,13 @@ class TlsServerTest {
                 )
             val e = assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { pinBad.await() } }
             assertIs<VerifyReason.PinMismatch>(e.reason)
-            // refused after the handshake: the client's connection ends with close_notify (docs/spec/rfc/9846.md, section 6.2)
+            // refused after the client's handshake completed: its connection ends with the alert (RFC 9846 section 6.2)
             val refused = withTimeout(10.seconds) { pinBadClient.await() }
-            assertEquals(-1, withTimeout(10.seconds) { refused.input.readAvailable(ByteArray(1), 0, 1) })
-            assertNull(refused.input.closedCause)
-            refused.close()
+            try {
+                assertEquals(42, refused.input.alertThatEndsIt())
+            } finally {
+                refused.close()
+            }
         }
 
     /**

@@ -243,7 +243,12 @@ class ReloadableCaTest {
                 val (c1, s1) = gated(fwd, clientA(), server) { r.reload(otherCa) }
                 val e = assertIs<TlsException.Verify>(s1.exceptionOrNull(), "the removed CA's client is refused")
                 assertIs<VerifyReason.UnknownIssuer>(e.reason)
-                c1.getOrNull()?.close()
+                val refused = c1.getOrThrow() // a TLS 1.3 client: its handshake completed first
+                try {
+                    assertEquals(48, refused.input.alertThatEndsIt(), "unknown_ca")
+                } finally {
+                    refused.close()
+                }
                 r.reload(both)
                 val (c2, s2) = gated(fwd, clientA(), server) { r.reload(TrustConfig.AnchoredCa(listOf(Certificate(TestCerts.testCa)))) }
                 assertEquals(Certificate(TestCerts.client), s2.getOrThrow().peerCertificates[0], "a reload that keeps its CA lets it in")

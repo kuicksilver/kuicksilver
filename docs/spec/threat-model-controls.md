@@ -118,7 +118,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>167 controls in 55 test classes</summary>
+<details><summary>170 controls in 56 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -131,6 +131,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ClientTls12JdkServerTest`: `negative_pinsHoldOverTls12`
 - `ClientTls12KslServerTest`: `negative_pinsHoldOverTls12`
 - `DetachedVerifierTest`: `negative_aCallCancelledBeforeItsThreadNeverRuns`, `negative_aCancelledCallerDoesNotWaitForTheVerifier`, `negative_theHandshakeDeadlineDoesNotWaitForTheVerifier`
+- `GivenUpConnectionTest`: `negative_aClientsRefusalAfterTheHandshakeNamesItsAlertWhereItCan`, `negative_aRefusalReachesThePeerOverANarrowTransport`, `negative_aServersRefusalAfterTheHandshakeNamesItsAlertWhereItCan`
 - `H1CloseNotifyRuleTest`: `negative_aResponseRecordTheClientCannotDecryptEndsWithItsAlertAndAFin`, `negative_aWebSocketCloseThatCannotSendCloseNotifyResetsTheConnection`, `negative_anOrderlyClosePastItsBoundResetsTheConnection`
 - `HandshakeTest`: `negative_serverDefersOneRttUntilFinished`
 - `HostMatchTest`: `negative_aNameOutsideAsciiMatchesNothing`, `negative_commonNameIsNeverUsed`, `negative_dnsNameSpellingAnAddressIsNoIpId`, `negative_ipv4WithLeadingZerosIsNoAddress`, `negative_matchesWhatOpenSslMatches`, `negative_namesAndAddressesTheLeafDoesNotCarry`, `negative_partialWildcardMatchesNothing`

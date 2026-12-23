@@ -177,6 +177,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   key for it. The first to complete its handshake stores its key; another must have the same key, or it fails with
   `VerifyReason.PinMismatch`, and the stored key stays. `TofuStore.get` is therefore called a second time right before
   `put`. A store that several processes or instances write to must refuse a `put` for a name that has another pin.
+- TLS over TCP: a connection given up right after its handshake completed ends in order for the peer (RFC 9846 sections 6.1
+  and 6.2). A server that refuses a client certificate then (pins, a `ReloadableCa` reloaded meanwhile) sends the alert that
+  names the reason over TLS 1.3, and so does a client over TLS 1.2 (pins, `Tofu`, a resumed session no longer trusted); they
+  sent `close_notify`. A `TofuStore` that throws, or the deadline passing there, ends it with `internal_error` or
+  `close_notify`; the transport was closed without either. A TLS 1.3 client and a TLS 1.2 server have no way to send an alert
+  at that point and send `close_notify`. New internal `ksl_tcp_refuse` (additive, ABI 7).
 - TLS: the handshake's deadline and a cancellation no longer wait for a platform verifier that is waiting for the network
   (Windows' chain building, a JDK trust manager that checks revocation, a manager given to
   `TrustConfig.fromTrustManager`). The attempt fails when its time is up, and the verifier's call ends by itself, on

@@ -4,6 +4,7 @@
 
 package io.kuicksilver.tls
 
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
@@ -12,6 +13,7 @@ import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
@@ -163,8 +165,19 @@ class VerificationBoundaryTest {
             val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = cache)
             val e = assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { cd.await() } }
             assertIs<VerifyReason.Custom>(e.reason)
-            sd.closeIfMade()
+            sd.endsWithCloseNotify()
         }
+
+    /** The server's handshake completed, and the TLS 1.3 client that gave the connection up ended it with close_notify. */
+    private suspend fun Deferred<TlsConnection>.endsWithCloseNotify() {
+        val server = withTimeout(10.seconds) { await() }
+        try {
+            assertEquals(-1, withTimeout(10.seconds) { server.input.readAvailable(ByteArray(1), 0, 1) })
+            assertNull(server.input.closedCause)
+        } finally {
+            server.close()
+        }
+    }
 
     /** And one that waits (a responder that never answers) ends at the handshake's deadline. */
     @Test fun negative_aVerifierThatHangsOnAResumptionEndsAtTheHandshakeDeadline() =
@@ -181,7 +194,7 @@ class VerificationBoundaryTest {
             val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = cache)
             val e = assertFailsWith<TlsException.Protocol> { withTimeout(20.seconds) { cd.await() } }
             assertTrue(e.isHandshakeTimeout, "$e")
-            sd.closeIfMade()
+            sd.endsWithCloseNotify()
         }
 
     private class Store(
