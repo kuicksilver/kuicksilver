@@ -169,6 +169,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS, JVM: `TlsIdentity.fromKeyStore` and `fromPkcs12` leave the password array as it was. They zeroed it, so a second
+  alias, or a renewed bundle loaded with the same array, failed with a wrong password. Code that relied on the wipe must
+  now zero the array itself.
 - TLS, Android and JVM: why the platform's trust manager refused a chain is read from the exceptions it throws, not from
   the words of the message. On Android an expired or not yet valid certificate now fails with `VerifyReason.Expired` or
   `NotYetValid` and the alert `certificate_expired` (RFC 9846 section 6.2), a revoked one with `Revoked`; they were

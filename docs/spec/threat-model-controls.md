@@ -120,7 +120,6 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 <details><summary>156 controls in 51 test classes</summary>
 
-- `(no test)`: `negative_aLeafNotValidYetIsNotYetValidWithItsAlert`, `negative_anExpiredIntermediateIsExpired`, `negative_anExpiredLeafIsExpiredWithItsAlert`, `negative_theSubjectInAMessageChoosesNoReason`
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
 - `CertificatePemTest`: `negative_certificateWithBytesAfterItFailsOnItsFields`, `negative_parsePemRejectsBytesAfterTheCertificate`
@@ -167,6 +166,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `TofuRuntimeTest`: `negative_aConnectionClosedAtOncePinsItsKeyAndAnotherKeyIsRefused`, `negative_aStoreThatFailsFailsTheConnection`, `negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout`
 - `TrailingBytesVerifyTest`: `negative_aLongerThanMinimalOuterLengthIsRefused`, `negative_applicationVerifierIsNotAskedAboutBytesAfterACertificate`, `negative_platformTrustRefusesBytesAfterACertificate`
 - `TrustConfigTest`: `negative_pinnedOverExpectedNameCustomIsConfigError`
+- `TrustRefusalTest`: `negative_aLeafNotValidYetIsNotYetValidWithItsAlert`, `negative_anExpiredIntermediateIsExpired`, `negative_anExpiredLeafIsExpiredWithItsAlert`, `negative_theSubjectInAMessageChoosesNoReason`
 - `VerificationBoundaryTest`: `negative_aChainIsNotReusedWhenTheVerifierThrows`, `negative_aPlatformVerifierThatThrowsIsARefusal`, `negative_aQuicTicketIsDroppedWhenTheVerifierThrows`, `negative_aSelectorThatThrowsEndsWithInternalError`, `negative_aSelectorsOwnCancellationEndsWithInternalError`, `negative_aStoreThatHangsEndsAtTheHandshakeDeadline`, `negative_aStoreWhoseLookupThrowsIsARefusalWithItsAlert`, `negative_aStoresOwnCancellationFailsTheConnectionAsATlsFailure`, `negative_aVerifierThatHangsOnAResumptionEndsAtTheHandshakeDeadline`, `negative_aVerifierThatThrowsIsARefusalWithItsAlert`, `negative_aVerifierThatThrowsOnAResumptionIsARefusal`, `negative_aVerifiersInnerTimeoutIsARefusalNotACancellation`, `negative_aVerifiersOwnCancellationIsARefusalNotACancellation`, `negative_anErrorFromAVerifierIsARefusal`
 - `VerificationNegativeTest`: `negative_ipLiteralAgainstDnsSan`, `negative_quicServerPinnedClientCertRejected`
 - `WindowsPlatformTrustNetworkTest`: `negative_expiredCertificate`, `negative_selfSigned`, `negative_untrustedRoot`, `negative_wrongHost`

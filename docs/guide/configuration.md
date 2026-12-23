@@ -916,7 +916,7 @@ DER.
 |---|---|---|
 | `TlsIdentity.fromPem(chainPem, keyPem, password)` | `password = null` (encrypted keys are refused) | chain plus one PKCS#8 key; `keyPem` is zeroed and the key lives in OpenSSL only |
 | `TlsIdentity.fromDer(chain, keyDer)` | | the same from DER; `keyDer` is zeroed |
-| `TlsIdentity.fromKeyStore(keyStore, alias, password)`, `fromPkcs12(bytes, password)` | | JVM only |
+| `TlsIdentity.fromKeyStore(keyStore, alias, password)`, `fromPkcs12(bytes, password)` | | JVM only; `password` is only read and stays yours to wipe |
 | `keylogFile(path)` (*delicate*) | | a 0600 key log file, refused for links, foreign owners and file systems without POSIX permissions |
 | `keylogFile(context, name)` (Android, *delicate*) | `name = "kuicksilver-keylog.txt"` | in the app's files; `null` in a non-debuggable build |
 | `keylogFromEnvironment()` (*delicate*) | | `SSLKEYLOGFILE`, read only when called |
