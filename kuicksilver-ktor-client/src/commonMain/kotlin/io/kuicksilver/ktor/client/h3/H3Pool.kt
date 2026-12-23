@@ -3379,9 +3379,9 @@ internal class H3Pool(
                 val m =
                     try {
                         migration.start(c.quic, this)
-                    } catch (e: CancellationException) {
-                        throw e
                     } catch (e: Exception) {
+                        // the connection's end; else the hook's own cancellation, a failure as any other
+                        if (e is CancellationException) currentCoroutineContext().ensureActive()
                         logMigration("connection migration for $origin not started: the hook failed", e)
                         return@launch
                     }

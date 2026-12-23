@@ -2693,8 +2693,10 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRec
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.cachedAltSvcComesFirst
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.httpsRecordWithH3GoesStraightToH3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.ipLiteralIsNotLookedUp
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_aNetworkSourceThatCancelsItselfStopsCaching
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_aRequestDuringASameValueUpdateWaitsForTheFlush
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_aStalledAddressFamilyDoesNotDelayBeyondExtraWait
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_aStoreThatCancelsItselfDoesNotEndTheFollowing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_aliasLoopStops
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_carriedAddressesAreUsedWhileTheLookupIsOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsRecordTest.negative_connectionMigrationNetworksFlushTheCache
@@ -2764,6 +2766,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigratio
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.migratorClosedWithConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_aConnectionThatWaitsForANetworkTakesNoRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_aConnectionWithoutASocketEndsWithItsNetworkSource
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_aHookThatCancelsItselfIsReported
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_aLostSocketEndsAConnectionThatMayNotMigrate
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_aLostSocketEndsAConnectionWhoseNetworkIsUnknown
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_noMigrationWithoutConfig

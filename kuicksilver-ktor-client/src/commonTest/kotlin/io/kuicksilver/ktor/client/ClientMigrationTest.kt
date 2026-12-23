@@ -754,7 +754,17 @@ class ClientMigrationTest {
             }
         }
 
-    @Test fun throwingHookLeavesConnectionAlone() =
+    @Test fun throwingHookLeavesConnectionAlone() = hookThatThrows { error("no network source") }
+
+    /** A hook that gives up by a cancellation of its own (a timeout inside it) is told as any other failure. */
+    @Test fun negative_aHookThatCancelsItselfIsReported() =
+        hookThatThrows {
+            throw kotlinx.coroutines.CancellationException(
+                "no network source",
+            )
+        }
+
+    private fun hookThatThrows(hook: () -> Nothing) =
         h3Test {
             val g = Gates()
             val (server, port) = server(g)
@@ -763,7 +773,7 @@ class ClientMigrationTest {
             try {
                 testClient(Http3Discovery.H3Only, engine = {
                     observability { logger = log }
-                    http3 { migration = Http3ConnectionMigration { _, _ -> error("no network source") } }
+                    http3 { migration = Http3ConnectionMigration { _, _ -> hook() } }
                 }).use { c ->
                     assertEquals("HTTP/3", c.get("https://127.0.0.1:$port/small").bodyAsText())
                     withTimeout(10.seconds) {

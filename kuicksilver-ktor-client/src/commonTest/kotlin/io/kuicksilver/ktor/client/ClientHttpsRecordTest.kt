@@ -23,6 +23,7 @@ import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -598,7 +599,13 @@ class ClientHttpsRecordTest {
         }
 
     /** A network source that fails leaves the engine blind to network changes: the cache is dropped and no longer kept. */
-    @Test fun negative_failedNetworkSourceStopsCaching() =
+    @Test fun negative_failedNetworkSourceStopsCaching() = sourceEnds { throw kotlinx.io.IOException("no more network callbacks") }
+
+    /** A source that ends with a cancellation of its own (a `callbackFlow`'s `cancel`, a timeout inside it) has ended too. */
+    @Test fun negative_aNetworkSourceThatCancelsItselfStopsCaching() = sourceEnds { throw CancellationException("API Error") }
+
+    /** [end]: how the source ends after its first network. */
+    private fun sourceEnds(end: () -> Nothing) =
         clientTest {
             val (server, port) =
                 testServer(configure = {
@@ -615,7 +622,7 @@ class ClientHttpsRecordTest {
                     kotlinx.coroutines.flow.flow<Any?> {
                         emit("wifi")
                         fail.await()
-                        throw kotlinx.io.IOException("no more network callbacks")
+                        end()
                     }
                 client(records.source, more = { http3 { migration = following(networks) } }).use { c ->
                     val engine = c.engine as KuicksilverEngine
@@ -624,13 +631,29 @@ class ClientHttpsRecordTest {
                     c.get("https://server.test:$port/")
                     assertEquals(1, records.asked.size, "cached: ${records.asked}")
                     fail.complete(Unit)
-                    engine.followedNetworkUpdates.first { it >= 2 }
+                    withTimeout(10.seconds) { engine.followedNetworkUpdates.first { it >= 2 } }
                     c.get("https://server.test:$port/")
                     c.get("https://server.test:$port/")
                     assertEquals(3, records.asked.size, "no cache any more: ${records.asked}")
                 }
             } finally {
                 server.stopSuspend(0, 0)
+            }
+        }
+
+    /** A store whose write ends with a cancellation of its own does not end the following: the next network is seen. */
+    @Test fun negative_aStoreThatCancelsItselfDoesNotEndTheFollowing() =
+        clientTest {
+            val networks = kotlinx.coroutines.flow.MutableStateFlow<Any?>("wifi")
+            testClient(Http3Discovery.Auto, engine = { http3 { migration = following(networks) } }).use { c ->
+                val engine = c.engine as KuicksilverEngine
+                engine.followedNetworkUpdates.first { it >= 1 }
+                engine.networkClearsForTest = { throw CancellationException("the store's own") }
+                networks.value = "cellular"
+                withTimeout(10.seconds) { engine.followedNetworkUpdates.first { it >= 2 } }
+                engine.networkClearsForTest = null
+                networks.value = "ethernet"
+                withTimeout(10.seconds) { engine.followedNetworkUpdates.first { it >= 3 } }
             }
         }
 

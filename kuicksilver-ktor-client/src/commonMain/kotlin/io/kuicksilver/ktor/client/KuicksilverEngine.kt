@@ -420,9 +420,9 @@ internal class KuicksilverEngine(
                                 // under the check's lock as a change's clears; the Alt-Svc rule (RFC 7838 section 2.2) looks at
                                 // changed values only
                                 checkNetwork(flushRecords = true)
-                            } catch (e: CancellationException) {
-                                throw e
                             } catch (e: Exception) {
+                                // the client's close ends the follower; the store's own cancellation is a failure as any other
+                                if (e is CancellationException) kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                 // the store failed (an application's own AltSvcStore): the engine's own state took the change, the
                                 // store is brought up to date at the next check
                                 runCatching {
@@ -434,9 +434,9 @@ internal class KuicksilverEngine(
                             firstFollowedNetwork.complete(Unit)
                             followedNetworkUpdates.value++
                         }
-                    } catch (e: CancellationException) {
-                        throw e
                     } catch (e: Exception) {
+                        // the client's close; else the source's own cancellation (a callbackFlow that ends with cancel(...)), its end
+                        if (e is CancellationException) kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         failure = e
                     }
                     // the source failed (on Android, no more network callbacks) or ended: the engine no longer sees network
