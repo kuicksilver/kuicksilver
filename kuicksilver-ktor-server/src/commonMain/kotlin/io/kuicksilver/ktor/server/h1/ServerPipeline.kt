@@ -169,15 +169,42 @@ internal class CountedOutput(
         if (detached) return detachedFlush()
         handed += unflushed
         inner.flush()
+        if (whole) lastBytesFlushedForTest?.invoke()
     }
 
     override suspend fun flushAndClose() {
         // as ktor-io's own: an end does not throw (a close in a cleanup stays quiet); it moves nothing once detached
-        if (detached) {
+        if (!endsWithNextFlush()) {
             ended = true
             return
         }
         handed += unflushed
+        if (!inner.isClosedForWrite) {
+            lastBytesFlushedForTest?.let {
+                inner.flush()
+                it()
+            }
+        }
+        inner.flushAndClose()
+    }
+
+    /**
+     * The next flush hands over the last bytes of the response, which is then whole, and the handler has answered
+     * ([whole]): the client may read them and leave before the channel is ended. False when the response is not the
+     * handler's any more ([detach]).
+     */
+    fun endsWithNextFlush(): Boolean = owner.compareAndSet(null, Whole) || !detached
+
+    /** The handler has given its whole response, unless it failed it since (the channel then has a cause). */
+    val whole: Boolean get() = owner.load() === Whole
+
+    /**
+     * The flush of a response's last bytes, where its framing tells that they are the last ([DeclaredLengthOutput], a
+     * response without content): the response ends with them. Fails as [flush] does.
+     */
+    suspend fun flushLastBytes() {
+        endsWithNextFlush()
+        flush()
         inner.flushAndClose()
     }
 
@@ -218,10 +245,15 @@ internal class CountedOutput(
      * end. A write the handler began before is in [inner]'s write buffer, which the pipeline counts once the handler has
      * stopped.
      */
-    val detached: Boolean get() = stopCause != null
+    val detached: Boolean get() = owner.load() is MalformedBodyStop
 
-    /** Why the output was detached: what a flush after it throws. */
-    @kotlin.concurrent.Volatile private var stopCause: MalformedBodyStop? = null
+    /**
+     * Who ends the response, decided once: null while open; [Whole] once the handler gave its last bytes ([endsWithNextFlush]);
+     * a [MalformedBodyStop] once it was taken from the handler ([detach]), what a flush after it throws.
+     */
+    private val owner = kotlin.concurrent.atomics.AtomicReference<Any?>(null)
+
+    private object Whole
 
     private val dropped = kotlinx.io.Buffer()
 
@@ -246,9 +278,12 @@ internal class CountedOutput(
     /**
      * Takes the response from the handler because its request's body is malformed ([MalformedBodyStop]) and gives the cause
      * its stop is made with. Called by the one coroutine that reads the body, before the handler can see the failure, and by
-     * the pipeline once that read ended; the first call decides.
+     * the pipeline once that read ended; the first call decides. A response that is [whole] stays the handler's.
      */
-    fun detach(): MalformedBodyStop = stopCause ?: MalformedBodyStop().also { stopCause = it }
+    fun detach(): MalformedBodyStop {
+        val stop = MalformedBodyStop()
+        return if (owner.compareAndSet(null, stop)) stop else owner.load() as? MalformedBodyStop ?: stop
+    }
 }
 
 /**
@@ -330,6 +365,13 @@ private val LINGER = 2.seconds
 /** Test hook: runs once a request head was parsed, still inside its deadline; it gets the connection's input. */
 @kotlin.concurrent.Volatile
 internal var headParsedForTest: (suspend (ByteReadChannel) -> Unit)? = null
+
+/**
+ * Test hook: runs in the handler's (or the chunk encoder's) coroutine once the last bytes of a response were handed to the
+ * connection's writer, before the response's channel is ended.
+ */
+@kotlin.concurrent.Volatile
+internal var lastBytesFlushedForTest: (suspend () -> Unit)? = null
 
 /**
  * Test hook: runs once the writer moved a response's first bytes towards the connection's output, before it flushes them
@@ -679,20 +721,22 @@ internal fun CoroutineScope.startH1Pipeline(
         }
     }.also { it.invokeOnCompletion { connection.served.complete() } } // also when it was cancelled before it ran
 
-/** A request's handler ([job]) and the channel of its [response]. */
+/** A request's handler ([job]), the channel of its [response] and the handler's side of that ([output]). */
 private class RunningHandler(
     val job: Job,
     private val response: ByteChannel,
+    private val output: CountedOutput,
     private val clientClosed: ClientClosed,
 ) {
     /** Tells a call that has not answered in full that the client closed; whether it was told, or need not be. */
     fun tellClosed(): Boolean = job.isCompleted || answered || clientClosed.tell?.invoke() == true
 
     /**
-     * The handler has given its response in full: the channel was ended, and not with a failure. What it still does is its own,
-     * and no end of the connection takes anything from its response any more.
+     * The handler has given its response in full: its last bytes were handed over ([CountedOutput.whole], from before their
+     * flush: a client that has them may leave before the channel is ended), or the channel was ended, and not with a failure.
+     * What it still does is its own, and no end of the connection takes anything from its response any more.
      */
-    val answered: Boolean get() = response.isClosedForWrite && response.closedCause == null
+    val answered: Boolean get() = (output.whole || response.isClosedForWrite) && response.closedCause == null
 }
 
 /** Cancels the handlers still at work on a response with [cause]: nobody will get it. */
@@ -1055,7 +1099,7 @@ private fun CoroutineScope.serveH1Requests(
 
                 handlerJob.invokeOnCompletion { activeHandlers.ended() }
                 handlers.removeAll { it.job.isCompleted }
-                val runningHandler = RunningHandler(handlerJob, response, clientClosed)
+                val runningHandler = RunningHandler(handlerJob, response, responseOutput, clientClosed)
                 handlers += runningHandler
                 if (inputEnded) tellClosed(runningHandler)
 

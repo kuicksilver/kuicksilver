@@ -29,6 +29,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
@@ -47,6 +48,7 @@ class H1PipelineHandlerAfterResponseTest {
 
     @AfterTest fun hooks() {
         pipelineResponseTakenForTest = null
+        lastBytesFlushedForTest = null
     }
 
     private class Conn(
@@ -231,6 +233,218 @@ class H1PipelineHandlerAfterResponseTest {
                 assertTrue(c.job.isCompleted, "the connection ends with its last handler")
             }
         }
+
+    private suspend fun H1RequestScope.head(framing: String) {
+        output.writeStringUtf8("HTTP/1.1 200 OK\r\n$framing\r\n\r\n")
+        output.flush()
+        endsConnection?.complete(false)
+    }
+
+    /** The ways a response tells its end, each with what the client reads last. */
+    private val endings: Map<String, suspend H1RequestScope.() -> Unit> =
+        mapOf(
+            "ended channel" to { respondInFull() },
+            "declared length" to {
+                head("Content-Length: 2")
+                val content = DeclaredLengthOutput(output, 2)
+                content.writeStringUtf8("ok")
+                content.flush()
+                content.flushAndClose()
+            },
+            "last chunk" to {
+                head("Transfer-Encoding: chunked")
+                val encoder = encodeChunkedResponse(output)
+                encoder.channel.writeStringUtf8("ok")
+                encoder.channel.flushAndClose()
+                encoder.job.join()
+                output.flushAndClose()
+            },
+        )
+
+    /** The client has the last bytes and leaves before the response's channel is ended: the handler runs on. */
+    @Test fun negative_aClientThatLeavesWithTheLastBytesCancelsNoHandler() =
+        runTest {
+            for ((ending, respond) in endings) {
+                finished.clear()
+                val ended = CompletableDeferred<Unit>()
+                lastBytesFlushedForTest = { ended.await() }
+                val c =
+                    pipeline {
+                        respond()
+                        delay(1.minutes)
+                    }
+                c.send(post)
+                runCurrent()
+                val response = c.fromServer.readAvailableText()
+                assertTrue(response.endsWith(if (ending == "last chunk") "0\r\n\r\n" else "ok"), "$ending: $response")
+                c.toServer.cancel(IOException("reset"))
+                runCurrent()
+                assertEquals(emptyMap(), cancelled, ending)
+                ended.complete(Unit)
+                runCurrent()
+                assertTrue(c.served.isCompleted, "$ending: the socket can close while the handler works on")
+                advanceTimeBy(1.minutes + 1.milliseconds)
+                assertEquals(listOf("/post"), finished, ending)
+                assertTrue(c.job.isCompleted, ending)
+            }
+        }
+
+    /**
+     * The response ends with the last byte of its declared length, not with what its writer does next: the connection goes on
+     * to the next response, and a client that leaves neither cancels the writer nor waits for it.
+     */
+    @Test fun negative_aWriterThatWorksOnAfterTheDeclaredLengthHasAnswered() =
+        runTest {
+            val c =
+                pipeline { target ->
+                    head("Content-Length: 2")
+                    val content = DeclaredLengthOutput(output, 2)
+                    content.writeStringUtf8("ok")
+                    content.flush()
+                    if (target == "/works") delay(1.minutes)
+                    content.flushAndClose()
+                }
+            c.send("GET /works HTTP/1.1\r\nHost: s\r\n\r\nGET /next HTTP/1.1\r\nHost: s\r\n\r\n")
+            runCurrent()
+            assertEquals(2, Regex("200 OK").findAll(c.fromServer.readAvailableText()).count(), "the next response waits for the writer")
+            c.toServer.cancel(IOException("reset"))
+            runCurrent()
+            assertTrue(c.served.isCompleted, "the socket waits for the writer")
+            advanceTimeBy(1.minutes + 1.milliseconds)
+            assertEquals(listOf("/next", "/works"), finished, "cancelled: $cancelled")
+        }
+
+    /**
+     * The last bytes were given, but the connection's writer still waits for room: the flush ends with the response, at once
+     * when the client is gone both ways, else at the send stall, and holds neither its handler nor the connection longer.
+     */
+    @Test fun negative_aLastFlushThatWaitsEndsWithTheClient() =
+        runTest {
+            val half = "x".repeat(4 * 1024 * 1024) // the writer takes the first half and waits; the second waits for the writer
+            val waiting: Map<String, suspend H1RequestScope.() -> Unit> =
+                mapOf(
+                    "declared length" to {
+                        head("Content-Length: ${2 * half.length}")
+                        val content = DeclaredLengthOutput(output, 2L * half.length)
+                        repeat(2) {
+                            content.writeStringUtf8(half)
+                            content.flush()
+                        }
+                        content.flushAndClose()
+                    },
+                    "last chunk" to {
+                        head("Transfer-Encoding: chunked")
+                        val encoder = encodeChunkedResponse(output)
+                        repeat(2) {
+                            encoder.channel.writeStringUtf8(half)
+                            encoder.channel.flush()
+                        }
+                        encoder.channel.flushAndClose()
+                        encoder.job.join()
+                        output.flushAndClose()
+                    },
+                )
+            for (client in listOf("reset", "input lost", "stalled")) {
+                for ((ending, respond) in waiting) {
+                    val case = "$ending, $client"
+                    val over = CompletableDeferred<Unit>()
+                    val c =
+                        pipeline {
+                            try {
+                                respond()
+                            } finally {
+                                over.complete(Unit)
+                            }
+                        }
+                    c.send(post)
+                    runCurrent()
+                    assertFalse(over.isCompleted, "$case: the response does not wait for its client")
+                    if (client != "stalled") c.toServer.cancel(IOException(client))
+                    if (client == "reset") c.fromServer.cancel(IOException(client)) else advanceTimeBy(5.minutes + 1.milliseconds)
+                    runCurrent()
+                    assertTrue(over.isCompleted, "$case: the last flush holds its handler")
+                    assertTrue(c.served.isCompleted, "$case: the connection is held")
+                    assertTrue(c.job.isCompleted, "$case: the pipeline is held")
+                }
+            }
+        }
+
+    /**
+     * Chunked content that failed has no last chunk, whether the encoder waits for more content or for room in the response
+     * then: the response is cut, no other follows it, and its handler, which has not answered, is cancelled when the client is
+     * gone.
+     */
+    @Test fun negative_aHandlerWhoseContentFailedHasNotAnswered() =
+        runTest {
+            for ((waitsFor, content) in mapOf("content" to "ok", "room" to "x".repeat(8 * 1024 * 1024))) {
+                cancelled.clear()
+                val breaks = CompletableDeferred<Unit>()
+                val c =
+                    pipeline { target ->
+                        if (target == "/next") return@pipeline respondInFull("next")
+                        head("Transfer-Encoding: chunked")
+                        val encoder = encodeChunkedResponse(output)
+                        encoder.channel.writeStringUtf8(content)
+                        encoder.channel.flush()
+                        breaks.await()
+                        encoder.channel.cancel(IOException("the source broke"))
+                        encoder.job.join()
+                        awaitCancellation()
+                    }
+                c.send("GET /cut HTTP/1.1\r\nHost: s\r\n\r\nGET /next HTTP/1.1\r\nHost: s\r\n\r\n")
+                runCurrent()
+                breaks.complete(Unit)
+                runCurrent()
+                // the client reads on only now; the connection's end is a failure, so what it did not read by then is lost to it
+                val response = StringBuilder()
+                while (c.fromServer.closedCause == null && c.fromServer.availableForRead > 0) {
+                    response.append(c.fromServer.readAvailableText())
+                    runCurrent()
+                }
+                assertNotNull(c.fromServer.closedCause, "$waitsFor: the cut response did not end the connection with a failure")
+                assertFalse(response.endsWith("0\r\n\r\n"), "$waitsFor: the cut response has a last chunk")
+                assertFalse("next" in response, "$waitsFor: a response follows the cut one")
+                c.toServer.cancel(IOException("reset"))
+                runCurrent()
+                assertEquals(setOf("/cut"), cancelled.keys, waitsFor)
+                assertTrue(c.job.isCompleted, waitsFor)
+            }
+        }
+
+    /** The body breaks between a response's last bytes and the end of its channel: the response stays whole, the handler runs on. */
+    @Test fun negative_aBodyThatBreaksAfterTheLastBytesLeavesTheResponseWhole() =
+        runTest {
+            for ((ending, respond) in endings) {
+                finished.clear()
+                val ended = CompletableDeferred<Unit>()
+                lastBytesFlushedForTest = { ended.await() }
+                val c =
+                    pipeline {
+                        respond()
+                        delay(1.minutes)
+                    }
+                c.send("POST /up HTTP/1.1\r\nHost: s\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n")
+                runCurrent()
+                c.send("zz\r\n")
+                runCurrent()
+                ended.complete(Unit)
+                advanceTimeBy(1.minutes + 1.milliseconds)
+                val response = c.fromServer.readBuffer().readString()
+                assertTrue(response.endsWith(if (ending == "last chunk") "0\r\n\r\n" else "ok"), "$ending: $response")
+                assertFalse("400" in response, "$ending: $response")
+                assertNull(c.fromServer.closedCause, "$ending: the response was cut")
+                assertEquals(emptyMap(), cancelled, ending)
+                assertEquals(listOf("/up"), finished, ending)
+            }
+        }
+
+    /** What has arrived by now. */
+    private suspend fun ByteChannel.readAvailableText(): String {
+        val b = ByteArray(availableForRead)
+        var n = 0
+        while (n < b.size) n += readAvailable(b, n, b.size - n)
+        return b.decodeToString()
+    }
 
     /**
      * The rest of a body breaks the chunked grammar after its handler has answered in full: there is no 400 left to write

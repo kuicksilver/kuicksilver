@@ -7,6 +7,7 @@ package io.kuicksilver.quic
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.toJavaAddress
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.io.ChannelCalls
 import io.kuicksilver.native.LeakRegistry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +47,9 @@ internal class NioDatagramIo private constructor(
 
     /** The channels, IPv6 (or the only one) first. */
     private val channels: List<DatagramChannel> = listOfNotNull(channel, channel4)
+
+    /** The receives and sends on [channels], and their close, which runs outside them. */
+    internal val calls = ChannelCalls()
 
     /** The channel a datagram to [to] leaves on. */
     private fun channelFor(to: java.net.InetSocketAddress): DatagramChannel =
@@ -149,12 +153,16 @@ internal class NioDatagramIo private constructor(
     /** A split socket's channel [drain] reads first, in turn, so a flood on one family delays the other by one drain at most. */
     private var drainFirst = 0
 
-    private fun drain(into: PacketBatch): Int {
-        if (channel4 == null) return drain(into, channel)
-        val first = channels[drainFirst]
-        drainFirst = drainFirst xor 1
-        return drain(into, first) + drain(into, channels[drainFirst])
-    }
+    private fun drain(into: PacketBatch): Int =
+        calls.call {
+            if (channel4 == null) {
+                drain(into, channel)
+            } else {
+                val first = channels[drainFirst]
+                drainFirst = drainFirst xor 1
+                drain(into, first) + drain(into, channels[drainFirst])
+            }
+        }
 
     private fun drain(
         into: PacketBatch,
@@ -282,29 +290,30 @@ internal class NioDatagramIo private constructor(
         interrupted.set(false) // left by a receive that returned with datagrams before it looked
         val immediate = drain(into)
         if (immediate > 0) return immediate
-        return runInterruptible(receiveThreads) {
-            while (true) {
-                if (channels.any { !it.isOpen }) throw java.io.IOException("datagram channel closed")
-                if (interrupted.getAndSet(false)) return@runInterruptible 0
-                selector.select()
-                // a cancelled receive: runInterruptible interrupted this thread, which makes select return at once without
-                // throwing; with the flag still set every later select returns at once too, so the loop spun forever and the
-                // cancellation never ended the call. The interrupt ends it here (runInterruptible makes it the cancellation)
-                // Thread.interrupted() also clears the flag before drain reads the channel: an interruptible channel operation
-                // started on an interrupted thread closes the channel (AbstractInterruptibleChannel.begin, and old Android
-                // libcore's the same way, with ClosedByInterruptException), which would end the socket, not the receive. An
-                // interrupt that lands during drain itself still closes it there; runInterruptible's interrupt comes only
-                // with the cancellation, which ends the receive either way
-                if (Thread.interrupted()) throw InterruptedException("receive cancelled")
-                selector.selectedKeys().clear()
-                val n = drain(into)
-                if (n > 0) return@runInterruptible n
-                if (interrupted.getAndSet(false)) return@runInterruptible 0
-            }
-            @Suppress("UNREACHABLE_CODE")
-            0
+        while (true) {
+            if (!awaitReadable()) return 0
+            // here, not on the thread runInterruptible interrupts: an interrupt closes the channel under an interruptible
+            // operation (AbstractInterruptibleChannel.begin, and old Android libcore's the same way, with
+            // ClosedByInterruptException), which would end the socket, not the receive. A receive cancelled before this
+            // leaves the datagrams in the socket
+            val n = drain(into)
+            if (n > 0) return n
+            if (interrupted.getAndSet(false)) return 0
         }
     }
+
+    /** Waits until a datagram may be there; false when [interruptReceive] ended the wait. */
+    private suspend fun awaitReadable(): Boolean =
+        runInterruptible(receiveThreads) {
+            if (channels.any { !it.isOpen }) throw java.io.IOException("datagram channel closed")
+            if (interrupted.getAndSet(false)) return@runInterruptible false
+            selector.select()
+            // a cancelled receive: runInterruptible interrupted this thread, which makes select return at once without
+            // throwing. The interrupt ends the wait here (runInterruptible makes it the cancellation)
+            if (Thread.interrupted()) throw InterruptedException("receive cancelled")
+            selector.selectedKeys().clear()
+            true
+        }
 
     /** Registered for OP_WRITE only; `send` waits on it when the socket buffer is full (the read selector belongs to `receive`). */
     private val writeSelector: Selector =
@@ -351,6 +360,14 @@ internal class NioDatagramIo private constructor(
         from: Int,
     ): Int {
         lastFull = null
+        if (from >= batch.count) return batch.count
+        return calls.call { sendInCall(batch, from) }
+    }
+
+    private fun sendInCall(
+        batch: PacketBatch,
+        from: Int,
+    ): Int {
         for (i in from until batch.count) {
             val a =
                 batch.address(i) ?: continue // nothing to send: not a refusal
@@ -377,22 +394,24 @@ internal class NioDatagramIo private constructor(
         return batch.count
     }
 
-    override fun close() {
-        try {
-            channel.close()
-        } finally {
-            channel4?.close()
+    /** A receive or a send running now on another thread closes the socket as it ends ([ChannelCalls]), else it is closed here. */
+    override fun close() =
+        calls.close {
+            try {
+                channel.close()
+            } finally {
+                channel4?.close()
+            }
+            try {
+                groupSelector?.wakeup()
+            } catch (_: java.nio.channels.ClosedSelectorException) {
+            }
+            selector.wakeup()
+            selector.close()
+            writeSelector.wakeup()
+            writeSelector.close()
+            LeakRegistry.close(leakId)
         }
-        try {
-            groupSelector?.wakeup()
-        } catch (_: java.nio.channels.ClosedSelectorException) {
-        }
-        selector.wakeup()
-        selector.close()
-        writeSelector.wakeup()
-        writeSelector.close()
-        LeakRegistry.close(leakId)
-    }
 
     companion object {
         /**

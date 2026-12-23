@@ -216,6 +216,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   (RFC 9113 section 9.1.1): no host matched only there any more.
 - TLS: `Certificate.matchesHost` ignores the case of ASCII letters only (RFC 9525 section 6.3). A dNSName entry with a
   character outside ASCII matches no host, as in OpenSSL's matcher, which decides during the handshake.
+- Ktor server engine, HTTP/1.1: a handler has answered in full from the moment the last bytes of its response are handed
+  to the connection, so it runs to its end whatever its client does from then on, as over HTTP/2 and HTTP/3. A response
+  with a Content-Length ends with the last byte of that length, one without content with its head: the next response on
+  the connection no longer waits for a content writer that works on after its last byte. Bytes written past the length
+  after that fail the writer and leave the response as it went out. The flush of the last bytes waits until the
+  client reads on or resets, or the send stall (5 minutes, or the idle timeout if that is longer) runs out; an input
+  that fails alone does not end it.
+- JVM and Android: the descriptor of a TCP socket, of a listener and of the portable UDP socket is closed only while no
+  thread is inside a system call on it: a close that meets one takes effect as that call returns, and no further call
+  starts. A cancelled receive on the portable UDP socket leaves the socket open.
 - HTTP/2, both engines: where the peer's connection-level flow-control window limits the sending, the window it gives
   back goes to the streams in the order of RFC 9218 section 10, as over HTTP/3: the most urgent first, incremental ones
   in turn, a tunnel with its share. A stream that waits behind others there is not taken for one the peer holds up.

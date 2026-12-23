@@ -19,11 +19,15 @@ import io.ktor.http.content.OutgoingContent
 import io.ktor.server.engine.BaseApplicationResponse
 import io.ktor.server.response.ResponseHeaders
 import io.ktor.util.cio.use
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.InternalAPI
+import io.ktor.utils.io.ReaderJob
 import io.ktor.utils.io.asByteWriteChannel
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.close
+import io.ktor.utils.io.reader
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writePacket
 import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
@@ -49,7 +53,9 @@ import io.kuicksilver.ktor.server.writeInPieces
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -388,7 +394,9 @@ internal class H1Response(
             if (tunnelRefused) output.writeFully(TUNNEL_NOT_SUPPORTED)
 
             if (!contentReady) {
-                output.flush()
+                // no content follows: the head is all of the response
+                val headOnly = !switching && (hasNoContent() || contentLength == 0L)
+                if (headOnly) output.flushLastBytes() else output.flush()
             }
         } finally {
             builder.release()
@@ -580,7 +588,7 @@ internal class H1Response(
         // content delimited by its Content-Length is held to it; without one the close delimits it (RFC 9112 section 6.3)
         if (!chunkedIsFinal()) return contentLength?.let { DeclaredLengthOutput(output, it) } ?: output
 
-        val encoderJob = encodeChunked(output, Dispatchers.Unconfined)
+        val encoderJob = encodeChunkedResponse(output)
         val chunkedOutput = encoderJob.channel
 
         chunkedChannel = chunkedOutput
@@ -591,6 +599,43 @@ internal class H1Response(
         // last chunk (RFC 9112 section 7.1). Kept, the encoder fails the response instead
         return KeptCauseWriteChannel(chunkedOutput)
     }
+}
+
+/**
+ * Ktor's chunk encoder ([encodeChunked]) into [output]: content that ended whole ends the response, with its last chunk
+ * ([CountedOutput.endsWithNextFlush]) and in the encoder's own coroutine; content that failed fails it.
+ */
+@OptIn(DelicateCoroutinesApi::class)
+internal fun encodeChunkedResponse(output: ByteWriteChannel): ReaderJob =
+    GlobalScope.reader(Dispatchers.Unconfined, autoFlush = false) {
+        val content = EncodedContent(channel) { (output as? CountedOutput)?.endsWithNextFlush() }
+        encodeChunked(output, content)
+        if (content.endedWhole) output.flushAndClose()
+    }
+
+/**
+ * [inner] as the chunk encoder reads it; [onEnd] runs once the encoder saw its clean end, before it writes the last chunk.
+ * A failure is thrown where the encoder looks for the end: it asks only a [ByteChannel] itself for its cause, and would take
+ * content that failed while it waited for room in the output for content that ended.
+ */
+@OptIn(InternalAPI::class)
+private class EncodedContent(
+    private val inner: ByteReadChannel,
+    private val onEnd: () -> Unit,
+) : ByteReadChannel by inner {
+    var endedWhole = false
+        private set
+
+    override val isClosedForRead: Boolean
+        get() {
+            if (!inner.isClosedForRead) return false
+            inner.closedCause?.let { throw it }
+            if (!endedWhole) {
+                endedWhole = true
+                onEnd()
+            }
+            return true
+        }
 }
 
 /** The content of the 501 that replaces a 2xx to CONNECT. */
