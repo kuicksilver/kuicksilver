@@ -10,17 +10,25 @@ import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.tls.KslQuicCrypto
+import io.kuicksilver.tls.QuicCrypto
+import io.kuicksilver.tls.QuicTlsSession
+import io.kuicksilver.tls.TlsConfig
+import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.concurrent.atomics.update
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -181,6 +189,116 @@ class NegotiatedVersionTest {
                         assertSame(VersionProfile.V2, second.version)
                         second.close()
                     }
+            }
+        }
+
+    /** Sessions that count every read of their ALPN: such a read goes to the native session while the handshake runs. */
+    private class AlpnReads(
+        private val inner: QuicCrypto = KslQuicCrypto,
+    ) : QuicCrypto by inner {
+        val server = AtomicInt(0)
+
+        private fun counted(
+            s: QuicTlsSession,
+            role: TlsRole,
+        ): QuicTlsSession =
+            object : QuicTlsSession by s {
+                override val negotiatedAlpn: String?
+                    get() {
+                        if (role == TlsRole.Server) server.incrementAndFetch()
+                        return s.negotiatedAlpn
+                    }
+            }
+
+        override fun newSession(config: TlsConfig): QuicTlsSession = counted(inner.newSession(config), config.role)
+
+        override fun newSession(
+            config: TlsConfig,
+            earlyData: Boolean,
+        ): QuicTlsSession = counted(inner.newSession(config, earlyData), config.role)
+    }
+
+    /**
+     * `QuicConnection.negotiatedAlpn` read from any thread: null until the handshake settled it, without asking the TLS
+     * session, which belongs to the endpoint's loop and is freed there; from onHandshakeCompleted on it is set, and stays.
+     */
+    @Test fun negative_alpnReadDuringTheHandshakeNeverAsksTheTlsSession(): Unit =
+        runBlocking {
+            withTimeout(20.seconds) {
+                val crypto = AlpnReads()
+                val opened = CompletableDeferred<ConnectionInfo>()
+                val atCompletion = CompletableDeferred<String?>()
+                val closed = CompletableDeferred<Unit>()
+                val listener =
+                    object : ConnectionListener {
+                        override fun onOpened(connection: ConnectionInfo) {
+                            opened.complete(connection)
+                        }
+
+                        override fun onHandshakeCompleted(connection: ConnectionInfo) {
+                            atCompletion.complete(connection.connection.negotiatedAlpn)
+                        }
+
+                        override fun onClosed(
+                            connection: ConnectionInfo,
+                            reason: QuicException.ConnectionLost,
+                        ) {
+                            closed.complete(Unit)
+                        }
+                    }
+                ApiPair.open(crypto = crypto, serverConfigure = { observability { connectionListener = listener } }).use { p ->
+                    p.net.hold(p.clientIo.localAddress) // the server's flight waits: its handshake cannot complete
+                    val connecting = async { p.connect() }
+                    val c = opened.await().connection
+                    repeat(3) {
+                        assertNull(c.negotiatedAlpn, "not settled yet")
+                    }
+                    assertEquals(0, crypto.server.load(), "the caller's thread read the TLS session")
+                    p.net.release(p.clientIo.localAddress)
+                    val (client, server) = connecting.await()
+                    val settled = assertNotNull(client.negotiatedAlpn)
+                    assertEquals(settled, atCompletion.await())
+                    val reads = crypto.server.load()
+                    assertEquals(settled, server.negotiatedAlpn)
+                    assertEquals(settled, c.negotiatedAlpn)
+                    assertEquals(reads, crypto.server.load())
+                    client.close()
+                    closed.await()
+                    assertEquals(settled, server.negotiatedAlpn, "kept after the close")
+                    assertEquals(settled, client.negotiatedAlpn)
+                }
+            }
+        }
+
+    /** A connection that ends before its handshake completed never had an ALPN, also once its TLS session is gone. */
+    @Test fun negative_alpnOfAConnectionLostInTheHandshakeStaysNull(): Unit =
+        runBlocking {
+            withTimeout(20.seconds) {
+                val crypto = AlpnReads()
+                val opened = CompletableDeferred<ConnectionInfo>()
+                val closed = CompletableDeferred<Unit>()
+                val listener =
+                    object : ConnectionListener {
+                        override fun onOpened(connection: ConnectionInfo) {
+                            opened.complete(connection)
+                        }
+
+                        override fun onClosed(
+                            connection: ConnectionInfo,
+                            reason: QuicException.ConnectionLost,
+                        ) {
+                            closed.complete(Unit)
+                        }
+                    }
+                ApiPair.open(crypto = crypto, serverConfigure = { observability { connectionListener = listener } }).use { p ->
+                    p.net.hold(p.clientIo.localAddress)
+                    val connecting = async { runCatching { p.connect() } }
+                    val c = opened.await().connection
+                    p.server.close()
+                    closed.await()
+                    assertNull(c.negotiatedAlpn)
+                    connecting.cancel()
+                }
             }
         }
 }

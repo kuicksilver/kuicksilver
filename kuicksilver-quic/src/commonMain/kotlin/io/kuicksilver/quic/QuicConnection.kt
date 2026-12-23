@@ -44,8 +44,9 @@ public interface QuicConnection : AutoCloseable {
     public val localCertificates: List<Certificate> get() = emptyList()
 
     /**
-     * The application protocol both sides agreed on through ALPN (RFC 9001 section 8.1); QUIC requires one, so null only if the handshake
-     * settled none.
+     * The application protocol both sides agreed on through ALPN (RFC 9001 section 8.1); QUIC requires one, so null only until
+     * the handshake settled it: before it completed (on a server that accepted 0-RTT, before that), and for a connection
+     * that ended earlier. Any thread may read it.
      */
     public val negotiatedAlpn: String?
 
