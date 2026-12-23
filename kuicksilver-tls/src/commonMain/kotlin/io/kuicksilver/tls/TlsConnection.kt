@@ -361,7 +361,6 @@ public class TlsConnection private constructor(
         // passes while its alert is being written ([refuse]).
         completedWithin(timeout) {
             handshakeLoop()
-            handshakeDone = true
             handshakeLoopEndedForTest?.invoke(this)
             handshakeCompletedForTest?.invoke(this)
             afterHandshake()
@@ -372,7 +371,7 @@ public class TlsConnection private constructor(
                 refuse(e) // another connection's first contact stored another key meanwhile
             }
             true
-        } ?: throw (refusal ?: handshakeTimedOut(config, silentPeer = !handshakeDone && !awaitsVerdict))
+        } ?: throw (refusal ?: handshakeTimedOut(config, silentPeer = !handshakeDone && !awaitsVerdict && !asksSelector))
         pumpsStarted = true
         readerJob =
             scope.launch {
@@ -396,6 +395,8 @@ public class TlsConnection private constructor(
                     noteAlertOf(e)
                     failWith(e)
                 }
+            // before the drain, which may wait for room past the deadline: a server's tickets go out with this last drive
+            if (rc == KslConst.OK) handshakeDone = true
             val sent = drainToTransport()
             when (rc) {
                 KslConst.OK -> {
@@ -435,7 +436,9 @@ public class TlsConnection private constructor(
                 }
 
                 KslConst.WANT_SNI -> {
+                    asksSelector = true
                     selectIdentity()
+                    asksSelector = false
                 }
 
                 KslConst.EOF -> {
@@ -482,6 +485,9 @@ public class TlsConnection private constructor(
 
     /** The handshake stands at ksl's pause for the certificate's verdict. */
     private var awaitsVerdict = false
+
+    /** The handshake stands at ksl's pause for the application's [TlsConfig.sniSelector]. */
+    private var asksSelector = false
 
     /** The handshake failed with [e], whose alert, if it has one, was drained: this side's, or the peer's (0 is close_notify). */
     private fun noteAlertOf(e: KslException.Internal) {
@@ -606,7 +612,10 @@ public class TlsConnection private constructor(
         }
     }
 
-    /** The handshake completed for OpenSSL: the peer's may have too, whatever this side still decides or waits for. */
+    /**
+     * The handshake completed for OpenSSL, its last flight perhaps still waiting for room: the peer's may have too, whatever
+     * this side still decides or waits for.
+     */
     private var handshakeDone = false
 
     /** What [refuse] refused the completed handshake with, kept for a deadline that passes while its alert leaves. */
@@ -2392,7 +2401,7 @@ internal class RecordFraming {
 
 /**
  * The cause of the [TlsException.Protocol] a handshake fails with at its own deadline ([TlsConfig.handshakeTimeout]);
- * [silentPeer]: it was the peer's turn, not a verdict's or, once the handshake had completed, a store's.
+ * [silentPeer]: it was the peer's turn, not a verdict's, a selector's or, once the handshake had completed, a store's.
  */
 private class HandshakeTimedOut(
     val silentPeer: Boolean,
@@ -2405,8 +2414,8 @@ public val Throwable.isHandshakeTimeout: Boolean get() = this is TlsException.Pr
 /**
  * Whether this failure is a handshake that ran out its own deadline waiting for the peer: silent, it has nothing on its way
  * that a close would answer with a reset, so the transport's owner need not wait for it before closing. Not so when the
- * deadline passed over this side's own work, a certificate's verdict or what follows a completed handshake: the peer had
- * sent its flight, and perhaps application data behind it.
+ * deadline passed over this side's own work, a certificate's verdict, a server's [TlsConfig.sniSelector] or what follows a
+ * completed handshake: the peer had sent its flight, and perhaps application data behind it.
  */
 @InternalKuicksilverApi
 public val Throwable.isSilentPeerTimeout: Boolean

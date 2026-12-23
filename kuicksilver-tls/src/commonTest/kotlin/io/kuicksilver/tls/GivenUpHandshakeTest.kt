@@ -14,9 +14,12 @@ import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslException
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
@@ -24,6 +27,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlinx.io.Buffer
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -55,6 +59,9 @@ class GivenUpHandshakeTest {
         private val ssl: Long
         private val buf = ByteArray(32 * 1024)
 
+        /** The handshake completed: what comes now is read, not driven. */
+        private var done = false
+
         init {
             Ksl.ctxSetAlpn(ctx, byteArrayOf(2, 'x'.code.toByte(), '1'.code.toByte()))
             Ksl.ctxSetOption(ctx, KslConst.OPT_MIN_VERSION, version)
@@ -63,6 +70,7 @@ class GivenUpHandshakeTest {
             if (role == KslConst.SERVER) {
                 Ksl.ctxSetIdentity(ctx, listOf(TestCerts.server), TestCerts.serverKey.copyOf())
             } else {
+                Ksl.ctxSetIdentity(ctx, listOf(TestCerts.client), TestCerts.clientKey.copyOf())
                 Ksl.ctxSetOption(ctx, KslConst.OPT_VERIFY_MODE, KslConst.VERIFY_NONE)
             }
             Ksl.ctxFreeze(ctx)
@@ -71,7 +79,7 @@ class GivenUpHandshakeTest {
 
         /** Drives the session and writes what it has to say, at most its first [records] records. */
         suspend fun speak(records: Int = Int.MAX_VALUE) {
-            Ksl.drive(ssl)
+            done = Ksl.drive(ssl) == KslConst.OK
             val n = Ksl.tcpDrain(ssl, buf, 0, buf.size)
             check(n in 1 until buf.size) { "the peer has a flight to send" }
             var end = 0
@@ -97,11 +105,11 @@ class GivenUpHandshakeTest {
             while (off < n) off += Ksl.tcpFeed(ssl, buf, off, n - off).also { check(it > 0) }
         }
 
-        /** Reads to the end: the code of the fatal alert that ends the peer's handshake. */
+        /** Reads to the end: the code of the fatal alert that ends the peer's handshake, or its session once that completed. */
         suspend fun alert(): Int {
             while (true) {
                 try {
-                    Ksl.drive(ssl)
+                    if (done) Ksl.tcpRead(ssl, buf, 0, buf.size) else done = Ksl.drive(ssl) == KslConst.OK
                 } catch (e: KslException.Internal) {
                     assertEquals(0x100, e.alert and 0x100, "an alert that was received: ${e.message}")
                     return e.alert and 0xff
@@ -116,8 +124,11 @@ class GivenUpHandshakeTest {
         }
     }
 
-    /** Everything left on the channel as record types, the alerts in full, and how it ended. */
-    private suspend fun rest(channel: ByteReadChannel): String {
+    /** Everything left on the channel as record types, the alerts in full, and how it ended; [size] gets the bytes there were. */
+    private suspend fun rest(
+        channel: ByteReadChannel,
+        size: (Int) -> Unit = {},
+    ): String {
         val bytes = ArrayList<Byte>()
         val buf = ByteArray(16 * 1024)
         while (true) {
@@ -127,6 +138,7 @@ class GivenUpHandshakeTest {
         }
         if (channel.closedCause != null) return FAILED
         val all = bytes.toByteArray()
+        size(all.size)
         val seen = ArrayList<String>()
         var off = 0
         while (off < all.size) {
@@ -142,7 +154,8 @@ class GivenUpHandshakeTest {
 
     /**
      * [config] against a raw peer of [version] that follows [script] and is silent after it; this side then gives up by its
-     * deadline and, in a second run, because its caller is cancelled. [check] gets the peer and what the peer can still read.
+     * deadline and, in a second run, because its caller is cancelled. [ownWork]: the deadline passes over this side's work, not
+     * over a silent peer. [check] gets the peer and what the peer can still read.
      */
     private fun givesUp(
         config: TlsConfig.Builder.() -> Unit = {},
@@ -150,6 +163,7 @@ class GivenUpHandshakeTest {
         version: Int = KslConst.TLS1_3,
         peerGroups: String? = null,
         pair: () -> ChannelPair = { ChannelPair() },
+        ownWork: Boolean = false,
         script: suspend TestScope.(Peer) -> Unit = {},
         check: suspend (Peer, ByteReadChannel) -> Unit,
     ) {
@@ -193,7 +207,9 @@ class GivenUpHandshakeTest {
                         start.cancelAndJoin()
                         assertEquals(before, currentTime, "a cancelled caller waits for nothing")
                     } else {
-                        assertTrue(assertIs<TlsException.Protocol>(start.await()).isHandshakeTimeout)
+                        val failure = assertIs<TlsException.Protocol>(start.await())
+                        assertTrue(failure.isHandshakeTimeout)
+                        assertEquals(!ownWork, failure.isSilentPeerTimeout)
                         assertTrue(currentTime <= 6_000, "the end waits for the peer no longer than its bound: $currentTime ms")
                     }
                     check(peer, peerIn)
@@ -305,6 +321,7 @@ class GivenUpHandshakeTest {
                 config = { trust = TrustConfig.Custom { _, _, _ -> awaitCancellation() } },
                 role = TlsRole.Client,
                 version = version,
+                ownWork = true,
                 script = {
                     it.listen()
                     it.speak()
@@ -321,6 +338,7 @@ class GivenUpHandshakeTest {
         givesUp(
             config = { sniSelector = { awaitCancellation() } },
             role = TlsRole.Server,
+            ownWork = true,
             script = { it.speak() },
             check = reads(CANCELED),
         )
@@ -342,6 +360,119 @@ class GivenUpHandshakeTest {
         override val serverIn: ByteReadChannel get() = c2s.read
         override val serverOut: ByteWriteChannel get() = s2c.write
     }
+
+    /**
+     * A transport to the client whose room this test gives: a flush waits for it, as ktor's own channel does once it is full,
+     * and what was written stays; with nothing written it does not wait. [onWait] is told of each wait, by its number.
+     */
+    private class HeldPair(
+        private val onWait: HeldPair.(Int) -> Unit,
+    ) : ChannelPair() {
+        var room = CompletableDeferred(Unit)
+        private var waits = 0
+        private val to = super.serverOut
+
+        @OptIn(io.ktor.utils.io.InternalAPI::class)
+        private val held =
+            object : ByteWriteChannel by to {
+                override val autoFlush: Boolean get() = true
+
+                private suspend fun awaitRoom() {
+                    if (room.isCompleted || (to.writeBuffer as Buffer).exhausted()) return
+                    onWait(++waits)
+                    room.await()
+                }
+
+                override suspend fun flush() {
+                    awaitRoom()
+                    to.flush()
+                }
+
+                override suspend fun flushAndClose() {
+                    awaitRoom()
+                    to.flushAndClose()
+                }
+            }
+        override val serverOut: ByteWriteChannel get() = held
+    }
+
+    /** The first wait runs into the deadline; the second, that of the end, is given its room once it waits. */
+    private fun CoroutineScope.lateRoom() = HeldPair { wait -> if (wait == 2) launch { room.complete(Unit) } }
+
+    /** A server over [pair]: how its handshake failed. */
+    private fun CoroutineScope.serverThatWaitsForRoom(
+        pair: HeldPair,
+        config: TlsConfig.Builder.() -> Unit = {},
+    ) = async {
+        val built =
+            TcpFixtures.server {
+                versions = TlsVersions.Tls12And13
+                handshakeTimeout = 5.seconds
+                config()
+            }
+        runCatching { TlsConnection.server(pair.serverIn, pair.serverOut, built) }.exceptionOrNull()
+    }
+
+    /**
+     * The deadline passes in the middle of a flight larger than one drain (16 KiB) and smaller than what ksl holds (17 KiB):
+     * the rest of it goes out before the alerts, which would sit inside its last record otherwise.
+     */
+    @Test fun negative_aFlightThatWaitsForRoomIsFinishedBeforeTheAlerts() =
+        runTest {
+            val pair = lateRoom().also { it.room = CompletableDeferred() }
+            Peer(KslConst.CLIENT, KslConst.TLS1_2, null, pair.clientIn, pair.clientOut).use { peer ->
+                peer.speak()
+                val copies = (16_700 - TestCerts.server.size) / (TestCerts.testCa.size + 3)
+                val chain = listOf(TestCerts.server) + List(copies) { TestCerts.testCa }
+                val start = serverThatWaitsForRoom(pair) { identity = TlsIdentity.fromDer(chain, TestCerts.serverKey.copyOf()) }
+                var size = 0
+                val seen = rest(pair.clientIn) { size = it }
+                assertTrue(size - 14 in 16 * 1024 + 1..17 * 1024, "a flight of ${size - 14} bytes")
+                assertTrue(assertIs<TlsException.Protocol>(start.await()).isHandshakeTimeout)
+                assertEquals(CANCELED, seen.trimStart('2', ' '), "the flight in whole records, then the alerts: $seen")
+            }
+        }
+
+    /** The handshake completed, and the tickets behind it wait for room past the deadline: OpenSSL sends an alert after them. */
+    @Test fun negative_aServerWhoseTicketsWaitForRoomSendsAnAlertBehindThem() =
+        runTest {
+            val pair = lateRoom()
+            Peer(KslConst.CLIENT, KslConst.TLS1_3, null, pair.clientIn, pair.clientOut).use { peer ->
+                val start = serverThatWaitsForRoom(pair)
+                peer.speak()
+                peer.listen()
+                pair.room = CompletableDeferred()
+                peer.speak()
+                assertEquals(INTERNAL_ERROR, peer.alert())
+                val failure = assertIs<TlsException.Protocol>(start.await())
+                assertTrue(failure.isHandshakeTimeout)
+                assertEquals(false, failure.isSilentPeerTimeout, "the peer had finished its handshake")
+                assertEquals("end", rest(pair.clientIn))
+            }
+        }
+
+    /** The deadline passes while a refusal's alert waits for room: the refusal stays the failure, and is not said twice. */
+    @Test fun negative_aDeadlineOverARefusalsAlertLeavesTheRefusal() =
+        runTest {
+            val pair = HeldPair { }
+            Peer(KslConst.CLIENT, KslConst.TLS1_3, null, pair.clientIn, pair.clientOut).use { peer ->
+                val start =
+                    serverThatWaitsForRoom(pair) {
+                        clientAuth = ClientAuth.Required
+                        trust =
+                            TrustConfig.Pinned(
+                                setOf(Certificate(TestCerts.proxy).spkiSha256),
+                                base = TrustConfig.AnchoredCa(listOf(Fixtures.testCa)),
+                            )
+                    }
+                peer.speak()
+                peer.listen()
+                pair.room = CompletableDeferred()
+                peer.speak()
+                assertIs<VerifyReason.PinMismatch>(assertIs<TlsException.Verify>(start.await()).reason)
+                assertEquals(FAILED, rest(pair.clientIn))
+            }
+        }
 
     /** Both sides give the handshake up while a HelloRetryRequest leaves it in plaintext: the peer's cancellation is answered. */
     @Test fun negative_aCancelledRetryIsAnsweredWithCloseNotify() =
