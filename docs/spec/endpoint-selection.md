@@ -25,6 +25,8 @@ the order, the outcome, the marks and the budgets.
   records' ECH.
 - **ct**: the connect timeout. `HttpTimeout`'s `connectTimeoutMillis` when set, else the engine's `connectTimeout`.
 - **Mark**: a BrokenAltSvc entry for (origin, alternative). It lasts 5 minutes the first time and doubles up to 2 days.
+  The backoff counts failed trials of the alternative, not calls: a failure that comes while the mark lives (a call that
+  went out before it) changes neither its end nor its level, and is not reported again.
   The rule is that a mark says *HTTP/3 failed where another path worked*. Marks are a design rule of this project, after
   Chromium's broken alternative services: RFC 7838 section 2.4 lets a client choose its alternatives but defines no
   marks. The table's "design (marks)" cites it.

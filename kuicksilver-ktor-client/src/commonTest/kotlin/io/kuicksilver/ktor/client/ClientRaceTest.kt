@@ -16,7 +16,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
@@ -212,6 +215,50 @@ class ClientRaceTest {
                     settled.await() // the settlement ended with it, marking nothing
                 }
                 assertEquals(-1, engine.altSvcLevelForTest("https://127.0.0.1:$port", "127.0.0.1:$port"))
+            }
+        }
+
+    /**
+     * Calls made at once share one QUIC setup, and its failure is one failed trial of the alternative: one mark at the
+     * first level, one `altSvcMarkedBroken`, however many calls waited for it.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    @Test
+    fun negative_callsThatShareAFailedSetupMarkTheAlternativeOnce() =
+        clientTest {
+            val calls = 4
+            tlsH1WithSilentUdp(handler = { _, input, output ->
+                readRequest(input)
+                output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                readRequest(input)
+            }) { port ->
+                val marks = MutableStateFlow(0)
+                testClient(Http3Discovery.Preferred, engine = {
+                    connectTimeout = 2.seconds
+                    observability {
+                        eventListener =
+                            object : KuicksilverEventListener() {
+                                override fun altSvcMarkedBroken(
+                                    origin: String,
+                                    alternative: String,
+                                ) = marks.update { it + 1 }
+                            }
+                    }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val setupMayRun = CompletableDeferred<Unit>()
+                    val settled = MutableStateFlow(0)
+                    engine.h3.beforeSetupForTest = { setupMayRun.await() } // every call joins the setup before it fails
+                    engine.raceLoserSettledForTest = { settled.update { it + 1 } }
+                    coroutineScope {
+                        val served = List(calls) { i -> async { c.get("https://127.0.0.1:$port/$i").version } }
+                        for (v in served) assertEquals(HttpProtocolVersion.HTTP_1_1, v.await())
+                        setupMayRun.complete(Unit)
+                    }
+                    withTimeout(20.seconds) { settled.first { it == calls } }
+                    assertEquals(0, engine.altSvcLevelForTest("https://127.0.0.1:$port", "127.0.0.1:$port"))
+                    assertEquals(1, marks.value, "altSvcMarkedBroken events")
+                }
             }
         }
 

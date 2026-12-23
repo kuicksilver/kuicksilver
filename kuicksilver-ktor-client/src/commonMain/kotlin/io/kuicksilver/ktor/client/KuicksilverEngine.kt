@@ -337,11 +337,15 @@ internal class KuicksilverEngine(
         }
     }
 
-    /** A broken mark made under [altSvcLock]: its first-on-the-network backoff ([BrokenAltSvc.markBroken]) and epoch. */
+    /**
+     * A broken mark made under [altSvcLock]: its first-on-the-network backoff ([BrokenAltSvc.markBroken]) and epoch; [fresh]
+     * is false when the alternative's mark was already there and lives on.
+     */
     internal class Marked(
         val reason: FallbackReason,
         val backoffMillis: Long?,
         val epoch: Long,
+        val fresh: Boolean,
     )
 
     /** Marks [alt] of [origin] broken; the caller holds [altSvcLock] and passes the result to [reportMark] after it. */
@@ -349,11 +353,15 @@ internal class KuicksilverEngine(
         origin: String,
         alt: String,
         reason: FallbackReason,
-    ): Marked = Marked(reason, brokenAltSvc.markBroken(origin, alt, reason), brokenAltSvc.epoch)
+    ): Marked {
+        val fresh = !brokenAltSvc.isBroken(origin, alt)
+        return Marked(reason, brokenAltSvc.markBroken(origin, alt, reason), brokenAltSvc.epoch, fresh)
+    }
 
     /**
      * The warning ([warnFirstBroken]) and the `altSvcMarkedBroken` event of [marked], outside [altSvcLock] (neither the logger
-     * nor a listener runs under the lock every request's Alt-Svc lookup waits for). Dropped when the network changed (or
+     * nor a listener runs under the lock every request's Alt-Svc lookup waits for). None for an alternative that was marked
+     * already ([Marked.fresh]): its mark was reported. Dropped when the network changed (or
      * every mark was cleared) since the mark: the mark is gone then, and a warning or event for it would follow the change's
      * own. A change that lands between this check and the emit is not caught: the order is kept for every change that
      * completed before the check.
@@ -363,7 +371,7 @@ internal class KuicksilverEngine(
         alt: String,
         marked: Marked,
     ) {
-        if (altSvcLock.withLock { brokenAltSvc.epoch != marked.epoch }) return
+        if (!marked.fresh || altSvcLock.withLock { brokenAltSvc.epoch != marked.epoch }) return
         warnFirstBroken(origin, marked.reason, marked.backoffMillis)
         events.emit("altSvcMarkedBroken") { altSvcMarkedBroken(origin, alt) }
     }

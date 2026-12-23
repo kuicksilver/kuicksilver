@@ -1983,7 +1983,9 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BindOnSamePort
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.backoffDoublesTo2Days
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.markRemembersItsReason
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.markedPerOriginAndAlternative
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.negative_aLiveMarkIsNotRaised
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.negative_aLiveStallMarkDoesNotDecay
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.negative_aLiveStallMarkKeepsItsReason
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.negative_brokenMarksBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.negative_handshakeDoesNotLiftAStall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BrokenAltSvcTest.networkChangeResets
@@ -2849,6 +2851,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientProxyTest.negative_proxyCredentialsStayOnTheConnect
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_aCallInFlightAtCloseStillSetsUpHttp3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_aCancelledCallsQuicSetupStillMarksTheAlternative
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_callsThatShareAFailedSetupMarkTheAlternativeOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.negative_closeEndsTheQuicSetupOfACancelledCall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.raceResolvesTheNameOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientRaceTest.staleConnectionFromTheRaceIsRetried

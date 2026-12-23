@@ -375,11 +375,46 @@ class BrokenAltSvcTest {
                 1
             assertFalse(broken.isBroken("o", "a"))
         }
-        repeat(20) { broken.markBroken("o", "a") }
+        repeat(20) {
+            broken.markBroken("o", "a")
+            now += 2 * 86_400_000L // past any mark: the next failure raises the level
+        }
+        broken.markBroken("o", "a")
         now += 2 * 86_400_000L - 1
         assertTrue(broken.isBroken("o", "a"))
         now += 1
         assertFalse(broken.isBroken("o", "a")) // capped at 2 days
+    }
+
+    /**
+     * The backoff doubles once per failed trial of the alternative: the calls that went out before the mark and fail after
+     * it were part of the same trial, so they keep its end and its level.
+     */
+    @Test fun negative_aLiveMarkIsNotRaised() {
+        repeat(10) {
+            broken.markBroken("o", "a")
+            now += 1_000
+        }
+        assertEquals(0, broken.levelForTest("o", "a"))
+        now = 5.minutes.inWholeMilliseconds - 1
+        assertTrue(broken.isBroken("o", "a"))
+        now += 1
+        assertFalse(broken.isBroken("o", "a"), "ends when the first of them said")
+        broken.markBroken("o", "a") // the next trial fails too
+        assertEquals(1, broken.levelForTest("o", "a"))
+    }
+
+    /** A stall's mark stays one ([BrokenAltSvc.markWorking] keeps only those) when another failure comes while it lives. */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    @Test
+    fun negative_aLiveStallMarkKeepsItsReason() {
+        broken.markBroken("o", "a", FallbackReason.QuicStalled)
+        broken.markBroken("o", "a", FallbackReason.HandshakeTimeout)
+        assertEquals(FallbackReason.QuicStalled, broken.brokenReason("o", "a"))
+        now += 5.minutes.inWholeMilliseconds
+        broken.markWorking("o", "a")
+        broken.markBroken("o", "a", FallbackReason.QuicStalled)
+        assertEquals(1, broken.levelForTest("o", "a"), "the backoff carried over the handshake that worked")
     }
 
     @Test fun markedPerOriginAndAlternative() {

@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: the backoff of a broken alternative doubles once per failed trial, however many calls shared the failed
+  connection: 5 minutes the first time, also when many requests were waiting for it, and `altSvcMarkedBroken` is emitted
+  once. Each of those calls raised it one level, so a page's requests together could keep an origin off HTTP/3 for days.
 - TLS, JVM with ECH: the offline check of a server whose name ECH hid finds a valid chain whatever the order of the
   certificates the server sent and whichever of them are extra (an old and a new certificate of one intermediate,
   cross-certificates; RFC 9846 section 4.5.1), within a fixed bound on its work. It followed the first issuer that fitted

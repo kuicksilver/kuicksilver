@@ -47,13 +47,23 @@ internal class BrokenAltSvc(
         alt: String,
     ) = "$origin|$alt"
 
-    /** Marks [alt] broken; the backoff in milliseconds when this is the first mark on the network (the engine warns then), else null. */
+    /**
+     * Marks [alt] broken; the backoff in milliseconds when this is the first mark on the network (the engine warns then),
+     * else null. The backoff grows by failed trials of the alternative, not by calls: a failure while the mark lives (a call
+     * that went out before it) belongs to the trial that made the mark, so the mark keeps its end and its level, and only
+     * its reason becomes the newer one (a stall's stays, [markWorking] keeps the backoff of those only).
+     */
     fun markBroken(
         origin: String,
         alt: String,
         reason: FallbackReason = FallbackReason.Other,
     ): Long? {
-        val level = marks[key(origin, alt)]?.let { it.level + 1 } ?: 0
+        val old = marks[key(origin, alt)]
+        if (old != null && live(old)) {
+            if (old.reason != FallbackReason.QuicStalled) marks[key(origin, alt)] = Mark(old.until, old.level, reason)
+            return null
+        }
+        val level = old?.let { it.level + 1 } ?: 0
         val duration = BackoffSchedule.periodMillis(level)
         marks.remove(key(origin, alt))
         marks[key(origin, alt)] = Mark(clock() + duration, level, reason)
