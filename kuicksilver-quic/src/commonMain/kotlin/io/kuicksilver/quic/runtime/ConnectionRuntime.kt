@@ -56,7 +56,7 @@ import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.VerifyReason
 import io.kuicksilver.tls.VerifyResult
-import io.kuicksilver.tls.alertCode
+import io.kuicksilver.tls.refusalAlert
 import io.kuicksilver.tls.stapleUntil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -1102,7 +1102,7 @@ internal class ConnectionRuntime(
 
                 // the server's key is not the one another connection's first contact stored meanwhile: refused as a chain is
                 failure is TlsException.Verify -> {
-                    val alert = if (core.tlsConfig.genericAlerts) HANDSHAKE_FAILURE_ALERT else failure.reason.alertCode
+                    val alert = core.tlsConfig.refusalAlert(failure.reason)
                     core.fail(TransportError.crypto(alert), 0, failure.message ?: "TLS failure", failure)
                     loop.flush(core)
                 }
@@ -1529,6 +1529,3 @@ internal class ConnectionRuntime(
         const val SHOWN_PATHS = 4
     }
 }
-
-/** The one alert of a refused chain under `genericAlerts` (`handshake_failure`), as in the TLS layer. */
-private const val HANDSHAKE_FAILURE_ALERT = 40

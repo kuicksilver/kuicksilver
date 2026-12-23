@@ -3,6 +3,7 @@
 package io.kuicksilver.tls
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import kotlinx.io.IOException
 
 /** Base of all TLS failures. On the JVM this is an `SSLException`, so existing `catch (e: SSLException)` keeps working. */
@@ -101,6 +102,15 @@ public val VerifyReason.alertCode: Int
 
             is VerifyReason.InvalidStatusResponse -> 113
         }
+
+/**
+ * The alert that ends the handshake with a peer refused for [reason]: the reason's own ([alertCode]), or `handshake_failure`
+ * (40) with [TlsConfig.genericAlerts]. For TLS over TCP and for QUIC, whose CRYPTO_ERROR carries it (RFC 9001 section 4.8).
+ */
+@InternalKuicksilverApi
+public fun TlsConfig.refusalAlert(reason: VerifyReason): Int = if (genericAlerts) HANDSHAKE_FAILURE_ALERT else reason.alertCode
+
+private const val HANDSHAKE_FAILURE_ALERT = 40
 
 /**
  * The message of [TlsException.Verify]: "certificate verification failed: <reason>", then, in parentheses, what the chain

@@ -445,7 +445,7 @@ public class TlsConnection private constructor(
             }
 
             is VerifyResult.Rejected -> {
-                Ksl.sslVerifyResume(s(), false, if (config.genericAlerts) 40 else r.reason.alertCode)
+                Ksl.sslVerifyResume(s(), false, config.refusalAlert(r.reason))
                 rejection =
                     r.reason
             }
