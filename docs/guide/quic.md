@@ -995,9 +995,11 @@ so they show no pattern and none repeats: every endpoint of the process that use
 clear, the same nonce length), with any server ID, draws from one counter. These counters live as long as the process.
 The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so every
 configuration brings a `nonceReservation` (`reservation` above: your implementation of `QuicLbNonceReservation`), with a
-key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key),
+key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key and nonce length),
 one block of 65,536 nonces ahead of need, and the next process starts past it; in clear it also keeps a 16-byte random
-`secret()` that keys the permutation. A crash skips the rest of a block and never reuses one. A failed `store` is
+`secret()` that keys the permutation. It holds one mark, so each key and nonce length (in clear, each nonce length) needs
+its own instance and its own file: an instance that another one uses is refused with `IllegalArgumentException`. When the file
+cannot be read, `load()` must throw, never answer 0 (a mark below 0 is refused). A crash skips the rest of a block and never reuses one. A failed `store` is
 retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one store a round, nothing drawn
 meanwhile) and counted in `EndpointStats.loadBalancerReservationFailures`; once the reserved nonces are used up, the
 requests in between get an unroutable ID.

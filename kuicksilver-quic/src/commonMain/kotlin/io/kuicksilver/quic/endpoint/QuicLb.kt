@@ -266,7 +266,7 @@ internal class QuicLbNonceSpace(
 ) {
     private val seed = seed.copyOf()
     private val limit: Long = if (length >= 8) Long.MAX_VALUE else 1L shl (8 * length)
-    private val drawn = AtomicLong(maxOf(start, reservation?.load() ?: 0L))
+    private val drawn = AtomicLong(maxOf(start, reservation?.let(::storedMark) ?: 0L))
     private val reservedUpTo = AtomicLong(drawn.load())
     private val refilling = AtomicInt(0)
     private val ticks = AtomicLong(0)
@@ -386,6 +386,17 @@ internal class QuicLbNonceSpace(
 
     companion object {
         val BLOCK: Long = io.kuicksilver.quic.QuicLbNonceReservation.BLOCK
+
+        /** The mark [r] stored last. One below 0 was never given to it: the nonces in use are unknown, and none is drawn. */
+        private fun storedMark(r: io.kuicksilver.quic.QuicLbNonceReservation): Long {
+            val mark = r.load()
+            require(mark >= 0) {
+                "QuicLbNonceReservation.load() gave $mark: a stored mark is never below 0, so the store is damaged and the nonces " +
+                    "in use are not known (draft-ietf-quic-load-balancers-21 section 9.6): repair it, or use a new key and a new store"
+            }
+            return mark
+        }
+
         const val FIRST_BACKOFF_TICKS = 1L
         const val MAX_BACKOFF_TICKS = 1_024L
     }
@@ -398,7 +409,8 @@ internal class QuicLbNonceSpace(
  * only its counter and seed: its permutation key is derived from the configuration key by each user. A plaintext space
  * keeps its permutation key (one per nonce length, at most 15, never freed): random, or with a reservation made from the
  * reservation's stored secret. All configurations of one space must bring the same [QuicLbConfig.nonceReservation]
- * instance: the first one decides how the counter survives a restart. (A space without a reservation is one a test of
+ * instance: the first one decides how the counter survives a restart. No other space may bring it: a reservation keeps one
+ * mark, which a second space with a lower counter would take down. (A space without a reservation is one a test of
  * this package makes: [QuicLbConfig] refuses a configuration without.)
  */
 internal object QuicLbNonceSpaces {
@@ -419,9 +431,35 @@ internal object QuicLbNonceSpaces {
         return space
     }
 
-    /** IllegalArgumentException when [config] brings another reservation than the space's ([QuicLbConfig.nonceReservation]). */
+    /** Whether a space other than [id] has the reservation [r]; under [lock]. */
+    private fun takenByAnother(
+        id: String,
+        r: io.kuicksilver.quic.QuicLbNonceReservation?,
+    ): Boolean = r != null && spaces.any { (other, space) -> other != id && space.reservation === r }
+
+    private fun requireOwn(taken: Boolean) =
+        require(!taken) {
+            "this nonceReservation already keeps the nonce counter of another key or nonce length: it holds one mark, so each key " +
+                "and nonce length (in clear, each nonce length) needs its own instance and store"
+        }
+
+    /**
+     * The space of [config] if there is one. IllegalArgumentException when [config] brings another reservation than that
+     * space's, or one that another space has ([QuicLbConfig.nonceReservation]).
+     */
+    private fun existing(
+        id: String,
+        config: QuicLbConfig,
+    ): QuicLbNonceSpace? {
+        var taken = false
+        val space = lock.locked { spaces[id].also { if (it == null) taken = takenByAnother(id, config.nonceReservation) } }
+        requireOwn(taken)
+        return space?.let { checkSame(it, config) }
+    }
+
+    /** What [of] would refuse [config] for, changing nothing. */
     fun check(config: QuicLbConfig) {
-        lock.locked { spaces[idOf(config)] }?.let { checkSame(it, config) }
+        existing(idOf(config), config)
     }
 
     /** The space of [config]; [key] is the caller's own copy of the configuration key (a seed may be derived from it). */
@@ -432,7 +470,7 @@ internal object QuicLbNonceSpaces {
         random: Random,
     ): QuicLbNonceSpace {
         val id = idOf(config)
-        lock.locked { spaces[id] }?.let { return checkSame(it, config) }
+        existing(id, config)?.let { return it }
         // made outside the lock (a key, a reservation's load and secret); the first one in wins and stores
         val r = config.nonceReservation
         val made =
@@ -456,17 +494,30 @@ internal object QuicLbNonceSpaces {
                         require(secret.size == 16) { "QuicLbNonceReservation.secret() must give 16 bytes" }
                         crypto.newLoadBalancerKey(secret.copyOf()) // the copy is wiped
                     }
-                val seed =
-                    if (r == null) ByteArray(config.nonceLength).also { random.nextBytes(it) } else derivedSeed(permute, config.nonceLength)
-                QuicLbNonceSpace(config.nonceLength, seed, permute, r)
+                try {
+                    val seed =
+                        if (r == null) {
+                            ByteArray(config.nonceLength).also { random.nextBytes(it) }
+                        } else {
+                            derivedSeed(permute, config.nonceLength)
+                        }
+                    QuicLbNonceSpace(config.nonceLength, seed, permute, r)
+                } catch (e: Throwable) {
+                    io.kuicksilver.quic
+                        .Releaser(e)
+                        .release { permute.close() } // a store whose mark cannot be read
+                    throw e
+                }
             }
-        val space = lock.locked { spaces[id] ?: made.also { spaces[id] = it } }
+        // asked again under the lock: two configurations made at once may bring one reservation for two spaces
+        val space = lock.locked { spaces[id] ?: made.takeIf { !takenByAnother(id, r) }?.also { spaces[id] = it } }
         if (space !== made) {
             made.plainPermute?.close() // the loser never stores: the stored mark only ever moves up
         } else {
             made.prime() // the first block, outside the lock
         }
-        return checkSame(space, config)
+        requireOwn(space == null)
+        return checkSame(space!!, config)
     }
 
     private fun derivedSeed(

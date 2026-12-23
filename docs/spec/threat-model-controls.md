@@ -102,7 +102,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-5"></a>3.5 Tracking by CID and migration
 
-<details><summary>116 controls in 13 test classes</summary>
+<details><summary>119 controls in 13 test classes</summary>
 
 - `ClientMigrationTest`: `negative_serverDisablesActiveMigration`
 - `EndpointCoreTest`: `negative_newServerIdNeverOneAnotherConnectionRoutes`
@@ -115,7 +115,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `PathSeenRecentlyTest`: `negative_aRevertToAnAddressHeardJustNowSkipsItsValidation`, `negative_anAddressValidatedJustNowWithNoPacketSinceCountsAsSeenRecently`
 - `PathTest`: `negative_aClientThatChangedItsIdDoesNotEndTheWait`, `negative_aFailedValidationRevertsToTheLastValidatedPeerAddressFromItsOwnLocalAddress`, `negative_aNewPathFailingWhileThePreviousIsValidatedAgainRevertsToIt`, `negative_aPostponedValidationRunsWhenThePathIsActiveAgain`, `negative_aRetirePriorToThatRetiresTheKeptIdEndsTheWait`, `negative_aRevertOnTheSameLocalAddressKeepsOnePathPerPeerAddress`, `negative_aRevertToAPathOnAnotherLocalAddressNeverTakesTheCurrentId`, `negative_aRevertWithEveryPathSlotTakenDoesNotClose`, `negative_aRevertedPathWaitingForAnIdSendsNothingUntilOneArrives`, `negative_aStaleRevertWaitingForAnIdIsNotFailedByAValidationItCannotRun`, `negative_aStrayDatagramThatBuildsNothingRetiresNoPeerId`, `negative_aStrayResponseWaitingForASpareIdLeavesThePathsOwnResponses`, `negative_aStrayResponseWaitingForRetirementRoomLeavesThePathsOwnResponses`, `negative_aSuccessfulRevalidationOfAStaleAddressAllowsTheNextOne`, `negative_aSwitchToAnotherSocketNeverTakesTheIdOfTheOldOne`, `negative_anAddressValidatedLongAgoOnThePreferredSocketIsValidatedAgain`, `negative_anAddressValidatedThroughThePreferredSocketKeepsTheConnectionOnTheOriginalAddress`, `negative_initialThatCompletesNothingDoesNotMoveThePathInsideThePto`, `negative_racedHandshakePacketDoesNotValidateTheSpoofedAddress`, `negative_spoofedAddressKeptFreshFallsBackToTheClientWithinTheValidationTimeout`, `negative_spoofedCopyOfTheCompletingDatagramOnlyDelaysTheHandshake`, `negative_theClientsPacketsWithTheSameIdEndTheWait`, `negative_theFallbackChoiceReservesNoIdForThePathsItPasses`, `negative_theFallbackNeverMovesToThePreferredAddressBeforeTheClientDid`
 - `PreferredAddressTest`: `negative_theCarriedPreferredProbeNeverMovesTheActivePathWithTheIdUsedTowardTheOriginalAddress`, `negative_theMoveToThePreferredAddressNeverTakesTheIdUsedTowardTheOriginalOne`
-- `QuicLbTest`: `negative_configIdSevenRejected`, `negative_encryptedWithoutReservationRejected`, `negative_nonceUnder4Rejected`, `negative_plaintextWithoutReservationRejected`, `negative_reservationFailureGoesUnroutable`, `negative_reservationMustMatchTheNonceSpace`, `negative_sidPlusNonceOver19Rejected`
+- `QuicLbTest`: `negative_aRestartRepeatsNoNonceOfAnyLength`, `negative_aStoredMarkBelowZeroIsRefused`, `negative_configIdSevenRejected`, `negative_encryptedWithoutReservationRejected`, `negative_nonceUnder4Rejected`, `negative_oneReservationServesOneNonceSpace`, `negative_plaintextWithoutReservationRejected`, `negative_reservationFailureGoesUnroutable`, `negative_reservationMustMatchTheNonceSpace`, `negative_sidPlusNonceOver19Rejected`
 - `ZeroRttTest`: `negative_zeroRttFromARebindingAddressLeavesOnePathThere`, `negative_zeroRttFromAnotherAddressWithMigrationOffMakesNoPath`
 
 </details>

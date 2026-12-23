@@ -182,6 +182,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC-LB (experimental): one `QuicLbNonceReservation` serves one key and nonce length (in clear, one nonce length), as its
+  store holds one mark. An instance that another key or nonce length uses in the process is refused with
+  `IllegalArgumentException`; the documentation suggested one file per key, with which a key used with two nonce lengths
+  could repeat nonces after a restart (draft-ietf-quic-load-balancers-21 section 9.6). Give each its own store. A stored
+  mark below 0 is refused as well, naming `load()`; it restarted the counter at 0.
 - QUIC-LB (experimental): a connection that was short of connection IDs because the nonce reservation could not be stored gets
   the missing ones once the store works again (RFC 9000 section 5.1.1). It kept what it had, so a client left with no
   spare ID could not migrate.

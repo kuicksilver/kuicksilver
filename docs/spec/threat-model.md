@@ -97,7 +97,7 @@ Pre-release status: with `loops > 1` each loop answers with a stateless reset on
   - **The cost of the check:** before the ServerHello, a discarded Initial from another SCID is decrypted for it, one AEAD open per packet, a failed one counted toward the RFC 9001 §6.6 integrity limit as any other; afterwards (and for every packet once handshake data came) nothing is decrypted. A decryptable ACK-only one ends nothing and records nothing (`negative_anAckOnlyInitialFromAnotherScidBeforeTheServerHelloEndsNothing`).
   - Tests: `core.ReceivePathTest.negative_msquicProvisionalScidFailsTheHandshakeAtOnceAndSilently` (an undecryptable copy ends nothing; nothing is sent), `.negative_ackOnlyInitialFromTheClientsOwnDcidFixesTheScid`, `.negative_initialSourceConnectionIdMustBeTheScidOfTheFirstServerInitial`, `.clientDiscardsLongHeaderWithDifferentScid` (a stranger after the real ServerHello is only dropped), `core.ClientVersionLatchTest.negative_aSwitchedServerHelloInTheUpgradedVersionEndsTheHandshakeAtOnce`, `core.CidGapsTest.negative_initialPeerCidIsNeverReplaced`, `MsquicProvisionalScidTest.*`, `h3.ResumptionBackoffTest.*`.
 
-- **Negative controls by name:** 116 further controls: see [controls §3.5](threat-model-controls.md#s3-5).
+- **Negative controls by name:** 119 further controls: see [controls §3.5](threat-model-controls.md#s3-5).
 
 ### 3.6 Certificate substitution / MITM
 
@@ -1416,7 +1416,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
 ## 4. What we do not protect against
 
 - Traffic analysis by sizes/timings (no padding except Initial); DATAGRAM frames are distinguishable by their reaction to loss.
-- Correlation by address on a migration without a CID change on the peer's side; the routing field in the server CID is sent in clear unless `quicEndpointConfig { loadBalancer }` has a key (QUIC-LB; the key lives in `ksl`, each endpoint with its own copy, the server ID in the Kotlin heap; without a `nonceReservation` the operator must give each process start a fresh key, and a plaintext configuration must have one, draft-ietf-quic-load-balancers-21 section 9.6).
+- Correlation by address on a migration without a CID change on the peer's side; the routing field in the server CID is sent in clear unless `quicEndpointConfig { loadBalancer }` has a key (QUIC-LB; the key lives in `ksl`, each endpoint with its own copy, the server ID in the Kotlin heap; every configuration must bring a `nonceReservation`, one per key and nonce length, so no nonce repeats across restarts, draft-ietf-quic-load-balancers-21 section 9.6).
 - An on-path attacker aborting the handshake (RFC 9000 §21.1.1.3) — an accepted risk.
 - Linking sessions of one client through TCP-TLS tickets (RFC 9001 §9.1).
 - Attacks on OpenSSL itself (we track CVEs) and side channels on the host.
