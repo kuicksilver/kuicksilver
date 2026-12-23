@@ -460,6 +460,12 @@
        ]
       },
       {
+       "name": "AltSvcTest.negative_removeAlternativeRemovesEveryEntryOfIt",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/AltSvcTest.kt"
+       ]
+      },
+      {
        "name": "AltSvcTest.removeAlternativeKeepsTheOthers",
        "files": [
         "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/AltSvcTest.kt"

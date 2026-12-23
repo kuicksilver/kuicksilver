@@ -475,14 +475,21 @@ internal class AltSvcCache(
         value: String,
     ) = onResponse(url, 200, listOf(value), verifiedTls = true)
 
-    /** Forgets [entry] of the origin of [url] and keeps its other alternatives: a 421 from [entry] (RFC 7838 section 6). */
+    /**
+     * Forgets the alternative [entry] of the origin of [url] and keeps its other ones: a 421 from [entry] (RFC 7838 section
+     * 6). A header may name one alternative more than once: every entry with its protocol, host and port goes, whatever its
+     * expiry and `persist`, an absent host being the origin's (section 3) and hosts compared as [canonicalOrigin] does.
+     */
     fun removeAlternative(
         url: Url,
         entry: AltSvcEntry,
     ) {
         val origin = originOf(url)
         val entries = store.get(origin)
-        if (entry in entries) store.put(origin, entries - entry)
+
+        fun keyOf(e: AltSvcEntry) = e.protocol to canonicalOrigin("https", e.host ?: url.host, e.port)
+        val kept = entries.filter { keyOf(it) != keyOf(entry) }
+        if (kept.size != entries.size) store.put(origin, kept)
     }
 
     fun onNetworkChanged(clearNonPersistent: Boolean) {

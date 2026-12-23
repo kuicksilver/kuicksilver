@@ -233,6 +233,38 @@ class AltSvcTest {
         assertTrue(store.get(cache.originOf(origin)).isEmpty())
     }
 
+    /**
+     * The entry a 421 removes (RFC 7838 section 6) is the alternative that answered, however often and however the header
+     * named it: with another `ma` or `persist`, with the origin's host written out, or its letters in another case. Another
+     * port or host is another alternative.
+     */
+    @Test fun negative_removeAlternativeRemovesEveryEntryOfIt() {
+        val same =
+            listOf(
+                "h3=\":443\"",
+                "h3=\":443\"; ma=60",
+                "h3=\":443\"; persist=1",
+                "h3=\"example.com:443\"",
+                "h3=\"EXAMPLE.com:443\"; ma=60; persist=1",
+            )
+        val others = "h3=\":444\", h3=\"alt.example.com:443\""
+        for (used in same.indices) {
+            respond(200, (same + others).joinToString())
+            val entry = AltSvcParser.parse(same[used], now)!!.single()
+            cache.removeAlternative(origin, entry)
+            assertEquals(
+                listOf(":444", "alt.example.com:443"),
+                store.get(cache.originOf(origin)).map { "${it.host.orEmpty()}:${it.port}" },
+                same[used],
+            )
+        }
+        // an IPv6 host in two spellings
+        val v6 = Url("https://[2001:db8::1]/")
+        respond(200, "h3=\":443\", h3=\"[2001:DB8:0:0:0:0:0:1]:443\"", url = v6)
+        cache.removeAlternative(v6, cache.h3For(v6)!!)
+        assertTrue(store.get(cache.originOf(v6)).isEmpty())
+    }
+
     @Test fun lowPortOriginRejectsHighAltPort() {
         respond(200, "h3=\":8443\"")
         assertNull(cache.h3For(origin)) // origin 443 (privileged) -> alt 8443 refused

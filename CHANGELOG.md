@@ -191,6 +191,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: a 421 from an HTTP/3 alternative removes every entry of the origin that names it (RFC 7838 section 6). A
+  header that listed it twice, with another `persist` or with the origin's own host written out, kept the second one.
 - Ktor client, `FileAltSvcStore`: `clear()`, `remove()` and `clearAlternativeServices` remove from the file all it holds
   (RFC 7838 section 9.4), also records the store did not take when it read the file (expired ones, for example) and what a
   failed write had left. They wrote nothing when the store had nothing in memory. `clearAlternativeServices` now returns
