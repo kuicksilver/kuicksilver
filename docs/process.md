@@ -64,9 +64,9 @@ on an Android device through the runner builder AndroidJUnitRunner is given. `Le
 runs in every module on every target and fails when the wiring broke.
 
 A test fails when an object it opened is still recorded, or a ksl counter is above where it was when the test started
-(the process caches are emptied before that count is taken; before the native library is loaded every count is zero). Teardown that ends after the test returned (a client's
-close, a connection's draining) is waited for, woken by every close and every native free, bounded by 10 s
-(`KUICKSILVER_LEAK_WAIT_MS`). The failure names each kind and its count; `KUICKSILVER_LEAK_SITES=1` keeps the stack that
+(the process caches are emptied before that count is taken; before the native library is loaded every count is zero).
+Teardown that ends after the test returned (a client's close, a connection's draining) is waited for, woken by every
+close and every native free, bounded by 10 s (`KUICKSILVER_LEAK_WAIT_MS`). The failure names each kind and its count; `KUICKSILVER_LEAK_SITES=1` keeps the stack that
 opened each object and prints it. Teardown that took longer than 1.5 s (`KUICKSILVER_LEAK_SLOW_MS`) is reported with its
 time, the test and the kinds it waited for, and fails the test with `KUICKSILVER_LEAK_STRICT=1`. Strict mode is on
 in CI (`build.yml`'s workflow env) and in `tools/ci/local-matrix.sh`, which passes it into its Docker steps (with the

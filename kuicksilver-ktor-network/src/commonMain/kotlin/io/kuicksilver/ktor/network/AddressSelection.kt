@@ -48,7 +48,7 @@ public fun localSourceInfo(source: TcpAddress): SourceInfo {
  *   IPv4 when the system does not report it.
  *
  * RFC 8305 section 4 adds two rules between Rules 8 and 9 for a client with a history. "If the client keeps track of which
- * addresses it used in the past, it SHOULD add another destination address selection rule between the RTT rule and rule 9,
+ * addresses it used in the past, it SHOULD add another Destination Address Selection rule between the RTT rule and rule 9,
  * which prefers used addresses over unused ones": [sort] takes that history from the caller that keeps one (the client's
  * QUIC setups with 0-RTT). The RTT rule applies "If the client is stateful and has a history of expected round-trip times
  * (RTTs) for the routes to access each address": no caller keeps RTTs by address, so there is none to add.
