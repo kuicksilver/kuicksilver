@@ -65,7 +65,7 @@ no browser can open a session: a page's `new WebTransport()` rejects, with no fa
 **Where.** `kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/webtransport/WtVersion.kt:18` (the versions,
 `offeredIn` at :66, `WtSettings.ours` at :201, `WtTokens.LEGACY` at :231),
 `kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/frame/SettingsCodec.kt:30` and :33 (the codepoints),
-`kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/runtime/H3Session.control.kt:446` (the 0-or-1 check),
+`kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/runtime/H3Session.control.kt:447` (the 0-or-1 check),
 `kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/webtransport/WtSessionImpl.kt:940` (the client's draft-02
 request field).
 
@@ -198,8 +198,8 @@ document. The description of frame fields and some of the mandatory handling is 
 of this document remain interoperable with implementations that use the priority signaling described in RFC 7540." RFC
 9113 has no self-dependency rule (§6.3 keeps only the stream 0 and frame length errors).
 
-**Where.** `kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.frames.kt:161` (HEADERS
-opening a stream), :206 (HEADERS on an open stream), :294 (PRIORITY).
+**Where.** `kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.frames.kt:162` (HEADERS
+opening a stream), :217 (HEADERS on an open stream), :305 (PRIORITY).
 
 **On by default.** Yes; no switch.
 
