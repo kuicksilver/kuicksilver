@@ -496,7 +496,7 @@ internal class KslQuicTlsSession(
                     if (r !=
                         null
                     ) {
-                        TlsException.Verify(r, presented) to (if (ctx.config.genericAlerts) 40 else r.alertCode)
+                        TlsException.Verify(r, presented) to ctx.config.refusalAlert(r)
                     } else {
                         sniFailure ?: (if (echOffered) echRejection(s(), e)?.let { it to ECH_REQUIRED_ALERT } else null)
                             ?: e.toTlsFailure(presented)
@@ -571,7 +571,7 @@ internal class KslQuicTlsSession(
             val r = (if (active === ctx) verification else Verification(config)).pinCheck(cached?.validated ?: validatedChain())
             if (r is VerifyResult.Rejected) {
                 failure =
-                    DriveResult.Failed(TlsException.Verify(r.reason, presented), if (config.genericAlerts) 40 else r.reason.alertCode)
+                    DriveResult.Failed(TlsException.Verify(r.reason, presented), config.refusalAlert(r.reason))
                 return
             }
         }
@@ -580,7 +580,7 @@ internal class KslQuicTlsSession(
             val chain = presented.ifEmpty { Ksl.sslPeerChain(s(), KslConst.CHAIN_PRESENTED).map(::Certificate) }
             active.recheckClientChain(chain)?.let { reason ->
                 presented = chain
-                failure = DriveResult.Failed(TlsException.Verify(reason, chain), if (config.genericAlerts) 40 else reason.alertCode)
+                failure = DriveResult.Failed(TlsException.Verify(reason, chain), config.refusalAlert(reason))
             }
         }
     }
@@ -688,7 +688,7 @@ internal class KslQuicTlsSession(
             }
 
             is VerifyResult.Rejected -> {
-                mapped { Ksl.sslVerifyResume(s(), false, if (ctx.config.genericAlerts) 40 else result.reason.alertCode) }
+                mapped { Ksl.sslVerifyResume(s(), false, ctx.config.refusalAlert(result.reason)) }
                 rejection = result.reason
             }
         }

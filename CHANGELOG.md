@@ -185,6 +185,31 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- TLS, JVM with ECH: the offline check of a server whose name ECH hid finds a valid chain whatever the order of the
+  certificates the server sent and whichever of them are extra (an old and a new certificate of one intermediate,
+  cross-certificates; RFC 9846 section 4.5.1), within a fixed bound on its work. It followed the first issuer that fitted
+  and refused the server when that one led nowhere.
+- TLS and QUIC, `TrustConfig.Tofu`: connections that make their first contact with a name at the same time end with one
+  key for it. The first to complete its handshake stores its key; another must have the same key, or it fails with
+  `VerifyReason.PinMismatch`, and the stored key stays. `TofuStore.get` is therefore called a second time right before
+  `put`. A store that several processes or instances write to must refuse a `put` for a name that has another pin.
+- TLS: the handshake's deadline and a cancellation no longer wait for a platform verifier that is waiting for the network
+  (Windows' chain building, a JDK trust manager that checks revocation, a manager given to
+  `TrustConfig.fromTrustManager`). The attempt fails when its time is up, and the verifier's call ends by itself, on
+  threads that platform verifications have apart from all other work. The guide also said that the 10 s budget on Windows
+  covers every fetch: it covers those of revocation, not of a missing intermediate.
+- TLS, JVM: `TlsIdentity.fromKeyStore` and `fromPkcs12` leave the password array as it was. They zeroed it, so a second
+  alias, or a renewed bundle loaded with the same array, failed with a wrong password. Code that relied on the wipe must
+  now zero the array itself.
+- TLS, Android and JVM: why the platform's trust manager refused a chain is read from the exceptions it throws, not from
+  the words of the message. On Android an expired or not yet valid certificate now fails with `VerifyReason.Expired` or
+  `NotYetValid` and the alert `certificate_expired` (RFC 9846 section 6.2), a revoked one with `Revoked`; they were
+  `UnknownIssuer`. A certificate's own text, its subject for example, has no say in the reason on either platform.
+- TLS: `Certificate.matchesHost` no longer drops a trailing dot from a certificate's dNSName entry. It now gives the answer
+  a new handshake with that host would give for every certificate, which a connection used for a further host must meet
+  (RFC 9113 section 9.1.1): no host matched only there any more.
+- TLS: `Certificate.matchesHost` ignores the case of ASCII letters only (RFC 9525 section 6.3). A dNSName entry with a
+  character outside ASCII matches no host, as in OpenSSL's matcher, which decides during the handshake.
 - HTTP/2, both engines: where the peer's connection-level flow-control window limits the sending, the window it gives
   back goes to the streams in the order of RFC 9218 section 10, as over HTTP/3: the most urgent first, incremental ones
   in turn, a tunnel with its share. A stream that waits behind others there is not taken for one the peer holds up.

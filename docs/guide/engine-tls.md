@@ -193,7 +193,7 @@ val client = HttpClient(Kuicksilver) {
 - **The client's key.** `TlsIdentity.fromPem(chain, key)` works on every target: the chain in PEM, leaf first, and the
   private key as one unencrypted PKCS#8 block (`-----BEGIN PRIVATE KEY-----`) in a `CharArray`. On the JVM (not
   Android) `TlsIdentity.fromPkcs12(bytes, password)` and `TlsIdentity.fromKeyStore(keyStore, alias, password)` read a
-  `.p12` file or a `KeyStore` directly. Elsewhere convert a `.p12` once:
+  `.p12` file or a `KeyStore` directly; the password array is only read, wipe it when no later load needs it. Elsewhere convert a `.p12` once:
   `openssl pkcs12 -in client.p12 -nokeys -out client-chain.pem` and
   `openssl pkcs12 -in client.p12 -nocerts -nodes | openssl pkcs8 -topk8 -nocrypt -out client-key.pem`. The key has to
   be importable: a key that never leaves Android Keystore or the Apple Keychain cannot be used.

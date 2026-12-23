@@ -9,10 +9,8 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.Ksl
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 
 /**
  * The platform's own verifier (ADR-0011, ADR-0012): JDK/Android TrustManager, Apple SecTrust, Windows CertVerify. Only trust and
@@ -138,11 +136,11 @@ internal class Verification(
     private val config: TlsConfig,
     /**
      * The platform verifier ([PlatformVerifier.evaluate], the last argument its `offline`); tests put one in that says yes
-     * with a path of their choosing.
+     * with a path of their choosing. [detached]: it may block its thread on the network, for as long as a host the peer
+     * named takes, and neither the handshake's deadline nor a cancellation waits for that.
      */
     private val platform: suspend (List<Certificate>, HostName, TlsRole, Boolean) -> PlatformVerdict = { chain, host, role, offline ->
-        platformForTest?.invoke(chain, host, role, offline)
-            ?: withContext(Dispatchers.Default) { PlatformVerifier.evaluate(chain, host, role, offline) }
+        detached { platformForTest?.invoke(chain, host, role, offline) ?: PlatformVerifier.evaluate(chain, host, role, offline) }
     },
 ) {
     private val trust get() = config.trust
@@ -260,22 +258,28 @@ internal class Verification(
         val store: TofuStore,
         val name: String,
         val pin: SpkiSha256,
+        val presented: List<Certificate>,
     )
 
     /**
-     * The handshake completed: stores what [verify] decided to remember (a `Tofu` first contact), once. A store that
-     * fails, also with a [CancellationException] of its own, fails with a [TlsException.Protocol] that has the store's
-     * failure as its cause; only the caller's own cancellation goes on.
+     * The handshake completed: stores what [verify] decided to remember (a `Tofu` first contact), once. Another connection
+     * may have made its first contact with the name since [verify] looked, so the store is asked again, one connection at a
+     * time for a name ([TofuTurns]): the key it has now is the first one seen, and this connection must have the same, or it
+     * fails with a [TlsException.Verify] ([VerifyReason.PinMismatch]) and the store keeps what it has. A store that fails,
+     * also with a [CancellationException] of its own, fails with a [TlsException.Protocol] that has the store's failure as
+     * its cause; only the caller's own cancellation goes on.
      */
     suspend fun commitTrust() {
         val p = pendingTofu ?: return
         pendingTofu = null
-        try {
-            p.store.put(p.name, p.pin)
-        } catch (t: Throwable) {
-            if (t is CancellationException) currentCoroutineContext().ensureActive()
-            throw TlsException.Protocol(null, "the TofuStore could not remember the key of ${p.name}", t)
-        }
+        val stored =
+            try {
+                TofuTurns.inTurn(p.store, p.name) { p.store.get(p.name) ?: p.pin.also { p.store.put(p.name, it) } }
+            } catch (t: Throwable) {
+                if (t is CancellationException) currentCoroutineContext().ensureActive()
+                throw TlsException.Protocol(null, "the TofuStore could not remember the key of ${p.name}", t)
+            }
+        if (stored != p.pin) throw TlsException.Verify(VerifyReason.PinMismatch(listOf(p.pin), p.name), p.presented)
     }
 
     /**
@@ -329,7 +333,7 @@ internal class Verification(
             }
 
             known == null -> {
-                pendingTofu = PendingTofu(store, reference.value, leaf) // stored once the handshake completed (commitTrust)
+                pendingTofu = PendingTofu(store, reference.value, leaf, presented) // stored once the handshake completed (commitTrust)
                 VerifyResult.Accepted(presented)
             }
 

@@ -35,6 +35,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -51,6 +52,38 @@ internal suspend fun TlsConnection.assertRefusedWith(
     val e = assertFails(message) { withTimeout(10.seconds) { input.awaitContent() } }
     val alert = generateSequence(e) { it.cause }.firstOrNull { it is TlsException.AlertReceived }
     assertEquals(code, assertIs<TlsException.AlertReceived>(alert, "$message: $e").code, message)
+}
+
+/**
+ * This side's handshake completed, and the peer gave the connection up without an alert: the input fails with the transport,
+ * never as at the peer's close_notify.
+ */
+internal suspend fun TlsConnection.assertNoCleanEnd() {
+    val e = assertFails { withTimeout(10.seconds) { input.awaitContent() } }
+    assertIs<TlsException.Protocol>(generateSequence(e) { it.cause }.firstOrNull { it is TlsException }, "$e")
+    assertNotNull(input.closedCause)
+    assertFalse(peerAlerted)
+}
+
+/**
+ * [connect], and the server's connection once its handshake completed. The client decides nothing after its own before that:
+ * a transport that fails drops what the server has not read yet, the client's Finished included.
+ */
+internal suspend fun connectServerFirst(
+    client: TlsConfig,
+    server: TlsConfig,
+    clientCache: SessionCache = SessionCache.Default,
+): Pair<Deferred<TlsConnection>, TlsConnection> {
+    val pair = ChannelPair()
+    val serverDone = CompletableDeferred<Unit>()
+    TlsConnection.handshakeLoopEndedForTest = { c -> if (c.transportInForTest === pair.clientIn) serverDone.await() }
+    try {
+        val (cd, sd) = connect(client, server, pair, clientCache)
+        return cd to withTimeout(10.seconds) { sd.await() }
+    } finally {
+        serverDone.complete(Unit)
+        TlsConnection.handshakeLoopEndedForTest = null
+    }
 }
 
 /**

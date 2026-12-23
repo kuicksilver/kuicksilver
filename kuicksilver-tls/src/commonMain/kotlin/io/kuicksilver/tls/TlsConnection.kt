@@ -455,7 +455,7 @@ public class TlsConnection private constructor(
             }
 
             is VerifyResult.Rejected -> {
-                Ksl.sslVerifyResume(s(), false, if (config.genericAlerts) 40 else r.reason.alertCode)
+                Ksl.sslVerifyResume(s(), false, config.refusalAlert(r.reason))
                 rejection =
                     r.reason
             }
@@ -596,8 +596,7 @@ public class TlsConnection private constructor(
     private suspend fun refuse(reason: VerifyReason): Nothing {
         val e = TlsException.Verify(reason, presented)
         refusal = e
-        val alert = if (config.genericAlerts) 40 else reason.alertCode
-        if (lock.withLock { canSendFailureAlert() && Ksl.tcpAbort(s(), alert) }) {
+        if (lock.withLock { canSendFailureAlert() && Ksl.tcpAbort(s(), config.refusalAlert(reason)) }) {
             drainToTransport()
             alertSent = true
         }
