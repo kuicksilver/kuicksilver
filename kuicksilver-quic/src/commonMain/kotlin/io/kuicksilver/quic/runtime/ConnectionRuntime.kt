@@ -715,9 +715,9 @@ internal class ConnectionRuntime(
                     kotlinx.coroutines.yield()
                 }
             }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Throwable) {
+            // our own cancellation goes on; a CancellationException out of the application's datagram key is the connection's failure
+            if (e is CancellationException) kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!finished) {
                 core.failInternal(e, loop.now())
                 loop.flush(core)

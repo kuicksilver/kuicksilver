@@ -24,6 +24,7 @@ import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.quic.runtime.KslRandom
 import io.kuicksilver.quic.runtime.flush
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -577,4 +578,7 @@ class QuicApiTest {
      * out with it (RFC 9000 section 11.1).
      */
     @Test fun aFailureWhileQueueingDatagramsReachesThePeer() = datagramKeyThatThrows(IllegalStateException("boom"))
+
+    /** The application's CancellationException is a failure like any other: it does not end the connection's datagrams silently. */
+    @Test fun aCancellationOutOfADatagramKeyReachesThePeer() = datagramKeyThatThrows(CancellationException("boom"))
 }
