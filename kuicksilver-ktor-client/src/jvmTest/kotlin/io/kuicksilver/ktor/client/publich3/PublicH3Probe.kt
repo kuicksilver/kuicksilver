@@ -38,6 +38,7 @@ import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.ZeroRttOutcome
+import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.quic.qlog.DirectoryQlogSink
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.EchConfigList
@@ -163,6 +164,20 @@ internal fun stalledAfterHandshake(
         null -> openAfterHandshake
     }
 
+/**
+ * [j] with the addresses the attempt's QUIC connections went to ([tried], in order) when it did not pass: a connection that
+ * got no packet back says nothing about the server until it is known which address was silent.
+ */
+internal fun withAddresses(
+    j: Judged,
+    tried: List<String>,
+): Judged =
+    if (tried.isEmpty() || j.verdict == Verdict.Pass || j.verdict == Verdict.NotApplicable) {
+        j
+    } else {
+        j.copy(reason = "${j.reason}; QUIC went to ${tried.joinToString(", ")}")
+    }
+
 /** What the client's connections did during one attempt ([ConnectionListener]: callbacks on the endpoint loop, kept short). */
 internal class Recorder : ConnectionListener {
     val opened = MutableStateFlow(0)
@@ -170,6 +185,9 @@ internal class Recorder : ConnectionListener {
     val handshakeCount = MutableStateFlow(0)
     val zeroRtt = CopyOnWriteArrayList<ZeroRttOutcome>()
     val closed = CopyOnWriteArrayList<QuicException.ConnectionLost>()
+
+    /** The address of every QUIC connection attempt, in order. */
+    val tried = CopyOnWriteArrayList<String>()
 
     /** Each connection by its id, while it is open: whether its handshake completed. */
     private val open = ConcurrentHashMap<String, Boolean>()
@@ -283,7 +301,7 @@ internal class PublicH3Probe(
                 }
                 configure()
             }
-        }
+        }.also { c -> (c.engine as KuicksilverEngine).h3.endpointChosenForTest = { to, _ -> rec.tried += to.ipLiteral() } }
 
     private suspend fun HttpResponse.drain(): HttpResponse = also { bodyAsBytes() }
 
@@ -316,7 +334,7 @@ internal class PublicH3Probe(
                 classify(evidenceOf(e, stalledAfterHandshake = rec.stalledAfterHandshake))
             }
         if (judged.verdict == Verdict.Pass || judged.verdict == Verdict.NotApplicable) dir.toFile().deleteRecursively()
-        return judged
+        return withAddresses(judged, rec.tried)
     }
 
     /** The QUIC facts of the attempt's first handshake, or the failure that their absence or content is. */

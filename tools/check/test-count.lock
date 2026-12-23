@@ -3688,6 +3688,7 @@ kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.tlsAlertsSplitIntoTheServersPolicyAndOurClientHello
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.traceAndAltSvcParsing
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.versionNegotiationFailsOnlyWhenItListsAVersionWeSupport
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.whatDidNotPassNamesTheAddressesItWentTo
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.zeroRttOfferedNowhereFailsButMigrationRefusedEverywhereDoesNot
 kuicksilver-ktor-client/src/mingwTest	io.kuicksilver.ktor.client.SystemProxyWindowsTest.currentUserSettingsRead
 kuicksilver-ktor-client/src/mingwTest	io.kuicksilver.ktor.client.SystemProxyWindowsTest.readsIeProxyConfig

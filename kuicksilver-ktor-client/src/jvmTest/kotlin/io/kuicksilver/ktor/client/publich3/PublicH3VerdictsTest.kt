@@ -880,4 +880,15 @@ class PublicH3VerdictsTest {
         }
         assertTrue(isTransportCauseChain(short), "16 links")
     }
+
+    /** A silent connection's reason names the addresses it went to; a pass has nothing to explain. */
+    @Test fun whatDidNotPassNamesTheAddressesItWentTo() {
+        val tried = listOf("2001:db8::1", "192.0.2.1")
+        val warned = withAddresses(Judged.warn("no answer"), tried)
+        assertEquals(Judged.warn("no answer; QUIC went to 2001:db8::1, 192.0.2.1"), warned)
+        assertTrue("2001:db8::1, 192.0.2.1" in plain(warned.reason))
+        assertEquals(Judged.fail("wrong"), withAddresses(Judged.fail("wrong"), emptyList()))
+        assertEquals(Judged.pass("ok"), withAddresses(Judged.pass("ok"), tried))
+        assertEquals(Judged.notApplicable("no ticket"), withAddresses(Judged.notApplicable("no ticket"), tried))
+    }
 }
