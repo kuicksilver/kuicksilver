@@ -43,6 +43,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.AtomicInt
@@ -228,10 +229,11 @@ class ConnectionPlanTest {
 
     /** What a call ended with. */
     sealed class Outcome {
-        /** Served over [protocol]; through an endpoint of the records when [viaRecord] (null: either). */
+        /** Served over [protocol]; through an endpoint of the records when [viaRecord], for [reason] (null: any). */
         data class Served(
             val protocol: HttpProtocolVersion?,
             val viaRecord: Boolean? = null,
+            val reason: ProtocolReason? = null,
         ) : Outcome()
 
         /**
@@ -330,6 +332,12 @@ class ConnectionPlanTest {
          * Request (RFC 7838 section 6), after this long (null: no such alternative).
          */
         val misdirectingAltSvc: Duration? = null,
+        /** [misdirectingAltSvc] answers a request with 200 "ok" and an Extended CONNECT with 421. */
+        val misdirectsConnectsOnly: Boolean = false,
+        /** The cached alternative is marked broken before the first call. */
+        val altSvcMarked: Boolean = false,
+        /** Whether the alternative is still cached after the calls (null: not checked). */
+        val altSvcKept: Boolean? = null,
         /** A cached Alt-Svc alternative `h3=alt.test:Q` whose HTTP/3 server takes each request and crashes ([Ep.Crashes]). */
         val crashingAltSvc: Boolean = false,
         /** The origin's server and the client have 0-RTT on: the client offers its session tickets (a resumed handshake). */
@@ -1472,6 +1480,27 @@ class ConnectionPlanTest {
                 },
             ),
             Row(
+                "A3 Auto, reliant, a cached Alt-Svc alternative that answers 421 with a record's TCP endpoint as its TCP side: that endpoint serves",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, listOf("h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = true)),
+                misdirectingAltSvc = Duration.ZERO,
+                altSvcKept = false,
+                sends = 2,
+                ech = true,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A7 Auto, a cached Alt-Svc alternative that answers 421 with a record's TCP endpoint as its TCP side: that endpoint serves",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, listOf("h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = true)),
+                misdirectingAltSvc = Duration.ZERO,
+                altSvcKept = false,
+                sends = 2,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
                 "A3 Auto, reliant, a cached Alt-Svc alternative whose 421 comes after the records phase: no endpoint is tried, and the phase's timeout is the cause (rv-plat12 o_lastfail)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Live)),
@@ -2416,8 +2445,8 @@ class ConnectionPlanTest {
             }
             val misdirectPort =
                 row.misdirectingAltSvc?.let { wait ->
-                    val h = goAwayServer(keys)
-                    serving.launch { misdirectEvery(h, wait, sends) }
+                    val h = goAwayServer(keys, extendedConnect = row.misdirectsConnectsOnly)
+                    serving.launch { misdirectEvery(h, wait, sends, connectsOnly = row.misdirectsConnectsOnly) }
                     extras += { h.close() }
                     h.localAddress.port
                 } ?: if (row.crashingAltSvc) {
@@ -2655,6 +2684,15 @@ class ConnectionPlanTest {
                             }
                         }
                     }
+                    if (row.altSvcMarked) {
+                        val engine = c.engine as KuicksilverEngine
+                        // its own name, and with `ech` the TargetName its records give (".", the name they were asked for)
+                        for (name in listOf("alt.test", "_$misdirectPort._https.alt.test")) {
+                            engine.altSvcLock.withLock {
+                                engine.brokenAltSvc.markBroken("https://server.test:$port", "$name:$misdirectPort")
+                            }
+                        }
+                    }
                     val results =
                         if (row.parallel) {
                             coroutineScope {
@@ -2689,6 +2727,11 @@ class ConnectionPlanTest {
                         )
                     }
                     row.after?.invoke(engine)
+                    row.altSvcKept?.let {
+                        // the origin over TCP announces one of its own
+                        val cached = engine.altSvcSnapshot(Url("https://server.test:$port/")).any { e -> e.host == "alt.test" }
+                        assertEquals(it, cached, "the alternative is cached")
+                    }
                     for (name in row.unmarked) {
                         val level = engine.altSvcLevelForTest("https://server.test:$port", "$name:${setup.ports.getValue(name)}")
                         assertEquals(-1, level, "$name is marked broken")
@@ -2888,6 +2931,7 @@ class ConnectionPlanTest {
             is Outcome.Served -> {
                 if (r.failure != null) throw AssertionError("$at failed: ${r.failure}", r.failure)
                 want.protocol?.let { assertEquals(it, r.protocol, "$at (${r.reason}, after ${r.took})") }
+                want.reason?.let { assertEquals(it, r.reason, at) }
                 when (want.viaRecord) {
                     true -> {
                         assertTrue(
@@ -2941,6 +2985,7 @@ class ConnectionPlanTest {
     private suspend fun goAwayServer(
         echKeys: EchServerKeys? = null,
         port: Int = 0,
+        extendedConnect: Boolean = false,
     ): io.kuicksilver.http3.Http3Endpoint =
         io.kuicksilver.http3.Http3Endpoint.bind(
             io.ktor.network.sockets
@@ -2958,13 +3003,18 @@ class ConnectionPlanTest {
                                 },
                             ).build()
                 }.build(),
+            io.kuicksilver.http3.http3Settings { enableConnectProtocol = extendedConnect },
         )
 
-    /** Answers each request on [h]'s connections with 421 Misdirected Request after [wait]; counts them in [took]. */
+    /**
+     * Answers each request on [h]'s connections (with [connectsOnly] each CONNECT, the others with 200 "ok") with 421
+     * Misdirected Request after [wait]; counts them in [took].
+     */
     private suspend fun misdirectEvery(
         h: io.kuicksilver.http3.Http3Endpoint,
         wait: Duration,
         took: AtomicInt,
+        connectsOnly: Boolean = false,
     ) = coroutineScope {
         while (true) {
             val conn = h.accept()
@@ -2974,8 +3024,9 @@ class ConnectionPlanTest {
                         val r = conn.acceptRequest()
                         took.incrementAndFetch()
                         if (wait.isPositive()) kotlinx.coroutines.delay(wait)
-                        r.respond(421).apply {
-                            output.writeFully("misdirected".encodeToByteArray())
+                        val served = connectsOnly && r.method != "CONNECT"
+                        r.respond(if (served) 200 else 421).apply {
+                            output.writeFully((if (served) "ok" else "misdirected").encodeToByteArray())
                             finish()
                         }
                     }

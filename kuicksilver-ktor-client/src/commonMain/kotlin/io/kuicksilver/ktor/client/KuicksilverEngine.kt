@@ -2176,9 +2176,10 @@ internal class KuicksilverEngine(
                 }
                 data.countRepeat(d.attempts + 1)
                 misdirected = true
-                // the alternative's TCP side was the origin's, but the request went over its HTTP/3: the origin is still to
-                // be tried (RFC 7838 section 6, "MAY retry the request ... at the origin"), as after a failed alternative
-                if (a.tcpToOrigin) triedTcp -= ""
+                // the request went over the alternative's HTTP/3, not to its TCP side: the origin, or the record's endpoint
+                // that side was, is still to be tried (RFC 7838 section 6, "MAY retry the request ... at the origin"; RFC
+                // 9460 section 3, "Clients SHOULD try higher-priority alternatives first")
+                if (tcpDns != null) triedTcp -= tcpKey!!
             } catch (e: EndpointUnreachable) {
                 lastFailure = e.cause
                 if (endsWithPhase && e.cause?.isSetupTimeout() == true) outOfTime = true

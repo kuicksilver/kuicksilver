@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client, HTTPS records: when a cached HTTP/3 alternative answers 421, the call goes on to the records' endpoints in
+  their order (RFC 9460 section 3), the one that would have been the alternative's TCP side included. It was left out, and
+  with ECH in every record the call could fail for want of an endpoint.
 - Ktor client: an application's `AltSvcStore` that throws while a call reads, learns or removes alternatives no longer fails
   the call, whose response had already come: the call goes on as without a stored alternative, with a warning in the log at
   most once per 5 minutes. When the store could not be read the call's `ProtocolReason` is `AltSvcStoreFailed`.
