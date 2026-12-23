@@ -34,6 +34,7 @@ import io.kuicksilver.ktor.client.EngineEvents
 import io.kuicksilver.ktor.client.KuicksilverEngineConfig
 import io.kuicksilver.ktor.client.NoCoalescingKey
 import io.kuicksilver.ktor.client.PriorityUpdaterKey
+import io.kuicksilver.ktor.client.RequestBodySource
 import io.kuicksilver.ktor.client.RequestDns
 import io.kuicksilver.ktor.client.ResolvedProxy
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
@@ -2335,7 +2336,8 @@ internal class H1Pool(
         sender.job =
             GlobalScope.launch(callContext.minusKey(Job) + CoroutineName("kuicksilver-h1-request-body")) {
                 try {
-                    writeBody(data, output, callContext)
+                    // a cancellation of the body's own is its failure (reported below), not the call's
+                    writeBody(data, output, callContext) { RequestBodySource(it, callContext[Job]) }
                     sender.sent.complete(true)
                 } catch (e: CancellationException) {
                     throw e

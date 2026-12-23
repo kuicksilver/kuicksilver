@@ -395,12 +395,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-17"></a>3.17 HTTP/3 and QPACK (RFC 9114 §10, RFC 9204 §7)
 
-<details><summary>151 controls in 49 test classes</summary>
+<details><summary>153 controls in 50 test classes</summary>
 
 - `BodyCancelTest`: `negative_aCancelledResponsePumpFailsTheBodyWithAKeptCause`
 - `CapsuleGapTest`: `negative_capsuleExactlyAtTheCeiling`
 - `CapsuleParserTest`: `negative_dataAfterTerminalCapsule`
 - `CapsuleStreamTest`: `negative_capsuleRequestBreakingSection32IsRefusedBeforeAny200`, `negative_capsuleResponseBreakingSection32FailsTheConnect`, `negative_malformedCapsuleStopsThePeersSending`, `negative_noCapsuleProtocolOnAClassicConnect`, `negative_noCapsuleProtocolOnAWebSocketStream`
+- `ClientBodyCancellationTest`: `negative_aBodyThatCancelsItselfFailsTheCallWithItsReasonH3`, `negative_aCancelledCallWithABodyStaysCancelledH3`
 - `ConnectionTest`: `negative_maxPushIdFloodIsExcessiveLoad`
 - `ContentLengthTest`: `negative_onlyDigitsAreALength`
 - `DatagramGapTest`: `negative_quarterStreamIdOf2To60IsDatagramError`, `negative_quarterStreamIdOf2To60Minus1IsIdErrorNotDatagramError`
@@ -480,9 +481,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>213 controls in 62 test classes</summary>
+<details><summary>215 controls in 63 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
+- `ClientBodyCancellationTest`: `negative_aBodyThatCancelsItselfFailsTheCallWithItsReasonH1`, `negative_aCancelledCallWithABodyStaysCancelledH1`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
 - `ClientH1FramingTest`: `negative_contentLengthBodyCutShortFails`, `negative_malformedTrailerLineFailsTheBody`, `negative_nonOwsWhitespaceInFramingFieldsFails`, `negative_whitespaceBeforeTheChunkLineEndFails`
 - `ClientH1Test`: `negative_aDifferingHostFieldIsNotSentAndWarnedOnce`
@@ -637,8 +639,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>130 controls in 37 test classes</summary>
+<details><summary>132 controls in 38 test classes</summary>
 
+- `ClientBodyCancellationTest`: `negative_aBodyThatCancelsItselfFailsTheCallWithItsReasonH2`, `negative_aCancelledCallWithABodyStaysCancelledH2`
 - `ClientH2StreamedBodyTest`: `negative_aCallThatEndsWithItsAnswerEndsAStreamedBody`, `negative_aCancelledCallEndsAStreamedBody`, `negative_aLostConnectionEndsAStreamedBody`, `negative_aResetEndsAStreamedBody`, `negative_anEarlyAnswerEndsAStreamedBody`
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`

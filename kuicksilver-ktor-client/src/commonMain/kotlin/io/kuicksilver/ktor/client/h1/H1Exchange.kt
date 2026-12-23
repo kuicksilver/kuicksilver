@@ -245,11 +245,15 @@ internal val ExpectationFailedKey = io.ktor.util.AttributeKey<Unit>("kuicksilver
  */
 internal val CONTINUE_TIMEOUT = 1.seconds
 
-/** The request body; the connection's output stays open for the next request (keep-alive). */
+/**
+ * The request body; the connection's output stays open for the next request (keep-alive). A streamed one is read through
+ * [source] ([io.kuicksilver.ktor.client.RequestBodySource]).
+ */
 internal suspend fun writeBody(
     request: HttpRequestData,
     output: ByteWriteChannel,
     callContext: CoroutineContext,
+    source: (ByteReadChannel) -> ByteReadChannel = { it },
 ) {
     val body = request.sentContent()
     if (body is OutgoingContent.NoContent) return
@@ -266,14 +270,14 @@ internal suspend fun writeBody(
         // request's bytes as them, one that gives more puts its excess where the next request goes. Neither is sent as
         // complete: the request fails (an IllegalStateException, never retried) and the connection is closed
         val declared = framingLength(request)?.toLongOrNull()
-        val written = processOutgoingContent(body, output, declared, request.attributes.getOrNull(KeptRequestBodyKey))
+        val written = processOutgoingContent(body, output, declared, request.attributes.getOrNull(KeptRequestBodyKey), source)
         output.flush()
         if (declared != null && written < declared) throw bodyLengthMismatch(longer = false, declared)
         return
     }
     val encoder = encodeChunked(output, callContext)
     try {
-        processOutgoingContent(body, encoder.channel, kept = request.attributes.getOrNull(KeptRequestBodyKey))
+        processOutgoingContent(body, encoder.channel, kept = request.attributes.getOrNull(KeptRequestBodyKey), read = source)
     } catch (e: Throwable) {
         // a body that failed is not complete: closing the encoder's channel would send the last chunk, and the server
         // would take the cut body for the whole; failed, the encoder ends the connection's output with the failure instead.
@@ -451,6 +455,8 @@ private suspend fun processOutgoingContent(
     limit: Long? = null,
     // the application's channel a 421 over HTTP/3 kept for the repeat: taken instead of opening the content again
     kept: KeptRequestBody? = null,
+    // what a streamed body's channel is read through
+    read: (ByteReadChannel) -> ByteReadChannel = { it },
 ): Long {
     /** Copies [source], up to [limit]: fails when [source] has bytes past it. */
     suspend fun copy(source: ByteReadChannel): Long {
@@ -476,7 +482,7 @@ private suspend fun processOutgoingContent(
 
         is OutgoingContent.ReadChannelContent -> {
             // the copy ends on a source that failed as on one that ended: only a clean end is the body's end
-            val source = kept?.take() ?: body.readFrom()
+            val source = read(kept?.take() ?: body.readFrom())
             val n = copy(source)
             source.closedCause?.let { throw it }
             n
@@ -498,14 +504,15 @@ private suspend fun processOutgoingContent(
                         own.flushAndClose()
                     }
                 }
-                val n = copy(own) // one longer than its Content-Length fails, which cancels its writer
-                own.closedCause?.let { throw it }
+                val source = read(own)
+                val n = copy(source) // one longer than its Content-Length fails, which cancels its writer
+                source.closedCause?.let { throw it }
                 n
             }
         }
 
         is OutgoingContent.ContentWrapper -> {
-            processOutgoingContent(body.delegate(), channel, limit, kept)
+            processOutgoingContent(body.delegate(), channel, limit, kept, read)
         }
 
         is OutgoingContent.ProtocolUpgrade, is OutgoingContent.NoContent -> {

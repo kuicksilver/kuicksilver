@@ -1713,6 +1713,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the body does, on an early answer, a reset, a lost connection, a timeout or the call's end, has its channel cancelled, as
   over HTTP/1.1 and HTTP/3. A producer that waited for room in the channel stayed suspended, with its file open, and a
   `coroutineScope` around it and the call never completed.
+- Ktor client, HTTP/1.1 and HTTP/2: a request body that ends with a `CancellationException` of its own (a `withTimeout` in
+  its writer, a channel its producer cancelled) fails the call with an `IOException` that names the body and has the
+  exception as its cause, as over HTTP/3. Over HTTP/2 the call ended with that `CancellationException`, as if the caller
+  had been cancelled; over HTTP/1.1 it said only that the connection was closed. A call's own cancellation is unchanged.
 
 ### Security
 

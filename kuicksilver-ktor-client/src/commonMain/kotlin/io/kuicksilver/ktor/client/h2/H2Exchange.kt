@@ -38,6 +38,7 @@ import io.kuicksilver.ktor.client.NeverIndexKey
 import io.kuicksilver.ktor.client.NeverIndexedReceivedKey
 import io.kuicksilver.ktor.client.PriorityUpdater
 import io.kuicksilver.ktor.client.PriorityUpdaterKey
+import io.kuicksilver.ktor.client.RequestBodySource
 import io.kuicksilver.ktor.client.StatusRepeat
 import io.kuicksilver.ktor.client.TransportProgress
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
@@ -352,8 +353,10 @@ internal suspend fun h2Exchange(
                         val content = bodyChannel(body, callContext, data.attributes.getOrNull(KeptRequestBodyKey))
                         if (content != null) {
                             source = content
+                            // a cancellation of the body's own is its failure, not the call's
+                            val read = RequestBodySource(content, job)
                             // held to the content-length the request's head carries, as over HTTP/1.1 and HTTP/3
-                            val checked = declaredLength?.let { DeclaredLengthBody(content, it) } ?: content
+                            val checked = declaredLength?.let { DeclaredLengthBody(read, it) } ?: read
                             val counted = activity?.let { ConsumedBody(checked, it) } ?: checked
                             sender =
                                 GlobalScope
