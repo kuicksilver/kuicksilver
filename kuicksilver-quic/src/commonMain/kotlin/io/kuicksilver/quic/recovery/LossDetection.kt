@@ -246,6 +246,16 @@ internal class LossDetection(
     var peerAddressValidated: Boolean = false
     var ptoCount: Int = 0
         private set
+
+    /**
+     * The active path became one with an RTT estimator of its own: the PTOs in a row without an answer were on the path left, so
+     * the new one starts with its PTO not backed off (RFC 9002 section 6.2.1; appendix A.4: pto_count starts at 0). The timer still
+     * runs from the last ack-eliciting packet: one unanswered for longer than the new PTO is probed at once, on the new path.
+     */
+    fun resetPtoBackoff() {
+        ptoCount = 0
+    }
+
     var bytesInFlight: Long = 0
         private set
     var peerAckDelayExponent: Int = 3

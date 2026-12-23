@@ -68,6 +68,8 @@ class SystemProxyJvmTest {
      */
     @Test fun selectorGetsAWebSocketsResourceName() {
         assertEquals(URI("http://h.test:8080/chat?room=1"), selectorUri(io.ktor.http.Url("ws://h.test:8080/chat?room=1")))
+        // as the handshake's target: java.net.URI takes no `|` or space, and the path must not be lost with it
+        assertEquals(URI("https://h.test:443/chat?room=a%7Cb%20c"), selectorUri(io.ktor.http.Url("wss://h.test/chat?room=a|b c")))
         assertEquals(URI("https://h.test:443/a%20b/c?x=%2F"), selectorUri(io.ktor.http.Url("wss://h.test/a%20b/c?x=%2F")))
         assertEquals(URI("https://[2001:db8::1]:8443/"), selectorUri(io.ktor.http.Url("wss://[2001:db8::1]:8443")))
         assertEquals(URI("https://h.test:443/"), selectorUri(io.ktor.http.Url("https://h.test/private/path?token=1")))
@@ -94,6 +96,37 @@ class SystemProxyJvmTest {
             ProxySelector.setDefault(previous)
         }
     }
+
+    /**
+     * A host that is no Internet host name to `java.net.URI` (`my_service`, a container's name; a label that ends with `-`)
+     * is asked about like any other: the selector gets it as the URI's authority, and its answer is used.
+     */
+    @Test fun hostsJavaNetUriTakesForNoServerNameAreAskedAbout() {
+        val hosts = listOf("my_service", "a_b.svc", "web-", "svc.1a", "a!$&'()*+,;=~b")
+        for (host in hosts) {
+            assertEquals("http://$host:8080/", selectorUri(io.ktor.http.Url("http://$host:8080/x")).toString())
+            assertEquals("https://$host:443/", selectorUri(io.ktor.http.Url("https://$host/x?y")).toString())
+            assertEquals("http://$host:8080/x?y", selectorUri(io.ktor.http.Url("ws://$host:8080/x?y")).toString())
+        }
+        // an address is one with or without its zone, whatever characters the zone has
+        assertEquals(URI("http://[fe80::1]:80/"), selectorUri(io.ktor.http.Url("http://[fe80::1%25en-0]/x")))
+        val previous = System.getProperty("http.proxyHost") to System.getProperty("http.proxyPort")
+        try {
+            // the JDK's own selector
+            System.clearProperty("http.proxyHost")
+            for (host in hosts) assertEquals(null, resolve("http://$host:8080/"), host)
+            System.setProperty("http.proxyHost", "p.test")
+            System.setProperty("http.proxyPort", "3128")
+            for (host in hosts) assertEquals(ResolvedProxy.http("p.test", 3128), resolve("http://$host:8080/"), host)
+        } finally {
+            for ((k, v) in listOf("http.proxyHost" to previous.first, "http.proxyPort" to previous.second)) {
+                if (v == null) System.clearProperty(k) else System.setProperty(k, v)
+            }
+        }
+    }
+
+    private fun resolve(url: String): ResolvedProxy? =
+        kotlinx.coroutines.runBlocking { JvmSystemProxyResolver.proxyFor(io.ktor.http.Url(url)) }
 
     /** A `ProxySelector` that blocks (waiting on the network) fails the request at the connect timeout. */
     @Test fun negative_blockingSelectorFailsAtConnectTimeout() =

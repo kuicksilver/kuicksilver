@@ -16,8 +16,16 @@ import kotlinx.coroutines.launch
 import java.nio.channels.Pipe
 import java.nio.channels.SelectableChannel
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
+
+internal actual fun platformSelector(
+    context: CoroutineContext,
+    onDeath: ((Throwable) -> Unit)?,
+): SelectorManager = SelectorManager(context).also { keepSelecting(it, onDeath) }
 
 /**
+ * Keeps [selector] selecting for as long as it is open (see [engineSelector]).
+ *
  * Registers the read end of a pipe nobody writes to on [selector] and waits for it to become readable, which it never does:
  * `ActorSelectorManager` then always has one interest pending and selects (with its 500 ms timeout) instead of waiting for
  * new interests, and every select first deregisters the keys of closed channels, which is when NIO really closes their
@@ -34,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * unconfined, so the cause is recorded inside the loop's sweep; waits it resumed earlier in that sweep may run before it.
  * [onDeath] runs on ktor's selector thread, inside that sweep.
  */
-internal actual fun keepSelecting(
+internal fun keepSelecting(
     selector: SelectorManager,
     onDeath: ((Throwable) -> Unit)?,
 ) {

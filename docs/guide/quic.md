@@ -172,7 +172,9 @@ client.close()
   `TransportClosed(code = 0x0178)` ([troubleshooting](troubleshooting.md#the-handshake-fails-with-an-alpn-mismatch)).
 - **Names.** `connect` resolves a host name in the `InetSocketAddress` once, through the system resolver, and uses the
   first address; `serverName` in the TLS configuration is what goes into SNI and what the certificate is checked against,
-  so connecting to an IP literal with `serverName` set works.
+  so connecting to an IP literal with `serverName` set works. The lookup runs off the calling thread, and cancelling `connect`
+  or closing the endpoint ends the wait; `handshakeTimeout` counts from its answer. On the JVM and Android the lookup comes
+  earlier: the `InetSocketAddress` constructor resolves the name on the thread that builds the address.
 - **Reading lines.** `readLine(LineEnding.Lenient)` (ktor-io) reads one line and accepts both `\n` and `\r\n`; it returns
   null at the end of the stream. The other samples on this page and the README read the same way.
 - **Datagrams.** `sendDatagram` takes a `ByteArray`; `datagrams` is a `Flow<Datagram>` whose `data` is the payload. Both
@@ -292,7 +294,9 @@ bound to `::` sends to and receives from IPv4 and IPv6 peers, and IPv4 peers app
 keeps its own family. On Windows (Kotlin/Native and the JVM) the `ksl` socket is Winsock: `WSASendMsg`/`WSARecvMsg`,
 USO/URO and ECN where the Windows version grants them (`io.capabilities` tells), DF, an exclusive bind and no
 `SO_REUSEPORT` (several loops share one socket); a wildcard address gives a dual-stack socket there too (on a host without IPv6,
-`0.0.0.0` falls back to an IPv4 socket).
+`0.0.0.0` falls back to an IPv4 socket). That goes for a server's endpoint too: `QuicEndpoint.bind` and `Http3Endpoint.bind`
+on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
+([Ktor server engine](server.md)).
 With `IoPreference.Portable`, or where `ksl` cannot open its socket, the portable socket is used (NIO on the JVM,
 `ktor-network` on Native); `io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per
 path. A QUIC server on Kotlin/Native needs the accelerated socket (Linux, Apple, Windows): without it `bind` with a `server` throws
@@ -388,8 +392,13 @@ after the first `connect` usually finds none and does a full handshake (`earlyDa
   `earlyDataAccepted` is false. The connection goes on with the server's new limits; send again on new streams what you
   still want. `Http3Connection.request` does that itself for its early requests. If the server chose another ALPN, or
   `EarlyDataState.Required` was asked for, the connection closes with `QuicException.ConnectionLost.ZeroRttRejected`.
+- **Datagrams.** `sendDatagram` works before the handshake completed too: the ticket remembers whether the server takes
+  datagrams and how large, and they leave in 0-RTT with the same replay risk as early streams. When the server refuses
+  0-RTT, the datagrams sent are lost, as any lost datagram is; those still queued go after the handshake, or are dropped
+  when the server's new limit no longer lets them through (`stats.datagramsDroppedSend`).
 - **Server side.** With `acceptEarlyData = true`, `accept()` returns a connection as soon as its 0-RTT is accepted, so the
-  application can answer in 0.5-RTT. `QuicStream.receivedEarly` marks streams whose data came in 0-RTT.
+  application can answer in 0.5-RTT. `QuicStream.receivedEarly` marks streams whose data came in 0-RTT;
+  read it once you have read the data, as a stream can be accepted before any of it arrived.
   `earlyDataContext` binds application settings into tickets, and `Http3Endpoint` puts its SETTINGS there.
 - **Client certificates.** A server that asks for client certificates cannot accept 0-RTT: building a
   `QuicServerConfig` with `acceptEarlyData = true` and a `clientAuth` other than `None` throws `IllegalArgumentException`
@@ -749,7 +758,8 @@ already validated; a `probe()` within a PTO of the path's last `PATH_CHALLENGE`,
 PTO before its first one, RFC 9000 section 8.2.1, and its validation timeout runs from that challenge), `switchTo()` moves the connection, `close()` forgets the path and closes its socket on the loop (on the active path it
 throws `IllegalStateException` and changes nothing). `migrate` does the
 three in a row and throws `PathValidationException` (an `IllegalStateException`, "path validation failed") when the new
-socket never hears back, leaving the connection where it was.
+socket never hears back, leaving the connection where it was. A `migrate` or `rebind` cancelled before the switch (a
+`withTimeout` shorter than the validation) leaves it there too and closes the new path and its socket.
 
 Moves in quick succession: a server may refuse a migration it does not permit (RFC 9000 section 9.3), and one that
 limits the rate of new client addresses refuses moves made faster than that. A Kuicksilver server permits three new
@@ -806,7 +816,7 @@ where it was and `events` reports `Failed(network, cause)`. When the cause is a 
 `NoSpareConnectionId` (the network changed before the server's spare connection IDs arrived and none came in time),
 the migrator tries the same network again as soon as one arrives, unless the network changed meanwhile. A `null` means no network: `NetworkLost` is reported and the
 migrator waits; the connection is not closed (its idle timeout decides), and if the same network comes back nothing
-moves. Repeated values are ignored, and a change during a migration supersedes it: the unfinished path is closed and
+moves, unless the connection's socket was [lost](#suspended-apps-and-lost-sockets) meanwhile. Repeated values are ignored, and a change during a migration supersedes it: the unfinished path is closed and
 nothing is reported for it (`openIo` itself is not cancelled, so keep it short: the socket it returns is closed). The
 path closed after a migration is the one the connection was really on, also when it moved since (a fallback, the peer).
 `network` is the network the connection is on as far as the migrator knows. `close()` (thread-safe, like `start()`)
@@ -881,7 +891,9 @@ is validated first) and closes the path it left. Like any migration it needs an 
 9000 section 9.5), which arrives within a round trip after the handshake: the probe waits for one, and if none comes in
 time the move fails with `PathValidationException` (`PathFailureReason.NoSpareConnectionId`) and the connection stays
 where it was. A `NetworkMigrator` (and so `followDefaultNetwork`) does this on its own when the active path's socket is
-lost while a network is up, reported as `Migrated` with `old == new`, and tries again once a spare ID arrives. Until a
+lost, on the current network or, without one, on the next (the same one included), reported as `Migrated` with
+`old == new` when the network is the same, and tries again once a spare ID arrives. A socket lost while the migrator is
+moving to another network leaves that move going. Until a
 move, the connection's idle timeout runs: a suspension longer than the idle timeout (and than the server's) ends the
 connection as usual, so an app that returns after minutes reconnects, ideally with 0-RTT. A client endpoint whose own
 socket was lost keeps its connections for the move but refuses `connect` at once with `SocketDefunctException`: bind a
@@ -921,14 +933,15 @@ two ways, chosen by the platform (there is no switch):
 
 - **Kernel balancing** (Linux, Android): each loop has its own accelerated socket bound with `SO_REUSEPORT`, and the
   kernel hashes every client flow onto one of them. Receiving, decrypting and sending all run in parallel. A datagram
-  that lands on another loop after a NAT rebind is copied to the owner.
+  that lands on another loop after a NAT rebind is copied to the owner. A Stateless Reset from a peer, which names no
+  connection ID of ours, is copied to the loop whose connection holds the peer's reset token.
 - **In-process routing** (macOS, iOS, Windows, and any endpoint with a caller-supplied `io`): the loops share one socket.
   Darwin hands a port's unicast datagrams to one `SO_REUSEPORT` socket only, and Windows binds with `SO_EXCLUSIVEADDRUSE`,
   so neither can balance. One receiver thread reads the socket and hands each datagram to the loop its connection ID names
   (a new client's Initial goes to a loop chosen by a keyed hash of its connection ID, the same loop for its
   retransmissions); every loop sends through its own clone of the socket (`ksl_udp_sender`), or through the caller's
-  socket under a lock. A migrated or rebound client reaches its loop directly. A Stateless Reset from a peer, which names
-  no connection ID of ours, goes to the loop whose connection holds the peer's reset token, and an ICMP Packet Too Big
+  socket under a lock. A migrated or rebound client reaches its loop directly. A Stateless Reset goes to its loop by the
+  token here too, and an ICMP Packet Too Big
   (Linux and Android) to every loop, each checking it against its own connections. A loop that falls behind has 512
   datagrams waiting at most: the receiver drops the rest for that loop, counted in `EndpointStats.datagramsDispatchDropped`,
   and never waits for it, so the other loops go on. Each loop's ring holds 512 slots of 1500 bytes on the heap,
@@ -995,9 +1008,11 @@ so they show no pattern and none repeats: every endpoint of the process that use
 clear, the same nonce length), with any server ID, draws from one counter. These counters live as long as the process.
 The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so every
 configuration brings a `nonceReservation` (`reservation` above: your implementation of `QuicLbNonceReservation`), with a
-key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key),
+key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key and nonce length),
 one block of 65,536 nonces ahead of need, and the next process starts past it; in clear it also keeps a 16-byte random
-`secret()` that keys the permutation. A crash skips the rest of a block and never reuses one. A failed `store` is
+`secret()` that keys the permutation. It holds one mark, so each key and nonce length (in clear, each nonce length) needs
+its own instance and its own file: an instance that another one uses is refused with `IllegalArgumentException`. When the file
+cannot be read, `load()` must throw, never answer 0 (a mark below 0 is refused). A crash skips the rest of a block and never reuses one. A failed `store` is
 retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one store a round, nothing drawn
 meanwhile) and counted in `EndpointStats.loadBalancerReservationFailures`; once the reserved nonces are used up, the
 requests in between get an unroutable ID.
@@ -1048,7 +1063,7 @@ update builds the new configuration on `Dispatchers.IO` (a reservation's first `
 endpoint's loops, and switches to it on them, one update at a time; a caller cancelled after the switch leaves it in force. The call cannot be
 cancelled while it waits for the reservation's `store` or for a loop: a store that hangs, or a wedged loop, holds it (a
 group switches on loop 0 and the other loops move their connections in the background, after the call returned; one
-that does not within 5 s is logged and moves them at its next receive batch).
+that does not within 5 s is logged and moves them once it runs again).
 Later stores run on the loop that draws past half a block; after a failed store the retries are paced by the receive
 batches of every loop (never by the requests themselves, so a flood of them cannot drive it), with the back-off scaled
 by the number of loops, so
@@ -1065,7 +1080,8 @@ A server decides per new client Initial whether to create a connection. `handleD
 unknown Initial (1200 bytes, a supported version, a DCID of at least 8 bytes, no reflective source port such as 53 or
 123) and copies it into a bounded queue of `expert { initialAdmissionQueue }` (1024) entries; the loop then calls `processPending` once
 per receive batch. That step checks the Retry token, the accept queue, the hard limits (`maxConnections`,
-`maxConnectionsPerIp`, 256 per IP by default; both count the whole endpoint, every loop, as `acceptQueue` does) and asks `ConnectionAdmission.admit(attempt)`, which answers `Allow`,
+`maxConnectionsPerIp`, 256 per IP by default; both count the whole endpoint, every loop, as `acceptQueue` does; a client
+beyond one is refused as for a full accept queue, below) and asks `ConnectionAdmission.admit(attempt)`, which answers `Allow`,
 `Retry`, `Drop` or `Close(code)`. `acceptQueue` (128 by default, shared by all loops) counts only the connections
 waiting for `accept()`, not the handshakes in flight (unvalidated Initials from spoofed sources must not lock real
 clients out). While it is full, a new client Initial is answered statelessly with an Initial CONNECTION_CLOSE carrying
@@ -1073,7 +1089,9 @@ CONNECTION_REFUSED (0x02), under the same rate limits as Retry and Version Negot
 at once with `ConnectionLost.TransportClosed(code = 0x02)` and no TLS handshake is spent on it. The queue never holds
 more: a handshake admitted earlier that completes while `acceptQueue` connections wait is closed with
 CONNECTION_REFUSED as well. An application whose `accept()` loop lags behind bursts raises `acceptQueue`. Handshakes in
-flight are bounded by `maxConnections`, `maxConnectionsPerIp` and the admission policy (Retry).
+flight are bounded by `maxConnections`, `maxConnectionsPerIp` and the admission policy (Retry). They never fill the two
+limits by themselves: the last quarter of the places of each (at least one, at most 256) goes only to clients whose
+address a Retry or NEW_TOKEN token proved, and an unvalidated client that the policy allows gets a Retry for one of them.
 
 ```kotlin
 // guide:quic:admission
@@ -1177,7 +1195,7 @@ up to date from its first read on, which catches up with what was released befor
 Both sides advertise `max_datagram_frame_size` (65 535 by default; `datagrams { maxFrameSize = null }` turns the extension off and
 rejects DATAGRAM frames). On the sans-IO core, `maxDatagramPayload` says how many bytes fit one frame for the current
 peer and MTU, less 32 bytes kept for a short ACK next to a full-size datagram (0 when the peer does not support datagrams); a `DatagramSender` set on the core is asked for frames while
-each 1-RTT packet is built with an open congestion window, and learns through `onAcked` / `onLost` what became of each
+each 0-RTT or 1-RTT packet is built with an open congestion window, and learns through `onAcked` / `onLost` what became of each
 id — datagrams are never retransmitted. Received payloads wait in a queue of 128 (`datagrams { receiveQueue }`); when it is
 full the oldest is dropped and counted in `stats.datagramsDropped` (which also counts received UDP datagrams the connection
 discarded unprocessed: from an unknown server address, a late Initial, a full undecryptable-packet buffer). The core raises `DatagramsReadable` and hands them out
@@ -1250,7 +1268,7 @@ A connection ends exactly once, and `closed` completes with the reason: `Applica
 `NoViablePath`, `VersionNegotiation`, `ZeroRttRejected`, `ServerConnectionIdChanged` (experimental; an msquic server's
 provisional connection ID, [troubleshooting](troubleshooting.md#msquic-servers-and-a-large-clienthello)) or `Internal`.
 From then on everything that waits on the connection fails with that
-same reason (on the JVM a copy may carry the receiving stack): `openBidi`, `acceptStream`, `sendDatagram`, `keyUpdate`, `addPath`, `exportKeyingMaterial`, the stream
+same reason (on the JVM a copy may carry the receiving stack): `openBidi`, `acceptStream`, `sendDatagram`, `keyUpdate`, `addPath`, `migrate`, `QuicPath.probe`, `exportKeyingMaterial`, the stream
 channels (a writer waiting for send-buffer room gets `ClosedWriteChannelException` with it as the cause) and the
 `datagrams` flow, which throws it even after a local `close`; `incomingStreams()` completes instead. `trySendDatagram`
 throws it too rather than answering `QueueFull`, so a caller retrying on `QueueFull` cannot spin on a dead connection.
@@ -1289,7 +1307,7 @@ few seconds from any thread (fields are read without a lock and may lag the loop
 | Handshakes | `handshakesCompleted`, `handshakesFailedTimeout`, `handshakesFailedTls` (a TLS alert either way), `handshakesFailedOther` |
 | 0-RTT | `zeroRttOffered`, `zeroRttAccepted`, `zeroRttRejected` |
 | Datagrams | `datagramsReceived`, `datagramsSent`, `datagramsDroppedSocket`, `datagramsDroppedQueue`, `datagramsDroppedUndecryptable`, `datagramsDroppedStateless` |
-| Stateless work | `initialsDropped` (new Initials discarded: a full Initial queue, `maxConnections`, `maxConnectionsPerIp`, reflective source ports, admission `Drop`), `retriesSent`, `invalidTokens`, `versionNegotiations`, `statelessResets`, `statelessRateLimited` |
+| Stateless work | `initialsDropped` (new Initials discarded: a full Initial queue, reflective source ports, admission `Drop`, a connection that could not be set up), `retriesSent`, `invalidTokens`, `versionNegotiations`, `statelessResets`, `statelessRateLimited` |
 | Address tokens | `newTokensIssued`, `newTokensAccepted`, `newTokensRejected` (NEW_TOKEN; see [Admission and endpoint limits](#admission-and-endpoint-limits)) |
 | Paths | `pathValidations`, `pathValidationFailures` |
 | Internal failures | `uncaughtFailures`, `sendFailures`, `listenerFailures`, `admissionContractViolations` |

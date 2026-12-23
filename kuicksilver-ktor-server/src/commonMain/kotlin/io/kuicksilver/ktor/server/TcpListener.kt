@@ -614,6 +614,9 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                             sock.openWriteChannel(),
                                             sock.remoteAddress.toH1Address(),
                                             sock.localAddress.toH1Address(),
+                                            windingDown = {
+                                                (sock as? io.kuicksilver.ktor.network.TlsSocket)?.tls?.recordLimitNear?.isCompleted == true
+                                            },
                                         )
                                     // the socket's close ends the output only once the pipeline's writer has ended (stopH1Writer
                                     // below), and a close out of that order fails it without the move (a cut response: a reset)
@@ -653,7 +656,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                         }
                     } catch (e: IOException) {
                         // the listening socket closed under the loop, not by the stop (which cancels this coroutine first):
-                        // on the JVM and Android its selector closed (KslNioServerSocket). Nothing reopens it: an error
+                        // its selector closed (KslNioServerSocket, NativeTcpServerSocket). Nothing reopens it: an error
                         if (isActive) logGuarded { log.error("${l.config}: accepting ended, the listener is closed: $e", e) }
                         coroutineContext.cancel()
                     } catch (e: CancellationException) {
@@ -855,6 +858,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                     upgradeInput,
                     stopping,
                 )
+            call.response.allowNonAsciiFieldValues = configuration.allowNonAsciiFieldValues
             clientClosed.tell = { call.tellClientClosed() }
             call.applyProxyHeader(proxy)
             events.emit("requestStarted") { requestStarted(HttpProtocolVersion.HTTP_1_1, call) }

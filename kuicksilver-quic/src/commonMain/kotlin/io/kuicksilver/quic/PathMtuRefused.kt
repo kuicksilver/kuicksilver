@@ -27,12 +27,13 @@ internal class PathMtuRefusedException(
 internal const val PATH_MTU_FLOOR = 1200
 
 /**
- * A socket with an address family it cannot set DF for (no DF, no QUIC: RFC 9000 section 14): the NIO socket on a dual-stack
- * channel with one half without DF, or an AF_INET channel (no IPv6 at all). A server drops Initials from that family before
- * any state; a send there is refused slot by slot ([takeDfRefusals]).
+ * A socket of the library with an address family it cannot set DF for (no DF, no QUIC: RFC 9000 section 14): the NIO socket on
+ * a dual-stack channel with one half without DF, or an AF_INET channel (no IPv6 at all). It refuses a send there itself, slot
+ * by slot ([takeDfRefusals]). An application's own socket names the family with [DatagramIo.noDontFragmentFamily] alone, and
+ * the loop keeps those slots from it. A server drops Initials from that family before any state.
  */
 internal interface DfFamilyRestricted {
-    /** The family without DF, or null. */
+    /** The family whose slots this socket refuses itself, or null when it refuses none. */
     val noDfFamily: IpFamily?
 
     /** The destinations whose datagrams the latest sends refused for want of DF since the previous call (cleared), or empty. */

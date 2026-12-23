@@ -219,6 +219,13 @@ internal suspend fun KuicksilverApplicationEngine.serveH2(
                         draining.join()
                         c.shutdown() // the server stops: two-step GOAWAY, the requests taken finish
                     },
+                    launch {
+                        // the TLS 1.2 session's keys near their last record (RFC 9325 section 4.4): the same GOAWAY (RFC 9113
+                        // section 6.8), and the client goes on with a connection that has new keys
+                        val tls = (sock as? io.kuicksilver.ktor.network.TlsSocket)?.tls ?: return@launch
+                        tls.recordLimitNear.join()
+                        c.shutdown()
+                    },
                     launch { closeWhenIdle(c, sock, idle, sendTimeout) },
                     launch {
                         // the protocol is over (a flood limit, any connection error, the last stream after GOAWAY): what is
@@ -424,6 +431,7 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
                     scheme,
                     this@handleH2.stopping,
                 )
+            call.response.allowNonAsciiFieldValues = configuration.allowNonAsciiFieldValues
             call.applyProxyHeader(proxy)
             events.emit("requestStarted") { requestStarted(HttpProtocolVersion.HTTP_2_0, call) }
             var failure: Throwable? = null

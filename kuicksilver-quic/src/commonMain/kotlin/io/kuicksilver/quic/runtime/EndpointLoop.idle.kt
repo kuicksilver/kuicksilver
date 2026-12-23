@@ -12,6 +12,7 @@ import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.idleDeadline
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.time.Duration.Companion.nanoseconds
 
 // The sockets are drained before an idle timer closes a connection.
 //
@@ -19,6 +20,10 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 // process frozen past a connection's idle deadline (an Android app freeze or Doze, a sleeping laptop, a stopped debugger)
 // wakes with its timer overdue while the peer's datagrams wait in the socket's queue, or in a receive whose thread has not
 // handed them back yet. Fired first, the timer would close a connection those datagrams keep alive.
+//
+// Overdue, because the time the device slept is charged to the idle timer ([noticeSleep]). The timer coroutine's wait stood
+// still meanwhile: what the application does first after the wake-up (a write, a new stream) wakes it ([EndpointLoop.flush],
+// ConnectionRuntime's open), and a flush sends nothing for a connection past its deadline.
 //
 // So a connection whose idle deadline has passed is held instead ([holdForDrain]): none of its timers run, and the loop asks
 // every receiver of its sockets for a drain round ([startDrainRound], BatchReceiver.requestDrain): a receive in flight is
@@ -56,6 +61,30 @@ internal fun EndpointLoop.unregisterReceiver(r: BatchReceiver) {
     receivers.remove(r)
     if (held.isNotEmpty()) wake.trySend(Unit)
 }
+
+/**
+ * Charges the time the device slept since the last call to the idle and keep-alive timer of every connection
+ * ([io.kuicksilver.quic.core.Timers.onSlept]): the peer's idle timer ran on meanwhile (RFC 9000 section 10.1), and the loop's
+ * clock did not. Every connection is polled for its new deadlines by the next flush, and the timer coroutine is woken for one
+ * if nothing else flushes. The two clocks are read one after the other, the one that counts sleep first: a delay between the
+ * readings hides a part of a sleep until the next call and never invents one. Loop dispatcher only.
+ */
+internal fun EndpointLoop.noticeSleep() {
+    val asleep = asleepNanos()
+    val slept = asleep - asleepCharged
+    if (slept < SLEEP_NOTICED) return
+    asleepCharged = asleep
+    val all = core.connections()
+    if (all.isEmpty()) return
+    for (c in all) {
+        c.timers.onSlept(slept.nanoseconds)
+        core.markDirty(c)
+    }
+    wake.trySend(Unit)
+}
+
+/** Sleep below this many nanoseconds waits for more (it adds up): the clocks' rounding is no reason to visit every connection. */
+private const val SLEEP_NOTICED = 1_000_000L
 
 private fun EndpointLoop.anyReceiverDrains(): Boolean {
     for (i in 0 until receivers.size) if (receivers[i].drains) return true
@@ -143,7 +172,7 @@ internal fun EndpointLoop.releaseHeld(now: TimeMark) {
         try {
             c.onTimeout(now) // the idle timer first: it closes the connection if nothing restarted it
         } catch (e: Throwable) {
-            c.failInternal(e) // sans-IO, not suspending: even a CancellationException is the connection's failure
+            c.failInternal(e, now) // sans-IO, not suspending: even a CancellationException is the connection's failure
         }
         onIdleReleasedForTest?.invoke(c)
     }

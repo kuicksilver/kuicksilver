@@ -57,8 +57,22 @@ Cross-check 2026-10-02: `ktor-network` on Native closes receiving forever on an 
   its own clone. Tests: `test_udp.c` / `test_udp_win.c` `udp_sender_clones_send_concurrently` (four threads, 10 000
   datagrams each through four clones, all 40 000 received intact by the socket; clean under `KSL_TSAN=1`),
   `udp_sender_outlives_base_close_order`, `negative_udp_sender_cannot_receive`; `KslUdpSenderTest`.
+- **Many sockets, one waiting thread (0.3.0).** `ksl_udp_wait` (additive under ABI 7, `KslUdpWaiter`) blocks one thread in
+  `poll` (`WSAPoll` on Windows) for up to 1024 sockets; it reads nothing and says which sockets to look at. It polls each
+  socket's wake descriptor too, so a shutdown ends the wait, and has one of its own for `ksl_udp_waiter_wake`; on Linux it
+  takes a ready socket's error queue off, which would keep `POLLERR` raised. `ReceiveGroup` (`kuicksilver-quic`) builds a
+  suspending receive on it for a caller with a socket per flow, the CONNECT-UDP proxy (ADR-0024): the receiver first takes
+  what is queued, then suspends while the group's thread waits, 512 sockets to a thread, a one-thread view of
+  `Dispatchers.IO` that its limit of 64 does not count. The JVM's portable sockets share a `Selector` the same way;
+  Kotlin/Native's portable socket suspends by itself. An endpoint has one socket (or a few) and keeps the receive below, whose
+  blocked thread costs it nothing worth a poll of its own per batch. `poll` and not epoll or kqueue: a pass over 512
+  sockets is bounded, and there is one implementation for every POSIX system. Tests: `test_udp_wait.c`,
+  `KslUdpWaiterTest`, `ReceiveGroupTest`, `ManyTunnelsTest`.
 - **`KslDatagramIo`** (`kuicksilver-quic/src/commonMain`) is the `DatagramIo` over `KslUdpSocket`: `PacketBatch` slots go
-  to C as they are; `receive` blocks a `Dispatchers.IO` thread in 100 ms slices until the first datagram or close. Since 0.2.1, while
+  to C as they are; `receive` blocks a thread in 100 ms slices until the first datagram or close, given back after each
+  slice, to a caller on that dispatcher too: one of its own for a socket an endpoint reads, one of 64 shared ones for any
+  other (`UdpThreads`, since 0.3.0: views of `Dispatchers.IO` beside its 64 threads, so an application that blocks those
+  delays no receive). Since 0.2.1, while
   datagrams keep coming the endpoint loop reads it on its own thread instead (`receiveNow`, `runtime/BatchReceiver.kt`):
   what is queued, or what arrives within 1 ms and before the loop's next timer, and the loop's queued work still runs after
   every 16 datagrams or 1 ms; the hand-off to an I/O thread and back cost more CPU than the QUIC work of a batch of a few
@@ -145,9 +159,21 @@ review, 2026-10-13). On Linux and Apple a wildcard (`0.0.0.0` or `::`) opens one
 `IPV6_V6ONLY = 0`: an IPv4 destination leaves as `::ffff:a.b.c.d`, a v4-mapped source is reported as IPv4 (family 4), and a
 `0.0.0.0` request still reports `0.0.0.0` as its local address. A specific address keeps its own family, and IPv6 ones stay
 `IPV6_V6ONLY`. When the dual-stack socket cannot be made (no IPv6 in the kernel, `::` taken), `0.0.0.0` falls back to an
-`AF_INET` socket. Before this, the Ktor client's endpoint on `0.0.0.0:0` could not reach an IPv6 h3 server (the slot was
+`AF_INET` socket; a `::` request whose port is taken on either side fails (`KSL_E_BIND`), since `::` alone with
+`IPV6_V6ONLY` would bind beside the IPv4 holder and never see IPv4 traffic (`udp_v6_wildcard_port_held_on_ipv4_refused`).
+Before this, the Ktor client's endpoint on `0.0.0.0:0` could not reach an IPv6 h3 server (the slot was
 lost, the handshake timed out) and a Ktor server on the default host answered HTTP/3 over IPv4 only while its TCP
 listener took IPv6.
+
+A server connector's `0.0.0.0` is the exception (0.3.0): there the address says which clients are served, and it names every
+IPv4 interface, so an administrator who chose it to stay off IPv6 must not be reached over it. The engine asks for
+`KSL_UDP_INET` (`QuicEndpointConfig.wildcardIpv4Only`, internal): with `0.0.0.0` one `AF_INET` socket, no dual-stack attempt
+and no split, before `KSL_UDP_SPLIT`; no meaning for another address (`udp_wildcard_inet`, `udp_win_wildcard_inet`). The
+portable NIO socket opens an `AF_INET` channel. Without DF on it there is no QUIC on that port, and no dual-stack socket is
+taken instead. A `libksl` that does not grant the flag (an older one loaded by path) is not used for such a bind. A raw
+endpoint on `0.0.0.0` stays dual-stack: it is the local address a client needs to reach both families. The TCP side does the
+same in `bindTcp`: `AF_INET` on Kotlin/Native, `openServerSocketChannel(INET)` on the JVM (ktor-network's plain channel is
+dual-stack, and `0.0.0.0` on it is `::`); Android has no such call, so there an IPv6 client's connection is closed at accept.
 
 Darwin binds the dual-stack socket without looking at the IPv4 sockets: port 0 can come back as a port an `AF_INET` socket
 holds (`127.0.0.1:P` or `0.0.0.0:P`), and an explicit `::` port succeeds beside `0.0.0.0:P`; that IPv4 socket then receives
@@ -278,8 +304,8 @@ The check is the grant, not the platform, so in-process routing covers:
 - **Linux** with a seccomp filter that refuses `SO_REUSEPORT`.
 - A caller-supplied `DatagramIo` (`QuicEndpointConfig.io`), which balances nothing either.
 
-**In-process routing (0.3.0).** One socket, one receiver: `runtime/SocketDispatcher.kt` blocks a `Dispatchers.IO` thread
-in the socket's receive (100 ms slices, a shutdown wakes it) and hands each datagram to the loop its connection ID names
+**In-process routing (0.3.0).** One socket, one receiver: `runtime/SocketDispatcher.kt` blocks a thread of its own
+(`UdpThreads.ofOneSocket`) in the socket's receive (100 ms slices, a shutdown wakes it) and hands each datagram to the loop its connection ID names
 (`endpoint/DispatchRoute.kt`, a sans-IO wrapper over `CidRoute.ownerLoop`; a long header naming no loop goes to
 `SipHash(group key, DCID) mod loops`, a short one to loop 0). The datagram is copied into that loop's ring of 512 slots,
 written by the receiver and read by the loop with no lock and no allocation per datagram; a full ring drops and counts
@@ -290,7 +316,8 @@ caller's socket under one lock; `EndpointLoop` is unchanged but for recognising 
 CONNECTION_CLOSEs. A receive failure fails every inbox of that socket, so the loops react as to a socket of their own: the
 main socket's failure ends the group, a preferred-address socket's takes the preferred address down group-wide. A
 Stateless Reset names no ID of ours: the loops record their connections' peer reset tokens in one `ResetTokenIndex`, and
-a datagram ending with one goes to its loop (RFC 9000 section 10.3.1). After each receive round the receiver drains the
+a datagram ending with one goes to its loop (RFC 9000 section 10.3.1). A group with a socket per loop has the index too:
+the kernel hands a reset to any loop's socket, and that loop copies it to the one with the token. After each receive round the receiver drains the
 socket's ICMP Packet Too Big ring (Linux, Android) and offers each message to every loop, which validates the quote
 against its own connections. The preferred-address sockets are shared the same way. Plain
 Darwin and Windows alternatives were not taken: separate ports with `preferred_address` (the handshake still lands on
@@ -426,14 +453,16 @@ order were cross-checked with msquic `src/platform/datapath_winuser.c`.
 
 RFC 9000 section 10.1 restarts the idle timer "when a packet from its peer is received and processed successfully". A
 process frozen past a connection's idle deadline wakes with the timer overdue and the peer's datagrams waiting in the
-socket, or in a receive on a `Dispatchers.IO` thread that has not handed them back; fired first, the timer closed the
+socket, or in a receive on its own thread that has not handed them back; fired first, the timer closed the
 connection. Every socket of the library therefore implements the internal `QueuedReceive`: `receiveQueued` takes what is
 queued without waiting (`ksl_udp_recv` with a zero timeout; the non-blocking `DatagramChannel`; the shared socket's
 per-loop ring; ktor-network's channel), and `interruptReceive` ends a receive in flight (the NIO selector's `wakeup`, the
 ring's signal, a select clause beside ktor-network's channel, and on `ksl` a flag looked at between the 100 ms wait
 slices). The endpoint loop holds a connection whose idle deadline passed, with all its timers, until each receiver ran a
 drain round (at most 64 datagrams) begun after the hold, and processed it; then the idle timer decides
-(`runtime/EndpointLoop.idle.kt`).
+(`runtime/EndpointLoop.idle.kt`). The time the device slept is charged to the idle and
+keep-alive timers (`BootClock`, [ADR-0003](0003-ksl-single-c-shim.md)), so a sleep past the deadline is such a wake-up
+too; every other deadline, and what loss recovery measures, stays on the time awake.
 
 The receiver itself drains, on the loop's thread, after its receive in flight returned: the socket keeps a single reader,
 which `ksl_udp` requires (one receiving thread; the GRO scratch and its leftover segments belong to it), and no datagram

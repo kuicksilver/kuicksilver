@@ -44,6 +44,8 @@ import io.kuicksilver.ktor.network.http1.contentLengthOf
 import io.kuicksilver.ktor.network.http1.decodeChunkedBody
 import io.kuicksilver.ktor.network.http1.transferCodingsOf
 import io.kuicksilver.ktor.network.stopWriterBeforeClose
+import io.kuicksilver.ktor.server.hasSplitWebSocketLists
+import io.kuicksilver.ktor.server.joinWebSocketLists
 import io.kuicksilver.tls.completedWithin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -102,6 +104,11 @@ internal class H1Connection(
     val output: ByteWriteChannel,
     val remoteAddress: H1Address?,
     val localAddress: H1Address?,
+    /**
+     * Whether the transport asks for the connection to end soon (a TLS session with few records left, RFC 9325 section 4.4):
+     * the next response head says `Connection: close` (RFC 9112 section 9.6), and the client goes on with a new connection.
+     */
+    val windingDown: () -> Boolean = { false },
 ) {
     /**
      * Set when the pipeline ended because the client took nothing of a response for the send-stall deadline: its close
@@ -528,7 +535,8 @@ internal class RequestFraming private constructor(
  * [checkRequestHead]: values that start with obs-text Ktor's parser takes for whitespace and strips, and values that are
  * not UTF-8, byte for byte as ISO-8859-1 where Ktor's parser put U+FFFD), and without
  * Upgrade in an HTTP/1.0 request: a server MUST ignore it there (RFC 9110 section 7.8), and MUST NOT send the 101 an
- * upgrade would bring to an HTTP/1.0 client (section 15.2). Every reader of a request field in the engine and the
+ * upgrade would bring to an HTTP/1.0 client (section 15.2); a WebSocket upgrade's list fields the client split are one
+ * ([joinWebSocketLists]). Every reader of a request field in the engine and the
  * application reads this.
  */
 internal fun requestFields(
@@ -537,8 +545,10 @@ internal fun requestFields(
     version: HttpProtocolVersion?,
 ): Headers {
     val parsed = CIOHeaders(request.headers)
-    val dropUpgrade = version == HttpProtocolVersion.HTTP_1_0 && parsed.contains("Upgrade")
-    if (kept.isEmpty() && !dropUpgrade) return parsed
+    val upgrade = parsed.contains("Upgrade")
+    val dropUpgrade = version == HttpProtocolVersion.HTTP_1_0 && upgrade
+    val joinLists = upgrade && hasSplitWebSocketLists(parsed)
+    if (kept.isEmpty() && !dropUpgrade && !joinLists) return parsed
     // names() lists each spelling of a name (`X-A`, `x-a`), getAll() ignores case: one pass per name
     val seen = HashSet<String>()
     // one look-up per value, whatever the number of kept values (their names are lower case already)
@@ -553,6 +563,7 @@ internal fun requestFields(
                 val lower = name.lowercase()
                 for ((index, value) in values.withIndex()) append(name, keptAt[lower to index] ?: value)
             }
+            if (joinLists) joinWebSocketLists(this)
         }.build()
 }
 
@@ -1006,7 +1017,8 @@ private fun CoroutineScope.serveH1Requests(
                                 upgraded,
                                 upgradeInput = upgradeInput,
                                 closing = {
-                                    draining?.isCompleted == true || bodyTimedOut.isCompleted || body?.endsConnectionAtResponse() == true
+                                    draining?.isCompleted == true || connection.windingDown() || bodyTimedOut.isCompleted ||
+                                        body?.endsConnectionAtResponse() == true
                                 },
                                 continueSent = continueSent,
                                 endsConnection = endsConnection,
@@ -1391,20 +1403,6 @@ private val BAD_REQUEST_BODY = "Bad Request".encodeToByteArray()
 internal fun httpDateNow(): String = HTTP_DATE.now()
 
 private val HTTP_DATE = HttpDateCache { getTimeMillis() }
-
-/**
- * For a response without content (a HEAD response, a 304): drops the `Content-Length: 0` Ktor appends for the empty
- * content when the application set a length of its own before it. RFC 9110 section 8.6: a server MUST NOT send
- * Content-Length in a response to HEAD, or in a 304, "unless its field value equals the decimal number of octets that
- * would have been sent in the content of a response" to the GET, or in a 200 to the same request; that is the
- * application's value, never Ktor's "0" next to it. Shared by HTTP/1.1, HTTP/2 and HTTP/3.
- */
-internal fun HeadersBuilder.dropKtorsEmptyLengthNextToTheApplications() {
-    val lines = getAll(io.ktor.http.HttpHeaders.ContentLength) ?: return
-    if (lines.size < 2 || lines.last().trim() != "0") return
-    remove(io.ktor.http.HttpHeaders.ContentLength)
-    for (line in lines.dropLast(1)) append(io.ktor.http.HttpHeaders.ContentLength, line)
-}
 
 /**
  * The Date field value for the time [clock] gives (milliseconds since the epoch), formatted once per second: IMF-fixdate

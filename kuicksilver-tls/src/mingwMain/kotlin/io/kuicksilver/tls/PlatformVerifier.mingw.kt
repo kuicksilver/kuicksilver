@@ -27,9 +27,6 @@ import kotlinx.cinterop.toCPointer
 import kotlinx.cinterop.toCValues
 import kotlinx.cinterop.value
 import kotlinx.cinterop.wcstr
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
-import kotlinx.coroutines.withContext
 import platform.posix.memset
 import platform.windows.AUTHTYPE_CLIENT
 import platform.windows.AUTHTYPE_SERVER
@@ -80,8 +77,9 @@ import platform.windows.szOID_PKIX_KP_SERVER_AUTH
 internal actual val platformTrustViaOpenSsl: Boolean = false
 
 /**
- * Windows: CryptoAPI, the verifier Schannel and browsers on Windows use (ADR-0011). Runs on [Dispatchers.IO] because chain
- * building may fetch missing intermediates (AIA) and the leaf's revocation status over the network.
+ * Windows: CryptoAPI, the verifier Schannel and browsers on Windows use (ADR-0011). It blocks its thread: chain building may
+ * fetch missing intermediates (AIA) and the leaf's revocation status over the network, and nothing can interrupt it. So
+ * [Verification] asks it [detached] from the handshake, whose deadline does not wait for it.
  */
 internal actual object PlatformVerifier {
     actual suspend fun evaluate(
@@ -89,7 +87,7 @@ internal actual object PlatformVerifier {
         host: HostName,
         role: TlsRole,
         offline: Boolean,
-    ): PlatformVerdict = withContext(Dispatchers.IO) { WindowsTrust.evaluate(chain, host, role, offline = offline) }
+    ): PlatformVerdict = WindowsTrust.evaluate(chain, host, role, offline = offline)
 }
 
 /**
@@ -99,8 +97,9 @@ internal actual object PlatformVerifier {
  * 1. the presented certificates go into an in-memory store; the leaf's context comes from that store, the rest are the
  *    intermediates `CertGetCertificateChain` may use (it can also fetch missing ones through AIA, as browsers do);
  * 2. the chain is built for the extended key usage of the peer's role (`serverAuth` for a server, `clientAuth` for a
- *    client; a certificate without the extension allows any use) with the leaf's revocation checked, network fetches
- *    bounded by [URL_TIMEOUT_MS] in total; for a name ECH hid (`offline`) nothing is fetched, only cached URLs and
+ *    client; a certificate without the extension allows any use) with the leaf's revocation checked, its
+ *    retrievals (OCSP, CRL) bounded by [URL_TIMEOUT_MS] in total, those of missing intermediates (AIA) by Windows' own
+ *    limits alone; for a name ECH hid (`offline`) nothing is fetched, only cached URLs and
  *    revocation answers are used (`CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL`, `CERT_CHAIN_REVOCATION_CHECK_CACHE_ONLY`), so an
  *    uncached status is unknown (soft fail, below);
  * 3. `CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL)` decides, with the reference identifier as the server name
@@ -113,7 +112,11 @@ internal actual object PlatformVerifier {
  * (which still falls back to the subject CN when no SAN is present) can only make the decision stricter.
  */
 internal object WindowsTrust {
-    /** Total time (milliseconds) chain building may spend on AIA and revocation retrieval for one verification. */
+    /**
+     * Total time (milliseconds) one verification may spend on revocation retrieval (`dwUrlRetrievalTimeout` under
+     * `CERT_CHAIN_REVOCATION_ACCUMULATIVE_TIMEOUT`: "the cumulative timeout across all revocation URL retrievals"). It does not
+     * cover the retrieval of intermediates.
+     */
     private const val URL_TIMEOUT_MS = 10_000u
 
     /** `CERT_STORE_PROV_MEMORY` and `CERT_CHAIN_POLICY_SSL` are `(LPCSTR)` integer constants, which cinterop does not bind. */

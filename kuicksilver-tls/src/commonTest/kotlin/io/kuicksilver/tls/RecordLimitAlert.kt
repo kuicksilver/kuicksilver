@@ -1,14 +1,20 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.tls
 
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
+import io.kuicksilver.native.Ksl
+import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.IOException
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -49,8 +55,74 @@ internal fun recordLimitEndsWithInternalError(lowerRecordLimit: (ssl: Long, reco
             while (cause != null && cause !is TlsException.AlertReceived) cause = cause.cause
             assertEquals(80, cause?.code, "the client saw $seen, not internal_error")
             assertTrue(s.abortOutput(IOException("the stream failed at the record limit")), "the session counts as alerted")
+            assertFalse(s.recordLimitNear.isCompleted, "a TLS 1.3 session has KeyUpdate: nothing is wound down")
         } finally {
             c.close()
             s.close()
         }
     }
+
+/**
+ * RFC 9325 section 4.4: "When a sender is approaching CL, the implementation SHOULD initiate a new handshake". A TLS 1.2
+ * session cannot replace its keys, so [TlsConnection.recordLimitNear] completes while an eighth of the records is left, for
+ * the protocol above to move to a new connection, and what is written after it still goes out.
+ */
+internal fun recordLimitNearIsToldBeforeTheLimit(lowerRecordLimit: (ssl: Long, records: Long) -> Unit): Unit =
+    runBlocking {
+        KslLoader.ensureLoaded()
+        val pair = ChannelPair()
+        val accepted =
+            async { TlsConnection.server(pair.serverIn, pair.serverOut, TcpFixtures.server { versions = TlsVersions.Tls12And13 }) }
+        val ctx = Ksl.ctxNew(KslConst.CLIENT)
+        try {
+            Ksl.ctxSetAlpn(ctx, byteArrayOf(2, 'x'.code.toByte(), '1'.code.toByte()))
+            Ksl.ctxSetOption(ctx, KslConst.OPT_MIN_VERSION, KslConst.TLS1_2)
+            Ksl.ctxSetOption(ctx, KslConst.OPT_MAX_VERSION, KslConst.TLS1_2)
+            Ksl.ctxSetOption(ctx, KslConst.OPT_VERIFY_MODE, KslConst.VERIFY_NONE)
+            Ksl.ctxFreeze(ctx)
+            val ssl = Ksl.sslNew(ctx, KslConst.MODE_TCP)
+            try {
+                assertEquals(KslConst.OK, withTimeout(10.seconds) { rawHandshake(ssl, pair.clientIn, pair.clientOut) })
+                val s = withTimeout(10.seconds) { accepted.await() }
+                try {
+                    assertEquals(TlsVersion.Tls12, s.protocolVersion)
+                    s.withSslForTest { lowerRecordLimit(it, 80) }
+
+                    // one record a byte: the raw client has decrypted it before the next one is written
+                    suspend fun record(value: Int) {
+                        s.output.writeFully(byteArrayOf(value.toByte()), 0, 1)
+                        s.output.flush()
+                        assertEquals(value.toByte(), withTimeout(10.seconds) { rawReadByte(ssl, pair.clientIn) }, "record $value")
+                    }
+                    for (i in 1..60) record(i)
+                    assertFalse(s.recordLimitNear.isCompleted, "a quarter of the records is left")
+                    for (i in 61..75) record(i)
+                    withTimeout(10.seconds) { s.recordLimitNear.join() }
+                    for (i in 76..78) record(i)
+                } finally {
+                    s.close()
+                }
+            } finally {
+                Ksl.sslFree(ssl)
+            }
+        } finally {
+            Ksl.ctxFree(ctx)
+        }
+    }
+
+private suspend fun rawReadByte(
+    ssl: Long,
+    input: io.ktor.utils.io.ByteReadChannel,
+): Byte {
+    val buf = ByteArray(4096)
+    val plain = ByteArray(1)
+    while (true) {
+        val n = Ksl.tcpRead(ssl, plain, 0, 1)
+        if (n == 1) return plain[0]
+        check(n == -KslConst.WANT_READ) { "tcpRead answered $n" }
+        val got = input.readAvailable(buf, 0, buf.size)
+        check(got >= 0) { "the server ended the connection" }
+        var off = 0
+        while (off < got) off += Ksl.tcpFeed(ssl, buf, off, got - off)
+    }
+}

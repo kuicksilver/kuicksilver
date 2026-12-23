@@ -259,7 +259,7 @@ public class EndpointCore internal constructor(
             if (now - e.at > EARLY_PENDING_TTL) continue
             val buf = PacketBuffer.of(e.bytes)
             try {
-                deliver(core, buf, e.bytes.size, e.from, e.ecn, now, local = e.local)
+                deliver(core, buf, e.bytes.size, e.from, e.ecn, now, local = e.local, arrivedAt = e.at)
             } finally {
                 buf.close()
             }
@@ -275,6 +275,9 @@ public class EndpointCore internal constructor(
 
     /** The address of the slot [acquire][io.kuicksilver.quic.endpoint.ConnectionSlots.acquire]d for the Initial being admitted, until a connection takes it. */
     internal var pendingSlot: AddressClass.IpKey? = null
+
+    /** When the logger was last told that a connection could not be set up ([setupFailed]). */
+    internal var setupFailureWarned: TimeMark = TimeMark.NEVER
     internal var statelessResets = 0L
     internal var statelessRateLimited = 0L
     internal var retriesSent = 0L
@@ -318,7 +321,7 @@ public class EndpointCore internal constructor(
     }
 
     /**
-     * The address family the endpoint's socket cannot set DF for ([DfFamilyRestricted]): a client Initial from it is dropped
+     * The address family the endpoint's socket cannot set DF for ([DatagramIo.noDontFragmentFamily]): a client Initial from it is dropped
      * before any state (no Retry, no Version Negotiation), as nothing could answer it without DF (RFC 9000 section 14).
      */
     internal var noDfFamily: IpFamily? = null
@@ -442,9 +445,9 @@ public class EndpointCore internal constructor(
     internal var testHoldNewConnectionIds = false
 
     /**
-     * A loop group sharing one socket: the peers' reset tokens of every loop's connections, each with its loop, so the socket's
-     * receiver hands a Stateless Reset to the loop whose connection it ends (RFC 9000 section 10.3.1). Set before the core
-     * takes its first connection; null otherwise.
+     * A loop group: the peers' reset tokens of every loop's connections, each with its loop, so a Stateless Reset reaches the
+     * loop whose connection it ends (RFC 9000 section 10.3.1), whichever loop's socket it arrived on ([ownerLoop]) or
+     * through the receiver of the socket they share. Set before the core takes its first connection; null otherwise.
      */
     internal var peerResetTokens: io.kuicksilver.quic.endpoint.ResetTokenIndex? = null
 
@@ -489,7 +492,13 @@ public class EndpointCore internal constructor(
                 val i = route.issue(r, client = false)
                 when {
                     i.issuance == CidIssuance.SingleNoMigration && cids.localCount > 0 -> {
-                        if (!i.temporary) cids.stopIssuing() // spent; a reservation not stored skips this one only
+                        if (i.temporary) {
+                            // a reservation not stored: the missing IDs go out once nonces are reserved again
+                            cids.keepFillPending()
+                            issueRetry += core
+                        } else {
+                            cids.stopIssuing() // spent
+                        }
                         null
                     }
 
@@ -520,7 +529,7 @@ public class EndpointCore internal constructor(
                     CidIssuance.SingleNoMigration -> {
                         if (i.temporary) {
                             cids.keepReissuePending()
-                            reissueRetry += core
+                            issueRetry += core
                         } else {
                             cids.stopIssuing()
                         }
@@ -683,7 +692,8 @@ public class EndpointCore internal constructor(
     }
 
     /**
-     * The loop that owns the connection a datagram belongs to, from its DCID in our format ([CidRoute.ownerLoop]: the routing
+     * The loop that owns the connection a datagram belongs to: another loop with a connection whose peer's reset token ends the
+     * datagram (a Stateless Reset, RFC 9000 section 10.3: its connection ID is random), else from its DCID in our format ([CidRoute.ownerLoop]: the routing
      * byte, or with a QUIC-LB configuration the loop the ID hashes to), or -1: a client endpoint, a DCID
      * not in our format, or a long header naming this loop or no loop of the group (an Initial is then admitted where it lands). The endpoint runtime forwards a datagram whose owner is another
      * loop: a flow the kernel hashed onto this socket after a rebind, or the answer to a group's client connection ([connect]),
@@ -693,11 +703,20 @@ public class EndpointCore internal constructor(
         data: PacketBuffer,
         length: Int,
     ): Int {
-        if (config.server == null || !PacketHeaderCodec.parse(data, 0, length, cidLength, hv)) return -1
+        if (config.server == null) return -1
+        val reset = resetOwner(data, length)
+        if (reset >= 0) return reset
+        if (!PacketHeaderCodec.parse(data, 0, length, cidLength, hv)) return -1
         val owner = route.ownerLoop(data, hv.dcidOff, hv.dcidLen)
         if (hv.type != PacketType.OneRtt) return if (routedElsewhere(owner)) owner else -1
         return owner
     }
+
+    /** The other loop of the group with a connection whose peer's reset token ends the datagram, or -1 ([peerResetTokens]). */
+    private fun resetOwner(
+        data: PacketBuffer,
+        length: Int,
+    ): Int = peerResetTokens?.loopOf(data, length, except = loopIndex) ?: -1
 
     /** In a group, connection IDs of client connections carry the routing byte too ([connect]), not only those of server connections. */
     private val grouped: Boolean get() = config.loops > 1
@@ -752,6 +771,7 @@ public class EndpointCore internal constructor(
         if (!PacketHeaderCodec.parse(data, 0, length, cidLength, hv)) {
             // RFC 9000 section 10.3: a reset may come in another version's long header that v1 cannot parse
             statelessResetFor(data, length, from, now)?.let { return it }
+            if (resetOwner(data, length) >= 0) return null // the group forwards it (ownerLoop)
             droppedUndecryptable++
             return null
         }
@@ -772,6 +792,7 @@ public class EndpointCore internal constructor(
         // incoming datagram either cannot be associated with a connection or cannot be decrypted", section 10.3.1)
         if (socket == PREFERRED_SOCKET) {
             statelessResetFor(data, length, from, now)?.let { return it }
+            if (resetOwner(data, length) >= 0) return null // the group forwards it (ownerLoop)
             droppedStateless++
             return null
         }
@@ -784,8 +805,10 @@ public class EndpointCore internal constructor(
         }
         // RFC 9000 section 10.3: an unknown DCID is either a Stateless Reset for one of our connections to that peer (any header
         // form: "endpoints MUST treat any packet ending in a valid stateless reset token as a Stateless Reset"), or, in a short
-        // header, a reason to send one
+        // header, a reason to send one. In a group it may be for another loop's connection: the group forwards it by the token
+        // (ownerLoop), whatever the random bytes in its place of a DCID look like here
         statelessResetFor(data, length, from, now)?.let { return it }
+        if (resetOwner(data, length) >= 0) return null
         if (hv.type != PacketType.OneRtt && grouped && routedElsewhere(route.ownerLoop(data, hv.dcidOff, hv.dcidLen))) {
             return null
         } // another loop's: the group forwards it (ownerLoop)
@@ -872,8 +895,11 @@ public class EndpointCore internal constructor(
 
     /**
      * Decides up to [max] queued client Initials: a duplicate of a connection created meanwhile is routed to it;
-     * a forged or expired Retry token is refused with INVALID_TOKEN; a full accept queue is refused with CONNECTION_REFUSED;
-     * the hard limits `maxConnections` and `maxConnectionsPerIp` drop; then [QuicEndpointConfig.Builder.admission] decides. Returns the number of connections created.
+     * a forged or expired Retry token is refused with INVALID_TOKEN; a full accept queue, `maxConnections` and
+     * `maxConnectionsPerIp` refuse with CONNECTION_REFUSED; then [QuicEndpointConfig.Builder.admission] decides, and a client it
+     * allows gets a Retry for one of the last places of the two limits unless a token proved its address. Returns the number of connections created.
+     * A connection that cannot be set up (its TLS session, its keys) costs its own Initial, refused with CONNECTION_REFUSED:
+     * the call goes on with the next one and never throws for it.
      * The runtime calls it after every receive batch; what it leaves waits for the next one.
      */
     public fun processPending(
@@ -881,7 +907,7 @@ public class EndpointCore internal constructor(
         max: Int = 64,
     ): Int {
         noteClock(now)
-        retryPendingReissues()
+        retryPendingIssues()
         val q = queue ?: return 0
         if (q.size == 0) return 0
         // one scan per batch, not per attempt: handshakes in flight and the bytes they hold
@@ -910,6 +936,9 @@ public class EndpointCore internal constructor(
                         created++
                         inflight++
                     }
+                } catch (t: Throwable) {
+                    // sans-IO and not suspending: a CancellationException here came out of code the attempt calls, as in [deliver]
+                    setupFailed(e, t, now)
                 } finally {
                     q.recycle(e)
                 }
@@ -934,15 +963,16 @@ public class EndpointCore internal constructor(
         now: TimeMark,
         socket: PathId = PathId.Initial,
         local: InetSocketAddress? = rxLocal,
+        arrivedAt: TimeMark = now,
     ) {
         markDirty(core)
         try {
-            core.handleDatagram(data, length, from, ecn, now, socket, local)
+            core.handleDatagram(data, length, from, ecn, now, socket, local, arrivedAt)
         } catch (
             e: Throwable,
         ) {
             // sans-IO and not suspending: a CancellationException here came out of code the connection calls (a crypto provider)
-            core.failInternal(e)
+            core.failInternal(e, now)
         }
     }
 
@@ -975,23 +1005,32 @@ public class EndpointCore internal constructor(
     /** The QUIC-LB configuration change ([QuicLbState.generation]) this loop's connections were last moved to. */
     private var lbGeneration = 0L
 
-    /** Server connections whose QUIC-LB configuration change waits for a nonce reservation that could not be stored. */
-    private val reissueRetry = LinkedHashSet<ConnectionCore>()
+    /**
+     * Server connections that wait for a nonce reservation that could not be stored: with a QUIC-LB configuration change to
+     * send, or with fewer IDs than the peer takes ([io.kuicksilver.quic.core.ConnectionIdManager.retryPendingIssue]).
+     */
+    private val issueRetry = LinkedHashSet<ConnectionCore>()
 
     /**
      * Once per receive batch: the route's reservation may try a failed store again (at most one a batch), and the waiting
-     * configuration changes go out once nonces are reserved; while none are, nothing is drawn for them.
+     * configuration changes and missing IDs go out once nonces are reserved; while none are, nothing is drawn for them.
      */
-    private fun retryPendingReissues() {
+    private fun retryPendingIssues() {
         route.tick() // every loop: the back-off is scaled by the group's size, so a quiet loop 0 cannot stall the retries
         // a change this loop has not moved its connections to (the group's fan-out missed it): now (section 3.1)
         lb?.let { if (it.generation != lbGeneration) reissueForLoadBalancer() }
-        if (reissueRetry.isEmpty() || !route.canIssueRoutable()) return
-        val it = reissueRetry.iterator()
-        while (it.hasNext()) {
+        if (issueRetry.isEmpty()) return
+        val it = issueRetry.iterator()
+        while (it.hasNext() && route.canIssueRoutable()) { // asked for each: the ones before may have drawn the last nonce
             val c = it.next()
-            if (!c.cids.retryPendingReissue()) it.remove() else continue
-            markDirty(c)
+            if (c.state == ConnectionState.Closing || c.state == ConnectionState.Draining || c.state == ConnectionState.Closed) {
+                it.remove() // it needs no more IDs
+                continue
+            }
+            val before = c.cids.localCount
+            val waits = c.cids.retryPendingIssue() // still refused, it adds itself to the set again: it is in it, no change
+            if (!waits) it.remove()
+            if (!waits || c.cids.localCount != before) markDirty(c)
         }
     }
 
@@ -1193,7 +1232,7 @@ public class EndpointCore internal constructor(
             core.cids.peerTokens = null
             core.cids.forEachPeerToken(sink::removed)
         }
-        reissueRetry.remove(core)
+        issueRetry.remove(core)
         if (core.leftOriginalAddress) for (cid in core.registeredCids) rememberLeftAddress(cid, core)
         registry.removeAll(core)
         connections.remove(core)

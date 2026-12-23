@@ -443,6 +443,11 @@ internal class Http3StreamImpl(
         (writer as? ResponseWriterImpl)?.awaitAcknowledged(bytes)
     }
 
+    /** [ResponseWriterImpl.awaitFinSent] of this stream's writer; returns at once for a writer of another kind. */
+    internal suspend fun awaitFinSent() {
+        (writer as? ResponseWriterImpl)?.awaitFinSent()
+    }
+
     override var priority: StreamPriority
         get() = st.priority
         set(v) {

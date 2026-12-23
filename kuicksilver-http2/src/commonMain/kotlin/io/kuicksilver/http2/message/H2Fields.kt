@@ -52,19 +52,26 @@ internal object H2Fields {
     /**
      * null when [v] is a valid field value, else the reason. RFC 9113 section 8.2.1 forbids NUL, LF and CR and leading or
      * trailing whitespace (SP, HTAB) and lets a recipient treat any other value outside RFC 9110 section 5.5's grammar as
-     * malformed: as the HTTP/3 copy, every control character but HTAB, DEL and anything above U+00FF (field values are
-     * octets; a wider char would be truncated to its low byte on the wire).
+     * malformed: as the HTTP/3 copy, every control character but HTAB, and DEL. A character outside ASCII is obs-text there:
+     * allowed, and sent as UTF-8 ([fieldOctets]), which an unpaired surrogate has not.
      */
     fun checkValue(v: String): String? {
         for (c in v) {
             if ((c < ' ' && c != '\t') || c == '\u007F') return "control character 0x${c.code.toString(16).padStart(2, '0')} in field value"
-            if (c.code > 0xFF) return "character U+${c.code.toString(16).uppercase()} outside ISO-8859-1 in field value"
         }
+        if (v.hasUnpairedSurrogate()) return "an unpaired surrogate in field value"
         if (v.isNotEmpty() && (v.first() == ' ' || v.first() == '\t' || v.last() == ' ' || v.last() == '\t')) {
             return "leading or trailing whitespace in field value"
         }
         return null
     }
+
+    /**
+     * null when [v] is a valid value of a pseudo-header field, else the reason: [checkValue], and nothing above U+00FF. The
+     * control data is not text the application chose (a path is percent-encoded): no octets are made of a wider character.
+     */
+    fun checkPseudoValue(v: String): String? =
+        checkValue(v) ?: v.firstOrNull { it.code > 0xFF }?.let { "character U+${it.code.toString(16).uppercase()} in field value" }
 
     private const val SUB_DELIMS = "!$&'()*+,;="
 
@@ -98,7 +105,7 @@ internal object H2Fields {
         return true
     }
 
-    /** What is inside the brackets of an IP-literal (RFC 3986 section 3.2.2, RFC 6874 zones): see the HTTP/3 copy. */
+    /** What is inside the brackets of an IP-literal (RFC 3986 section 3.2.2, without a zone): see the HTTP/3 copy. */
     private fun isIpLiteralBody(s: String): Boolean {
         if (s.startsWith('v') || s.startsWith('V')) {
             val dot = s.indexOf('.')
@@ -106,18 +113,48 @@ internal object H2Fields {
             val rest = s.substring(dot + 1)
             return rest.isNotEmpty() && rest.all { isUnreservedOrSubDelim(it) || it == ':' }
         }
-        val zone = s.indexOf('%')
-        val address = if (zone < 0) s else s.substring(0, zone)
-        if (':' !in address || !address.all { isHex(it) || it == ':' || it == '.' }) return false
-        if (zone < 0) return true
-        val id = s.substring(zone)
-        return id.startsWith("%25") && id.length > 3 && isRegName(id.substring(3), colon = false) &&
-            id.substring(3).none { it in SUB_DELIMS }
+        return isIpv6(s)
+    }
+
+    /** IPv6address (RFC 3986 section 3.2.2): eight 16-bit pieces, `::` once for a run of zero pieces, an IPv4 tail allowed. */
+    private fun isIpv6(s: String): Boolean {
+        val gap = s.indexOf("::")
+        if (gap >= 0 && s.indexOf("::", gap + 1) >= 0) return false
+        val pieces =
+            if (gap < 0) {
+                pieces(s, last = true)
+            } else {
+                val left = if (gap == 0) 0 else pieces(s.substring(0, gap), last = false)
+                val right = if (gap + 2 == s.length) 0 else pieces(s.substring(gap + 2), last = true)
+                if (left < 0 || right < 0) -1 else left + right
+            }
+        return if (gap < 0) pieces == 8 else pieces in 0..7
+    }
+
+    /** The 16-bit pieces `h16 *( ":" h16 )` spells, with an IPv4 address for its last two when it is the address's [last] part; -1 when invalid. */
+    private fun pieces(
+        s: String,
+        last: Boolean,
+    ): Int {
+        val groups = s.split(':')
+        val ipv4 = last && '.' in groups.last()
+        if (ipv4 && !isIpv4(groups.last())) return -1
+        val hex = if (ipv4) groups.dropLast(1) else groups
+        if (!hex.all { it.length in 1..4 && it.all(::isHex) }) return -1
+        return hex.size + if (ipv4) 2 else 0
+    }
+
+    /** IPv4address (RFC 3986 section 3.2.2): four dec-octets, without leading zeros. */
+    private fun isIpv4(s: String): Boolean {
+        val octets = s.split('.')
+        return octets.size == 4 &&
+            octets.all { o -> o.length in 1..3 && o.all { it in '0'..'9' } && (o.length == 1 || o[0] != '0') && o.toInt() <= 255 }
     }
 
     /**
      * null when [a] is an RFC 3986 authority, `[ userinfo "@" ] host [ ":" port ]`, else the reason: the syntax `:authority`
      * and `host` carry (RFC 9113 section 8.3.1, RFC 9110 section 7.2). [userinfo]: the scheme allows userinfo;
+     * the port is any number of digits up to 65535, an IPv6 address has no zone (see the HTTP/3 copy);
      * [hostRequired]: the host may not be empty (http, https, CONNECT); [portRequired]: the authority-form of CONNECT.
      */
     fun checkAuthority(
@@ -145,8 +182,10 @@ internal object H2Fields {
         if (hostEnd == a.length) return if (portRequired) "no port" else null
         if (a[hostEnd] != ':') return "invalid character after the host"
         val port = a.substring(hostEnd + 1)
-        if (port.length > 5 || !port.all { it in '0'..'9' } || (port.isNotEmpty() && port.toInt() > 65_535)) return "invalid port"
-        if (portRequired && (port.isEmpty() || port.toInt() == 0)) return "no port"
+        if (!port.all { it in '0'..'9' }) return "invalid port"
+        val significant = port.trimStart('0') // `port = *DIGIT` (RFC 3986 section 3.2.3): any number of zeros before it
+        if (significant.length > 5 || (significant.length == 5 && significant.toInt() > 65_535)) return "invalid port"
+        if (portRequired && significant.isEmpty()) return "no port"
         return null
     }
 
@@ -227,10 +266,13 @@ internal class H2Request(
 
 /** A response's status (RFC 9113 section 8.3.2) and its regular fields. */
 internal class H2Response(
+    /** 100..599: the [receivedStatus], or 500 for one outside it. */
     val status: Int,
     val fields: List<Pair<String, String>>,
     /** The `content-length`, -1 without one. */
     val contentLength: Long,
+    /** The three digits as the server sent them. */
+    val receivedStatus: Int = status,
 )
 
 /** Pseudo-header rules of RFC 9113 sections 8.3.1-8.3.2, 8.5 (CONNECT) and RFC 8441 section 4 (Extended CONNECT). */
@@ -250,7 +292,7 @@ internal object H2Messages {
                 if (regular.isNotEmpty()) throw MalformedMessage("pseudo-header $n after regular fields")
                 if (n !in REQUEST_PSEUDO) throw MalformedMessage("pseudo-header $n not allowed in a request")
                 if (n in pseudo) throw MalformedMessage("duplicate $n")
-                H2Fields.checkValue(v)?.let { throw MalformedMessage("$it in $n") }
+                H2Fields.checkPseudoValue(v)?.let { throw MalformedMessage("$it in $n") }
                 pseudo[n] = v
             } else {
                 H2Fields.checkRegular(n, v, request = true)
@@ -353,13 +395,25 @@ internal object H2Messages {
             val hostEnd = if (v.startsWith("[")) v.indexOf(']') + 1 else v.indexOf(':').let { if (it < 0) v.length else it }
             if (hostEnd <= 0) return v
             val port = v.substring(hostEnd).removePrefix(":")
-            return v.substring(0, hostEnd) + ":" + port.ifEmpty { default ?: "" }
+            // `0443` is the port 443 (RFC 3986 section 3.2.3), `0` stays a port
+            return v.substring(0, hostEnd) + ":" + if (port.isEmpty()) default ?: "" else port.trimStart('0').ifEmpty { "0" }
         }
         return a == b || norm(a) == norm(b)
     }
 
-    /** A response field section (a client's view): `:status` only (section 8.3.2), three digits 100..599. */
-    fun parseResponse(fields: List<Pair<String, String>>): H2Response {
+    /**
+     * A response field section (a client's view): `:status` only (section 8.3.2), three digits. A code outside
+     * 100..599 is invalid, and "A client that receives a response with an invalid status code SHOULD process the response as
+     * if it had a 5xx (Server Error) status code" (RFC 9110 section 15): a 500, a 0xx too, which is no interim response.
+     * [connect]: the request was a CONNECT, whose 2xx has no content: "A client MUST ignore any Content-Length or Transfer-Encoding header
+     * fields received in a successful response to CONNECT" (RFC 9110 section 9.3.6), so its content-length is neither
+     * checked nor read, and stays among the fields as received. A transfer-encoding is malformed there too: it is a
+     * connection-specific field, which HTTP/2 does not carry (section 8.2.2).
+     */
+    fun parseResponse(
+        fields: List<Pair<String, String>>,
+        connect: Boolean = false,
+    ): H2Response {
         var status: String? = null
         val regular = ArrayList<Pair<String, String>>()
         for ((n, v) in fields) {
@@ -375,10 +429,11 @@ internal object H2Messages {
         }
         val s = status ?: throw MalformedMessage(":status missing")
         if (s.length != 3 || !s.all { it in '0'..'9' }) throw MalformedMessage("invalid :status '$s'")
-        val code = s.toInt()
-        if (code !in 100..599) throw MalformedMessage(":status $code out of range")
+        val received = s.toInt()
+        val code = if (received in 100..599) received else 500
+        if (connect && code in 200..299) return H2Response(code, regular, -1)
         val (checked, length) = H2Fields.checkContentLength(regular)
-        return H2Response(code, checked, length)
+        return H2Response(code, checked, length, received)
     }
 
     /** A trailer section: no pseudo-header fields (section 8.1), regular fields under the same rules. */

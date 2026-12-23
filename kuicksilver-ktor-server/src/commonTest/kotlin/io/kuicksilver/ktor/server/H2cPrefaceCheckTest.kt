@@ -4,16 +4,22 @@ package io.kuicksilver.ktor.server
 
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.availableForRead
+import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
+import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The client connection preface check of [H2cMode.WithHttp11] (RFC 9113 section 3.4): bounded, consumes nothing. */
@@ -69,5 +75,36 @@ class H2cPrefaceCheckTest {
             val empty = ByteChannel()
             empty.flushAndClose()
             assertFalse(empty.startsWithH2Preface())
+        }
+
+    /**
+     * An input that failed has nothing at once, whatever it failed with: a CancellationException there is the channel's
+     * (whoever cancelled it), not the caller's, which goes on to the reader that reports the failure.
+     */
+    @Test fun negative_aFailedInputHasNothingAtOnce() =
+        runTest {
+            for (cause in listOf(IOException("reset"), CancellationException("the reading job was cancelled"))) {
+                val ch = ByteChannel()
+                ch.writeFully(preface.copyOf(3))
+                ch.flush()
+                ch.cancel(cause)
+                assertFalse(ch.hasAtOnce(preface.size), "$cause")
+                assertFalse(ch.h2PrefaceAtOnce(), "$cause")
+            }
+        }
+
+    /** The caller's own cancellation still ends the check. */
+    @Test fun negative_aCancelledCallerIsNotToldThatNothingIsThere() =
+        runTest {
+            val ch = ByteChannel()
+            var answer: Boolean? = null
+            val caller =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    coroutineContext.cancel()
+                    answer = ch.hasAtOnce(1)
+                }
+            caller.join()
+            assertTrue(caller.isCancelled)
+            assertNull(answer)
         }
 }

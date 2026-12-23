@@ -105,4 +105,41 @@ class PtoProbeContentTest {
             assertEquals(data.size, (frames[stream] as TestFrame.Stream).data.size, "the whole range")
         }
     }
+
+    /** The same for a packet whose only content was the end of the stream: the probe carries the FIN, not a datagram in its place. */
+    @Test fun negative_probeCarriesALostFinBeforeDatagrams() {
+        val p = CorePair()
+        p.use { _ ->
+            assertTrue(p.handshake())
+            p.runUntil(300.milliseconds) { false }
+            val client = p.client
+            val id = client.openStream(bidi = false, StreamPriority.Default)
+            client.writeStream(id, ByteArray(10), 0, 10, false)
+            p.runUntil(300.milliseconds) { false } // the bytes are acknowledged
+            assertEquals(0L, client.stats.bytesInFlight)
+            p.filterToServer = { _, _ -> false }
+            client.writeStream(id, ByteArray(0), 0, 0, true)
+            p.step()
+            p.advance(1.milliseconds)
+            val pto = client.loss.ptoCount
+            // from the timeout on datagrams fill every packet to its last byte
+            client.datagramSender =
+                object : DatagramSender {
+                    override fun onTransmit(packet: DatagramPacketWriter) {
+                        while (packet.remaining > 0 &&
+                            client.loss.ptoCount > pto
+                        ) {
+                            packet.write(ByteArray(packet.remaining), 0, packet.remaining)
+                        }
+                    }
+                }
+            val sent = ArrayList<List<TestFrame>>()
+            p.filterToServer = { _, b ->
+                if (client.loss.ptoCount > pto) nullOneRttFrames(b)?.let { sent += it }
+                false
+            }
+            assertTrue(p.runUntil(5.seconds) { sent.isNotEmpty() }, "a probe left")
+            assertTrue(sent.first().any { it is TestFrame.Stream && it.id == id && it.fin }, "the first probe carries the FIN")
+        }
+    }
 }

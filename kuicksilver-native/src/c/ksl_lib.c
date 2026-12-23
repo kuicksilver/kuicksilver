@@ -1,8 +1,16 @@
 /* Copyright 2026 The Kuicksilver Authors
  * SPDX-License-Identifier: Apache-2.0 */
 /* Library lifecycle and the error model: errors are copied into the owning object inside the same call. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1 /* clock_gettime, CLOCK_BOOTTIME under -std=c11 on glibc */
+#endif
 #include "ksl_internal.h"
 #include <stdio.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 int ksl_system_openssl_version_ok(unsigned long num, unsigned max_major) {
     return num >= 0x30500000UL && (num >> 28) <= max_major;
@@ -46,6 +54,27 @@ const char *ksl_version(void) {
 }
 uint32_t ksl_abi_version(void) {
     return KSL_ABI_VERSION;
+}
+
+int64_t ksl_boot_nanos(void) {
+#ifdef _WIN32
+    /* the performance counter goes on through sleep and hibernation; whole seconds apart, so the product cannot overflow */
+    LARGE_INTEGER f, t;
+    if (!QueryPerformanceFrequency(&f) || !QueryPerformanceCounter(&t) || f.QuadPart <= 0)
+        return -1;
+    return t.QuadPart / f.QuadPart * 1000000000LL + t.QuadPart % f.QuadPart * 1000000000LL / f.QuadPart;
+#else
+#ifdef __APPLE__
+    const clockid_t id =
+        CLOCK_MONOTONIC_RAW; /* mach_continuous_time; CLOCK_UPTIME_RAW is the one that stops in sleep */
+#else
+    const clockid_t id = CLOCK_BOOTTIME; /* CLOCK_MONOTONIC plus the time suspended */
+#endif
+    struct timespec ts;
+    if (clock_gettime(id, &ts) != 0)
+        return -1;
+    return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+#endif
 }
 
 /* 32-bit cells: 64-bit atomics would need libatomic on some 32-bit Android ABIs; no build holds 2^31 live objects */

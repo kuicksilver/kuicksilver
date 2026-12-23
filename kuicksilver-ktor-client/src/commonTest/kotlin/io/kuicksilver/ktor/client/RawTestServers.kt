@@ -928,6 +928,8 @@ internal suspend fun rawH2Server(
     goAwayAfterFirst: kotlinx.coroutines.Deferred<Unit>? = null,
     // called as the first request's HEADERS arrive (with goAwayAfterFirst)
     onFirst: () -> Unit = {},
+    // the field section of the plain answers: `:status` 200 (HPACK static index 8)
+    answerHead: ByteArray = byteArrayOf(0x88.toByte()),
 ) = coroutineScope {
     val writeLock = kotlinx.coroutines.sync.Mutex()
 
@@ -1014,8 +1016,8 @@ internal suspend fun rawH2Server(
                 }
 
                 type == 1 && live -> {
-                    // :status 200, END_HEADERS | END_STREAM
-                    writeLock.withLock { output.writeFully(frame(1, 0x5, stream, byteArrayOf(0x88.toByte()))) }
+                    // END_HEADERS | END_STREAM
+                    writeLock.withLock { output.writeFully(frame(1, 0x5, stream, answerHead)) }
                     answered++
                 }
 

@@ -18,6 +18,7 @@ import io.kuicksilver.quic.Releaser
 import io.kuicksilver.quic.emit
 import io.kuicksilver.quic.endpoint.SipKey
 import io.kuicksilver.quic.withLiteralHost
+import io.kuicksilver.tls.awakeNanos
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -25,7 +26,6 @@ import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
-import kotlin.time.TimeSource
 
 /**
  * `QuicEndpointConfig.loops` endpoint loops on one port (docs/guide/quic.md, "Several loops on one port"): each has its own
@@ -65,14 +65,14 @@ internal class LoopGroup private constructor(
      * and key rotation, RFC 9000 section 8.1.3; the NEW_TOKEN replay register; the per-IP warning) compares marks taken on
      * different loops, which only means something on one origin. Taken before any loop is built.
      */
-    internal val clockOrigin: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow()
+    internal val clockOrigin: Long = awakeNanos()
 
     /** The client's session tickets, shared by every loop: `connect` picks loops round-robin (ADR-0015). */
     private val sessions = config.sessionCache ?: io.kuicksilver.tls.SessionCache()
     private val next = AtomicInt(0)
     override val localAddress: InetSocketAddress get() = loops[0].localAddress
 
-    /** The shared socket's family without DF, as every loop's inbox forwards it ([io.kuicksilver.quic.DfFamilyRestricted]). */
+    /** The shared socket's family without DF, as every loop's inbox forwards it. */
     @io.kuicksilver.annotations.ExperimentalKuicksilverApi
     override val noDontFragmentFamily: io.kuicksilver.quic.IpFamily? get() = loops[0].noDontFragmentFamily
 
@@ -143,32 +143,31 @@ internal class LoopGroup private constructor(
             val first = loops[0]
             // built off the loops (a nonce reservation's first store may fsync), switched to on loop 0
             val lb = first.core.lb ?: throw IllegalStateException("updateLoadBalancer needs an endpoint built with a loadBalancer")
-            // once committed on loop 0, the other loops' connections move too, even if the caller is cancelled meanwhile
             // once committed on loop 0, the other loops move their connections: here as a fast path, launched in the group's
-            // scope so the caller never waits on a stuck loop; a loop that misses it moves at its next receive batch anyway
+            // scope so the caller never waits on a stuck loop; a loop whose receive batch comes first moves them there
             // (EndpointCore.reissueForLoadBalancer, by the configuration's generation)
             applyLoadBalancer(lb, config, first) {
                 fanOutForTest =
                     lbScope.launch {
                         for (l in loops) {
                             if (l === first || l.closing) continue
-                            // posted to the loop; given up after the timeout (the task then does nothing when it finally
-                            // runs: that loop moves at its next receive batch). The wait is not on the loop's dispatcher,
-                            // so a stuck loop cannot hold it past the timeout
-                            val abandoned = kotlin.concurrent.atomics.AtomicInt(0)
+                            // posted to the loop, and waited for until the timeout. The wait is not on the loop's dispatcher, so
+                            // a stuck loop cannot hold it longer; the task still moves the connections when that loop runs
+                            // again (unless its receive batch did: once per change, by the generation), since a quiet
+                            // connection may see no datagram for long
                             val done = kotlinx.coroutines.CompletableDeferred<Unit>()
                             l.scope.launch {
-                                if (abandoned.compareAndSet(0, 2)) l.core.reissueForLoadBalancer()
+                                if (!l.closing) l.moveToLoadBalancer()
                                 done.complete(Unit)
                             }
                             if (kotlinx.coroutines.withTimeoutOrNull(fanOutTimeout) { done.await() } == null &&
-                                abandoned.compareAndSet(0, 1) &&
+                                !done.isCompleted &&
                                 !l.closing &&
                                 closingFlag.load() == 0 // a loop closing meanwhile never runs the task: no warning for it
                             ) {
                                 l.observer.logger.emit(io.kuicksilver.quic.LogLevel.Warn) {
                                     "QUIC-LB: loop ${l.index} did not take the configuration change within $fanOutTimeout; " +
-                                        "it moves its connections at its next receive batch"
+                                        "it moves its connections once it runs again"
                                 }
                             }
                         }
@@ -272,9 +271,21 @@ internal class LoopGroup private constructor(
         /** A preferred-address twin bound without the grant the main socket had (kernel mode needs it on every port). */
         internal const val NO_REUSEPORT = "loops > 1 needs SO_REUSEPORT, which this platform/socket does not grant"
 
-        /** No accelerated socket for a group: none here, or the system gave it no Don't Fragment (no DF, no QUIC). */
-        internal const val NO_ACCELERATED =
-            "loops > 1 needs the accelerated transport, which is unavailable here or got no Don't Fragment (RFC 9000 section 14)"
+        /**
+         * What a group on [at] fails with when [KslDatagramIo.open] gave it no socket and [refused] as the reason: an address
+         * that does not resolve is its own `IOException`, as a refused bind is; anything else (no accelerated socket in this
+         * process, no Don't Fragment, a `libksl` that cannot open the address as asked) is named in the message, since the
+         * group has no portable socket to fall back to.
+         */
+        private fun noSocket(
+            at: InetSocketAddress,
+            refused: Throwable?,
+        ): Throwable =
+            refused as? kotlinx.io.IOException
+                ?: UnsupportedOperationException(
+                    "loops > 1 needs the accelerated transport, which cannot serve $at: ${refused?.message ?: "no reason given"}",
+                    refused,
+                )
 
         suspend fun bind(
             local: InetSocketAddress,
@@ -289,40 +300,46 @@ internal class LoopGroup private constructor(
             }
             // the first socket logs through the endpoint's logger (a split socket's Info line, once per endpoint); its twins quietly
             var first = true
-            return bindWith(local, config) { at ->
+            return bindWith(
+                io.kuicksilver.quic.AddressLookup
+                    .bindAddress(local),
+                config,
+            ) { at ->
                 val logger = if (first) config.logger else io.kuicksilver.quic.KuicksilverLogger.None
                 first = false
-                KslDatagramIo.open(at, reusePort = true, logger = logger)?.let { SharedPortSocket(it, it.reusePortGranted) }
+                var refused: Throwable? = null
+                val io =
+                    KslDatagramIo.open(
+                        at,
+                        reusePort = true,
+                        logger = logger,
+                        refused = { refused = it },
+                        wildcardIpv4Only = config.wildcardIpv4Only,
+                    ) ?: throw noSocket(at, refused)
+                SharedPortSocket(io, io.reusePortGranted)
             }
         }
 
         /**
-         * [bind] over [open]. A first socket granted SO_REUSEPORT (Linux, Android) gets twins on its port, one per loop: the
-         * kernel balances. Without the grant (Darwin hands every datagram to one socket, Windows binds exclusively, a Linux
-         * seccomp filter refuses the option) no second socket is bound: the first one is shared in process ([bindDispatched]).
+         * [bind] over [open], which throws where it has no socket. A first socket granted SO_REUSEPORT (Linux, Android) gets
+         * twins on its port, one per loop: the kernel balances. Without the grant (Darwin hands every datagram to one socket,
+         * Windows binds exclusively, a Linux seccomp filter refuses the option) no second socket is bound: the first one is
+         * shared in process ([bindDispatched]).
          */
         internal suspend fun bindWith(
             local: InetSocketAddress,
             config: QuicEndpointConfig,
-            open: (InetSocketAddress) -> SharedPortSocket?,
+            open: (InetSocketAddress) -> SharedPortSocket,
         ): QuicEndpoint {
             require(config.loops > 1 && config.server != null)
             EndpointLoop.checkPayloadSize(config.server.quic)
-            val first = open(local) ?: throw UnsupportedOperationException(NO_ACCELERATED)
-            if (!first.reusePort) {
-                return bindDispatched(config, first.io) { at ->
-                    open(at)?.io ?: throw UnsupportedOperationException("accelerated transport unavailable for the preferred address $at")
-                }
-            }
+            val first = open(local)
+            if (!first.reusePort) return bindDispatched(config, first.io) { at -> open(at).io }
             val ios = ArrayList<io.kuicksilver.quic.DatagramIo>(config.loops)
             ios += first.io
             try {
                 val port = first.io.localAddress.port
-                while (ios.size <
-                    config.loops
-                ) {
-                    ios += open(local.withLiteralHost(port))?.io ?: throw UnsupportedOperationException("accelerated transport unavailable")
-                }
+                while (ios.size < config.loops) ios += open(local.withLiteralHost(port)).io
             } catch (e: Throwable) {
                 for (io in ios) io.close()
                 throw e
@@ -334,11 +351,7 @@ internal class LoopGroup private constructor(
                 repeat(config.loops) {
                     preferred +=
                         EndpointLoop.openPreferred(config, first.io.localAddress) { at ->
-                            val s =
-                                open(at)
-                                    ?: throw UnsupportedOperationException(
-                                        "accelerated transport unavailable for the preferred address $at",
-                                    )
+                            val s = open(at)
                             if (!s.reusePort) {
                                 s.io.close()
                                 throw UnsupportedOperationException(NO_REUSEPORT)
@@ -451,7 +464,7 @@ internal class LoopGroup private constructor(
                     allocate = allocate,
                     afterBuild = afterBuild,
                     // before any loop starts: every connection's peer reset tokens are known to the receivers from the first one
-                    eachBuilt = { it.core.peerResetTokens = resets },
+                    resets = resets,
                 )
             g.dispatchers = listOf(main) + others
             try {
@@ -476,12 +489,17 @@ internal class LoopGroup private constructor(
             for (l in preferred) for (p in l) r.release { p.close() }
         }
 
-        /** Builds every loop first, then starts them: a loop that receives before its peers exist would forward into nothing. [afterBuild] is a test hook. */
+        /**
+         * Builds every loop first, then starts them: a loop that receives before its peers exist would forward into nothing.
+         * [resets]: the peers' reset tokens of every loop's connections, for the loops and, in process, the sockets' receivers.
+         * [eachBuilt] and [afterBuild] are test hooks.
+         */
         internal suspend fun create(
             config: QuicEndpointConfig,
             ios: List<io.kuicksilver.quic.DatagramIo>,
             preferred: List<List<io.kuicksilver.quic.DatagramIo>> = emptyList(),
             allocate: (Int) -> PacketBuffer = PacketBuffer::allocate,
+            resets: io.kuicksilver.quic.endpoint.ResetTokenIndex? = null,
             eachBuilt: (EndpointLoop) -> Unit = {},
             afterBuild: suspend () -> Unit = {},
         ): LoopGroup {
@@ -522,6 +540,9 @@ internal class LoopGroup private constructor(
                 }
             val loops = ArrayList<EndpointLoop>(ios.size)
             try {
+                val peerResets =
+                    resets ?: io.kuicksilver.quic.endpoint
+                        .ResetTokenIndex(KslRandom.newSource())
                 for ((i, io) in ios.withIndex()) {
                     loops +=
                         EndpointLoop
@@ -537,7 +558,10 @@ internal class LoopGroup private constructor(
                                 preferred.getOrElse(i) { emptyList() },
                                 allocate,
                                 lb,
-                            ).also(eachBuilt)
+                            ).also {
+                                it.core.peerResetTokens = peerResets
+                                eachBuilt(it)
+                            }
                 }
                 afterBuild()
             } catch (e: Throwable) {

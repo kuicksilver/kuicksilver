@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client
 
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.annotations.KuicksilverDsl
 import io.kuicksilver.annotations.SecuritySensitive
+import io.kuicksilver.native.sharedSnapshot
 import io.kuicksilver.tls.HostName
 import io.kuicksilver.tls.PinScope
 import io.kuicksilver.tls.SpkiSha256
@@ -55,7 +57,16 @@ import io.kuicksilver.tls.TlsException
  */
 @KuicksilverDsl
 public class HostPinsConfig {
-    private val entries = LinkedHashMap<String, MutableSet<SpkiSha256>>()
+    /** The pins by canonical pattern; read by several connection setups at once from [share] on, and changed no more. */
+    private var entries: MutableMap<String, MutableSet<SpkiSha256>> = LinkedHashMap()
+
+    /** Tests: pins kept in [entries], a map of the test's own. */
+    internal constructor(entries: MutableMap<String, MutableSet<SpkiSha256>>) : this() {
+        this.entries = entries
+    }
+
+    /** No pins. */
+    public constructor()
 
     /**
      * Which certificates of the validated chain a pin may match, for every pattern: [PinScope.Leaf] (the default, as
@@ -125,8 +136,13 @@ public class HostPinsConfig {
         return out
     }
 
-    /** Any one pattern's pins, for the checks when the engine is created; null when empty. */
-    internal fun anyPins(): Set<SpkiSha256>? = entries.values.firstOrNull()
+    /**
+     * Makes the pins safe to read from several threads ([sharedSnapshot]: the engine's connections look their pins up on
+     * whatever thread sets them up), and returns any one pattern's pins for the checks when the engine is created, the one
+     * caller; null when empty.
+     */
+    @OptIn(InternalKuicksilverApi::class)
+    internal fun share(): Set<SpkiSha256>? = entries.sharedSnapshot().values.firstOrNull()
 
     private fun parsePin(
         pattern: String,

@@ -38,11 +38,11 @@ internal class PathRuntime(
     @Volatile internal var remote: InetSocketAddress = remote
     override val remoteAddress: InetSocketAddress get() = remote
 
-    /** Completed by the next PathValidated / PathFailed event for this path. */
+    /** Completed by the next PathValidated / PathFailed event for this path, or with the connection's reason once that ended. */
     internal var validation = CompletableDeferred<Boolean>()
 
-    /** Why the last validation failed (set with the PathFailed event); null while none did. Loop dispatcher only. */
-    internal var failureReason: PathFailureReason? = null
+    /** Why the last validation failed (set on the loop, before [validation] completes with false); null while none did. */
+    @Volatile internal var failureReason: PathFailureReason? = null
 
     /** Set before [PathEvent.SocketLost][io.kuicksilver.quic.PathEvent.SocketLost] is reported for this path, once. Written on the loop, read anywhere. */
     @Volatile internal var socketLost = false
@@ -53,6 +53,7 @@ internal class PathRuntime(
     override suspend fun probe(): Boolean {
         val d =
             withContext(loop.dispatcher) {
+                conn.throwIfEnded() // no event would complete a validation started now
                 if (validation.isCompleted) validation = CompletableDeferred()
                 failureReason = null
                 conn.core.probePath(id, loop.now())
@@ -66,6 +67,7 @@ internal class PathRuntime(
 
     override suspend fun switchTo() {
         withContext(loop.dispatcher) {
+            conn.throwIfEnded()
             conn.core.switchPath(id, loop.now())
             loop.flush(conn.core)
         }

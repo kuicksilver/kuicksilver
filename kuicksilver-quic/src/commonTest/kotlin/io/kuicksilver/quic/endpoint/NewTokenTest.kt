@@ -566,6 +566,93 @@ class NewTokenTest {
             assertNotNull(c)
         }
     }
+
+    /** Opens a path of [c] from [addr], as a client that probes before it moves, until both sides validated it. */
+    private fun EndpointPair.probedPath(
+        c: ConnectionCore,
+        s: ConnectionCore,
+        addr: InetSocketAddress,
+    ): io.kuicksilver.quic.PathId {
+        val id = c.addPath(serverAddr, now)
+        clientSocketSources[id] = addr
+        clientListens += addr
+        c.probePath(id, now)
+        assertTrue(
+            runUntil {
+                c.pathState(id) == io.kuicksilver.quic.PathState.Validated &&
+                    s.paths.all.any { it.isRemote(addr) && it.state == io.kuicksilver.quic.PathState.Validated }
+            },
+            "both sides validated the path from $addr",
+        )
+        runUntil(1.seconds) { false }
+        return id
+    }
+
+    private fun EndpointPair.moveTo(
+        c: ConnectionCore,
+        s: ConnectionCore,
+        id: io.kuicksilver.quic.PathId,
+        addr: InetSocketAddress,
+    ) {
+        c.switchPath(id, now)
+        val st = c.openStream(true)
+        c.writeStream(st, ByteArray(100) { 0x41 }, 0, 100, true)
+        assertTrue(runUntil { s.remoteAddressForTest == addr }, "the server followed to $addr")
+        runUntil(1.seconds) { false }
+    }
+
+    private fun ConnectionCore.distinctTokens() = newTokenSendsForTest.map { it.toHexForTest() }.distinct()
+
+    /**
+     * RFC 9000 section 9.3: "After verifying a new client address, the server SHOULD send new address validation tokens (Section 8) to the
+     * client." A client that probes its new path first (section 9.1) and moves there once it is validated gets a token for the new
+     * IP when it moves, and that token validates a later connection from there.
+     */
+    @Test fun aClientThatProbesFirstGetsATokenForItsNewIp() {
+        val rec = Recording()
+        val p = EndpointPair(crypto = KslQuicCrypto) { admission = rec }
+        p.use { _ ->
+            p.tokenFromNewConnection()
+            val c = p.client.connections().last()
+            val s = p.serverCore()
+            val addr = InetSocketAddress("10.0.1.1", 40000)
+            val id = p.probedPath(c, s, addr)
+            assertEquals(1, s.distinctTokens().size, "a probe alone moves nothing and earns no token")
+            p.moveTo(c, s, id, addr)
+            val tokens = s.distinctTokens()
+            assertEquals(2, tokens.size)
+            val token = s.newTokenSendsForTest.first { it.toHexForTest() == tokens[1] }
+            rec.attempts.clear()
+            p.clientSource = InetSocketAddress("10.0.1.1", 40009)
+            val next = p.connect()
+            next.initialToken = token
+            assertTrue(p.confirmed(next), "${p.closed(next)}")
+            assertTrue(rec.attempts.first().addressValidated, "the token is bound to the new IP")
+        }
+    }
+
+    /** One token per IP: a probed path from another port of a known IP, and moves back and forth, earn no further one. */
+    @Test fun aClientThatProbesFirstGetsOneTokenPerIp() {
+        val p = EndpointPair(crypto = KslQuicCrypto)
+        p.use { _ ->
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            val s = p.serverCore()
+            assertTrue(p.runUntil { s.newTokenSendsForTest.isNotEmpty() })
+            val samePeer = InetSocketAddress("10.0.0.1", 40001)
+            val first = p.probedPath(c, s, samePeer)
+            p.moveTo(c, s, first, samePeer)
+            assertEquals(1, s.distinctTokens().size, "another port of the same IP")
+            val other = InetSocketAddress("10.0.1.1", 40000)
+            val second = p.probedPath(c, s, other)
+            p.moveTo(c, s, second, other)
+            assertEquals(2, s.distinctTokens().size)
+            p.moveTo(c, s, first, samePeer)
+            p.moveTo(c, s, second, other)
+            assertEquals(2, s.distinctTokens().size, "both IPs have theirs")
+            assertEquals(2L, p.server.stats.newTokensIssued)
+        }
+    }
 }
 
 internal fun ByteArray.toHexForTest(): String = joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }

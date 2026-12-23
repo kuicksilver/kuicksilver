@@ -11,6 +11,7 @@ import cnames.structs.ksl_pkey
 import cnames.structs.ksl_session
 import cnames.structs.ksl_ssl
 import cnames.structs.ksl_udp
+import cnames.structs.ksl_udp_waiter
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.cinterop.*
 import kotlinx.cinterop.*
@@ -25,6 +26,8 @@ public actual object Ksl {
     private fun key(h: Long): CPointer<ksl_key>? = if (h == 0L) null else interpretCPointer(nativeNullPtr + h)
 
     private fun udp(h: Long): CPointer<ksl_udp>? = if (h == 0L) null else interpretCPointer(nativeNullPtr + h)
+
+    private fun udpWaiter(h: Long): CPointer<ksl_udp_waiter>? = if (h == 0L) null else interpretCPointer(nativeNullPtr + h)
 
     private fun echKeys(h: Long): CPointer<ksl_ech_keys>? = if (h == 0L) null else interpretCPointer(nativeNullPtr + h)
 
@@ -72,8 +75,21 @@ public actual object Ksl {
 
     private fun unsupported(msg: String): Nothing = throw KslException.Internal(KslConst.E_NOT_SUPPORTED, 0, msg)
 
-    private inline fun <R> ByteArray.pin(block: (CPointer<UByteVar>?, ULong) -> R): R =
-        if (isEmpty()) block(null, 0u) else usePinned { block(it.addressOf(0).reinterpret(), size.toULong()) }
+    /**
+     * C reads a string up to its first NUL. One with a NUL inside is refused here, never read as the part before it: that is
+     * another name (or label, or list) than the caller's.
+     */
+    private fun String?.hasNul(): Boolean = this != null && '\u0000' in this
+
+    /** What an empty array's pointer points at: no byte of it is read or written, its length is 0. */
+    private val emptyArray = ByteArray(1)
+
+    /**
+     * An empty array gives a pointer too, with length 0, as the JNI side does: to C a null pointer says the argument is absent
+     * (no exporter context, no HKDF key), and an empty value is not that. An absent argument is a Kotlin null at the call.
+     */
+    private inline fun <R> ByteArray.pin(block: (CPointer<UByteVar>, ULong) -> R): R =
+        (if (isEmpty()) emptyArray else this).usePinned { block(it.addressOf(0).reinterpret(), size.toULong()) }
 
     public actual fun abiVersion(): Int = ksl_abi_version().toInt()
 
@@ -123,12 +139,18 @@ public actual object Ksl {
         ctx: Long,
         tls13: String?,
         tls12: String?,
-    ): Unit = ctxCheck(ctx, ksl_ctx_set_ciphers(ctx(ctx), tls13, tls12))
+    ) {
+        if (tls13.hasNul() || tls12.hasNul()) badArg("a cipher list has a NUL")
+        ctxCheck(ctx, ksl_ctx_set_ciphers(ctx(ctx), tls13, tls12))
+    }
 
     public actual fun ctxSetGroups(
         ctx: Long,
         groups: String,
-    ): Unit = ctxCheck(ctx, ksl_ctx_set_groups(ctx(ctx), groups))
+    ) {
+        if (groups.hasNul()) badArg("a group list has a NUL")
+        ctxCheck(ctx, ksl_ctx_set_groups(ctx(ctx), groups))
+    }
 
     public actual fun ctxUseDefaultTicketKeys(
         ctx: Long,
@@ -162,8 +184,9 @@ public actual object Ksl {
         chainDer: List<ByteArray>,
         name: String?,
         atEpochSeconds: Long,
-    ): Int =
-        memScoped {
+    ): Int {
+        if (name.hasNul()) return -1
+        return memScoped {
             val err = alloc<IntVar>()
             err.value = 0
             val rc = frameDerList(chainDer).pin { p, n -> ksl_ctx_verify_chain(ctx(ctx), p, n, name, atEpochSeconds, err.ptr) }
@@ -173,6 +196,7 @@ public actual object Ksl {
                 else -> -1
             }
         }
+    }
 
     public actual fun ctxVerifyChainPath(
         ctx: Long,
@@ -180,8 +204,9 @@ public actual object Ksl {
         name: String?,
         atEpochSeconds: Long,
         path: MutableList<ByteArray>,
-    ): Int =
-        memScoped {
+    ): Int {
+        if (name.hasNul()) return -1
+        return memScoped {
             val err = alloc<IntVar>()
             val len = alloc<ULongVar>()
             val framed = frameDerList(chainDer)
@@ -207,6 +232,7 @@ public actual object Ksl {
             if (rc == 0) path += unframeDerList(bytes ?: return@memScoped -1)
             rc
         }
+    }
 
     public actual fun echConfigListCheck(list: ByteArray): ByteArray? =
         memScoped {
@@ -276,13 +302,7 @@ public actual object Ksl {
         what: Int,
         data: ByteArray,
     ) {
-        if (data.isEmpty()) {
-            sslCheck(ssl, ksl_ssl_set(ssl(ssl), what, null, 0u))
-        } else {
-            data.usePinned {
-                sslCheck(ssl, ksl_ssl_set(ssl(ssl), what, it.addressOf(0).reinterpret(), data.size.toULong()))
-            }
-        }
+        data.pin { p, n -> sslCheck(ssl, ksl_ssl_set(ssl(ssl), what, p, n)) }
     }
 
     /** Zeroes native scratch that held secrets (keylog, exporter output) before the scope frees it. */
@@ -381,13 +401,13 @@ public actual object Ksl {
                     if (context ==
                         null
                     ) {
-                        ksl_ssl_export_keying_material(ssl(ssl), out, length.toULong(), lp?.reinterpret(), ln, null, 0u)
+                        ksl_ssl_export_keying_material(ssl(ssl), out, length.toULong(), lp.reinterpret(), ln, null, 0u)
                     } else {
                         context.pin {
                             cp,
                             cn,
                             ->
-                            ksl_ssl_export_keying_material(ssl(ssl), out, length.toULong(), lp?.reinterpret(), ln, cp, cn)
+                            ksl_ssl_export_keying_material(ssl(ssl), out, length.toULong(), lp.reinterpret(), ln, cp, cn)
                         }
                     }
                 }
@@ -761,6 +781,7 @@ public actual object Ksl {
         length: Int,
     ): ByteArray =
         memScoped {
+            if (label.hasNul()) badArg("an HKDF label has a NUL")
             val out = allocArray<UByteVar>(length)
             val rc =
                 secret.pin {
@@ -994,6 +1015,30 @@ public actual object Ksl {
 
     public actual fun udpClose(udp: Long): Unit = ksl_udp_close(udp(udp)).also { LeakRegistry.nativeFreed() }
 
+    public actual fun udpWaiterNew(): Long = ksl_udp_waiter_new().h()
+
+    public actual fun udpWait(
+        waiter: Long,
+        udps: LongArray,
+        n: Int,
+        ready: ByteArray,
+        timeoutMs: Int,
+    ): Int {
+        require(n in 0..minOf(udps.size, ready.size)) { "udpWait arrays too small" }
+        return memScoped {
+            val us = allocArray<CPointerVar<ksl_udp>>(n + 1)
+            for (i in 0 until n) us[i] = udp(udps[i])
+            val r = allocArray<UByteVar>(n + 1)
+            val k = ksl_udp_wait(udpWaiter(waiter), us, n.toUInt(), r, timeoutMs)
+            if (k >= 0) for (i in 0 until n) ready[i] = r[i].toByte()
+            k
+        }
+    }
+
+    public actual fun udpWaiterWake(waiter: Long): Unit = ksl_udp_waiter_wake(udpWaiter(waiter))
+
+    public actual fun udpWaiterFree(waiter: Long): Unit = ksl_udp_waiter_free(udpWaiter(waiter)).also { LeakRegistry.nativeFreed() }
+
     public actual fun udpTakeUnreachable(
         udp: Long,
         dst: ByteArray,
@@ -1144,7 +1189,7 @@ public actual object Ksl {
         server: ByteArray?,
         timeoutMs: Int,
     ): ByteArray? {
-        if (type !in 0..0xffff || (server != null && server.size != KslConst.UDP_ADDR_LEN)) return null
+        if (name.hasNul() || type !in 0..0xffff || (server != null && server.size != KslConst.UDP_ADDR_LEN)) return null
         val out = ByteArray(DNS_ANSWER_CAP)
         return memScoped {
             val len = alloc<ULongVar>()
@@ -1168,6 +1213,7 @@ public actual object Ksl {
         name: String,
         family: Int,
     ): ByteArray? {
+        if (name.hasNul()) return null
         val out = ByteArray(KslConst.RESOLVE_ENTRY_LEN * 256)
         return memScoped {
             val len = alloc<ULongVar>()

@@ -35,6 +35,12 @@ internal class CapturedLog(
 
     val lines: List<CapturedLine> get() = taken.load()
 
+    /**
+     * [lines] without what the engine says of its UDP sockets: whether the TCP port it got is free for UDP too depends on
+     * the host, not on the calls of a test that asserts what they logged, or that they logged nothing.
+     */
+    val callLines: List<CapturedLine> get() = lines.filterNot { "accelerated UDP socket refused on" in it.message }
+
     private fun take(
         level: String,
         message: String,

@@ -25,6 +25,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -365,6 +366,35 @@ class TlsConnectionTest {
             } finally {
                 c.close()
                 s.close()
+            }
+        }
+
+    /**
+     * RFC 9846 section 6.1: a side sends close_notify before it closes, also when a KeyUpdate is queued and nothing was
+     * written after it. The byte each way first leaves the reader pumps waiting, so nothing else sends the update.
+     */
+    @Test fun aCloseAfterAKeyUpdateIsCleanForThePeer(): Unit =
+        runBlocking {
+            for (server in listOf(false, true)) {
+                for (requestPeer in listOf(false, true)) {
+                    val (c, s) = both()
+                    try {
+                        for ((from, to) in listOf(c to s, s to c)) {
+                            from.output.writeFully(byteArrayOf(5), 0, 1)
+                            from.output.flush()
+                            assertContentEquals(byteArrayOf(5), withTimeout(5.seconds) { to.input.readExactly(1) })
+                        }
+                        val (me, peer) = if (server) s to c else c to s
+                        me.keyUpdate(requestPeer)
+                        me.output.flushAndClose()
+                        val end = withTimeout(5.seconds) { peer.input.readAvailable(ByteArray(8), 0, 8) }
+                        assertEquals(-1, end, "clean EOF, server $server, requestPeer $requestPeer")
+                        assertTrue(me.closeNotifySent, "server $server, requestPeer $requestPeer")
+                    } finally {
+                        c.close()
+                        s.close()
+                    }
+                }
             }
         }
 
@@ -805,7 +835,8 @@ class TlsConnectionTest {
                 if (c.contextForTest.config.role == TlsRole.Client) {
                     client = c
                     clientJob.cancel()
-                    delay(300) // the free, had it been launched, has run by now
+                    // the free, had it been launched, has run by now; the end of the job ends every other wait of the handshake
+                    withContext(NonCancellable) { delay(300) }
                     freedUnderTheHandshake = c.nativeFreedForTest
                 }
             }
@@ -1256,8 +1287,14 @@ class TlsServerTest {
                     },
                 )
             val e = assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { pinBad.await() } }
-            pinBadClient.closeIfMade()
             assertIs<VerifyReason.PinMismatch>(e.reason)
+            // refused after the client's handshake completed: its connection ends with the alert (RFC 9846 section 6.2)
+            val refused = withTimeout(10.seconds) { pinBadClient.await() }
+            try {
+                refused.assertRefusedWith(42)
+            } finally {
+                refused.close()
+            }
         }
 
     /**
@@ -1416,33 +1453,6 @@ class TlsServerTest {
                 Ksl.ctxFree(ctx)
             }
         }
-
-    /** Drives a raw `ksl` TCP session over channels until its handshake completes; returns the last drive result. */
-    private suspend fun rawHandshake(
-        ssl: Long,
-        input: ByteReadChannel,
-        output: ByteWriteChannel,
-    ): Int {
-        val buf = ByteArray(16 * 1024)
-        while (true) {
-            val rc = Ksl.drive(ssl)
-            while (true) {
-                val n = Ksl.tcpDrain(ssl, buf, 0, buf.size)
-                if (n <= 0) break
-                output.writeFully(buf, 0, n)
-            }
-            output.flush()
-            if (rc != KslConst.WANT_READ) return rc
-            val n = input.readAvailable(buf, 0, buf.size)
-            if (n < 0) return rc
-            var off = 0
-            while (off < n) {
-                val used = Ksl.tcpFeed(ssl, buf, off, n - off)
-                if (used <= 0) return rc
-                off += used
-            }
-        }
-    }
 
     private fun both(
         client: TlsConfig,
@@ -1693,5 +1703,32 @@ class SessionResumptionTest {
         assertEquals(1, c2.peerCertificates.size)
         assertTrue(!r, "different trust config: no resumption")
         assertTrue(stored(SessionCache.key("server.test", "server.test", other.trust, null)))
+    }
+}
+
+/** Drives a raw `ksl` TCP session over channels until its handshake completes; returns the last drive result. */
+internal suspend fun rawHandshake(
+    ssl: Long,
+    input: ByteReadChannel,
+    output: ByteWriteChannel,
+): Int {
+    val buf = ByteArray(16 * 1024)
+    while (true) {
+        val rc = Ksl.drive(ssl)
+        while (true) {
+            val n = Ksl.tcpDrain(ssl, buf, 0, buf.size)
+            if (n <= 0) break
+            output.writeFully(buf, 0, n)
+        }
+        output.flush()
+        if (rc != KslConst.WANT_READ) return rc
+        val n = input.readAvailable(buf, 0, buf.size)
+        if (n < 0) return rc
+        var off = 0
+        while (off < n) {
+            val used = Ksl.tcpFeed(ssl, buf, off, n - off)
+            if (used <= 0) return rc
+            off += used
+        }
     }
 }

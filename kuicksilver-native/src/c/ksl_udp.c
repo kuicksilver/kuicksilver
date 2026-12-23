@@ -612,7 +612,8 @@ ksl_udp *ksl_udp_open(const uint8_t addr[KSL_UDP_ADDR_LEN], int flags, uint32_t 
     u->wake[0] = u->wake[1] = -1;
     u->fd = u->fd4 = -1;
     /* a wildcard (0.0.0.0 or ::) takes both families on one dual-stack socket, as NIO's DatagramChannel: a client bound to 0.0.0.0
-       reaches IPv6 servers and a server on 0.0.0.0 answers IPv6 clients. Without IPv6 (or with :: taken) the requested family alone.
+       reaches IPv6 servers and a server on 0.0.0.0 answers IPv6 clients. Without IPv6 the requested family alone,
+       0.0.0.0 also with :: taken; a port that is taken on either side fails a :: request.
        A wildcard asked with KSL_UDP_DF whose dual-stack socket gets no DF for a lasting reason (RFC 9000 section 14: "In IPv4, the
        Don't Fragment (DF) bit MUST be set if possible") is two sockets on one port instead (KSL_UDP_SPLIT, open_split): IPV6_V6ONLY on
        :: and AF_INET on 0.0.0.0, each with DF, so neither family is lost. Where the AF_INET one gets no DF for good, the IPv6 one
@@ -620,12 +621,14 @@ ksl_udp *ksl_udp_open(const uint8_t addr[KSL_UDP_ADDR_LEN], int flags, uint32_t 
        as NioDatagramIo's AF_INET channel); where neither, the dual-stack socket again, reported without DF, so the caller does not
        use it. DF is set before bind, so a socket that lacks it never held the port. A transient refusal (df_refused) fails the open
        as that error, with no fallback (it is no missing IPv6). KSL_UDP_SPLIT asked goes to the two sockets without trying the
-       dual-stack one, as if it had no DF */
+       dual-stack one, as if it had no DF. KSL_UDP_INET asked with 0.0.0.0 is that address on AF_INET, like a specific one: no
+       IPv6 half to try or to split off */
     const char *step = "socket";
     int wildcard = is_wildcard(addr), need_df = (flags & KSL_UDP_DF) != 0;
-    if (wildcard && !(flags & KSL_UDP_SPLIT))
+    int inet = wildcard && addr[0] == 4 && (flags & KSL_UDP_INET), both = wildcard && !inet;
+    if (both && !(flags & KSL_UDP_SPLIT))
         u->fd = bind_socket(u, addr, 1, flags, need_df, &step);
-    else if (wildcard)
+    else if (both)
         step = NO_DF_STEP;
     if (u->fd < 0 && strcmp(step, NO_DF_STEP) == 0) {
         if (open_split(u, addr, flags, need_df, &step) == 0) {
@@ -649,11 +652,16 @@ ksl_udp *ksl_udp_open(const uint8_t addr[KSL_UDP_ADDR_LEN], int flags, uint32_t 
             }
         }
     } else if (u->fd < 0 && strcmp(step, DF_STEP) != 0 &&
-               (!wildcard || strcmp(step, "socket") != 0 || socket_lasting(errno))) {
-        /* the requested family alone: a specific address, or no dual-stack socket to be had (no IPv6 here, :: taken); a dual-stack
-           socket() refused for want of a resource (EMFILE, ENFILE, ENOBUFS, ENOMEM) fails the open instead of losing IPv6 */
+               (!both || strcmp(step, "socket") != 0 || socket_lasting(errno)) &&
+               !(both && addr[0] == 6 && strcmp(step, "bind") == 0)) {
+        /* the requested family alone: a specific address, or no dual-stack socket to be had (no IPv6 here; :: taken, for a 0.0.0.0
+           request). A dual-stack socket() refused for want of a resource (EMFILE, ENFILE, ENOBUFS, ENOMEM) fails the open instead of
+           losing IPv6, and so does the refused bind of a :: request: alone, with IPV6_V6ONLY, it would bind beside the IPv4 socket
+           that holds the port and never see an IPv4 datagram, with nothing to tell the caller */
         u->granted = 0;
         u->fd = bind_socket(u, addr, 0, flags, 0, &step);
+        if (inet)
+            u->granted |= KSL_UDP_INET;
     }
     /* the failed step's code, as ksl_udp_win.c gives it: bind KSL_E_BIND; a resource running out (socket, DF) KSL_E_NO_MEMORY; any
        other refusal (socket for a lasting reason, DF, IPV6_V6ONLY, no DF for good) is the platform's, KSL_E_NOT_SUPPORTED: a bad

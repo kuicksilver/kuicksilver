@@ -12,8 +12,11 @@ import io.kuicksilver.http3.frame.FrameType
 import io.kuicksilver.http3.frame.H3ProtocolError
 import io.kuicksilver.http3.message.MalformedMessage
 import io.kuicksilver.http3.message.PseudoHeaders
+import io.kuicksilver.http3.message.withOctetValues
+import io.kuicksilver.http3.message.withTextValues
 import io.kuicksilver.http3.qpack.DecodeResult
 import io.kuicksilver.http3.qpack.QpackError
+import io.kuicksilver.http3.qpack.entrySize
 import io.kuicksilver.io.keptCancellation
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicStream
@@ -36,11 +39,21 @@ internal class StreamFailure(
 
 internal const val CHUNK = 16_384
 
-/** A decoded field section that also knows its never-indexed field lines (RFC 9204 section 4.5.4). */
-internal class DecodedFields(
+/**
+ * A decoded field section, its values as text ([withTextValues]), that also knows its never-indexed field lines (RFC 9204
+ * section 4.5.4) and its size as RFC 9114 section 4.2.2 counts it, in octets.
+ */
+internal class DecodedFields private constructor(
     fields: List<Pair<String, String>>,
     val neverIndexed: List<Pair<String, String>>,
-) : List<Pair<String, String>> by fields
+    val octets: Long,
+) : List<Pair<String, String>> by fields {
+    constructor(decoded: DecodeResult.Decoded) : this(
+        decoded.fields.withTextValues(),
+        decoded.neverIndexed.withTextValues(),
+        decoded.fields.sumOf { (n, v) -> entrySize(n, v) },
+    )
+}
 
 /** [this] with the regular never-indexed field lines of [decoded] (a [DecodedFields]) as received. */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
@@ -64,7 +77,7 @@ internal suspend fun H3Session.writeHeadersFrame(
     fields: List<Pair<String, String>>,
     neverIndexed: Set<String> = emptySet(),
 ) {
-    val block = qpack.encode(st.id, fields, neverIndexed)
+    val block = qpack.encode(st.id, fields.withOctetValues(), neverIndexed)
     st.output.writeFrame(FrameType.HEADERS, block)
     qlog { it.frameCreated(st.id, FrameType.HEADERS, block.size.toLong(), it.headers(fields)) }
 }
@@ -73,7 +86,7 @@ internal suspend fun H3Session.writeHeadersFrame(
 internal suspend fun H3Session.decodeSection(
     st: QuicStream,
     block: ByteArray,
-): List<Pair<String, String>> {
+): DecodedFields {
     val r =
         try {
             // the peer reset the stream, or the connection is gone with the inserts the section waits for
@@ -83,9 +96,10 @@ internal suspend fun H3Session.decodeSection(
             qlog { it.frameParsed(st.id, FrameType.HEADERS, block.size.toLong(), it.headers(emptyList())) }
             throw e
         }
-    qlog { it.frameParsed(st.id, FrameType.HEADERS, block.size.toLong(), it.headers((r as? DecodeResult.Decoded)?.fields.orEmpty())) }
+    val decoded = (r as? DecodeResult.Decoded)?.let(::DecodedFields)
+    qlog { it.frameParsed(st.id, FrameType.HEADERS, block.size.toLong(), it.headers(decoded.orEmpty())) }
     return when (r) {
-        is DecodeResult.Decoded -> if (r.neverIndexed.isEmpty()) r.fields else DecodedFields(r.fields, r.neverIndexed)
+        is DecodeResult.Decoded -> decoded!!
 
         // a value longer than we decode is the stream error QPACK_DECOMPRESSION_FAILED (RFC 9204 section 7.4), fields that
         // only add up past the limit EXCESSIVE_LOAD; a server answers 431 for either (RFC 9114 section 4.2.2)

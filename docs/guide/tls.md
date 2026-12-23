@@ -323,8 +323,12 @@ a server and for a client certificate alike.
 | JVM | the default `X509TrustManager`: the JDK's `cacerts` or `javax.net.ssl.trustStore`, not the OS store | as the JDK is configured (off by default) |
 | Android | the platform `TrustManager`, including the app's Network Security Config (whose `cleartextTrafficPermitted` the Ktor client also honours for `http://`) | the platform's policy |
 | Apple (macOS, iOS) | `SecTrust` with the SSL policy for the host name: the keychain and the system roots | the platform's policy; an incomplete required check is `UnknownRevocationStatus` |
-| Windows (mingwX64) | CryptoAPI: `CertGetCertificateChain` for the `serverAuth` (or, for a client certificate, `clientAuth`) usage with the presented intermediates, then `CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL)` with the host name: the Windows root store, missing intermediates fetched through AIA | the leaf's status is checked; a revoked leaf is `Revoked`, an unknown status is ignored (soft fail, as browsers); network fetches share a 10 s budget and run off the handshake's thread |
+| Windows (mingwX64) | CryptoAPI: `CertGetCertificateChain` for the `serverAuth` (or, for a client certificate, `clientAuth`) usage with the presented intermediates, then `CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL)` with the host name: the Windows root store, missing intermediates fetched through AIA | the leaf's status is checked; a revoked leaf is `Revoked`, an unknown status is ignored (soft fail, as browsers); the revocation fetches share a 10 s budget, the fetch of an intermediate has Windows' own limits; both run off the handshake's thread |
 | Linux (Native) | OpenSSL inside `ksl` with the system CA bundle ([Linux trust store](#linux-trust-store)) | none |
+
+A platform verifier may wait for the network. The handshake does not wait for it past its deadline
+(`handshakeTimeout`), nor after a cancellation: the attempt fails at once, and the verifier's call ends by itself on a
+thread kept for such calls. The same holds for a trust manager given to `TrustConfig.fromTrustManager` (JVM).
 
 Windows errors map to `VerifyReason`: `CERT_E_UNTRUSTEDROOT` and chaining failures to `UnknownIssuer`, `CERT_E_EXPIRED` to
 `Expired` or `NotYetValid`, `CERT_E_CN_NO_MATCH` to `HostnameMismatch`, `CRYPT_E_REVOKED` and `CERT_E_REVOKED` to `Revoked`,
@@ -359,7 +363,12 @@ invalid TLS configuration: ksl: no CA certificates for TrustConfig.Platform; sea
 Install the distribution's `ca-certificates` package, copy a bundle into the image and point `SSL_CERT_FILE` at it, or
 ship your roots with `TrustConfig.AnchoredCa`.
 
-`TrustConfig.Tofu` stores the first key seen for a name; `TrustConfig.Custom` hands trust to your verifier and still
+`TrustConfig.Tofu` stores the first key seen for a name. When several connections reach a new name at once, the first to
+complete its handshake stores its key and the others must have the same, or they fail with `PinMismatch`. Within a process
+Kuicksilver sees to that for each `TofuStore` instance; a store that several processes or instances write to must refuse
+(throw from) a `put` for a name that has another pin by then.
+
+`TrustConfig.Custom` hands trust to your verifier and still
 runs the shared name check afterwards (it is marked `@DelicateKuicksilverApi` for that reason).
 
 ### Certificate revocation
@@ -463,10 +472,12 @@ same name (no `io.ktor.network.sockets.openReadChannel` import is needed). It en
 `close_notify`, and that clean end stays, whatever the socket does afterwards (a `close()` or `abort()` that races the
 arrival of `close_notify` may report the end as a failure, never the reverse). A session that ends otherwise before
 `close_notify` (a record that does not authenticate, a fatal alert, a reset, or this side's `close()` or `abort()`) is
-never a clean end. The plaintext received before the failure stays readable, and every read after it throws the
-failure, whichever ktor helper reads: `readAvailable`, `read {}`, `peek`, `discard`, `copyTo`, `readRemaining`,
-`readLine` or `readBuffer`. The failure is a `ClosedByteChannelException` whose cause is the `TlsException` (RFC 9846
-section 6: only `close_notify` ends the data). `TlsSocket.connection()` hands out the same channel as its `input`.
+never a clean end. The plaintext received before the failure stays readable, also when a write of this side met the
+failure first and the reader is behind (open the read channel before the connection can fail: one opened after its end
+gets nothing but the failure), and every read after it throws the failure, whichever ktor helper reads:
+`readAvailable`, `read {}`, `peek`, `discard`, `copyTo`, `readRemaining`, `readLine` or `readBuffer`. The failure is a
+`ClosedByteChannelException` whose cause is the `TlsException` (RFC 9846 section 6: only `close_notify` ends the data).
+`TlsSocket.connection()` hands out the same channel as its `input`.
 A socket has one read channel. ktor's own `openReadChannel()` and `connection()` extensions are refused on a
 `TlsSocket` with an `IllegalStateException`, also through a reference typed `Socket`: their channel drops
 the unread plaintext on a failure and returns -1 to a read that comes after it. Cast back to `TlsSocket` to read.
@@ -511,10 +522,14 @@ all at the latest, also when the peer stopped reading. `close()` ends the connec
 without a `close()`. When the transport fails (a reset), the `TlsException.Protocol` of the handshake or of the input
 carries the transport's failure as its cause; what the peer sent before a write failed is read first.
 
-A handshake that fails closes `transportOut` after its alert. When it refused the peer and could send no alert (the pins of a
-TLS 1.3 client over a trust OpenSSL verifies, those of a TLS 1.2 server), or the call was cancelled or failed otherwise
-once the handshake had completed, `transportOut` is cancelled with a `TlsException` instead: reset the transport then, so
-that the peer does not take its end for a complete stream.
+A handshake that fails says why before it ends `transportOut`: with an alert, or with `user_canceled` and `close_notify`
+when the call or its `context` was cancelled, or the deadline passed, while the handshake is still in plaintext (a server
+that waits for the ClientHello included). An alert received from the peer needs no answer. Where nothing can be sent (under
+TLS 1.3 between the ServerHello and the end of the handshake, or once a TLS 1.3 client refused the server for its pins over
+a trust OpenSSL verifies, for example), `transportOut` is cancelled with a `TlsException` instead: reset the transport then,
+so that the peer does not take its end for a complete stream. The sockets of the Kuicksilver engines do. A socket of
+ktor-network itself (`aSocket(selector).tcp()`, as under `Socket.tls` above) may still end with a FIN: its writer decides
+that, and its peer then has only the missing `close_notify` to tell the two apart.
 
 ## Key logging
 
@@ -653,7 +668,8 @@ a resumption's re-verification under ECH too:
   (`CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL`, `CERT_CHAIN_REVOCATION_CHECK_CACHE_ONLY`); an uncached status is unknown, which
   is a soft fail as always, and a missing intermediate that is not cached fails the chain.
 - **Apple**: `SecTrustSetNetworkFetchAllowed(false)`: no OCSP, CRL or intermediate fetch.
-- **JVM**: the path is built from the presented certificates alone, up to one of the default trust manager's anchors,
+- **JVM**: the path is built from the presented certificates alone, whatever their order and whichever of them are
+  extra, up to one of the default trust manager's anchors,
   and checked with the JDK's PKIX `CertPathValidator` with revocation checking off: no OCSP or CRL request goes out even
   where the process set `com.sun.net.ssl.checkRevocation` (the status is then unchecked, as a cache-only check that finds
   nothing), and no missing intermediate is fetched from the AIA extension even where it set

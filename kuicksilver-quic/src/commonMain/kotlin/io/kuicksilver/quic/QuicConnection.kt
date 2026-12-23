@@ -44,8 +44,9 @@ public interface QuicConnection : AutoCloseable {
     public val localCertificates: List<Certificate> get() = emptyList()
 
     /**
-     * The application protocol both sides agreed on through ALPN (RFC 9001 section 8.1); QUIC requires one, so null only if the handshake
-     * settled none.
+     * The application protocol both sides agreed on through ALPN (RFC 9001 section 8.1); QUIC requires one, so null only until
+     * the handshake settled it: before it completed (on a server that accepted 0-RTT, before that), and for a connection
+     * that ended earlier. Any thread may read it.
      */
     public val negotiatedAlpn: String?
 
@@ -87,8 +88,8 @@ public interface QuicConnection : AutoCloseable {
      * waits for the confirmation (it follows completion within a round trip) and throws the connection's
      * [QuicException.ConnectionLost] if it ends first; [MigrationRefusedException] (an IllegalStateException) when the server
      * advertised `disable_active_migration` or uses zero-length connection IDs (a new path would be linkable to the old one,
-     * RFC 9000 section 9.5), IllegalStateException beyond four paths. The socket is closed then, as on any other failure or
-     * cancellation before the path took it over.
+     * RFC 9000 section 9.5), IllegalStateException beyond four paths. The socket is closed then, as on any other failure; a
+     * cancelled call leaves neither the path nor the socket behind.
      */
     public suspend fun addPath(io: DatagramIo): QuicPath
 
@@ -102,6 +103,8 @@ public interface QuicConnection : AutoCloseable {
      * Kuicksilver server permits three new client addresses at once while the old path carries traffic, a fourth once it has been
      * quiet for a PTO, then one per second): the validation then times out ([PathFailureReason.ValidationTimeout]), the connection
      * stays where it was, and the move retried succeeds within one to two seconds.
+     * A connection that ends meanwhile throws its [QuicException.ConnectionLost]. A call cancelled before the switch (a
+     * `withTimeout` shorter than the validation) closes the path and [newIo] too; once the connection switched, the call returns.
      */
     public suspend fun migrate(newIo: DatagramIo): PathEvent.Changed
 

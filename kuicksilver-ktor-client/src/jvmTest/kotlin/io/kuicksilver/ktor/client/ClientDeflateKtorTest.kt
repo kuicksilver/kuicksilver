@@ -100,6 +100,15 @@ class ClientDeflateKtorTest {
                 c.webSocket(url(port)) {
                     assertEquals("permessage-deflate", (incoming.receive() as Frame.Text).readText().substringBefore(';').trim())
                     assertEquals(listOf("permessage-deflate"), extensions.flatMap { e -> e.protocols.map { it.name } }.distinct())
+                    // small enough that a text refers back into the binary message before it (Ktor's one
+                    // deflater for both), and first, while the window holds nothing else
+                    repeat(3) {
+                        val json = "{\"type\":\"position\",\"x\":$it,\"name\":\"\u041f\u0440\u0438\u0432\u0435\u0442\"}"
+                        send(Frame.Binary(true, json.encodeToByteArray()))
+                        assertEquals(json, incoming.receive().readBytes().decodeToString())
+                        send(Frame.Text(json))
+                        assertEquals(json, (incoming.receive() as Frame.Text).readText())
+                    }
                     repeat(3) {
                         // the LZ77 window is carried across messages both ways
                         send(Frame.Text(text))

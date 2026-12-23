@@ -148,7 +148,8 @@ public sealed interface TrustConfig {
      *
      * The chain is not validated against any CA: the first connection to a name trusts whatever key it meets, so an attacker
      * present at that moment is trusted from then on. The host name is still checked; a later key change fails with
-     * [VerifyReason.PinMismatch]. Clients only in v1. An Encrypted Client Hello rejection is no first contact: its
+     * [VerifyReason.PinMismatch], also when two connections make their first contact at once: the first to complete stores its
+     * key, and the other must have the same. Clients only in v1. An Encrypted Client Hello rejection is no first contact: its
      * `public_name` must have a stored key (from a direct connection to it), or the rejection fails ([TlsException.Verify]).
      *
      * @property store where the leaf SPKI hash of each name is kept.
@@ -377,16 +378,25 @@ public class VerificationContext internal constructor(
     override fun toString(): String = "VerificationContext(hiddenName=$hiddenName, echPublicName=$echPublicName)"
 }
 
-/** Storage for [TrustConfig.Tofu]. */
+/**
+ * Storage for [TrustConfig.Tofu].
+ *
+ * Within a process, connections that share an instance take turns for a name: one [get] and, when it answers null, the [put],
+ * with no other in between. A storage with several writers (processes, or several instances over one file) must keep the first
+ * key itself: a [put] for a name that has another pin by then must throw and change nothing.
+ */
 public interface TofuStore {
-    /** The pin stored for [name] (a normalized host name), or null on first contact; may be called concurrently. */
+    /**
+     * The pin stored for [name] (a normalized host name), or null on first contact; may be called concurrently. A first contact
+     * asks twice: when it verifies the server's key and again right before [put].
+     */
     public suspend fun get(name: String): SpkiSha256?
 
     /**
      * Stores [pin] for [name] after a first contact; must persist across restarts, or every restart is a new first contact.
      *
      * Called once the handshake completed, within what is left of the handshake timeout; a call still running then is
-     * cancelled and the connection fails. One that returns as the timeout fires counts as stored. The exception: a `put`
+     * cancelled and the connection fails, which the server is told. One that returns as the timeout fires counts as stored. The exception: a `put`
      * that ends in a scope builder (`withContext(Dispatchers.IO) { ... }`, `coroutineScope`) can finish its write just as
      * the timeout fires and still end with the cancellation (the builder throws instead of returning), so the pin is
      * stored while the connection fails with the timeout. The pin is the key the completed handshake authenticated, and the

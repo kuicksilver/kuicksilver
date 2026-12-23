@@ -465,7 +465,7 @@ class HandshakeTest {
             assertEquals(1, req.chain.size)
             p.runUntil(limit = 300.milliseconds()) { false }
             assertFalse(p.clientEvents.any { it is ConnectionEvent.HandshakeCompleted }, "handshake waits for the verdict")
-            p.client.resumeVerify(kotlinx.coroutines.runBlocking { req.session.verifyPeer(req.chain) })
+            p.client.resumeVerify(kotlinx.coroutines.runBlocking { req.session.verifyPeer(req.chain) }, p.now)
             assertEquals(1, asked)
             assertTrue(p.handshake())
         }

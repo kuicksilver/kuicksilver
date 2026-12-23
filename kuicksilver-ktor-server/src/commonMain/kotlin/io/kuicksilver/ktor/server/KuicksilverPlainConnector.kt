@@ -56,7 +56,8 @@ public class KuicksilverPlainConnector internal constructor(
         /**
          * The address to bind; null (the default): every interface, IPv6 and IPv4, with one dual-stack socket bound to `::`
          * (an IPv4 client reaches it as an IPv4-mapped address, which `call.request.local` reports as the IPv4 address it is),
-         * or `0.0.0.0` where the host has no IPv6 (logged at Info). `"0.0.0.0"` keeps IPv4 alone. Since 0.3.0 (0.2: `0.0.0.0`).
+         * or `0.0.0.0` where the host has no IPv6 (logged at Info). `"0.0.0.0"` is every IPv4 interface and
+         * no IPv6 one, on every platform. Since 0.3.0 (0.2: `0.0.0.0`).
          */
         public var host: String? = null
 

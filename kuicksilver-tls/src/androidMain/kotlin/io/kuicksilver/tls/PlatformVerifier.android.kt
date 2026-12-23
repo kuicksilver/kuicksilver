@@ -50,21 +50,7 @@ internal actual object PlatformVerifier {
             val validated = X509TrustManagerExtensions(tm).checkServerTrusted(x509, authType, host.value).map { Certificate(it.encoded) }
             PlatformVerdict(VerifyResult.Accepted(validated), validated)
         } catch (e: CertificateException) {
-            val msg = e.message ?: ""
-            rejected(
-                when {
-                    msg.contains("Pin verification failed") -> VerifyReason.PinMismatch(emptyList())
-
-                    msg.contains("expired", ignoreCase = true) -> VerifyReason.Expired
-
-                    msg.contains("blocklisted", ignoreCase = true) || msg.contains("blacklisted", ignoreCase = true) -> VerifyReason.Revoked
-
-                    // the platform CT policy (Android 16+, NSC <certificateTransparency>) names it in the message
-                    msg.contains("transparency", ignoreCase = true) -> VerifyReason.CertificateTransparency
-
-                    else -> VerifyReason.UnknownIssuer
-                },
-            )
+            rejected(trustRefusalReason(e))
         }
     }
 }

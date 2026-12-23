@@ -450,21 +450,23 @@ public class ConnectionCore internal constructor(
 
     // ---- DATAGRAM (RFC 9221) ----
 
-    /** Asked for DATAGRAM frames on every 1-RTT packet with room while the window is open; null sends none. */
+    /** Asked for DATAGRAM frames on every 0-RTT and 1-RTT packet with room while the window is open; null sends none. */
     public var datagramSender: DatagramSender? = null
     internal val datagramWriter = DatagramWriter()
     internal val datagramQueue = DatagramQueue(config.datagramReceiveQueue)
-    private var datagramsReadableSignalled = false
 
-    /** Bytes kept free in a packet next to a full-size datagram, enough for an ACK of a few ranges; larger ACKs go in a packet without the datagram. */
+    /**
+     * Bytes kept free in a packet next to a full-size datagram, enough for an ACK of a few ranges; a larger ACK that is owed goes in a
+     * packet of its own, and one that only repeats what was reported is cut to the room (PacketBuilder's ackRoom).
+     */
     private val datagramAckReserve = 32
 
     /**
      * Largest DATAGRAM payload the peer accepts in one of our packets (RFC 9221 section 3), the smaller of two bounds: the
      * payload whose whole frame (type, Length, payload) fits the peer's `max_datagram_frame_size`, and the payload of a frame
      * filling a packet (MTU minus short header and tag) less 32 bytes kept for a short ACK beside it. The reserve only shrinks
-     * the packet's bound: a small peer limit is support for small datagrams, not none. 0 when the peer did not advertise
-     * support, and when its limit leaves room for an empty datagram only (2) or for no frame with a Length field at all (1).
+     * the packet's bound: a small peer limit is support for small datagrams, not none. While 0-RTT is pending the peer's limit is the
+     * one the ticket remembers (RFC 9000 section 7.4.1). 0 when the peer did not advertise support, and when its limit leaves room for an empty datagram only (2) or for no frame with a Length field at all (1).
      */
     public val maxDatagramPayload: Int get() = maxOf(datagramPayloadLimit, 0)
 
@@ -472,7 +474,16 @@ public class ConnectionCore internal constructor(
      * The peer advertised `max_datagram_frame_size` above 0: it supports DATAGRAM frames (RFC 9221 section 3: "A value
      * greater than 0 indicates that the endpoint supports the DATAGRAM frame types"), however small its limit.
      */
-    internal val peerAcceptsDatagrams: Boolean get() = (peerTp?.maxDatagramFrameSize ?: 0L) > 0L
+    internal val peerAcceptsDatagrams: Boolean get() = peerDatagramFrameSize > 0L
+
+    /**
+     * The peer's `max_datagram_frame_size` that counts now, 0 without one: until the server's answer to our 0-RTT only the one the
+     * ticket remembers (RFC 9000 section 7.4.1: "a client MUST only use remembered transport parameters").
+     */
+    private val peerDatagramFrameSize: Long get() = (remembered ?: peerTp)?.maxDatagramFrameSize ?: 0L
+
+    /** The peer's transport parameters arrived and leave no room for a DATAGRAM frame: what is queued can never be sent. */
+    internal val datagramsNeverSent: Boolean get() = remembered == null && peerTp != null && datagramPayloadLimit < 0
 
     /**
      * [maxDatagramPayload], or -1 when no DATAGRAM frame can be sent: the peer did not advertise `max_datagram_frame_size`, or
@@ -481,38 +492,32 @@ public class ConnectionCore internal constructor(
      * ([peerAcceptsDatagrams]); none fits.
      */
     internal val datagramPayloadLimit: Int get() {
-        val peer = peerTp?.maxDatagramFrameSize ?: 0L
+        val peer = peerDatagramFrameSize
         if (peer < 2L) return -1
         val room = path.mtu - (1 + remoteCid.length + 4 + 16)
-        // a datagram of this size still fits a packet that carries a short ACK
+        // a datagram of this size still fits a packet that carries a short ACK; a 0-RTT packet carries none, and its long header is
+        // longer by at most those bytes (8 and our connection ID of up to 20)
         val byPacket = room - 1 - VarInt.size(room.toLong()) - datagramAckReserve
         return if (peer >= room) byPacket else minOf(largestDatagramPayload(peer.toInt()), byPacket)
     }
 
-    /** Copies the oldest received datagram into [into] at [offset]; -1 when the queue is empty. */
+    /**
+     * Copies the oldest received datagram into [into] at [offset]; -1 when the queue is empty. The next datagram to arrive
+     * raises [ConnectionEvent.DatagramsReadable] again once the queue has been read empty.
+     */
     public fun readDatagram(
         into: ByteArray,
         offset: Int,
-    ): Int {
-        val n = datagramQueue.poll(into, offset)
-        if (n <
-            0
-        ) {
-            datagramsReadableSignalled = false
-        }
-        return n
-    }
+    ): Int = datagramQueue.poll(into, offset)
 
     internal fun onDatagramFrame(
         data: PacketBuffer,
         off: Int,
         len: Int,
     ) {
+        val first = datagramQueue.size == 0
         if (datagramQueue.push(data, off, len)) datagramsDropped++
-        if (!datagramsReadableSignalled) {
-            datagramsReadableSignalled = true
-            events += ConnectionEvent.DatagramsReadable
-        }
+        if (first) events += ConnectionEvent.DatagramsReadable
     }
 
     internal val connFlow = RecvFlowController(config.initialConnectionWindow, config.maxConnectionWindow)
@@ -1200,6 +1205,18 @@ public class ConnectionCore internal constructor(
         now: TimeMark,
         socket: PathId,
         local: InetSocketAddress?,
+    ): Unit = handleDatagram(data, length, from, ecn, now, socket, local, arrivedAt = now)
+
+    /** [handleDatagram] for a datagram the endpoint kept since [arrivedAt], until the connection it belongs to existed. */
+    internal fun handleDatagram(
+        data: PacketBuffer,
+        length: Int,
+        from: InetSocketAddress,
+        ecn: Ecn,
+        now: TimeMark,
+        socket: PathId,
+        local: InetSocketAddress?,
+        arrivedAt: TimeMark,
     ) {
         if (state == ConnectionState.Closed) return
         testInjectFailure?.let {
@@ -1215,7 +1232,7 @@ public class ConnectionCore internal constructor(
         ) {
             receiver.countOnly(length, from, socket)
         } else {
-            receiver.onDatagram(data, length, from, socket, ecn, now, local)
+            receiver.onDatagram(data, length, from, socket, ecn, now, local, arrivedAt)
         }
         if (state ==
             ConnectionState.Closing
@@ -1365,9 +1382,14 @@ public class ConnectionCore internal constructor(
 
     /**
      * Resumes a handshake paused by [ConnectionEvent.VerifyRequested] with the verdict of `session.verifyPeer`; a rejected chain closes the
-     * connection with the TLS alert (CRYPTO_ERROR).
+     * connection with the TLS alert (CRYPTO_ERROR). [now] is the time of the call, as for every other entry point: the verdict may
+     * come long after the last datagram, and the closing period (RFC 9000 section 10.2) runs from it.
      */
-    public fun resumeVerify(result: VerifyResult) {
+    public fun resumeVerify(
+        result: VerifyResult,
+        now: TimeMark,
+    ) {
+        this.now = now
         try {
             handshake.resumeVerify(result)
             checkTlsInput()
@@ -1382,13 +1404,18 @@ public class ConnectionCore internal constructor(
     /**
      * Resumes a handshake paused by [ConnectionEvent.SniRequested] with the result of `session.selectSni`: the chosen identity
      * answers the ClientHello, or the handshake ends with the selection's TLS alert (CRYPTO_ERROR). Takes [selection] over:
-     * one that arrives after the handshake ended, or that nobody waits for, is closed.
+     * one that arrives after the handshake ended, or that nobody waits for, is closed. [now] is the time of the call, as in
+     * [resumeVerify].
      */
-    public fun resumeSni(selection: io.kuicksilver.tls.SniSelection) {
+    public fun resumeSni(
+        selection: io.kuicksilver.tls.SniSelection,
+        now: TimeMark,
+    ) {
         if (released || state == ConnectionState.Closing || state == ConnectionState.Draining || state == ConnectionState.Closed) {
             selection.close()
             return
         }
+        this.now = now
         try {
             handshake.resumeSni(selection)
             checkTlsInput()

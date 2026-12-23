@@ -18,7 +18,15 @@ internal fun H2ConnectionCore.remoteEnded(s: H2Stream) {
 
 internal fun H2ConnectionCore.localEnded(s: H2Stream) {
     s.state = if (s.state == StreamState.HALF_CLOSED_REMOTE) StreamState.CLOSED else StreamState.HALF_CLOSED_LOCAL
+    writerDone(s)
     if (s.state == StreamState.CLOSED) closeStream(s, weReset = false, flush = true)
+}
+
+/** The writer of [s] hands over nothing more: what was set aside for it, and its turn if it was on the way, go to the next. */
+private fun H2ConnectionCore.writerDone(s: H2Stream) {
+    forgetWriter(s)
+    if (s.out.firstOrNull() !is OutItem.Data) dataReady.remove(s)
+    wakeBlocked()
 }
 
 /**
@@ -30,20 +38,37 @@ internal fun H2ConnectionCore.closeStream(
     weReset: Boolean,
     flush: Boolean = false,
 ) {
-    // a normal end comes here with the state already CLOSED; a reset or GOAWAY with the stream still open
-    if (s.local && (flush || s.state != StreamState.CLOSED)) localOpen--
     s.state = StreamState.CLOSED
     s.pendingCredit = 0
     if (!flush) {
         dropQueued(s)
         dropUnconsumed(s) // a reset stream's content will not be read
     }
-    s.wantsWindow = false
-    writers.remove(s)
-    blockedOnConnection.remove(s)
+    writerDone(s)
+    uncount(s)
     rememberClosed(s.id, weReset)
     if (s.out.isEmpty() && s.released) removeStream(s)
     maybeFinished()
+}
+
+/**
+ * [s] stops counting toward the limit of the side that opened it once it is closed and nothing of it waits in the queue:
+ * for the peer it is open until our END_STREAM (or RST_STREAM, which goes ahead of any new HEADERS) reaches it (section
+ * 5.1.2).
+ */
+internal fun H2ConnectionCore.uncount(s: H2Stream) {
+    if (!s.counted || s.state != StreamState.CLOSED || s.out.isNotEmpty()) return
+    s.counted = false
+    if (!s.local) {
+        peerOpen--
+        return
+    }
+    localOpen--
+    if (s.releasedOpen) {
+        s.releasedOpen = false
+        releasedOpen--
+        emit(H2Event.SlotFreed)
+    }
 }
 
 internal fun H2ConnectionCore.removeStream(s: H2Stream) {
@@ -53,8 +78,13 @@ internal fun H2ConnectionCore.removeStream(s: H2Stream) {
         closedTinyAllowance[s.id] = s.tinyAllowance
         if (closedTinyAllowance.size > recentlyClosedMax) closedTinyAllowance.remove(closedTinyAllowance.keys.first())
     }
-    if (!s.local) peerStreams--
     dropUnconsumed(s)
+    if (s.held != null) {
+        held.remove(s)
+    } else if (!s.local) {
+        peerStreams--
+        reportHeld()
+    }
     maybeFinished()
 }
 
@@ -91,7 +121,7 @@ internal fun H2ConnectionCore.resetStream(
         }
     }
     queueControl(FrameEncoder.rstStream(id, code.code))
-    if (active) emit(H2Event.StreamReset(id, code, byPeer = false, notProcessed = code == Http2ErrorCode.REFUSED_STREAM))
+    if (active) deliver(s, H2Event.StreamReset(id, code, byPeer = false, notProcessed = code == Http2ErrorCode.REFUSED_STREAM))
 }
 
 /**
@@ -151,6 +181,8 @@ internal fun H2ConnectionCore.connectionError(
     creditReady.clear()
     headerReady.clear()
     dataReady.clear()
+    grants.clear()
+    granted = 0
     val debug = message.encodeToByteArray()
     sendGoAway(lastPeerStreamId, code, debug.copyOf(minOf(debug.size, 256)))
     closed = true
@@ -158,19 +190,27 @@ internal fun H2ConnectionCore.connectionError(
         if (s.state !=
             StreamState.CLOSED
         ) {
-            emit(H2Event.StreamReset(s.id, code, byPeer = false, notProcessed = s.local && !s.headersSent))
+            deliver(s, H2Event.StreamReset(s.id, code, byPeer = false, notProcessed = s.local && !s.headersSent))
         }
     }
     if (streams.values.any { it.out.isNotEmpty() }) queuedDropped++ // never written now: only the GOAWAY goes out
     streams.clear()
+    held.clear()
+    releasedOpen = 0
     report(code, byPeer = false, message)
 }
 
-/** After a GOAWAY either way, the connection is over once no stream is left. */
+/**
+ * After a GOAWAY either way, the connection is over once no stream is left. When only the peer sent one, ours goes out
+ * first, behind everything written so far, with the last stream we took (section 6.8: "a receiver of a GOAWAY that has no
+ * more use for the connection SHOULD still send a GOAWAY frame before terminating the connection").
+ */
 internal fun H2ConnectionCore.maybeFinished() {
     if (closed || streams.isNotEmpty()) return
     val drainingOut = goAwaySentLastId >= 0 && goAwaySentLastId != H2.MAX_STREAM_ID
     if (goAwayReceived || drainingOut) {
+        if (!drainingOut) sendGoAway(lastPeerStreamId, Http2ErrorCode.NO_ERROR, ByteArray(0))
+        if (closed) return // the control queue was full: ENHANCE_YOUR_CALM went out instead
         closed = true
         // no stream is left, so whatever these still name is stale (a stream's credit or field block queued before it
         // ended or was reset): nothing of a stream is written after the end, as for a connection error
@@ -178,6 +218,8 @@ internal fun H2ConnectionCore.maybeFinished() {
         creditReady.clear()
         headerReady.clear()
         dataReady.clear()
+        grants.clear()
+        granted = 0
         report(Http2ErrorCode.NO_ERROR, byPeer = goAwayReceived && !drainingOut, "GOAWAY and no streams left")
     }
 }

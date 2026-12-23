@@ -355,6 +355,50 @@ class ExtendedConnectTest {
             }
         }
 
+    /** Answers a client's Extended CONNECT with [head] and "hello"; what connect() gave, or why it failed. */
+    private suspend fun kotlinx.coroutines.CoroutineScope.answerConnect(head: List<Pair<String, String>>): Result<ByteArray> =
+        QuicPair.open().useScoped { q ->
+            val (c, s) = q.connect()
+            val client = Http3Connection.client(c)
+            val raw = RawPeer(s)
+            raw.openControl(listOf(SettingsId.ENABLE_CONNECT_PROTOCOL to 1L))
+            val connect = async { runCatching { client.connect(connectReq(), "echo").input.readAllBytes() } }
+            val st = withTimeout(5.seconds) { s.acceptBidi() }
+            runCatching {
+                st.output.writeFully(raw.headers(st.id, head) + raw.data("hello".encodeToByteArray()))
+                st.output.flushAndClose()
+            }
+            withTimeout(5.seconds) { connect.await() }
+        }
+
+    /**
+     * RFC 9110 section 9.3.6: "A client MUST ignore any Content-Length or Transfer-Encoding header fields received in a
+     * successful response to CONNECT", whatever the length says: also one that is no length, and several that differ.
+     */
+    @Test fun contentLengthOfASuccessfulConnectResponseIsIgnored() =
+        h3Test {
+            for (values in listOf(listOf("0"), listOf("abc"), listOf("3", "4"), listOf("+5"), listOf("99999999999999999999"))) {
+                val got = answerConnect(listOf(":status" to "200") + values.map { "content-length" to it })
+                assertContentEquals("hello".encodeToByteArray(), got.getOrThrow(), "$values")
+            }
+        }
+
+    /** Only the 2xx: a refusal of the CONNECT is a response with content, and there the same fields are malformed. */
+    @Test fun negative_aContentLengthThatIsNoLengthFailsARefusedConnect() =
+        h3Test {
+            for (values in listOf(listOf("abc"), listOf("3", "4"))) {
+                val got = answerConnect(listOf(":status" to "404") + values.map { "content-length" to it })
+                assertIs<Http3Exception.MessageError>(got.exceptionOrNull(), "$values")
+            }
+        }
+
+    /** Still a violation where the Capsule Protocol runs on the stream (RFC 9297 section 3.2), whatever the value. */
+    @Test fun negative_aContentLengthThatIsNoLengthFailsACapsuleTunnel() =
+        h3Test {
+            val got = answerConnect(listOf(":status" to "200", "capsule-protocol" to "?1", "content-length" to "abc"))
+            assertIs<Http3Exception.MessageError>(got.exceptionOrNull())
+        }
+
     /**
      * RFC 9114 section 4.4: "Once the CONNECT method has completed, only DATA frames are permitted to be sent on the
      * stream." Trailers are a HEADERS frame: finish() refuses them on a tunnel before anything is sent, and the tunnel

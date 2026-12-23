@@ -41,9 +41,10 @@ import io.kuicksilver.tls.TlsVersions
 import io.kuicksilver.tls.TrustConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CompletableJob
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
@@ -74,8 +75,8 @@ public class KuicksilverApplicationEngine(
     internal val applicationProvider: () -> Application,
 ) : BaseApplicationEngine(environment, monitor, developmentMode) {
     /**
-     * The engine's configuration (docs/guide/configuration.md, "Ktor server"): [requestHeaderTimeout] at the top, everything
-     * else in blocks — [tls], connectors ([tlsConnector], [plainConnector], Ktor's own), [http1], [http2], [http3],
+     * The engine's configuration (docs/guide/configuration.md, "Ktor server"): [requestHeaderTimeout] and [allowNonAsciiFieldValues] at the
+     * top, everything else in blocks — [tls], connectors ([tlsConnector], [plainConnector], Ktor's own), [http1], [http2], [http3],
      * [webSockets], [tcp], [observability]. Ktor's own `connectors`, `shutdownGracePeriod`, `shutdownTimeout` and the group
      * sizes are inherited.
      */
@@ -97,6 +98,16 @@ public class KuicksilverApplicationEngine(
                 require(value.isPositive() && value.isFinite()) { "requestHeaderTimeout must be a positive, finite duration" }
                 field = value
             }
+
+        /**
+         * Whether a response header may have a value with characters outside ASCII, over HTTP/1.1, HTTP/2 and HTTP/3 alike, a
+         * WebSocket's or WebTransport session's handshake included; `true` by default. They are sent as UTF-8, which RFC 9110
+         * section 5.5 allows on the wire (obs-text) but which a recipient may read as another encoding or drop. With `false`
+         * such a value throws IllegalArgumentException where it is set, naming the field and not its value, so the client gets
+         * a 500. What the server receives does not change: a value is read as UTF-8, or as ISO-8859-1 when it is not that. A
+         * field name is always an ASCII token. The client engine has the same option.
+         */
+        public var allowNonAsciiFieldValues: Boolean = true
 
         /** The TLS of every TLS connector and of Ktor's own connectors once it has an identity; change it with [tls]. */
         public val tls: ServerTlsConfig = ServerTlsConfig()
@@ -199,7 +210,7 @@ public class KuicksilverApplicationEngine(
         /** Tests: what a TCP connector uses in place of the selector the engine made for it. */
         internal var tcpSelectorForTest: (SelectorManager) -> SelectorManager = { it }
 
-        /** Tests shorten the HTTP/1.1 send-stall deadline with this; null keeps the engine's own. */
+        /** Tests shorten the send-stall deadline (HTTP/1.1, HTTP/2 and HTTP/3) with this; null keeps the engine's own. */
         internal var sendStallTimeoutForTest: Duration? = null
 
         /**
@@ -686,16 +697,26 @@ public class KuicksilverApplicationEngine(
     @Volatile
     internal var stopWasForcedForTest = false
 
-    internal val engineDispatcher = Dispatchers.IO
-    internal val userDispatcher = Dispatchers.IO
+    /**
+     * The engine's own work: the server's job and its stop, the accept loops, the HTTP/1.1 pipelines with their deadlines, the
+     * HTTP/2 connections, the dispatch of requests. A view of `Dispatchers.IO` with a limit of its own, not counted among the
+     * 64 threads of `Dispatchers.IO` nor those the calls run on ([userDispatcher]): handlers may block every one of those,
+     * and may block them until the engine delivers a request's body or its deadline. Nothing the application may block in is
+     * run here.
+     */
+    internal val engineDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(ENGINE_THREADS, "kuicksilver-server")
+
+    /** Where calls run: handlers may block ([callDispatcher]). */
+    internal val userDispatcher: CoroutineDispatcher = callDispatcher
     private val startupJob: CompletableDeferred<Unit> = CompletableDeferred()
-    private val stopRequest: CompletableJob = Job()
+    private val stopRequest: CompletableDeferred<StopRequest> = CompletableDeferred()
 
     /**
      * Completes once a stop was asked for: a WebSocket that ended in order waits for its client's end of the stream no
-     * longer then (WebSocketOverH2.CLOSE_WAIT), so the stop's grace period is not spent on a client that never ends it.
+     * longer then (WebSocketOverH2.CLOSE_WAIT), so the stop's grace period is not spent on a client that never ends it, and
+     * a session still open near the end of the grace period is closed with 1001 (releaseHeldEndOnStop).
      */
-    internal val stopping: Job get() = stopRequest
+    internal val stopping: Deferred<StopRequest> get() = stopRequest
 
     @Volatile
     private var serverJob: Job = Job()
@@ -738,7 +759,7 @@ public class KuicksilverApplicationEngine(
         timeoutMillis: Long,
     ) {
         stopGraceMillis = gracePeriodMillis
-        stopRequest.complete()
+        stopRequest.complete(StopRequest(gracePeriodMillis.coerceAtLeast(0).milliseconds))
         try {
             val result =
                 withTimeoutOrNull(gracePeriodMillis) {
@@ -1037,7 +1058,9 @@ public class KuicksilverApplicationEngine(
                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                     for (c in l.live()) launch { runCatching { stopGoAway(c) } }
                 }
-                withContext(userDispatcher) { raiseGuarded(ApplicationStopPreparing) }
+                // application code, which may block: neither on the engine's threads nor behind handlers that block the calls'
+                // (a stop would wait for them, past its grace period too: work queued on a dispatcher ends only once it ran)
+                withContext(Dispatchers.IO.limitedParallelism(1, "kuicksilver-server-stop")) { raiseGuarded(ApplicationStopPreparing) }
                 servers.map { it.rootJob }.joinAll()
                 h3.forEach { l ->
                     l.acceptJob.join()
@@ -1187,6 +1210,14 @@ public class KuicksilverApplicationEngine(
     internal val refusedPerIp = kotlinx.coroutines.flow.MutableStateFlow(0L)
 }
 
+/**
+ * Where the calls of every engine run. On the JVM and Android `Dispatchers.IO` itself, as in Ktor's own engines, so a
+ * handler's `withContext(Dispatchers.IO)` stays on its thread and `kotlinx.coroutines.io.parallelism` raises the number of
+ * handlers that may block at once. On Kotlin/Native a view beside it: Ktor's `EmbeddedServer.stop` there, which its signal
+ * handler runs too, needs a thread of `Dispatchers.IO` before it calls the engine, and must not wait for handlers to end.
+ */
+internal expect val callDispatcher: CoroutineDispatcher
+
 /** `EngineSSLConnectorConfig` (JVM `sslConnector {}`) as a Kuicksilver connector; null on platforms without it. */
 internal expect fun platformTlsConnector(c: EngineConnectorConfig): KuicksilverTlsConnector?
 
@@ -1202,3 +1233,6 @@ internal val KTOR_ARTIFACTS: List<Pair<String, kotlin.reflect.KClass<*>>> =
         "ktor-network" to io.ktor.network.selector.SelectorManager::class,
         "ktor-io" to io.ktor.utils.io.ByteReadChannel::class,
     )
+
+/** As many as plain `Dispatchers.IO` has ([KuicksilverApplicationEngine.engineDispatcher]). */
+private const val ENGINE_THREADS = 64

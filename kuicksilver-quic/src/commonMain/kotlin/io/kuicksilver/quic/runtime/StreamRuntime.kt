@@ -13,13 +13,16 @@ import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.StreamPriority
+import io.kuicksilver.quic.core.blockedReportOwed
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.io.IOException
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.time.Duration
 
 /**
  * One stream of the core as two ktor-io channels. The input pulls from the core only when the application
@@ -41,9 +44,18 @@ internal class StreamRuntime(
      */
     private val epoch: Int = -1,
 ) : QuicStream {
+    /** Follows the core's mark for this stream ([noteEarly]); never taken back. */
     @Volatile
     override var receivedEarly: Boolean = false
-        internal set
+        private set
+
+    /**
+     * Takes the core's mark over (loop). The core sets it with each frame, so it is asked for with every event and before any
+     * byte is taken out of the core ([StreamInput.awaitContent]): the bytes may be read before the event is.
+     */
+    fun noteEarly() {
+        if (!receivedEarly && conn.core.streamReceivedEarly(id)) receivedEarly = true
+    }
 
     private val inChannel: StreamInput? = if (recv) StreamInput(this) else null
 
@@ -317,7 +329,13 @@ internal class StreamRuntime(
                 val seen = creditTicks.value
                 val room =
                     kotlinx.coroutines.withContext(loop.dispatcher) {
-                        if (live() && outChannel?.isClosedForWrite != true) conn.core.streamWriteRoom(id, register = true) else -1L
+                        if (live() && outChannel?.isClosedForWrite != true) {
+                            val r = conn.core.streamWriteRoom(id, register = true)
+                            if (r == 0L && conn.core.blockedReportOwed) loop.flush(conn.core) // the report, on a quiet connection too
+                            r
+                        } else {
+                            -1L
+                        }
                     }
                 if (room != 0L) {
                     answered = true
@@ -608,6 +626,31 @@ internal class StreamRuntime(
             it.stopSending(id, code)
             it.resetStream(id, code)
         }
+
+    /** The bound on a write's wait for the peer ([io.kuicksilver.quic.boundSendStall]): how long, and the code of the reset after it. */
+    internal class SendStall(
+        val timeout: Duration,
+        val code: Long,
+    )
+
+    /** See [io.kuicksilver.quic.boundSendStall]; null for no bound. */
+    @Volatile
+    internal var sendStall: SendStall? = null
+
+    /**
+     * On the loop: the peer let nothing of our half move for [stall], the bound that ran. Both directions end with its code, as in
+     * [stopSendingAndReset], and the output's writes fail with the returned cause: no QuicException, since neither the
+     * peer nor the connection ended the stream.
+     */
+    internal suspend fun sendStalled(stall: SendStall): Throwable {
+        end(input = stopped(stall.code), output = IOException("the peer took nothing of stream $id for ${stall.timeout}"))
+        if (live()) {
+            conn.core.stopSending(id, stall.code)
+            conn.core.resetStream(id, stall.code)
+            loop.flush(conn.core)
+        }
+        return outChannel?.closedCause ?: IOException("stream $id is closed")
+    }
 
     internal companion object {
         const val HANDED_OUT = 0

@@ -122,7 +122,7 @@ public class CoreLoopback(private val streams: Int = 1, private val payload: Int
     private inline fun drain(core: ConnectionCore, isClient: Boolean, onEvent: (ConnectionEvent, Boolean) -> Unit) {
         while (true) {
             val e = core.nextEvent() ?: break
-            if (e is ConnectionEvent.VerifyRequested) core.resumeVerify(VerifyResult.Accepted(e.chain))
+            if (e is ConnectionEvent.VerifyRequested) core.resumeVerify(VerifyResult.Accepted(e.chain), now)
             onEvent(e, isClient)
         }
     }

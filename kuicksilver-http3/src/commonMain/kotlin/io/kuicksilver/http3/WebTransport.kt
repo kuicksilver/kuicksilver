@@ -186,13 +186,17 @@ public interface WebTransportSendStream {
      * the reset: the "abort send side" with an offset of draft-ietf-webtrans-overview section 4.3, carried by
      * RESET_STREAM_AT whose Reliable Size is the stream's header plus [reliableOffset] (draft-ietf-webtrans-http3-17
      * section 4.4). [output] fails at once for new
-     * writes; the bytes written before the call are sent up to [reliableOffset] (as the session's flow control lets them),
+     * writes; the bytes written and flushed before the call are sent up to [reliableOffset] (as the peer's flow control lets
+     * them; without a flush they may still be in [output]'s own buffer, which the call never touches as another coroutine may
+     * be writing, and are not sent),
      * then the reset goes, also when [output] was already closed (its FIN not yet acknowledged). Sending those bytes can
      * wait indefinitely for the peer's flow-control credit; the offset is never cut on a deadline, as that would break the
      * reliability asked for. A later [reset] (one argument), or the session's end, takes over at once: it resets with the
      * bytes already sent kept (Reliable Size = header + bytes sent). The call closes [output], so cancelling [output]
-     * afterwards does nothing: a later [reset] or the session's end is the way to take over. A [reliableOffset] beyond the
-     * bytes written before the call is cut to them; 0 is [reset].
+     * afterwards does nothing: a later [reset] or the session's end is the way to take over. A later call with an offset
+     * takes over from one that still waits, with its own code and offset; once the bytes up to the first one's offset are
+     * sent, that one goes, and a later [reset] of either kind changes nothing. A [reliableOffset] beyond the bytes written
+     * and flushed before the call is cut to them; 0 is [reset].
      *
      * Throws IllegalArgumentException for a negative [reliableOffset], and IllegalStateException, without resetting, for
      * an offset above 0 on a session without RESET_STREAM_AT (draft-02, which browsers speak: the transport must not send

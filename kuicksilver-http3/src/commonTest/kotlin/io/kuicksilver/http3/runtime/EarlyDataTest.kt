@@ -28,7 +28,6 @@ import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.runtime.QuicStreamLimits
 import io.kuicksilver.tls.KslQuicCrypto
-import io.kuicksilver.tls.SessionTicketConfig
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
@@ -276,7 +275,6 @@ class EarlyDataTest {
         clientIo(a)
         val b1 = net.open(InetSocketAddress("10.0.0.2", 443))
         val b2 = net.open(InetSocketAddress("10.0.0.3", 443))
-        val keys = SessionTicketConfig(keys = listOf(ByteArray(80) { 5 }))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> })
 
         suspend fun server(
@@ -292,7 +290,6 @@ class EarlyDataTest {
                         tlsConfig(TlsRole.Server) {
                             alpn = listOf("h3")
                             identity = TlsIdentity.fromDer(listOf(TestCerts.server), TestCerts.serverKey.copyOf())
-                            sessionTickets = keys
                         }
                     this.server =
                         QuicServerConfig
@@ -1676,6 +1673,91 @@ class EarlyDataTest {
                     )
                 assertEquals(false, accepted, "the server rejected the 0-RTT")
                 assertEquals(1, seen.load(), "only the request sent after the handshake reached the server")
+            }
+        }
+
+    /**
+     * RFC 8470 section 3: every request in early data that is not safe to repeat waits for the handshake, or gets 425, also
+     * next to a safe one that runs at once.
+     */
+    @Test fun negative_everyUnsafeEarlyRequestIsGated(): Unit =
+        runBlocking {
+            for (policy in listOf(Http3EarlyDataPolicy.WaitForHandshake(), Http3EarlyDataPolicy.Reject425())) {
+                val waits = policy is Http3EarlyDataPolicy.WaitForHandshake
+                Fixture(policy).use { f ->
+                    withTimeout(20.seconds) {
+                        f.start()
+                        f.warmUp()
+                        f.last = null
+                        val released = AtomicInt(0)
+                        f.holdServerFlightUntil { released.load() == 1 }
+                        val serverAnswers = checkNotNull(f.net.drop)
+                        val c = f.connectEarly()
+                        val raw = RawPeer(c.quic)
+
+                        fun request(
+                            id: Long,
+                            method: String,
+                        ) = raw.headers(
+                            id,
+                            listOf(":method" to method, ":scheme" to "https", ":authority" to "server.test", ":path" to "/"),
+                        )
+                        val unsafe = c.quic.openBidi()
+                        val safe = c.quic.openBidi()
+                        val kept =
+                            kotlin.concurrent.atomics.AtomicReference(
+                                emptyList<Triple<InetSocketAddress, InetSocketAddress, ByteArray>>(),
+                            )
+                        f.net.drop = { from, to, b ->
+                            serverAnswers(from, to, b) ||
+                                (to == f.server.localAddress).also { if (it) kept.store(kept.load() + Triple(from, to, b)) }
+                        }
+                        unsafe.output.writeFully(request(unsafe.id, "POST"))
+                        unsafe.output.flushAndClose()
+                        assertTrue(kept.load().isNotEmpty(), "the unsafe request left in 0-RTT")
+                        f.net.drop = serverAnswers
+                        safe.output.writeFully(request(safe.id, "GET"))
+                        safe.output.flushAndClose()
+                        awaitCondition("the later request served") { f.last?.method == "GET" }
+                        assertTrue(f.last!!.early)
+                        for ((from, to, b) in kept.load()) f.net.deliver(from, to, b)
+                        if (waits) {
+                            awaitCondition("the unsafe request held") { f.heldEarly == 1 }
+                            assertFalse(
+                                f.accepted
+                                    .last()
+                                    .quic.isHandshakeComplete,
+                            )
+                            assertEquals(0, f.executions.load(), "not before the handshake")
+                        }
+                        released.store(1)
+                        c.quic.awaitHandshake()
+                        assertTrue(unsafe.input.readAllBytes().isNotEmpty(), "answered: 200 after the handshake, or 425")
+                        assertEquals(if (waits) 1 else 0, f.executions.load())
+                        assertEquals(if (waits) "POST" else "GET", f.last!!.method)
+                        assertTrue(!waits || f.last!!.handshakeDone)
+                    }
+                }
+            }
+        }
+
+    /** The 425 this layer answers itself carries the server's own response fields (its `date`, RFC 9110 section 6.6.1). */
+    @Test fun negative_the425CarriesTheServersOwnFields(): Unit =
+        runBlocking {
+            Fixture(Http3EarlyDataPolicy.Reject425(), wtClient, { r, _ -> r.acceptWebTransport() }, settings = wtServer).use { f ->
+                withTimeout(20.seconds) {
+                    f.start()
+                    f.server.serverHost = io.kuicksilver.http3.Http3ServerHost(ownResponseFields = { listOf("date" to "now") })
+                    f.warmUp()
+                    f.net.delay = 50.milliseconds
+                    val c = f.connectEarly()
+                    val head =
+                        io.kuicksilver.http3.webtransport
+                            .readHeaders(earlyWebTransportConnect(c))
+                    assertEquals("425", head[":status"])
+                    assertEquals("now", head["date"])
+                    c.close()
+                }
             }
         }
 

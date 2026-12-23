@@ -42,6 +42,12 @@ In Kotlin these are `QuicCrypto.newTokenKey()`/`newResetKey()` (`TokenKey`, `Res
 
 The soak harness (`kuicksilver-soak`) needs to see native objects that the Kotlin heap cannot: `ksl_live_objects(int64_t *out, size_t n)` reports, process-wide, the `ksl_ctx`, `ksl_ssl` and `ksl_key` objects alive, the `ksl_pkey` and `ksl_session` handle references handed out and not yet dropped, the open `ksl_udp` objects and the wake descriptors they hold (`KSL_LIVE_*` indices, `KSL_LIVE_COUNT` = 7). Relaxed 32-bit atomics, one add per create and free; no allocation, no lock. The function is additive and changes nothing an ABI 6 caller relies on, so `KSL_ABI_VERSION` stays 6, as ABI 3 took `ksl_udp_*` without a bump: the Kotlin bindings and the library ship together (the loader checks the number, and a library from another release fails that check before any call). In Kotlin it is `Ksl.liveObjects()` (internal). 64 functions.
 
+## The boot clock, additive in ABI 7 (2026-12-23)
+
+An idle timer has to count the time the host sleeps (RFC 9000 section 10.1), and neither the JDK nor Kotlin's `TimeSource.Monotonic` promises a clock that does: `System.nanoTime` is `CLOCK_MONOTONIC` on Linux and `mach_absolute_time` on macOS, which stop. `ksl_boot_nanos()` reads `CLOCK_BOOTTIME`, `CLOCK_MONOTONIC_RAW` (`mach_continuous_time`) or `QueryPerformanceCounter`: no allocation, no state, no `ksl_init` needed. Android reads `SystemClock.elapsedRealtimeNanos` instead, without the library. The wall clock was no candidate: a step of it would close live connections. The function is additive, so `KSL_ABI_VERSION` stays 7; a library of ABI 7 without it (`-Dkuicksilver.native.path`) leaves the JVM on `System.nanoTime`.
+
+Only the idle and keep-alive timers count sleep. The endpoint loop itself runs on the time awake (`BootClock.awakeNanos`: `System.nanoTime`, `CLOCK_MONOTONIC`, on Apple `CLOCK_UPTIME_RAW`) and measures a sleep as the difference of the two clocks. Running everything on the boot clock was tried and given up: an acknowledgment that waited in the socket through a sleep shorter than the idle timeout became an RTT sample of the sleep's length, which stretched the PTO and with it the idle timeout itself. Windows has no precise clock that stops in sleep, so both are `QueryPerformanceCounter` there.
+
 ## Session ticket keys, additive in ABI 6 (security review, 2026-10-14)
 
 The server's session ticket keys were generated in Kotlin and handed to every context as bytes, so they sat on the JVM heap for the life of the process, against the decision that secrets stay native. Three additive functions keep them in `ksl` (`ksl_tickets.c`): `ksl_ctx_use_default_ticket_keys(ctx, rotate_seconds)` gives a context the process-wide generated keys (current and previous, generated with `RAND_priv_bytes` and rotated under a lock when the current one is `rotate_seconds` old on the wall clock), `ksl_ticket_keys_register(keys, n)` copies explicit keys in once and returns an id (the same id for the same keys; at most 1024 distinct sets, 64 keys each, kept for the life of the process), `ksl_ctx_use_ticket_keys(ctx, id)` gives a context that set. Each context copies what it uses and cleanses it when freed. `ksl_ctx_set_ticket_keys` (bytes) stays for C callers and tests; the Kotlin binding of it is gone. Additive, so `KSL_ABI_VERSION` stays 6 (as for the live-object counters above). 67 functions.
@@ -65,7 +71,9 @@ release: `KSL_ABI_VERSION 7`, and later 0.3.0 additions go under 7. 72 functions
 (0xff000c: `ksl_udp_open` whose bind was refused; other steps keep their codes), and `ksl_tcp_read` answering `KSL_OK`
 with nothing read when it must write first and the pair is full (it answered `KSL_WANT_READ`), and `ksl_tcp_write` answering
 `KSL_WANT_WRITE` when the pair is full (it answered `KSL_WANT_READ` for that too; now that one means only that a handshake
-message of the peer has arrived in part and the write waits for its rest), and the local-address calls of a
+message of the peer has arrived in part and the write waits for its rest), and `ksl_tcp_shutdown` sending a queued KeyUpdate or
+ticket ahead of `close_notify` and answering `KSL_WANT_PEER` (new code 6) while a handshake message of the peer has arrived in
+part (it failed the session in both states), and the local-address calls of a
 wildcard UDP socket: `KSL_UDP_PKTINFO`, `ksl_udp_send_src` (a source per slot) and `ksl_udp_recv_dst` (each datagram's
 destination), additive (ADR-0006, "Local addresses on a wildcard bind"), and `ksl_tcp_abort` (a failed stream ends with the
 fatal alert internal_error instead of a clean close); 75 functions. Also additive under 7:
@@ -78,7 +86,7 @@ cap, len)` asks the operating system's resolver for one record type, so the look
 older than the glibc floors), `DNSServiceQueryRecord` on Apple (libSystem), `DnsQuery_W` on Windows (`dnsapi.dll`).
 Linux returns the whole DNS message, Apple and Windows a list of records (they hand out records, not messages); the first
 byte of `out` says which. Android answers `KSL_DNS_NOT_SUPPORTED` (no public call below API 29: Kotlin asks
-`DnsResolver.rawQuery` there). No state, no threads; the call blocks for about `timeout_ms` at most (on Linux about max(`timeout_ms`, one second per configured nameserver), every nameserver asked and the tries and waits sized to the budget, plus a possible TCP retry of a truncated answer), except on Windows,
+`DnsResolver.rawQuery` there). No state, no threads; the call blocks for about `timeout_ms` at most (on Linux about max(`timeout_ms`, one second per configured nameserver), every nameserver asked and the tries and waits sized to the budget; `ksl` itself asks again over TCP after a truncated answer, within the same bound, since `res_nquery` waits there without one), except on Windows,
 whose call takes no timeout: Kotlin stops waiting and lets it end, at most four lookups at a time per process. 77 functions.
 
 QUIC-LB block key, additive under 7 (routable server connection IDs, draft-ietf-quic-load-balancers-21 section 5.4):
@@ -208,3 +216,22 @@ certificate's alert for a peer refused once its handshake had completed (a pin, 
 `ksl_tcp_abort` sends internal_error. The alert is chosen where OpenSSL lets a callback choose it, in an extension that is
 never sent: a TLS 1.2 client's ClientHello, as before, and now a TLS 1.3 server's NewSessionTicket, whose ticket callback
 could only fail with internal_error. JNI `KslNative.tcpAbort` and Kotlin `Ksl.tcpAbort` take the alert. 102 functions.
+
+One thread for many UDP sockets, additive under 7 (ADR-0006, ADR-0024): `ksl_udp_waiter_new()`, `ksl_udp_wait(w, us, n, ready,
+timeout_ms)`, which polls the descriptors of up to `KSL_UDP_WAIT_MAX` (1024) sockets, their wake descriptors and its own, takes
+the Linux error queue's reports off for the socket that has them and marks the sockets to look at; `ksl_udp_waiter_wake(w)` from
+any thread; `ksl_udp_waiter_free(w)`. Its wake descriptors count in `KSL_LIVE_WAKE`. JNI `KslNative.udpWaiterNew` / `udpWait` /
+`udpWaiterWake` / `udpWaiterFree`, Kotlin the same names in `Ksl`. 105 functions.
+
+A handshake given up (RFC 9846 section 6.1), additive under 7: `KSL_GET_HANDSHAKE_PLAINTEXT` (20), whether what this side writes is
+still unprotected. OpenSSL has no call that sends an alert during a handshake (`SSL_shutdown` refuses one), so the caller writes
+the plaintext records itself where they are what the peer expects, and fails the transport where they are not. The peer's
+`close_notify` is `KSL_EOF` from `ksl_drive` and `ksl_tcp_read` also behind a `user_canceled`, where a TLS 1.3 session of OpenSSL
+reports an end without one. No function added.
+
+Under ABI 7 as well: `KSL_GET_RECORD_LIMIT_NEAR` (19, one byte, TCP): 1 once the sending keys wrote 7/8 of the records they may
+protect and no KeyUpdate can replace them, which is TLS 1.2 with AES-GCM or AES-CCM (2^23 records; ChaCha20-Poly1305 has no
+limit), and a TLS 1.3 session only once its KeyUpdates are used up. The session still ends at the limit (`ksl_tcp_write`); the
+getter tells its owner in time to move to a new connection (RFC 9325 section 4.4). Kotlin:
+`KslConst.GET_RECORD_LIMIT_NEAR`, read by `TlsConnection` once per filled write buffer of a TLS 1.2 connection and told as
+`recordLimitNear`. No function is added.

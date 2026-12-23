@@ -289,9 +289,10 @@ public interface QuicTlsSession : AutoCloseable {
     /**
      * Commits what [verifyPeer] decided to remember, once the handshake completed ([TlsEvent.HandshakeDone]): the key of a
      * `TrustConfig.Tofu` first contact is stored only then, after the peer proved it holds the key (CertificateVerify) and the
-     * handshake (Finished). Does nothing before completion, after a failure, or when there is nothing to remember; throws what the
-     * store throws. Kuicksilver's connection runtime calls it before the connection is handed to the application, and fails the
-     * connection with the store's error. **A transport that drives the session itself must call it** after
+     * handshake (Finished). Does nothing before completion, after a failure, or when there is nothing to remember. Throws a
+     * [TlsException.Verify] when the store has another key for the name by then (another connection's first contact), to be
+     * sent as the alert of a refused chain, and a [TlsException.Protocol] when the store fails. Kuicksilver's connection runtime calls it before the connection is handed to the application, and fails the
+     * connection with that error. **A transport that drives the session itself must call it** after
      * [TlsEvent.HandshakeDone] while [trustCommitPending]: without it a `Tofu` first contact is accepted and never remembered.
      */
     @ExperimentalKuicksilverApi
@@ -375,8 +376,8 @@ public interface QuicTlsSession : AutoCloseable {
     /**
      * Client: resume [ticket] (it is consumed and closed by this session); call before the first [drive]. False when TLS
      * refused it, when it was issued under another server name than this session's (RFC 9846 section 4.7.1: clients "SHOULD
-     * only resume if the SNI value matches the one used in the original session"; DNS names compare case-insensitively), or
-     * when the check below failed (the handshake then is a full one).
+     * only resume if the SNI value matches the one used in the original session"; DNS names compare case-insensitively),
+     * when it came more than 7 days ago (section 4.7.1), or when the check below failed (the handshake then is a full one).
      *
      * What is verified again (ADR-0011: a resumed handshake carries no Certificate, so its trust comes from the chain cached
      * with the ticket). With the OpenSSL verifier ([TrustConfig.AnchoredCa], and [TrustConfig.Platform] on Linux, also under

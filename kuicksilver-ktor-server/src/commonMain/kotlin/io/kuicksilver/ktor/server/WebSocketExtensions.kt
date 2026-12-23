@@ -23,12 +23,14 @@ import io.kuicksilver.ktor.network.WebSocketPongs
 import io.kuicksilver.ktor.network.abandonWebSocketOutputHold
 import io.kuicksilver.ktor.network.awaitWebSocketOutputEnd
 import io.kuicksilver.ktor.network.awaitWebSocketOutputHold
+import io.kuicksilver.ktor.network.closeWebSocketGoingAway
 import io.kuicksilver.ktor.network.endWebSocketOutputHold
 import io.kuicksilver.ktor.network.guardWebSocketInput
 import io.kuicksilver.ktor.network.guardWebSocketOutput
 import io.kuicksilver.ktor.network.holdsWebSocketOutputEnd
 import io.kuicksilver.ktor.network.negotiatedPerMessageDeflate
 import io.kuicksilver.ktor.network.negotiatedWebSocketRsv
+import io.kuicksilver.ktor.network.parseWebSocketExtensionList
 import io.kuicksilver.ktor.network.webSocketExtensionNames
 import io.kuicksilver.ktor.network.webSocketTextCheckable
 import io.kuicksilver.ktor.network.websocket.PerMessageDeflate
@@ -81,9 +83,10 @@ internal class ServerWebSocket(
     @kotlin.concurrent.Volatile private var clientClosed = false
 
     init {
-        val offered = webSocketExtensionNames(request.getAll(HttpHeaders.SecWebSocketExtensions).orEmpty())
+        val offered = webSocketExtensionNames(request.getAll(HttpHeaders.SecWebSocketExtensions).orEmpty()).orEmpty()
         val answer = response.getAll(HttpHeaders.SecWebSocketExtensions).orEmpty()
-        val accepted = webSocketExtensionNames(answer)
+        val accepted =
+            webSocketExtensionNames(answer) ?: throw ProtocolViolationException("a value outside the grammar of RFC 6455 section 9.1")
         val perMessageDeflate = negotiatedPerMessageDeflate(offered, accepted)
         val own = deflate?.serverInflate()
         val inflate = own ?: if (perMessageDeflate) negotiatedWebSocketInflate(answer, client = false, Long.MAX_VALUE) else null
@@ -180,6 +183,8 @@ internal fun checkWebSocketRsvConflicts(attributes: Attributes) {
  * |Sec-WebSocket-Version| header field indicating the version(s) the server is capable of understanding": 426 over
  * HTTP/1.1 (`WebSocketRefusal.upgradeRequired`; RFC 9110 section 15.5.22 then needs an `Upgrade` field, which the
  * engine adds), 400 over HTTP/2 and HTTP/3, which have no `Upgrade` (RFC 9113 section 8.2.2, RFC 9114 section 4.2).
+ * A `Sec-WebSocket-Extensions` outside its grammar (section 9.1: the recipient "MUST immediately _Fail the WebSocket
+ * Connection_") gets 400 on every protocol; an offer in the grammar the server cannot use is only declined.
  * Every refusal carries `Sec-WebSocket-Version: 13`. Over HTTP/2 and HTTP/3 ([http3]; RFC 8441 section 5, RFC 9220)
  * the key is not processed; the version is used "as defined in RFC 6455".
  */
@@ -204,6 +209,9 @@ internal fun webSocketHandshakeRefusal(
             if (http3) HttpStatusCode.BadRequest else HttpStatusCode.UpgradeRequired,
             "WebSocket version $version; this server speaks version $WEBSOCKET_VERSION",
         )
+    }
+    if (parseWebSocketExtensionList(request.getAll(HttpHeaders.SecWebSocketExtensions).orEmpty()) == null) {
+        return WebSocketRefusal(HttpStatusCode.BadRequest, "a malformed Sec-WebSocket-Extensions (section 9.1)")
     }
     return null
 }
@@ -237,46 +245,79 @@ private const val WEBSOCKET_VERSION = "13"
  * 5.5.2), over HTTP/1.1, HTTP/2 and HTTP/3. A stop of the server ([stopping]: KuicksilverApplicationEngine.stopping)
  * ends the hold at once, in order, as it ends the wait for the client's end after it; that in-order end gets
  * [WEBSOCKET_STOP_HOLD_BOUND] at most (a client that reads nothing does not keep the stop), after which the hold is given
- * up and the engine ends the transport itself.
+ * up and the engine ends the transport itself. Held or not, no Pong is written beside that end once this returns: the
+ * engine moves the output's buffer, which a write on another thread must not touch meanwhile.
  */
 internal suspend fun awaitWebSocketHeldEnd(
     out: ByteWriteChannel?,
     stopping: kotlinx.coroutines.Job?,
 ) {
-    if (out == null || !out.holdsWebSocketOutputEnd) return
-    if (stopping == null) {
-        out.awaitWebSocketOutputEnd()
-        return
+    if (out == null) return
+    if (stopping != null && out.holdsWebSocketOutputEnd) {
+        io.kuicksilver.tls.completedWithinUnless(stopping, kotlin.time.Duration.INFINITE) { out.awaitWebSocketOutputEnd() }
+        if (out.holdsWebSocketOutputEnd) {
+            out.endWebSocketOutputHold()
+            kotlinx.coroutines.withTimeoutOrNull(WEBSOCKET_STOP_HOLD_BOUND) { out.awaitWebSocketOutputEnd() }
+            if (out.holdsWebSocketOutputEnd) out.abandonWebSocketOutputHold()
+        }
     }
-    io.kuicksilver.tls.completedWithinUnless(stopping, kotlin.time.Duration.INFINITE) { out.awaitWebSocketOutputEnd() }
-    if (out.holdsWebSocketOutputEnd) {
-        out.endWebSocketOutputHold()
-        kotlinx.coroutines.withTimeoutOrNull(WEBSOCKET_STOP_HOLD_BOUND) { out.awaitWebSocketOutputEnd() }
-        if (out.holdsWebSocketOutputEnd) out.abandonWebSocketOutputHold()
-    }
+    out.awaitWebSocketOutputEnd()
 }
 
 /**
- * Lets the transport end the frame guard of [out] holds for Pongs go once the server stops ([stopping]), at once if the
- * hold has begun then, else as soon as it begins: in order ([endWebSocketOutputHold]), then [endInput] ends the session's
- * input (the frame guard), so a session that waits for the client's Close (Ktor's after its own) ends and the engine ends
- * the transport as after any WebSocket at a stop. Null without a stop request; the job is cancelled with the session.
+ * Ends the session behind [out] as the server stops ([stopping]), in order:
+ *
+ * - the transport end its frame guard holds for Pongs goes, at once if the hold has begun by then, else as soon as it
+ *   begins ([endWebSocketOutputHold]); then [endInput] ends the session's input (the frame guard), so a session that waits
+ *   for the client's Close (Ktor's after its own) ends and the engine ends the transport as after any WebSocket at a stop.
+ * - a session still open [webSocketGoodbye] before the end of the grace period gets the server's Close with 1001 (RFC 6455
+ *   section 7.4.1: "going away", "such as a server going down"), so that the client sees the closing handshake section
+ *   7.1.1 asks for and not a cut connection. The client's answer ends the session; without one, [endInput] does, halfway to
+ *   the end of the grace period. What a handler leaves open after both is cut with its call at that end, as any other call.
+ *
+ * Null without a stop request; the job is cancelled with the session.
  */
 internal fun releaseHeldEndOnStop(
     out: ByteWriteChannel,
-    stopping: kotlinx.coroutines.Job?,
+    stopping: kotlinx.coroutines.Deferred<StopRequest>?,
     context: CoroutineContext,
     endInput: () -> Unit,
 ): kotlinx.coroutines.Job? {
     stopping ?: return null
     return kotlinx.coroutines.CoroutineScope(context).launch {
-        stopping.join()
+        // the engine failed instead of being stopped: its calls are cancelled already
+        val stop = runCatching { stopping.await() }.getOrNull() ?: return@launch
+        launch {
+            val goodbye = webSocketGoodbye(stop.grace)
+            kotlinx.coroutines.delay(stop.left() - goodbye) // at once for a session that opened after that
+            out.closeWebSocketGoingAway()
+            kotlinx.coroutines.delay(goodbye / 2)
+            endInput()
+        }
         if (out.awaitWebSocketOutputHold()) {
             out.endWebSocketOutputHold()
             endInput()
         }
     }
 }
+
+/** A stop of the server that was asked for now, with its [grace] period. */
+internal class StopRequest(
+    val grace: kotlin.time.Duration,
+    time: kotlin.time.TimeSource = kotlin.time.TimeSource.Monotonic,
+) {
+    private val since = time.markNow()
+
+    /** What is left of the grace period. */
+    fun left(): kotlin.time.Duration = grace - since.elapsedNow()
+}
+
+/**
+ * How long before the end of a stop's [grace] period an open WebSocket gets the server's Close: a quarter of it, a second
+ * at most. Within the period, not after it: at its end the HTTP/3 connections close, and a stop whose timeout equals the
+ * period (`ApplicationEngine.stop()`'s defaults) has no time after it.
+ */
+internal fun webSocketGoodbye(grace: kotlin.time.Duration): kotlin.time.Duration = minOf(grace / 4, 1.seconds)
 
 /** How long a stopping server's held WebSocket end gets for its in-order end ([awaitWebSocketHeldEnd]): the client grace. */
 internal val WEBSOCKET_STOP_HOLD_BOUND: kotlin.time.Duration = 1.seconds

@@ -107,7 +107,7 @@ identity keys in OpenSSL, ABI 6 added the early-data controls for 0-RTT and the 
 hints for PMTUD: `ksl_udp_take_ptb`, `ksl_udp_emsgsize`, and a receive that no longer fails on a queued ICMP error; under 7 too,
 additive, `ksl_icmp_ptb_build`, `ksl_icmp_open`, `ksl_icmp_send` and `ksl_icmp_close` for a CONNECT-UDP proxy's ICMP Packet Too
 Big (RFC 9298 section 6.1, through a raw socket where the process may open one), `ksl_udp_take_unreachable` for a proxy's notice of an ICMP unreachable (section 3.1), `ksl_udp_send_src` and `ksl_udp_recv_dst` for the local address of a wildcard socket, `ksl_udp_sender` for
-several sender threads on one socket, `ksl_dns_query` for one record type from the system resolver, `ksl_resolve`,
+several sender threads on one socket, `ksl_udp_waiter_new`, `ksl_udp_wait`, `ksl_udp_waiter_wake` and `ksl_udp_waiter_free` for one thread that waits for many sockets, `ksl_dns_query` for one record type from the system resolver, `ksl_resolve`,
 `ksl_addr_info` and `ksl_nat64_synthesize` for Happy Eyeballs (one address family per lookup, the state of a local
 address, the platform's NAT64 synthesis), `ksl_chain_level` with
 `KSL_OPT_LEVEL_AFTER_PAUSE` for the security level on the path a platform verifier built, `ksl_ctx_verify_chain_path`
@@ -151,9 +151,10 @@ when it links. The check (in `kuicksilver-ktor-network`):
   `ktor-client-core`, `ktor-http-cio`, `ktor-network`, `ktor-io` and `ktor-websockets`; starting a server engine
   (`start()`, not its construction) checks `ktor-server-core`, `ktor-http-cio`, `ktor-network` and `ktor-io`.
 - **How, on the JVM and Android.** For a class of each artifact it reads `Implementation-Version` from the manifest
-  of the jar that holds the class (falling back to the package's implementation version) and compares the first two
-  components with `3.6`; patch and qualifier are ignored. A version that cannot be read (Android after dexing, shaded
-  or repackaged jars, classes from a directory) passes silently.
+  of the jar that holds the class (falling back to the package's implementation version), when the title next to it
+  (`Implementation-Title`) is that artifact's, and compares the first two components with `3.6`; patch and qualifier
+  are ignored. A version that cannot be read (Android after dexing, shaded or repackaged jars, classes from a directory)
+  passes silently.
 - **On a mismatch** the engine fails with an `IllegalStateException`: "Kuicksilver's Ktor engines support Ktor 3.6.x,
   but <artifact> <version> is on the classpath. Align every io.ktor artifact to 3.6.x (for example with
   `platform("io.ktor:ktor-bom:3.6.<patch>")`), or, at your own risk, start the JVM with

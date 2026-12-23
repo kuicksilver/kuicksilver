@@ -181,8 +181,8 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
      `osx-aarch_64` and `osx-x86_64` (`.dylib`, the second cross-built with `clang -arch x86_64`), `linux-x86_64` and
      `linux-aarch_64` (manylinux2014 `.so`), `windows-x86_64` (mingw-w64 `.dll`, `tools/ci/jni-windows.sh`). Each is
      checked: architecture, export whitelist (`tools/check/exports.sh`), imported libraries (system ones only), glibc
-     floor 2.17 for Linux, the pinned OpenSSL version inside, no sanitizer or coverage instrumentation and no debug
-     sections (`tools/check/native-release.sh`), its `manifest.sha256`.
+     floor 2.17 for Linux, the pinned OpenSSL version inside, no sanitizer or coverage instrumentation, no debug
+     sections and that it stays mapped (`tools/check/native-release.sh`), its `manifest.sha256`.
    - `tools/ci/collect-jni.sh`, the `kuicksilver-native` jar with `-x :kuicksilver-native:buildJniHost`,
      `collect-jni.sh --check-jar` (all five present), each library in the jar equal to the collected one, the jar
      manifest naming the pinned OpenSSL, the ksl ABI and the commit.
@@ -192,7 +192,7 @@ Done for the project in October 2026, kept here so it can be repeated for a new 
      the BOM and depends on `kuicksilver-<module>-jvm`.
      The published AAR's three `libksl.so` and the static archives in each Kotlin/Native `cinterop-ksl` klib get the
      same checks as the JVM libraries (`tools/check/native-release.sh`: the pinned OpenSSL inside, no instrumentation or
-     debug sections, the export whitelist for the `.so`, the `ksl_` prefix for the archives). No file of the publication
+     debug sections, the export whitelist and the `NODELETE` flag for the `.so`, the `ksl_` prefix for the archives). No file of the publication
      and not `Kuicksilver.xcframework.zip` may name a home directory of macOS, Linux or Windows, a temporary directory
      (`/tmp/`, `/var/folders/`, ...), a home-relative path, the user or host name of the Mac or a name of
      `git config kuicksilver.privacy.names`, a checkout fragment without its home (a worktree, an IDE's projects

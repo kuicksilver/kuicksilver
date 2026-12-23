@@ -13,6 +13,9 @@ internal object KslNative {
 
     @JvmStatic external fun version(): String
 
+    /** ksl_boot_nanos: nanoseconds on the boot clock, or -1 when the host has none */
+    @JvmStatic external fun bootNanos(): Long
+
     @JvmStatic external fun ctxNew(role: Int): Long
 
     @JvmStatic external fun ctxFree(ctx: Long)
@@ -427,6 +430,20 @@ internal object KslNative {
     @JvmStatic external fun udpShutdown(udp: Long)
 
     @JvmStatic external fun udpClose(udp: Long)
+
+    @JvmStatic external fun udpWaiterNew(): Long
+
+    @JvmStatic external fun udpWait(
+        waiter: Long,
+        udps: LongArray,
+        n: Int,
+        ready: ByteArray,
+        timeoutMs: Int,
+    ): Int
+
+    @JvmStatic external fun udpWaiterWake(waiter: Long)
+
+    @JvmStatic external fun udpWaiterFree(waiter: Long)
 
     /** true with dst filled when an unreachable is new (ksl_udp_take_unreachable) */
     @JvmStatic external fun udpTakeUnreachable(

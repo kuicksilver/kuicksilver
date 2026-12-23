@@ -161,7 +161,8 @@ The design left these cases open or met them only in the code; each was decided 
   `::` dual-stack on every platform, Windows included, and Kotlin/Native's `bindTcp` turns `IPV6_V6ONLY` off on `::`
   (Windows defaults it on), so the two-socket fallback of the design was not needed. An explicit `host = "::"` binds the
   same socket; only `host = null` falls back to `0.0.0.0` (logged at Info) where IPv6 cannot be bound (no IPv6 in the
-  kernel, `java.net.preferIPv4Stack`). The resolved connector reports `::`, so Ktor logs `Responding at https://:::443`:
+  kernel, `java.net.preferIPv4Stack`). An explicit `0.0.0.0`, and that fallback, is IPv4 alone over TCP and UDP on every
+  platform ([ADR-0006](0006-datagram-io-interface.md), "Dual-stack binds"). The resolved connector reports `::`, so Ktor logs `Responding at https://:::443`:
   a bracketed `[::]` would read better, but `resolvedConnectors()` hosts go back into socket APIs, and Kotlin/Native's
   resolver does not take brackets, so the host stays bare and the guides say what the line means.
 - **Old configuration-file keys are refused, never read.** `RENAMED_KEYS` holds the four 0.2.x keys and every renamed key of

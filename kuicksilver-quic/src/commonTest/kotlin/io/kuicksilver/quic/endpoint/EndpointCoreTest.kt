@@ -25,6 +25,7 @@ import io.kuicksilver.quic.QuicLbConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.VersionProfile
+import io.kuicksilver.quic.core.AddressClass
 import io.kuicksilver.quic.core.validationTimeout
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.quic.issueUnique
@@ -548,16 +549,19 @@ class EndpointCoreTest {
         assertEquals(0, cid[1].toInt())
     }
 
-    @Test fun maxConnectionsDropsNewInitials() {
-        val srv = server(maxConnections = 1)
+    @Test fun maxConnectionsRefusesNewInitials() {
+        val srv = server(maxConnections = 2)
         val cep = clientEndpoint()
         assertNotNull(feed(srv, firstInitial(cep.connect(clientConfig(), a2, now)), a1))
+        srv.slots.acquireUnchecked() // the other place is taken too
         assertNull(feed(srv, firstInitial(cep.connect(clientConfig(), a2, now)), InetSocketAddress("10.0.0.9", 9)))
         assertEquals(1, srv.connectionCount)
-        assertTrue(stateless(srv).isEmpty())
+        assertEquals(1, stateless(srv).size, "CONNECTION_REFUSED (RFC 9000 section 5.2.2)")
+        assertEquals(1L, srv.stats.connectionsRefusedLimits)
+        assertEquals(0L, srv.stats.initialsDropped)
     }
 
-    /** Two loops' cores sharing a group's slots, a limit of one connection per address. */
+    /** Two loops' cores sharing a group's slots, a limit of two connections per address. */
     private fun sharedPair(
         admission: io.kuicksilver.quic.ConnectionAdmission? = null,
     ): Triple<EndpointCore, EndpointCore, ConnectionSlots> {
@@ -568,27 +572,49 @@ class EndpointCoreTest {
                 .apply {
                     server = QuicServerConfig.Builder(CoreFixtures.server()).build()
                     runtime { crypto = NullCryptoProvider }
-                    maxConnectionsPerIp = 1
+                    maxConnectionsPerIp = 2
                     admission?.let { this.admission = it }
                 }.build()
         return Triple(EndpointCore(cfg, Random(5), 0, null, null, slots), EndpointCore(cfg, Random(6), 1, null, null, slots), slots)
     }
 
     /**
-     * `maxConnectionsPerIp` over two cores of a group: the second connection of an address is dropped on the other loop too,
+     * `maxConnectionsPerIp` over two cores of a group: a connection of an address that is full is refused on the other loop too,
      * and the slot comes back when the first connection is removed.
      */
     @Test fun negative_sharedSlotsBoundTheGroup() {
         val (l0, l1, slots) = sharedPair()
         val cep = clientEndpoint()
         val s = assertNotNull(feed(l0, firstInitial(cep.connect(clientConfig(), a2, now)), a1))
+        val ip = AddressClass.ipKey(a1)
+        slots.acquire(ip, Int.MAX_VALUE, null) // the address's other place
         assertNull(feed(l1, firstInitial(cep.connect(clientConfig(), a2, now)), InetSocketAddress("10.0.0.1", 1112)))
         assertEquals(1L, l1.stats.connectionsRefusedLimits)
-        assertEquals(1, slots.total)
+        assertEquals(2, slots.total)
         l0.remove(s)
-        assertEquals(0, slots.total)
+        assertEquals(1, slots.total)
+        slots.release(ip)
         assertNotNull(feed(l1, firstInitial(cep.connect(clientConfig(), a2, now)), InetSocketAddress("10.0.0.1", 1113)))
         assertEquals(1, slots.addresses)
+    }
+
+    /** The places kept for proven addresses are the group's: half-open handshakes on every loop together leave them free. */
+    @Test fun negative_unvalidatedHandshakesOnEveryLoopLeaveTheLastPlaces() {
+        val (l0, l1, slots) = sharedPair()
+        val cep = clientEndpoint()
+        assertNotNull(feed(l0, firstInitial(cep.connect(clientConfig(), a2, now)), a1))
+        repeat(4) {
+            assertNull(feed(l1, firstInitial(cep.connect(clientConfig(), a2, now)), InetSocketAddress("10.0.0.1", 1112 + it)))
+        }
+        assertEquals(4L, l1.stats.retriesSent)
+        assertEquals(0L, l1.stats.connectionsRefusedLimits)
+        assertEquals(1, slots.total)
+    }
+
+    /** What [ConnectionSlots.reserved] keeps: a quarter, at least one place, at most 256, and never more than there are. */
+    @Test fun theReservedPlacesOfALimit() {
+        val expected = mapOf(1 to 1, 2 to 1, 4 to 1, 5 to 2, 8 to 2, 64 to 16, 256 to 64, 1024 to 256, 10_000 to 256, Int.MAX_VALUE to 256)
+        assertEquals(expected, expected.mapValues { ConnectionSlots.reserved(it.key) })
     }
 
     /** A loop that closes (a failed loop included) gives back the slots its connections held; the other loops go on. */
@@ -723,13 +749,14 @@ class EndpointCoreTest {
         val s2 = feed(srv, firstInitial(c2), InetSocketAddress("10.0.0.3", 3333))!!
         s1.testInjectFailure = IllegalStateException("boom")
         assertEquals(s1, feed(srv, d1, a1), "the (duplicate) datagram still routes to its connection")
-        assertEquals(io.kuicksilver.quic.ConnectionState.Closed, s1.state)
+        assertEquals(io.kuicksilver.quic.ConnectionState.Closing, s1.state)
         assertIs<io.kuicksilver.quic.QuicException.ConnectionLost.Internal>(
             generateSequence {
                 s1.nextEvent()
             }.filterIsInstance<ConnectionEvent.Closed>().first().reason,
         )
-        assertTrue(s2.state != io.kuicksilver.quic.ConnectionState.Closed)
+        assertTrue(s1 in srv.dirtyConnections, "polled next: its CONNECTION_CLOSE goes out")
+        assertEquals(io.kuicksilver.quic.ConnectionState.Handshaking, s2.state)
         assertEquals(2, srv.connectionCount)
     }
 
@@ -1695,6 +1722,88 @@ class EndpointCoreTest {
             val live = localCids(s)
             assertTrue(live.isNotEmpty() && live.all { (it[0].toInt() and 0xff) ushr 5 == 3 }, live.map { hexOf(it) }.toString())
             assertEquals(ConnectionState.Confirmed, c.state)
+        } finally {
+            p.close()
+        }
+    }
+
+    /** Up to how many IDs the server gives this client: `active_connection_id_limit`, at most 8. */
+    private fun fullSet(s: ConnectionCore): Int = minOf(s.peerTp!!.activeConnectionIdLimit, 8L).toInt()
+
+    /**
+     * RFC 9000 section 5.1.1 ("An endpoint SHOULD ensure that its peer has a sufficient number of available and unused
+     * connection IDs"): a connection whose handshake ID took the last reserved nonce gets the rest of its IDs once the store
+     * works again, although neither side retires one.
+     */
+    @Test fun quicLbConnectionGetsItsMissingIdsAfterAStoreOutage() {
+        val reservation = FlakyReservation()
+        val key = QuicLbFixtures.key("0f0e0d0c0b0a0908070605040302010c")
+        val p = LbPair(QuicLbConfig(2, QuicLbFixtures.SID, 4, key, reservation))
+        try {
+            val space =
+                p.server.lb!!
+                    .routes.current!!
+                    .space
+            reservation.fail = true
+            space.useUpReservationForTest(left = 1)
+            val c = p.connect()
+            assertTrue(p.handshake(c))
+            val s = p.server.connections().single()
+            assertFalse(s.unroutableCid, "the handshake ID is routable")
+            assertEquals(1, s.cids.localCount, "no nonce for more")
+            val drawn = space.drawnForTest
+            repeat(20) { p.step() }
+            assertEquals(1, s.cids.localCount)
+            assertEquals(drawn, space.drawnForTest, "nothing drawn during the outage")
+            reservation.fail = false
+            repeat(200) { p.step() }
+            assertEquals(fullSet(s), s.cids.localCount, "the full set")
+            assertTrue(localCids(s).all { (it[0].toInt() and 0xff) ushr 5 == 2 }, "all of the configuration")
+            val after = space.drawnForTest
+            repeat(50) { p.step() }
+            assertEquals(after, space.drawnForTest, "and no more than that")
+        } finally {
+            p.close()
+        }
+    }
+
+    /**
+     * The same for IDs the client retired during an outage that outlasted their grace period, for several connections, when the
+     * store fails again in the middle of the refill, and with one of them gone meanwhile.
+     */
+    @Test fun quicLbRetiredIdsAreReplacedAfterAStoreOutage() {
+        val reservation = FlakyReservation()
+        val key = QuicLbFixtures.key("0f0e0d0c0b0a0908070605040302010d")
+        val p = LbPair(QuicLbConfig(2, QuicLbFixtures.SID, 4, key, reservation))
+        try {
+            val clients = List(3) { p.connect() }
+            for (c in clients) assertTrue(p.handshake(c))
+            repeat(20) { p.step() }
+            val servers = p.server.connections().toList()
+            for (s in servers) assertEquals(fullSet(s), s.cids.localCount)
+            val space =
+                p.server.lb!!
+                    .routes.current!!
+                    .space
+            reservation.fail = true
+            space.useUpReservationForTest()
+            for (c in clients) {
+                assertTrue(c.cids.rotatePeerCid())
+                c.remoteCid = c.cids.activePeerCid()
+            }
+            repeat(300) { p.step() } // the retirements arrive, and their grace period ends
+            for (s in servers) assertEquals(fullSet(s) - 1, s.cids.localCount, "a nonce short")
+            clients[2].close(0, "", p.now)
+            repeat(300) { p.step() }
+            assertEquals(ConnectionState.Closed, servers[2].state)
+            // one nonce comes back, then none again, then all
+            space.useUpReservationForTest(left = 1)
+            repeat(5) { p.step() }
+            assertEquals(1, servers.take(2).count { it.cids.localCount == fullSet(it) }, "the one nonce went to one of them")
+            reservation.fail = false
+            repeat(1500) { p.step() }
+            for (s in servers.take(2)) assertEquals(fullSet(s), s.cids.localCount)
+            assertEquals(fullSet(servers[2]) - 1, servers[2].cids.localCount, "a connection that ended draws nothing")
         } finally {
             p.close()
         }

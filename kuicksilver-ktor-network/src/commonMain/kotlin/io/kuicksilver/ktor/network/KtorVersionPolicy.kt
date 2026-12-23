@@ -12,8 +12,10 @@ import kotlin.reflect.KClass
  * that says what to do.
  *
  * On the JVM and Android the version comes from the `Implementation-Version` in the manifest of the jar that holds the
- * given Ktor class; where it cannot be read (Android's dex, a shaded or repackaged jar, classes from a directory) the
- * check passes. Kotlin/Native resolves klibs at link time, so a different Ktor fails the link; nothing is checked there.
+ * given Ktor class, when that manifest is the artifact's own (its `Implementation-Title` names it): the manifest of an
+ * application packed into one jar tells the application's version. Where no version can be read (Android's dex, a shaded or
+ * repackaged jar, classes from a directory) the check passes. Kotlin/Native resolves klibs at link time, so a different
+ * Ktor fails the link; nothing is checked there.
  */
 @InternalKuicksilverApi
 public object KtorVersionPolicy {
@@ -30,7 +32,7 @@ public object KtorVersionPolicy {
     public fun check(vararg artifacts: Pair<String, KClass<*>>) {
         if (versionCheckDisabled()) return
         for ((artifact, anchor) in artifacts) {
-            mismatch(artifact, ktorArtifactVersion(anchor))?.let { throw IllegalStateException(it) }
+            mismatch(artifact, ktorArtifactVersion(artifact, anchor))?.let { throw IllegalStateException(it) }
         }
     }
 
@@ -49,8 +51,11 @@ public object KtorVersionPolicy {
     }
 }
 
-/** The `Implementation-Version` of the artifact that holds [anchor], or null where it cannot be read. */
-internal expect fun ktorArtifactVersion(anchor: KClass<*>): String?
+/** The version of the Ktor [artifact] that holds [anchor], from its own manifest; null where it cannot be read. */
+internal expect fun ktorArtifactVersion(
+    artifact: String,
+    anchor: KClass<*>,
+): String?
 
 /** Whether [KtorVersionPolicy.CHECK_PROPERTY] is `false`. */
 internal expect fun versionCheckDisabled(): Boolean

@@ -76,7 +76,7 @@ server.start(wait = true)
   https://:::443`, which is `[::]:443`: `resolvedConnectors()` reports the bare `::`, which socket APIs take back), or
   `0.0.0.0` where the host has no IPv6 (logged at Info); so does the deployment port of `EngineMain` without
   `ktor.deployment.host`. Ktor's own `connector { }` keeps Ktor's default, `0.0.0.0`, and so does an explicit
-  `ktor.deployment.host = "0.0.0.0"`.
+  `ktor.deployment.host = "0.0.0.0"`: every IPv4 interface and no IPv6 one, over TCP and UDP.
 - **A cleartext port next to TLS.** Because an engine-level identity makes every connector a TLS one, a
   `plainConnector { port = 80 }` added for an HTTP-to-HTTPS redirect would speak TLS, and HTTP/3 with `Alt-Svc: h3=":80"`;
   put the identity in the `tlsConnector`'s own `tls { }` instead ([below](#tls-on-443-and-a-cleartext-port)).
@@ -124,8 +124,9 @@ server.start(wait = true)
   256 KiB of it are still to come at the response; a larger rest, a chunked one still
   incomplete when the response starts, or a request answered without the `100 Continue` it asked for, ends the
   connection after a response that says `Connection: close`. One whose client stopped reading its response (the socket
-  took nothing) is closed after the longer of that and 5 minutes: the engine sees progress about 1 MiB at a time, and 5 minutes serve
-  clients down to about 3.4 KiB/s. A closing connection sends what is left for as long as the client takes it, and is
+  took nothing) is closed after the longer of that and 5 minutes: over TCP the engine sees progress about 1 MiB at a
+  time, and 5 minutes serve clients down to about 3.4 KiB/s. HTTP/2 and HTTP/3 reset only the response's stream then, with
+  `CANCEL` and `H3_REQUEST_CANCELLED` (HTTP/3 takes the longer of `http3 { idleTimeout }` and 5 minutes). A closing connection sends what is left for as long as the client takes it, and is
   aborted after the same deadline without progress, so a slow reader's last response is not cut short.
   Empty lines before a request line are skipped and do not count as a started request. A request head (request line
   and header fields) above 64 KiB, the HTTP/3 default `maxFieldSectionSize`, gets `431 Request Header Fields Too
@@ -142,8 +143,14 @@ server.start(wait = true)
   and waits for running calls (HTTP/1.1, HTTP/2 and HTTP/3) until the grace period, then cuts what is left at the timeout.
   What a subscriber of that event throws is logged; the running calls keep their grace period. A start that fails has
   closed the TCP and UDP sockets of every connector when it throws, so the same process can start another server on them.
-- Optional whitespace around a response header value is trimmed before the value goes out over HTTP/3 (field values
-  carry none); a value HTTP/3 cannot carry (a character above U+00FF, or a control character other than tab) fails the call and resets its stream.
+- Optional whitespace around a response header value is trimmed before the value goes out over HTTP/2 and HTTP/3 (field
+  values carry none). A response header no protocol can carry (a name that is no token, a value with a control character
+  other than tab, a `Content-Length` that is not only digits) throws `IllegalArgumentException` where it is set, so the
+  client gets a 500, over HTTP/1.1, HTTP/2 and HTTP/3 alike.
+- A header value may have characters outside ASCII, over every protocol: they are sent as UTF-8, and a received value is read
+  as UTF-8, or as ISO-8859-1 when it is not that (RFC 9110 section 5.5 allows the octets and names no encoding, so another
+  recipient may read them differently). `allowNonAsciiFieldValues = false` makes setting one fail as above; what is received
+  does not change. A header name is always ASCII.
 
 ## The server's log
 
@@ -181,7 +188,9 @@ the descriptors in use can briefly exceed the limit).
 - The default 10,000 does not protect a process whose descriptor limit is lower (`ulimit -n`: 256 in a macOS shell,
   often 1024 on Linux): raise that limit, or set `tcp { maxConnections }` below it, leaving room for the UDP sockets, files
   and outgoing connections the application opens. Above it `accept()` fails with EMFILE; the engine then backs off
-  (5 ms doubling to 1 s) instead of spinning, but clients wait until descriptors free up.
+  (5 ms doubling to 1 s) instead of spinning, but clients wait until descriptors free up. The engine itself adds no lower
+  limit: on Kotlin/Native it waits with `poll` (`WSAPoll` on Windows), so a descriptor may have any number; macOS takes
+  10,239 waiting sockets per connector.
 - `EngineMain` keys `kuicksilver.tcp.maxConnections` and `kuicksilver.tcp.maxConnectionsPerIp` (`off` is off, `0` is
   refused).
 - HTTP/3 has its own limits in the QUIC endpoint, `http3 { endpoint { maxConnections } }` and
@@ -262,7 +271,7 @@ val server = embeddedServer(Kuicksilver, configure = {
 Each stream is a Ktor call: `call.request.httpVersion` is `"HTTP/2"`, `call.request.local.scheme` is `"https"` (the
 connection's, whatever the request's `:scheme`), `:authority` appears as the `Host` header and split `cookie` fields as one (RFC 9113 section 8.2.3). Responses
 go out without connection-specific headers (`Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade` are dropped), a
-response to HEAD, a 204 or a 304 without content. The engine's `Alt-Svc` goes out both ways: as the field on every
+response to HEAD, a 204, a 205 or a 304 without content. The engine's `Alt-Svc` goes out both ways: as the field on every
 response, as on HTTP/1.1, and as an ALTSVC frame (RFC 7838 section 4) on the request stream ahead of the response, once
 per origin and value on the connection and again 12 hours (half the advertised `ma`) after the last one, so a client on a
 long-lived connection learns it again. Section 3 recommends the frame ("When using HTTP/2 ([RFC7540]), servers SHOULD
@@ -277,9 +286,12 @@ answered 431. A CONNECT is answered 501 (the engine has no tunnels), and so is a
 than `websocket`; WebSockets come over HTTP/2 too ([WebSockets over HTTP/2](realtime.md#websockets-over-http2)). A request with
 `Expect: 100-continue` gets an interim 100 as the handler starts (RFC 9110 §10.1.1: immediate), unless the request has no
 content; another expectation is answered 417 when the handler reads the body. Content that does not match the
-response's `Content-Length` is never sent as a complete response (the stream is reset); a 1xx as the final status goes
-out as a 500. A call that ends without a response resets its stream; one stream's failure (a client's reset, a handler's
-exception) never affects the others on the connection.
+response's `Content-Length` is never sent as a complete response (the stream is reset). For content streamed with a known
+length, pass it as `contentLength` (`call.respondBytesWriter(contentLength = n) { }`). A `Content-Length` header set on the
+call next to content without one goes out over HTTP/2 and HTTP/3 only (Ktor frames such content with `chunked` over
+HTTP/1.1, which excludes it), and not when Compression changed the content. A streamed response returns to the handler once its content has gone out, and throws if it could not (over HTTP/3
+too, as over HTTP/1.1). A 1xx as the final status goes out as a 500. A call that ends without a response resets its stream; one
+stream's failure (a client's reset, a handler's exception) never affects the others on the connection.
 
 Never-indexed fields (RFC 7541 sections 6.2.3 and 7.1.3, experimental): `call.request.neverIndexedHeaders` lists the
 request fields the client sent as literals never indexed, and `call.response.neverIndex("x-api-key")` sends the named
@@ -428,8 +440,8 @@ cached alternative service entries".
 - A new client is refused with a stateless Initial CONNECTION_CLOSE carrying CONNECTION_REFUSED, as RFC 9000 section
   5.2.2 asks: "If a server refuses to accept a new connection, it SHOULD send an Initial packet containing a
   CONNECTION_CLOSE frame with error code CONNECTION_REFUSED" (sections 10.2.3 and 20.1). It is under the endpoint's
-  stateless rate limit, runs before `http3 { endpoint { admission } }` (which is not asked), unless a hard limit
-  (`maxConnections`, `maxConnectionsPerIp`) drops the Initial first, and `EndpointStats.connectionsRefusedAdmission` counts it. A refused client falls back to TCP at once instead of waiting for
+  stateless rate limit, runs before `http3 { endpoint { admission } }` (which is not asked), and `EndpointStats.connectionsRefusedAdmission` counts it (a hard limit, `maxConnections` or
+  `maxConnectionsPerIp`, refuses the client the same way first, counted in `connectionsRefusedLimits`). A refused client falls back to TCP at once instead of waiting for
   its handshake timeout, and its next HTTP/2 or HTTP/1.1 response clears its cached alternative. A Kuicksilver client does not
   mark the alternative broken for the refusal ([Racing and fallback](client-http3.md#racing-and-fallback)), so once the instance (or
   another one) serves HTTP/3 and announces it again, the client is back on HTTP/3 with its next call.
@@ -511,13 +523,29 @@ Kuicksilver client does), or the server a quarter of the grace period later (thr
 smoothed round trips). A browser or curl keeps an idle connection open, so that wait is what a stop takes with one
 connected; with the quarter, `ApplicationEngine.stop()`'s defaults (500, 500) end gracefully on a low-latency path (a few milliseconds of
 RTT). Where the round trip is longer, the GOAWAY round (two RTTs, at least 50 ms), that wait and the QUIC closing period
-(three PTOs, RFC 9000 section 10.2) can exceed a short grace period: give it a second or more. At the end of the grace
+(three PTOs, RFC 9000 section 10.2) can exceed a short grace period: give it a second or more. A WebSocket still open
+gets a Close with 1001 (Going Away) a quarter of the grace period before its end, a second at most, and ends with the
+client's answer or, without one, half that time later; to say goodbye earlier or in its own words, a session closes
+itself when `ApplicationStopPreparing` is raised. At the end of the grace
 period the calls still running are cancelled and the connections left are closed with H3_NO_ERROR (TCP connections still
 writing a response are aborted instead of drained); the stop then waits for those calls to end, until `timeoutMillis`
 after it began at most. As in Ktor's CIO engine, a stop with the timeout equal to the grace period, as
 `ApplicationEngine.stop()`'s defaults (500, 500) are, leaves no time for that last step: the stop may return
 while the sockets cut at the grace deadline are still closing, so pass a `timeoutMillis` above the grace period where a
 restart binds the same port at once.
+
+Handlers that block all the threads calls run on do not hold up `EmbeddedServer.stop` or its deadlines. Ktor itself needs a
+thread of `Dispatchers.IO` before some stops reach the engine, though:
+
+- **JVM and Android:** `EmbeddedServer.stopSuspend` does, and calls run on `Dispatchers.IO`. Use `stop`, which needs none,
+  where handlers may block all of its threads.
+- **Kotlin/Native:** `stop` and `stopSuspend` both do. Calls have 64 threads of their own there, so handlers that block those
+  do not matter, but code that blocks all of `Dispatchers.IO` itself (`withContext(Dispatchers.IO) { … }` around blocking
+  calls) holds both up until it ends, and the stop on SIGTERM with them; so does a coroutine launched in the
+  `Application`'s scope that blocks its thread. The engine's own stop,
+  `server.engine.stop(gracePeriodMillis, timeoutMillis)`, needs no such thread: call it first where that can happen.
+
+A blocked thread cannot be cancelled: once the stop has returned, `start(wait = true)` still waits for the handlers that block.
 
 ### Stopping on SIGTERM
 
@@ -558,7 +586,10 @@ seconds before SIGTERM lets it notice first.
 An HTTP-to-HTTPS redirect or an ACME HTTP-01 webroot needs a cleartext port next to the TLS one. Leave the engine's
 `tls { }` without an identity and give it to the `tlsConnector`: the plain connector then stays cleartext HTTP/1.1, and
 HTTP/3 and `Alt-Svc` belong to the TLS port alone. `reloadInterval` watches the connector's own `pemFiles` as it does the
-engine's.
+engine's. Set in a connector's block, it covers the files the connector inherits from the engine's `tls { }` too
+(`pemFiles`, `clientCaFile`, `ocspStaplingFile`): where the engine's block has no interval, that connector reads them again
+at the start and watches them for itself, and the engine's other ports keep what the engine read; where it has one, the
+engine watches them at its own interval for every connector that inherits them.
 
 ```kotlin
 val chain = "/etc/letsencrypt/live/example.com/fullchain.pem"

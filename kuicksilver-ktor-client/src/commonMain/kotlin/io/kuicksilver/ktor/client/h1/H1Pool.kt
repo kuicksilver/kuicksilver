@@ -67,6 +67,7 @@ import io.kuicksilver.ktor.client.newWebSocketKey
 import io.kuicksilver.ktor.client.platformCleartextPermitted
 import io.kuicksilver.ktor.client.proxyTlsConfigFor
 import io.kuicksilver.ktor.client.requestTimeoutMillis
+import io.kuicksilver.ktor.client.sentContent
 import io.kuicksilver.ktor.client.socketHost
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.statusRepeatOf
@@ -75,6 +76,7 @@ import io.kuicksilver.ktor.client.toInet
 import io.kuicksilver.ktor.client.withEchRetry
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.network.TcpAddress
+import io.kuicksilver.ktor.network.TlsSocket
 import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.bytesSent
 import io.kuicksilver.ktor.network.isAtWebSocketFrameBoundary
@@ -176,6 +178,9 @@ internal class H1Connection(
         get() =
             when {
                 closed -> false
+
+                // a session has few records left (RFC 9325 section 4.4): the next request goes on a connection with new keys
+                tls.nearsRecordLimit() || socket.proxySession.nearsRecordLimit() -> false
 
                 // the watch reads the input while the connection is idle: what it saw answers, the input is not looked
                 // into from here (the pool's thread)
@@ -1897,11 +1902,16 @@ internal class H1Pool(
             val reused = obtained.reused
             var held = obtained.held
             events.emit("connectionAcquired") { connectionAcquired(data, HttpProtocolVersion.HTTP_1_1, reused) }
+            // every connectionAcquired gets one connectionReleased, however the exchange ends
+            val hold =
+                ConnectionHold { kept ->
+                    events.emit("connectionReleased") { connectionReleased(data, HttpProtocolVersion.HTTP_1_1, kept) }
+                }
             // RFC 9112 section 6.1: no Transfer-Encoding until the route is known to handle HTTP/1.1
             val configured = configuredHttp11(data, proxy, tunneled)
             val probeFirst = needsTransferEncoding(data) && !configured && !http11Routes.isKnown(key) && !http11Routes.wasProbed(key)
             var bodyJob: BodySender? = null
-            // the whole request went out (headers and a body written in this call); a streamed body says so itself
+            // the whole request went out (headers and a body written in this call); a body sent concurrently says so itself
             val requestOut = CompletableDeferred<Unit>()
             // nothing of an unfinished request is on the connection: before the request's head, or between a complete
             // first-contact probe and the request (prepareFirstContact may fail there)
@@ -1925,8 +1935,11 @@ internal class H1Pool(
                 return whole && !tlsFailed
             }
 
+            // nothing of it once the connection went back to the pool: it may serve another request already
             fun closeAfterFailure(e: Throwable?) {
+                if (!hold.end()) return
                 if (closesInOrder(e)) conn.closeOrderly() else conn.close()
+                hold.released(false)
             }
 
             /**
@@ -1939,9 +1952,10 @@ internal class H1Pool(
              * session's output (`flushAndClose`), which the block may be writing at this moment (a request head begun as the
              * timer fired), and ktor-io moves a channel's write buffer unsynchronized against such a write. A hard close
              * only cancels (the session, the socket's autoFlush channel) and comes now: it also ends a body sender waiting
-             * for room.
+             * for room. Nothing of it once the connection went back to the pool.
              */
             fun closeAfterExpiry(what: String = "the socket timeout expired") {
+                if (!hold.end()) return
                 val sender = bodyJob
                 val awaitingThePeer =
                     !between &&
@@ -1999,8 +2013,8 @@ internal class H1Pool(
 
                         suspend fun sendBody() {
                             bodySent = true
-                            // a streamed body is sent while the response is read (as the CIO engine): the server may answer first
-                            if (data.body.isStreamed() && data.firstContactBody() == null) {
+                            // sent while the response is read: the server may answer first
+                            if (data.sendsBodyConcurrently()) {
                                 bodyJob = sendBodyConcurrently(data, conn, output, callContext)
                             } else {
                                 writeBody(data, output, callContext)
@@ -2008,11 +2022,10 @@ internal class H1Pool(
                             }
                         }
                         // `Expect: 100-continue` (RFC 9110 section 10.1.1): the body waits for the server's 100 Continue, or a
-                        // final response that refuses it (417, 401), up to CONTINUE_TIMEOUT; a server that says nothing in that
-                        // time gets the body anyway
-                        val answered = expectsContinue(data) && withTimeoutOrNull(CONTINUE_TIMEOUT) { input.awaitContent() } != null
-                        if (!answered) sendBody()
-                        val continueBody: (suspend () -> Unit)? = if (answered) ({ sendBody() }) else null
+                        // final response that refuses it (417, 401), up to CONTINUE_TIMEOUT, while the response is read
+                        // (ContinueWait); a server that says neither in that time gets the body anyway
+                        val continueBody: (suspend () -> Unit)? = if (expectsContinue(data)) ({ sendBody() }) else null
+                        if (continueBody == null) sendBody()
                         readResponse(
                             requestTime,
                             data,
@@ -2029,13 +2042,10 @@ internal class H1Pool(
                             onHandOver = { webSocket = it },
                             bodySocketTimeoutMillis = { data.bodySocketTimeoutMillis(config, it) },
                         ) { after ->
-                            fun released(kept: Boolean) =
-                                events.emit("connectionReleased") { connectionReleased(data, HttpProtocolVersion.HTTP_1_1, kept) }
-
                             fun settle(a: AfterResponse) {
                                 when (a) {
                                     AfterResponse.Reuse -> {
-                                        released(pool.release(conn))
+                                        hold.released(pool.release(conn))
                                     }
 
                                     // at once, and a request body still being sent with it (RFC 9112 section 9.5): its
@@ -2050,7 +2060,7 @@ internal class H1Pool(
                                             conn.close()
                                         }
                                         bodyJob?.job?.cancel()
-                                        released(false)
+                                        hold.released(false)
                                     }
 
                                     // a request body still being sent is not cut off: the connection closes when its
@@ -2059,12 +2069,12 @@ internal class H1Pool(
                                         val job = bodyJob?.job
                                         if (job == null) {
                                             conn.closeOrderly()
-                                            released(false)
+                                            hold.released(false)
                                         } else {
                                             job.invokeOnCompletion { cause ->
                                                 // in order once the body went out whole; a failed upload is cut off
                                                 if (cause == null && bodyJob.failure == null) conn.closeOrderly() else conn.close()
-                                                released(false)
+                                                hold.released(false)
                                             }
                                         }
                                     }
@@ -2131,20 +2141,21 @@ internal class H1Pool(
                                                     }
                                                 } finally {
                                                     conn.close() // a no-op after the close above; a cut-off one ends here
-                                                    released(false)
+                                                    hold.released(false)
                                                 }
                                             }
                                         } else {
                                             callContext[Job]?.invokeOnCompletion {
                                                 conn.close()
-                                                released(false)
+                                                hold.released(false)
                                             }
                                         }
                                     }
                                 }
                             }
-                            // Reuse only with a streamed request body already out (readResponse)
-                            settle(after)
+                            // Reuse only with a streamed request body already out (readResponse), and not for an exchange
+                            // that is ending its connection meanwhile
+                            settle(if (after == AfterResponse.Reuse && !hold.give()) AfterResponse.Close else after)
                         }
                     }
                 val response =
@@ -2197,43 +2208,44 @@ internal class H1Pool(
                 // probe's exchange is complete, so the connection ends in order (close_notify, RFC 9846 section 6.1)
                 held?.release()
                 conn.closeOrderly()
-                events.emit("connectionReleased") { connectionReleased(data, HttpProtocolVersion.HTTP_1_1, kept = false) }
+                hold.released(false)
                 continue
             } catch (e: CancellationException) {
                 held?.release()
                 closeAfterFailure(e)
-                events.emit("connectionReleased") { connectionReleased(data, HttpProtocolVersion.HTTP_1_1, kept = false) }
                 throw e
             } catch (e: Throwable) {
                 held?.release()
                 closeAfterFailure(e)
-                // every connectionAcquired gets its connectionReleased, also when the exchange failed before a response
-                events.emit("connectionReleased") { connectionReleased(data, HttpProtocolVersion.HTTP_1_1, kept = false) }
                 exchangeFailedForTest?.invoke(bodyJob)
                 // the request body's own failure is the call's (the exchange then only saw its connection closed), unless
                 // the socket timeout expired: its expiry closed the connection under the body, whose write then failed
                 // with "connection closed" as well, sooner or later than this check, and the timeout is what happened
-                if (e !is SocketTimeoutException) bodyJob?.failure?.let { throw proxyHop(proxy, tunneled, it) }
+                val failure = if (e is SocketTimeoutException) e else bodyJob?.failure ?: e
+                // a streamed body went out, or a part of it did: it is not there to send again
+                if (bodyJob != null && !data.hasBodyInMemory()) throw proxyHop(proxy, tunneled, failure)
                 // a pooled connection the server already closed: one transparent retry on a fresh connection, for an
                 // idempotent request with a replayable body only (a non-idempotent one may have been processed, RFC 9112 section 9.3.1);
                 // a socket timeout is an IOException too, but a slow server, not a closed connection: it is not repeated,
                 // nor is a WebSocket handshake the server did not answer within the connect timeout.
-                // `e !is TlsException` is intentionally not reached for a TLS failure read through the connection's channel
+                // `failure !is TlsException` is intentionally not reached for a TLS failure read through the connection's channel
                 // (it arrives wrapped): a TLS failure on a reused connection is the stale-connection case this retry is for
                 // It is the call's one repeat of a request that went out (claimSentRepeat): after another one (HTTP/3's
                 // fallback, an endpoint's repeat) the closed connection is the call's failure (RFC 9110 section 9.2.2)
-                if (reused && first && bodyJob == null &&
-                    (e is ClosedReadChannelException || e is kotlinx.io.IOException) && e !is TlsException &&
-                    e !is SocketTimeoutException && e !is io.ktor.client.network.sockets.ConnectTimeoutException &&
+                // A connection already given back was not closed: the response came, and the failure is of its hand-over
+                if (reused && first && !hold.given &&
+                    (failure is ClosedReadChannelException || failure is kotlinx.io.IOException) && failure !is TlsException &&
+                    failure !is SocketTimeoutException && failure !is io.ktor.client.network.sockets.ConnectTimeoutException &&
                     data.claimSentRepeat(replayable = true)
                 ) {
                     first = false
                     attempt++
                     val number = data.countRepeat(attempt)
-                    events.emit("retry") { retry(data, number, e) }
+                    bodyJob?.job?.cancel() // its connection is closed
+                    events.emit("retry") { retry(data, number, failure) }
                     continue
                 }
-                throw proxyHop(proxy, tunneled, e)
+                throw proxyHop(proxy, tunneled, failure)
             }
         }
     }
@@ -2658,6 +2670,8 @@ internal class H1Pool(
                                 throw e
                             }
                         h2Owned = true
+                        client.shutdownNearRecordLimit(tls)
+                        client.shutdownNearRecordLimit(tcp.proxySession)
                         try {
                             afterH2StartForTest?.invoke(client, tcp)
                             // a direct connection may carry other origins (coalescing): where it goes and what its server
@@ -2742,6 +2756,7 @@ internal class H1Pool(
                             onAltSvc = null,
                         )
                     h2Owned = true
+                    client.shutdownNearRecordLimit(tcp.proxySession)
                     try {
                         afterH2StartForTest?.invoke(client, tcp)
                         H2Conn(
@@ -2893,12 +2908,18 @@ internal fun ResolvedProxy.tunnels(data: HttpRequestData): Boolean =
     kind == ResolvedProxy.Kind.Socks5 || data.url.protocol.isSecure() ||
         data.attributes.contains(io.ktor.client.plugins.websocket.WEBSOCKETS_KEY)
 
-/** Milliseconds on a monotonic clock, for idle and lifetime expiry. */
+/**
+ * Milliseconds on the boot clock ([io.kuicksilver.ktor.client.bootTimeMillis]) since this call, for idle and lifetime
+ * expiry: a connection ages while the device sleeps, as it does at the peer.
+ */
 internal fun monotonicMillis(): () -> Long {
     val start =
-        kotlin.time.TimeSource.Monotonic
-            .markNow()
-    return { start.elapsedNow().inWholeMilliseconds }
+        io.kuicksilver.ktor.client
+            .bootTimeMillis()
+    return {
+        io.kuicksilver.ktor.client
+            .bootTimeMillis() - start
+    }
 }
 
 /** The pool limits of this configuration; validates them. */
@@ -2914,13 +2935,33 @@ internal fun KuicksilverEngineConfig.poolLimits(): PoolLimits =
 
 internal fun kotlin.time.Duration.toMillisOrMax(): Long = if (isInfinite()) Long.MAX_VALUE else inWholeMilliseconds
 
-/** A body that streams (its end is not known up front): sent concurrently with reading the response. */
+/** A body that streams: it is made as it is sent. */
 private fun OutgoingContent.isStreamed(): Boolean =
     when (this) {
         is OutgoingContent.ContentWrapper -> delegate().isStreamed()
         is OutgoingContent.ReadChannelContent, is OutgoingContent.WriteChannelContent -> true
         else -> false
     }
+
+/** The request's body is bytes held in memory (the content's, or a stream buffered on first contact): there to send again. */
+private fun HttpRequestData.hasBodyInMemory(): Boolean = firstContactBody() != null || !body.isStreamed()
+
+/**
+ * Whether the request's body goes out in a coroutine of its own while the response is read. RFC 9112 section 9.5: "A client
+ * sending a message body SHOULD monitor the network connection for an error response while it is transmitting the
+ * request." A streamed body always; bytes in memory when they are more than [INLINE_BODY_LIMIT]. Smaller ones, which a
+ * connection's buffers take at once, are written before the response is looked at.
+ */
+private fun HttpRequestData.sendsBodyConcurrently(): Boolean {
+    firstContactBody()?.let { return it.size > INLINE_BODY_LIMIT }
+    if (body.isStreamed()) return true
+    val content = sentContent()
+    if (content is OutgoingContent.NoContent) return false
+    return (content.contentLength ?: Long.MAX_VALUE) > INLINE_BODY_LIMIT
+}
+
+/** The largest body in memory that is written before the response is looked at ([sendsBodyConcurrently]): 64 KiB. */
+private const val INLINE_BODY_LIMIT = 65_536L
 
 /**
  * RFC 8305 section 8, the Minimum Connection Attempt Delay: "Recommended to be 100 milliseconds. MUST NOT be less than 10
@@ -3147,6 +3188,25 @@ private fun Throwable.failedVerification(): Boolean =
     generateSequence(this) { it.cause }.any {
         it is io.kuicksilver.tls.TlsException.Verify && it.reason != io.kuicksilver.tls.VerifyReason.UnknownRevocationStatus
     }
+
+/**
+ * The TLS session with the `https://` proxy this connection's socket goes through (`H1Pool.proxyTls`), null without one. All
+ * the connection carries is in that session's records, a tunnel's own TLS included, so its keys may near their record limit
+ * whatever the origin's session is, and also where there is none (the absolute form, h2c in a tunnel).
+ */
+private val Socket.proxySession: TlsConnection? get() = (this as? TlsSocket)?.tls
+
+/** Whether the session's keys near their last record ([TlsConnection.recordLimitNear]); false without a session. */
+private fun TlsConnection?.nearsRecordLimit(): Boolean = this?.recordLimitNear?.isCompleted == true
+
+/**
+ * GOAWAY once the keys of [session], which carries this connection, near their last record (RFC 9325 section 4.4, TLS 1.2):
+ * the requests in flight finish and the next ones go on a connection with new keys (RFC 9113 section 6.8). Called at once
+ * when it is so already; dropped with the session, which lives as long as the connection.
+ */
+private fun H2ClientConnection.shutdownNearRecordLimit(session: TlsConnection?) {
+    session?.recordLimitNear?.invokeOnCompletion { shutdown() }
+}
 
 /**
  * The route key of a TCP request to [url] through the proxy whose route key is [proxyRouteKey] (null: direct): the

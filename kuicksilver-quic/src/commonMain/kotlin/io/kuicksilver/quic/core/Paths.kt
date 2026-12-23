@@ -299,9 +299,17 @@ internal class Path(
         rtt = from.rtt
         pacer = from.pacer
         mtu = from.mtu
-        from.cc =
-            fresh
-        from.pacer = Pacer()
+        from.startController(fresh)
+    }
+
+    /**
+     * [fresh] controls the path from now on, with a pacer of its own. It learns the datagram size the path keeps: windows are counted in
+     * datagrams (RFC 9002 section 7.2: max_datagram_size), and a controller starts at 1200 bytes.
+     */
+    fun startController(fresh: CongestionController) {
+        cc = fresh
+        pacer = Pacer()
+        if (mtu != 1200) fresh.onMtuUpdate(mtu)
     }
 
     /**

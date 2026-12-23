@@ -147,7 +147,9 @@ public class QuicServerConfig private constructor(
     /**
      * The 0-RTT setup shared by every loop of the endpoints built from this config: the configuration digest and the process's
      * replay register ([ProcessReplayRegister], shared with every other endpoint of the process; keyed with [random] of the
-     * first loop that asks, a CSPRNG in production).
+     * first loop that asks, a CSPRNG in production). With explicit ticket keys an earlier process may have accepted what this
+     * one's register does not know, so early data waits for the register's window to pass ([ProcessReplayRegister.start]);
+     * the generated keys are new in each process.
      */
     internal fun earlySetup(random: Random): ServerEarlyData? {
         if (!acceptEarlyData) return null
@@ -160,6 +162,7 @@ public class QuicServerConfig private constructor(
                 ProcessReplayRegister.get(random),
                 ProcessReplayRegister::now,
                 ProcessReplayRegister::wallMillis,
+                if (tls.sessionTickets.explicitKeys) ProcessReplayRegister.start else null,
             )
         return if (early.compareAndSet(null, made)) made else early.load()
     }
@@ -179,10 +182,11 @@ public class QuicServerConfig private constructor(
         /**
          * Default false. True issues session tickets that allow 0-RTT and accepts early data (RFC 9001 section 4.6): fresh
          * (OpenSSL's ±10 s ticket-age check), once per ticket (the server's replay register) and only for the configuration
-         * that issued the ticket. A connection then reaches `accept()` as soon as its 0-RTT is accepted, before the handshake
-         * completes: early data can still be a replay, so the application acts on anything not safe to repeat only after
-         * `QuicConnection.awaitHandshake()`. Not with client certificates. A Ktor server sets it from
-         * `http3 { earlyData { enabled } }`.
+         * that issued the ticket. With explicit ticket keys (`SessionTicketConfig(keys = ...)`) none is accepted in the
+         * first 20 s after the process's first such endpoint started (RFC 9846 section 8.2). A connection whose 0-RTT is
+         * accepted reaches `accept()` at once, before the handshake completes: early data can still be a replay, so the
+         * application acts on anything not safe to repeat only after `QuicConnection.awaitHandshake()`. Not with client
+         * certificates. A Ktor server sets it from `http3 { earlyData { enabled } }`.
          */
         @ExperimentalKuicksilverApi
         @SecuritySensitive
@@ -275,8 +279,10 @@ public class QuicEndpointConfig private constructor(
     @property:InternalKuicksilverApi
     public val crypto: QuicCrypto,
     /**
-     * New Initial packets are dropped silently beyond this many connections, counted over the whole endpoint: every one of its
-     * [loops][QuicEndpointConfig.loops], client connections included.
+     * A new client is refused beyond this many connections, counted over the whole endpoint: every one of its
+     * [loops][QuicEndpointConfig.loops], client connections included. The refusal is the one of a full
+     * [accept queue][QuicEndpointConfig.acceptQueue]: a stateless CONNECTION_REFUSED (RFC 9000 section 5.2.2). The last
+     * places (a quarter, at most 256) go only to clients whose address a token proved: another one gets a Retry first.
      */
     @property:InternalKuicksilverApi
     public val maxConnections: Int,
@@ -315,7 +321,8 @@ public class QuicEndpointConfig private constructor(
     public val initialQueueCap: Int,
     /**
      * Connections one client IP may hold at once on the whole endpoint (over all [loops][QuicEndpointConfig.loops], wherever a connection lives), ports
-     * ignored; null disables the limit. The excess is dropped silently.
+     * ignored; null disables the limit. The excess is refused as beyond [maxConnections][QuicEndpointConfig.maxConnections],
+     * and the last places are kept for proven addresses the same way.
      */
     @property:InternalKuicksilverApi
     public val maxConnectionsPerIp: Int?,
@@ -363,6 +370,13 @@ public class QuicEndpointConfig private constructor(
      */
     @property:InternalKuicksilverApi
     public val sessionCache: io.kuicksilver.tls.SessionCache?,
+    /**
+     * Whether a bind on `0.0.0.0` takes IPv4 alone, as a server connector's host does (an AF_INET socket), instead of the
+     * dual-stack socket a client needs there to reach both families. It changes no other address, and nothing where the
+     * caller opens the socket ([io]).
+     */
+    @property:InternalKuicksilverApi
+    public val wildcardIpv4Only: Boolean,
 ) {
     /**
      * The mutable side of [QuicEndpointConfig] behind `quicEndpointConfig { }`: the server, the connection ID length, the
@@ -392,16 +406,21 @@ public class QuicEndpointConfig private constructor(
         public var loops: Int = 1
 
         /**
-         * Default 10 000, at least 1: new Initial packets are dropped silently beyond this many connections, counted over
-         * the whole endpoint: every one of its [loops], client connections included.
+         * Default 10 000, at least 1: a new client is refused beyond this many connections, counted over the whole endpoint:
+         * every one of its [loops], client connections included. The refusal is the one of a full [acceptQueue]: a stateless
+         * CONNECTION_REFUSED (RFC 9000 section 5.2.2), so the client fails at once. The last places (a quarter of the limit,
+         * at least one, at most 256) go only to clients whose address a Retry or NEW_TOKEN token proved: a client without one
+         * gets a Retry first, whatever the [admission] policy allows, so handshakes in flight from unproven addresses never
+         * fill the limit.
          */
         @SecuritySensitive
         public var maxConnections: Int = 10_000
 
         /**
          * Default 256, at least 1; null disables the limit: connections one client IP may hold at once on the whole endpoint
-         * (over all [loops], wherever a connection lives), ports ignored. The excess is dropped silently. Behind NAT or
-         * kube-proxy many clients share one address: set null there. A TCP server's own limit defaults to none, since a
+         * (over all [loops], wherever a connection lives), ports ignored. The excess is refused as beyond [maxConnections], and the
+         * last places are kept for proven addresses the same way.
+         * Behind NAT or kube-proxy many clients share one address: set null there. A TCP server's own limit defaults to none, since a
          * proxy usually stands in front of TCP; QUIC Initials come unvalidated and cost more state, so this one is on.
          */
         @SecuritySensitive
@@ -418,7 +437,10 @@ public class QuicEndpointConfig private constructor(
          */
         public var acceptQueue: Int = 128
 
-        /** Default null (no limit); positive otherwise: a server connection older than this is closed with NO_ERROR, whatever its activity. */
+        /**
+         * Default null (no limit); positive otherwise: a server connection older than this is closed with NO_ERROR, whatever
+         * its activity. An `Http3Endpoint` sends GOAWAY at this age first and closes later.
+         */
         public var maxConnectionLifetime: Duration? = null
 
         /**
@@ -468,6 +490,10 @@ public class QuicEndpointConfig private constructor(
         /** Default null: the endpoint's own tickets. See `QuicEndpointConfig.sessionCache`. */
         @InternalKuicksilverApi
         public var sessionCache: io.kuicksilver.tls.SessionCache? = null
+
+        /** Default false: `0.0.0.0` is a dual-stack socket. See `QuicEndpointConfig.wildcardIpv4Only`. */
+        @InternalKuicksilverApi
+        public var wildcardIpv4Only: Boolean = false
 
         /** The observability options of a [Builder]: one place for the logger, qlog and the connection listener. */
         @KuicksilverDsl
@@ -595,6 +621,7 @@ public class QuicEndpointConfig private constructor(
                 qlog,
                 loadBalancer,
                 sessionCache,
+                wildcardIpv4Only,
             )
         }
     }
@@ -626,6 +653,7 @@ public class QuicEndpointConfig private constructor(
             it.expert.statelessPerAddressPerSecond = statelessPerAddressPerSecond
             it.expert.statelessTotalPerSecond = statelessTotalPerSecond
             it.sessionCache = sessionCache
+            it.wildcardIpv4Only = wildcardIpv4Only
         }
 
     /** Holds [Default]. */

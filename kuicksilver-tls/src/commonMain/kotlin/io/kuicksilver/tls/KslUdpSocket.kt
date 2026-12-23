@@ -283,7 +283,8 @@ public class KslUdpSocket private constructor(
     /** Counts the caller of [enterForTest] out (tests). */
     internal fun leaveForTest(): Unit = leave()
 
-    private fun enter(): Boolean {
+    /** Counts a native call on [handle] in, so [close] waits for it; false after [shutdown]. Pair with [leave]. */
+    internal fun enter(): Boolean {
         while (true) {
             val s = state.load()
             if (s and SHUT !=
@@ -295,7 +296,7 @@ public class KslUdpSocket private constructor(
         }
     }
 
-    private fun leave() {
+    internal fun leave() {
         state.addAndFetch(-1)
     }
 
@@ -335,6 +336,12 @@ public class KslUdpSocket private constructor(
          * reaches no IPv4 destination (IPv4 is the family without DF).
          */
         public const val V6_ONLY: Int = KslConst.UDP_V6_ONLY
+
+        /**
+         * Asked with 0.0.0.0: one AF_INET socket, IPv4 alone, instead of the dual-stack one ([SPLIT] is then ignored). Granted
+         * when the socket is so; without meaning for any other address.
+         */
+        public const val INET: Int = KslConst.UDP_INET
         public const val ADDR_LEN: Int = KslConst.UDP_ADDR_LEN
         public const val MAX_BATCH: Int = KslConst.UDP_MAX_BATCH
         public const val PTB_QUOTE: Int = KslConst.UDP_PTB_QUOTE

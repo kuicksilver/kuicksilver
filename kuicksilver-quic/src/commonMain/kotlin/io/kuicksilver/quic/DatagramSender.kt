@@ -5,7 +5,7 @@ package io.kuicksilver.quic
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 
 /**
- * The core's hook for RFC 9221 DATAGRAM frames: while a 1-RTT packet is assembled and the congestion window
+ * The core's hook for RFC 9221 DATAGRAM frames: while a 0-RTT or 1-RTT packet is assembled and the congestion window
  * is open, [onTransmit] is called with a writer for the room left in that packet. Datagrams are ack-eliciting, counted
  * by congestion control and never retransmitted; [onAcked] / [onLost] report what happened to each id handed to
  * [DatagramPacketWriter.write]. The coroutine API of `QuicConnection` builds its queues on this.
@@ -13,7 +13,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 @ExperimentalKuicksilverApi
 @SubclassOptInRequired(ExperimentalKuicksilverApi::class)
 public interface DatagramSender {
-    /** Called on every 1-RTT packet with room; write zero or more datagrams that fit [DatagramPacketWriter.remaining]. */
+    /** Called on every 0-RTT and 1-RTT packet with room; write zero or more datagrams that fit [DatagramPacketWriter.remaining]. */
     public fun onTransmit(packet: DatagramPacketWriter)
 
     /** False when nothing waits: the core then builds no packet for datagrams alone (a sender that always answers true makes the core assemble, and discard, an empty packet per poll). */
@@ -33,7 +33,7 @@ public interface DatagramSender {
     public fun onAcked(id: Long) {}
 
     /**
-     * The packet carrying datagram [id] was declared lost; the datagram is not sent again, the sender decides what to do (RFC 9221 section
+     * The packet carrying datagram [id] was declared lost, or left in a 0-RTT the server refused; the datagram is not sent again, the sender decides what to do (RFC 9221 section
      * 5.2).
      */
     public fun onLost(id: Long) {}

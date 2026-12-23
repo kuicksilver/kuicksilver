@@ -64,7 +64,8 @@ static int hkdf(int mode, int hash, const uint8_t *key, size_t klen, const uint8
     if (!kctx)
         return 0;
     p[i++] = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
-    p[i++] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, (void *)key, klen);
+    static const uint8_t empty = 0; /* OpenSSL reads a null key as "none set" and refuses; an empty one is a key */
+    p[i++] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, (void *)(key || klen ? key : &empty), klen);
     if (salt)
         p[i++] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, (void *)salt, slen);
     if (info)

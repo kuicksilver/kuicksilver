@@ -83,6 +83,7 @@ internal class StreamManager(
     private val streams = HashMap<Long, Entry>()
     private val scheduler = StreamScheduler()
     private val budget = RangeBudget(config.limits.reassemblyRangesPerConnection, config.maxConnectionWindow)
+    private val ringBudget = SendRingBudget(config.maxSendBuffer)
     private val control = ArrayDeque<ControlFrame>()
     private val controlPool = ArrayList<ControlFrame>() // frames come back through releaseControlFrame: no allocation per MAX_DATA
 
@@ -198,7 +199,7 @@ internal class StreamManager(
         if (streams.containsKey(id)) early += id
     }
 
-    fun receivedEarly(id: Long): Boolean = id in early
+    fun receivedEarly(id: Long): Boolean = early.isNotEmpty() && id in early // asked per read: no boxed ID without 0-RTT
 
     /**
      * Bytes [id] could still send now without waiting for a MAX_STREAM_DATA or MAX_DATA: the smaller of its own and the
@@ -357,6 +358,9 @@ internal class StreamManager(
     /** Test hook: the reassembly buffer bytes allocated across the receiving halves of every stream. */
     internal fun receiveCapacityForTest(): Long = streams.values.sumOf { (it.recv?.capacityForTest ?: 0).toLong() }
 
+    /** Bytes the send rings of all live streams hold allocated (threat-model 3.2). */
+    internal fun sendCapacityForTest(): Long = streams.values.sumOf { (it.send?.capacityForTest ?: 0).toLong() }
+
     /** Sets the floor of the connection's receive window ([RecvFlowController.setFloor]); a MAX_DATA goes out when it grew. */
     fun setConnectionWindowFloor(bytes: Long) {
         if (connFlow.setFloor(bytes)) queueOnce(ControlKind.MaxData, 0, connFlow.limit)
@@ -415,6 +419,11 @@ internal class StreamManager(
         if (allocated != budget.bytes) return "reassembly buffers hold $allocated bytes, counted ${budget.bytes}"
         if (allocated > allowed) return "reassembly buffers hold $allocated bytes, above $allowed"
         if (sendBufferedBytes < 0) return "negative send buffer $sendBufferedBytes"
+        // the allocation of the send rings: counted exactly, and within the budget plus the bound of what each stream still holds
+        val rings = sendCapacityForTest()
+        val most = ringBudget.maxBytes + streams.values.sumOf { e -> e.send?.let { SendStream.ringBound(it.buffered) } ?: 0L }
+        if (rings != ringBudget.bytes) return "send rings hold $rings bytes, counted ${ringBudget.bytes}"
+        if (rings > most) return "send rings hold $rings bytes, above $most"
         val unsent = streams.values.sumOf { e -> e.send?.let { unsentOf(it) } ?: 0L }
         if (unsent != connUnsent) return "streams hold $unsent bytes unsent, counted $connUnsent"
         if (connSend.used + connUnsent > connSend.maxLimit) {
@@ -688,7 +697,7 @@ internal class StreamManager(
             bidi
         ) {
             e.send =
-                SendStream(id, StreamPriority.Default).also { s ->
+                SendStream(id, StreamPriority.Default, ringBudget).also { s ->
                     sendLimit[id] =
                         SendFlowController(
                             if (!bidi) {
@@ -720,6 +729,10 @@ internal class StreamManager(
     /** An [open] of that type ([0] bidi, [1] uni) was refused at the peer's limit; MAX_STREAMS then raises StreamsAvailable. */
     private val openBlocked = BooleanArray(2)
 
+    /** STREAMS_BLOCKED reports [open] queued so far: a caller that sees it grow has a frame to send (RFC 9000 section 4.6). */
+    var blockedOpenReports = 0L
+        private set
+
     fun open(
         bidi: Boolean,
         priority: StreamPriority,
@@ -731,6 +744,7 @@ internal class StreamManager(
                     0
                 ) {
                     queueControl(if (bidi) ControlKind.StreamsBlockedBidi else ControlKind.StreamsBlockedUni, 0, it)
+                    blockedOpenReports++
                 }
             }
             return -1
@@ -1187,30 +1201,37 @@ internal class StreamManager(
         }
     }
 
-    /** STREAM_DATA_BLOCKED for [s] at its limit, once per limit, when all of its credit was sent ([SendFlowController.takeBlocked]). */
+    /**
+     * STREAM_DATA_BLOCKED for [s] at its limit, once per limit, when all of its credit was sent ([SendFlowController.takeBlocked]);
+     * blocked at a limit reported before (that writer gave up), [s] joins the repeats again ([repeatBlockedReports]).
+     */
     private fun reportStreamBlocked(
         s: SendStream,
         limit: SendFlowController,
     ) {
-        limit.takeBlocked().let {
-            if (it >= 0) {
-                queueControl(ControlKind.StreamDataBlocked, s.id, it)
-                blockedEpoch++
-                if (!s.streamBlockedListed) {
-                    s.streamBlockedListed = true
-                    streamBlocked += s
-                }
-            }
+        val at = limit.takeBlocked()
+        if (at >= 0) {
+            queueControl(ControlKind.StreamDataBlocked, s.id, at)
+            blockedEpoch++
+        } else if (!limit.stillBlockedAt(limit.maxLimit)) {
+            return // credit left to send
+        } else if (!s.streamBlockedListed) {
+            blockedAgain = true
+        }
+        if (!s.streamBlockedListed) {
+            s.streamBlockedListed = true
+            streamBlocked += s
         }
     }
 
-    /** DATA_BLOCKED at the connection's limit, once per limit, when all of its credit was sent. */
+    /** DATA_BLOCKED at the connection's limit, once per limit, when all of its credit was sent; at one reported before, the repeats go on. */
     private fun reportConnBlocked() {
-        connSend.takeBlocked().let {
-            if (it >= 0) {
-                queueControl(ControlKind.DataBlocked, 0, it)
-                blockedEpoch++
-            }
+        val at = connSend.takeBlocked()
+        if (at >= 0) {
+            queueControl(ControlKind.DataBlocked, 0, at)
+            blockedEpoch++
+        } else if (connSend.stillBlockedAt(connSend.maxLimit)) {
+            blockedAgain = true
         }
     }
 
@@ -1557,7 +1578,7 @@ internal class StreamManager(
     /**
      * Writes one STREAM frame for the next scheduled stream into [w]; records it in [frames]. False when nothing can be sent,
      * or when the next stream is not more urgent than [below] (a datagram's urgency: [urgencyOf] below it). With [retransmitOnly]
-     * only streams with bytes queued for retransmission are taken, in scheduling order ([StreamScheduler.nextRetransmit]).
+     * only streams with bytes or a FIN to retransmit are taken, in scheduling order ([StreamScheduler.nextRetransmit]).
      */
     fun writeStreamFrame(
         w: WireWriter,
@@ -1580,27 +1601,9 @@ internal class StreamManager(
                 if (!s.hasRetransmit &&
                     s.sentEnd < s.written
                 ) {
-                    limit.takeBlocked().let {
-                        if (it >=
-                            0
-                        ) {
-                            queueControl(ControlKind.StreamDataBlocked, s.id, it)
-                            blockedEpoch++
-                            if (!s.streamBlockedListed) {
-                                s.streamBlockedListed = true
-                                streamBlocked += s
-                            }
-                        }
-                    }
+                    reportStreamBlocked(s, limit)
                     if (connSend.available <= 0) blockedOnConnection(s)
-                    connSend.takeBlocked().let {
-                        if (it >=
-                            0
-                        ) {
-                            queueControl(ControlKind.DataBlocked, 0, it)
-                            blockedEpoch++
-                        }
-                    }
+                    reportConnBlocked()
                 }
                 scheduler.remove(s)
                 continue
@@ -1631,6 +1634,13 @@ internal class StreamManager(
     /** Bumped whenever a new DATA_BLOCKED / STREAM_DATA_BLOCKED limit is reported: the core restarts its repeat timer. */
     var blockedEpoch: Int = 0
         private set
+
+    /** Data was held up again at a limit already reported: the core's repeat timer may have stopped since. */
+    var blockedAgain: Boolean = false
+        private set
+
+    /** [blockedAgain], cleared. */
+    fun takeBlockedAgain(): Boolean = blockedAgain.also { blockedAgain = false }
 
     /** Streams that reported STREAM_DATA_BLOCKED; pruned by [flowBlocked] once they are no longer blocked. */
     private val streamBlocked = ArrayList<SendStream>()

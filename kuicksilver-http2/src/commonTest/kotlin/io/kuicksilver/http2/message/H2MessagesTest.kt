@@ -51,6 +51,22 @@ class H2MessagesTest {
         assertEquals(-1L, H2Messages.parseResponse(listOf(":status" to "204")).contentLength)
     }
 
+    /**
+     * Three digits outside 100..599 are an invalid status code, which "A client ... SHOULD process ... as if it had a 5xx
+     * (Server Error) status code" (RFC 9110 section 15): a 500, with the code as sent beside it. A 0xx is no interim response.
+     */
+    @Test fun anInvalidStatusCodeIsProcessedAs5xx() {
+        for (s in listOf("600", "999", "099", "042", "000")) {
+            val r = H2Messages.parseResponse(listOf(":status" to s, "content-length" to "3"))
+            assertEquals(500 to s.toInt(), r.status to r.receivedStatus, s)
+            assertEquals(3L, r.contentLength)
+        }
+        for (s in listOf("100", "200", "599")) {
+            val r = H2Messages.parseResponse(listOf(":status" to s))
+            assertEquals(s.toInt() to s.toInt(), r.status to r.receivedStatus, s)
+        }
+    }
+
     @Test fun negative_teIsRequestOnly() {
         assertFailsWith<MalformedMessage> { H2Messages.parseResponse(listOf(":status" to "200", "te" to "trailers")) }
         H2Messages.parseRequest(
@@ -108,6 +124,11 @@ class H2MessagesTest {
         req("u:p@h.example", "h.example", scheme = "ftp")
         req("u@H.example:21", "h.example:21", scheme = "ftp")
         assertFailsWith<MalformedMessage> { req("u@h.example", "other.example", scheme = "ftp") }
+        // the port is a number (RFC 3986 section 3.2.3: `*DIGIT`): leading zeros name the same one
+        req("h.example:000443", "h.example")
+        req("h.example:08443", "h.example:8443")
+        assertFailsWith<MalformedMessage> { req("h.example:000444", "h.example") }
+        assertFailsWith<MalformedMessage> { req("h.example:0", "h.example") }
         assertFailsWith<MalformedMessage> { req("example.com", "example.net") }
         assertFailsWith<MalformedMessage> { req("example.com:8443", "example.com") }
         assertFailsWith<MalformedMessage> { req("example.com:80", "example.com") } // https: 80 is not the default

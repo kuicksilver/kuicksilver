@@ -10,6 +10,7 @@ import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpProtocolVersion
+import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import io.ktor.http.cio.ParserException
 import io.ktor.network.selector.SelectorManager
@@ -43,6 +44,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /** HTTPS through an HTTP proxy: a CONNECT tunnel (RFC 9110 section 9.3.6) to the TLS origin. */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 class ClientProxyTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -307,6 +309,60 @@ class ClientProxyTest {
                 }
             } finally {
                 server.stop(100, 500)
+            }
+        }
+
+    /**
+     * A host with a character no host name has (RFC 3986 section 3.2.2) goes to no proxy, in no form: a CONNECT and an
+     * absolute-form request, to an HTTP or an `https://` proxy, and a SOCKS5 domain name fail before the proxy is connected to.
+     */
+    @Test fun negative_aHostWithACharacterNoHostNameHasReachesNoProxy() =
+        clientTest {
+            coroutineScope {
+                val selector = SelectorManager(Dispatchers.IO)
+                val listener = bindTcp(selector, "127.0.0.1", 0)
+                val accepted = ArrayList<String>()
+                var now = ""
+                val acceptor =
+                    launch {
+                        while (true) {
+                            listener.accept().close()
+                            accepted += now
+                        }
+                    }
+                try {
+                    val port = (listener.localAddress as InetSocketAddress).port
+                    val proxies =
+                        listOf(
+                            ResolvedProxy.http("127.0.0.1", port),
+                            ResolvedProxy.https("127.0.0.1", port),
+                            ResolvedProxy.socks5("127.0.0.1", port, remoteDns = true),
+                        )
+                    for (via in proxies) {
+                        testClient(engine = { proxies { resolver = ProxyResolver { via } } }).use { c ->
+                            for (scheme in listOf(URLProtocol.HTTP, URLProtocol.HTTPS)) {
+                                for (ch in "\r\n\u0000 \u007f@/?#\\") {
+                                    now = "${scheme.name} U+${ch.code.toString(16)} via $via"
+                                    val e =
+                                        assertFailsWith<kotlinx.io.IOException>(now) {
+                                            c.get {
+                                                url {
+                                                    protocol = scheme
+                                                    host = "a.test${ch}b.test"
+                                                }
+                                            }
+                                        }
+                                    assertTrue("which no host name has" in e.message.orEmpty(), "$now: $e")
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    acceptor.cancel()
+                    listener.close()
+                    selector.close()
+                }
+                assertEquals(emptyList(), accepted, "a proxy was asked")
             }
         }
 

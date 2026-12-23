@@ -30,11 +30,12 @@ import io.kuicksilver.ktor.client.explicitSocketTimeoutMillis
 import io.kuicksilver.ktor.client.h3.H3Pool
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.authority
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.headersOf
-import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.priority
+import io.kuicksilver.ktor.client.requestTarget
+import io.kuicksilver.ktor.client.responseStatusOf
 import io.kuicksilver.ktor.client.socketTimeoutException
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
-import io.kuicksilver.ktor.client.wirePath
+import io.kuicksilver.ktor.client.webSocketResponseHeaders
 import io.kuicksilver.ktor.client.withSocketTimeout
 import io.kuicksilver.ktor.network.WebSocketPongs
 import io.kuicksilver.ktor.network.guardWebSocketInput
@@ -95,10 +96,10 @@ internal suspend fun h2WebSocket(
     val requestTime = GMTDate()
     val url = data.url
     // RFC 8441 section 5: "Implementations using this extended CONNECT to bootstrap WebSockets do not do the processing of
-    // the Sec-WebSocket-Key and Sec-WebSocket-Accept header fields", as RFC 9220 (WS_HOP_BY_HOP); `connection`, `upgrade`
+    // the Sec-WebSocket-Key and Sec-WebSocket-Accept header fields", as RFC 9220 (NOT_IN_WS_CONNECT); `connection`, `upgrade`
     // and `host` ("MUST NOT be included in the CONNECT request") are connection-specific and never sent ([headersOf])
     val fields =
-        headersOf(data, data.body.unwrap()).fields.filter { it.first !in H3Pool.WS_HOP_BY_HOP } +
+        headersOf(data).fields.filter { it.first !in H3Pool.NOT_IN_WS_CONNECT } +
             listOfNotNull(
                 data.priority
                     ?.let {
@@ -113,7 +114,7 @@ internal suspend fun h2WebSocket(
                 "CONNECT",
                 scheme,
                 url.authority(),
-                url.wirePath(),
+                url.requestTarget(),
                 fields,
                 endStream = false,
                 protocol = WEBSOCKET,
@@ -148,12 +149,12 @@ internal suspend fun h2WebSocket(
     try {
         val head = stream.response()
         if (head.neverIndexed.isNotEmpty()) data.attributes.put(io.kuicksilver.ktor.client.NeverIndexedReceivedKey, head.neverIndexed)
-        val headers = HeadersBuilder().apply { for ((n, v) in head.fields) append(n, v) }.build()
         if (head.status !in 200..299) {
+            val headers = HeadersBuilder().apply { for ((n, v) in head.fields) append(n, v) }.build()
             // RFC 9110 section 9.3.6: only a 2xx switches to tunnel mode; the rest is a response like any other, read until
             // the call ends
             job.invokeOnCompletion { releaseLogged(events, stream) { release() } }
-            val status = HttpStatusCode.fromValue(head.status)
+            val status = responseStatusOf(head.status, head.receivedStatus)
             return HttpResponseData(
                 status,
                 requestTime,
@@ -301,7 +302,14 @@ internal suspend fun h2WebSocket(
                 channelsConfig = data.attributes[WEBSOCKETS_KEY].channelsConfig,
             )
         val session = lifetime.watch(raw, ::onOwnClose)
-        return HttpResponseData(HttpStatusCode.SwitchingProtocols, requestTime, headers, HttpProtocolVersion.HTTP_2_0, session, callContext)
+        return HttpResponseData(
+            HttpStatusCode.SwitchingProtocols,
+            requestTime,
+            webSocketResponseHeaders(head.fields),
+            HttpProtocolVersion.HTTP_2_0,
+            session,
+            callContext,
+        )
     } catch (e: Throwable) {
         made?.abandon(e) // nothing waits for a session that was never made
         releaseUnder(events, stream, e) { release() } // the handshake fails with e (or goes again for it) whatever the release throws

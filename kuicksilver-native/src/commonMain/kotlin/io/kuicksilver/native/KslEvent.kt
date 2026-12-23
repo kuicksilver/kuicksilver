@@ -15,6 +15,9 @@ public object KslConst {
 
     /** ksl_tcp_shutdown, ksl_tcp_write: what the call writes found no room; drain, then call again. */
     public const val WANT_WRITE: Int = 5
+
+    /** ksl_tcp_shutdown: a handshake message of the peer arrived in part, and nothing is sent before its rest; feed more, then call again. */
+    public const val WANT_PEER: Int = 6
     public const val ERROR: Int = -1
 
     public const val CLIENT: Int = 0
@@ -163,6 +166,12 @@ public object KslConst {
     public const val GET_RENEGOTIATION: Int = 11
 
     /**
+     * TCP, 1 byte: 1 once the sending keys wrote 7/8 of the records they may protect and no KeyUpdate can replace them (TLS
+     * 1.2): the session ends at the limit, so what runs on it has to finish before (RFC 9325 section 4.4; additive in ABI 7).
+     */
+    public const val GET_RECORD_LIMIT_NEAR: Int = 19
+
+    /**
      * Client, 9 bytes: the `OCSP_*` of the stapled response the handshake accepted ([OCSP_GOOD] or [OCSP_UNKNOWN]), 0xff when
      * none was checked, then the epoch second (8 bytes big-endian) until which it is fresh (additive in ABI 7).
      */
@@ -185,6 +194,12 @@ public object KslConst {
      * (RFC 8879; the bundled OpenSSL of Android and iOS: zlib only, ADR-0025). Additive in ABI 7.
      */
     public const val GET_CERT_COMPRESSORS: Int = 18
+
+    /**
+     * 1 byte, TCP: 1 while the handshake runs, no record is half written and what this side writes is not protected yet: a
+     * caller that gives the handshake up then writes its alerts itself, as plaintext records. Additive in ABI 7.
+     */
+    public const val GET_HANDSHAKE_PLAINTEXT: Int = 20
     public const val SET_SNI: Int = 1
     public const val SET_VERIFY_NAME: Int = 2
     public const val SET_QUIC_VERSION: Int = 3
@@ -268,6 +283,12 @@ public object KslConst {
      * so the socket is IPV6_V6ONLY alone: it reaches no IPv4 destination.
      */
     public const val UDP_V6_ONLY: Int = 512
+
+    /**
+     * `KSL_UDP_INET` (additive in ABI 7): asked with 0.0.0.0, one AF_INET socket instead of the dual-stack one, so IPv4 alone;
+     * granted when the socket is so. Without meaning for any other address.
+     */
+    public const val UDP_INET: Int = 1024
     public const val UDP_ADDR_LEN: Int = 20
 
     /** `Ksl.dnsQuery` answer kind: a whole DNS message follows (`KSL_DNS_MESSAGE`). */
@@ -315,6 +336,9 @@ public object KslConst {
     /** `ksl_udp_get`: the AF_INET descriptor of a [UDP_SPLIT] socket (4 bytes BE), 0xffffffff when it has none (ABI 7, additive). */
     public const val UDP_GET_FD2: Int = 7
     public const val UDP_MAX_BATCH: Int = 64
+
+    /** Sockets one `ksl_udp_wait` takes (`KSL_UDP_WAIT_MAX`, ABI 7, additive). */
+    public const val UDP_WAIT_MAX: Int = 1024
 
     /** The largest ICMP Packet Too Big `ksl_icmp_ptb_build` writes (`KSL_ICMP_PTB_MAX`, ABI 7, additive). */
     public const val ICMP_PTB_MAX: Int = 1240

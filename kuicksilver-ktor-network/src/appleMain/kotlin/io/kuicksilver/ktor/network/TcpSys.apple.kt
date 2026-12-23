@@ -14,6 +14,7 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.value
+import platform.posix.OPEN_MAX
 import platform.posix.SOL_SOCKET
 import platform.posix.SO_NOSIGPIPE
 import platform.posix.accept
@@ -25,6 +26,8 @@ import platform.posix.socklen_tVar
 internal actual val bsdSockaddr: Boolean = true
 
 internal actual val tcpSendFlags: Int = 0
+
+internal actual val pollLimit: Int = OPEN_MAX
 
 internal actual fun tcpNoSigpipe(fd: Int) {
     memScoped {

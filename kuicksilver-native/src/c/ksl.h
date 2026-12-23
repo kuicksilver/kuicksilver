@@ -48,7 +48,10 @@ extern "C" {
    section 6.1; new functions, no KSL_OPT or KSL_GET number); Encrypted Client Hello (RFC 9849, ADR-0019): KSL_OPT_ECH_GREASE,
    KSL_OPT_ECH_ALPN_PAD (16), KSL_SET_ECH_CONFIG_LIST, KSL_GET_ECH_STATUS, KSL_GET_ECH_RETRY_CONFIGS, KSL_GET_VERIFY_NAME,
    ksl_ech_config_list_check,
-   ksl_ech_keys_new, ksl_ech_keys_free, ksl_ctx_set_ech_keys (15 to 17) and KSL_LIVE_ECH_KEYS (7; KSL_LIVE_COUNT is 8) */
+   ksl_ech_keys_new, ksl_ech_keys_free, ksl_ctx_set_ech_keys (15 to 17) and KSL_LIVE_ECH_KEYS (7; KSL_LIVE_COUNT is 8);
+   ksl_udp_waiter_new, ksl_udp_wait, ksl_udp_waiter_wake and ksl_udp_waiter_free (one thread waits for many UDP sockets);
+   KSL_GET_RECORD_LIMIT_NEAR (19); KSL_GET_HANDSHAKE_PLAINTEXT (20: a handshake given up while its caller may still write the
+   alerts itself, RFC 9846 section 6.1) */
 
 /* return codes */
 #define KSL_OK 0
@@ -58,6 +61,9 @@ extern "C" {
 #define KSL_EOF 4
 /* ksl_tcp_shutdown and ksl_tcp_write: what the call writes found no room in the pair; drain it, then call again (ABI 7, additive) */
 #define KSL_WANT_WRITE 5
+/* ksl_tcp_shutdown: a handshake message of the peer has arrived only in part, and OpenSSL sends nothing before its rest; call again
+   once more of the peer's ciphertext was fed (ABI 7, additive) */
+#define KSL_WANT_PEER 6
 #define KSL_ERROR (-1)
 
 /* roles, modes, options */
@@ -188,6 +194,15 @@ extern "C" {
 #define KSL_GET_CERT_COMPRESSORS 18 /* 1 byte, the same for every session: the algorithms this OpenSSL compresses certificates with,
                                       bit 0 zlib, bit 1 brotli (RFC 8879). A build with either decompresses both; the bundled
                                       OpenSSL of Android and iOS compresses with zlib only (ADR-0025). Additive in ABI 7 */
+#define KSL_GET_HANDSHAKE_PLAINTEXT 20 /* 1 byte, TCP: 1 while the handshake runs, no record is half written and what this side writes
+                                      is not protected yet (before a TLS 1.3 server's ServerHello, before a TLS 1.3 client has read
+                                      it, before a TLS 1.2 side's ChangeCipherSpec), else 0. A caller that gives the handshake up
+                                      then writes its alerts itself, as plaintext records behind what ksl_tcp_drain gave: OpenSSL
+                                      has no call that sends one (SSL_shutdown refuses during a handshake). Additive in ABI 7 */
+#define KSL_GET_RECORD_LIMIT_NEAR 19 /* TCP, 1 byte: 1 once the sending keys have written 7/8 of the records they may protect and no
+                                      KeyUpdate can replace them (TLS 1.2): the session will end at the limit (ksl_tcp_write), so the
+                                      caller winds the connection down now, while what runs on it can still finish (RFC 9325 section
+                                      4.4: "approaching CL"). Additive in ABI 7 */
 /* clang-format on */
 /* KSL_GET_ECH_STATUS values */
 #define KSL_ECH_NONE                                                                                                   \
@@ -327,7 +342,11 @@ typedef struct ksl_client_hello {
 #define KSL_INIT_MISSING_SYMBOL (-3) /* no SSL_set_quic_tls_cbs */
 #define KSL_INIT_KEYLOG_ENV (-4)     /* SSLKEYLOGFILE set with a system libssl: refused */
 int ksl_init(void);                  /* idempotent */
-const char *ksl_version(void);       /* "ksl abi 7 / OpenSSL 4.1.1 ..." */
+/* Nanoseconds on a clock that is never stepped (neither NTP nor a user moves it) and goes on while the host sleeps, from an
+ * arbitrary origin: CLOCK_BOOTTIME on Linux and Android, mach_continuous_time on Apple, QueryPerformanceCounter on Windows.
+ * Needs no ksl_init. -1 when the host has no such clock (a Linux before 2.6.39). */
+int64_t ksl_boot_nanos(void);
+const char *ksl_version(void); /* "ksl abi 7 / OpenSSL 4.1.1 ..." */
 uint32_t ksl_abi_version(void);
 /* Live-object counters, process-wide (soak and churn tests; additive in ABI 6, see ADR-0003): objects ksl made and has not
  * freed yet. A handle-reference counter (pkey, session) counts the references ksl handed out and the caller has not dropped;
@@ -339,7 +358,7 @@ uint32_t ksl_abi_version(void);
 #define KSL_LIVE_SESSION 4 /* ksl_session references from ksl_ssl_get1_session not yet dropped with ksl_session_free */
 #define KSL_LIVE_UDP 5     /* ksl_udp objects opened and not closed */
 /* clang-format off */
-#define KSL_LIVE_WAKE 6 /* wake descriptors those ksl_udp objects hold: pipe ends (Linux, Apple) or wake sockets (Windows) */
+#define KSL_LIVE_WAKE 6 /* wake descriptors those ksl_udp objects and the ksl_udp_waiter ones hold: pipe ends (Linux, Apple) or wake sockets (Windows) */
 #define KSL_LIVE_ECH_KEYS 7 /* ksl_ech_keys handles from ksl_ech_keys_new not yet dropped with ksl_ech_keys_free (ABI 7, additive;
                                a context's own reference is not counted) */
 /* clang-format on */
@@ -506,7 +525,7 @@ int ksl_ssl_key_update(ksl_ssl *, int request_peer);
 int ksl_ssl_last_error(ksl_ssl *, uint32_t *packed, int *alert, char *buf, size_t len);
 int ksl_drive(
     ksl_ssl
-        *); /* handshake / post-handshake processing: KSL_OK | KSL_WANT_READ | KSL_WANT_VERIFY | KSL_WANT_SNI | KSL_ERROR */
+        *); /* handshake / post-handshake processing: KSL_OK | KSL_WANT_READ | KSL_WANT_VERIFY | KSL_WANT_SNI | KSL_EOF (the peer's close_notify) | KSL_ERROR */
 
 /* --- QUIC TLS interface --- */
 int ksl_quic_set_transport_params(ksl_ssl *, const uint8_t *tp, size_t len);
@@ -525,8 +544,10 @@ int ksl_tcp_write(ksl_ssl *, const uint8_t *plaintext, size_t len, size_t *consu
    peer's renegotiation attempt (KSL_GET_RENEGOTIATION; ABI 7): drain, then read again (records already fed may wait behind it, not
    for more input) */
 int ksl_tcp_read(ksl_ssl *, uint8_t *out, size_t cap, size_t *read);
-/* Sends close_notify: KSL_WANT_READ once it is queued in the pair (the peer's still to come), KSL_OK when the peer's arrived too,
-   KSL_WANT_WRITE when the pair had no room for it: drain, then call again (it is not sent until one of the first two) */
+/* Sends close_notify, after a KeyUpdate or a ticket still queued: KSL_WANT_READ once it is queued in the pair (the peer's still to
+   come), KSL_OK when the peer's arrived too, KSL_WANT_WRITE when the pair had no room for it: drain, then call again; KSL_WANT_PEER
+   when a handshake message of the peer has arrived only in part: call again once more of it was fed (it is not sent until one of the
+   first two) */
 int ksl_tcp_shutdown(ksl_ssl *);
 /* Ends a session whose application failed with a fatal internal_error alert instead of close_notify (RFC 9846 section 6.1), where
    OpenSSL 3.5 can send one: a TLS 1.3 server, a TLS 1.2 client. KSL_OK: the alert is queued, drain it (ksl_tcp_drain); KSL_ERROR
@@ -601,6 +622,10 @@ int ksl_key_ecb16(
 #define KSL_UDP_V6_ONLY 512 /* granted only, never asked, with KSL_UDP_DF: as KSL_UDP_SPLIT, but the AF_INET socket got no DF for a lasting reason or
                                         did not open, so the socket is IPV6_V6ONLY alone: it reaches no IPv4 destination (the caller reports IPv4 as
                                         the family without DF). Additive in ABI 7 */
+#define KSL_UDP_INET 1024 /* asked with 0.0.0.0: IPv4 alone, one AF_INET socket instead of the dual-stack one (no split and no other family; it
+                                        goes before KSL_UDP_SPLIT); granted: the socket is so. For a server's bind, where 0.0.0.0 names every IPv4
+                                        address and :: every address of both families. Without meaning, and not granted, for any other address.
+                                        Additive in ABI 7 */
 /* clang-format on */
 /* clang-format off */
 #define KSL_UDP_PKTINFO 32 /* a wildcard bind (0.0.0.0, ::) only: each received datagram's destination address (IP_PKTINFO, IPV6_RECVPKTINFO;
@@ -735,6 +760,24 @@ void ksl_udp_close(
     ksl_udp
         *); /* shutdown (when not done yet), waits for a receiver still inside however long it takes to leave (the shutdown wakes
                it), frees; never while another thread may still call in */
+/* ---- Many sockets, one waiting thread (a CONNECT-UDP proxy's tunnels; additive in ABI 7) ----
+ * ksl_udp_wait blocks the calling thread at most timeout_ms (0 polls, negative waits without limit) until one of us[0, n) has
+ * something for its receiver, a ksl_udp_waiter_wake, or a signal; it reads no datagram. ready[i] is set to 1 for each socket to
+ * look at (a ksl_udp_recv with timeout 0 then may still find nothing: a datagram that was dropped, or an ICMP report, which is
+ * taken off the Linux error queue here for ksl_udp_take_unreachable and ksl_udp_take_ptb) and to 0 for the others; a NULL entry
+ * and a socket shut down are ready at once. Returns how many are ready, 0 for a timeout or a wake, KSL_ERROR for bad arguments,
+ * more than KSL_UDP_WAIT_MAX sockets or a failed poll. Segments of a GRO train a receive left for the next one are not seen:
+ * wait only after a receive answered KSL_WANT_READ. One thread waits on a waiter at a time; the sockets stay open meanwhile (no
+ * ksl_udp_close; a ksl_udp_shutdown ends the wait) and nothing else receives on them.
+ * ksl_udp_waiter_wake, from any thread, ends the wait in progress, or the next one when none is. ksl_udp_waiter_free: never
+ * while a thread is in one of the two. ksl_udp_waiter_new answers NULL when it is out of descriptors or memory, and where
+ * ksl_udp_open does not work. */
+typedef struct ksl_udp_waiter ksl_udp_waiter;
+#define KSL_UDP_WAIT_MAX 1024
+ksl_udp_waiter *ksl_udp_waiter_new(void);
+int ksl_udp_wait(ksl_udp_waiter *, ksl_udp *const *us, uint32_t n, uint8_t *ready, int timeout_ms);
+void ksl_udp_waiter_wake(ksl_udp_waiter *);
+void ksl_udp_waiter_free(ksl_udp_waiter *);
 #ifdef _WIN32
 int ksl_win_sockets_start(
     int who); /* WSAStartup 2.2 once per process (also run by ksl_init and ksl_udp_open); 1 when Winsock is ready. who: 1 the Kotlin/Native runtime start, 2 ksl_init, 3 ksl_udp_open */
@@ -761,7 +804,7 @@ int ksl_dns_query(const char *name, uint16_t type, const uint8_t *server, int ti
                   size_t *len);
 /* class IN. name: 1..253 printable ASCII bytes, labels of 1..63 (else KSL_ERROR before any lookup). server: NULL for the system's
             resolvers, or a KSL_UDP_ADDR_LEN address to ask instead (Linux: IPv4; Windows: IPv4 on port 53; Apple: KSL_DNS_NOT_SUPPORTED);
-            for tests. Blocks for about max(timeout_ms, nameservers x 1 s) at most on Linux (every configured nameserver is asked, two tries when the budget allows 2 s per nameserver, one below; a truncated answer retried over TCP may add one more wait; the per-server wait follows glibc send_dg, see ksl_dns.c) and about timeout_ms on Apple; Windows
+            for tests. Blocks for about max(timeout_ms, nameservers x 1 s) at most on Linux (every configured nameserver is asked, two tries when the budget allows 2 s per nameserver, one below; a truncated answer is asked again over TCP within the same bound; the per-server wait follows glibc send_dg, see ksl_dns.c) and about timeout_ms on Apple; Windows
             takes no timeout, the caller stops waiting. KSL_ERROR when the answer does not fit in cap: no byte is written past it */
 
 /* --- Addresses (additive under ABI 7): one family of a name, and what the system knows of one of its own addresses --- */

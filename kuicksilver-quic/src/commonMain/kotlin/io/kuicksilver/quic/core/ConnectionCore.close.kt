@@ -126,15 +126,42 @@ internal fun ConnectionCore.enterClosing(reason: QuicException.ConnectionLost) {
     qlog?.connectionClosed(reason, now)
 }
 
-/** An unexpected exception inside this connection: it closes silently with [QuicException.ConnectionLost.Internal]; the endpoint and its other connections go on. */
-internal fun ConnectionCore.failInternal(e: Throwable) {
-    if (state ==
-        ConnectionState.Closed
-    ) {
+/**
+ * An unexpected exception inside this connection, at [now]: it ends with [QuicException.ConnectionLost.Internal] and tells the peer
+ * ([closeInternal]); the endpoint and its other connections go on.
+ */
+internal fun ConnectionCore.failInternal(
+    e: Throwable,
+    now: TimeMark,
+) = closeInternal(QuicException.ConnectionLost.Internal("internal error: ${e.message ?: e::class.simpleName}", e), now)
+
+/**
+ * This side gives the connection up for a [reason] of its own (an internal failure, a handshake whose trust could not be
+ * stored). RFC 9000 section 11.1: "Errors that result in the connection being unusable ... MUST be signaled using a
+ * CONNECTION_CLOSE frame", section 10.3: "An endpoint that wishes to communicate a fatal connection error MUST use a
+ * CONNECTION_CLOSE frame if it is able." The frame says INTERNAL_ERROR and nothing of [reason], which stays local; the caller
+ * polls the connection next. It ends at once and silently when no key is left to send with, or when it was closing already
+ * (its CONNECTION_CLOSE went out, or making it is what failed).
+ */
+internal fun ConnectionCore.closeInternal(
+    reason: QuicException.ConnectionLost,
+    now: TimeMark,
+) {
+    if (state == ConnectionState.Closed) return
+    this.now = now
+    if (state == ConnectionState.Closing || state == ConnectionState.Draining || !canSendClose()) {
+        silentClose(reason)
         return
     }
-    silentClose(QuicException.ConnectionLost.Internal("internal error: ${e.message ?: e::class.simpleName}", e))
+    closeFrame = CloseFrame(false, TransportError.INTERNAL_ERROR, 0, "internal error".encodeToByteArray())
+    enterClosing(reason)
 }
+
+/** A packet number space other than 0-RTT still has its write key: a CONNECTION_CLOSE can leave in it. */
+private fun ConnectionCore.canSendClose(): Boolean =
+    (writeKeys[0] != null && !spaceDiscarded[SpaceId.Initial.ordinal]) ||
+        (writeKeys[2] != null && !spaceDiscarded[SpaceId.Handshake.ordinal]) ||
+        writeKeys[3] != null
 
 /** Idle and handshake timeouts close without a CONNECTION_CLOSE (RFC 9000 section 10.1). */
 internal fun ConnectionCore.silentClose(reason: QuicException.ConnectionLost) {

@@ -70,7 +70,7 @@ internal suspend fun EndpointLoop.receiveLoop() {
             val direct = receiver.receiveDirect(inBatch, untilTimer)
             if (direct < 0) receiver.receive(inBatch, untilTimer, directTried = direct == BatchReceiver.NOTHING)
             observer.datagramsReceived += inBatch.count
-            val now = now()
+            val now = timeAwake()
             for (i in 0 until inBatch.count) {
                 onDatagram(
                     inBatch.buffer(i),
@@ -141,7 +141,7 @@ internal suspend fun EndpointLoop.forwardLoop() {
         for (f in forwarded) {
             forwardedCount.incrementAndFetch()
             buf.copyFrom(f.bytes, 0, 0, f.bytes.size)
-            val now = now()
+            val now = timeAwake()
             if (f.asReceived) {
                 onDatagram(
                     buf,
@@ -214,7 +214,7 @@ private suspend fun EndpointLoop.timerTicks() {
             lateTimerYieldsForTest++
             yield()
         }
-        val now = now()
+        val now = timeAwake()
         timerRoundsForTest++
         releaseHeld(now)
         while (true) {
@@ -227,7 +227,7 @@ private suspend fun EndpointLoop.timerTicks() {
             try {
                 c.onTimeout(now)
             } catch (e: Throwable) {
-                c.failInternal(e) // sans-IO, not suspending: even a CancellationException is the connection's failure
+                c.failInternal(e, now) // sans-IO, not suspending: even a CancellationException is the connection's failure
             }
         }
         startDrainRound()

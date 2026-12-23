@@ -574,6 +574,22 @@ class ClientPoolTest {
             }
         }
 
+    /** Pins the wiring: the HTTP/3 pool's idle and lifetime expiry read the boot clock, so a connection ages in sleep too. */
+    @Test
+    fun negative_theHttp3PoolAgesOnTheBootClock() =
+        clientTest {
+            testClient().use { c ->
+                val clock = (c.engine as KuicksilverEngine).h3.clock
+                // until the boot clock has moved since the pool's was made: a clock that stands still at its origin fails
+                do {
+                    val before = bootTimeMillis()
+                    val read = clock.origin + clock()
+                    val after = bootTimeMillis()
+                    assertTrue(read in before..after, "$read in $before..$after")
+                } while (before < clock.origin + 2)
+            }
+        }
+
     /** The one backoff schedule: 5 minutes, doubling at each new mark, 2 days at most. */
     @Test fun theBackoffScheduleDoublesToTwoDays() {
         assertEquals(listOf(5L, 10, 20, 40, 80), (0..4).map { BackoffSchedule.periodMillis(it) / 60_000 })

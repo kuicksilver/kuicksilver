@@ -1575,7 +1575,7 @@
    "rfc": "RFC 9000",
    "title": "RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport",
    "counts": {
-    "done": 41,
+    "done": 42,
     "partial": 1,
     "open": 0,
     "n-a": 0
@@ -1627,15 +1627,15 @@
      "anchor": "s8-1-2-retry-tokens-bind-the-retry-scid",
      "heading": "§8.1.2–§8.1.4, §17.2.5.3 — Retry tokens bind the Retry SCID",
      "status": "✅",
-     "since": "0.2.0",
-     "summary": "A Retry token carries the Retry SCID, and an Initial with another DCID is refused with INVALID_TOKEN."
+     "since": "0.3.0",
+     "summary": "A Retry token carries the Retry SCID and makes one connection, and an Initial with another DCID or a used token is refused with INVALID_TOKEN."
     },
     {
      "anchor": "s5-2-2-refusing-a-connection-the-server-cannot",
      "heading": "§5.2.2, §10.2.3 — refusing a connection the server cannot take",
      "status": "✅",
-     "since": "0.2.0",
-     "summary": "With a full accept queue a new Initial is refused statelessly with CONNECTION_REFUSED."
+     "since": "0.3.0",
+     "summary": "With a full accept queue or at a connection limit a new Initial is refused statelessly with CONNECTION_REFUSED."
     },
     {
      "anchor": "s21-7-reassembly-memory-of-a-stream",
@@ -1769,6 +1769,13 @@
      "status": "🔶",
      "since": "0.3.0",
      "summary": "Each path searches its MTU from 1200 bytes with PADDING probes and reacts to Packet Too Big; on Apple before Darwin 24, DF on IPv4-mapped traffic is unverified."
+    },
+    {
+     "anchor": "s13-2-5-ack-delay-of-a-packet-held-for",
+     "heading": "§13.2.5 — the ACK Delay of a packet held for its keys",
+     "status": "✅",
+     "since": "0.3.0",
+     "summary": "The ACK Delay counts from a packet's arrival, so it includes the time the packet waited for its keys."
     },
     {
      "anchor": "s13-4-ecn",
@@ -1971,6 +1978,24 @@
       },
       {
        "name": "ClientVersionNegotiationTest.negative_versionNegotiationAfterRetryIgnored",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ClientVersionNegotiationTest.kt"
+       ]
+      },
+      {
+       "name": "ClientVersionNegotiationTest.negative_versionNegotiationWithoutVersionsIsIgnored",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ClientVersionNegotiationTest.kt"
+       ]
+      },
+      {
+       "name": "ClientVersionNegotiationTest.negative_versionNegotiationWithATruncatedVersionIsIgnored",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ClientVersionNegotiationTest.kt"
+       ]
+      },
+      {
+       "name": "ClientVersionNegotiationTest.aWellFormedVersionNegotiationAfterAnIgnoredOneCounts",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ClientVersionNegotiationTest.kt"
        ]
@@ -2443,6 +2468,18 @@
        ]
       },
       {
+       "name": "NewTokenTest.aClientThatProbesFirstGetsATokenForItsNewIp",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/NewTokenTest.kt"
+       ]
+      },
+      {
+       "name": "NewTokenTest.aClientThatProbesFirstGetsOneTokenPerIp",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/NewTokenTest.kt"
+       ]
+      },
+      {
        "name": "NewTokenTest.negative_invalidNewTokenIsTreatedAsAbsent",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/NewTokenTest.kt"
@@ -2610,11 +2647,11 @@
     {
      "id": "r-8-1-2-retry-tokens-bind-the-retry-scid",
      "section": "s8-1-2-retry-tokens-bind-the-retry-scid",
-     "clause": "§8.1.2, §8.1.3, §8.1.4, §17.2.5.3",
-     "level": "SHOULD",
-     "req": "A Retry token is valid only in Initials sent to the Retry's Source Connection ID, and another one is refused with INVALID_TOKEN.",
+     "clause": "§8.1.2, §8.1.3, §8.1.4, §10.3.2, §17.2.5.3",
+     "level": "MUST NOT",
+     "req": "A Retry token is valid only in Initials sent to the Retry's Source Connection ID and makes one connection, as that ID and its reset token must not be used for another; any other one is refused with INVALID_TOKEN.",
      "status": "done",
-     "since": "0.2.0",
+     "since": "0.3.0",
      "code": [
       {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/endpoint/AddressTokens.kt",
@@ -2628,6 +2665,24 @@
      "tests": [
       {
        "name": "RetryTest.negative_retryTokenReusedWithOtherDcid",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/RetryTest.kt"
+       ]
+      },
+      {
+       "name": "RetryTest.negative_aRetryTokenMakesOneConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/RetryTest.kt"
+       ]
+      },
+      {
+       "name": "RetryTest.aRetryTokenIsSpentOnlyByAConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/RetryTest.kt"
+       ]
+      },
+      {
+       "name": "RetryTest.negative_aSpentRetryTokenIsRememberedUntilItExpires",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/RetryTest.kt"
        ]
@@ -2649,7 +2704,7 @@
      "level": "SHOULD",
      "req": "A server that refuses a new connection sends an Initial with a CONNECTION_CLOSE carrying CONNECTION_REFUSED.",
      "status": "done",
-     "since": "0.2.0",
+     "since": "0.3.0",
      "code": [
       {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/EndpointCore.admission.kt",
@@ -2683,6 +2738,24 @@
        "name": "LoopGroupTest.initialWhileTheSharedAcceptQueueIsFullIsRefusedStatelessly",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt"
+       ]
+      },
+      {
+       "name": "AdmissionTest.negative_theHardLimitsRefuseStatelessly",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/AdmissionTest.kt"
+       ]
+      },
+      {
+       "name": "AdmissionTest.negative_limitRefusalsAreRateLimited",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/AdmissionTest.kt"
+       ]
+      },
+      {
+       "name": "AdmissionTest.negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/AdmissionTest.kt"
        ]
       }
      ],
@@ -3737,6 +3810,18 @@
        ]
       },
       {
+       "name": "MigrationHandoverTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/MigrationHandoverTest.kt"
+       ]
+      },
+      {
+       "name": "SocketLostDuringMigrationTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/SocketLostDuringMigrationTest.kt"
+       ]
+      },
+      {
        "name": "RealUdpMigrationTest.nioClientMigratesBetweenTwoSockets",
        "files": [
         "kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/RealUdpMigrationTest.kt"
@@ -4062,11 +4147,39 @@
        "symbol": ""
       },
       {
+       "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/endpoint/ResetTokenIndex.kt",
+       "symbol": ""
+      },
+      {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/QuicException.kt",
        "symbol": "ConnectionLost.StatelessReset"
       }
      ],
      "tests": [
+      {
+       "name": "DispatchedGroupTest.statelessResetReachesTheLoopHoldingTheToken",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/DispatchedGroupTest.kt"
+       ]
+      },
+      {
+       "name": "LoopGroupTest.aStatelessResetOnAnotherLoopsSocketEndsItsConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt"
+       ]
+      },
+      {
+       "name": "LoopGroupTest.aStatelessResetOnAnotherLoopsPreferredSocketEndsItsConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt"
+       ]
+      },
+      {
+       "name": "LoopGroupTest.negative_aTokenFromAnotherAddressEndsNoConnectionOfAnotherLoop",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt"
+       ]
+      },
       {
        "name": "StatelessResetTest.negative_resetForTheHandshakeIdEndsAClientThatGotNoOtherId",
        "files": [
@@ -4170,6 +4283,24 @@
        ]
       },
       {
+       "name": "LateVerdictTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LateVerdictTest.kt"
+       ]
+      },
+      {
+       "name": "LateVerdictApiTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/LateVerdictApiTest.kt"
+       ]
+      },
+      {
+       "name": "PreferredSocketRefusalTest.theClosingPeriodAfterTheLossOfThePreferredSocketRunsFromTheLoss",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PreferredSocketRefusalTest.kt"
+       ]
+      },
+      {
        "name": "LifecycleTest.drainingSendsNothing",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"
@@ -4246,6 +4377,36 @@
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"
        ]
+      },
+      {
+       "name": "InternalFailureTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/InternalFailureTest.kt"
+       ]
+      },
+      {
+       "name": "TofuRuntimeTest.negative_theServerLearnsOfAStoreThatFailed",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/TofuRuntimeTest.kt"
+       ]
+      },
+      {
+       "name": "TofuRuntimeTest.negative_theServerLearnsOfAStoreThatNeverAnswered",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/TofuRuntimeTest.kt"
+       ]
+      },
+      {
+       "name": "QuicApiTest.aFailureWhileSendingReachesThePeer",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicApiTest.kt"
+       ]
+      },
+      {
+       "name": "QuicApiTest.aFailureWhileQueueingDatagramsReachesThePeer",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicApiTest.kt"
+       ]
       }
      ],
      "verify": [
@@ -4273,6 +4434,10 @@
       {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionCore.kt",
        "symbol": "ConnectionCore.idleHeld"
+      },
+      {
+       "path": "kuicksilver-native/src/commonMain/kotlin/io/kuicksilver/native/BootClock.kt",
+       "symbol": "BootClock"
       }
      ],
      "tests": [
@@ -4280,6 +4445,54 @@
        "name": "LifecycleTest.negative_nothingIsSentPastTheIdleDeadline",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.negative_aStreamOpenedAfterASleepPastTheDeadlineIsNeverSent",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.negative_aWriteAfterASleepPastTheDeadlineEndsTheConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.aPacketThatWaitedThroughASleepKeepsTheConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.aPacketReadAfterASleepKeepsTheConnection",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.aConnectionMadeAfterASleepIsNotChargedForIt",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.aSleepWithAnAcknowledgmentOutstandingStretchesNoTimer",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.aSleepPastTheKeepAliveIntervalSendsThePing",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
+       ]
+      },
+      {
+       "name": "IdleDrainTest.theLoopMeasuresSleepOnTheBootClock",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/IdleDrainTest.kt"
        ]
       },
       {
@@ -4376,6 +4589,12 @@
        "name": "IdleAfterStallTest.negative_aPeerPacketQueuedBeforeTheIdleDeadlineKeepsTheConnection",
        "files": [
         "kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/runtime/IdleAfterStallTest.kt"
+       ]
+      },
+      {
+       "name": "UdpThreadsTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/UdpThreadsTest.kt"
        ]
       }
      ],
@@ -4495,6 +4714,18 @@
        "name": "ResetAckTest.negative_aLossReportForAStreamThatWasNeverResetQueuesNothing",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/stream/ResetAckTest.kt"
+       ]
+      },
+      {
+       "name": "LostFinTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/stream/LostFinTest.kt"
+       ]
+      },
+      {
+       "name": "SendStreamModelTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/stream/SendStreamModelTest.kt"
        ]
       },
       {
@@ -4943,6 +5174,30 @@
        ]
       },
       {
+       "name": "ConnectionIdTest.aRaisedRetirePriorToInARepeatedFrameRetires",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ConnectionIdTest.kt"
+       ]
+      },
+      {
+       "name": "ConnectionIdTest.aRaisedRetirePriorToWithAnIdWeRetiredRetiresWhatIsBelow",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ConnectionIdTest.kt"
+       ]
+      },
+      {
+       "name": "ConnectionIdTest.negative_aRaisedRetirePriorToWithAnotherTokenRetiresNothing",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ConnectionIdTest.kt"
+       ]
+      },
+      {
+       "name": "ConnectionIdTest.aRaisedRetirePriorToInARepeatedFrameMovesTheConnectionToThatId",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ConnectionIdTest.kt"
+       ]
+      },
+      {
        "name": "ConnectionIdTest.retiredSequenceMemoryIsBounded",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ConnectionIdTest.kt"
@@ -4983,6 +5238,18 @@
        "name": "EarlyMigrationTest.serverIssuesConnectionIdsInItsFirstPostHandshakeFlight",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/EarlyMigrationTest.kt"
+       ]
+      },
+      {
+       "name": "EndpointCoreTest.quicLbConnectionGetsItsMissingIdsAfterAStoreOutage",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/EndpointCoreTest.kt"
+       ]
+      },
+      {
+       "name": "EndpointCoreTest.quicLbRetiredIdsAreReplacedAfterAStoreOutage",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/EndpointCoreTest.kt"
        ]
       }
      ],
@@ -5462,6 +5729,12 @@
        ]
       },
       {
+       "name": "PreferredSocketRefusalTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PreferredSocketRefusalTest.kt"
+       ]
+      },
+      {
        "name": "NioDatagramIoTest.appleJdkOptionCoversV4MappedTrafficFromMacOs15Only",
        "files": [
         "kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/NioDatagramIoTest.kt"
@@ -5537,6 +5810,12 @@
        "name": "LoopGroupTest.loopsAboveOneForwardTheFamilyWithoutDf",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt"
+       ]
+      },
+      {
+       "name": "CustomSocketWithoutDfTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/CustomSocketWithoutDfTest.kt"
        ]
       },
       {
@@ -6074,6 +6353,65 @@
      "open": "Apple before Darwin 24 (macOS 12 to 14, iOS 15 to 17), where IPV6_DONTFRAG is said not to cover v4-mapped traffic, is unverified (no such host), and so is whether a forged IPv4 Fragmentation Needed lowers what a DF socket may send there."
     },
     {
+     "id": "r-13-2-5-ack-delay-of-a-packet-held-for",
+     "section": "s13-2-5-ack-delay-of-a-packet-held-for",
+     "clause": "§13.2.5",
+     "level": "SHOULD",
+     "req": "The ACK Delay counts from a packet's arrival, so it includes the time the packet waited for its keys.",
+     "status": "done",
+     "since": "0.3.0",
+     "code": [
+      {
+       "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacketReceiver.kt",
+       "symbol": "PacketReceiver.arrivedAt"
+      },
+      {
+       "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/recovery/AckTracker.kt",
+       "symbol": "AckTracker.writeAck"
+      }
+     ],
+     "tests": [
+      {
+       "name": "BufferedAckRttTest.theAckOfAHeldPacketCountsFromItsArrival",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/BufferedAckRttTest.kt"
+       ]
+      },
+      {
+       "name": "LateVerdictTest.theAckOfAPacketHeldForTheVerdictReportsTheWait",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LateVerdictTest.kt"
+       ]
+      },
+      {
+       "name": "ZeroRttTest.aSlowChoiceOfIdentityStaysOutOfTheClientsRtt",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/ZeroRttTest.kt"
+       ]
+      },
+      {
+       "name": "BufferedAckRttTest.theAckDelayOfAHeldPacketCountsFromItsArrival",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/BufferedAckRttTest.kt"
+       ]
+      },
+      {
+       "name": "ZeroRttEndpointTest.earlyDatagramsHeldForTheirInitialKeepTheirArrivalTime",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/ZeroRttEndpointTest.kt"
+       ]
+      },
+      {
+       "name": "AckTrackerTest.theAckDelayCountsFromTheArrivalOfTheLargestPacket",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/recovery/AckTrackerTest.kt"
+       ]
+      }
+     ],
+     "verify": [],
+     "open": "none"
+    },
+    {
      "id": "r-13-4-ecn",
      "section": "s13-4-ecn",
      "clause": "§13.4",
@@ -6350,13 +6688,19 @@
      ],
      "tests": [
       {
-       "name": "EndpointCoreTest.maxConnectionsDropsNewInitials",
+       "name": "EndpointCoreTest.maxConnectionsRefusesNewInitials",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/EndpointCoreTest.kt"
        ]
       },
       {
-       "name": "AdmissionTest.maxConnectionsPerIpDrops",
+       "name": "AdmissionTest.negative_theHardLimitsRefuseStatelessly",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/AdmissionTest.kt"
+       ]
+      },
+      {
+       "name": "AdmissionTest.negative_unvalidatedHandshakesNeverFillALimit",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/AdmissionTest.kt"
        ]
@@ -6638,6 +6982,12 @@
        ]
       },
       {
+       "name": "StreamsBlockedReportTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamsBlockedReportTest.kt"
+       ]
+      },
+      {
        "name": "aBlockedConnectionWithAShortIdleTimeoutDoesNotIdleOut",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/BlockedBackoffTest.kt"
@@ -6665,6 +7015,12 @@
        "name": "BlockedFramesTest.*",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/stream/BlockedFramesTest.kt"
+       ]
+      },
+      {
+       "name": "BlockedReportSendTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/BlockedReportSendTest.kt"
        ]
       }
      ],

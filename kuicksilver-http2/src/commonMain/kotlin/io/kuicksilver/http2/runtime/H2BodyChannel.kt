@@ -64,7 +64,7 @@ internal class H2BodyChannel(
                 s.conn.lock.withLock {
                     // content dropped with the stream's release: no end in order, whatever the peer sent
                     val cut = if (s.cutByRelease) s.failure ?: IOException("the stream was released before its body was read") else null
-                    Triple(s.remoteEnded && cut == null, s.chunks.isNotEmpty(), cut ?: s.failure)
+                    Triple(s.remoteEnded && cut == null, !s.content.isEmpty(), cut ?: s.failure)
                 }
             // a message that arrived to its END_STREAM stays complete, whatever happens to the connection or the stream after
             // (a server's RST_STREAM after a complete response, RFC 9113 section 8.1): its content is read to the end first

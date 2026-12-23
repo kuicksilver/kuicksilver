@@ -24,6 +24,7 @@ import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.RefusalReason
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.core.AddressClass
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
 import io.kuicksilver.quic.wire.PacketType
@@ -128,12 +129,12 @@ class RefusalReportTest {
 
     @Test fun negative_theHardLimitsAreReportedWithTheirOwnReason() {
         val full = server { maxConnections = 1 }
-        feed(full, initial(), a1)
+        full.slots.acquireUnchecked()
         feed(full, initial(), a2)
         assertEquals(listOf(a2 to RefusalReason.ConnectionLimit), drained(full))
 
         val perIp = server { maxConnectionsPerIp = 1 }
-        feed(perIp, initial(), a1)
+        perIp.slots.acquire(AddressClass.ipKey(a1), Int.MAX_VALUE, null)
         val sameIp = InetSocketAddress("10.0.0.1", 1112)
         feed(perIp, initial(), sameIp)
         assertEquals(listOf(sameIp to RefusalReason.PerIpLimit), drained(perIp))
@@ -208,7 +209,7 @@ class RefusalReportTest {
      */
     @Test fun negative_aFloodOfRefusalsIsBoundedPerSecond() {
         val srv = server { maxConnections = 1 }
-        feed(srv, initial(), InetSocketAddress("10.9.9.9", 9)) // the one connection
+        srv.slots.acquireUnchecked() // the one connection
         val d = initial()
         val budget = ConnectionListener.MAX_REFUSALS_REPORTED_PER_SECOND
         repeat(budget * 3) { feed(srv, d, InetSocketAddress("10.0.1.${it % 250}", 1000 + it)) }
@@ -226,7 +227,7 @@ class RefusalReportTest {
     /** Without a listener nothing is kept or counted. */
     @Test fun negative_noListenerKeepsNothing() {
         val srv = server(listener = null) { maxConnections = 1 }
-        feed(srv, initial(), a2)
+        srv.slots.acquireUnchecked()
         repeat(3) { feed(srv, initial(), a1) }
         assertNull(srv.refusals)
         assertEquals(0L, srv.stats.connectionsRefusedUnreported)

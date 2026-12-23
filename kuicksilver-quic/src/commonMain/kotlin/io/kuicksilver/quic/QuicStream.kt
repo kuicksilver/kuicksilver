@@ -130,7 +130,11 @@ public interface QuicStream {
     @ExperimentalKuicksilverApi
     public val sendReleased: StateFlow<Long>? get() = null
 
-    /** Server: data of this stream arrived in 0-RTT packets, before the handshake completed; it may be a replay (RFC 9846 section 8). */
+    /**
+     * Server: data of this stream arrived in 0-RTT packets, before the handshake completed; it may be a replay (RFC 9846 section
+     * 8). It turns true with the data at the latest: read it once the bytes to judge were read from [input], as a stream may
+     * be accepted before any of its data came.
+     */
     @ExperimentalKuicksilverApi
     public val receivedEarly: Boolean get() = false
 }

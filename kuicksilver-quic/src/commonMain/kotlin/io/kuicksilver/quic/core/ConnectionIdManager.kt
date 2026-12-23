@@ -385,7 +385,8 @@ internal class ConnectionIdManager(
 
     /**
      * How new local IDs are made; the endpoint sets its route (the routing byte, or QUIC-LB), clients keep random bytes. A
-     * generator that returns null has no more to give: nothing is issued (the endpoint went unroutable, [stopIssuing]).
+     * generator that returns null has no more to give: nothing is issued (the endpoint went unroutable, [stopIssuing]), or
+     * nothing until later ([keepFillPending]).
      */
     var generator: ((Random) -> ConnectionId?)? = null
 
@@ -475,15 +476,31 @@ internal class ConnectionIdManager(
     /** Test hook: a configuration change's ID went out. */
     var reissuedForTest: (() -> Unit)? = null
 
-    /** Called by [reissueSource] that could not make the ID just now (a nonce reservation not stored): the change waits ([retryPendingReissue]). */
+    /** Called by [reissueSource] that could not make the ID just now (a nonce reservation not stored): the change waits ([retryPendingIssue]). */
     fun keepReissuePending() {
         reissuePending = true
     }
 
-    /** Tries a waiting configuration change again (the endpoint calls it once per receive batch); true while it still waits. */
-    fun retryPendingReissue(): Boolean {
+    /** The [generator] refused [fill] an ID for now (a nonce reservation not stored): the missing ones wait ([retryPendingIssue]). */
+    private var fillPending = false
+
+    /** Called by a [generator] that cannot make an ID just now but will again: [fill] goes on at [retryPendingIssue]. */
+    fun keepFillPending() {
+        fillPending = true
+    }
+
+    /**
+     * Tries again what waits for the endpoint to have IDs to give: a configuration change, then the IDs still missing up to
+     * [target] (RFC 9000 section 5.1.1: "An endpoint SHOULD ensure that its peer has a sufficient number of available and
+     * unused connection IDs"). The endpoint calls it once per receive batch; true while something still waits.
+     */
+    fun retryPendingIssue(): Boolean {
         if (reissuePending && !retiringOutstanding()) fireReissue()
-        return reissuePending
+        if (fillPending && !reissuePending) {
+            fillPending = false // the generator sets it again when it has none left
+            fill()
+        }
+        return reissuePending || fillPending
     }
 
     /** Every ID of ours this connection holds, live or still routing after retirement. */
@@ -787,7 +804,10 @@ internal class ConnectionIdManager(
         return true
     }
 
-    /** True when the frame was a repeat of a known sequence number (a glitch when it is not a retransmission). */
+    /**
+     * True when the frame repeated a known sequence number and changed nothing (a glitch when it is not a retransmission); one that raised
+     * Retire Prior To retired our IDs below it, so it is no repeat.
+     */
     fun onNewConnectionId(
         seq: Long,
         retire: Long,
@@ -804,7 +824,7 @@ internal class ConnectionIdManager(
         // with a different Stateless Reset Token field value or a different Sequence Number field value, or if a sequence number is
         // used for different connection IDs, the endpoint MAY treat that receipt as a connection error of type PROTOCOL_VIOLATION"
         // (quic-go, picoquic). Checked against the active IDs, the handshake's included, before Retire Prior To removes any; only
-        // the same frame again ("MUST NOT be treated as a connection error") is a repeat
+        // the same ID again ("MUST NOT be treated as a connection error") is a repeat
         var existing: Peer? = null
         for (i in peer.indices) {
             val p = peer[i]
@@ -828,8 +848,11 @@ internal class ConnectionIdManager(
                 )
             }
         }
-        if (existing != null) return true
-        if (retire > retirePriorTo) {
+        // section 5.1.2: "Upon receipt of an increased Retire Prior To field, the peer MUST stop using the corresponding connection IDs
+        // and retire them", also when it comes with an ID we know: a peer that sends a lost frame again fills in its current value
+        // (quinn, picoquic). [seq] itself is never below [retire] (FrameDecoder refuses that, section 19.15)
+        val raised = retire > retirePriorTo
+        if (raised) {
             retirePriorTo = retire
             val it = peer.iterator()
             while (it.hasNext()) {
@@ -841,7 +864,8 @@ internal class ConnectionIdManager(
                 }
             }
         }
-        if (retiredPeerSeqs.contains(seq)) return true // we retired it already: a retransmission that crossed our RETIRE
+        if (existing != null) return !raised
+        if (retiredPeerSeqs.contains(seq)) return !raised // we retired it already: a retransmission that crossed our RETIRE
         if (seq < retirePriorTo || seq < retiredPeerFloor) {
             queueRetire(seq)
             return false

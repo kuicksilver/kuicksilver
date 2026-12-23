@@ -9,18 +9,19 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.tls.KslUdpSocket
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
+import io.kuicksilver.tls.KslUdpWaiter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 /**
  * The accelerated transport (ADR-0006): one [KslUdpSocket] of `ksl` on Linux, Android, Apple and Windows. Batches go to C as the
  * slots' own [PacketBuffer]s (no copy in Kotlin); GSO runs, GRO splitting, per-datagram ECN and DF probe mode happen there.
  *
- * `receive` blocks a `Dispatchers.IO` thread in 100 ms slices, returning it between slices, until a datagram arrives or the socket is closed
- * ([receiveNow] takes datagrams on the caller's thread instead, for the loop while datagrams keep coming); peers' addresses
+ * `receive` blocks a thread of [receiveThreads] ([UdpThreads]) in 100 ms slices, returning it between slices, until a datagram arrives or the socket is closed
+ * ([receiveNow] takes datagrams on the caller's thread instead, for the loop while datagrams keep coming; in a [ReceiveGroup]
+ * many sockets wait on one thread); peers' addresses
  * come back as the same [InetSocketAddress] instance for the same 20 address bytes (a 64-entry cache), so the core's path lookup
  * compares by reference. [capabilities] follow the kernel: GSO or ECN the kernel refused mid-way (EIO/EINVAL, handled in C
  * without loss) drop out of the reported capabilities on the next refresh (every [REFRESH] sends or a short send). Bound to a
@@ -38,10 +39,10 @@ import kotlinx.coroutines.withContext
 internal class KslDatagramIo private constructor(
     private val socket: KslUdpSocket,
     granted: Int = socket.grantedFlags,
-) : DatagramIo,
+) : BlockingReceive(),
     UnreachableReports,
     DirectReceive,
-    QueuedReceive,
+    GroupReceive,
     NonSuspendingSend,
     EmsgsizeReports,
     PacketTooBigSource,
@@ -138,7 +139,8 @@ internal class KslDatagramIo private constructor(
         return Slots(b, 0).also { tx = it }
     }
 
-    // peers seen on receive (and the destinations of Packet Too Big messages): 64 entries of 20 bytes, round-robin replacement; the same bytes answer the same instance
+    // peers seen on receive (and the destinations of Packet Too Big messages, taken between two receives): 64 entries of 20 bytes,
+    // round-robin replacement; the same bytes answer the same instance. The receiver's only: no lock guards it
     private val peerKeys = ByteArray(PEERS * KslUdpSocket.ADDR_LEN)
     private val peers = arrayOfNulls<InetSocketAddress>(PEERS)
     private var peerNext = 0
@@ -247,7 +249,7 @@ internal class KslDatagramIo private constructor(
         val s = rxSlots(into)
         val n =
             receiveInSlices(
-                Dispatchers.IO,
+                receiveThreads,
                 { socket.isClosed },
                 stop = { interrupted.exchange(0) != 0 },
             ) { defunctAware { socket.receive(s.bufs, s.lens, s.addrs, s.ecn, s.n, 100, if (pktinfo) s.locals else null) } }
@@ -256,6 +258,31 @@ internal class KslDatagramIo private constructor(
 
     /** What the kernel queued, on the calling thread, never waiting ([receiveNow] with no wait). */
     override fun receiveQueued(into: PacketBatch): Int = receiveNow(into, 0)
+
+    override val receiveEnded: Boolean get() = socket.isClosed
+
+    /** `ksl`'s wait for many sockets ([KslUdpWaiter]): one thread for the group instead of [receive]'s for this socket. */
+    override fun openGroupWait(): GroupWait? = KslUdpWaiter.openOrNull()?.let(::KslGroupWait)
+
+    private class KslGroupWait(
+        private val waiter: KslUdpWaiter,
+    ) : GroupWait {
+        private val kernel = ArrayList<KslUdpSocket>()
+
+        override fun await(
+            sockets: List<GroupReceive>,
+            n: Int,
+            ready: ByteArray,
+        ) {
+            kernel.clear()
+            for (i in 0 until n) kernel += (sockets[i] as KslDatagramIo).socket
+            waiter.wait(kernel, n, ready, -1)
+        }
+
+        override fun wake() = waiter.wake()
+
+        override fun close() = waiter.close()
+    }
 
     /**
      * The receive in flight returns 0 once its current native wait (a slice of at most 100 ms) ends without a datagram; one
@@ -266,7 +293,7 @@ internal class KslDatagramIo private constructor(
         interrupted.store(1)
     }
 
-    /** On the calling thread: the loop's direct path (runtime.BatchReceiver), so no hand-off to `Dispatchers.IO` and back. */
+    /** On the calling thread: the loop's direct path (runtime.BatchReceiver), so no hand-off to [receiveThreads] and back. */
     override fun receiveNow(
         into: PacketBatch,
         waitMs: Int,
@@ -317,9 +344,13 @@ internal class KslDatagramIo private constructor(
     private val unreachQuote = ByteArray(KslUdpSocket.PTB_QUOTE)
     private val unreachInfo = IntArray(2)
 
+    /** Tests: the reports in place of the socket's (only Linux and Android queue any). */
+    internal var unreachableForTest: ((dst: ByteArray, quote: ByteArray, info: IntArray) -> Boolean)? = null
+
     override fun takeUnreachable(): Unreachable? {
-        if (!socket.takeUnreachable(unreachDst, unreachQuote, unreachInfo)) return null
-        val to = peerOf(unreachDst, 0)
+        if (!(unreachableForTest ?: socket::takeUnreachable)(unreachDst, unreachQuote, unreachInfo)) return null
+        // never through peerOf: its cache is the receiver's, and a report may be taken while another thread receives
+        val to = inetOf(unreachDst, 0)
         return Unreachable(to, unreachInfo[1] == KslUdpSocket.UNREACH_PORT, unreachQuote.copyOf(unreachInfo[0]))
     }
 
@@ -441,9 +472,13 @@ internal class KslDatagramIo private constructor(
          * socket, said once per process to [logger] at [LogLevel.Warn]; [refused] gets that refusal: a refused bind is a
          * `kotlinx.io.IOException`, another failure of `ksl` a `KslException`, a process whose loopback probe failed or a
          * socket the system gave no DF an [Unavailable] that is [Unavailable.permanent] (neither changes for the process;
-         * [Unavailable.noDf] tells the second). [portableNext]: whether the caller takes the portable socket next, as the
+         * [Unavailable.noDf] tells the second). With [reusePort] (`loops` above 1, which has no portable socket to
+         * take) nothing is logged: a refused bind is thrown, [refused] gets every other reason and the caller names it in its
+         * own failure. [portableNext]: whether the caller takes the portable socket next, as the
          * warning says; false for a Kotlin/Native server, which has none. [configure] sees the bound socket's descriptor
-         * before any datagram (Android binds it to a network); if it throws, the socket is closed.
+         * before any datagram (Android binds it to a network); if it throws, the socket is closed. [wildcardIpv4Only]: 0.0.0.0
+         * is every IPv4 address and no IPv6 one ([KslUdpSocket.INET]), as [QuicEndpointConfig.wildcardIpv4Only] says; a
+         * `libksl` that does not know it (an older one, `kuicksilver.native.path`) gives no socket.
          */
         fun open(
             local: InetSocketAddress,
@@ -451,6 +486,7 @@ internal class KslDatagramIo private constructor(
             logger: KuicksilverLogger = KuicksilverLogger.Default,
             refused: (Throwable) -> Unit = {},
             portableNext: Boolean = true,
+            wildcardIpv4Only: Boolean = false,
             configure: (fd: Int) -> Unit = {},
         ): KslDatagramIo? {
             val unsupported = unsupportedReason()
@@ -482,37 +518,48 @@ internal class KslDatagramIo private constructor(
                     refused(kotlinx.io.IOException("the bind address $local could not be resolved to an IP address"))
                     return null
                 }
+            val inet = wildcardIpv4Only && isIpv4Wildcard(ip)
             val flags =
                 KslUdpSocket.ECN or KslUdpSocket.GSO or KslUdpSocket.GRO or KslUdpSocket.DF or KslUdpSocket.PKTINFO or
-                    (if (reusePort) KslUdpSocket.REUSEPORT else 0) or (if (datagramIoSplitForTest) KslUdpSocket.SPLIT else 0)
+                    (if (reusePort) KslUdpSocket.REUSEPORT else 0) or (if (datagramIoSplitForTest) KslUdpSocket.SPLIT else 0) or
+                    (if (inet) KslUdpSocket.INET else 0)
             val addr = KslUdpSocket.encodeAddress(ip, local.port)
             val socket =
-                if (reusePort) {
-                    // loops > 1 must see why the shared port failed
-                    KslUdpSocket.open(addr, flags)
-                } else {
-                    socketOpener(addr, flags) { e ->
-                        refused(e)
-                        warnFallback(logger) {
-                            if (portableNext) {
-                                "accelerated UDP socket refused on $local (${e.message}); using the portable socket"
-                            } else {
-                                "accelerated UDP socket refused on $local (${e.message}); no QUIC server without it"
-                            }
+                socketOpener(addr, flags) { e ->
+                    if (reusePort) throw e // loops > 1 must see why the shared port failed
+                    refused(e)
+                    warnFallback(logger) {
+                        if (portableNext) {
+                            "accelerated UDP socket refused on $local (${e.message}); using the portable socket"
+                        } else {
+                            "accelerated UDP socket refused on $local (${e.message}); no QUIC server without it"
                         }
-                    } ?: return null
-                }
+                    }
+                } ?: return null
             // no DF, no QUIC (RFC 9000 section 14): a socket the system gave no DF is not used; the portable socket decides
             if (socket.grantedFlags and KslUdpSocket.DF == 0) {
                 socket.close()
-                warnFallback(logger) {
-                    if (portableNext) {
-                        "accelerated UDP socket on $local got no Don't Fragment; trying the portable socket"
-                    } else {
-                        "accelerated UDP socket on $local got no Don't Fragment; no QUIC server without it"
+                if (!reusePort) {
+                    warnFallback(logger) {
+                        if (portableNext) {
+                            "accelerated UDP socket on $local got no Don't Fragment; trying the portable socket"
+                        } else {
+                            "accelerated UDP socket on $local got no Don't Fragment; no QUIC server without it"
+                        }
                     }
                 }
                 refused(Unavailable("the system granted the accelerated UDP socket no Don't Fragment", permanent = true, noDf = true))
+                return null
+            }
+            if (inet && socket.grantedFlags and KslUdpSocket.INET == 0) {
+                socket.close()
+                if (!reusePort) {
+                    warnFallback(logger) {
+                        "accelerated UDP socket on $local not used: this libksl cannot open 0.0.0.0 for IPv4 alone" +
+                            if (portableNext) "; trying the portable socket" else ""
+                    }
+                }
+                refused(Unavailable("the loaded libksl cannot open 0.0.0.0 for IPv4 alone", permanent = true))
                 return null
             }
             // DF in DO mode on a half (KslUdpSocket.DF_DO: probe mode refused, or Apple's DF bit) is DF too; a forged ICMP message
@@ -541,6 +588,9 @@ internal class KslDatagramIo private constructor(
             }
             return KslDatagramIo(socket)
         }
+
+        /** Whether [ip] is 0.0.0.0. */
+        internal fun isIpv4Wildcard(ip: ByteArray): Boolean = ip.size == 4 && ip.all { it == 0.toByte() }
 
         /**
          * Why [open] answered null without a failure of its own: [permanent] when it stays so for the process (the loopback
@@ -591,9 +641,9 @@ internal class KslDatagramIo private constructor(
 
         /**
          * Runs blocking [slice]s (each waits at most ~100 ms and answers 0 when nothing arrived) on [blocking] until one returns
-         * a count, or answers 0 once [stop] says so between slices. Each slice is its own dispatch, so an idle socket hands its
-         * thread back between slices instead of pinning one `Dispatchers.IO` thread for its lifetime (past ~64 endpoints new
-         * receivers never ran).
+         * a count, or answers 0 once [stop] says so between slices. Each slice is its own dispatch, for a caller on [blocking] too,
+         * so an idle socket hands its thread back between slices instead of pinning one of the shared threads
+         * ([UdpThreads.shared]) for its lifetime (past 64 such sockets new receivers never ran).
          */
         internal suspend fun receiveInSlices(
             blocking: kotlinx.coroutines.CoroutineDispatcher,
@@ -606,6 +656,8 @@ internal class KslDatagramIo private constructor(
                 if (stop()) return 0
                 val r = withContext(blocking) { slice() }
                 if (r != 0) return r
+                // a caller on [blocking] itself: withContext to the same dispatcher runs on without giving the thread back
+                yield()
             }
         }
 

@@ -111,7 +111,7 @@ Failures surface as `Http3Exception`:
 |---|---|
 | `Http3Exception.Protocol(h3Code, initiator, streamId)` | an HTTP/3 error code closed the connection (`streamId == null`) or reset a stream; unknown codes read as `H3_NO_ERROR` |
 | `Http3Exception.Qpack(code)` | a QPACK error (0x200-0x202) |
-| `Http3Exception.RequestNotProcessed(retrySafe)` | the server did not process the request (`GOAWAY`, its stream reset with `H3_REQUEST_REJECTED`); safe to retry on a new connection. `neverSent` (*experimental*): nothing of it left this client, after a known `GOAWAY`, or an Extended CONNECT or WebTransport session on a connection that ended, or ended before the server's SETTINGS came |
+| `Http3Exception.RequestNotProcessed(retrySafe)` | the server did not process the request (`GOAWAY`, its stream reset with `H3_REQUEST_REJECTED`); safe to retry on a new connection. `neverSent` (*experimental*): nothing of it left this client, after a known `GOAWAY`, on a connection found idle past its timeout (the device slept) or dropped by the server as the request asked for a stream, or an Extended CONNECT or WebTransport session on a connection that ended, or ended before the server's SETTINGS came |
 | `Http3Exception.MessageError(streamId, reason)` | the peer's message on this stream was malformed |
 | `Http3Exception.FieldSectionTooLarge(streamId, limit)` | headers or trailers above `maxFieldSectionSize` once decoded, or above the peer's limit when sending (`streamId` -1: no stream was opened) |
 | `Http3Exception.Settings(message)` | an operation needs a setting the peer did not send (Extended CONNECT) |
@@ -210,9 +210,10 @@ field the validator rejects makes `respond` throw and resets the stream with `H3
 9114 section 4.1.1), never ended with a FIN. A request body the
 application has not finished reading when its response is complete is dropped with `STOP_SENDING H3_NO_ERROR`; the
 client's upload then ends with `QuicException.StreamError.Stopped` (code `H3_NO_ERROR`) in its body channel, and the
-stream is retired as soon as the client's FIN or reset arrives, so unread uploads never exhaust the stream credit. Field
-names and values are octets: a character above U+00FF is rejected rather than truncated. A response to HEAD may carry
-a `content-length` without a body; the server drops whatever the application writes to a HEAD, 204 or 304 response
+stream is retired as soon as the client's FIN or reset arrives, so unread uploads never exhaust the stream credit. A field
+name is an ASCII token; a field value outside ASCII is sent as UTF-8 and read as UTF-8, or as ISO-8859-1 when it is not
+that (RFC 9110 section 5.5). A response to HEAD may carry
+a `content-length` without a body; the server drops whatever the application writes to a HEAD, 204, 205 or 304 response
 rather than sending DATA the client must treat as malformed. A request whose header
 section is above `maxFieldSectionSize` once decoded is answered with 431 and `STOP_SENDING H3_EXCESSIVE_LOAD` by the
 connection itself. The other way round, a section above the peer's `SETTINGS_MAX_FIELD_SECTION_SIZE` is never sent:
@@ -392,7 +393,8 @@ DATAGRAM frame is answered `TooLarge`, not sent as a capsule. `CapsuleProtocol.i
 
 Reading pauses while `receiveQueue` capsules (16) wait for the collector, which holds the peer back through flow control,
 so collect `capsules` even when only datagrams matter, or list no `knownTypes`. `send`, `close()` and a falling-back
-`sendDatagram` have no deadline of their own while the peer withholds flow-control credit; cancelling `close()` leaves
+`sendDatagram` have no deadline of their own while the peer withholds flow-control credit (`close()` returns once the FIN
+was sent, behind the last capsule); cancelling `close()` leaves
 the writer running in the connection, so bound them with `withTimeout` and `reset` the stream when it expires. Options:
 [configuration reference](configuration.md#low-level). The Capsule Protocol is only available on HTTP/3;
 HTTP/1.1 and HTTP/2 upgrades are not supported. CONNECT-UDP builds on it: [CONNECT-UDP](#connect-udp-experimental).
@@ -428,7 +430,8 @@ error=dns_error`, a timeout (`resolveTimeout`, 5 s) 504 with `dns_timeout`. Then
 addresses are refused with 403 and `destination_ip_prohibited` before any socket exists, an IPv4-mapped, NAT64 or 6to4
 address is judged by its IPv4 address, and the socket sends to the very address the filter allowed, so a later DNS answer
 cannot move it. The proxy's own addresses are refused as well (`refuseOwnAddresses`: the address the request's
-connection reached, the listener's own); other addresses of the host (NAT aliases) go to `and UdpTargetFilter.excluding(...)`;
+connection reached, the listener's own); other addresses of the host (NAT aliases) go to `and UdpTargetFilter.excluding(...)`,
+which refuses an IPv4 address in its IPv4-mapped, NAT64 (`64:ff9b::/96`) and 6to4 forms too;
 `UdpTargetFilter.addresses`, `hosts` and `ports` build allow-lists. Only then the socket is opened (`socketFactory`, on a
 wildcard address of the target's family, within `socketOpenTimeout`, 5 s: a family whose socket did not open in time
 counts as failed, and with no family left the answer is 502 `proxy_internal_error`, `details="socket open timed out"`) and
@@ -449,7 +452,7 @@ it, or the sender ruled out its addresses) is counted in `stats.packetTooBigFail
 tunnel and `clientPackets` (`RateLimit(50_000, 5_000)`) per client over all its tunnels, a client being its IPv4 address or
 its IPv6 /64 (`clientIpv6Prefix`); `unansweredLimit` (256 payloads a client sends to a target that has not answered yet,
 across its tunnels); `maxTunnels` (4096; one more is 503) and `maxTunnelsPerClient` (64; one more is 429), both with
-`connection_limit_reached`. A target datagram above `linkMtu` bytes is dropped whole, never forwarded cut; an ICMP port
+`connection_limit_reached`. Open tunnels hold no thread each: their sockets wait together, 512 to a thread. A target datagram above `linkMtu` bytes is dropped whole, never forwarded cut; an ICMP port
 unreachable for the target that quotes a payload the tunnel sent closes the tunnel (Linux and Android; a forged or host
 unreachable is ignored and counted in `stats.ignoredUnreachable`). The system resolver runs 16 lookups at once at most,
 4 of one client (a lookup the caller gave up on keeps its thread until it returns); one more is answered 503. The tunnel ends,
@@ -647,17 +650,19 @@ limits alone do. A stream we opened is reset with RESET_STREAM_AT, which keeps i
 session (section 4.4); a session of draft-14 or later exists only with `reset_stream_at` on both sides, which
 `Http3Endpoint` and the Ktor engines turn on with `webTransport` (a draft-02 browser without it gets a plain
 RESET_STREAM, as its draft has it). `reset(code, reliableOffset)` (experimental) also keeps the first `reliableOffset`
-bytes of the stream for the peer's application, however many packets are lost: the bytes written before the call go up
-to that offset, then the reset, which can wait for the peer's flow-control credit without a deadline; a later
-`reset(code)` takes over at once (the call closes `output`, so cancelling `output` afterwards does nothing; a later
-`reset(code)` or the session's end is the way to take over; an offset beyond them is cut to them; on a draft-02 session, which has no
-RESET_STREAM_AT, an offset above 0 throws IllegalStateException and resets nothing). A receiving stream reads the bytes
-its peer's reset kept before it fails with `WebTransportException.StreamReset`. A session's streams are sent at the priority of its CONNECT stream (the request's
-`priority`, else its `priority` field, else urgency 3, not incremental) and follow the client's PRIORITY_UPDATE for it
-(section 3.4); its datagrams, like every HTTP datagram, go with the urgency of their request stream, strictly in both
-directions: more urgent streams' data goes first, so a bulk download at a more urgent level holds the datagrams back
-(a request is urgency 3 by default, a WebTransport session too unless its CONNECT carries a `priority`), and a datagram
-goes ahead of streams of the same or a lower urgency, so a flood of datagrams can starve those streams.
+bytes of the stream for the peer's application, however many packets are lost: the bytes written and flushed before the
+call go up to that offset (flush first: what is still in the writer's buffer counts as not written), then the reset,
+which can wait for the peer's flow-control credit without a deadline; a later `reset(code)` takes over at once (the
+call closes `output`, so cancelling `output` afterwards does nothing; a later `reset(code)` or the session's end is the
+way to take over; an offset beyond them is cut to them; on a draft-02 session, which has no RESET_STREAM_AT, an offset
+above 0 throws IllegalStateException and resets nothing). A receiving stream reads the bytes its peer's reset kept
+before it fails with `WebTransportException.StreamReset`. A session's streams are sent at the priority of its CONNECT
+stream (the request's `priority`, else its `priority` field, else urgency 3, not incremental) and follow the client's
+PRIORITY_UPDATE for it (section 3.4); its datagrams, like every HTTP datagram, go with the urgency of their request
+stream, strictly in both directions: more urgent streams' data goes first, so a bulk download at a more urgent level
+holds the datagrams back (a request is urgency 3 by default, a WebTransport session too unless its CONNECT carries a
+`priority`), and a datagram goes ahead of streams of the same or a lower urgency, so a flood of datagrams can starve
+those streams.
 
 ```kotlin
 // guide:http3:webtransport-echo (server)

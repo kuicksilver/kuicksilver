@@ -4,10 +4,14 @@
 
 package io.kuicksilver.quic.runtime
 
+import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.LogLevel
+import io.kuicksilver.quic.QuicClientConfig
+import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.emit
 import io.kuicksilver.quic.runtime.EndpointLoop.Companion.STORE_CALL_TIMEOUT
 import io.kuicksilver.tls.QuicSessionTicket
@@ -21,6 +25,29 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 // Session tickets and address-validation tokens handed to the user's stores (RFC 9000 section 8.1.3, RFC 9001 section 4.6.1).
+
+/**
+ * A resumable ticket of [config]'s TLS configuration whose cached chain passes the current trust, or null. The verification runs
+ * the application's verifier or store, or the platform's, before the connection and its timers exist: it ends with
+ * `QuicConfig.handshakeTimeout`, as the one of a full handshake does ("the handshake deadline still applies",
+ * `CertificateVerifier.verify`) and that of a TCP resumption. The ticket is then dropped, so the next connection asks for none.
+ */
+internal suspend fun EndpointLoop.takeTicket(
+    config: QuicClientConfig,
+    remote: InetSocketAddress,
+): QuicSessionTicket? {
+    val timeout = config.quic.handshakeTimeout
+    // completedWithin: a verdict that came as the deadline fired is kept, and its ticket with it (boxed: null is no ticket, a
+    // missing box the deadline)
+    val taken =
+        completedWithin(timeout) { listOf(sessions.takeQuic(config.tls)) }
+            ?: throw QuicException.ConnectionLost.Timeout(
+                TimeoutKind.Handshake,
+                timeout,
+                "to $remote, the certificate chain of the session to resume was not verified in time",
+            )
+    return taken.single()
+}
 
 /** A client connection received a ticket: kept for a later 0-RTT connection with the same TLS configuration. */
 @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)

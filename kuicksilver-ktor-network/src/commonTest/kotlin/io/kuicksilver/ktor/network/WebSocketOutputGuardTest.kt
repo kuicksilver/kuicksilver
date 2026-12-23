@@ -413,6 +413,126 @@ class WebSocketOutputGuardTest {
             assertFails { guarded.flush() }
         }
 
+    /** The two ways another permessage-deflate implementation frames what it compresses: Ktor's extension, and an RFC 7692 one. */
+    private val otherCompression = listOf(SentCompression.PerFrame, SentCompression.PerMessage)
+
+    /**
+     * RFC 7692 section 7.2.2: a message is decompressed with "the LZ77 sliding window used to process the last compressed
+     * message", whatever its type. One compressor for text and binary messages (Ktor's extension, its default context
+     * takeover): a text that refers back into a binary message, and the texts after it, pass as they are.
+     */
+    @Test fun compressedTextMayReferBackIntoABinaryMessage() =
+        runTest {
+            fun json(
+                x: Int,
+                y: Int,
+            ) = "{\"type\":\"position\",\"x\":$x,\"y\":$y}".encodeToByteArray()
+            // unrelated bytes, which move the texts' own back references further away
+            val noise = ByteArray(1000) { (it * it * 31 + it / 7).toByte() }
+            val orders =
+                listOf(
+                    listOf(0xC2 to json(10, 20), 0xC1 to json(11, 25), 0xC1 to json(12, 30)),
+                    listOf(0xC1 to json(10, 20), 0xC2 to noise, 0xC1 to json(11, 25), 0xC1 to json(12, 30)),
+                )
+            for (compression in otherCompression) {
+                for (messages in orders) {
+                    val data = ktorStyle(messages.map { it.second })
+                    val out =
+                        sent(masking = true, compression = compression) { w ->
+                            messages.forEachIndexed { i, m -> w.writeFully(frame(m.first, data[i])) }
+                        }
+                    assertEquals(messages.map { it.first }, out.map { it.b0 }, "$compression")
+                    out.forEachIndexed { i, f -> assertContentEquals(data[i], f.payload, "$compression, message $i") }
+                }
+            }
+        }
+
+    /**
+     * The side check reads the bytes the peer will read: a back reference over a binary message, read in a window without
+     * it, gave other text, whose cut characters made a valid message look like no UTF-8.
+     */
+    @Test fun validCompressedTextAfterABinaryMessageIsNotRefused() =
+        runTest {
+            for (compression in otherCompression) {
+                for (pad in 0..8) {
+                    val texts = "\u041f\u0440\u0438\u0432\u0435\u0442, \u043c\u0438\u0440! ".repeat(3) + "x".repeat(pad)
+                    val messages =
+                        listOf(
+                            0xC1 to texts.encodeToByteArray(),
+                            0xC2 to "{\"type\":\"position\",\"x\":10}".encodeToByteArray(),
+                            0xC1 to "{\"type\":\"position\",\"x\":11}".encodeToByteArray(),
+                        )
+                    val data = ktorStyle(messages.map { it.second })
+                    val out =
+                        sent(masking = false, compression = compression) { w ->
+                            messages.forEachIndexed { i, m -> w.writeFully(frame(m.first, data[i])) }
+                        }
+                    assertEquals(messages.map { it.first }, out.map { it.b0 }, "$compression, pad $pad")
+                }
+            }
+        }
+
+    /**
+     * A compressed binary message in fragments, one with another extension's RSV2, and one whose last fragment is empty
+     * keep the window too; a text after them that is not UTF-8 is still refused.
+     */
+    @Test fun negative_compressedTextAfterBinaryMessagesIsStillChecked() =
+        runTest {
+            for (compression in otherCompression) {
+                val rsv1 = if (compression == SentCompression.PerFrame) WS_RSV1 else 0
+                val d = MessageDeflater(6, 15, noContextTakeover = false)
+                val perFrame = compression == SentCompression.PerFrame
+                val word = "abcdefghijklmnop".encodeToByteArray()
+                val first = d.compress(word + word, fin = perFrame)
+                val last = d.compress(word + bytes(1), fin = true)
+                val marked = d.compress(word + bytes(2), fin = true)
+                val good = d.compress(word + "\u20ac".encodeToByteArray(), fin = true)
+                val bad = d.compress(word + bytes(0xC0, 0xAF), fin = true)
+                d.close()
+                val before =
+                    frame(0x42, first) + frame(0x89, bytes(9)) + frame(0x80 or rsv1, last) + frame(0xE2, marked) + frame(0xC1, good)
+                val out = sent(masking = true, compression = compression) { w -> w.writeFully(before) }
+                assertEquals(listOf(0x42, 0x89, 0x80, 0xE2, 0xC1), out.map { it.b0 }, "$compression")
+                val wire = ByteChannel()
+                val guarded = guardWebSocketOutput(wire, masking = true, compression = compression)
+                guarded.writeFully(before + frame(0xC1, bad))
+                val e = assertFails { guarded.flush() }
+                assertTrue(e is io.ktor.websocket.ProtocolViolationException, "$compression: $e")
+                assertNotNull(wire.closedCause, "$compression: reset inside the frame")
+            }
+        }
+
+    /**
+     * Data that does not inflate is the extension's matter and passes; its window is unknown from then on, so nothing the
+     * extension compresses later is judged by it, and no later message fails on what the inflater was left with.
+     */
+    @Test fun messagesAfterOneThatDoesNotInflatePass() =
+        runTest {
+            val afterTheFinalBlock = bytes(0x01, 1, 0, 0xfe, 0xff, 0x61, 0x62, 0x63) // a final stored block "a", then 2 bytes more
+            for (compression in otherCompression) {
+                for (broken in listOf(bytes(0xff, 0xff, 0xff, 0xff, 0xff), afterTheFinalBlock, ByteArray(0))) {
+                    for (opcode in listOf(0xC1, 0xC2)) {
+                        val good = ktorStyle(List(3) { "text $it".encodeToByteArray() })
+                        val out =
+                            sent(masking = true, compression = compression) { w ->
+                                w.writeFully(frame(0xC1, good[0]) + frame(opcode, broken) + frame(0xC1, good[1]) + frame(0xC1, good[2]))
+                            }
+                        assertEquals(listOf(0xC1, opcode, 0xC1, 0xC1), out.map { it.b0 }, "$compression, $opcode, ${broken.toList()}")
+                    }
+                }
+            }
+        }
+
+    /** Uncompressed text is checked as before once a compressed message did not inflate. */
+    @Test fun negative_plainTextIsCheckedAfterACompressedMessageThatDoesNotInflate() =
+        runTest {
+            val wire = ByteChannel()
+            val guarded = guardWebSocketOutput(wire, masking = false, compression = SentCompression.PerFrame)
+            guarded.writeFully(frame(0xC2, bytes(0xff, 0xff, 0xff)) + frame(0x81, bytes(0xC0, 0xAF)))
+            assertFails { guarded.flush() }
+            assertNotNull(wire.closedCause)
+        }
+
     /** This library's PerMessageDeflate checks before it compresses: its compressed continuations pass untouched. */
     @Test fun ownDeflateMessagesPassAsTheyAre() =
         runTest {

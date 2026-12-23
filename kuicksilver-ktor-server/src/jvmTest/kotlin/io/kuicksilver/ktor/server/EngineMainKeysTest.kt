@@ -58,6 +58,7 @@ class EngineMainKeysTest {
     private val rows: List<Row> by lazy {
         listOf(
             Row("kuicksilver.requestHeaderTimeout", "PT10S") { assertEquals(10.seconds, it.requestHeaderTimeout) },
+            Row("kuicksilver.allowNonAsciiFieldValues", "false") { assertEquals(false, it.allowNonAsciiFieldValues) },
             Row("kuicksilver.tls.certificateChain", chain.path, arrayOf("kuicksilver.tls.privateKey=${key.path}")) {
                 assertNotNull(it.tls.identity)
                 assertEquals(chain.path to key.path, it.tls.identityFiles)

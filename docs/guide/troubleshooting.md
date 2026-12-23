@@ -124,7 +124,9 @@ carry the receiving stack). Look at its type and fields before its message.
 `QuicException.ConnectionLost.Timeout` with `kind = TimeoutKind.Handshake`: nothing the handshake needed came back
 within `QuicConfig.handshakeTimeout` (10 s).
 
-**Which timeout fired.** A raw QUIC `connect` has one timer, `QuicConfig.handshakeTimeout`. The Ktor client has two for an
+**Which timeout fired.** A raw QUIC `connect` has one timer, `QuicConfig.handshakeTimeout`, which on a resumption also
+covers the check of the remembered certificate chain before the first packet (the message says so when it did not finish
+in time). The Ktor client has two for an
 HTTP/3 setup, and the earlier one ends it: the connect timeout (`HttpTimeout`'s `connectTimeoutMillis`, else the engine's
 `connectTimeout`, 10 s) and the QUIC handshake timer, which the engine sets to its own `connectTimeout` (since 0.3.0;
 `http3 { quic { handshakeTimeout } }` is refused as derived). Either way the response's diagnostics say
@@ -153,7 +155,7 @@ its own `handshakeTimeout` ended (the Ktor server sets it with `http3 { quic { h
 | Cause | How to tell | Fix |
 |---|---|---|
 | UDP is blocked between client and server (corporate firewall, captive portal, a cloud security group open for TCP 443 only) | the server's `EndpointStats.datagramsReceived` does not move; TCP to the same port works; the Ktor client's `kuicksilverDiagnostics.fallback` is `HandshakeTimeout`, later `BrokenAlternative` | open UDP on the port ([Deploying the HTTP/3 server](deployment.md#firewalls-and-security-groups)); with the Ktor client use `Http3Discovery.Auto` or `Preferred`, which fall back to TCP ([The Ktor client never uses HTTP/3](#the-ktor-client-never-uses-http3-or-stops-using-it)) |
-| The server refuses silently: `maxConnections` (10 000) or `maxConnectionsPerIp` (256) reached | server `EndpointStats.connectionsRefusedLimits`, `initialsDropped` (Ktor server: `engine.http3Stats`) | raise the limits in `quicEndpointConfig { }` (Ktor server: `http3 { endpoint { maxConnections, maxConnectionsPerIp } }`) or spread the load |
+| The server refuses without an answer: `maxConnections` (10 000) or `maxConnectionsPerIp` (256) reached, with more clients than the stateless rate limits answer (each of the others fails at once with CONNECTION_REFUSED) | server `EndpointStats.connectionsRefusedLimits`, `statelessRateLimited` (Ktor server: `engine.http3Stats`) | raise the limits in `quicEndpointConfig { }` (Ktor server: `http3 { endpoint { maxConnections, maxConnectionsPerIp } }`) or spread the load |
 | Wrong address or port, nothing listening | no server traffic at all; on Kotlin/Native a QUIC server needs the accelerated socket | check `QuicEndpoint.localAddress` on the server and the address the client resolved |
 | Heavy loss on the first flight (radio links, a peer using `X25519MLKEM768`, whose first flights span two datagrams) | the qlog shows Initial retransmissions at 1 s, 2 s, 4 s | lower `quicConfig { expert { initialRtt } }` (default 333 ms, at most 10 s), see [QUIC: Configuration](quic.md#configuration); a client endpoint that already finished a connection to the same server address starts from its last smoothed RTT on its own |
 | The client's platform verifier waits on slow OCSP or AIA fetches (`TrustConfig.Platform` on Apple and Windows) | the handshake stalls after the server's certificate arrives (qlog) | allow the verifier's network access, or verify against `AnchoredCa` |
@@ -318,10 +320,11 @@ client knows at once), or it drops the Initial silently (the client waits for it
 |---|---|---|---|
 | `connectionsRefusedAcceptQueue` | `TransportClosed(code = 0x02)` | `acceptQueue` (128) handshaken connections wait for `accept()` | accept faster, or raise `acceptQueue` (Ktor server: `http3 { endpoint { acceptQueue } }`) |
 | `connectionsRefusedShutdown` | `TransportClosed(code = 0x02)` | `QuicEndpoint.shutdown` (the Ktor server's `stop`) is running | connect to another instance; wait for the new one |
-| `connectionsRefusedLimits`, `initialsDropped` | nothing, then "Handshake timeout after 10s" | `maxConnections` (10 000) or `maxConnectionsPerIp` (256) reached (Ktor server: `http3 { endpoint { maxConnections, maxConnectionsPerIp } }`; the per-IP refusal logs a [warning](#quic-per-ip-limit-reached)), `expert { initialAdmissionQueue }` overflow, or an Initial from a reflective source port (53, 123, 1900, 5353, 11211) | raise the limit in `quicEndpointConfig { }` (Ktor server: [QUIC connection limits](deployment.md#quic-connection-limits)), or find the client that holds the connections; a NAT puts many users behind one IP |
+| `connectionsRefusedLimits` | `CONNECTION_REFUSED` (0x02); past the stateless rate limits nothing, then "Handshake timeout after 10s" | `maxConnections` (10 000) or `maxConnectionsPerIp` (256) reached (Ktor server: `http3 { endpoint { maxConnections, maxConnectionsPerIp } }`; the per-IP refusal logs a [warning](#quic-per-ip-limit-reached)) | raise the limit in `quicEndpointConfig { }` (Ktor server: [QUIC connection limits](deployment.md#quic-connection-limits)), or find the client that holds the connections; a NAT puts many users behind one IP |
+| `initialsDropped` | nothing, then "Handshake timeout after 10s" (`CONNECTION_REFUSED` for a connection that could not be set up) | `expert { initialAdmissionQueue }` overflow, an Initial from a reflective source port (53, 123, 1900, 5353, 11211), the admission policy's `Drop`, or a connection that could not be set up (a closed `TlsIdentity`): the log has its warning | raise the queue, or fix what the warning's cause names |
 | `connectionsRefusedAdmission` | nothing, or the `ConnectionAdmission` close code | your `ConnectionAdmission` said `Drop` or `Close(code)`, or the Ktor server is in `Drain` (it refuses new QUIC clients through its admission policy: `TransportClosed(code = 0x02)`); the default asks an unvalidated client for a Retry (it does not drop it) above 256 handshakes in flight or 8 MiB of handshake data | check the admission policy and its `maxInflightHandshakes` |
 | `statelessRateLimited` | nothing | Retry, Version Negotiation, Stateless Reset or refusals withheld by `expert { statelessPerAddressPerSecond }` (8) or `expert { statelessTotalPerSecond }` (1000) | a flood or a scan; when real clients are hit, raise the limits in `quicEndpointConfig { expert { } }` (Ktor server: `http3 { endpoint { expert { } } }`, experimental), or better make clients reach the server from their own addresses ([Deploying: Kubernetes](deployment.md#kubernetes)) |
-| `invalidTokens`, `retriesSent` | `INVALID_TOKEN` | a Retry token that expired or came from another address (the client moved, or a load balancer sent the second Initial to another server) | keep a client's packets on one server; see [Deploying](deployment.md) |
+| `invalidTokens`, `retriesSent` | `INVALID_TOKEN` | a Retry token that expired, came from another address or had made its one connection already (the client moved, or a load balancer sent the second Initial to another server) | keep a client's packets on one server; see [Deploying](deployment.md) |
 
 The Ktor engines have their own limits: the client waits for a free connection beyond `pool { maxConnections }` or
 `pool { maxConnectionsPerRoute }` and fails with `ConnectTimeoutException` when the connect timeout runs out first ([requests wait and then fail](#requests-wait-and-then-fail-with-connecttimeoutexception)).
@@ -356,7 +359,8 @@ CONNECTION_CLOSE is sent.
   `ptoCount`) and the qlog; report the trace if the connection stopped sending with credit available.
 
 `maxConnectionLifetime` on the server endpoint ends connections deliberately: `TransportClosed(code = 0)` with the
-reason "connection lifetime reached". The Ktor client's `idleTimeout` (5 minutes) is a separate pool timer that closes
+reason "connection lifetime reached". Over HTTP/3 the connection gets GOAWAY at that age, and this close only ends what is
+still running as long again after it (5 minutes at most). The Ktor client's `idleTimeout` (5 minutes) is a separate pool timer that closes
 unused connections on the client side.
 
 ### `StatelessReset` or `ApplicationClosed`
@@ -387,8 +391,9 @@ unused connections on the client side.
 | 0x0f `AEAD_LIMIT_REACHED` | "AEAD integrity limit reached", "AEAD confidentiality limit reached without a possible key update" | too many forged packets, or a peer that never allowed a key update |
 | 0x0100 + alert | the TLS message | see [certificate errors](#the-handshake-fails-with-a-certificate-error) |
 
-`ConnectionLost.Internal` is a bug or a failing endpoint loop: the connection is dropped without CONNECTION_CLOSE (the
-peer sees an idle timeout). A loop that died is logged at `Error` ("endpoint <address> loop <n>: <what>; closing the
+`ConnectionLost.Internal` is a bug, a `TofuStore` that failed to store a key, or a failing endpoint loop. The peer gets a
+CONNECTION_CLOSE with `INTERNAL_ERROR` (0x01, reason "internal error"); the exception itself stays on your side. When the
+loop itself died nothing is sent, and the peer sees an idle timeout. A loop that died is logged at `Error` ("endpoint <address> loop <n>: <what>; closing the
 endpoint"), and exceptions that escaped a loop coroutine are counted in `EndpointStats.uncaughtFailures`. Please report
 it with the stack trace of its `cause`.
 
@@ -451,8 +456,9 @@ moves it, with `http3 { migration }`) and opens the next one from a new socket. 
 ### Transfers stall over a VPN or tunnel (MTU black hole)
 
 DPLPMTUD raises the packet size above 1200 bytes only on sockets that set DF. A path that silently drops large packets
-(a tunnel with a small MTU that does not send ICMP) is detected: three lost packets above 1200 bytes, or two PTOs in a
-row while a large packet is unanswered, bring the connection back to 1200 and pause the search for 60 s
+(a tunnel with a small MTU that does not send ICMP) is detected: three lost packets above 1200 bytes with none as large
+delivered since, or two PTOs in a row while a large packet is unanswered, bring the connection back to 1200 and pause the
+search for 60 s
 ([QUIC: Path MTU](quic.md#path-mtu)). Each drop costs a few round trips.
 
 - Watch `ConnectionStats.pathMtu`, `ConnectionEvent.MtuUpdated` and the qlog.
@@ -468,7 +474,8 @@ row while a large packet is unanswered, bring the connection back to 1200 and pa
 - **Receive windows**: a slow reader keeps the initial windows (512 KiB per stream, 768 KiB per connection); they grow
   to `maxStreamWindow` (6 MiB) and `maxConnectionWindow` (15 MiB) only while the application reads a whole window in
   under four RTTs. On a long fat path, raise `initialStreamWindow` / `initialConnectionWindow` and the maxima.
-- **Send buffer**: `maxSendBuffer` (4 MiB) bounds unacknowledged data per connection; writers wait beyond it. A write
+- **Send buffer**: `maxSendBuffer` (4 MiB) bounds unacknowledged data per connection; writers wait beyond it. The memory
+  behind it follows: at most as much again is kept allocated once the data was acknowledged. A write
   takes no byte beyond the peer's flow-control credit (its MAX_STREAM_DATA for the stream, its MAX_DATA for the
   connection), so a peer that stops reading one stream (without STOP_SENDING) holds that stream's writer only, and a
   `flush()` of more than the peer's credit waits for the peer to read.
@@ -533,15 +540,19 @@ above 0, with the `Warn` line "QUIC-LB: the nonces of configuration … are spen
 roll out a configuration with a new key. `loadBalancerReservationFailures` above 0, with the `Warn` line "QUIC-LB: the nonce
 reservation could not be stored", means `QuicLbNonceReservation.store` threw (a full disk, say): fix the store; it is
 retried after a back-off. `IllegalArgumentException` "every configuration with this key … must bring the same
-nonceReservation" means two configurations of one key (or, in clear, one nonce length) disagree about the reservation. "a plaintext configuration needs a nonceReservation" and "an encrypted configuration needs a nonceReservation too" mean a `QuicLbConfig` without a reservation:
+nonceReservation" means two configurations of one key (or, in clear, one nonce length) disagree about the reservation. "this nonceReservation already keeps the nonce counter of another key or nonce length" means
+the opposite, one reservation for two of them: give each key and nonce length its own instance and store. "QuicLbNonceReservation.load() gave …"
+means the store answered a mark below 0, which was never stored: it is damaged, so repair it, or roll out a new key with a new store. "a plaintext configuration needs a nonceReservation" and "an encrypted configuration needs a nonceReservation too" mean a `QuicLbConfig` without a reservation:
 no nonce may repeat across restarts (draft section 9.6), so give it a `QuicLbNonceReservation`. See [QUIC: Behind a load balancer](quic.md#behind-a-load-balancer).
 
 ### `UnsupportedOperationException` for `loops > 1`
 
 Since 0.3.0 `loops > 1` runs on every platform: where the kernel does not balance `SO_REUSEPORT` sockets (macOS, iOS,
 Windows) or with a custom `io`, the loops share one socket ([QUIC: Several loops on one port](quic.md#several-loops-on-one-port)).
-`bind` still throws "loops > 1 needs the accelerated transport" where the accelerated socket cannot open (a sandbox
-that refuses `bind`, a platform without `ksl_udp`) and no `io` is given: use `loops = 1` there (Ktor server:
+`bind` still throws "loops > 1 needs the accelerated transport, which cannot serve ..." where the accelerated socket cannot
+be used and no `io` is given; the message ends with the reason: the socket is unavailable in this process (a sandbox that
+refuses `bind`, a platform without `ksl_udp`), the system grants it no Don't Fragment, or an older `libksl`
+(`kuicksilver.native.path`) cannot open a Ktor connector's `0.0.0.0` for IPv4 alone (load the matching one). Otherwise use `loops = 1` there (Ktor server:
 `http3 { endpoint { loops = 1 } }`), or several processes behind a QUIC-aware load balancer (a QUIC-LB one: [QUIC: Behind a load balancer](quic.md#behind-a-load-balancer))
 ([Deploying the HTTP/3 server: Connection IDs and several instances](deployment.md#connection-ids-and-several-instances)).
 
@@ -556,7 +567,8 @@ loops are not held up. Use fewer loops than cores and keep blocking work off the
 - The accelerated socket is Winsock with `SO_EXCLUSIVEADDRUSE`: a port another socket holds is refused, and one socket serves the
   port: `loops` above 1 share it ([Several loops on one port](quic.md#several-loops-on-one-port)). ECN needs a Windows that accepts `IP_ECN` (probed when the socket opens, verified on Windows 11); USO/URO are used where Windows grants them
   (`DatagramIo.capabilities` tells).
-- A wildcard bind (`0.0.0.0` or `::`) is dual-stack; on a host without IPv6, `0.0.0.0` falls back to an IPv4 socket.
+- A wildcard bind of a QUIC endpoint (`0.0.0.0` or `::`) is dual-stack; on a host without IPv6, `0.0.0.0` falls back to an
+  IPv4 socket. A Ktor server connector on `0.0.0.0` takes IPv4 clients alone.
 - `TrustConfig.Platform` verifies with CryptoAPI and the Windows root store, fetching missing intermediates through
   AIA; a revoked leaf is `Revoked`, an unknown revocation status is ignored.
 - A server must be allowed through the Windows firewall for inbound UDP and TCP on its port
@@ -674,6 +686,7 @@ exception from the first connection. `NativeUnavailableReason`:
 |---|---|---|
 | `NoLibraryForPlatform` | "resource META-INF/native/<name> not on the classpath" | the JVM jar has no library for this OS and CPU (see [stability: Platforms](../stability.md#platforms)); musl (Alpine) is not supported |
 | `LoadFailed` | the `UnsatisfiedLinkError` text "…; if the work directory is mounted noexec set -Dkuicksilver.native.workdir" | the extraction directory (`<java.io.tmpdir>/kuicksilver-native-<user>`) is `noexec`: point `-Dkuicksilver.native.workdir` at an executable directory you own |
+| `LoadFailed` | "Native Library <file> already loaded in another classloader" | two class loaders of one JVM (two web applications, two plugins) load the same file through `-Dkuicksilver.native.path` or `-Dkuicksilver.native.system=true`, which the JVM allows one of them only: leave the property out, then each takes a copy of its own from the jar, or put `kuicksilver-native` in a class loader they share |
 | `IntegrityMismatch` | "work directory <dir> is a symbolic link / is not a directory / is owned by <owner>, not by this user / keeps group/other permissions … / cannot be read: …; set -Dkuicksilver.native.workdir to a directory only you own" (a `-Dkuicksilver.native.workdir`; the default directory is replaced by a new private one instead, with a warning), or "sha256 mismatch for <file>: resource was tampered with or corrupted", "duplicate native resources with different content on the classpath" | use a private directory; remove the second, different copy of `kuicksilver-native` from the classpath (two Kuicksilver versions) |
 | `AbiMismatch` | `KslException.AbiMismatch` "ksl ABI <n> in the native library, <m> expected" | the native library belongs to another Kuicksilver release, usually through `-Dkuicksilver.native.path` or `-Dkuicksilver.native.system=true`; use the library of the same version ([stability](../stability.md#the-native-library-abi-ksl)) |
 
@@ -719,7 +732,7 @@ Every exception type of Kuicksilver, and where this page or the guides cover it.
 | `QuicException.EndpointClosing` | `connect` or `accept` after the endpoint's `close()` | [QUIC](quic.md) |
 | `QuicException.DontFragmentUnavailable`, `QuicStalledException` | QUIC unusable on this socket; a stalled connection | [Don't Fragment](#quic-is-not-used-dontfragmentunavailable), [stalled](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
 | `MigrationRefusedException`, `PathValidationException` | a new path refused before anything was sent; a path that did not validate | [`migrate` throws](#migrate-throws-pathvalidationexception) |
-| `Http3Exception.RequestNotProcessed` | the server did not process the request (GOAWAY, H3_REQUEST_REJECTED), or, with `neverSent`, nothing of it was sent (an Extended CONNECT or WebTransport session on a connection that ended before the server's SETTINGS or the CONNECT); safe to send again on a new connection | [HTTP/3](http3.md) |
+| `Http3Exception.RequestNotProcessed` | the server did not process the request (GOAWAY, H3_REQUEST_REJECTED), or, with `neverSent`, nothing of it was sent (the connection was idle past its timeout or dropped by the server before the request opened a stream, an Extended CONNECT or WebTransport session on a connection that ended before the server's SETTINGS or the CONNECT); safe to send again on a new connection | [HTTP/3](http3.md) |
 | `Http3Exception.MessageError` | a malformed message: the stream was reset with H3_MESSAGE_ERROR, the connection lives on | [HTTP/3](http3.md) |
 | `Http3Exception.Qpack`, `Settings`, `ConnectRejected` | a QPACK error (the connection closes); a setting the operation needs is missing; an Extended CONNECT answered with a non-2xx `status` | [HTTP/3](http3.md) |
 | `Http2Exception`, `Http11RequiredException` | HTTP/2 failures | [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |
@@ -758,7 +771,12 @@ keys is in the [configuration reference](configuration.md#hocon-keys). Anything 
   `kuicksilver.http3.enabled` now (or `kuicksilver.http3 { enabled = true }`). If one file has both, HOCON keeps the
   later definition, so search the file for the old line.
 - "<key> is not a Kuicksilver key[; did you mean <key>?]": a misspelt or invented key; the hint is the closest known
-  key (a renamed key or a known one within three edits, or the known key with the same last name).
+  key (a renamed key or a known one within three edits, or the known key with the same last name). An `application.conf`
+  among the application's resources is loaded with the JVM's system properties laid over it, so a `-Dkuicksilver.…` that
+  is neither a key nor one of the library's
+  [system properties](configuration.md#system-properties-and-environment-variables) is refused there as well.
+- "<key> is a system property of the JVM, not a key of the configuration: start the JVM with -D<key>=...": one of the
+  library's system properties (`kuicksilver.native.workdir`, say) stands in the file or in `-P:`, where nothing reads it.
 - "<key>: use off instead of 0": "none" or "no limit" is `off` for the keys that have one (`tls.reloadInterval`,
   `http2.repeatOffenderPenalty`, `http3.endpoint.maxConnectionsPerIp`, `http3.quic.maxIdleTimeout`,
   `http3.quic.keepAlive`, `tcp.maxConnectionsPerIp`); `0` there was "off" for some keys in 0.2.x and is refused.
@@ -877,8 +895,8 @@ of it: `call.request.httpVersion` is `HTTP/2`, access logs and metrics show `h2`
 
 The server logs "QUIC per-IP limit (<n>) reached for <address>; behind NAT or kube-proxy set …" (at `Warn`, the first
 time and then at most once every 5 minutes per endpoint) when a client address already holds the most QUIC connections
-one address may hold (256 by default) and a new client from it is dropped: that client gets no answer and, if it can,
-falls back to TCP after its handshake timeout. Behind a NAT, a carrier-grade NAT or Kubernetes `kube-proxy` with
+one address may hold (256 by default) and a new client from it is refused: that client gets CONNECTION_REFUSED (0x02) and, if
+it can, falls back to TCP at once. Behind a NAT, a carrier-grade NAT or Kubernetes `kube-proxy` with
 `externalTrafficPolicy: Cluster` many clients share one address: raise the limit or turn it off with
 `http3 { endpoint { maxConnectionsPerIp = null } }` (`kuicksilver.http3.endpoint.maxConnectionsPerIp = off`); where the
 server sees real client addresses, keep it, since it stops one address from taking every connection slot

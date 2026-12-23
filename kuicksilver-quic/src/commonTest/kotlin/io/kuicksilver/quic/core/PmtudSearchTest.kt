@@ -3,6 +3,7 @@
 package io.kuicksilver.quic.core
 
 import io.kuicksilver.quic.TimeMark
+import io.kuicksilver.quic.forAllSeeded
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -442,4 +443,94 @@ class PmtudSearchTest {
         assertEquals(1340, verdict.current)
         assertFalse(verdict.pausedForTest)
     }
+
+    /**
+     * What clears a lost packet from the black-hole count is a packet at least as large that was acknowledged from it on (RFC 8899
+     * section 4.1: an acknowledged packet confirms its size), not only one of the size in use: a flow whose packets stay a few bytes
+     * below it (a DATAGRAM leaves room for an ACK) loses one now and then without a verdict.
+     */
+    @Test fun negative_lossesAmongDeliveredPacketsBelowTheSizeInUseAreNoBlackHole() {
+        val m = raised()
+        var seq = 1L
+        repeat(100) {
+            m.onPacketLost(1330, seq++)
+            repeat(30) { m.onPacketAcked(1330, seq++) }
+            assertFalse(m.takeBlackHole(t0), "loss ${it + 1}")
+        }
+        // the same with packets of several sizes, each loss reported after a few packets sent later were acknowledged
+        for (k in 0 until 3000) {
+            if (k % 10 == 0) continue
+            m.onPacketAcked(1300 + k % 7, seq + k)
+            if (k % 10 == 3) m.onPacketLost(1300, seq + k - 3)
+            assertFalse(m.takeBlackHole(t0), "packet $k")
+        }
+        assertEquals(1340, m.current)
+    }
+
+    /** An acknowledged probe carried its size as well: the losses before it say nothing any more. */
+    @Test fun negative_anAcknowledgedProbeSettlesEarlierLosses() {
+        val m = raised()
+        m.onPacketLost(1330, 10)
+        m.onPacketLost(1330, 11)
+        val size = m.nextProbeSize(t0)
+        m.onProbeSent(5, size)
+        m.onProbeAcked(size, 5, t0, seq = 12)
+        m.onPacketLost(1330, 9)
+        m.onPacketLost(1330, 13)
+        m.onPacketLost(1330, 14)
+        assertFalse(m.takeBlackHole(t0))
+        m.onPacketLost(1330, 15)
+        assertTrue(m.takeBlackHole(t0))
+    }
+
+    /** Smaller packets that get through hide no black hole, whatever else is lost with the large ones and in whatever order. */
+    @Test fun negative_deliveredSmallerPacketsHideNoBlackHole() {
+        val m = raised()
+        for (k in 0L until 3L) {
+            m.onPacketLost(1330, 10 * k + 1)
+            m.onPacketAcked(1200, 10 * k + 2)
+            m.onPacketAcked(1329, 10 * k + 3)
+            assertEquals(k == 2L, m.takeBlackHole(t0), "loss ${k + 1}")
+        }
+        // a burst takes small and large packets: the later small ones settle only the small losses
+        val burst = raised()
+        for (seq in 1L..5L) burst.onPacketLost(1250, seq)
+        for (seq in 6L..8L) burst.onPacketLost(1330, seq)
+        burst.onPacketAcked(1250, 9)
+        assertTrue(burst.takeBlackHole(t0))
+        // and the other way round
+        val reversed = raised()
+        for (seq in 1L..3L) reversed.onPacketLost(1330, seq)
+        for (seq in 4L..8L) reversed.onPacketLost(1250, seq)
+        reversed.onPacketAcked(1250, 9)
+        assertTrue(reversed.takeBlackHole(t0))
+        // an acknowledged packet sent before the losses proves nothing about the path since
+        val late = raised()
+        for (seq in 11L..13L) late.onPacketLost(1330, seq)
+        late.onPacketAcked(1340, 10)
+        assertTrue(late.takeBlackHole(t0))
+    }
+
+    /** The count agrees with its definition over every history of losses and acknowledgements it can hold in full. */
+    @Test fun theBlackHoleCountFollowsItsDefinition() =
+        forAllSeeded(2000, seed = 91L) { rnd, _ ->
+            val m = raised()
+            val acked = ArrayList<Pair<Int, Long>>() // size to sequence number
+            var lost = ArrayList<Pair<Int, Long>>()
+            for (seq in (1L..rnd.nextLong(4, 60)).shuffled(rnd)) {
+                val size = 1200 + rnd.nextInt(0, 6) * 20
+                if (rnd.nextInt(3) > 0) {
+                    acked += size to seq
+                    val first = lost.filter { it.first <= size }.minOfOrNull { it.second } ?: Long.MAX_VALUE
+                    if (size > 1200 && seq >= first) lost = ArrayList(lost.filter { it.first > size })
+                    m.onPacketAcked(size, seq)
+                } else {
+                    if (size > 1200 && acked.none { it.first >= size && it.second > seq }) lost += size to seq
+                    m.onPacketLost(size, seq)
+                }
+                val expected = lost.size >= 3
+                assertEquals(expected, m.takeBlackHole(t0), "acknowledged $acked, counted $lost")
+                if (expected) return@forAllSeeded
+            }
+        }
 }

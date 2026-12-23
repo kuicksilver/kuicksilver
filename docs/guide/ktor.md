@@ -311,7 +311,8 @@ major.minor is not supported even when it happens to link.
   `ktor-client-core`, `ktor-http-cio`, `ktor-network`, `ktor-io` and `ktor-websockets`; starting a server engine checks
   `ktor-server-core`, `ktor-http-cio`, `ktor-network` and `ktor-io` (every artifact whose internals the engines use or
   whose code they adapt). On the JVM and Android the version is the `Implementation-Version` in the manifest of the jar
-  that holds each class; when the major.minor is not 3.6, the engine fails with an `IllegalStateException` naming the
+  that holds each class, when its `Implementation-Title` is that artifact's (an application packed into one jar has its
+  own title and version there); when the major.minor is not 3.6, the engine fails with an `IllegalStateException` naming the
   artifact, its version and the fix. Where no version can be read (shaded or repackaged jars, classes from a directory)
   the check passes silently, and so it does on every Android app: dexing drops the jars' manifests, so the check
   never fires there.
@@ -420,9 +421,9 @@ Both engines therefore open their HTTP/1.1 TCP sockets through `kuicksilver-ktor
 the JVM and Android that is `ktor-network` as before; on Kotlin/Native it is a TCP socket of Kuicksilver on Ktor's selector
 that binds and connects the address `getaddrinfo` returned. So on every platform:
 
-- a server connector with a specific `host` (`::1`, `127.0.0.1`, a global address) listens on that address only; `::` and
-  `0.0.0.0` stay the wildcards, and a connector without a `host` binds `::` with `IPV6_V6ONLY` off, one dual-stack socket
-  that IPv4 clients reach as IPv4-mapped addresses;
+- a server connector with a specific `host` (`::1`, `127.0.0.1`, a global address) listens on that address only; `0.0.0.0` is
+  every IPv4 address and no IPv6 one (`ktor-network` on the JVM binds it dual-stack), and `::`, or no `host`, binds `::` with
+  `IPV6_V6ONLY` off, one dual-stack socket that IPv4 clients reach as IPv4-mapped addresses;
 - the client's HTTP/1.1 connection (and its connection to an HTTP proxy) goes to the address in the URL; an
   IPv4-mapped literal (`[::ffff:127.0.0.1]`) is connected over IPv4, as the JVM does. A host name is resolved to all its
   addresses and connected with Happy Eyeballs ([Happy Eyeballs](client.md#happy-eyeballs)); HTTP/3 races the same addresses over

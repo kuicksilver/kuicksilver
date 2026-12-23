@@ -14,6 +14,7 @@ import io.kuicksilver.http3.QuicPair
 import io.kuicksilver.http3.WebTransportException
 import io.kuicksilver.http3.WebTransportSession
 import io.kuicksilver.http3.acceptWebTransport
+import io.kuicksilver.http3.frame.FrameType
 import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.readAllBytes
@@ -22,11 +23,14 @@ import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.awaitOutputStopped
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
+import io.kuicksilver.http3.runtime.readVarInt
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.quic.sendCredit
+import io.kuicksilver.quic.sentToConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -44,6 +48,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 private fun capsule(
@@ -142,6 +147,27 @@ class WebTransportCloseTest {
             }
         }
 
+    /** A close capsule the peer gives no credit for: the CONNECT stream is reset once the close timeout ran out. */
+    @Test fun negative_aCloseCapsuleThatCannotLeaveResetsTheConnectStream() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val window =
+                    H3Fixtures.quic
+                        .toBuilder()
+                        .apply {
+                            flowControl {
+                                initialStreamWindow = 1024
+                                maxStreamWindow = 1024
+                            }
+                        }.build()
+                val r = rawSession(q, window)
+                (r.server as WtSessionImpl).closeTimeout = 200.milliseconds
+                r.server.close(7, "r".repeat(1024)) // the capsule is longer than the window
+                assertEquals(1, r.server.connectResetsForTest)
+                assertEquals(Http3ErrorCode.WT_SESSION_GONE, resetCode(r.connect))
+            }
+        }
+
     /** Section 6: the session's streams are reset and stopped with WT_SESSION_GONE; nothing new opens. */
     @Test fun closeResetsAllStreamsSessionGone() =
         h3Test {
@@ -219,6 +245,144 @@ class WebTransportCloseTest {
                 r.server.close(5, "done")
                 val e = withTimeout(5.seconds) { opening.await() }.exceptionOrNull()
                 assertIs<WebTransportException.SessionClosed>(e)
+            }
+        }
+
+    /**
+     * Section 6: "Upon learning that the session has been terminated, the endpoint MUST reset the send side and abort
+     * reading on the receive side of all unidirectional and bidirectional streams associated with the session". A stream
+     * whose header still waits for the peer's QUIC credit is one of them: it ends with the session, and nothing of the opening
+     * stays behind.
+     */
+    @Test fun negative_aStreamWhoseHeaderWaitsForCreditEndsWithTheSession() = headerWaitingForCredit(bidi = true)
+
+    @Test fun negative_aUniStreamWhoseHeaderWaitsForCreditEndsWithTheSession() = headerWaitingForCredit(bidi = false)
+
+    /** The same with a part of the header sent already. */
+    @Test fun negative_aStreamWhoseHeaderWentInPartEndsWithTheSession() = headerWaitingForCredit(bidi = true, sent = 1)
+
+    /** The same for an opening whose caller gave up before: the header still goes for the count, until the session ends. */
+    @Test fun negative_aGivenUpOpeningWhoseHeaderWaitsForCreditEndsWithTheSession() = headerWaitingForCredit(bidi = true, giveUp = true)
+
+    /**
+     * The server opens a stream whose header waits for credit with [sent] bytes of it gone, and the client closes the
+     * session: the stream is reset and stopped, and the opening ends while the connection lives. With nothing sent the
+     * client's connection credit is used up ([useUpConnectionCredit]); else the client grants [sent] bytes of every stream.
+     */
+    private fun headerWaitingForCredit(
+        bidi: Boolean,
+        sent: Long = 0,
+        giveUp: Boolean = false,
+    ) = h3Test {
+        QuicPair.open(H3Fixtures.quic).useScoped { q ->
+            val r = rawSession(q, if (sent == 0L) smallConnectionWindow else streamWindow(sent))
+            val session = r.server as WtSessionImpl
+            val filler = if (sent == 0L) useUpConnectionCredit(r.serverConnection.quic) else null
+            val opened = CompletableDeferred<QuicStream>()
+            val unit = CompletableDeferred<kotlinx.coroutines.Job>()
+            session.streamOpenedForTest = { opened.complete(it) }
+            session.openLaunchedForTest = { unit.complete(it) }
+            val opening = async { runCatching { if (bidi) session.openBidi() else session.openUni() } }
+            val st = withTimeout(5.seconds) { opened.await() }
+            awaitCondition("the header's first bytes") { st.sentToConnection() == sent }
+            assertFalse(unit.await().isCompleted)
+            if (giveUp) opening.cancel()
+            r.send(capsule(0x2843, closeValue(1, "done".encodeToByteArray())))
+            withTimeout(5.seconds) { unit.await().join() }
+            if (!giveUp) assertIs<WebTransportException.SessionClosed>(opening.await().exceptionOrNull())
+            assertFalse(r.serverConnection.closed.isCompleted)
+            // the peer learns of the end: the stream it sees was reset, and its own side stopped
+            var seen: QuicStream
+            do seen = withTimeout(5.seconds) { r.raw.quic.acceptStream() } while (seen.id != st.id)
+            assertEquals(Http3ErrorCode.WT_SESSION_GONE, resetCode(seen))
+            if (bidi) assertEquals(Http3ErrorCode.WT_SESSION_GONE, awaitOutputStopped(seen))
+            filler?.cancel()
+        }
+    }
+
+    /** A client that grants 50 000 bytes of the connection, and more only once it read half of them. */
+    private val smallConnectionWindow =
+        io.kuicksilver.quic.quicConfig {
+            expert { resetStreamAt = true }
+            flowControl { initialConnectionWindow = 50_000 }
+            flowControl { maxConnectionWindow = 50_000 }
+        }
+
+    /** A client that grants [window] bytes of a stream, and more only as it reads them. */
+    private fun streamWindow(window: Long) =
+        io.kuicksilver.quic.quicConfig {
+            expert { resetStreamAt = true }
+            flowControl { initialStreamWindow = window }
+            flowControl { maxStreamWindow = window }
+        }
+
+    /**
+     * Uses up the credit the client gave [quic], on a stream the client leaves unread, so no more comes. The write offers
+     * more than the credit and takes all there is, whatever the connection's own streams take of it at the same time; it
+     * waits for the rest until the returned job is cancelled or the connection ends.
+     */
+    private suspend fun CoroutineScope.useUpConnectionCredit(quic: io.kuicksilver.quic.QuicConnection): kotlinx.coroutines.Job {
+        val filler = quic.openUni()
+        val writing =
+            launch {
+                runCatching {
+                    filler.output.writeFully(VarInt.encode(0x21) + ByteArray(60_000)) // a reserved stream type
+                    filler.output.flush()
+                }
+            }
+        awaitCondition("the connection's credit used up") { filler.sendCredit() == 0L }
+        return writing
+    }
+
+    /**
+     * The session ends just as a stream's header is about to be written, with credit for it: the header goes whole, then
+     * the reset that keeps it (section 4.4), so the peer can tell which session the stream belonged to.
+     */
+    @Test fun aHeaderTheTransportTakesGoesWholeAsTheSessionEnds() =
+        h3Test {
+            for (bidi in listOf(true, false)) {
+                QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                    val r = rawSession(q)
+                    val session = r.server as WtSessionImpl
+                    val opened = CompletableDeferred<QuicStream>()
+                    val unit = CompletableDeferred<kotlinx.coroutines.Job>()
+                    session.streamOpenedForTest = {
+                        // on the session's dispatcher, so the close is taken note of before this returns
+                        r.serverConnection.session.scope
+                            .launch(start = CoroutineStart.UNDISPATCHED) { session.close(3, "") }
+                        assertTrue(session.closed.isCompleted)
+                        opened.complete(it)
+                    }
+                    session.openLaunchedForTest = { unit.complete(it) }
+                    val opening = async { runCatching { if (bidi) session.openBidi() else session.openUni() } }
+                    val st = withTimeout(5.seconds) { opened.await() }
+                    withTimeout(5.seconds) { unit.await().join() }
+                    assertIs<WebTransportException.SessionClosed>(opening.await().exceptionOrNull())
+                    var seen: QuicStream
+                    do seen = withTimeout(5.seconds) { r.raw.quic.acceptStream() } while (seen.id != st.id)
+                    assertEquals(if (bidi) FrameType.WT_STREAM else StreamType.WT_UNI, seen.readVarInt())
+                    assertEquals(session.sessionId, seen.readVarInt())
+                    assertEquals(Http3ErrorCode.WT_SESSION_GONE, resetCode(seen))
+                }
+            }
+        }
+
+    /** The connection's end ends the opening too, with the connection's reason for the caller, and nothing waits on. */
+    @Test fun negative_anOpeningWhoseHeaderWaitsEndsWithTheConnection() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val r = rawSession(q, smallConnectionWindow)
+                val session = r.server as WtSessionImpl
+                useUpConnectionCredit(r.serverConnection.quic)
+                val unit = CompletableDeferred<kotlinx.coroutines.Job>()
+                val opened = CompletableDeferred<QuicStream>()
+                session.streamOpenedForTest = { opened.complete(it) }
+                session.openLaunchedForTest = { unit.complete(it) }
+                val opening = async { runCatching { session.openUni() } }
+                withTimeout(5.seconds) { opened.await() }
+                r.raw.quic.close(0, "gone")
+                withTimeout(5.seconds) { unit.await().join() }
+                assertTrue(withTimeout(5.seconds) { opening.await() }.isFailure)
             }
         }
 

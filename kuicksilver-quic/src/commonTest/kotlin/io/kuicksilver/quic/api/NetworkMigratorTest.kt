@@ -14,19 +14,25 @@ import io.kuicksilver.quic.PathFailureReason
 import io.kuicksilver.quic.PathState
 import io.kuicksilver.quic.PathValidationException
 import io.kuicksilver.quic.QuicConnection
+import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.activePath
+import io.kuicksilver.quic.core.silentClose
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.quic.runtime.flush
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -43,6 +49,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** [NetworkMigrator] over the in-memory network: network `n` is the local address 10.0.n.1 (all platforms). */
 @OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
@@ -519,6 +526,95 @@ class NetworkMigratorTest {
                     assertEquals(addr(2), c.activePath!!.localAddress)
                     ping(c, s)
                     m.close()
+                    collector.cancel()
+                    c.close()
+                }
+            }
+        }
+
+    /**
+     * The connection ends while the migrator waits for a spare connection ID: the migrator stops, and the scope it runs in
+     * goes on. [end] ends the connection, on its loop.
+     */
+    private fun endDuringTheWaitForAnId(end: suspend (EndpointLoop, QuicConnection) -> Unit) =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(60.seconds) {
+                    (p.server as EndpointLoop).core.testHoldNewConnectionIds = true
+                    val (c, _) = p.connect(quicConfig { expert { initialRtt = 10.milliseconds } })
+                    val caller = CoroutineScope(coroutineContext + Job()) // the application's scope
+                    val nets = MutableStateFlow<Int?>(1)
+                    val o = Opener(p)
+                    val m = NetworkMigrator(c, nets, { o.open(it) }, caller)
+                    val (events, collector) = eventsOf(m)
+                    val job = m.start()
+                    m.network.first { it == 1 }
+                    nets.value = 2
+                    val f = assertIs<MigrationEvent.Failed<Int>>(events.receive())
+                    assertEquals(PathFailureReason.NoSpareConnectionId, assertIs<PathValidationException>(f.cause).reason)
+                    // the migrator went on to its wait before this coroutine ran again (one thread)
+                    val loop = p.client as EndpointLoop
+                    // no child of this scope, which would wait for an end that hangs
+                    val ended = CoroutineScope(loop.dispatcher).async { end(loop, c) }
+                    // this thread is the migrator's: held until the end is complete, so the wait fails before the migrator can
+                    // hear of the end in any other way. withTimeout cannot interrupt a held thread, so the hold has a bound of its own
+                    val giveUp = TimeSource.Monotonic.markNow() + 30.seconds
+                    while (!ended.isCompleted) assertTrue(giveUp.hasNotPassedNow(), "the connection ended")
+                    ended.await()
+                    job.join()
+                    assertTrue(caller.isActive, "the caller's scope survives the end of the connection")
+                    assertTrue(events.tryReceive().isFailure, "nothing to report for a dead connection")
+                    waitClosed(o.opened.single().second)
+                    caller.cancel()
+                    collector.cancel()
+                }
+            }
+        }
+
+    @Test fun negative_aCloseDuringTheWaitForASpareIdEndsTheMigratorQuietly() = endDuringTheWaitForAnId { _, c -> c.close(7, "done") }
+
+    @Test fun negative_aSilentEndDuringTheWaitForASpareIdEndsTheMigratorQuietly() =
+        endDuringTheWaitForAnId { loop, c ->
+            c.core.silentClose(QuicException.ConnectionLost.Timeout(TimeoutKind.Idle, 30.seconds)) // as the idle timeout ends it
+            loop.flush(c.core)
+        }
+
+    @Test fun anOpenIoCancelledFromElsewhereIsAFailureLikeAnyOther() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(60.seconds) {
+                    val (c, _) = p.connect()
+                    val nets = MutableStateFlow<Int?>(1)
+                    val o = Opener(p)
+                    val stray = CancellationException("the application's own timeout")
+                    val m = NetworkMigrator(c, nets, { if (it == 2) throw stray else o.open(it) }, this)
+                    val (events, collector) = eventsOf(m)
+                    m.start()
+                    m.network.first { it == 1 }
+                    nets.value = 2
+                    val f = assertIs<MigrationEvent.Failed<Int>>(events.receive())
+                    assertEquals(2, f.network)
+                    assertEquals(stray.message, f.cause.message)
+                    nets.value = 3
+                    assertEquals(1 to 3, assertIs<MigrationEvent.Migrated<Int>>(events.receive()).let { it.old to it.new })
+                    m.close()
+                    collector.cancel()
+                    c.close()
+                }
+            }
+        }
+
+    @Test fun theMigratorEndsWithItsSourceOnceTheLastMoveIsDone() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(60.seconds) {
+                    val (c, _) = p.connect()
+                    val o = Opener(p)
+                    val m = NetworkMigrator(c, flowOf<Int?>(1, 2), { o.open(it) }, this)
+                    val (events, collector) = eventsOf(m)
+                    m.start().join()
+                    assertEquals(1 to 2, assertIs<MigrationEvent.Migrated<Int>>(events.receive()).let { it.old to it.new })
+                    assertEquals(addr(2), c.activePath!!.localAddress)
                     collector.cancel()
                     c.close()
                 }

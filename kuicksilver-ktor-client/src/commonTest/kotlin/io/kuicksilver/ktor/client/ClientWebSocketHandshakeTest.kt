@@ -112,6 +112,12 @@ class ClientWebSocketHandshakeTest {
             head(upgrade + accept(key) + "Sec-WebSocket-Protocol: chat\r\nSec-WebSocket-Protocol: superchat\r\n")
         }
 
+    /** RFC 6455 section 9.1: an answer outside the grammar of the field fails the handshake. */
+    @Test fun negative_malformedExtensionsFailTheHandshake() =
+        refused("Sec-WebSocket-Extensions is malformed") { key ->
+            head(upgrade + accept(key) + "Sec-WebSocket-Extensions: permessage-deflate;\r\n")
+        }
+
     @Test fun negative_twoExtensionsFieldsFailTheHandshake() =
         refused("2 Sec-WebSocket-Extensions fields") { key ->
             head(upgrade + accept(key) + "Sec-WebSocket-Extensions: x-a\r\nSec-WebSocket-Extensions: x-b\r\n")
@@ -372,6 +378,13 @@ class ClientWebSocketHandshakeTest {
             listener.close()
             selector.close()
         }
+    }
+
+    /** RFC 9110 section 9.3.6: the content-length of a 2xx to CONNECT is ignored, so the session's headers have none. */
+    @Test fun theHeadersOfATunnelledWebSocketHaveNoContentLength() {
+        val got = webSocketResponseHeaders(listOf("content-length" to "abc", "x-a" to "1", "content-length" to "0", "x-a" to "2"))
+        assertEquals(setOf("x-a"), got.names())
+        assertEquals(listOf("1", "2"), got.getAll("x-a"))
     }
 
     private val closeCodes = Channel<Int>(Channel.UNLIMITED)

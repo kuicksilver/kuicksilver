@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(InternalKuicksilverApi::class)
+
 package io.kuicksilver.http3
 
 import io.ktor.network.sockets.InetSocketAddress
@@ -202,14 +204,15 @@ public class Http3Connection private constructor(
             settings: Http3Settings = Http3Settings.Default,
         ): Http3Connection = start(quic, Http3Role.Server, settings)
 
-        /** [client] and [server]; tests shorten [criticalStreamsDeadline]. */
+        /** [client] and [server]; tests shorten [criticalStreamsDeadline]; [host] is the server engine's, if any. */
         internal suspend fun start(
             quic: QuicConnection,
             role: Http3Role,
             settings: Http3Settings,
             criticalStreamsDeadline: Duration = H3Session.CRITICAL_STREAMS_DEADLINE,
+            host: Http3ServerHost? = null,
         ): Http3Connection {
-            val s = H3Session(quic, role, settings)
+            val s = H3Session(quic, role, settings, host)
             s.start(criticalStreamsDeadline)
             return Http3Connection(s)
         }
@@ -311,11 +314,11 @@ public interface Http3ServerRequest {
      * current priority (RFC 9218 section 8: a parameter it leaves out keeps that value). Either way later PRIORITY_UPDATEs
      * from the client no longer change the scheduling. A CONNECT without a signal from its client has the defaults
      * (section 4), and a field such as `u=1` keeps i=?0.
-     * A response to HEAD, and a 204 or 304, has no content (RFC 9110 sections 9.3.2, 15.3.5, 15.4.5): what is written to
-     * its writer is dropped, while its `content-length` is sent as given. Fields the client would have to treat as malformed
-     * throw IllegalArgumentException and reset the stream with H3_REQUEST_CANCELLED, among them `capsule-protocol` outside
-     * a 2xx (RFC 9297 section 3.4) and, for a CONNECT, a 2xx that enables the Capsule Protocol with `content-length`,
-     * `content-type` or `transfer-encoding`, or as a 204, 205 or 206 (section 3.2).
+     * A response to HEAD, and a 204, 205 or 304, has no content (RFC 9110 sections 9.3.2, 15.3.5, 15.3.6, 15.4.5): what is
+     * written to its writer is dropped, while its `content-length` is sent as given (a 205 takes only 0). Fields the client
+     * would have to treat as malformed throw IllegalArgumentException and reset the stream with H3_REQUEST_CANCELLED, among
+     * them `capsule-protocol` outside a 2xx (RFC 9297 section 3.4) and, for a CONNECT, a 2xx that enables the Capsule
+     * Protocol with `content-length`, `content-type` or `transfer-encoding`, or as a 204, 205 or 206 (section 3.2).
      */
     public suspend fun respond(
         status: Int,
@@ -328,6 +331,9 @@ public interface Http3ServerRequest {
      * deserve 501 instead. A request that enables the Capsule Protocol (`Capsule-Protocol: ?1`) with `content-length`,
      * `content-type` or `transfer-encoding` is malformed (RFC 9297 section 3.2): it is answered 400 and stopped with
      * H3_MESSAGE_ERROR instead (RFC 9114 section 4.1.2), and [Http3Exception.MessageError] is thrown.
+     *
+     * A client that stops reading fails the writes of the stream's output and leaves its own half open: a CONNECT proxy
+     * then calls [reset], which ends both directions (RFC 9114 section 4.4).
      */
     public suspend fun acceptConnect(headers: Http3Headers = Http3Headers.Empty): Http3Stream
 
@@ -429,6 +435,11 @@ public fun Http3ServerRequest.resetIfUnanswered(code: Long) {
 public val Http3Connection.activeRequestsForTest: kotlinx.coroutines.flow.StateFlow<Int>
     get() = session.activeRequestsForTest
 
+/** The `:status` as the server sent it: [Http3Response.status], unless that one was invalid (RFC 9110 section 15). */
+@InternalKuicksilverApi
+public val Http3Response.receivedStatus: Int
+    get() = (this as? io.kuicksilver.http3.runtime.ResponseImpl)?.receivedStatus ?: status
+
 /**
  * The bytes written to [this] stream's [Http3Stream.output] that have been handed to the QUIC stream and from there to
  * the connection's send buffer: once it equals what was written, nothing waits in front of the transport (a client
@@ -438,6 +449,25 @@ public val Http3Connection.activeRequestsForTest: kotlinx.coroutines.flow.StateF
 @InternalKuicksilverApi
 public val Http3Stream.contentHandedToTransport: Long?
     get() = (this as? io.kuicksilver.http3.runtime.Http3StreamImpl)?.handedToTransport
+
+/**
+ * Why [this] response was abandoned when its content did not match its content-length (RFC 9114 section 4.1.2), null
+ * otherwise: an engine tells the application's mistake by it, whatever failure the application's write met. Set before
+ * that write fails or the request's handler is cancelled for it. Null for writers of other implementations.
+ */
+@InternalKuicksilverApi
+public val Http3ResponseWriter.contentLengthFailure: kotlinx.io.IOException?
+    get() = (this as? io.kuicksilver.http3.runtime.ResponseWriterImpl)?.mismatch
+
+/**
+ * Abandons [this] response, whose content the application's cancellation [e] ended: reset with H3_REQUEST_CANCELLED (RFC 9114
+ * section 4.1.1) at once, not when the client next takes some of it, as [Http3ResponseWriter.finish] does when cancelled.
+ * Without effect on a response that went out whole, and on writers of other implementations.
+ */
+@InternalKuicksilverApi
+public suspend fun Http3ResponseWriter.giveUp(e: kotlinx.coroutines.CancellationException) {
+    (this as? io.kuicksilver.http3.runtime.ResponseWriterImpl)?.giveUp(e)
+}
 
 /**
  * Whether the peer reset its direction of [this] stream (RESET_STREAM, whatever its code: RFC 9220 section 3 makes any of

@@ -624,20 +624,25 @@ ksl_udp *ksl_udp_open(const uint8_t addr[KSL_UDP_ADDR_LEN], int flags, uint32_t 
        alone where AF_INET gets none (KSL_UDP_V6_ONLY), AF_INET alone where the IPv6 one gets none (KSL_UDP_V4_ONLY), the
        dual-stack socket again without DF where neither (not used: RFC 9000 section 14). Here DF is set before bind but the
        dual-stack socket is bound before it is judged: another process may take an explicit port between its close and the next
-       bind, and the open then fails with KSL_E_BIND instead of reporting no DF. A transient refusal fails the open */
-    int wildcard = is_wildcard(addr), dual = addr[0] == 4 && wildcard, wsa = 0, need_df = (flags & KSL_UDP_DF) != 0;
+       bind, and the open then fails with KSL_E_BIND instead of reporting no DF. A transient refusal fails the open.
+       KSL_UDP_INET asked with 0.0.0.0 is that address on AF_INET, like a specific one: no IPv6 half to try or to split off */
+    int wildcard = is_wildcard(addr), wsa = 0, need_df = (flags & KSL_UDP_DF) != 0;
+    int inet = wildcard && addr[0] == 4 && (flags & KSL_UDP_INET), both = wildcard && !inet;
+    int dual = addr[0] == 4 && both;
     const char *step = "WSASocketW";
-    int no_df = !!(wildcard && (flags & KSL_UDP_SPLIT));
+    int no_df = both && (flags & KSL_UDP_SPLIT);
     if (!no_df) {
         u->fd = open_bound(u, addr, dual, &wsa, &step);
         if (u->fd == INVALID_SOCKET && dual && strcmp(step, DF_STEP) != 0 &&
             (strcmp(step, "WSASocketW") != 0 || socket_lasting(wsa))) /* a transient refusal is no missing IPv6 */
             u->fd = open_bound(u, addr, 0, &wsa, &step);
-        else if (u->fd != INVALID_SOCKET && wildcard && need_df && !(u->granted & KSL_UDP_DF)) {
+        else if (u->fd != INVALID_SOCKET && both && need_df && !(u->granted & KSL_UDP_DF)) {
             closesocket(u->fd); /* the dual-stack socket has no DF for good */
             u->fd = INVALID_SOCKET;
             no_df = 1;
         }
+        if (u->fd != INVALID_SOCKET && inet)
+            u->granted |= KSL_UDP_INET;
     }
     if (no_df) {
         if (open_split(u, addr, need_df, &wsa, &step) == 0)
@@ -1381,6 +1386,106 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
     *received = filled;
     __atomic_sub_fetch(&u->in_recv, 1, __ATOMIC_SEQ_CST);
     return rc;
+}
+
+/* ---- one thread waits for many sockets (ksl_udp_waiter, as in ksl_udp_recv.c) ---- */
+struct ksl_udp_waiter {
+    SOCKET wake; /* connected to itself (open_wake) */
+    struct sockaddr_in wake_sa;
+    WSAPOLLFD *pf; /* the waiting thread's: the wake socket first, then up to three per socket */
+    uint32_t cap;
+};
+ksl_udp_waiter *ksl_udp_waiter_new(void) {
+    if (!ksl_win_sockets_start(3))
+        return NULL;
+    ksl_udp_waiter *w = calloc(1, sizeof *w);
+    if (!w)
+        return NULL;
+    w->wake = open_wake(&w->wake_sa);
+    if (w->wake == INVALID_SOCKET) {
+        free(w);
+        return NULL;
+    }
+    ksl_live_add(KSL_LIVE_WAKE, 1);
+    return w;
+}
+void ksl_udp_waiter_wake(ksl_udp_waiter *w) {
+    if (!w)
+        return;
+    char b = 1;
+    send(w->wake, &b, 1, 0); /* a full buffer is readable: the wait ends all the same */
+}
+void ksl_udp_waiter_free(ksl_udp_waiter *w) {
+    if (!w)
+        return;
+    ksl_live_add(KSL_LIVE_WAKE, -1);
+    closesocket(w->wake);
+    free(w->pf);
+    free(w);
+}
+static void poll_read(WSAPOLLFD *p, SOCKET s) {
+    p->fd = s;
+    p->events = POLLRDNORM;
+    p->revents = 0;
+}
+int ksl_udp_wait(ksl_udp_waiter *w, ksl_udp *const *us, uint32_t n, uint8_t *ready, int timeout_ms) {
+    if (!w || n > KSL_UDP_WAIT_MAX || (n && (!us || !ready)))
+        return KSL_ERROR;
+    if (w->cap < 3 * n + 1) {
+        WSAPOLLFD *pf = realloc(w->pf, (3 * (size_t)n + 1) * sizeof *pf);
+        if (!pf)
+            return KSL_ERROR;
+        w->pf = pf;
+        w->cap = 3 * n + 1;
+    }
+    WSAPOLLFD *pf = w->pf;
+    ULONG nf = 0;
+    int count = 0, sliced = 0;
+    poll_read(&pf[nf++], w->wake);
+    for (uint32_t i = 0; i < n; i++) {
+        const ksl_udp *u = us[i];
+        ready[i] = !u || KSL_ALOAD(u->closed) || (u->base && KSL_ALOAD(u->base->closed));
+        if (ready[i]) {
+            count++;
+            continue;
+        }
+        poll_read(&pf[nf++], u->fd);
+        if (u->fd4 != INVALID_SOCKET)
+            poll_read(&pf[nf++], u->fd4);
+        if (u->wake != INVALID_SOCKET)
+            poll_read(&pf[nf++], u->wake);
+        else
+            sliced = 1;
+    }
+    int wait = count ? 0 : timeout_ms;
+    if (sliced && (wait < 0 || wait > WAKE_SLICE_MS))
+        wait = WAKE_SLICE_MS;
+    int r = WSAPoll(pf, nf, wait);
+    if (r < 0)
+        return WSAGetLastError() == WSAEINTR ? count : KSL_ERROR;
+    if (r == 0)
+        return count;
+    if (pf[0].revents) {
+        char d[8];
+        while (recv(w->wake, d, sizeof d, 0) > 0) {
+        }
+    }
+    const WSAPOLLFD *p = pf + 1;
+    for (uint32_t i = 0; i < n; i++) {
+        const ksl_udp *u = us[i];
+        if (ready[i])
+            continue;
+        int any = (p++)->revents;
+        if (u->fd4 != INVALID_SOCKET)
+            any |= (p++)->revents;
+        if (u->wake != INVALID_SOCKET)
+            any |= (p++)->revents;
+        if (any) {
+            ready[i] = 1;
+            count++;
+        }
+    }
+    return count;
 }
 
 /* ---- shutdown and close ---- */

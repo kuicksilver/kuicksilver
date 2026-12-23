@@ -79,7 +79,7 @@ Quoted (§3.4): "it is RECOMMENDED that clients and servers apply the scheduling
 **How it is met.**
 
 - `:protocol webtransport-h3` to a draft-17 or draft-16 server, else `webtransport` with `sec-webtransport-http3-draft02: 1` (the field only on a draft-02 CONNECT)
-- `WT-Available-Protocols` as a Structured Field List, a `WT-Protocol` naming another protocol resets the CONNECT with `WT_ALPN_ERROR` and throws `WebTransportException.Alpn`, one that is no valid Structured Field String is ignored (no protocol selected); parameters are ignored but parsed as RFC 8941 parameters (keys `( lcalpha / "*" ) *( lcalpha / DIGIT / "_" / "-" / "." / "*" )`, values bare items), and a malformed one makes the whole field ignored (mutation review 2026-11-15: any run up to `;`, `,` or whitespace passed as a value, and keys took Unicode letters and digits; the parsers of `Capsule-Protocol`, `priority` and these fields now share one set of Structured Field helpers — `webtransport.WtProtocolsGapTest.negative_malformedParametersInvalidateTheField`, `.negative_malformedAvailableProtocolsAreIgnoredAsAWhole`)
+- `WT-Available-Protocols` as a Structured Field List, a `WT-Protocol` naming another protocol resets the CONNECT with `WT_ALPN_ERROR` and throws `WebTransportException.Alpn`, one that is no valid Structured Field String is ignored (no protocol selected), and so are several `WT-Protocol` lines, on their own each valid or not: RFC 8941 §4.2 "parsers MUST combine all field lines in the same section (header or trailer) that case-insensitively match the field name into one comma-separated field-value", which is then no Item (until 0.3.0 the client took the first line; `webtransport.WebTransportSessionTest.negative_severalWtProtocolLinesAreIgnoredAsAWhole`); parameters are ignored but parsed as RFC 8941 parameters (keys `( lcalpha / "*" ) *( lcalpha / DIGIT / "_" / "-" / "." / "*" )`, values bare items), and a malformed one makes the whole field ignored (mutation review 2026-11-15: any run up to `;`, `,` or whitespace passed as a value, and keys took Unicode letters and digits; the parsers of `Capsule-Protocol`, `priority` and these fields now share one set of Structured Field helpers — `webtransport.WtProtocolsGapTest.negative_malformedParametersInvalidateTheField`, `.negative_malformedAvailableProtocolsAreIgnoredAsAWhole`)
 - a non-2xx → `ConnectRejected`, redirects not followed
 - a caller cancelled before it has the session ends the CONNECT in one of two §6-conformant ways: before the session is set up, RESET_STREAM and STOP_SENDING with `H3_REQUEST_CANCELLED`; once it has started and its end is watched (cancelled as `webTransport` returns), a graceful close as `close(0, "")`: WT_CLOSE_SESSION with code 0 and no reason, then FIN; a setup that fails there for a reason of its own resets the CONNECT with `H3_INTERNAL_ERROR` — `webtransport.WebTransportSessionTest.negative_aCallerCancelledAsTheConnectIsAnsweredResetsTheStream`, `.negative_aCallerCancelledAsItsSessionIsHandedOverCountsItOffOnce`, `.negative_aSessionThatFailsToStartResetsItsConnectStream`, `.negative_aCallerCancelledAsItsSessionIsCountedLeavesTheCountAtZero`
 - the server's accept abandoned after its 200 (its caller cancelled, the session not made) ends the CONNECT the same two ways (RFC 9114 §4.1.1: "When a server abandons a response after partial processing, it SHOULD abort its response stream with the error code H3_REQUEST_CANCELLED"): before its session is made, RESET_STREAM and STOP_SENDING with `H3_REQUEST_CANCELLED`; once it has started, `close(0, "")`; on a connection that is gone, a session made or ending there completes `closed` with the connection's reason — `webtransport.WtAcceptLostConnectionTest.*`
@@ -141,7 +141,11 @@ Original row: draft-ietf-webtrans-http3-16 §4.4, §4.5, §4.7, §6 (session); d
 - application codes 0..2^32-1 mapped into `0x52e4a40fa8db..0x52e5ac983162` skipping GREASE, a peer code outside it reads as `StreamReset(null)`/`StreamStopped(null)`; on a draft-02 session a stream's codes are 0..255 (draft-02 §4.3: "WebTransport application errors for streams are limited to an unsigned 8-bit integer, assuming values between 0x00 and 0xff", mapped into `0x52e4a40fa8db..0x52e4a40fa9e2`): `reset` and `stopSending` above 255 throw IllegalArgumentException, a peer's code above 255 reads as null (`webtransport.WtHeaderlessResetTest.negative_aDraft02StreamCodeAbove255IsNoApplicationCode`, `negative_aDraft02ResetAbove255IsRefused`); a session's close code stays 32-bit (draft-02 §5: "Application Error Code: A 32-bit error code") Open: check on the next Chrome and Firefox rerun how a stream code above 255 behaves on draft-02; no receive shim (owner decision 2026-11-26).
 - datagrams by the session's quarter stream ID, `TooLarge` reports the payload limit
 - the Capsule Protocol on the CONNECT stream (`WT_CLOSE_SESSION` terminal, ≤ 4 + 1024 bytes; `WT_DRAIN_SESSION` empty; the flow-control capsules read with flow control on, [flow-control row](#s5-flow-control), and skipped without it; other types skipped)
-- the session's streams are reset and stopped with `WT_SESSION_GONE`
+- the session's streams are reset and stopped with `WT_SESSION_GONE`, one whose header still waits for the peer's QUIC
+  credit too (reset with what was sent of it: its opening ends with the session;
+  `webtransport.WebTransportCloseTest.negative_aStreamWhoseHeaderWaitsForCreditEndsWithTheSession`,
+  `.negative_aStreamWhoseHeaderWentInPartEndsWithTheSession`); a header the transport takes without waiting still goes
+  whole before the reset (`.aHeaderTheTransportTakesGoesWholeAsTheSessionEnds`)
 - a cancelled `close()` still ends the session completely (the CONNECT is ended in the connection's scope)
 - §6 "the CONNECT stream is closed, either cleanly or abruptly, on either side": the peer's STOP_SENDING for our side of
   it (which our transport answers with RESET_STREAM) ends the session; the capsule reader gets one second for what the
@@ -165,7 +169,8 @@ Original row: draft-ietf-webtrans-http3-16 §4.4, §4.5, §4.7, §6 (session); d
   `.negative_closeCapsuleWithoutFinReadAfterTheDrainGraceKeepsItsCode`,
   `.negative_capsuleReadersEndWithTheLostConnectionByThemselves`)
 - an ended session is no longer referenced by its connection: a peer that opens and closes sessions on one connection
-  grows nothing (`WebTransportRetentionTest.aClosedSessionIsNotHeldByItsConnection`, JVM)
+  grows nothing (`WebTransportRetentionTest.aClosedSessionIsNotHeldByItsConnection`,
+  `.aClosedSessionThatOpenedAndWroteStreamsIsNotHeldByItsConnection`, `.aSessionThatHadItsTurnsIsNotHeldByTheQueue`, JVM)
 - an application that cancels a stream's `output` resets it, one that cancels its `input` stops it, both with code 0
 - `drainRequested` on the peer's drain or a GOAWAY, and on this side's own `drain()` (0.3.0: the sending side's application winds down too; the Ktor client's `closeHttp3Connections()` drains every session, also one whose CONNECT completes after it) — `WebTransportCloseTest.ownDrainSetsBothFlags`, `ClientKillSwitchTest.closeHttp3ConnectionsDrainsWebTransportSessions`, `.webTransportSessionTrackedAfterCloseIsDrained`
 - §4.4 "WebTransport implementations MUST use the RESET_STREAM_AT frame [RESET-STREAM-AT] when resetting a WebTransport data stream, with a Reliable Size set to the size of the WebTransport header on that stream plus any offset provided by the application" (draft-16: "at least the size of the WebTransport header"; the application's offset is `reset(code, reliableOffset)`, [its row](#s4-4-reliable-offset); without one the size is the header's, which meets both): every reset of our sending side of a WebTransport stream (by the application, its cancelled `output`, the session's end, a stream rejected while buffered or one opened as the session closed) is a RESET_STREAM_AT, with the header we wrote as the reliable size (cut by the transport to what was written) or 0 on a stream the peer opened, whose header travels the other way (reliable-stream-reset-11 §4: "a RESET_STREAM_AT frame with this value is logically equivalent to a RESET_STREAM frame"); a session of draft-14 or later exists only with `reset_stream_at` on both sides (SETTINGS row), so the frame always goes; only a draft-02 session (browsers, whose draft predates the frame) may lack it, and the transport then sends the RESET_STREAM of draft-02 (`wtResetUsesResetStreamAtWhenNegotiated`, `draft02SessionWithoutResetStreamAtResetsWithResetStream`)
@@ -195,9 +200,11 @@ unless the peer advertised support using the reset_stream_at transport parameter
 
 **How it is met.**
 
-- `WebTransportSendStream.reset(code, reliableOffset)`: `output` takes no more writes; the bytes written before the call
-  are sent up to `reliableOffset` (under the session's flow control and turns), then RESET_STREAM_AT with Reliable Size
-  = header + `reliableOffset`; an offset beyond the bytes written before the call is cut to them, a negative one is
+- `WebTransportSendStream.reset(code, reliableOffset)`: `output` takes no more writes; the bytes written and flushed
+  before the call are sent up to `reliableOffset` (under the session's flow control and turns), then RESET_STREAM_AT with
+  Reliable Size = header + `reliableOffset`; what a writer has not flushed stays in its own buffer, which the reset does
+  not touch, as the writer may be another coroutine in the middle of a write; an offset beyond the bytes written and
+  flushed before the call is cut to them, a negative one is
   IllegalArgumentException, 0 is `reset(code)`; it goes also when `output` was already closed (its FIN not yet
   acknowledged); sending the reliable bytes may wait indefinitely for the peer's flow-control credit, and the offset is
   never cut on a deadline (that would break the reliability asked for); a later `reset(code)`, or the session's end,
@@ -208,7 +215,17 @@ unless the peer advertised support using the reset_stream_at transport parameter
   reset comes are dropped and the application's code goes unchanged (§4.4 "The error code from a WebTransport stream
   reset MUST be delivered unchanged"; on a session without WebTransport flow control the pump computed a negative
   length there, failed, and reset the stream with code 0); when credit comes after a reset that had to wait, the pump
-  sends up to the offset and no further
+  sends up to the offset and no further, as it asks for the offset again after every wait; the same holds with and without
+  WebTransport flow control and inside a chunk of which a part is sent (the bytes the transport took are counted, not the
+  writes that returned)
+- a write that lost its credit to another stream of the connection between the pump's look at it and the write waits in
+  the transport: a reset that comes then goes once the peer acknowledged the bytes up to the offset, and of that one
+  write bytes beyond the offset may be sent; the Reliable Size is the header plus the offset all the same
+- a later `reset(code, reliableOffset)` takes over from one still waiting with its own code and offset, lower or higher;
+  the bytes between the two offsets are delivered in their place. The waiting reset is either replaced or goes, decided in
+  one step: once the stream stopped at its offset it goes with its own code and offset, and a later reset of either kind,
+  or the session's end, changes nothing (the transport sends one RESET_STREAM_AT per stream); a reset that took over leaves
+  no FIN to be sent before it
 - a session without RESET_STREAM_AT (draft-02; the connection's `reset_stream_at` is not on both sides): an offset above
   0 is IllegalStateException and resets nothing, as RESET_STREAM would not keep the bytes and RESET_STREAM_AT must not go
 - receiving: a stream the peer reset reads the bytes the transport delivered before the reset (the reliable prefix of a
@@ -219,7 +236,7 @@ unless the peer advertised support using the reset_stream_at transport parameter
 
 **Tests that pin it.**
 
-- `webtransport.WtReliableResetTest.*` (`theReliablePrefixReachesThePeerThroughLoss`, `negative_anOffsetBeyondTheWrittenBytesIsCutToThem`, `negative_aNegativeOffsetIsRefused`, `negative_aReliableOffsetWithoutResetStreamAtIsRefused`, `aReliableResetAfterTheFinStillGoes`, `negative_aLaterResetTakesOverAReliableResetWaitingForCredit`, `negative_aReliableResetBelowTheBytesSentKeepsItsCodeWithOutputStillBuffered`, `negative_aReliableResetWhoseBytesWereSentDoesNotWaitForCredit`, `negative_aReliableResetWaitingForCreditSendsNothingBeyondItsOffset`), `webtransport.WtInputTest.aPeerResetFailsTheReadsAfterTheDeliveredBytes`, `.negative_aChunkDeliveredAsTheResetLandsIsReadFirst`
+- `webtransport.WtReliableResetTest.*` (`theReliablePrefixReachesThePeerThroughLoss`, `negative_anOffsetBeyondTheWrittenBytesIsCutToThem`, `negative_aNegativeOffsetIsRefused`, `negative_aReliableOffsetWithoutResetStreamAtIsRefused`, `aReliableResetAfterTheFinStillGoes`, `negative_aLaterResetTakesOverAReliableResetWaitingForCredit`, `negative_aReliableResetBelowTheBytesSentKeepsItsCodeWithOutputStillBuffered`, `negative_aReliableResetWhoseBytesWereSentDoesNotWaitForCredit`, `negative_aReliableResetWaitingForCreditSendsNothingBeyondItsOffset`, `negative_aReliableResetInsideAPartlySentChunkDoesNotWaitForCredit`, `negative_aReliableResetWaitingForQuicCreditSendsNothingBeyondItsOffset`, `negative_aReliableResetWhileThePumpWaitsForCreditStopsInsideTheNextGrant`, `negative_aLaterReliableResetTakesOverWithItsOwnOffset`, `negative_aLaterReliableResetLowersTheOffsetWhileThePumpWaitsForCredit`, `negative_aLaterReliableResetRaisesTheOffsetOfAChunkTakenUnderTheFirst`, `negative_aLaterReliableResetAsThePumpReachesTheFirstOffsetDeliversUpToItsOwn`, `negative_aLaterReliableResetAsThePeerHasTheFirstOffsetDeliversUpToItsOwn`, `negative_aResetAfterThePumpStoppedAtTheOffsetChangesNothing`, `negative_aResetTakingOverLeavesThePumpNoFin`, `negative_aLaterResetKeepsTheBytesSentOfAnUnfinishedChunk`, `negative_aReliableResetDoesNotWaitForTheRestOfAWriteThatLostItsCredit`, `negative_aReliableResetLeavesTheWritersBufferAlone`, `negative_aReliableResetBesideAWriterDeliversAnUnbrokenPrefix`), `webtransport.WtTurnsTest.negative_aStreamThatWantsLessAfterItsWaitWritesNoMore`, `webtransport.WtInputTest.aPeerResetFailsTheReadsAfterTheDeliveredBytes`, `.negative_aChunkDeliveredAsTheResetLandsIsReadFirst`
 
 **Open items.** None.
 
@@ -263,7 +280,11 @@ share of controlled resources; this applies both to sending data and to opening 
   `SETTINGS_WT_MAX_SESSIONS` above 1); draft-02 has none; `Http3Endpoint` refuses settings whose sessions do not fit the
   QUIC limits, and the connection's receive window is kept at the open sessions' combined data limit
 - sending: a stream takes one of the peer's stream credits before it is opened; body bytes take session credit before
-  they are written; a blocked sender sends WT_STREAMS_BLOCKED / WT_DATA_BLOCKED once per limit; credit taken for bytes
+  they are written; a blocked sender sends WT_STREAMS_BLOCKED / WT_DATA_BLOCKED once per limit; while the CONNECT stream
+  takes no capsule, one of each type waits, the latest (a later limit stands for the earlier ones, and §5.6.3 and §5.6.5
+  leave the blocked reports optional), so what waits is bounded however often the limits move
+  (`webtransport.WebTransportFlowControlTest.negative_capsulesWaitingForTheConnectStreamStayOnePerType`,
+  `webtransport.WtCapsulesOutTest.*`); credit taken for bytes
   that never went out comes back by the stream's final size (`QuicStream.sentFinalSize`), and an open that never
   produced a stream the peer sees gives its slot back
 - receiving: every peer stream counts from the moment it reaches its session (accepted or not, and streams rejected

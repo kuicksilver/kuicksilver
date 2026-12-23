@@ -15,6 +15,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -31,10 +32,10 @@ class ConnectionIdTest {
         retire: Long = 0,
         cidByte: Byte = seq.toByte(),
         tokenByte: Byte = 0,
-    ) {
+    ): Boolean {
         val b =
             PacketBuffer.of(ByteArray(8) { cidByte } + ByteArray(16) { tokenByte })
-        ; try {
+        return try {
             m.onNewConnectionId(seq, retire, b, 0, 8, 8)
         } finally {
             b.close()
@@ -516,5 +517,78 @@ class ConnectionIdTest {
             } // each frame retires the previous one; nothing acknowledges our RETIRE frames
         assertEquals(0x09L, e.code)
         assertTrue(seq - 1 >= 32)
+    }
+
+    /**
+     * RFC 9000 section 5.1.2: "Upon receipt of an increased Retire Prior To field, the peer MUST stop using the corresponding connection
+     * IDs and retire them", also in a frame whose ID we know: a peer that sends a lost NEW_CONNECTION_ID again fills in its current
+     * Retire Prior To (quinn, picoquic). Such a frame is no glitch; the same one once more is.
+     */
+    @Test fun aRaisedRetirePriorToInARepeatedFrameRetires() {
+        val m = manager()
+        m.adoptInitialPeerCid(ConnectionId(ByteArray(8)))
+        assertFalse(newCid(m, 1))
+        assertFalse(newCid(m, 1, retire = 1), "the frame changed something")
+        assertEquals(listOf(1L), m.peerSeqsForTest())
+        assertEquals(listOf(0L), m.takeRetireFrames())
+        assertEquals(ConnectionId(ByteArray(8) { 1 }), m.activePeerCid())
+        assertTrue(newCid(m, 1, retire = 1), "a repeat")
+        assertTrue(newCid(m, 1, retire = 0), "section 19.15: a value that does not increase is ignored")
+        assertEquals(listOf(1L), m.peerSeqsForTest())
+        assertTrue(m.takeRetireFrames().isEmpty())
+        assertFalse(newCid(m, 2, retire = 0), "a new ID after it is added")
+        assertEquals(listOf(1L, 2L), m.peerSeqsForTest())
+    }
+
+    /** The same for an ID we retired ourselves meanwhile: the raised value retires what is below it, and the ID is not added again. */
+    @Test fun aRaisedRetirePriorToWithAnIdWeRetiredRetiresWhatIsBelow() {
+        val m = manager()
+        m.adoptInitialPeerCid(ConnectionId(ByteArray(8)))
+        for (seq in 1L..2L) newCid(m, seq)
+        val second = m.takePathPeer()!!
+        assertEquals(1L, second.seq)
+        val third = m.takePathPeer()!!
+        m.releasePathPeer(third)
+        assertEquals(listOf(2L), m.takeRetireFrames())
+        assertFalse(newCid(m, 2, retire = 2), "it raised the value")
+        assertEquals(listOf(0L, 1L), m.takeRetireFrames())
+        assertFalse(m.isActive(second), "a path that holds it takes another")
+        assertEquals(0, m.peerCount)
+    }
+
+    /** A frame that contradicts what we know is refused before its Retire Prior To retires anything. */
+    @Test fun negative_aRaisedRetirePriorToWithAnotherTokenRetiresNothing() {
+        val m = manager()
+        m.adoptInitialPeerCid(ConnectionId(ByteArray(8)))
+        newCid(m, 1, tokenByte = 1)
+        assertFailsWith<QuicWireException> { newCid(m, 1, retire = 1, tokenByte = 2) }
+        assertEquals(listOf(0L, 1L), m.peerSeqsForTest())
+        assertTrue(m.takeRetireFrames().isEmpty())
+    }
+
+    /** On a connection: our packets carry the known ID from then on, the old one is retired, and no glitch token is spent. */
+    @Test fun aRaisedRetirePriorToInARepeatedFrameMovesTheConnectionToThatId() {
+        val p = CorePair()
+        p.use { _ ->
+            assertTrue(p.handshake())
+            assertTrue(p.runUntil(limit = 300.milliseconds) { p.client.peerCidCount >= 4 })
+            val c = p.client
+            assertEquals(0L, c.cids.currentPeer!!.seq)
+            val at = c.cids.peerSeqsForTest().indexOf(1L)
+            val (cid, token) = c.cids.peerTokensForTest()[at]
+            val b = PacketBuffer.of(cid.toByteArray() + token!!)
+            try {
+                c.onNewConnectionId(1, 1, b, 0, cid.length, cid.length)
+            } finally {
+                b.close()
+            }
+            assertEquals(cid, c.remoteCid)
+            assertEquals(0L, c.glitchCounts[0x18])
+            val before = p.server!!.retiredByPeer
+            c.testInjectFrames += 3 to byteArrayOf(0x01) // a PING, so a packet goes out at once with the RETIRE
+            assertTrue(p.runUntil(limit = 300.milliseconds) { p.server!!.retiredByPeer > before }, "the server took the retirement")
+            assertNull(p.closedReason(p.serverEvents))
+            assertNull(p.closedReason(p.clientEvents))
+        }
     }
 }

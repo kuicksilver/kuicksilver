@@ -52,13 +52,14 @@ import io.kuicksilver.ktor.client.h3.H3Pool.Companion.authority
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.bodyChannel
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.headersOf
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
-import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
 import io.kuicksilver.ktor.client.priority
+import io.kuicksilver.ktor.client.requestTarget
+import io.kuicksilver.ktor.client.responseStatusOf
+import io.kuicksilver.ktor.client.sentContent
 import io.kuicksilver.ktor.client.socketTimeoutException
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.statusRepeatOf
-import io.kuicksilver.ktor.client.wirePath
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.client.withSocketTimeout
 import io.kuicksilver.quic.StreamPriority
@@ -200,7 +201,7 @@ private fun localPriority(data: HttpRequestData): StreamPriority =
  * priority as the end-to-end `priority` field (RFC 9218 section 5; the core adds the RFC 7540 signal of section 2.1.1).
  */
 private fun h2Fields(data: HttpRequestData): List<Pair<String, String>> {
-    val fields = headersOf(data, data.body.unwrap()).fields
+    val fields = headersOf(data).fields
     val p = data.priority?.let { PriorityField.format(it) } ?: return fields
     return fields + ("priority" to p)
 }
@@ -232,7 +233,7 @@ internal suspend fun h2Exchange(
 ): HttpResponseData {
     val requestTime = GMTDate()
     val url = data.url
-    val body = data.body.unwrap()
+    val body = data.sentContent()
     // defence in depth: KuicksilverEngine.route refuses such a body before any connection; HTTP/2 has no Upgrade (RFC 9113
     // section 8.6), so never open a stream that would go out as a request without its body
     if (body is OutgoingContent.ProtocolUpgrade) {
@@ -252,7 +253,7 @@ internal suspend fun h2Exchange(
                 data.method.value,
                 url.protocol.name,
                 url.authority(),
-                url.wirePath(data.method),
+                url.requestTarget(data.method),
                 fields,
                 endStream = !hasBody,
                 urgency = local.urgency,
@@ -385,7 +386,7 @@ internal suspend fun h2Exchange(
                 stream.response()
             }
         prefaceWatch?.cancel()
-        val status = HttpStatusCode.fromValue(head.status)
+        val status = responseStatusOf(head.status, head.receivedStatus)
         // the server is not authoritative for the request here (RFC 9110 section 7.4): its answer is dropped, and the catch
         // below gives the stream back (reset with CANCEL when unfinished) before the repeat, which then does not wait for it
         // a 417 to the expectation, while the request can still be sent whole (its content not started, or made anew): it

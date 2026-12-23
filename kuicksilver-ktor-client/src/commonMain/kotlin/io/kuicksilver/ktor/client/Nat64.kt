@@ -273,7 +273,7 @@ internal expect fun platformNat64Prefixes(): List<Pref64>?
  *   global destination and no IPv4 one (or only a link-local one), asked of the system without sending a packet. A
  *   platform that runs 464XLAT has an IPv4 address and route and is not taken for such a network.
  * - The destination ([synthesize]): an IPv4 address is synthesized only when the host has no route to it (a VPN's or a
- *   LAN's IPv4 routes stay in use), never a loopback, link-local, multicast or "this network" address, and never a
+ *   LAN's IPv4 routes stay in use; one from a link-local source is none, as above), never a loopback, link-local, multicast or "this network" address, and never a
  *   non-global one with the Well-Known Prefix (RFC 6052 section 3.1: "The Well-Known Prefix MUST NOT be used to represent
  *   non-global IPv4 addresses"). Without a prefix the address is handed out as it is.
  * - The prefixes: the platform's own where it synthesizes ([platformSynthesize]: Apple's `getaddrinfo` with
@@ -333,11 +333,15 @@ internal class Nat64(
     private fun detect(): Detected {
         detected?.takeIf { clock.elapsedMillis(it.at) < DETECT_MILLIS }?.let { return it }
         val v6 = sourceFor(PROBE_V6)
-        val v4 = sourceFor(PROBE_V4)
         val routableV6 = v6 != null && isGlobalIpv6(v6)
-        val routableV4 = v4 != null && !isLinkLocalOrLoopbackV4(v4)
-        return Detected(routableV6 && !routableV4, v6?.bytes?.copyOf(8)?.toList(), clock.mark()).also { detected = it }
+        return Detected(routableV6 && !hasV4Route(PROBE_V4), v6?.bytes?.copyOf(8)?.toList(), clock.mark()).also { detected = it }
     }
+
+    /**
+     * Whether the host has an IPv4 route to [destination]: a source address for it other than a link-local or loopback one,
+     * which reaches nothing beyond its link (RFC 3927 section 2.7) also when a default route leaves by that interface.
+     */
+    private fun hasV4Route(destination: TcpAddress): Boolean = sourceFor(destination)?.let { !isLinkLocalOrLoopbackV4(it) } ?: false
 
     /** Whether this host is on an IPv6-only network (the heuristic of section 7), as of at most [DETECT_MILLIS] ago. */
     fun ipv6OnlyNetwork(): Boolean = detect().ipv6Only
@@ -351,7 +355,7 @@ internal class Nat64(
         port: Int,
     ): List<TcpAddress> {
         val native = listOf(TcpAddress(v4, port))
-        if (!ipv6OnlyNetwork() || !synthesizable(v4) || sourceFor(TcpAddress(v4, 9)) != null) return native
+        if (!ipv6OnlyNetwork() || !synthesizable(v4) || hasV4Route(TcpAddress(v4, 9))) return native
         val global = isGlobalV4(v4)
         platformSynthesize(v4)?.let { own ->
             // the platform's own synthesis obeys RFC 6052 section 3.1 too: no non-global address under 64:ff9b::/96

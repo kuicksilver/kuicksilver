@@ -95,7 +95,8 @@ public sealed class Http3Exception(
 
         /**
          * True when nothing of the request left this client: it was refused before its HEADERS were written (this client
-         * had sent GOAWAY, the server's GOAWAY was already known, or, for an Extended CONNECT and a WebTransport session,
+         * had sent GOAWAY, the server's GOAWAY was already known, the connection turned out idle past its timeout or
+         * dropped by the server before the request had a stream, or, for an Extended CONNECT and a WebTransport session,
          * the connection had ended or ended before the server's SETTINGS came, which the CONNECT waits for), so its body,
          * if any, was never read and it can be sent again whatever the body and the method. False when the server refused
          * a request it may have received in part.
@@ -127,6 +128,10 @@ public sealed class Http3Exception(
         internal companion object {
             /** This client sent GOAWAY: it issues no new requests (RFC 9114 section 5.2). */
             fun ownGoAway() = RequestNotProcessed(true, true, "request not sent: this client sent GOAWAY")
+
+            /** The connection was idle past its timeout, or the server had dropped it, before the request opened a stream. */
+            fun connectionGone(end: Throwable) =
+                RequestNotProcessed(true, true, "request not sent: the connection had ended (${end.message})")
 
             /** The server's GOAWAY already excludes the request's stream. */
             fun peerGoAway() = RequestNotProcessed(true, true, "request not sent: the server sent GOAWAY")
@@ -199,22 +204,31 @@ public sealed class Http3Exception(
     /**
      * Extended CONNECT answered with a non-2xx [status][Http3Exception.ConnectRejected.status] (RFC 9220 section 3).
      *
-     * @property status the final `:status` the server sent, such as 501 for an unknown protocol.
+     * @property status the final `:status` the server sent, such as 501 for an unknown protocol; 500 for three digits outside
+     *   100..599, an invalid status code (RFC 9110 section 15), which the message then names.
      * @property headers the response fields that came with [status][Http3Exception.ConnectRejected.status].
      */
     public class ConnectRejected private constructor(
         public val status: Int,
         public val headers: Http3Headers,
+        private val received: Int,
         copied: ConnectRejected?,
-    ) : Http3Exception("CONNECT rejected with status $status", copied) {
+    ) : Http3Exception(
+            "CONNECT rejected with status $status" +
+                if (received == status) "" else " (the server sent ${received.toString().padStart(3, '0')})",
+            copied,
+        ) {
         /** Extended CONNECT answered with `status` and `headers`. */
-        public constructor(status: Int, headers: Http3Headers) : this(status, headers, null)
+        public constructor(status: Int, headers: Http3Headers) : this(status, headers, status, null)
+
+        /** The same with the status as [received], which is not `status` when it was invalid. */
+        internal constructor(status: Int, headers: Http3Headers, received: Int) : this(status, headers, received, null)
 
         /**
          * A copy of this exception, for the coroutines stack-trace recovery and for a closed channel, which throws a copy
          * per failed operation: this exception is the copy's cause, so the stack it was created with is still told.
          */
-        override fun createCopy(): ConnectRejected = ConnectRejected(status, headers, this).withSuppressedOf(this)
+        override fun createCopy(): ConnectRejected = ConnectRejected(status, headers, received, this).withSuppressedOf(this)
     }
 
     /** Conversion of transport errors into their HTTP/3 meaning. */

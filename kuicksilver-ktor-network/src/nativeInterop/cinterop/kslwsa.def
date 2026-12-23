@@ -10,6 +10,7 @@ linkerOpts.mingw_x64 = -lws2_32
 ---
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <stdlib.h>
 
 /* WSASocketW flag (winsock2.h of newer SDKs): the handle is not inherited by child processes */
 #ifndef WSA_FLAG_NO_HANDLE_INHERIT
@@ -18,9 +19,11 @@ linkerOpts.mingw_x64 = -lws2_32
 
 /* each function returns what the Winsock call returned and stores in *err the WSAGetLastError() of a failure, 0 otherwise */
 
-/* a TCP socket of family, not inherited by child processes; ~0 (INVALID_SOCKET) on failure */
+/* a TCP socket of family, not inherited by child processes; ~0 (INVALID_SOCKET) on failure. Overlapped, as socket() makes
+   it: a synchronous handle serialises its operations, so a send or receive would wait for the selector's WSAPoll of the
+   same socket to return */
 static inline unsigned long long ksl_wsa_socket(int family, int *err) {
-    SOCKET s = WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_NO_HANDLE_INHERIT);
+    SOCKET s = WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
     *err = s == INVALID_SOCKET ? WSAGetLastError() : 0;
     return (unsigned long long) s;
 }
@@ -116,4 +119,61 @@ static inline int ksl_wsa_connect_state(unsigned long long s, int *err) {
         return -1;
     }
     return 0;
+}
+
+/* a UDP socket on 127.0.0.1 connected to itself: a byte sent wakes a WSAPoll over it, which takes sockets only (no pipe, no
+   event). Connected, it takes datagrams from itself alone, and bound with SO_EXCLUSIVEADDRUSE, so no other local process can
+   fake a wake-up (as ksl_udp_win.c's). ~0 (INVALID_SOCKET) on failure */
+static inline unsigned long long ksl_wsa_wake(int *err) {
+    SOCKET s = WSASocketW(AF_INET, SOCK_DGRAM, IPPROTO_UDP, NULL, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    struct sockaddr_in at;
+    int len = (int) sizeof at;
+    u_long on = 1;
+    BOOL yes = TRUE;
+    *err = 0;
+    if (s == INVALID_SOCKET) {
+        *err = WSAGetLastError();
+        return (unsigned long long) s;
+    }
+    ZeroMemory(&at, sizeof at);
+    at.sin_family = AF_INET;
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *) &yes, sizeof yes) != 0 ||
+        bind(s, (struct sockaddr *) &at, len) != 0 || getsockname(s, (struct sockaddr *) &at, &len) != 0 ||
+        connect(s, (struct sockaddr *) &at, len) != 0 || ioctlsocket(s, FIONBIO, &on) != 0) {
+        *err = WSAGetLastError();
+        closesocket(s);
+        return (unsigned long long) INVALID_SOCKET;
+    }
+    return (unsigned long long) s;
+}
+
+/* WSAPoll over the n sockets of fds (kept as int by the callers), each wanted for 1 (read) and 2 (write). Sets ready of each
+   to 1 (readable), 2 (writable), 4 (hung up), 8 (failed), 16 (no socket), and returns the count of those that are not 0;
+   -1 on failure. n 0, which WSAPoll refuses, only waits */
+static inline int ksl_wsa_poll(const int *fds, const int *wanted, int *ready, int n, int timeout, int *err) {
+    *err = 0;
+    if (n == 0) {
+        Sleep(timeout < 0 ? INFINITE : (DWORD) timeout);
+        return 0;
+    }
+    WSAPOLLFD *p = (WSAPOLLFD *) calloc((size_t) n, sizeof *p);
+    if (!p) {
+        *err = WSAENOBUFS;
+        return -1;
+    }
+    for (int i = 0; i < n; i++) {
+        p[i].fd = (SOCKET) fds[i];
+        p[i].events = (SHORT) ((wanted[i] & 1 ? POLLRDNORM : 0) | (wanted[i] & 2 ? POLLWRNORM : 0));
+        ready[i] = 0;
+    }
+    int r = WSAPoll(p, (ULONG) n, timeout);
+    if (r == SOCKET_ERROR) *err = WSAGetLastError();
+    for (int i = 0; r > 0 && i < n; i++) {
+        SHORT e = p[i].revents;
+        ready[i] = (e & POLLRDNORM ? 1 : 0) | (e & POLLWRNORM ? 2 : 0) | (e & POLLHUP ? 4 : 0) | (e & POLLERR ? 8 : 0) |
+                   (e & POLLNVAL ? 16 : 0);
+    }
+    free(p);
+    return r == SOCKET_ERROR ? -1 : r;
 }

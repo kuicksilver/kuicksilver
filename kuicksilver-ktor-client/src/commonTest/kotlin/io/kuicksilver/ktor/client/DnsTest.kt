@@ -67,6 +67,22 @@ class DnsTest {
             assertEquals(0, asked.load(), "a resolver was asked")
         }
 
+    /**
+     * A host holds only the characters of RFC 3986 `reg-name` (section 3.2.2: unreserved and sub-delims): a control
+     * character, a space or a URI delimiter is refused before any route, so a request line, a Host field and a SOCKS5
+     * domain name carry one name. The message names the character, not the host. An underscore and the like stay legal.
+     */
+    @Test fun negative_aHostWithACharacterNoHostNameHasIsRefused() {
+        val refused = (0..0x20).map { it.toChar() } + "\u007f\"#/<>?@[\\]^`{|}".toList()
+        for (c in refused) {
+            for (host in listOf("a${c}b.test", "a.test$c", "a.test${c}b.test", "${c}a.test")) {
+                val e = assertFailsWith<IOException>("U+${c.code.toString(16)} in a host") { requireOneReading(host) }
+                assertTrue(c == '[' || host !in e.message.orEmpty(), "the message repeats the host: ${e.message}")
+            }
+        }
+        for (host in listOf("my_service", "a_b.test", "web-", "a!$&'()*+,;=~.test", "A.Test")) requireOneReading(host)
+    }
+
     @Test fun negative_aHostWithMoreThanOneReadingIsRefused() {
         for (host in listOf(
             "%31%32%37.0.0.1",

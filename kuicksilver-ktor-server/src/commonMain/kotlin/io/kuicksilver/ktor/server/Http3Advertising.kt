@@ -30,8 +30,8 @@ public enum class Http3Advertising {
      * [Clear], plus: every live HTTP/3 connection gets GOAWAY (RFC 9114 section 5.2; its requests in flight complete, then
      * it closes), and every new QUIC connection is refused at its first Initial (RFC 9000 section 5.2.2: "If a server
      * refuses to accept a new connection, it SHOULD send an Initial packet containing a CONNECTION_CLOSE frame with error
-     * code CONNECTION_REFUSED"; sections 10.2.3 and 20.1), statelessly and before `http3 { endpoint { admission } }`,
-     * unless a hard limit (`http3 { endpoint { maxConnections; maxConnectionsPerIp } }`) drops the Initial first. A client
+     * code CONNECTION_REFUSED"; sections 10.2.3 and 20.1), statelessly and before `http3 { endpoint { admission } }`
+     * (a hard limit, `http3 { endpoint { maxConnections; maxConnectionsPerIp } }`, refuses it the same way). A client
      * that still holds the alternative falls back to TCP at once instead of waiting for a handshake timeout. The UDP socket
      * stays bound, so going back to [On] needs no new bind.
      */

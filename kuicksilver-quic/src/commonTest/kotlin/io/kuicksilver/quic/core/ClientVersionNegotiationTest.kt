@@ -8,9 +8,13 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
 import io.kuicksilver.native.toByteArray
+import io.kuicksilver.quic.CongestionController
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.Ecn
+import io.kuicksilver.quic.IoCapabilities
+import io.kuicksilver.quic.NewReno
+import io.kuicksilver.quic.PathId
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.ksl
@@ -225,6 +229,106 @@ class ClientVersionNegotiationTest {
             feed(p, vn(first, 0x0a0a0a0a))
             assertNull(p.closedReason(p.clientEvents), "the Version Negotiation after a Retry is discarded")
             assertNull(p.client.receivedVnVersions)
+        }
+    }
+
+    /**
+     * The attempt restarted after Version Negotiation has a fresh congestion controller, while its datagrams keep the configured size:
+     * the controller counts in it (RFC 9002 section 7.2: max_datagram_size).
+     */
+    @Test fun theRestartedAttemptsControllerKnowsTheDatagramSize() {
+        val sizes = ArrayList<IntArray>()
+        val p =
+            CorePair(
+                clientQuic =
+                    quicConfig {
+                        versions = listOf(VersionProfile.V2, VersionProfile.V1)
+                        pathMtu { initial = 1400 }
+                        congestionController = {
+                            val size = intArrayOf(1200).also { sizes += it }
+                            val inner = NewReno()
+                            object : CongestionController by inner {
+                                override fun onMtuUpdate(maxDatagramSize: Int) {
+                                    size[0] = maxDatagramSize
+                                    inner.onMtuUpdate(maxDatagramSize)
+                                }
+                            }
+                        }
+                    },
+                crypto = ksl,
+            )
+        var initial = ByteArray(0)
+        p.filterToServer = { _, b ->
+            initial = b
+            false
+        }
+        p.use { _ ->
+            p.client.setPathCapabilities(
+                PathId.Initial,
+                IoCapabilities(ecnSend = false, ecnReceive = false, gsoMaxSegments = 1, gro = false, df = true, batch = 1),
+            )
+            p.step()
+            assertEquals(1400, p.client.path.mtu)
+            val before = sizes.size
+            feed(p, vn(initial, 0x00000001))
+            assertEquals(VersionProfile.V1, p.client.version)
+            assertEquals(before + 1, sizes.size, "a controller of its own")
+            assertEquals(1400, p.client.path.mtu)
+            assertEquals(1400, sizes.last()[0])
+        }
+    }
+
+    /**
+     * RFC 8999 section 6: "An endpoint MUST ignore a packet that contains no Supported Version fields or contains a truncated
+     * Supported Version value." Each such packet is dropped and counted, and the handshake it met goes on.
+     */
+    private fun ignored(malformed: (initial: ByteArray) -> ByteArray) {
+        val p = CorePair(clientQuic = quicConfig { versions = listOf(VersionProfile.V1, VersionProfile.V2) }, crypto = ksl)
+        var fed = false
+        p.filterToServer = { _, b ->
+            if (!fed) {
+                fed = true
+                val dropped = p.client.stats.datagramsDropped
+                feed(p, malformed(b))
+                assertEquals(dropped + 1, p.client.stats.datagramsDropped, "dropped")
+                assertNull(p.client.receivedVnVersions, "not acted on")
+            }
+            true
+        }
+        p.use { _ ->
+            assertTrue(p.handshake(), "client=${p.closedReason(p.clientEvents)} server=${p.closedReason(p.serverEvents)}")
+            assertTrue(fed)
+            assertEquals(VersionProfile.V1, p.client.version, "no restart in another version")
+            assertNull(p.closedReason(p.clientEvents))
+        }
+    }
+
+    @Test fun negative_versionNegotiationWithoutVersionsIsIgnored() = ignored { vn(it) }
+
+    @Test fun negative_versionNegotiationWithATruncatedVersionIsIgnored() {
+        for (extra in 1..3) {
+            ignored { vn(it, 0x0a0a0a0a) + ByteArray(extra) } // no version of ours: it would have ended the attempt
+            ignored { vn(it, VersionProfile.V2.version) + ByteArray(extra) } // one of ours: it would have restarted it
+            ignored { vn(it) + ByteArray(extra) } // nothing but a truncated one
+        }
+    }
+
+    /** An ignored packet uses nothing up: a well-formed Version Negotiation after it is acted on as the first one. */
+    @Test fun aWellFormedVersionNegotiationAfterAnIgnoredOneCounts() {
+        val p = CorePair(clientQuic = quicConfig { versions = listOf(VersionProfile.V2, VersionProfile.V1) }, crypto = ksl)
+        var fed = false
+        p.filterToServer = { _, b ->
+            val first = !fed
+            if (first) {
+                fed = true
+                feed(p, vn(b))
+                feed(p, vn(b, 0x00000001))
+            }
+            !first
+        }
+        p.use { _ ->
+            assertTrue(p.handshake())
+            assertEquals(VersionProfile.V1, p.client.version)
         }
     }
 }

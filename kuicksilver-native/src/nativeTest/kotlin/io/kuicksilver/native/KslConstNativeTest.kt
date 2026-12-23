@@ -61,10 +61,12 @@ import io.kuicksilver.native.cinterop.KSL_GET_ECH_RETRY_CONFIGS
 import io.kuicksilver.native.cinterop.KSL_GET_ECH_STATUS
 import io.kuicksilver.native.cinterop.KSL_GET_EMS
 import io.kuicksilver.native.cinterop.KSL_GET_GROUP
+import io.kuicksilver.native.cinterop.KSL_GET_HANDSHAKE_PLAINTEXT
 import io.kuicksilver.native.cinterop.KSL_GET_KEYLOG
 import io.kuicksilver.native.cinterop.KSL_GET_OCSP_STATUS
 import io.kuicksilver.native.cinterop.KSL_GET_QUIC_PENDING
 import io.kuicksilver.native.cinterop.KSL_GET_QUIC_VERSION
+import io.kuicksilver.native.cinterop.KSL_GET_RECORD_LIMIT_NEAR
 import io.kuicksilver.native.cinterop.KSL_GET_RENEGOTIATION
 import io.kuicksilver.native.cinterop.KSL_GET_SESSION_REUSED
 import io.kuicksilver.native.cinterop.KSL_GET_VERIFY_NAME
@@ -140,6 +142,7 @@ import io.kuicksilver.native.cinterop.KSL_UDP_GET_STATS
 import io.kuicksilver.native.cinterop.KSL_UDP_GET_WAITS
 import io.kuicksilver.native.cinterop.KSL_UDP_GRO
 import io.kuicksilver.native.cinterop.KSL_UDP_GSO
+import io.kuicksilver.native.cinterop.KSL_UDP_INET
 import io.kuicksilver.native.cinterop.KSL_UDP_MAX_BATCH
 import io.kuicksilver.native.cinterop.KSL_UDP_PKTINFO
 import io.kuicksilver.native.cinterop.KSL_UDP_PTB_QUOTE
@@ -147,11 +150,13 @@ import io.kuicksilver.native.cinterop.KSL_UDP_REUSEPORT
 import io.kuicksilver.native.cinterop.KSL_UDP_SPLIT
 import io.kuicksilver.native.cinterop.KSL_UDP_V4_ONLY
 import io.kuicksilver.native.cinterop.KSL_UDP_V6_ONLY
+import io.kuicksilver.native.cinterop.KSL_UDP_WAIT_MAX
 import io.kuicksilver.native.cinterop.KSL_UNREACH_HOST
 import io.kuicksilver.native.cinterop.KSL_UNREACH_PORT
 import io.kuicksilver.native.cinterop.KSL_VERIFY_NONE
 import io.kuicksilver.native.cinterop.KSL_VERIFY_OPENSSL
 import io.kuicksilver.native.cinterop.KSL_VERIFY_PAUSE
+import io.kuicksilver.native.cinterop.KSL_WANT_PEER
 import io.kuicksilver.native.cinterop.KSL_WANT_READ
 import io.kuicksilver.native.cinterop.KSL_WANT_SNI
 import io.kuicksilver.native.cinterop.KSL_WANT_VERIFY
@@ -190,6 +195,7 @@ class KslConstNativeTest {
         pin("WANT_SNI", KslConst.WANT_SNI, KSL_WANT_SNI)
         pin("EOF", KslConst.EOF, KSL_EOF)
         pin("WANT_WRITE", KslConst.WANT_WRITE, KSL_WANT_WRITE)
+        pin("WANT_PEER", KslConst.WANT_PEER, KSL_WANT_PEER)
         pin("ERROR", KslConst.ERROR, KSL_ERROR)
         pin("CLIENT", KslConst.CLIENT, KSL_CLIENT)
         pin("SERVER", KslConst.SERVER, KSL_SERVER)
@@ -253,10 +259,12 @@ class KslConstNativeTest {
         pin("GET_EARLY_DATA", KslConst.GET_EARLY_DATA, KSL_GET_EARLY_DATA)
         pin("GET_QUIC_PENDING", KslConst.GET_QUIC_PENDING, KSL_GET_QUIC_PENDING)
         pin("GET_RENEGOTIATION", KslConst.GET_RENEGOTIATION, KSL_GET_RENEGOTIATION)
+        pin("GET_RECORD_LIMIT_NEAR", KslConst.GET_RECORD_LIMIT_NEAR, KSL_GET_RECORD_LIMIT_NEAR)
         pin("GET_OCSP_STATUS", KslConst.GET_OCSP_STATUS, KSL_GET_OCSP_STATUS)
         pin("GET_GROUP", KslConst.GET_GROUP, KSL_GET_GROUP)
         pin("GET_CERT_COMPRESSION", KslConst.GET_CERT_COMPRESSION, KSL_GET_CERT_COMPRESSION)
         pin("GET_CERT_COMPRESSORS", KslConst.GET_CERT_COMPRESSORS, KSL_GET_CERT_COMPRESSORS)
+        pin("GET_HANDSHAKE_PLAINTEXT", KslConst.GET_HANDSHAKE_PLAINTEXT, KSL_GET_HANDSHAKE_PLAINTEXT)
         pin("SET_SNI", KslConst.SET_SNI, KSL_SET_SNI)
         pin("SET_VERIFY_NAME", KslConst.SET_VERIFY_NAME, KSL_SET_VERIFY_NAME)
         pin("SET_QUIC_VERSION", KslConst.SET_QUIC_VERSION, KSL_SET_QUIC_VERSION)
@@ -301,6 +309,7 @@ class KslConstNativeTest {
         pin("UDP_V4_ONLY", KslConst.UDP_V4_ONLY, KSL_UDP_V4_ONLY)
         pin("UDP_SPLIT", KslConst.UDP_SPLIT, KSL_UDP_SPLIT)
         pin("UDP_V6_ONLY", KslConst.UDP_V6_ONLY, KSL_UDP_V6_ONLY)
+        pin("UDP_INET", KslConst.UDP_INET, KSL_UDP_INET)
         pin("UDP_ADDR_LEN", KslConst.UDP_ADDR_LEN, KSL_UDP_ADDR_LEN)
         pin("DNS_MESSAGE", KslConst.DNS_MESSAGE, KSL_DNS_MESSAGE)
         pin("DNS_RECORDS", KslConst.DNS_RECORDS, KSL_DNS_RECORDS)
@@ -326,6 +335,7 @@ class KslConstNativeTest {
         pin("UDP_GET_WAITS", KslConst.UDP_GET_WAITS, KSL_UDP_GET_WAITS)
         pin("UDP_GET_FD2", KslConst.UDP_GET_FD2, KSL_UDP_GET_FD2)
         pin("UDP_MAX_BATCH", KslConst.UDP_MAX_BATCH, KSL_UDP_MAX_BATCH)
+        pin("UDP_WAIT_MAX", KslConst.UDP_WAIT_MAX, KSL_UDP_WAIT_MAX)
         pin("ICMP_PTB_MAX", KslConst.ICMP_PTB_MAX, KSL_ICMP_PTB_MAX)
         pin("UDP_PTB_QUOTE", KslConst.UDP_PTB_QUOTE, KSL_UDP_PTB_QUOTE)
         pin("UNREACH_PORT", KslConst.UNREACH_PORT, KSL_UNREACH_PORT)

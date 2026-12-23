@@ -9,6 +9,7 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
 import io.kuicksilver.native.toByteArray
+import io.kuicksilver.quic.AdmissionDecision
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.NullCryptoProvider
@@ -222,6 +223,48 @@ class RetryTest {
                 b.close()
             }
             assertFalse(c.retryReceivedForTest, "a Retry with an empty token is dropped (RFC 9000 section 17.2.5.2)")
+            assertNull(p.closed(c))
+        }
+    }
+
+    /**
+     * RFC 9001 section 5.2: the client's Destination Connection ID "could be any length up to 20 bytes, including zero length if the
+     * server sends a Retry packet with a zero-length Source Connection ID field": the Initial keys come from it all the same.
+     */
+    @Test fun retryWithAZeroLengthScidIsAnswered() {
+        val p = EndpointPair(crypto = KslQuicCrypto)
+        p.serverStalled = true // no server packet before the Retry
+        val token = ByteArray(16) { 7 }
+        var answered = 0
+        p.use { _ ->
+            val c = p.connect()
+            p.step()
+            p.filterToServer = { _, b ->
+                val v = PacketHeaderView()
+                val buf = PacketBuffer.of(b)
+                try {
+                    if (PacketHeaderCodec.parse(buf, 0, b.size, 8, v) && v.type == PacketType.Initial) {
+                        // RFC 9000 section 17.2: first byte, version, then the DCID's length; an Initial's token follows both IDs
+                        assertEquals(0, b[5].toInt(), "the Destination Connection ID is the Retry's empty SCID")
+                        assertContentEquals(token, b.copyOfRange(v.tokenOff, v.tokenOff + v.tokenLen))
+                        answered++
+                    }
+                } finally {
+                    buf.close()
+                }
+                true
+            }
+            val b = PacketBuffer.allocate(100)
+            try {
+                val n =
+                    RetryPacket.write(b, VersionProfile.V1, c.localCid, ConnectionId(ByteArray(0)), token, c.odcid, KslQuicCrypto, 0)
+                p.feed(p.client, b.toByteArray(n), p.serverAddr)
+            } finally {
+                b.close()
+            }
+            assertTrue(c.retryReceivedForTest, "the Retry is taken")
+            assertNull(p.closed(c), "and the connection goes on")
+            assertTrue(p.runUntil { answered > 0 }, "a new Initial goes out")
             assertNull(p.closed(c))
         }
     }
@@ -481,6 +524,122 @@ class RetryTest {
             assertIs<QuicException.ConnectionLost.TransportClosed>(r)
             assertEquals(0x0bL, r.code, "INVALID_TOKEN, not a connection with mismatching transport parameters")
             assertEquals(1, p.server.connectionCount, "no connection for a token under another DCID")
+        }
+    }
+
+    /** The client's Initial datagrams that carry a token, copied as they pass to the server. */
+    private fun tokenInitials(p: EndpointPair): List<ByteArray> {
+        val seen = ArrayList<ByteArray>()
+        p.filterToServer = { _, b ->
+            if (isInitial(b)) {
+                val v = PacketHeaderView()
+                val buf = PacketBuffer.of(b)
+                try {
+                    if (PacketHeaderCodec.parse(buf, 0, b.size, 8, v) && v.tokenLen > 0) seen += b.copyOf()
+                } finally {
+                    buf.close()
+                }
+            }
+            true
+        }
+        return seen
+    }
+
+    /**
+     * RFC 9000 section 10.3.2: "the combination of connection ID and static key MUST NOT be used for another connection". The
+     * Retry's SCID becomes the connection's ID, so its token makes one connection: once that one is gone, a copy of its
+     * Initial within the token's lifetime is refused with INVALID_TOKEN (section 8.1.2) and its ID routes nowhere.
+     */
+    @Test fun negative_aRetryTokenMakesOneConnection() {
+        for (freshCid in listOf(false, true)) {
+            val p = EndpointPair(crypto = KslQuicCrypto) { admission = ConnectionAdmission.AlwaysRetry }
+            p.server.testFreshCidAfterRetry = freshCid
+            val copies = tokenInitials(p)
+            p.use { _ ->
+                val started = p.now
+                val c = p.connect()
+                assertTrue(p.confirmed(c), "${p.closed(c)}")
+                val s = p.server.connections().single()
+                val id = s.retryScid!!
+                p.remove(p.client, c)
+                p.remove(p.server, s)
+                val flight = copies.toList()
+                assertTrue(p.now - started < 5.seconds, "well within the token's lifetime")
+                for (b in flight) assertNull(p.feed(p.server, b, p.clientAddr), "a copy makes no connection")
+                assertEquals(0, p.server.connectionCount)
+                assertFalse(p.server.registry.contains(id), "the finished connection's ID is not taken again")
+                assertEquals(0, p.server.slots.total)
+                val answers = p.stateless(p.server)
+                assertEquals(flight.size, answers.size, "each copy is answered")
+                assertTrue(answers.all(::isInitial), "with a CONNECTION_CLOSE, never a second Retry")
+                assertEquals(flight.size.toLong(), p.server.stats.invalidTokens)
+                // the client that comes again is served: it gets a token of its own
+                val again = p.connect()
+                assertTrue(p.confirmed(again), "${p.closed(again)}")
+            }
+        }
+    }
+
+    /**
+     * Only a connection spends the token: an Initial that shows it and is refused (a policy, a full accept queue), or does
+     * not decrypt, leaves it to the client's next one.
+     */
+    @Test fun aRetryTokenIsSpentOnlyByAConnection() {
+        var decision: AdmissionDecision = AdmissionDecision.Drop
+        val p =
+            EndpointPair(crypto = KslQuicCrypto) {
+                admission = ConnectionAdmission { a -> if (a.addressValidated) decision else AdmissionDecision.Retry }
+            }
+        val copies = tokenInitials(p)
+        p.use { _ ->
+            val c = p.connect()
+            assertTrue(p.runUntil(1.seconds) { copies.isNotEmpty() })
+            p.step()
+            val flight = copies.toList()
+            assertEquals(0, p.server.connectionCount, "the policy dropped it")
+            decision = AdmissionDecision.Allow
+            val damaged = flight[0].copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() }
+            assertNull(p.feed(p.server, damaged, p.clientAddr), "does not decrypt")
+            p.server.acceptBacklog = { 1000 }
+            assertNull(p.feed(p.server, flight[0], p.clientAddr), "the accept queue is full")
+            p.server.acceptBacklog = { 0 }
+            val s = assertNotNull(p.feed(p.server, flight[0], p.clientAddr), "the token still makes its connection")
+            assertEquals(s.localCid, s.retryScid)
+            assertEquals(0L, p.server.stats.invalidTokens)
+            p.remove(p.client, c)
+        }
+    }
+
+    /**
+     * A token is remembered at least until it expires, also when the register's halves turn over in between, and by every
+     * loop of a group (they share the register).
+     */
+    @Test fun negative_aSpentRetryTokenIsRememberedUntilItExpires() {
+        val tokens = AddressTokens(KslQuicCrypto, Random(1))
+        try {
+            assertTrue(tokens.retain()) // a second loop
+            val t0 = TimeMark(1_000_000_000L)
+            val client = InetSocketAddress("10.0.0.1", 40000)
+
+            fun nonce(at: TimeMark): Long? {
+                val tok = assertNotNull(tokens.mint(ConnectionId(ByteArray(8) { 1 }), ConnectionId(ByteArray(8) { 2 }), client, 1, t0))
+                val b = PacketBuffer.of(tok)
+                try {
+                    return (tokens.check(b, 0, tok.size, client, 1, at) as? TokenCheck.Valid)?.nonce
+                } finally {
+                    b.close()
+                }
+            }
+            assertTrue(tokens.admitRetryToken(assertNotNull(nonce(t0)), t0), "starts the register's first half")
+            val n = assertNotNull(nonce(t0 + 9.seconds))
+            assertTrue(tokens.admitRetryToken(n, t0 + 9.seconds))
+            for (at in listOf(9.seconds, 10.seconds, 11.seconds, 19.seconds)) {
+                assertFalse(tokens.admitRetryToken(n, t0 + at), "remembered at $at")
+            }
+            assertNull(nonce(t0 + 10.seconds + 1.nanoseconds), "expired by then")
+        } finally {
+            tokens.close()
+            tokens.close()
         }
     }
 

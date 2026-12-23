@@ -27,8 +27,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>119 controls in 45 test classes</summary>
+<details><summary>145 controls in 52 test classes</summary>
 
+- `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`, `negative_limitRefusalsAreRateLimited`, `negative_theHardLimitsRefuseStatelessly`, `negative_theLastPlacesKeepThePolicysRefusal`, `negative_unvalidatedHandshakesGiveTheirPlacesBack`, `negative_unvalidatedHandshakesNeverFillALimit`
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
 - `CidGapsTest`: `negative_allowMultipleIssuesUpToThePeerLimit`, `negative_preferredAddressCidIsAdoptedOnceWithinTheLimit`, `negative_retiredLocalIdsLeaveTheRegistryAtTheCap`, `negative_retirementBacklogBoundary`
@@ -38,13 +39,15 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ConnectionIdRegistryTest`: `negative_removingAConnectionLeavesOthersAndTheTableShrinksAfterAPeak`
 - `ConnectionIdTest`: `negative_retiredIdsThatKeepRoutingNeverExceedTheCap`, `negative_rotationWithAFullRetirementBacklogWaits`
 - `ConnectionInvariantControlsTest`: `negative_aCloseAfterARefusedHeldPacketIsCaught`, `negative_aCountOfOwedResponsesThatDriftedFromTheQueueIsCaught`, `negative_aPathResponseKeptWithAnIdToSendItIsCaught`, `negative_aRefusedHeldPacketIsJudgedApartFromTheReplayAroundIt`, `negative_aResponseKeptOnTheActivePathIsCaught`, `negative_aTokenSpentAfterARefusedHeldPacketIsCaught`, `negative_aTokenSpentInsideTheGateOnARefusalIsCaught`
+- `ConnectionLifetimeTest`: `negative_aConnectionClosedEarlierIsNotWaitedFor`, `negative_aConnectionPastItsLifetimeFinishesItsRequests`
 - `ConnectionSlotsTest`: `negative_sharedLimitsHoldUnderContention`
 - `CryptoLevelTest`: `negative_initialBytesTlsLeftUnreadCloseTheConnectionOnceItReadsHandshake`
+- `DatagramApiTest`: `negative_endedGroupsLeaveNothingOnTheConnection`
 - `DatagramDrainerLatencyJvmTest`: `negative_fourGroupedFloodersDoNotHoldTheLoop`, `negative_fourUngroupedFloodersDoNotHoldTheLoop`, `negative_twoGroupedFloodersDoNotHoldTheLoop`
 - `DatagramFairnessJvmTest`: `negative_aBlackoutEndingJustAfterAProbeLeavesTheOtherGroupItsShare`, `negative_aFloodDuringABlackoutLeavesTheOtherGroupItsShare`
-- `DatagramSendQueueTest`: `negative_aDrainPassIsBoundedByWhatWasAdmitted`
+- `DatagramSendQueueTest`: `negative_aDrainPassIsBoundedByWhatWasAdmitted`, `negative_endedGroupsKeepOnlyWhatWaits`, `negative_sweptGroupsLeaveNothing`
 - `DispatchedGroupTest`: `negative_maxConnectionsHoldsAcrossLoops`, `negative_perIpLimitHoldsAcrossLoops`, `negative_perIpSlotHeldUntilClose`
-- `EndpointCoreTest`: `negative_noSlotKeptWithoutAConnection`, `negative_rttMemoryBoundedAndClientOnly`, `negative_sharedSlotsBoundTheGroup`
+- `EndpointCoreTest`: `negative_noSlotKeptWithoutAConnection`, `negative_rttMemoryBoundedAndClientOnly`, `negative_sharedSlotsBoundTheGroup`, `negative_unvalidatedHandshakesOnEveryLoopLeaveTheLastPlaces`
 - `FlowBlockedTest`: `negative_dataBlockedFloodIsRateLimited`
 - `FrameDispatcherGapsTest`: `negative_datagramWithLengthFieldCountsTheFieldAgainstTheLimit`, `negative_repeatedStreamsBlockedAtTheSameLimitSpendsATokenEach`
 - `GlitchBucketTest`: `negative_forgedShortHeadersFromStrangerSpendNothing`
@@ -61,16 +64,20 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `QuicSniTest`: `negative_aHotSetOfAnswersSurvivesManyOthers`, `negative_answersNeverEvictTheBaseConfigurationsContexts`, `negative_selectionsThatAreNeverAppliedLeakNoContext`, `negative_theAnswerCacheIsBounded`
 - `ReassemblerTest`: `negative_bufferSizesStayWithinOneBufferAtTheBoundOfTheWindow`
 - `RefusalReportTest`: `negative_aFloodOfRefusalsIsBoundedPerSecond`, `negative_anUnknownVersionIsNotReported`, `negative_noListenerKeepsNothing`
+- `ReloadIdentityQuicTest`: `negative_aClosedIdentityFailsOnlyNewHandshakes`
+- `RespondBytesHeapJvmTest`: `negative_largeBytesResponseOverHttp1FitsAHeapWithoutRoomForACopy`, `negative_largeBytesResponseOverHttp3FitsAHeapWithoutRoomForACopy`
 - `ResumptionBackoffTest`: `negative_theHostListIsBounded`
 - `RetiredFinalSizesTest`: `negative_keepsNoMoreThanItsBoundAndForgetsTheOldestFirst`, `negative_removedStreamsAreForgottenAndTheRestKeepTheirAge`, `negative_removingEverythingLeavesAnEmptyRecordThatStillWorks`
 - `SendReleasedTest`: `negative_anUnreadStreamHoldsNothingPastItsCredit`
+- `SendStallTest`: `negative_aCancelledWriteIsNotTimedAnyMore`, `negative_aResponseHeadTheClientTakesNothingOfEndsAtTheBound`, `negative_aTunnelTheClientTakesNothingOfEndsAtTheBound`, `negative_anAnswerOfThisLayerEndsAtTheBound`, `negative_anInterimResponseTheClientTakesNothingOfEndsAtTheBound`, `negative_contentTheClientTakesNothingOfEndsAtTheBound`, `negative_trailersTheClientTakesNothingOfEndAtTheBound`
 - `SentPacketsTest`: `negative_appendingIsAmortizedConstantWork`
 - `ServerH3CallLifecycleTest`: `negative_clientThatOnlyPingsGetsGoAwayWhenIdle`
+- `ServerH3ContentTest`: `negative_aWriterDoesNotRunForAResponseWithoutContent`
 - `ServerQuicLimitsTest`: `negative_perIpLimitOfTwoRefusesTheThirdConnection`
 - `ServerWebSocketCloseOrderTest`: `negative_h3ClientWithoutFinIsStoppedWithNoErrorAfterTheCloseWait`
 - `StreamManagerGapsTest`: `negative_closingOurStreamGrantsThePeerNoStreams`
 - `StreamStateTest`: `negative_repeatedResetRaisesOneEvent`, `negative_theRecordOfRetiredFinalSizesIsBounded`
-- `TlsIncompleteMessageTest`: `negative_aShutdownOverAHeldWriteIsBounded`, `negative_aWriteAfterTheTransportEndedOnAnIncompleteMessageFails`, `negative_aWriteHeldAsTheTransportEndsFails`, `negative_aWriteWaitsForTheRestOfAMessageWithoutRetrying`, `negative_anAlertInsideTheMessageEndsAHeldWrite`, `negative_everyFurtherPieceIsOneMoreTryAtMost`
+- `TlsIncompleteMessageTest`: `negative_aHeldCloseEndsWithTheTransport`, `negative_aHeldCloseIsBounded`, `negative_aShutdownOverAHeldWriteIsBounded`, `negative_aWriteAfterTheTransportEndedOnAnIncompleteMessageFails`, `negative_aWriteHeldAsTheTransportEndsFails`, `negative_aWriteWaitsForTheRestOfAMessageWithoutRetrying`, `negative_anAlertInsideTheMessageEndsAHeldWrite`, `negative_everyFurtherPieceIsOneMoreTryAtMost`
 - `TlsShutdownReleasesTest`: `negative_aFailedAfterSentReleasesTheSession`, `negative_aShutdownCancelledWhileItDrainsReleasesTheSession`, `negative_aShutdownCancelledWhileItWaitsForThePeerReleasesTheSession`, `negative_aShutdownInACancelledCoroutineReleasesTheSession`
 - `TlsWriteFailureTest`: `negative_aFailedWriteEndsAnIdleInput`, `negative_aShutdownAfterAFailedWriteDoesNotWaitForTheApplication`, `negative_whatIsReadAfterAFailedWriteIsBounded`
 - `WtTurnsTest`: `negative_costOverTheQuantumIsRefused`
@@ -79,10 +86,11 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-3"></a>3.3 Forged Retry and tokens
 
-<details><summary>6 controls in 3 test classes</summary>
+<details><summary>8 controls in 4 test classes</summary>
 
 - `LoopGroupTest`: `negative_aTokenOfOneLoopExpiresAtTheSameEdgeOnAnother`, `negative_theLoopsOfAGroupShareOneClockOrigin`
 - `NewTokenTest`: `negative_counterNeverWraps`, `negative_eachTokenKindHasItsOwnKeyAndCounter`, `negative_newTokenFromOtherVersionIsNotAccepted`
+- `RetryTest`: `negative_aRetryTokenMakesOneConnection`, `negative_aSpentRetryTokenIsRememberedUntilItExpires`
 - `TokenStoreTest`: `negative_tokenOfOtherVersionIsNotSent`
 
 </details>
@@ -102,7 +110,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-5"></a>3.5 Tracking by CID and migration
 
-<details><summary>116 controls in 13 test classes</summary>
+<details><summary>119 controls in 13 test classes</summary>
 
 - `ClientMigrationTest`: `negative_serverDisablesActiveMigration`
 - `EndpointCoreTest`: `negative_newServerIdNeverOneAnotherConnectionRoutes`
@@ -115,17 +123,18 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `PathSeenRecentlyTest`: `negative_aRevertToAnAddressHeardJustNowSkipsItsValidation`, `negative_anAddressValidatedJustNowWithNoPacketSinceCountsAsSeenRecently`
 - `PathTest`: `negative_aClientThatChangedItsIdDoesNotEndTheWait`, `negative_aFailedValidationRevertsToTheLastValidatedPeerAddressFromItsOwnLocalAddress`, `negative_aNewPathFailingWhileThePreviousIsValidatedAgainRevertsToIt`, `negative_aPostponedValidationRunsWhenThePathIsActiveAgain`, `negative_aRetirePriorToThatRetiresTheKeptIdEndsTheWait`, `negative_aRevertOnTheSameLocalAddressKeepsOnePathPerPeerAddress`, `negative_aRevertToAPathOnAnotherLocalAddressNeverTakesTheCurrentId`, `negative_aRevertWithEveryPathSlotTakenDoesNotClose`, `negative_aRevertedPathWaitingForAnIdSendsNothingUntilOneArrives`, `negative_aStaleRevertWaitingForAnIdIsNotFailedByAValidationItCannotRun`, `negative_aStrayDatagramThatBuildsNothingRetiresNoPeerId`, `negative_aStrayResponseWaitingForASpareIdLeavesThePathsOwnResponses`, `negative_aStrayResponseWaitingForRetirementRoomLeavesThePathsOwnResponses`, `negative_aSuccessfulRevalidationOfAStaleAddressAllowsTheNextOne`, `negative_aSwitchToAnotherSocketNeverTakesTheIdOfTheOldOne`, `negative_anAddressValidatedLongAgoOnThePreferredSocketIsValidatedAgain`, `negative_anAddressValidatedThroughThePreferredSocketKeepsTheConnectionOnTheOriginalAddress`, `negative_initialThatCompletesNothingDoesNotMoveThePathInsideThePto`, `negative_racedHandshakePacketDoesNotValidateTheSpoofedAddress`, `negative_spoofedAddressKeptFreshFallsBackToTheClientWithinTheValidationTimeout`, `negative_spoofedCopyOfTheCompletingDatagramOnlyDelaysTheHandshake`, `negative_theClientsPacketsWithTheSameIdEndTheWait`, `negative_theFallbackChoiceReservesNoIdForThePathsItPasses`, `negative_theFallbackNeverMovesToThePreferredAddressBeforeTheClientDid`
 - `PreferredAddressTest`: `negative_theCarriedPreferredProbeNeverMovesTheActivePathWithTheIdUsedTowardTheOriginalAddress`, `negative_theMoveToThePreferredAddressNeverTakesTheIdUsedTowardTheOriginalOne`
-- `QuicLbTest`: `negative_configIdSevenRejected`, `negative_encryptedWithoutReservationRejected`, `negative_nonceUnder4Rejected`, `negative_plaintextWithoutReservationRejected`, `negative_reservationFailureGoesUnroutable`, `negative_reservationMustMatchTheNonceSpace`, `negative_sidPlusNonceOver19Rejected`
+- `QuicLbTest`: `negative_aRestartRepeatsNoNonceOfAnyLength`, `negative_aStoredMarkBelowZeroIsRefused`, `negative_configIdSevenRejected`, `negative_encryptedWithoutReservationRejected`, `negative_nonceUnder4Rejected`, `negative_oneReservationServesOneNonceSpace`, `negative_plaintextWithoutReservationRejected`, `negative_reservationFailureGoesUnroutable`, `negative_reservationMustMatchTheNonceSpace`, `negative_sidPlusNonceOver19Rejected`
 - `ZeroRttTest`: `negative_zeroRttFromARebindingAddressLeavesOnePathThere`, `negative_zeroRttFromAnotherAddressWithMigrationOffMakesNoPath`
 
 </details>
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>170 controls in 53 test classes</summary>
+<details><summary>236 controls in 64 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
+- `BlockingTrustManagerJvmTest`: `negative_aCancelledCallerDoesNotWaitForTheTrustManager`
 - `CertificatePemTest`: `negative_certificateWithBytesAfterItFailsOnItsFields`, `negative_parsePemRejectsBytesAfterTheCertificate`
 - `ChainSecurityLevelTest`: `negative_chainTooLongIsUnknownIssuerWithItsAlert`, `negative_platformPathWithGenericAlertsSendsHandshakeFailure`
 - `ClientAlertJdkServerTest`: `negative_aJdkServerReadsTheAlertOfAClientThatRefusesItsCertificate`
@@ -133,10 +142,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ClientHostPinsTest`: `negative_aMismatchFailsOnEveryProtocolNamingTheHostAndTheChain`, `negative_aRedirectMeetsTheNewHostsPins`, `negative_aResumedConnectionIsHeldToThePins`, `negative_aTunnelCarriesTheOriginsPinsAndTheProxyHopItsOwn`, `negative_anAltSvcAlternativeMeetsTheOriginsPins`, `negative_anHttpsRecordTargetMeetsTheOriginsPins`, `negative_coalescingNeedsEqualPins`, `negative_h2CoalescesOnlyHostsWithEqualPins`, `negative_h3CoalescesOnlyHostsWithEqualPins`, `negative_noSpellingOfAPinnedHostEscapesThePins`, `negative_pinsNeverReplaceTheTrust`, `negative_pinsOnTofuOrCustomAreRefused`, `negative_pinsWithAPinnedTrustAreRefused`, `negative_proxyPinsWithAPinnedProxyTrustAreRefused`, `negative_theScopeIsLeafByDefault`, `negative_zeroRttIsHeldToThePins`
 - `ClientTls12JdkServerTest`: `negative_pinsHoldOverTls12`
 - `ClientTls12KslServerTest`: `negative_pinsHoldOverTls12`
+- `DetachedVerifierTest`: `negative_aCallCancelledBeforeItsThreadNeverRuns`, `negative_aCancelledCallerDoesNotWaitForTheVerifier`, `negative_theHandshakeDeadlineDoesNotWaitForTheVerifier`
 - `EngineMainTest`: `negative_clientAuthKeyWithoutTheIdentityFilesRefused`
+- `GivenUpConnectionTest`: `negative_aCallerCancelledAfterTheHandshakeSendsAnAlertWhereItCan`, `negative_aClientsRefusalAfterTheHandshakeNamesItsAlertWhereItCan`, `negative_aContextCancelledAfterTheHandshakeSendsAnAlertWhereItCan`, `negative_aDeadlineThatPassesAfterTheHandshakeSendsAnAlertWhereItCan`, `negative_aFirstContactRefusedAsItIsStoredNamesItsAlertWhereItCan`, `negative_aJobThatEndsWithTheHandshakeSendsAnAlertWhereItCan`, `negative_aRefusalReachesThePeerOverANarrowTransport`, `negative_aServersDeadlineThatPassesAfterTheHandshakeSendsAnAlertWhereItCan`, `negative_aServersRefusalAfterTheHandshakeNamesItsAlertWhereItCan`, `negative_aStoreThatFailsAfterTheHandshakeIsNamedInAnAlertWhereItCan`
+- `GivenUpHandshakeTest`: `negative_aCancelledRetryIsAnsweredWithCloseNotify`, `negative_aClientWhoseServerIsSilentCancelsInOrder`, `negative_aClientWhoseVerifierIsStillAskedSendsAnAlert`, `negative_aContextCancelledWhileTheEndWaitsForRoomEndsTheWait`, `negative_aDeadlineOverARefusalsAlertLeavesTheRefusal`, `negative_aFailureOfThisSideIsNamedInAnAlert`, `negative_aFlightThatWaitsForRoomIsFinishedBeforeTheAlerts`, `negative_aPeerThatEndsItsSideIsAnsweredWithCloseNotify`, `negative_aPeerThatReadsNothingDoesNotHoldTheEnd`, `negative_aPeersAlertNeedsNoAnswerWhenTheDrainBehindItIsCutShort`, `negative_aRetriedHandshakeIsCancelledInOrderOnBothSides`, `negative_aSelectorThatCancelsTheContextCancelsInOrder`, `negative_aServerWhoseClientIsSilentCancelsInOrder`, `negative_aServerWhoseSelectorIsStillAskedCancelsInOrder`, `negative_aServerWhoseTicketsWaitForRoomSendsAnAlertBehindThem`, `negative_aServerWithHalfAClientHelloCancelsInOrder`, `negative_aTls12ClientCancelsInOrderInsideTheServersFlight`, `negative_aTls12ClientThatHasFinishedFailsItsTransport`, `negative_aTls12ServerCancelsInOrderWhileItAwaitsTheKeyExchange`, `negative_aTls13ClientInsideTheServersFlightFailsItsTransport`, `negative_aTls13ServerThatAwaitsTheFinishedFailsItsTransport`
 - `H1CloseNotifyRuleTest`: `negative_aResponseRecordTheClientCannotDecryptEndsWithItsAlertAndAFin`, `negative_aWebSocketCloseThatCannotSendCloseNotifyResetsTheConnection`, `negative_anOrderlyClosePastItsBoundResetsTheConnection`
 - `HandshakeTest`: `negative_serverDefersOneRttUntilFinished`
-- `HostMatchTest`: `negative_commonNameIsNeverUsed`, `negative_dnsNameSpellingAnAddressIsNoIpId`, `negative_ipv4WithLeadingZerosIsNoAddress`, `negative_namesAndAddressesTheLeafDoesNotCarry`, `negative_partialWildcardMatchesNothing`
+- `HostMatchTest`: `negative_aNameOutsideAsciiMatchesNothing`, `negative_commonNameIsNeverUsed`, `negative_dnsNameSpellingAnAddressIsNoIpId`, `negative_ipv4WithLeadingZerosIsNoAddress`, `negative_matchesWhatOpenSslMatches`, `negative_namesAndAddressesTheLeafDoesNotCarry`, `negative_partialWildcardMatchesNothing`
 - `HostNameTest`: `negative_nonAsciiHostRejected`, `negative_sloppyIdentifiersRejected`
 - `HostPinsTest`: `negative_badPatternsAreRefused`, `negative_badPinsAreRefusedWithTheReason`, `negative_hostSpellingsDoNotEscapeThePins`
 - `HttpPairSuite`: `negative_untrustedServerIsRefused`
@@ -144,8 +156,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `JvmTrustTrailingBytesTest`: `negative_jdkVerifierRefusesBytesAfterACertificate`
 - `KqTest`: `negative_untrustedServerFails`
 - `KslSmokeTest`: `negative_derInputWithTrailingBytesIsRefused`
+- `OfflineTrustJvmTest`: `negative_offlineRefusesWhenNoPathPasses`, `negative_offlineRepeatedCertificatesEnd`, `negative_offlineSearchIsBounded`
 - `PlatformBuiltPathJvmTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_jdkRefusalOfAWeakChainIsBadCertificate`, `negative_platformRefusesAWeakIntermediateOnItsPath`
 - `PlatformTrustJvmTest`: `negative_aCertificateTheJdkDoesNotParseIsBadEncoding`
+- `QuicEarlyDataTest`: `negative_aTicketHeldPastSevenDaysIsNotResumed`
 - `QuicHandshakeTest`: `negative_oddTimeCertificateNameMismatchFailsCleanly`
 - `QuicSniApiTest`: `negative_noSniWithoutDefaultIdentityClosesWithMissingExtension`, `negative_selectorFailureClosesWithInternalError`, `negative_unknownNameClosesWithUnrecognizedName`
 - `QuicSniTest`: `negative_overrideClientAuthAndPinsAreInEffect`, `negative_randomSelectorAnswersNeverCrossIdentities`, `negative_ticketIsNotOfferedUnderAnotherName`, `negative_ticketOfOneIdentityIsNotResumedUnderAnother`, `negative_unknownNameEndsWithUnrecognizedName`
@@ -154,9 +168,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ReloadableCaResumptionTest`: `negative_quicTicketFromBeforeCaReloadIsNotResumed`, `negative_tls12TicketFromBeforeCaReloadIsNotResumed`
 - `ReloadableCaTest`: `negative_bundleWithoutAValidCertificateRefused`, `negative_caReissuedOnTheSameKeyVoidsTickets`, `negative_connectionAcceptedBeforeReloadUsesTheBundleOfItsClientHello`, `negative_quicCertificateArrivingAfterReloadIsCheckedAgainstTheNewBundle`, `negative_recheckChecksCaPinsOnTheNewPath`, `negative_recheckRefusesAnAnchorBelowTheSecurityLevel`
 - `ReloadableIdentityTest`: `negative_clientTicketOfAnotherClientIdentityNotResumed`, `negative_reloadRejectsExpiredLeaf`, `negative_reloadRejectsLeafExpiredOnTheClock`, `negative_reloadRejectsLeafNotYetValid`, `negative_ticketIssuedBeforeReloadIsNotResumed`
+- `ResumptionDeadlineTest`: `negative_aVerifierThatNeverAnswersOnResumptionEndsConnectAtTheHandshakeTimeout`, `negative_aVerifierThatNeverAnswersOnResumptionEndsConnectEarlyAtTheHandshakeTimeout`
 - `ServerConfigMappingTest`: `negative_clientAuthWithoutTrustIsRefused`
 - `ServerSniHttp3Test`: `negative_aNameRestrictedToTcpIsNeitherServedNorAdvertisedOverHttp3`, `negative_unknownNameRefusedOverHttp3`
-- `SessionCacheTest`: `negative_dropQuicDropsEveryTicketOfTheNameWithoutVerifying`
+- `SessionCacheTest`: `negative_aTicketEndsAfterSevenDaysOnEitherClock`, `negative_aWallClockSetBackDoesNotKeepATicket`, `negative_dropQuicDropsEveryTicketOfTheNameWithoutVerifying`
 - `test_crypto.c`: `negative_der_input_long_max`, `negative_der_input_trailing_bytes`
 - `test_early.c`: `negative_quic_sni_ticket_not_resumed_under_another_identity`, `negative_session_not_resumed_under_an_sni_its_certificate_does_not_name`, `negative_session_of_another_server_name_is_not_offered`
 - `test_quic.c`: `negative_quic_sni_refusal_sends_the_alert`
@@ -167,12 +182,16 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `TlsConnectionTest`: `negative_aCancelledJobFailsTheInputWithACauseEveryRuntimeKeeps`, `negative_aFailedServerOutputSendsInternalError`, `negative_aJobCancelledBeforeTheReaderPumpRanFailsTheChannelsWithTheCancellation`
 - `TlsDeliveringReadTest`: `negative_aReadAfterTheAbortGetsTheDeliveredBytesThenTheLocalClose`, `negative_aSecondReadChannelIsRefused`, `negative_anAbortUnderABusyRelayDeliversThenThrows`, `negative_connectionInputAfterTheFailureThrows`, `negative_copyToAfterTheFailureThrows`, `negative_copyToLimitAfterTheFailureThrows`, `negative_copyToLimitWaitingAtTheFailureThrows`, `negative_copyToWaitingAtTheFailureThrows`, `negative_discardAfterTheFailureThrows`, `negative_discardWaitingAtTheFailureThrows`, `negative_ktorsOpenReadChannelOnATlsSocketIsRefused`, `negative_peekAfterTheFailureThrows`, `negative_peekWaitingAtTheFailureThrows`, `negative_readAvailableAfterTheFailureThrows`, `negative_readAvailableWaitingAtTheFailureThrows`, `negative_readBlockAfterTheFailureThrows`, `negative_readBlockWaitingAtTheFailureThrows`, `negative_readBufferAfterTheFailureThrows`, `negative_readBufferWaitingAtTheFailureThrows`, `negative_readLineAfterTheFailureThrows`, `negative_readLineWaitingAtTheFailureThrows`, `negative_readRemainingAfterTheFailureThrows`, `negative_readRemainingWaitingAtTheFailureThrows`
 - `TlsFailedStreamTest`: `negative_aCancelledStreamEndsWithInternalError`, `negative_aStreamFailingAsTheCloseBeginsEndsWithInternalError`
-- `TlsRefusalAlertTest`: `negative_aCallerCancelledAfterTheHandshakeFailsTheTransport`, `negative_aClientRefusedByATls12ServerReadsNoCleanEnd`, `negative_aClientRefusedByItsPinGetsBadCertificate`, `negative_aClientRefusedByThePinOfAnSniOverrideGetsBadCertificate`, `negative_aContextCancelledAfterTheHandshakeFailsTheTransport`, `negative_aRefusalWhoseAlertIsCutShortFailsTheTransport`, `negative_aServerRefusedByATls12ClientGetsBadCertificate`, `negative_aServerRefusedByATls13ClientReadsNoCleanEnd`, `negative_aStoreThatFailsAfterTheHandshakeFailsTheTransport`, `negative_genericAlertsHideTheReasonOfALateRefusalToo`
+- `TlsHandshakeFailureCloseTest`: `negative_aCancelledContextClosesWithoutWaitingForThePeer`, `negative_aDeadlineOverThisSidesOwnWorkProtectsItsAlert`
+- `TlsRefusalAlertTest`: `negative_aCallerCancelledAfterTheHandshakeFailsTheTransport`, `negative_aClientRefusedByATls12ServerReadsNoCleanEnd`, `negative_aClientRefusedByItsPinGetsBadCertificate`, `negative_aClientRefusedByThePinOfAnSniOverrideGetsBadCertificate`, `negative_aContextCancelledAfterTheHandshakeFailsTheTransport`, `negative_aContextCancelledWhileTheHandshakeWaitsCancelsInOrder`, `negative_aHandshakeEndedByAnAlertClosesBothTransportsCleanly`, `negative_aRefusalWhoseAlertIsCutShortFailsTheTransport`, `negative_aServerCancelledBeforeTheClientsFinishedFailsTheTransport`, `negative_aServerEndedAfterTheFirstByteOfTheClientHelloCancelsInOrder`, `negative_aServerRefusedByATls12ClientGetsBadCertificate`, `negative_aServerRefusedByATls13ClientReadsNoCleanEnd`, `negative_aServersContextCancelledBeforeTheClientsFinishedFailsTheTransport`, `negative_aServersDeadlineBeforeTheClientsFinishedFailsTheTransport`, `negative_aSessionThatCannotBeBuiltClosesTheTransportBehindItsAlert`, `negative_aSideCancelledDuringTheHandshakeCancelsInOrder`, `negative_aStoreThatFailsAfterTheHandshakeFailsTheTransport`, `negative_genericAlertsHideTheReasonOfALateRefusalToo`
+- `TlsTransportEndTest`: `negative_aReadChannelOpenedAfterTheOutputFailedIsNoLocalClose`, `negative_aWriteAfterTheInputFailedIsNoLocalClose`, `negative_channelsOpenedAfterTheInputFailedAreNoLocalClose`
 - `TlsWriteFailureTest`: `negative_aCancelledTransportInputFailsTheInputWithATlsException`, `negative_aCancelledTransportOutputFailsTheOutput`, `negative_aCancelledTransportOutputMetByTheDrainerFailsBothChannels`, `negative_aTransportCancelledDuringTheHandshakeIsATlsFailure`, `negative_anOutputCancelledUnderHeldInputEndsTheInputWithItsCause`, `negative_anOutputCancelledWithACancellationFailsTheConnection`, `negative_plaintextReceivedBeforeAFailedDrainIsDelivered`, `negative_plaintextReceivedBeforeAFailedWriteIsDelivered`, `negative_whatAServerReceivedBeforeAFailedDrainIsDelivered`
 - `TofuCommitTest`: `negative_tcpStoreThatFailsFailsTheConnection`
+- `TofuOverlapTest`: `negative_aFirstContactWaitsForTheOneBeingStored`, `negative_aStoreThatCannotBeReadAgainFailsTheConnection`, `negative_aTcpConnectionWithAnotherKeyThanTheOneStoredMeanwhileFails`, `negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey`
 - `TofuRuntimeTest`: `negative_aConnectionClosedAtOncePinsItsKeyAndAnotherKeyIsRefused`, `negative_aStoreThatFailsFailsTheConnection`, `negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout`
 - `TrailingBytesVerifyTest`: `negative_aLongerThanMinimalOuterLengthIsRefused`, `negative_applicationVerifierIsNotAskedAboutBytesAfterACertificate`, `negative_platformTrustRefusesBytesAfterACertificate`
 - `TrustConfigTest`: `negative_pinnedOverExpectedNameCustomIsConfigError`
+- `TrustRefusalTest`: `negative_aLeafNotValidYetIsNotYetValidWithItsAlert`, `negative_anExpiredIntermediateIsExpired`, `negative_anExpiredLeafIsExpiredWithItsAlert`, `negative_theSubjectInAMessageChoosesNoReason`
 - `VerificationBoundaryTest`: `negative_aChainIsNotReusedWhenTheVerifierThrows`, `negative_aPlatformVerifierThatThrowsIsARefusal`, `negative_aQuicTicketIsDroppedWhenTheVerifierThrows`, `negative_aSelectorThatThrowsEndsWithInternalError`, `negative_aSelectorsOwnCancellationEndsWithInternalError`, `negative_aStoreThatHangsEndsAtTheHandshakeDeadline`, `negative_aStoreWhoseLookupThrowsIsARefusalWithItsAlert`, `negative_aStoresOwnCancellationFailsTheConnectionAsATlsFailure`, `negative_aVerifierThatHangsOnAResumptionEndsAtTheHandshakeDeadline`, `negative_aVerifierThatThrowsIsARefusalWithItsAlert`, `negative_aVerifierThatThrowsOnAResumptionIsARefusal`, `negative_aVerifiersInnerTimeoutIsARefusalNotACancellation`, `negative_aVerifiersOwnCancellationIsARefusalNotACancellation`, `negative_anErrorFromAVerifierIsARefusal`
 - `VerificationNegativeTest`: `negative_ipLiteralAgainstDnsSan`, `negative_quicServerPinnedClientCertRejected`
 - `WindowsPlatformTrustNetworkTest`: `negative_expiredCertificate`, `negative_selfSigned`, `negative_untrustedRoot`, `negative_wrongHost`
@@ -182,21 +201,22 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6a"></a>3.6a Revoked certificates (RFC 9325 §7.5)
 
-<details><summary>97 controls in 4 test classes</summary>
+<details><summary>99 controls in 4 test classes</summary>
 
 - `OfflineTrustJvmTest`: `negative_offlineStillAsksTheManagerForItsOwnChecks`
 - `RealTrustManagerStapleJvmTest`: `negative_mustStapleLeafWithoutStapleFailsUnderTheJdkTrustManager`, `negative_revokedStapleFailsUnderTheJdkTrustManager`
-- `RevocationTest`: `negative_crlIssuerOutsideThePathFails`, `negative_crlNotCoveringTheLeafFails`, `negative_crlThatDoesNotVerifyFails`, `negative_declinedResumptionTicketCarriesTheNewStaple`, `negative_mustStapleEnforcedOnEveryTrustPath`, `negative_quicSniOverrideStaplesItsOwnResponseOnly`, `negative_quicUnknownRequired`, `negative_requireStapledNeedsKslVerifier`, `negative_responseLimitIsTheCertificateStatusMessage`, `negative_revokedStapleFailsOnThePausePath`, `negative_sniOverrideStaplesItsOwnResponseOnly`, `negative_staplingArgumentsRefused`, `negative_tcpRequiredStapleMissing`, `negative_unsupportedCrlsRefusedWhenTheTrustIsMade`, `negative_verifiersIssuerIsWhatTheStapleIsCheckedAgainst`
+- `RevocationTest`: `negative_aQuicTicketMadeWithoutAStatusRequestIsNotGivenToAnotherPolicy`, `negative_aSessionMadeWithoutAStatusRequestIsNotResumedUnderAnotherPolicy`, `negative_crlIssuerOutsideThePathFails`, `negative_crlNotCoveringTheLeafFails`, `negative_crlThatDoesNotVerifyFails`, `negative_declinedResumptionTicketCarriesTheNewStaple`, `negative_mustStapleEnforcedOnEveryTrustPath`, `negative_quicSniOverrideStaplesItsOwnResponseOnly`, `negative_quicUnknownRequired`, `negative_requireStapledNeedsKslVerifier`, `negative_responseLimitIsTheCertificateStatusMessage`, `negative_revokedStapleFailsOnThePausePath`, `negative_sniOverrideStaplesItsOwnResponseOnly`, `negative_staplingArgumentsRefused`, `negative_tcpRequiredStapleMissing`, `negative_unsupportedCrlsRefusedWhenTheTrustIsMade`, `negative_verifiersIssuerIsWhatTheStapleIsCheckedAgainst`
 - `test_revocation.c`: `negative_attr_crl`, `negative_bad_idp_crl`, `negative_bad_signature`, `negative_ber_indefinite_length`, `negative_cache_after_until`, `negative_cache_other_response`, `negative_cache_responder_expired`, `negative_candidate_not_the_issuer`, `negative_candidate_with_the_leafs_key`, `negative_client_mismatch`, `negative_client_stale`, `negative_client_unauthorized_responder`, `negative_critical_responder`, `negative_crl_anchor_revoked`, `negative_crl_client_revoked`, `negative_crl_intermediate_revoked`, `negative_crl_issuer_outside_path`, `negative_crl_not_covering`, `negative_crl_other_key`, `negative_crl_reverify`, `negative_crl_revoked`, `negative_crl_stale`, `negative_crl_tampered_signature`, `negative_crldp_full_revoked`, `negative_crldp_relative_revoked`, `negative_delta_crl`, `negative_error_status_with_response_bytes`, `negative_future`, `negative_impostor`, `negative_impostor_candidate`, `negative_impostor_first`, `negative_indirect_crl`, `negative_mismatch`, `negative_must_staple`, `negative_must_staple_non_successful`, `negative_must_staple_without_issuer`, `negative_no_next_update_old`, `negative_no_ocsp_signing`, `negative_non_minimal_enumerated`, `negative_non_minimal_length`, `negative_not_an_ocsp_response`, `negative_paused_candidate_revoked`, `negative_paused_impostor_before_the_issuer`, `negative_paused_impostor_candidate`, `negative_paused_impostor_issuer`, `negative_paused_issuer_not_presented`, `negative_paused_must_staple`, `negative_paused_must_staple_without_issuer`, `negative_paused_response_under_another_issuer_key`, `negative_paused_revoked`, `negative_paused_stale`, `negative_reasons_crl`, `negative_required_missing`, `negative_required_non_successful`, `negative_required_unknown`, `negative_required_without_issuer`, `negative_responder_bounds_until`, `negative_responder_expired`, `negative_responder_not_named`, `negative_revoked`, `negative_revoked_responder`, `negative_self_signed`, `negative_self_signed_twice`, `negative_server_foreign`, `negative_server_stale`, `negative_stale`, `negative_successful_revoked_still_fails`, `negative_successful_without_bytes`, `negative_trailing`, `negative_trailing_byte`, `negative_truncated`, `negative_try_later`, `negative_unauthorized`, `negative_undecodable_staple`, `negative_undefined_status_99`, `negative_unused_status_4`, `negative_userca_crl`, `negative_weak_responder`, `negative_wrong_issuer`
 
 </details>
 
 ## <a id="s3-7"></a>3.7 Key leakage
 
-<details><summary>22 controls in 15 test classes</summary>
+<details><summary>23 controls in 16 test classes</summary>
 
 - `ChatTest`: `negative_sampleIdentityOnlyOnLoopback`
 - `ClientCaFileWatcherTest`: `negative_fileWithPrivateKeyOrDamagedRefused`, `negative_privateKeyMessageNamesTheCaFile`
+- `ConnectorReloadInheritanceTest`: `negative_anInheritedChainFileWithTheKeyIsRefusedOnceWatched`
 - `IdentityFileWatcherTest`: `negative_chainFileWithPrivateKeyRefused`, `negative_watcherNeverLogsKeyMaterial`
 - `KeylogFileNoNioTest`: `negative_keylogFileWithoutNioIsRefused`
 - `KslCryptoTest`: `negative_lbKeyClosedOrMisused`, `negative_lbKeySourceArrayWiped`, `negative_malformedEcdsaSignatureVerifiesFalse`
@@ -215,9 +235,9 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-8"></a>3.8 0-RTT and replay
 
-<details><summary>21 controls in 13 test classes</summary>
+<details><summary>26 controls in 14 test classes</summary>
 
-- `EarlyDataTest`: `negative_qpackCapacityChangedAfter0RttIsDecoderStreamError`, `negative_settingsIncompatibleWithTheStoredOnesAreSettingsError`, `negative_webTransportFlowControlLoweredAfter0RttIsSettingsError`
+- `EarlyDataTest`: `negative_everyUnsafeEarlyRequestIsGated`, `negative_qpackCapacityChangedAfter0RttIsDecoderStreamError`, `negative_settingsIncompatibleWithTheStoredOnesAreSettingsError`, `negative_webTransportFlowControlLoweredAfter0RttIsSettingsError`
 - `QuicEarlyDataTest`: `negative_renewedTicketWithoutEarlyDataCarriesNo0Rtt`
 - `QuicSniApiTest`: `negative_zeroRttRejectedUnderAnotherIdentity`
 - `QuicSniTest`: `negative_overrideWithClientCertificatesGetsNoTicketsAndNo0Rtt`
@@ -227,21 +247,22 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `StoredSettingsTest`: `negative_aDefaultTheServerNowRestrictsIsIncompatible`, `negative_lowerChangedOrOmittedIsIncompatible`, `negative_qpackCapacityChangeIsDecoderStreamErrorOthersSettingsError`
 - `test_early.c`: `negative_quic_early_data_rejected_after_hello_retry_request`, `negative_quic_renewed_ticket_without_early_data_refuses_0rtt`, `negative_quic_sni_override_without_early_data_refuses_0rtt`, `negative_session_set_again_drops_the_early_copy`
 - `WebTransportFlowControlTest`: `negative_serverTicketsBindTheFlowControlValues`
+- `ZeroRttApiTest`: `negative_earlyDataOfACancelledReaderSaysSo`, `negative_earlyDataReadBeforeItsEventSaysSo`, `negative_everyStreamWithEarlyDataSaysSo`
 - `ZeroRttInvariantControlsTest`: `negative_serverProcessingRejectedZeroRttIsCaught`
 - `ZeroRttReplayRegisterTest`: `negative_noReplayGetsThroughAGrowth`, `negative_replayAcrossRotationAfterIdleStripeRefused`
-- `ZeroRttTest`: `negative_resetStreamAtIsPartOfTheEarlyDataContext`
+- `ZeroRttTest`: `negative_resetStreamAtIsPartOfTheEarlyDataContext`, `negative_zeroRttWaitsForTheFreshStartsWindow`
 
 </details>
 
 ## <a id="s3-9"></a>3.9 Version and protocol downgrade
 
-<details><summary>27 controls in 16 test classes</summary>
+<details><summary>29 controls in 16 test classes</summary>
 
 - `CioToServerTlsTest`: `negative_tls12OnlyClientGetsProtocolVersionAlert`
 - `ClientTls12DowngradeTest`: `negative_tls13OnlyClientNeverSpeaksTls12`
 - `ClientTls12KslServerTest`: `negative_tls12ServerWithoutEmsIsRefused`
 - `ClientVersionLatchTest`: `negative_aSpoofedInitialOfTheOriginalVersionDoesNotSwitchBack`, `negative_anInitialThatFailsToDecryptChangesNoVersion`
-- `ClientVersionNegotiationTest`: `negative_secondVnIgnored`, `negative_theRestartedAttemptPresentsNoTokenOfTheFirstVersion`, `negative_versionNegotiationAfterRetryIgnored`
+- `ClientVersionNegotiationTest`: `negative_secondVnIgnored`, `negative_theRestartedAttemptPresentsNoTokenOfTheFirstVersion`, `negative_versionNegotiationAfterRetryIgnored`, `negative_versionNegotiationWithATruncatedVersionIsIgnored`, `negative_versionNegotiationWithoutVersionsIsIgnored`
 - `ConnectionCoreHandshakeGapsTest`: `negative_versionNegotiationAfterAServerPacketIsIgnored`
 - `EndpointCoreTest`: `negative_aServerConnectionIgnoresVersionNegotiation`
 - `KeyExchangeGroupsCoreTest`: `negative_noCommonGroupCloses0x0128`
@@ -258,18 +279,19 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-10"></a>3.10 Parsing errors and memory
 
-<details><summary>78 controls in 32 test classes</summary>
+<details><summary>81 controls in 33 test classes</summary>
 
 - `AckTrackerTest`: `negative_packetAtTheAcknowledgedAckFloorIsADuplicate`
 - `AlpnExtensionAlertTest`: `negative_aMalformedAlpnExtensionIsDecodeErrorWithOrWithoutTheFallback`
 - `CertificatePemTest`: `negative_derLengthPastIntMaxIsMalformed`
 - `CidGapsTest`: `negative_retireConnectionIdChecks`, `negative_sequenceNumberReusedForAnotherIdIsProtocolViolation`
-- `ConnectionIdTest`: `negative_newCidFromZeroLengthCidPeer`, `negative_newCidRepeatingAnIdItRetiresIsProtocolViolation`, `negative_newCidRepeatingTheHandshakeIdIsProtocolViolation`, `negative_newCidSameIdOtherSequenceIsProtocolViolation`, `negative_newCidSameSequenceOtherTokenIsProtocolViolation`, `negative_retireOfIssuedButUnsentId`, `negative_retireOfThePacketsOwnDcidIsProtocolViolation`
+- `ConnectionIdTest`: `negative_aRaisedRetirePriorToWithAnotherTokenRetiresNothing`, `negative_newCidFromZeroLengthCidPeer`, `negative_newCidRepeatingAnIdItRetiresIsProtocolViolation`, `negative_newCidRepeatingTheHandshakeIdIsProtocolViolation`, `negative_newCidSameIdOtherSequenceIsProtocolViolation`, `negative_newCidSameSequenceOtherTokenIsProtocolViolation`, `negative_retireOfIssuedButUnsentId`, `negative_retireOfThePacketsOwnDcidIsProtocolViolation`
 - `DrainingSendsNothingTest`: `negative_heldPacketsBehindAReplayedCloseAreNotProcessed`
 - `EndpointCoreTest`: `negative_lengthMismatchWithEndpointRejected`
 - `FlowControlTest`: `negative_aCreditNearTheEndOfTheVarintRangeIsClamped`, `negative_floorAndConnectionWindowRaisesAreClampedToo`
 - `FrameCodecTest`: `negative_ackRangeLengthBelowZeroIsFrameEncodingError`, `negative_cryptoAndStreamEndAtMostTwoPow62Minus1`, `negative_emptyNewTokenIsFrameEncodingError`, `negative_nonMinimalFrameTypeIsProtocolViolation`, `negative_retireConnectionIdInZeroRttIsProtocolViolation`, `negative_streamsBlockedAbove2Pow60`, `negative_truncatedNewConnectionIdIsFrameEncodingError`
 - `KeyPhaseOrderingTest`: `negative_ackOfNewPhaseCarriedWithOldKeys`, `negative_afterOwnUpdateNewPhaseBelowOldPacket`, `negative_afterOwnUpdateOldPacketAboveNewPhaseIsNotOpenedWithOldKeys`, `negative_currentPhaseLoweredBelowAnOldPacket`, `negative_newPhaseBelowReorderedPreviousPhasePacket`, `negative_previousKeyBelowAnOlderGeneration`, `negative_samePacketNumberUnderNewerKeys`
+- `KslArgumentsTest`: `negative_aNameWithANulIsNotLookedUp`, `negative_aStringWithANulIsRefused`
 - `KslSmokeTest`: `negative_packetProtectionBoundsDoNotOverflow`, `negative_tcpArrayBoundsChecked`
 - `LeftAddressIdsTest`: `negative_lookupLongerThanAnIdIsRejected`
 - `LifecycleTest`: `negative_closingConnectionProcessesOnlyConnectionClose`, `negative_framesBehindTheClosingFrameAreNotApplied`, `negative_packetsBehindTheClosingPacketAreNotProcessed`
@@ -355,7 +377,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-16"></a>3.16 PMTUD and ICMP (RFC 8899 §8)
 
-<details><summary>61 controls in 10 test classes</summary>
+<details><summary>67 controls in 12 test classes</summary>
 
 - `PathGapsTest`: `negative_packetTooBigQuoteValidation`
 - `PathMtuRefusedTest`: `negative_aRefusalAtOrBelow1200EndsTheClientConnection`, `negative_aRefusalForTheMappedSpellingOfThePeerEndsTheConnection`, `negative_aRefusalOnAProbedPathClosesThatPathOnly`, `negative_aRefusalOnTheServersSocketEndsThatConnectionOnly`, `negative_aRefusedStatelessSendDoesNotEndTheNextConnection`, `negative_aSkippedSlotIsTakenEvenWhenTheSendThrows`
@@ -364,15 +386,17 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `PmtudStartResumptionTest`: `negative_aClientZeroRttStartAboveTheLinkFallsBackAlthoughEveryPacketIsSmall`, `negative_aServerStartAboveTheLinkFallsBackOnAResumedHandshake`, `negative_randomStartsWithResumptionAndZeroRttNeverBreakTheHandshake`, `negative_zeroRttStaysWithinTheRememberedMaxUdpPayloadSize`
 - `PmtudStartTest`: `negative_aClientStartThePathCannotCarryFallsBackTo1200DuringTheHandshake`, `negative_aMoveToANarrowerRouteFallsBackAndANewAddressStartsAt1200`, `negative_aServerStartAboveTheClientsLimitIsClampedFromItsFirstDatagram`, `negative_aServerStartTheClientsPathCannotCarryFallsBackTo1200`, `negative_aSlowFirstAnswerIsNoBlackHole`, `negative_aStartAboveThePeersLimitComesDownWhenItsParametersArrive`, `negative_aStartThatStopsPassingLaterFallsBackTo1200`, `negative_anAckInOneSpaceDoesNotResetAnotherSpacesBlackHoleVerdict`, `negative_bothEndsStartingAboveTheLinkStillHandshakeWithinTheTimeout`, `negative_randomStartsAndLinksNeverBreakTheConnection`, `negative_withPmtudOffAFallBackProbesOnlyUpToTheStartAgain`, `negative_withoutDfTheStartStaysAt1200`
 - `PmtudTest`: `negative_aLateAckOfAProbeSentBeforeABlackHoleVerdictRaisesNothing`, `negative_losingDfDropsTheMtuTo1200`
+- `PreferredSocketRefusalTest`: `negative_aRefusalOnThePreferredSocketEndsTheConnectionThatMovedThere`, `negative_aRefusalTowardsTheHandshakeTimeCandidateDropsIt`, `negative_aRefusalWhileTheClientIsValidatedThereGivesThatPathUp`, `negative_aRefusedProbeOfThePreferredAddressIsGivenUp`, `negative_noDontFragmentOnThePreferredSocketEndsTheConnectionThatMovedThere`
 - `test_icmp.c`: `negative_icmpBufferTooSmall`, `negative_icmpFamiliesDiffer`, `negative_icmpIpv4MtuBelow68`, `negative_icmpIpv6MtuBelow1280`, `negative_icmpMtuNotBelowTheDatagram`, `negative_icmpNoBuffer`, `negative_icmpNoPayload`, `negative_icmpPayloadAboveUdpLimit`, `negative_icmpUnknownFamily`
 - `test_udp.c`: `negative_udp_df_fallback_halves_carried`, `negative_udp_df_fallback_split_asked`, `negative_udp_df_fallback_split_explicit_port_held`, `negative_udp_df_fallback_split_joins_no_reuse_group`, `negative_udp_df_fallback_transient`, `negative_udp_df_fallback_v4_only`, `negative_udp_df_fallback_v6_only`, `negative_udp_fd_df_probe_mapped`, `negative_udp_gso_refused_itself_is_withdrawn`, `negative_udp_recv_own_error_fails`, `negative_udp_recv_refused_for_good_fails`
 - `test_udp_win.c`: `negative_udp_win_df_fallback_socket_resources`, `negative_udp_win_df_fallback_transient`
+- `WildcardIpv4OnlyTest`: `negative_thePortableSocketWithoutDfIsRefused`
 
 </details>
 
 ## <a id="s3-17"></a>3.17 HTTP/3 and QPACK (RFC 9114 §10, RFC 9204 §7)
 
-<details><summary>144 controls in 46 test classes</summary>
+<details><summary>151 controls in 49 test classes</summary>
 
 - `BodyCancelTest`: `negative_aCancelledResponsePumpFailsTheBodyWithAKeptCause`
 - `CapsuleGapTest`: `negative_capsuleExactlyAtTheCeiling`
@@ -382,10 +406,11 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ContentLengthTest`: `negative_onlyDigitsAreALength`
 - `DatagramGapTest`: `negative_quarterStreamIdOf2To60IsDatagramError`, `negative_quarterStreamIdOf2To60Minus1IsIdErrorNotDatagramError`
 - `EarlyDataTest`: `negative_acceptedZeroRttLeavesNoHeaderState`, `negative_encoderInstructionsForADroppedGenerationFailTheConnection`
-- `ExtendedConnectTest`: `negative_connectProtocolMustBeAToken`, `negative_connectRequestWithTrailersIsRefused`, `negative_serverTrailersOnAnEstablishedTunnelAreRefused`
+- `ExtendedConnectTest`: `negative_aContentLengthThatIsNoLengthFailsACapsuleTunnel`, `negative_aContentLengthThatIsNoLengthFailsARefusedConnect`, `negative_connectProtocolMustBeAToken`, `negative_connectRequestWithTrailersIsRefused`, `negative_serverTrailersOnAnEstablishedTunnelAreRefused`
 - `FrameGapTest`: `negative_priorityUpdateOfEitherTypeOnARequestStream`, `negative_pushPromiseOnTheControlStream`
 - `FrameRulesTest`: `negative_misplacedWtStreamTakesTheCodeOfTheDraft`
 - `GoAwayTest`: `negative_anUnstartedStreamBelowTheGoAwayIdIsRejectedAtTheHeaderDeadline`
+- `H2ExtendedConnectTest`: `negative_aContentLengthThatIsNoLengthFailsARefusedConnect`
 - `H3DatagramTest`: `negative_datagramBeyondTheStreamLimitIsIdErrorOnTheClient`, `negative_datagramBeyondTheStreamLimitIsIdErrorOnTheServer`, `negative_datagramForAGetAbortsItsStreamOnTheClient`, `negative_datagramForAGetAbortsItsStreamOnTheServer`, `negative_datagramForAWebSocketStreamAbortsItOnTheClient`, `negative_datagramForAWebSocketStreamAbortsItOnTheServer`
 - `HeaderBudgetTest`: `negative_aReservationAboveTheCapacityIsRefused`, `negative_abandonedWaiterLeavesTheLineWithItsReason`, `negative_cancelledWaiterLeavesTheLine`, `negative_connectionEndEndsTheWait`, `negative_grantedThenCancelledReturnsTheReservation`
 - `HeaderLimitsTest`: `negative_aStalledTypeIsNeverStoppedWhileItMayBeACriticalStream`, `negative_aStalledTypeThatCannotBeCriticalIsStopped`, `negative_emptyDataFloodInAResponseIsExcessiveLoad`, `negative_onlyAsManyStalledStreamsAsCriticalTypesAreMissingAreSpared`, `negative_requestHeadsThatNeverCompleteAreRejected`, `negative_responseHeadThatNeverCompletesCancelsTheRequest`, `negative_trailersThatNeverCompleteCancelTheRequest`, `negative_trailersWaitingForTheBudgetStayInTheWindow`, `negative_unfinishedRequestHeadsHoldNoMoreThanTheBudget`, `negative_unfinishedResponseHeadsHoldNoMoreThanTheBudget`, `negative_unidirectionalStreamWithoutItsTypeIsStopped`, `negative_webTransportHeadsThatNeverCompleteAreRejected`, `negative_webTransportUnidirectionalStreamWithoutItsSessionIdIsStopped`
@@ -399,18 +424,20 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `RapidResetTest`: `negative_aStopThatEmptiesTheBudgetAsTheResponseCompletesStillClosesTheConnection`
 - `RequestFramesTest`: `negative_headersLengthAboveIntRangeIsTooLarge`
 - `RequestTest`: `negative_clientNeverSendsRequestRejected`, `negative_contentLengthWhereNoneIsAllowedIsRefused`, `negative_endlessInformationalIsExcessiveLoad`, `negative_receivedFailsWithAResetBody`, `negative_requestContentMustMatchItsContentLength`, `negative_responseContentMustMatchItsContentLength`
+- `SentFieldsTest`: `negative_onlyDigitsAreALength`
 - `ServerFieldCountTest`: `negative_h3HeaderSectionOverTheFieldLimitGets431`
 - `ServerH3Test`: `negative_unfinishedRequestHeadIsRejectedAtTheRequestHeadDeadline`
 - `ServerWebSocketH3Test`: `negative_capsuleRequestBreakingSection32Gets400`
 - `ServerWebTransportTest`: `negative_aClientThatStopsTheConnectStreamDoesNotEndTheSessionCleanly`, `negative_aSessionCutBeforeItsCloseFailsItsCall`, `negative_capsuleRuleBreakingSessionRequestReports400`, `negative_foreignOriginIs403`, `negative_opaqueOriginIs403`, `negative_plainRouteCannotFakeASession`
 - `SessionStartTest`: `negative_zeroDeadlineStillEndsAPeerWithoutUniStreamCredit`
 - `TokenGapTest`: `negative_methodTokenRangeEdges`, `negative_priorityTokenRangeEdges`
-- `WebTransportCloseTest`: `negative_closeReasonInvalidUtf8IsMessageError`, `negative_drainWithValueIsMessageError`
+- `WebTransportCloseTest`: `negative_aGivenUpOpeningWhoseHeaderWaitsForCreditEndsWithTheSession`, `negative_aStreamWhoseHeaderWentInPartEndsWithTheSession`, `negative_aUniStreamWhoseHeaderWaitsForCreditEndsWithTheSession`, `negative_anOpeningWhoseHeaderWaitsEndsWithTheConnection`, `negative_closeReasonInvalidUtf8IsMessageError`, `negative_drainWithValueIsMessageError`
 - `WebTransportFlowControlTest`: `negative_aFlowControlCloseLeavesNoReaderOfTheSessionInTheDrainers`, `negative_aStreamStoppedBeforeItsReaderRanGivesItsCreditBack`, `negative_awaitContentOfIdleOpenStreamsGivesCreditBack`, `negative_bidiStreamBeyondTheLimitClosesTheSession`, `negative_cleanlyEndedStreamsGiveCreditBackUnread`, `negative_dataBeyondTheLimitClosesTheSession`, `negative_dataOneByteBeyondTheLimitClosesTheSession`, `negative_dataSpreadOverStreamsBeyondTheLimitClosesTheSession`, `negative_draft17FirstLimitCapsuleMustExceedTheInitialSetting`, `negative_exactReadsOfAnOpenStreamGiveCreditBack`, `negative_exactReadsOfEndedStreamsGiveCreditBack`, `negative_exactReadsOfIdleOpenStreamsGiveCreditBack`, `negative_malformedFlowControlCapsule`, `negative_resetStreamBeyondTheLimitClosesTheSession`, `negative_resumedSettingsThatLowerFlowControlAreIncompatible`, `negative_serverAtItsLimitRefusesUnprocessed`, `negative_streamBeyondTheLimitClosesTheSession`, `negative_streamsRejectedBeforeTheSessionBeyondItsLimitCloseIt`, `negative_unreadBytesWithoutFinBeyondTheLimitCloseTheSession`, `negative_wtMaxDataThatDoesNotIncreaseClosesTheSession`, `negative_wtMaxDataThatLowersClosesTheSession`, `negative_wtMaxStreamDataIsASessionError`, `negative_wtMaxStreamsBeyond2To60ClosesTheSession`, `negative_wtMaxStreamsThatDoesNotIncreaseClosesTheSession`, `negative_wtStreamDataBlockedIsASessionError`, `negative_wtStreamsBlockedBeyond2To60ClosesTheSession`
 - `WebTransportServerSessionsTest`: `negative_secondSessionWithoutTheClientsFlowControlIsRefused`, `negative_secondSessionWithoutTheServersFlowControlIsRefused`
 - `WebTransportSessionTest`: `negative_acceptWithoutClientDatagramsIs400`, `negative_acceptWithoutClientResetStreamAtIsMalformed`, `negative_capsuleIncompatibleRequestIs400`, `negative_clientRefusesSecondSessionWithoutFlowControl`, `negative_draft02FormConnectOnANewerDraftIsMalformed`, `negative_draft16And02ClientWithoutResetStreamAtIsMalformedInDraft02FormToo`, `negative_draft16ConnectWithoutResetStreamAtIsMalformedEvenWithDraft02Offered`, `negative_secondSessionRejected`, `negative_unansweredConnectTimesOut`, `negative_wtProtocolOutsideOfferIsAlpnError`
 - `WebTransportSettingsTest`: `negative_draft02SettingAboveOneIsSettingsError`, `negative_wtEnabledAboveOneIsSettingsError`
 - `WebTransportStreamsTest`: `negative_codesAbove32BitsRefused`
+- `WtCapsulesOutTest`: `negative_oneCapsulePerTypeWaitsHoweverManyArePut`
 - `WtDraftVersionsTest`: `negative_clientWithoutWtSettingAndTheOlderTokenIsMalformed`, `negative_draft17SettingAboveOneFromTheServerIsSettingsError`, `negative_misplacedWtStreamSignalIsTheCodeOfTheConnectionsDraft`, `negative_tokenOfAnotherDraftIsMalformed`
 - `WtErrorCodesTest`: `negative_closeCapsuleMalformed`
 - `WtFailedEndTest`: `negative_aClientSessionBrokenByTheServerGivesItsSlotBack`, `negative_aPeerThatIgnoresOurStopSendingStillGivesTheSlotBack`, `negative_aServerSessionBrokenByTheClientGivesItsSlotBack`
@@ -441,18 +468,20 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-19"></a>3.19 Kotlin/Native TCP bind and connect addresses
 
-<details><summary>6 controls in 4 test classes</summary>
+<details><summary>8 controls in 6 test classes</summary>
 
 - `ClientAltSvcTest`: `negative_altUsedOfAZonedOriginCarriesNoZone`
 - `ClientLocalTest`: `negative_lookalikesAreNotLoopback`
+- `InetBindTest`: `negative_withoutAnInetChannelAnIpv6ClientIsClosedAtAccept`
 - `LoopbackSquatterTest`: `negative_wildcardServerIsShadowedOnLoopback`
 - `SocketHostTest`: `negative_aZoneIsDecodedForTheSocketAndNeverSent`, `negative_altUsedCarriesNoZone`, `negative_tlsTakesTheAddressWithoutItsZone`
+- `WildcardIpv4OnlyTest`: `negative_anAcceleratedSocketThatTakesBothFamiliesIsNotUsed`
 
 </details>
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>169 controls in 49 test classes</summary>
+<details><summary>209 controls in 61 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientConnectUdpProxyTest`: `negative_webTransportIsRefusedWhereTheConnectUdpProxyApplies`
@@ -462,10 +491,12 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ClientSocksProxyTest`: `negative_aHostPlatformsReadDifferentlyIsNotSentThroughSocks5h`, `negative_aNumericHostGoesToSocks5hAsItsAddress`, `negative_absoluteFormHasNoUserinfoOrFragment`, `negative_absoluteFormWithDefaultPortAndEmptyPathHasNoUserinfo`, `negative_socksReplyFailsTheRequest`, `negative_theSocksTargetTakesTheConnectPathsLiterals`
 - `ClientWebTransportTest`: `negative_proxyRefused`
 - `DeclaredLengthOutputTest`: `negative_aFlushPastTheLengthHandsNothingOn`, `negative_aNegativeLengthIsRefused`, `negative_anEndBeforeTheLengthFailsTheInnerChannel`, `negative_anEndPastTheLengthFails`, `negative_anEndWithUnflushedBytesShortOfTheLengthFails`, `negative_zeroLengthTakesNoByte`
+- `EarlyDataTest`: `negative_the425CarriesTheServersOwnFields`
 - `FieldListsTest`: `negative_elementsSurviveEmptyElementsOwsAndLineSplits`
 - `H1AfterResponseTest`: `negative_connectionListsFollowTheListRules`
 - `H1CancelledBodyCopyTest`: `negative_aChunkedRequestBodyCutInsideAChunkFailsForTheHandler`, `negative_aContentLengthRequestBodyCutByACancellationFailsForTheHandler`
 - `H1CancelledBodyTest`: `negative_aBodyCancelledWithAJobsCancellationKeepsTheCause`, `negative_aBodyWhoseCallWasCancelledBeforeItsParserRanFails`, `negative_aChunkedBodyCutAtItsLastChunkFails`, `negative_aChunkedBodyCutBetweenChunksFails`, `negative_aChunkedBodyCutInsideAChunkFails`, `negative_aCloseDelimitedBodyCutByItsCallFails`, `negative_aContentLengthBodyCutByItsCallFails`, `negative_anUploadCutByItsCallFailsTheConnectionsOutput`
+- `H1ContentLengthTest`: `negative_aKnownLengthIsTheOneDeclared`, `negative_aLengthInTheContentsFieldsFramesIt`, `negative_aLengthThatIsNoNumberIsRefused`, `negative_aRequestWithoutContentNeverDeclaresAny`, `negative_aWrappersLengthGoesBeforeAField`, `negative_theRequestAfterOneWithoutContentArrivesWhole`
 - `H1FailedBodyTest`: `negative_aByteArrayBodyOfAnotherLengthThanItsContentLengthFailsTheCall`, `negative_aFailedWriteChannelBodyIsNotSentAsComplete`, `negative_aStreamedBodyLongerThanItsContentLengthFailsTheCall`, `negative_aStreamedBodyShorterThanItsContentLengthFailsTheCall`
 - `H1IdleConnectionTest`: `negative_strayBytesCloseAnIdleConnectionWhileIdle`, `negative_theIdleWatchIsTheOnlyReaderOfAnIdleConnectionsInput`
 - `H1PipelineConnectTest`: `negative_refusedConnectEndsTheConnection`
@@ -478,16 +509,21 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H1PipelineUpgradeOfferTest`: `negative_anEmptyConnectionFieldIsAccepted`, `negative_anEmptyConnectionFieldIsAcceptedWithBareLf`, `negative_anUpgradedInputFailsWithTheConnection`, `negative_anUpgradedInputFailsWithTheKeptCauseWhenThePipelineIsCancelled`, `negative_everyOrderOfReadingTheBodyOfAnUpgradeOfferEnds`, `negative_theBodyOfAnUpgradeOfferEndsAtOnce`, `negative_upgradeOffersFollowTheListRules`, `negative_upgradeResponsesFollowSection7_8`
 - `H1RequestFuzzTest`: `negative_thePassReadsOnPastAnUpgradeField`, `negative_thePassReadsTheBodyOfAConnect`, `negative_transferEncodingFaultsAreTheOnesChecked`
 - `H1RequestHeadCheckTest`: `negative_bareLfInTheHeadGets400ByDefault`, `negative_controlCharactersAndUnicodeSpacesInTheRequestLineAreRejected`, `negative_controlCharactersInAFieldValueAreRejected`, `negative_fieldNameMustBeAToken`, `negative_invalidRequestTargetGets400`, `negative_malformedVersionIsRejected`, `negative_methodMustBeAToken`, `negative_redirectOnlyForAnOtherwiseValidHead`, `negative_requestLineSeparatorsMustBeOneSp`, `negative_unicodeSpaceBeforeAFramingValueIsRejected`, `negative_unsupportedMajorVersionGets505`
-- `H1ResponseHeadTest`: `negative_connectHeadCutBeforeTheEmptyLineFails`, `negative_endlessInterimResponsesToTheConnectFail`, `negative_fieldNameMustBeAToken`, `negative_foldRightAfterTheStatusLineFails`, `negative_headCutBeforeTheEmptyLineFails`, `negative_nulInFieldValueFails`, `negative_statusCodeNotThreeDigitsFails`, `negative_unicodeSpaceBeforeAFramingValueIsInvalid`
+- `H1ResponseHeadTest`: `negative_connectHeadCutBeforeTheEmptyLineFails`, `negative_endlessInterimResponsesToTheConnectFail`, `negative_fieldNameMustBeAToken`, `negative_foldRightAfterTheStatusLineFails`, `negative_headCutBeforeTheEmptyLineFails`, `negative_nulInFieldValueFails`, `negative_statusCodeNotThreeDigitsFails`, `negative_theFieldLinesOfAHeadAreBounded`, `negative_unicodeSpaceBeforeAFramingValueIsInvalid`
 - `H3AuthorityTest`: `negative_hostFieldDropsUserinfo`
 - `JobCancellationCauseTest`: `negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH1`, `negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH3`, `negative_aCancelledCallsBodyFailsInAnotherReaderH1`, `negative_aCancelledCallsBodyFailsInAnotherReaderH3`, `negative_aChunkedUploadCutByAJobCancellationGetsNoLastChunk`, `negative_aChunkedUploadCutByAJobCancellationKeepsItsCauseAgainstTheEncodersCancellation`, `negative_anUploadCutByAJobCancellationIsNotCompleteH1`, `negative_anUploadCutByAJobCancellationIsResetH3`
+- `OwnResponseFieldsTest`: `negative_a400OfThisLayerCarriesThem`, `negative_a431OfThisLayerCarriesThem`, `negative_theApplicationsFieldIsNotDoubled`
 - `ProxyBasicCredentialsTest`: `negative_colonInUserIdOrControlCharactersAreRefusedForBasic`
 - `ProxyResolverTest`: `negative_aDotlessNumericHostIsNotLocalToWinInet`, `negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules`, `negative_aMappedHostMeetsItsIpv4Entries`, `negative_brokenPercentEncodingInUserInfoKeepsTheSecretOutOfTheMessage`, `negative_isIpLiteralTakesTheOneParser`, `negative_textBeforeColonSlashSlashThatIsNoSchemeIsNotRepeated`, `negative_theLoopbackRuleTakesTheResolutionsLocalhostNames`, `negative_theProxyRulesTakeTheConnectPathsLiterals`
 - `ReadEndAfterSendFailureTest`: `negative_anEndReadAfterAFailedSendFailsTheReadChannelAfterItsBytes`, `negative_anEndReadDuringTheFailingSendWaitsForIt`
 - `ReadLoopCancellationTest`: `negative_aCancelledTcpReadLoopFailsTheReadSide`
 - `ReadSideFailureTest`: `negative_aResetTheReadGetsKeepsTheBytesReceivedBefore`, `negative_anAbortSendsNoFinAheadOfItsReset`
-- `RequestFieldsTest`: `negative_aLowerCaseContentLengthIsSentOnce`, `negative_aLowerCaseContentLengthNeverComesWithTransferEncoding`, `negative_anApplicationsHostFieldIsNotSent`, `negative_hostFieldDiffersComparesTheAuthorityThatIsSent`, `negative_teGoesOutOnlyAsTrailers`, `negative_teOverHttp1ComesWithItsConnectionOption`
+- `RequestFieldsTest`: `negative_aCopiedContentLengthDoesNotReplaceTheContents`, `negative_aLowerCaseContentLengthIsSentOnce`, `negative_aLowerCaseContentLengthNeverComesWithTransferEncoding`, `negative_anApplicationsHostFieldIsNotSent`, `negative_bytesThatSayNoLengthAreMadeOnceAndMeasured`, `negative_hostFieldDiffersComparesTheAuthorityThatIsSent`, `negative_onlyAMethodWithContentDeclaresNone`, `negative_teGoesOutOnlyAsTrailers`, `negative_teOverHttp1ComesWithItsConnectionOption`
+- `RequestTargetTest`: `negative_aControlCharacterInTheTargetIsRefused`, `negative_aTargetHoldsOnlyUriCharacters`, `negative_aTargetSetAsEncodedHoldsOnlyUriCharacters`, `negative_anUnsendableRequestFailsBeforeAConnection`
+- `RequestTest`: `negative_a205IsSentWithoutContent`
 - `SendFailuresTest`: `negative_anEndReadDuringAFailingSendGetsItsFailure`
+- `SendStallTest`: `negative_aTunnelCancelledWhileTheClientTakesNothingResetsAtOnce`, `negative_anOutputCancelledWhileTheClientTakesNothingResetsAtOnce`
+- `SentFieldsTest`: `negative_onlyFieldContentIsAValue`, `negative_onlyTokensAreMethods`, `negative_onlyTokensAreNames`, `negative_theMessageNamesTheFieldAndNotItsValue`, `negative_withoutNonAsciiValuesOnlyAsciiIsAValue`
 - `ServerH1BodyTest`: `negative_aCutBufferedWithTheHeadCancelsTheHandlerBeforeItRuns`, `negative_aCutUploadFailsTheHandlersReadAvailable`
 - `ServerH1ClientGoneTest`: `negative_aTlsTruncationCancelsAnUnansweredHandler`
 - `ServerH1ContentLengthTest`: `negative_bytesThatDoNotMatchADeclaredLengthAreNotSent`, `negative_noUnsafeRequestIsProcessedAfterACutResponse`, `negative_writerWithFewerBytesThanDeclaredCutsTheConnection`, `negative_writerWithMoreBytesThanDeclaredCutsTheConnection`
@@ -495,8 +531,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerH1FramingTest`: `negative_absoluteFormWithEmptyHostOrUserinfoIsRejected`, `negative_anEmptyConnectionFieldIsAccepted`, `negative_anEmptyConnectionFieldIsAcceptedWithBareLf`, `negative_chunkedTwiceOrNotFinalIsRejected`, `negative_connectionCloseInAListIsAnnouncedAndEndsTheConnection`, `negative_contentLengthTooLargeGets413`, `negative_http10StreamingResponseIsCloseDelimitedWithoutTransferEncoding`, `negative_invalidHostIsRejected`, `negative_malformedTrailerLineGets400`, `negative_nonOwsWhitespaceInFramingFieldsIsRejected`, `negative_responseConnectionCloseEndsThePipeline`, `negative_unimplementedTransferCodingGets501`, `negative_whitespaceBeforeTheChunkLineEndIsRejected`
 - `ServerH1MalformedBodyChunkedStopTest`: `negative_aChunkedWriterLoopEndsWhenTheMalformedBodyStopsItsHandler`
 - `ServerH1MalformedChunkTest`: `negative_aBodyTheClientCutShortGetsNo400`, `negative_aMalformedChunkGets400WhenTheHandlerIgnoresTheBody`, `negative_aMalformedChunkGets400WhenTheHandlerReadsTheBody`, `negative_aResponseBegunBeforeTheMalformedChunkIsCutWhenItsHandlerReturns`
-- `ServerH1ResponseFramingTest`: `negative_2xxToConnectIsAnswered501`, `negative_2xxToConnectReports501`, `negative_closeIsAddedToTheApplicationsConnectionOptions`, `negative_invalidReasonPhraseIsReplaced`, `negative_noContentForHeadAnd204And304`, `negative_noContentLengthWithTransferEncoding`, `negative_noFramingFieldsOn204And304`, `negative_unicodeSpaceInTheApplicationsConnectionIsNoOws`
+- `ServerH1ResponseFramingTest`: `negative_2xxToConnectIsAnswered501`, `negative_2xxToConnectReports501`, `negative_aTransferCodingOfTheApplicationsIsFramed`, `negative_closeIsAddedToTheApplicationsConnectionOptions`, `negative_invalidReasonPhraseIsReplaced`, `negative_noContentForHeadAnd204And304`, `negative_noContentLengthWithTransferEncoding`, `negative_noFramingFieldsOn204And304`, `negative_unicodeSpaceInTheApplicationsConnectionIsNoOws`
 - `ServerH1UpgradeResponseTest`: `negative_anUpgradeTheRequestDidNotOfferIsA500`
+- `ServerH3ContentTest`: `negative_aRespondBytesCancelledMidwayResetsItsStream`
+- `ServerNonAsciiFieldValuesTest`: `negative_aClientWithoutThemSendsNone`, `negative_aServerWithoutThemSendsNone`, `negative_aWebSocketHandshakeIsHeldToTheOption`
+- `ServerResetContentTest`: `negative_a205CarriesNoContentOverHttp1`, `negative_a205CarriesNoContentOverHttp2`, `negative_a205CarriesNoContentOverHttp3`
+- `ServerResponseLengthTest`: `negative_aLengthWithoutItsContentIsNoCompleteResponse`, `negative_lengthsThatDisagreeNeverGoOut`, `negative_noResponseWithoutALengthOnAConnectionThatGoesOn`
+- `ServerSentFieldsTest`: `negative_aClientSendsNoFieldAgainstTheGrammar`, `negative_aClientSendsNoMethodAgainstTheGrammar`, `negative_aServerSendsNoFieldAgainstTheGrammar`
 - `Socks5Test`: `negative_authReplyVersionMustBe1`, `negative_socksEmptyPasswordRejected`, `negative_socksNoAcceptableMethodFails`, `negative_socksReplyNonZeroReservedFails`, `negative_socksUnofferedMethodFails`, `negative_truncatedReplyFails`
 - `TcpSocketContractTest`: `negative_aReadLoopCancelledOnItsOwnFailsTheReadSide`
 - `TcpSocketsNativeTest`: `negative_aFailedSelectFailsTheReadChannel`, `negative_aResetFailsTheReadChannel`
@@ -508,12 +549,14 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ### <a id="s3-20-1"></a>3.20.1 WebSocket handshake and framing (RFC 6455 §4.1, §4.2, §5, §7.4, §8.1, §10.4; RFC 7692 §6.1)
 
-<details><summary>63 controls in 16 test classes</summary>
+<details><summary>78 controls in 20 test classes</summary>
 
 - `ClientWebSocketCloseOrderTest`: `negative_bytesAfterThePlainServersCloseAreDropped`, `negative_bytesAfterTheTlsServersCloseAreDropped`, `negative_h2BytesAfterTheServersCloseAreDropped`, `negative_h3BytesAfterTheServersCloseAreDropped`
-- `ClientWebSocketHandshakeTest`: `negative_connectionWithoutUpgradeTokenFailsTheHandshake`, `negative_frameOverTheLimitClosesWith1009`, `negative_missingAcceptFailsTheHandshake`, `negative_missingConnectionFailsTheHandshake`, `negative_missingUpgradeFailsTheHandshake`, `negative_otherUpgradeFailsTheHandshake`, `negative_subprotocolWhenNoneOfferedFailsTheHandshake`, `negative_twoAcceptsFailTheHandshake`, `negative_twoExtensionsFieldsFailTheHandshake`, `negative_twoSubprotocolsFailTheHandshake`, `negative_unicodeSpaceAroundTheAcceptFailsTheHandshake`, `negative_unicodeSpaceAroundTheSubprotocolFailsTheHandshake`, `negative_unicodeSpaceAroundUpgradeFailsTheHandshake`
+- `ClientWebSocketHandshakeTest`: `negative_connectionWithoutUpgradeTokenFailsTheHandshake`, `negative_frameOverTheLimitClosesWith1009`, `negative_malformedExtensionsFailTheHandshake`, `negative_missingAcceptFailsTheHandshake`, `negative_missingConnectionFailsTheHandshake`, `negative_missingUpgradeFailsTheHandshake`, `negative_otherUpgradeFailsTheHandshake`, `negative_subprotocolWhenNoneOfferedFailsTheHandshake`, `negative_twoAcceptsFailTheHandshake`, `negative_twoExtensionsFieldsFailTheHandshake`, `negative_twoSubprotocolsFailTheHandshake`, `negative_unicodeSpaceAroundTheAcceptFailsTheHandshake`, `negative_unicodeSpaceAroundTheSubprotocolFailsTheHandshake`, `negative_unicodeSpaceAroundUpgradeFailsTheHandshake`
+- `FieldListsTest`: `negative_aWebSocketExtensionListOutsideTheGrammarIsMalformed`
 - `H2StreamOutputTest`: `negative_cancelAfterFlushAndCloseSendsNoEndStream`, `negative_cancelIsNoEndStream`
 - `H3WebSocketStreamEndTest`: `negative_aSessionCutByTheCloseWaitWithFramesQueuedIsReset`, `negative_aWriterThatEndedInsideAFrameIsReset`
+- `PerMessageDeflateTest`: `negative_anAnswerOutsideTheGrammarFails`, `negative_anEmptyParameterIsInvalid`
 - `RequestHeadersTest`: `negative_upgradeFieldsAreTheEnginesOwn`, `negative_webSocketUpgradeHostDropsUserinfo`
 - `ServerH1UpgradeCancelTest`: `negative_aFailedUpgradeEndsWithAReset`
 - `ServerH1UpgradeResponseTest`: `negative_aWebSocketOfferOnASecondUpgradeLineIsChecked`
@@ -521,10 +564,12 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerWebSocketGuardTest`: `negative_http10UpgradeIsIgnored`, `negative_oneServerPongPerPing`
 - `ServerWebSocketH2Test`: `negative_h2FailedUpgradeResetsWithCancel`, `negative_newMessagesAfterTheClientsCloseAreDiscarded`
 - `ServerWebSocketH3Test`: `negative_plainRouteAnswering2xxIsNoWebSocket`
-- `ServerWebSocketHandshakeTest`: `negative_frameOverTheLimitClosesWith1009`, `negative_invalidUtf8ClosesWith1007`, `negative_keyNotSixteenBytesGets400`, `negative_messageOverTheConfiguredLimitClosesWith1009`, `negative_missingVersionGets400`, `negative_missingVersionGets400H3`, `negative_otherVersionGets400H3`, `negative_twoKeysGet400`, `negative_twoVersionFieldsGet400`, `negative_unicodeSpaceAroundTheKeyGets400`, `negative_unicodeSpaceAroundTheVersionGets426`
+- `ServerWebSocketHandshakeTest`: `negative_anUnterminatedQuotedExtensionParameterGets400`, `negative_frameOverTheLimitClosesWith1009`, `negative_invalidUtf8ClosesWith1007`, `negative_keyNotSixteenBytesGets400`, `negative_malformedExtensionsGet400`, `negative_malformedExtensionsGet400H3`, `negative_malformedExtensionsInASecondFieldGet400`, `negative_messageOverTheConfiguredLimitClosesWith1009`, `negative_missingVersionGets400`, `negative_missingVersionGets400H3`, `negative_otherVersionGets400H3`, `negative_twoKeysGet400`, `negative_twoVersionFieldsGet400`, `negative_unicodeSpaceAroundTheKeyGets400`, `negative_unicodeSpaceAroundTheVersionGets426`
+- `WebSocketHeldEndTest`: `negative_noPongIsWrittenBesideTheEnginesEnd`
 - `WebSocketInputRulesTest`: `negative_closeReasonNotUtf8ClosesWith1007`, `negative_closeWithAOneByteBodyClosesWith1002`, `negative_continuationOutsideAMessageClosesWith1002`, `negative_controlFrameOver125BytesClosesWith1002`, `negative_fragmentedControlFrameClosesWith1002`, `negative_fragmentedMessageOverTheLimitClosesWith1009`, `negative_invalidUtf8FailsBeforeTheFrameIsComplete`, `negative_invalidUtf8TextClosesWith1007`, `negative_nonMinimalLengthClosesWith1002`, `negative_overlongSurrogateAndOutOfRangeSequencesClose1007`, `negative_textEndingInsideACharacterClosesWith1007`
+- `WebSocketLifetimeTest`: `negative_noPongIsWrittenAfterAHoldThatEndedAsItsWaitWasCut`, `negative_noPongIsWrittenBesideTheEnginesEnd`
 - `WebSocketOutputGuardTest`: `negative_aCloseCutInsideItsHeaderIsNotAtAFrameBoundary`, `negative_aFrameCutInsideItsTailIsNotAtAFrameBoundary`, `negative_aWriterThatEndsInsideAFrameResetsTheOutput`, `negative_dataFramesAfterTheOwnCloseAreDiscarded`, `negative_serverFramesAreNeverMasked`
-- `WebSocketPongsTest`: `negative_noPongAfterThePeersClose`, `negative_onlyTheNewestOfTooManyPingsIsAnsweredAndTheOthersAreLeftToTheSession`, `negative_theHeldEndIsOverWithinTwoCloseWaitsWhenTheLockStaysTaken`, `negative_theHeldTransportEndsAtTheCloseWait`
+- `WebSocketPongsTest`: `negative_aCancelledWritersEndDoesNotWaitForTheLock`, `negative_aCancelledWritersEndOnAFullOutputStopsThePongs`, `negative_aCancelledWritersEndResetsBehindACutPong`, `negative_aCancelledWritersEndStopsThePongs`, `negative_noPongAfterThePeersClose`, `negative_noPongOnceTheEngineEndsTheTransport`, `negative_onlyTheNewestOfTooManyPingsIsAnsweredAndTheOthersAreLeftToTheSession`, `negative_theHeldEndIsOverWithinTwoCloseWaitsWhenTheLockStaysTaken`, `negative_theHeldTransportEndsAtTheCloseWait`
 - `WebSocketTransportEndTest`: `negative_aWriterThatEndedInsideAFrameIsReset`, `negative_framesStillQueuedWhenTheCloseWaitCutTheSessionAreReset`
 
 </details>
@@ -543,9 +588,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ### <a id="s3-20-3"></a>3.20.3 Proxy auto-configuration scripts on Apple platforms (PAC, WPAD; RFC 6455 §4.1)
 
-<details><summary>1 control in 1 test class</summary>
+<details><summary>4 controls in 2 test classes</summary>
 
-- `ProxyResolverTest`: `negative_windowsPacCallThatHangsIsBounded`
+- `PacEngineAppleTest`: `negative_aRunWithLessTimeLeftDoesNotGiveUpTheOneBeforeIt`
+- `ProxyResolverTest`: `negative_windowsPacCallAfterAWaitIsNoOverrunWhenItsLookupGivesUp`, `negative_windowsPacCallThatHangsIsBounded`, `negative_windowsPacWaitForASlotEndsWithAnOverrunAndACancellation`
 
 </details>
 
@@ -591,21 +637,27 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>104 controls in 28 test classes</summary>
+<details><summary>118 controls in 34 test classes</summary>
 
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`
-- `FloodClassesTest`: `negative_dataDribbleHoldsOneFramePerStream`, `negative_emptyFrameFloodsWithoutReading`, `negative_onlyThePrefaceSettingsIsFree`, `negative_pingFloodFillsTheQueueBeforeTheGlitchBudget`, `negative_pingFloodWithoutReading`, `negative_priorityShufflingWithoutReading`, `negative_refusalWhileOnlyOurHandlerHoldsTheStreamIsNoGlitch`, `negative_refusedStreamsBetweenFinishedRoundsEndCalm`, `negative_resetsWeAreMadeToSendWithoutReading`, `negative_settingsFloodWithoutReading`, `negative_tinyWindowUpdateFloodEndsCalm`, `negative_zeroLengthFieldBlockFloodWithoutReading`
+- `ContentQueueTest`: `negative_smallPiecesDoNotEachHoldAnArray`
+- `FieldTextTest`: `negative_anUnpairedSurrogateHasNoOctets`
+- `FieldTextWireTest`: `negative_aSectionIsMeasuredInOctets`, `negative_interimResponsesAreMeasuredInOctets`
+- `FloodClassesTest`: `negative_aRequestWhileOnlyOurHandlerHoldsTheStreamIsNoGlitch`, `negative_dataDribbleHoldsOneFramePerStream`, `negative_emptyFrameFloodsWithoutReading`, `negative_onlyThePrefaceSettingsIsFree`, `negative_pingFloodFillsTheQueueBeforeTheGlitchBudget`, `negative_pingFloodWithoutReading`, `negative_priorityShufflingWithoutReading`, `negative_refusedStreamsBetweenFinishedRoundsEndCalm`, `negative_resetsWeAreMadeToSendWithoutReading`, `negative_settingsFloodWithoutReading`, `negative_tinyWindowUpdateFloodEndsCalm`, `negative_zeroLengthFieldBlockFloodWithoutReading`
 - `FloodTest`: `negative_ourGoAwayKeepsTheControlBound`, `negative_settingsFloodWithQueuedDataBounded`
 - `FlowControlTest`: `negative_clientDroppedRequestDataReturnsConnectionWindow`, `negative_droppedDataReturnsConnectionWindow`, `negative_initialWindowChangeOverflowingAHalfClosedLocalStreamIsFlowControlError`, `negative_windowOverflowIsFlowControlError`, `negative_windowOverflowOnAHalfClosedLocalStreamIsFlowControlError`, `negative_windowUpdateOfZero`
 - `FrameCodecTest`: `negative_dataOnStreamZero`, `negative_largeDeclaredFrameIsBufferedAsItArrives`, `negative_pingLengthNotEightIsFrameSizeError`, `negative_settingsLengthNotMultipleOfSixIsFrameSizeError`, `negative_streamIdOnConnectionFrameIsProtocolError`, `negative_windowUpdateLengthNotFour`
-- `GoAwayTest`: `negative_goAwayLastStreamIdOfTheWrongParityIsProtocolError`, `negative_goAwayRaisingTheLastStreamIdIsProtocolError`, `negative_newStreamAfterGoAwayRefused`
+- `GoAwayTest`: `negative_goAwayLastStreamIdOfTheWrongParityIsProtocolError`, `negative_goAwayRaisingTheLastStreamIdIsProtocolError`, `negative_newStreamAfterGoAwayRefused`, `negative_ourGoAwayAfterThePeersStaysWithinTheControlQueue`
 - `H2ExtendedConnectTest`: `negative_protocolOnlyWithConnect`
-- `H2FailedMessageEndTest`: `negative_aBodyReadAfterItsStreamWasReleasedIsNotComplete`, `negative_aReaderThatTookTheContentStillFindsTheFailure`, `negative_aRequestPastItsLengthFailsTheHandlersReadWithTrailersBehindIt`, `negative_contentPastItsLengthFailsTheBodyWithTrailersBehindIt`, `negative_trailersDispatchedAfterTheSenderFailedDoNotEndTheBody`
+- `H2FailedMessageEndTest`: `negative_aBodyReadAfterItsStreamWasReleasedIsNotComplete`, `negative_aReaderThatTookTheContentStillFindsTheFailure`, `negative_aRequestPastItsLengthFailsTheHandlersReadWithTrailersBehindIt`, `negative_aRequestShorterThanItsLengthEndedByTrailersFailsTheHandlersRead`, `negative_aStreamCancelledAsItsHeadArrivesDoesNotEndInOrder`, `negative_contentPastItsLengthFailsTheBodyWithTrailersBehindIt`, `negative_requestTrailersDispatchedAfterTheStreamFailedDoNotEndTheRequest`, `negative_theTrailersOfAMessageShorterThanItsLengthAreNotDelivered`, `negative_trailersDispatchedAfterTheSenderFailedDoNotEndTheBody`
+- `H2FieldTextTest`: `negative_aSectionIsMeasuredInOctets`
 - `H2InteropTest`: `negative_tls12RenegotiationIsAProtocolError`
-- `H2ReceiveCreditTest`: `negative_contentIsCreditedAsItIsReadNotAsItArrives`, `negative_contentOfACancelledResponseIsNotHeld`, `negative_contentOfAResetRequestIsNotHeld`, `negative_contentOfAResetResponseIsNotHeld`
+- `H2ReceiveCreditTest`: `negative_contentIsCreditedAsItIsReadNotAsItArrives`, `negative_contentOfACancelledResponseIsNotHeld`, `negative_contentOfAResetRequestIsNotHeld`, `negative_contentOfAResetResponseIsNotHeld`, `negative_unreadContentOfSmallFramesTakesMemoryByItsBytes`
+- `H2ResponseStatusTest`: `negative_aStatusThatIsNotThreeDigitsIsMalformed`
 - `H2RuntimeTest`: `negative_aMalformedResponseIsResetBeforeItsFailureWakesAnyone`, `negative_aResponseHeadAboveTheListSizeIsResetBeforeItsFailureWakesAnyone`, `negative_invalidResponseFieldsAreNeverSent`, `negative_ownTrailersRefuseHostAndContentLength`, `negative_trailersOnAReleasedStreamStartNoRequest`
 - `H2ServerBodyCancelTest`: `negative_aMalformedRequestIsResetAlsoAfterItsBodyWasCancelled`
+- `HeldRequestTest`: `negative_heldRequestsStartInOrderOnePerHandlerThatReturns`, `negative_requestsHeldInARowAreBounded`
 - `HpackLimitsTest`: `negative_fieldsMarkedNeverIndexedAreNeitherIndexedNorReferenced`
 - `Http2SettingsBuilderTest`: `negative_countLimitsAboveTheirCeilingAreRefused`, `negative_floodBudgetsAboveTheirCeilingAreRefused`
 - `PriorityTest`: `negative_silentUrgentWriterDoesNotStallTheConnection`
@@ -617,7 +669,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerH2ResponseTest`: `negative_aCancelledCallIsResetWithCancel`, `negative_bytesNotMatchingTheirLengthSendNoData`
 - `ServerTls12JdkClientTest`: `negative_renegotiationOnH2EndsWithGoaway`
 - `SettingsAckTest`: `negative_initialWindowChangeAboveMaximumWithQueuedData`, `negative_shrinkGrowShrinkNeverOverrunsTheWindow`, `negative_windowUpdateAboveMaximumCountsQueuedData`
-- `SettingsTest`: `negative_booleanSettingsOtherThanZeroOrOne`, `negative_enablePushFromServerIsProtocolError`, `negative_headerListSizeThatWouldOverflowIsRejected`, `negative_initialWindowSizeAboveMaximumIsFlowControlError`, `negative_maxFrameSizeOutOfRange`, `negative_unexpectedSettingsAckIsProtocolError`
+- `SettingsTest`: `negative_aSettingsFrameHoldsABoundedNumberOfParameters`, `negative_booleanSettingsOtherThanZeroOrOne`, `negative_enablePushFromServerIsProtocolError`, `negative_headerListSizeThatWouldOverflowIsRejected`, `negative_initialWindowSizeAboveMaximumIsFlowControlError`, `negative_maxFrameSizeOutOfRange`, `negative_unexpectedSettingsAckIsProtocolError`
 - `StreamStateTest`: `negative_anInvalidPriorityFrameOnAQueuedRequestSendsNoRstStream`, `negative_clientRejectsPriorityUpdate`, `negative_clientRejectsPriorityUpdateOfAnyLength`, `negative_dataOnARequestDroppedUnsentThenClosedByALaterOneIsStreamClosedReleasedOrNot`, `negative_dataOnClosedStreamIsStreamClosed`, `negative_decoderTableStartsAt4096UntilOurSettingsAreAcknowledged`, `negative_evenStreamFromClientIsProtocolError`, `negative_frameInsideFieldBlockIsProtocolError`, `negative_framesOnADroppedRequestThatNeverWentOutAreOnAnIdleStream`, `negative_framesOnARequestNotYetWrittenAreOnAnIdleStream`, `negative_framesOnIdleStreamsAreProtocolErrors`, `negative_invalidPrefaceOrFirstFrame`, `negative_noResetOnIdleStream`, `negative_pushPromiseOnARequestDroppedBeforeItsHeadersIsAConnectionError`, `negative_pushPromiseRefused`, `negative_secondFieldSectionWithoutEndStreamIsMalformed`, `negative_selfDependencyIsStreamError`, `negative_selfDependentTrailersAreStreamError`, `negative_status101IsMalformed`, `negative_streamErrorInsideAFieldBlockIsAConnectionError`, `negative_streamIdDecreasingIsProtocolError`
 - `TlsRenegotiationCloseTest`: `negative_aPeerThatStaysOrFloodsAfterARenegotiationOnH2DoesNotHoldTheClose`
 - `WireMirrorTest`: `negative_dataAboveThePromisedStreamIsStillOnAnIdleStream`, `negative_dataOnAStreamThePushClosedIsResetAndThatResetIsNoResetOfAnIdleStream`, `negative_framesOnAStreamThePushClosedGetNoWindowUpdateAndAtMostOneReset`, `negative_mirrorAcceptsOurResetOnAStreamThePeerNeverUsedOnlyAfterAFrameOfThePeersThere`, `negative_mirrorRejectsOurWindowUpdateOnAStreamThePeerNeverUsed`, `negative_mirrorStillRejectsOurResetOrWindowUpdateOnAnIdleStreamOfThePeer`, `negative_selfDependencyOnAStreamThePushClosedIsResetAndOnAnIdleOneEndsTheConnection`, `negative_serverMirrorTreatsTheClientsSkippedStreamsAsClosed`
@@ -646,10 +698,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-25"></a>3.25 An application name resolver (`dns`)
 
-<details><summary>63 controls in 13 test classes</summary>
+<details><summary>64 controls in 13 test classes</summary>
 
 - `ClientDnsTest`: `negative_aRequestsResolutionAnswersLocalhostNamesItself`, `negative_localhostNamesAreLoopbackWhateverTheResolver`, `negative_noHttpsRecordLookupForALocalhostName`
-- `ClientHttpsFailureTest`: `negative_timeoutOverSecureDnsAbandonsTheRequest`
+- `ClientHttpsFailureTest`: `negative_anExchangeStaysSecureWhereTheSystemResolverCannotBeAsked`, `negative_timeoutOverSecureDnsAbandonsTheRequest`
 - `ClientHttpsUpgradeTest`: `negative_failedSecureLookupAbandonsTheHttpRequest`, `negative_proxiedRequestsOverASecureResolverThatIsNotPrivateAreNotUpgraded`
 - `ClientSocksProxyTest`: `negative_aProtectedSystemResolverIsNotPrivateThroughSocks5h`, `negative_socks5hGetsTheEndpointsNameAndPortAndSocks5AsksForNoRecords`
 - `DnsMessageTest`: `negative_cnameLoopEndsWithoutRecords`, `negative_cnameTargetLeavingTheZoneIsNotInBailiwick`, `negative_compressionPointerLoopFails`, `negative_endpointsAreCapped`, `negative_forwardCompressionPointerFails`, `negative_malformedRecordRejectsTheRrset`, `negative_messageOverTheDnsMaximumIsRejected`, `negative_noRecordsThroughACnameLastNoLongerThanTheCname`, `negative_queryInsteadOfResponseIsAnError`, `negative_queryRejectsBadNames`, `negative_questionForAnotherNameIsAnError`, `negative_recordsOfUnrelatedNamesAreNotKept`, `negative_relatedRrsetsFollowedAreCapped`, `negative_serverFailureIsAnError`, `negative_targetThatIsNoHostNameIsSkipped`, `negative_truncatedMessagesFail`, `negative_truncatedResponseIsAnError`
@@ -682,20 +734,22 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-28"></a>3.28 HTTPS proxies: TLS to the proxy (CWE-295, CWE-319, CWE-522)
 
-<details><summary>1 control in 1 test class</summary>
+<details><summary>2 controls in 2 test classes</summary>
 
+- `ClientConfigMappingTest`: `negative_aSecondProxyTlsBlockKeepsTheFirst`
 - `ClientHttpsProxyTest`: `negative_proxyRequiringAClientCertificateGetsNoneOfTheOrigins`
 
 </details>
 
 ## <a id="s3-29"></a>3.29 CONNECT-UDP proxy (RFC 9298 §7)
 
-<details><summary>23 controls in 5 test classes</summary>
+<details><summary>25 controls in 6 test classes</summary>
 
 - `ClientConnectUdpProxyTest`: `negative_tunnelsDoNotShareTicketsWithDirectConnections`
 - `ConnectGapTest`: `negative_connectAnswered300IsRejected`
 - `ConnectUdpTest`: `negative_aClientsTunnelsShareOneRate`, `negative_aMappedLiteralTargetIsIpv4`, `negative_aPacketTooBigTheSenderRefusesIsCounted`, `negative_aSocketFactoryThatBlocksIsGivenUpOn`, `negative_aSocketFactoryThatNeverReturnsIsCancelled`, `negative_aSocketFactoryWithoutDontFragmentRefusesTheTunnel`, `negative_aTargetFamilyWithoutDontFragmentIsRefused`, `negative_localhostNamesAreLoopbackAndNeverLookedUp`, `negative_localhostNamesAreTheResolutionsOnes`, `negative_oneClientCannotTakeEveryLookup`, `negative_packetTooBigLimitsArePerTargetAndProxyWide`, `negative_refusedPayloadsDoNotCountTowardTheUnansweredLimit`, `negative_reopeningATunnelDoesNotResetTheUnansweredLimit`, `negative_theProxysOwnAddressIsRefused`, `negative_theSystemResolverAnswersLocalhostNamesItself`, `negative_theSystemResolverBoundsItsBlockedLookups`, `negative_wildcardBindWithoutDestinationsSendsNoPacketTooBig`, `negative_withoutThePrivilegeAnOversizedTargetPayloadIsOnlyDropped`
 - `PortableTruncationTest`: `negative_aTargetDatagramAboveTheLinkMtuIsDroppedNotCut`
+- `test_dns.c`: `negative_dns_tcp_other_messages`, `negative_dns_tcp_wait_is_bounded`
 - `UdpUriTemplateTest`: `negative_literalReadAsAQueryPairIsRejected`, `negative_oddNamesAndOperatorsAreRejected`
 
 </details>

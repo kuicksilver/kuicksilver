@@ -1,10 +1,11 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(ExperimentalKuicksilverApi::class)
+@file:OptIn(ExperimentalKuicksilverApi::class, InternalKuicksilverApi::class)
 
 package io.kuicksilver.native
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import java.io.File
 import java.net.URLClassLoader
 import java.nio.file.Files
@@ -31,6 +32,14 @@ class KslAvailabilityTest {
         KslLoader.ensureLoaded() // the same cached outcome: no throw
     }
 
+    /** With the library, the JVM's boot clock is the host's own: the JDK has none that counts the time asleep. */
+    @Test fun theBootClockIsTheHostsWithTheLibrary() {
+        assertTrue(BootClock.countsSleep)
+        val from = KslNative.bootNanos()
+        val read = BootClock.nanos()
+        assertTrue(read in from..KslNative.bootNanos())
+    }
+
     @Test fun missingExplicitPathIsUnavailableWithoutThrowing() {
         val a = JvmLoader.attempt(mapOf("kuicksilver.native.path" to "/nonexistent/libksl.so"), KslLoader::class.java.classLoader)
         assertIs<NativeAvailability.Unavailable>(a)
@@ -51,22 +60,69 @@ class KslAvailabilityTest {
     @Test fun muslIsNoLibraryForPlatform() {
         val lib = Files.createTempDirectory("ksl-musl").toFile().apply { deleteOnExit() }
         File(lib, "ld-musl-x86_64.so.1").apply { writeText("") }.deleteOnExit()
-        val e = assertFailsWith<KslException.NativeLoad> { JvmLoader.checkLibc("linux", lib) }
+        val e = assertFailsWith<KslException.NativeLoad> { JvmLoader.checkLibc("linux", lib, maps("/usr/lib/ld-musl-x86_64.so.1")) }
         assertEquals(NativeUnavailableReason.NoLibraryForPlatform, e.kind)
         assertTrue("musl" in e.message!!, e.message)
         assertTrue("glibc" in e.message!!, e.message)
         assertTrue("noexec" !in e.message!!, e.message)
     }
 
+    /**
+     * The loader file alone does not make a system musl's: a glibc distribution with its `musl` package has both. What this
+     * process runs on is what it has mapped.
+     */
+    @Test fun aGlibcProcessPassesWithTheMuslPackageInstalled() {
+        val lib = Files.createTempDirectory("ksl-both").toFile().apply { deleteOnExit() }
+        for (f in listOf("ld-musl-x86_64.so.1", "ld-linux-x86-64.so.2")) File(lib, f).apply { writeText("") }.deleteOnExit()
+        for (glibc in listOf(
+            "/usr/lib/x86_64-linux-gnu/libc.so.6",
+            "/lib64/libc-2.17.so",
+            "/usr/lib/x86_64-linux-gnu/libc.so.6 (deleted)", // glibc upgraded under a running process
+            "/usr/lib/ld-linux-aarch64.so.1",
+        )) {
+            JvmLoader.checkLibc("linux", lib, maps(glibc))
+        }
+        // no /proc to read: a glibc loader next to musl's decides
+        JvmLoader.checkLibc("linux", lib, File(lib, "no-maps"))
+    }
+
+    /** A process on musl is refused whatever else is installed: gcompat's glibc loader, Debian's name for the musl libc. */
+    @Test fun negative_aMuslProcessIsRefusedWithAGlibcLoaderPresent() {
+        val lib = Files.createTempDirectory("ksl-gcompat").toFile().apply { deleteOnExit() }
+        for (f in listOf("ld-musl-x86_64.so.1", "ld-linux-x86-64.so.2")) File(lib, f).apply { writeText("") }.deleteOnExit()
+        for (mapped in listOf(
+            listOf("/lib/ld-musl-x86_64.so.1"),
+            listOf("/lib/ld-musl-x86_64.so.1", "/lib/libgcompat.so.0", "/lib/ld-linux-x86-64.so.2"),
+            listOf("/usr/lib/x86_64-linux-musl/libc.so"),
+            listOf("/opt/app/libc.so.6.jar"),
+        )) {
+            assertFailsWith<KslException.NativeLoad>("$mapped") { JvmLoader.checkLibc("linux", lib, maps(*mapped.toTypedArray())) }
+        }
+        val alone = Files.createTempDirectory("ksl-musl-only").toFile().apply { deleteOnExit() }
+        File(alone, "ld-musl-aarch64.so.1").apply { writeText("") }.deleteOnExit()
+        assertFailsWith<KslException.NativeLoad> { JvmLoader.checkLibc("linux", alone, File(alone, "no-maps")) }
+    }
+
+    /** A `/proc/self/maps` of a process with these files mapped, among the anonymous and special mappings every one has. */
+    private fun maps(vararg files: String): File =
+        Files.createTempFile("ksl-maps", "").toFile().apply {
+            deleteOnExit()
+            val mapped =
+                (files.toList() + "/usr/lib/jvm/lib/server/libjvm.so").joinToString(
+                    "",
+                ) { "7f12a000-7f12b000 r-xp 00026000 08:01 1234  $it\n" }
+            writeText("7f120000-7f121000 rw-p 00000000 00:00 0 \n${mapped}7ffc0000-7ffc2000 r-xp 00000000 00:00 0  [vdso]\n")
+        }
+
     /** A glibc system, and every system that is not Linux, passes the check. */
     @Test fun negative_glibcAndOtherSystemsPassTheLibcCheck() {
         val lib = Files.createTempDirectory("ksl-glibc").toFile().apply { deleteOnExit() }
         File(lib, "ld-linux-x86-64.so.2").apply { writeText("") }.deleteOnExit()
-        JvmLoader.checkLibc("linux", lib)
-        JvmLoader.checkLibc("linux", File(lib, "missing"))
+        JvmLoader.checkLibc("linux", lib, maps("/lib/libc.so.6"))
+        JvmLoader.checkLibc("linux", File(lib, "missing"), maps("/lib/libc.so.6"))
         val musl = Files.createTempDirectory("ksl-musl-osx").toFile().apply { deleteOnExit() }
         File(musl, "ld-musl-aarch64.so.1").apply { writeText("") }.deleteOnExit()
-        JvmLoader.checkLibc("osx", musl)
+        JvmLoader.checkLibc("osx", musl, File(musl, "no-maps"))
     }
 
     /** The noexec hint is for a mapping refusal of the extracted library only, not for every link error. */

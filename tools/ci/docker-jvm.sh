@@ -22,6 +22,7 @@ uflag=""; [ "$(uname -s)" = Linux ] && uflag="--user $(id -u):$(id -g)"
 docker run --rm $uflag -e HOME=/tmp -e KUICKSILVER_LEAK_STRICT -e KUICKSILVER_LEAK_SITES -e KUICKSILVER_LEAK_WAIT_MS -e KUICKSILVER_LEAK_SLOW_MS --platform "$plat" -v "$root:/w" -w /w -e CC=/opt/rh/devtoolset-10/root/usr/bin/gcc -e JAVA_HOME=/usr/lib/jvm/java "$img" bash -c \
   "[ -d /usr/lib/jvm/java/include ] || yum -q -y install java-11-openjdk-devel >/dev/null 2>&1 || true; bash tools/build-jni.sh $cls kuicksilver-native/build/jni"   # same resources dir as the host build: the jar resource + manifest cover both classifiers
 bash tools/check/exports.sh "$root/kuicksilver-native/build/jni/$cls/$so" linux
+bash tools/check/stays-mapped.sh "$root/kuicksilver-native/build/jni/$cls/$so" linux
 bash tools/check/glibc-floor.sh "$root/kuicksilver-native/build/jni/$cls/$so" 2.17
 # 2) the Kotlin test suites on a Linux JVM against that library (buildJniHost skipped: it would build a host-gcc one)
 if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = "$march" ] && [ "${KSL_JVM_IN_CONTAINER:-0}" != 1 ]; then

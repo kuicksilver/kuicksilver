@@ -18,14 +18,11 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
-import io.ktor.http.cio.HttpHeadersMap
 import io.ktor.http.cio.ParserException
 import io.ktor.http.cio.RequestResponseBuilder
 import io.ktor.http.cio.encodeChunked
-import io.ktor.http.cio.parseResponse
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.isSecure
-import io.ktor.http.supportsRequestBody
 import io.ktor.util.AttributeKey
 import io.ktor.util.date.GMTDate
 import io.ktor.utils.io.ByteChannel
@@ -45,16 +42,21 @@ import io.kuicksilver.ktor.client.WEBSOCKET_CLOSE_WAIT_MILLIS
 import io.kuicksilver.ktor.client.WebSocketLifetime
 import io.kuicksilver.ktor.client.bodyLengthMismatch
 import io.kuicksilver.ktor.client.checkWebSocketUpgrade
+import io.kuicksilver.ktor.client.declaredContentLength
 import io.kuicksilver.ktor.client.explicitSocketTimeoutMillis
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
+import io.kuicksilver.ktor.client.h3.H3Pool.Companion.unwrap
 import io.kuicksilver.ktor.client.h3.KeptRequestBody
 import io.kuicksilver.ktor.client.h3.KeptRequestBodyKey
 import io.kuicksilver.ktor.client.mergeRequestFields
+import io.kuicksilver.ktor.client.omitsContentLength
 import io.kuicksilver.ktor.client.priority
+import io.kuicksilver.ktor.client.requestTarget
+import io.kuicksilver.ktor.client.requireSendable
+import io.kuicksilver.ktor.client.sentContent
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.wireAuthority
 import io.kuicksilver.ktor.client.wireHostWithPort
-import io.kuicksilver.ktor.client.wirePath
 import io.kuicksilver.ktor.client.withSocketTimeout
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.network.WebSocketPongs
@@ -98,14 +100,15 @@ internal suspend fun writeHeaders(
     proxyAuthorization: String? = null,
     webSocketKey: String? = null,
 ) {
+    requireSendable(request)
     val builder = RequestResponseBuilder()
     val method = request.method
     val url = request.url
     val headers = request.headers
     val body = request.body
-    val contentBody = body.getUnwrapped()
+    val contentBody = request.sentContent()
 
-    val contentLength = declaredContentLength(request)
+    val contentLength = framingLength(request)
     val hasContent = contentBody !is OutgoingContent.NoContent
     val transferEncoding = if (hasContent) chunkedTransferEncoding(request) else null
     val expected = headers[HttpHeaders.Expect]
@@ -118,8 +121,8 @@ internal suspend fun writeHeaders(
         // Absolute-form (RFC 9112 section 3.2.2) is scheme "://" authority path-abempty ["?" query], never Url.toString(),
         // which carries the userinfo and the fragment (no fragment in a request-target, RFC 9110 section 7.1).
         // A server-wide OPTIONS is "*", and to a proxy the URI with an empty path (section 3.2.4).
-        val path = url.wirePath(method)
-        val urlString = if (overProxy) "${url.protocol.name}://$authority${if (path == SERVER_WIDE) "" else path}" else path
+        val target = url.requestTarget(method)
+        val urlString = if (overProxy) "${url.protocol.name}://$authority${if (target == SERVER_WIDE) "" else target}" else target
 
         builder.requestLine(method, urlString, HttpProtocolVersion.HTTP_1_1.toString())
         // always the target's authority (section 3.2, MUST), never a Host field of the application's: HTTP/2 and HTTP/3
@@ -128,7 +131,7 @@ internal suspend fun writeHeaders(
 
         // never Content-Length with Transfer-Encoding (RFC 9112 section 6.2)
         if (contentLength != null && transferEncoding == null) {
-            if (method.supportsRequestBody || hasContent) builder.headerLine(HttpHeaders.ContentLength, contentLength)
+            if (!omitsContentLength(request)) builder.headerLine(HttpHeaders.ContentLength, contentLength)
         }
 
         val ownPriority = request.priority // HttpRequestBuilder.priority replaces a raw field: one signal
@@ -139,7 +142,7 @@ internal suspend fun writeHeaders(
         // field": the Connection line is written after the fields, with the option added when a TE field went out
         var connection: String? = null
         var sendsTe = false
-        mergeRequestFields(headers, body) { key, value ->
+        mergeRequestFields(request) { key, value ->
             // the engine's own lines (above and below), whatever case the application spelled the name in (RFC 9110
             // section 5.1): one line each, and never Content-Length next to Transfer-Encoding (RFC 9112 section 6.2)
             if (key.equals(HttpHeaders.ContentLength, true) || key.equals(HttpHeaders.Expect, true)) return@mergeRequestFields
@@ -181,7 +184,7 @@ internal suspend fun writeHeaders(
 
 /** Whether the request goes out with its Expect field: only with a body, which then waits for the server's answer. */
 internal fun expectsContinue(request: HttpRequestData): Boolean =
-    request.headers[HttpHeaders.Expect] != null && request.body.getUnwrapped() !is OutgoingContent.NoContent &&
+    request.headers[HttpHeaders.Expect] != null && request.body.unwrap() !is OutgoingContent.NoContent &&
         !request.attributes.contains(ExpectationFailedKey)
 
 /** Set on a request answered with 417 to its `Expect: 100-continue`: it is sent again without the field. */
@@ -199,13 +202,12 @@ internal suspend fun writeBody(
     output: ByteWriteChannel,
     callContext: CoroutineContext,
 ) {
-    val body = request.body.getUnwrapped()
+    val body = request.sentContent()
     if (body is OutgoingContent.NoContent) return
     // defence in depth: KuicksilverEngine.route refuses such a body before any connection
     if (body is OutgoingContent.ProtocolUpgrade) throw UnsupportedContentTypeException(body)
     request.firstContactBody()?.let {
-        output.writeFully(it)
-        output.flush()
+        output.writeInPieces(it)
         return
     }
 
@@ -214,7 +216,7 @@ internal suspend fun writeBody(
         // octets as the body): a body that gives fewer bytes leaves the server waiting for the rest or reading the next
         // request's bytes as them, one that gives more puts its excess where the next request goes. Neither is sent as
         // complete: the request fails (an IllegalStateException, never retried) and the connection is closed
-        val declared = declaredContentLength(request)?.toLongOrNull()
+        val declared = framingLength(request)?.toLongOrNull()
         val written = processOutgoingContent(body, output, declared, request.attributes.getOrNull(KeptRequestBodyKey))
         output.flush()
         if (declared != null && written < declared) throw bodyLengthMismatch(longer = false, declared)
@@ -240,9 +242,6 @@ internal suspend fun writeBody(
     encoder.job.join()
     output.flush()
 }
-
-private fun OutgoingContent.getUnwrapped(): OutgoingContent =
-    if (this is OutgoingContent.ContentWrapper) delegate().getUnwrapped() else this
 
 /**
  * The most bytes of a request body of unknown length that are buffered to frame it by Content-Length for a server not
@@ -286,7 +285,7 @@ internal suspend fun prepareFirstContact(
     request: HttpRequestData,
     withinMillis: Long,
 ) {
-    val body = request.body.getUnwrapped()
+    val body = request.sentContent()
     if (body is OutgoingContent.NoContent || body is OutgoingContent.ProtocolUpgrade) return // no body to frame
     val te = chunkedTransferEncoding(request) ?: return
     val server = "${request.url.protocol.name}://${request.url.host}:${request.url.port}"
@@ -323,7 +322,7 @@ internal suspend fun prepareFirstContact(
 
 /** Whether [request] would go out with Transfer-Encoding: it has content that its Content-Length does not frame. */
 internal fun needsTransferEncoding(request: HttpRequestData): Boolean {
-    val body = request.body.getUnwrapped()
+    val body = request.sentContent()
     if (body is OutgoingContent.NoContent || body is OutgoingContent.ProtocolUpgrade) return false
     return chunkedTransferEncoding(request) != null
 }
@@ -389,12 +388,9 @@ private fun bodyCancelled(e: kotlinx.coroutines.CancellationException): IllegalS
  */
 internal fun HttpProtocolVersion.handlesHttp11(): Boolean = name == "HTTP" && major == 1 && minor >= 1
 
-/** The Content-Length a request goes out with when it is not chunked: its own field, else its body's length. */
-internal fun declaredContentLength(request: HttpRequestData): String? =
-    request.firstContactBody()?.size?.toString() ?: request.headers[HttpHeaders.ContentLength] ?: request.body
-        .getUnwrapped()
-        .contentLength
-        ?.toString()
+/** The Content-Length a request goes out with when it is not chunked: the buffered body's, else [declaredContentLength]'s. */
+internal fun framingLength(request: HttpRequestData): String? =
+    request.firstContactBody()?.size?.toString() ?: declaredContentLength(request)
 
 /**
  * Writes [body] to [channel]; returns the bytes written. With a [limit] (the Content-Length sent), at most [limit] bytes
@@ -425,7 +421,7 @@ private suspend fun processOutgoingContent(
         is OutgoingContent.ByteArrayContent -> {
             val bytes = body.bytes()
             if (limit != null && bytes.size.toLong() != limit) throw bodyLengthMismatch(bytes.size > limit, limit)
-            channel.writeFully(bytes)
+            channel.writeInPieces(bytes)
             bytes.size.toLong()
         }
 
@@ -469,7 +465,23 @@ private suspend fun processOutgoingContent(
     }
 }
 
-/** No request body is being sent, or all of it went out: a streamed one still under way or failed is not out. */
+/**
+ * Writes and flushes [bytes] a piece at a time, as a streamed body goes out: each flush waits for room, so the connection
+ * never holds a second copy of a large body, and each says that the request moves (the socket timeout measures inactivity).
+ */
+private suspend fun ByteWriteChannel.writeInPieces(bytes: ByteArray) {
+    var at = 0
+    while (at < bytes.size) {
+        val end = minOf(at + BODY_PIECE, bytes.size)
+        writeFully(bytes, at, end)
+        flush()
+        at = end
+    }
+}
+
+private const val BODY_PIECE = 65_536
+
+/** No request body is being sent, or all of it went out: a concurrent one still under way or failed is not out. */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 private fun Deferred<Boolean>?.isOut(): Boolean = this == null || (isCompleted && !isCancelled && getCompleted())
 
@@ -510,6 +522,13 @@ internal enum class AfterResponse {
 internal const val MAX_RESPONSE_HEAD_BYTES: Int = 65_536
 
 /**
+ * The most field lines a response head may have, the lines of an obs-fold included: 2,048, as many as the 64 KiB field
+ * section of HTTP/2 and HTTP/3 can hold, where every field counts for 32 bytes more than its name and value (RFC 9113
+ * section 6.5.2, RFC 9114 section 4.2.2). Above it the request fails with a [ParserException] and the connection is closed.
+ */
+internal const val MAX_RESPONSE_FIELD_LINES: Int = MAX_RESPONSE_HEAD_BYTES / 32
+
+/**
  * The interim (1xx) heads skipped before one final response may add up to this many bytes; beyond it the request fails
  * with a [ParserException] and the connection is closed. A client MUST be able to parse any number of 1xx responses
  * (RFC 9110 section 15.2), so the bound is on bytes, not on their count; without one a server streaming 103 Early Hints
@@ -542,10 +561,11 @@ internal class InterimHeads(
  * the connection to the session (never reused). With [head], the connection's input under [input], every head is limited
  * to its size limit ([MAX_RESPONSE_HEAD_BYTES] for a pooled connection): a larger one fails with [ParserException],
  * which is not an IOException, so a pooled connection is not retried. With [continueBody] (a request with
- * `Expect: 100-continue` whose body waits) a 100 Continue sends the body; a final response before it is the answer, the
+ * `Expect: 100-continue` whose body waits) a 100 Continue sends the body, or the end of the wait for one
+ * ([ContinueWait]); a final response before it is the answer, the
  * body is never sent and the connection, which promised one, is closed after the response.
  *
- * [requestBodySent] is the request body sent while the response is read (a streamed body), completed with whether all of
+ * [requestBodySent] is the request body sent while the response is read (a streamed or a large one), completed with whether all of
  * it went out; null when there is none. A reusable connection is given back ([AfterResponse.Reuse]) before the response's
  * body ends, so the application that sees that end, and sends its next request at once, finds it idle; only when that
  * request body is already out. One still being sent when a reusable response ends makes it
@@ -579,229 +599,219 @@ internal suspend fun readResponse(
     onBodyDone: (AfterResponse) -> Unit,
 ): HttpResponseData =
     withContext(callContext) {
-        var rawResponse: io.ktor.http.cio.Response
         val interim = InterimHeads("the final response")
-        var unsentBody = continueBody
-        var kept: List<KeptFieldValue>
-        while (true) {
-            val read =
-                readResponseHead(input, head)
+        val waiting = continueBody?.let { ContinueWait(input, CoroutineScope(callContext), it) }
+        var response: ResponseHead
+        try {
+            while (true) {
+                response = readLimitedHead(waiting ?: input, head)
                     ?: throw ClosedReadChannelException(
                         PeerTruncation("Failed to parse HTTP response: the server prematurely closed the connection"),
                     )
-            val bytes = read.bytes
-            kept = read.keptValues
-            rawResponse = parseResponse(ByteReadChannel(bytes))
-                ?: throw ParserException("Failed to parse HTTP response")
-            // an interim 1xx (100 Continue, 103 Early Hints) is not the response: drop it and read the next head (RFC 9110 section 15.2)
-            if (rawResponse.status / 100 != 1 || rawResponse.status == HttpStatusCode.SwitchingProtocols.value) break
-            val continued = rawResponse.status == HttpStatusCode.Continue.value
-            rawResponse.release()
-            interim.skipped(bytes.size)
-            val send = unsentBody
-            if (continued && send != null) {
-                unsentBody = null
-                send()
+                // an interim 1xx (100 Continue, 103 Early Hints) is not the response: drop it and read the next head (RFC 9110 section 15.2)
+                if (response.status / 100 != 1 || response.status == HttpStatusCode.SwitchingProtocols.value) break
+                interim.skipped(response.size)
+                if (response.status == HttpStatusCode.Continue.value) waiting?.continued()
             }
+        } finally {
+            waiting?.end()
         }
 
-        rawResponse.use {
-            val status = HttpStatusCode(rawResponse.status, rawResponse.statusText.toString())
-            val version = HttpProtocolVersion.parse(rawResponse.version)
-            val fields = responseFields(rawResponse.headers, kept)
-            val framing = ResponseFraming.of(fields, http10 = version == HttpProtocolVersion.HTTP_1_0)
-            // an empty Connection field, or one of only empty list elements, carries no option (RFC 9110 section 5.6.1.2)
-            val responseOptions = connectionOptions(fields.valuesOf(HttpHeaders.Connection))
-            // Transfer-Encoding overrides Content-Length (RFC 9112 section 6.3 item 3): the stale length is not shown to Ktor,
-            // which would check the body against it
-            val headers =
-                HeadersImpl(
-                    fields.let {
-                        if (framing.transferEncoding !=
-                            null
-                        ) {
-                            it.filterKeys { k -> !k.equals(HttpHeaders.ContentLength, ignoreCase = true) }
-                        } else {
-                            it
-                        }
-                    },
-                )
-            // a request that said `Connection: close` is the last one on the connection (RFC 9112 section 9.6); a response
-            // with both Content-Length and Transfer-Encoding may be a smuggling or splitting attempt (section 6.3 item 3)
-            val keepAlive =
-                version.handlesHttp11() && "close" !in responseOptions &&
-                    "close" !in connectionOptions(request.headers.getAll(HttpHeaders.Connection).orEmpty()) &&
-                    !framing.lengthAndEncoding &&
-                    unsentBody == null &&
-                    // a 417 the pool repeats (its body made again, H1Pool): the answer is dropped unread, so its connection
-                    // ends with it and the repeat takes a fresh one (one never sent closes by the unsent body above)
-                    !(status.value == 417 && expectsContinue(request) && request.body.isReplayable())
-
-            if (status == HttpStatusCode.SwitchingProtocols) {
-                // RFC 9110 section 15.2.2: a server switches only to a protocol the request's Upgrade asked for
-                val key = webSocketKey ?: throw ParserException("A 101 (Switching Protocols) response to a request without an upgrade")
-                // the server's answer is checked (RFC 6455 section 4.1) before the connection is handed over
-                checkWebSocketUpgrade(key, headers)
-                // the session runs under a job of its own: a call that ends with a cancellation right after the session's
-                // Close was queued (Ktor's webSocketSession() always ends so) still writes that Close (WebSocketLifetime);
-                // the extensions' state lives as long as the session
-                val lifetime = WebSocketLifetime(request, callContext, webSocketCloseWaitMillis)
-                // a refused answer (or anything else before the session exists) gives the lifetime up: nothing waits for it
-                val session =
-                    try {
-                        val handshake =
-                            webSocketAfterHandshake(
-                                request,
-                                headers.getAll(HttpHeaders.SecWebSocketExtensions).orEmpty(),
-                                headers.getAll(HttpHeaders.SecWebSocketProtocol).orEmpty(),
-                                lifetime.context,
-                            )
-                        // the connection's end is the engine's, after the session (RFC 6455 section 7.1.1: the server closes
-                        // the TCP connection first); the guard stops reading at the server's Close, the rest is read and
-                        // dropped by that end
-                        // the session's Close is written once it left the engine, not once the socket's channel took it
-                        val held = HeldTransportEnd(output, lifetime, webSocketOutputTaken?.invoke())
-                        val inputDone = kotlinx.coroutines.CompletableDeferred<Unit>()
-                        val handOver = H1WebSocketHandOver(lifetime, held, inputDone)
-                        onHandOver(handOver)
-                        onBodyDone(AfterResponse.HandOver)
-                        val wsConfig = request.attributes[WEBSOCKETS_KEY]
-                        // the engine answers Pings itself (RFC 6455 section 5.5.2), after its own Close too, until the server's
-                        val pongs = WebSocketPongs(lifetime.closeWait.milliseconds)
-                        val guarded =
-                            guardWebSocketInput(
-                                input,
-                                handshake.allowedRsv,
-                                untilClose = true,
-                                peerMasks = false,
-                                context = lifetime.context,
-                                inflate = handshake.inflate,
-                                perMessageDeflate = handshake.perMessageDeflate,
-                                maxMessageSize = webSocketMaxMessageSize,
-                                checkText = handshake.checkText,
-                                onEnd = { inputDone.complete(Unit) },
-                                pongs = pongs,
-                            )
-                        // Ktor writes unmasked frames; the guard masks each with a key from the CSPRNG (RFC 6455 section 5.3)
-                        val guard =
-                            guardWebSocketOutput(held, masking = true, handshake.checkText, handshake.sentCompression, pongs = pongs)
-                        handOver.guard = guard
-                        lifetime.holdsOutput(guard, discardsUnread = false)
-                        val raw =
-                            RawWebSocket(
-                                input = guarded,
-                                output = guard,
-                                masking = false,
-                                coroutineContext = lifetime.context,
-                                channelsConfig = wsConfig.channelsConfig,
-                            )
-                        lifetime.watch(raw)
-                    } catch (e: Throwable) {
-                        lifetime.abandon(e)
-                        throw e
+        val status = HttpStatusCode(response.status, response.reason)
+        val version = response.version
+        val fields = response.fields
+        val framing = ResponseFraming.of(fields, http10 = version == HttpProtocolVersion.HTTP_1_0)
+        // an empty Connection field, or one of only empty list elements, carries no option (RFC 9110 section 5.6.1.2)
+        val responseOptions = connectionOptions(fields.valuesOf(HttpHeaders.Connection))
+        // Transfer-Encoding overrides Content-Length (RFC 9112 section 6.3 item 3): the stale length is not shown to Ktor,
+        // which would check the body against it
+        val headers =
+            HeadersImpl(
+                fields.let {
+                    if (framing.transferEncoding !=
+                        null
+                    ) {
+                        it.filterKeys { k -> !k.equals(HttpHeaders.ContentLength, ignoreCase = true) }
+                    } else {
+                        it
                     }
-                return@withContext HttpResponseData(status, requestTime, headers, version, session, callContext)
-            }
+                },
+            )
+        // a request that said `Connection: close` is the last one on the connection (RFC 9112 section 9.6); a response
+        // with both Content-Length and Transfer-Encoding may be a smuggling or splitting attempt (section 6.3 item 3)
+        val keepAlive =
+            version.handlesHttp11() && "close" !in responseOptions &&
+                "close" !in connectionOptions(request.headers.getAll(HttpHeaders.Connection).orEmpty()) &&
+                !framing.lengthAndEncoding &&
+                waiting?.unsent != true &&
+                // a 417 the pool repeats (its body made again, H1Pool): the answer is dropped unread, so its connection
+                // ends with it and the repeat takes a fresh one (one never sent closes by the unsent body above)
+                !(status.value == 417 && expectsContinue(request) && request.body.isReplayable())
 
-            val body =
-                when {
-                    request.method == HttpMethod.Head || status == HttpStatusCode.NotModified || status == HttpStatusCode.NoContent -> {
-                        val reusable = keepAlive && !framing.invalidLength && !framing.invalidEncoding
-                        onBodyDone(afterResponse(reusable, requestBodySent()))
-                        ByteReadChannel.Empty
-                    }
-
-                    // an invalid Content-Length: the framing is unknown, the response is discarded and the connection
-                    // closed (RFC 9112 section 6.3 item 5); not an IOException, so a pooled connection is not retried
-                    framing.invalidLength -> {
-                        throw ParserException(
-                            "Invalid or conflicting Content-Length in the response: " +
-                                fields.valuesOf(HttpHeaders.ContentLength).joinToString(),
+        if (status == HttpStatusCode.SwitchingProtocols) {
+            // RFC 9110 section 15.2.2: a server switches only to a protocol the request's Upgrade asked for
+            val key = webSocketKey ?: throw ParserException("A 101 (Switching Protocols) response to a request without an upgrade")
+            // the server's answer is checked (RFC 6455 section 4.1) before the connection is handed over
+            checkWebSocketUpgrade(key, headers)
+            // the session runs under a job of its own: a call that ends with a cancellation right after the session's
+            // Close was queued (Ktor's webSocketSession() always ends so) still writes that Close (WebSocketLifetime);
+            // the extensions' state lives as long as the session
+            val lifetime = WebSocketLifetime(request, callContext, webSocketCloseWaitMillis)
+            // a refused answer (or anything else before the session exists) gives the lifetime up: nothing waits for it
+            val session =
+                try {
+                    val handshake =
+                        webSocketAfterHandshake(
+                            request,
+                            headers.getAll(HttpHeaders.SecWebSocketExtensions).orEmpty(),
+                            headers.getAll(HttpHeaders.SecWebSocketProtocol).orEmpty(),
+                            lifetime.context,
                         )
-                    }
-
-                    // a valid Content-Length of 10^18 bytes or more (RFC 9110 section 8.6): a limit of this client, not an
-                    // invalid length; refused the same way, the body is never read
-                    framing.transferEncoding == null && framing.contentLength == CONTENT_LENGTH_TOO_LARGE -> {
-                        throw ParserException(
-                            "The response's Content-Length is larger than this client reads (10^18 bytes or more): " +
-                                fields.valuesOf(HttpHeaders.ContentLength).joinToString(),
+                    // the connection's end is the engine's, after the session (RFC 6455 section 7.1.1: the server closes
+                    // the TCP connection first); the guard stops reading at the server's Close, the rest is read and
+                    // dropped by that end
+                    // the session's Close is written once it left the engine, not once the socket's channel took it
+                    val held = HeldTransportEnd(output, lifetime, webSocketOutputTaken?.invoke())
+                    val inputDone = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    val handOver = H1WebSocketHandOver(lifetime, held, inputDone)
+                    onHandOver(handOver)
+                    onBodyDone(AfterResponse.HandOver)
+                    val wsConfig = request.attributes[WEBSOCKETS_KEY]
+                    // the engine answers Pings itself (RFC 6455 section 5.5.2), after its own Close too, until the server's
+                    val pongs = WebSocketPongs(lifetime.closeWait.milliseconds)
+                    val guarded =
+                        guardWebSocketInput(
+                            input,
+                            handshake.allowedRsv,
+                            untilClose = true,
+                            peerMasks = false,
+                            context = lifetime.context,
+                            inflate = handshake.inflate,
+                            perMessageDeflate = handshake.perMessageDeflate,
+                            maxMessageSize = webSocketMaxMessageSize,
+                            checkText = handshake.checkText,
+                            onEnd = { inputDone.complete(Unit) },
+                            pongs = pongs,
                         )
-                    }
-
-                    // an invalid Transfer-Encoding: the framing is unknown, handled as an invalid Content-Length (RFC 9112
-                    // sections 6.1 and 6.3 items 4 and 5)
-                    framing.invalidEncoding -> {
-                        throw ParserException(
-                            "Invalid Transfer-Encoding in the response: " +
-                                fields.valuesOf(HttpHeaders.TransferEncoding).joinToString(),
+                    // Ktor writes unmasked frames; the guard masks each with a key from the CSPRNG (RFC 6455 section 5.3)
+                    val guard =
+                        guardWebSocketOutput(held, masking = true, handshake.checkText, handshake.sentCompression, pongs = pongs)
+                    handOver.guard = guard
+                    lifetime.holdsOutput(guard, discardsUnread = false)
+                    val raw =
+                        RawWebSocket(
+                            input = guarded,
+                            output = guard,
+                            masking = false,
+                            coroutineContext = lifetime.context,
+                            channelsConfig = wsConfig.channelsConfig,
                         )
-                    }
+                    lifetime.watch(raw)
+                } catch (e: Throwable) {
+                    lifetime.abandon(e)
+                    throw e
+                }
+            return@withContext HttpResponseData(status, requestTime, headers, version, session, callContext)
+        }
 
-                    else -> {
-                        val scope = CoroutineScope(callContext + CoroutineName("kuicksilver-h1-body-reader"))
-                        // reusable only when the whole body went through and ended by its framing (length or chunks), not
-                        // by connection close: a writer whose reader gave up (an abandoned body) can complete without an
-                        // exception, and that connection still has the rest of the body on the wire. A body framed by
-                        // Content-Length or by the close is settled before its channel closes (the parser closes it after
-                        // onBodyDone): the application that sees the body's end, and sends its next request at once, finds
-                        // the connection idle (or knows it gone). A chunked body's channel is closed by decodeChunkedBody
-                        // itself, in its finally, just before onBodyDone runs: its reader may see the end first. Settled
-                        // when the parser completed, the connection could be missing then and the next request opened
-                        // another one. [settled] only once onBodyDone returned: one that threw is
-                        // settled again, as Close
-                        var settled = false
-                        // not ktor's writer {}: it ends its channel with its job's own cancellation (a call cancelled before
-                        // the parser ran, or after the body was read but before the writer's end), which ktor-io drops
-                        // outside the coroutines debug mode, so the cut body read as complete (and a complete one lost
-                        // what its reader had not taken yet). Every end with a cause is kept here (keptCause), and a body
-                        // read to its framed end stays complete whatever happens to the call after
-                        val channel = ByteChannel(autoFlush = true)
-                        val parser =
-                            scope.launch {
-                                try {
-                                    framing.readBody(
-                                        input.withSocketTimeout(request, bodySocketTimeoutMillis(headers[HttpHeaders.ContentType])),
-                                        channel,
-                                    )
-                                    onBodyDone(afterResponse(keepAlive && framing.delimited, requestBodySent()))
-                                    settled = true
-                                } catch (e: Throwable) {
-                                    // the body's failure is its reader's, not the call's (as in ktor's writer {}): a cut body,
-                                    // or the call cancelled while its body was read, fails the body with the kept cause
-                                    channel.cancel(keptCause(e))
-                                    return@launch
-                                }
-                                channel.flushAndClose()
-                            }
-                        parser.invokeOnCompletion { cause ->
-                            // a parser cancelled before it ran never reached its catch: the body fails with the kept cause
-                            if (cause != null) channel.cancel(keptCause(cause))
-                            if (!settled) onBodyDone(AfterResponse.Close)
-                        }
-                        H1ResponseBody(channel)
-                    }
+        val body =
+            when {
+                request.method == HttpMethod.Head || status == HttpStatusCode.NotModified || status == HttpStatusCode.NoContent -> {
+                    val reusable = keepAlive && !framing.invalidLength && !framing.invalidEncoding
+                    onBodyDone(afterResponse(reusable, requestBodySent()))
+                    ByteReadChannel.Empty
                 }
 
-            val responseBody: Any =
-                request.attributes.getOrNull(ResponseAdapterAttributeKey)?.adapt(request, status, headers, body, request.body, callContext)
-                    ?: body
-            return@withContext HttpResponseData(status, requestTime, headers, version, responseBody, callContext)
-        }
+                // an invalid Content-Length: the framing is unknown, the response is discarded and the connection
+                // closed (RFC 9112 section 6.3 item 5); not an IOException, so a pooled connection is not retried
+                framing.invalidLength -> {
+                    throw ParserException(
+                        "Invalid or conflicting Content-Length in the response: " +
+                            fields.valuesOf(HttpHeaders.ContentLength).joinToString(),
+                    )
+                }
+
+                // a valid Content-Length of 10^18 bytes or more (RFC 9110 section 8.6): a limit of this client, not an
+                // invalid length; refused the same way, the body is never read
+                framing.transferEncoding == null && framing.contentLength == CONTENT_LENGTH_TOO_LARGE -> {
+                    throw ParserException(
+                        "The response's Content-Length is larger than this client reads (10^18 bytes or more): " +
+                            fields.valuesOf(HttpHeaders.ContentLength).joinToString(),
+                    )
+                }
+
+                // an invalid Transfer-Encoding: the framing is unknown, handled as an invalid Content-Length (RFC 9112
+                // sections 6.1 and 6.3 items 4 and 5)
+                framing.invalidEncoding -> {
+                    throw ParserException(
+                        "Invalid Transfer-Encoding in the response: " +
+                            fields.valuesOf(HttpHeaders.TransferEncoding).joinToString(),
+                    )
+                }
+
+                else -> {
+                    val scope = CoroutineScope(callContext + CoroutineName("kuicksilver-h1-body-reader"))
+                    // reusable only when the whole body went through and ended by its framing (length or chunks), not
+                    // by connection close: a writer whose reader gave up (an abandoned body) can complete without an
+                    // exception, and that connection still has the rest of the body on the wire. A body framed by
+                    // Content-Length or by the close is settled before its channel closes (the parser closes it after
+                    // onBodyDone): the application that sees the body's end, and sends its next request at once, finds
+                    // the connection idle (or knows it gone). A chunked body's channel is closed by decodeChunkedBody
+                    // itself, in its finally, just before onBodyDone runs: its reader may see the end first. Settled
+                    // when the parser completed, the connection could be missing then and the next request opened
+                    // another one. [settled] only once onBodyDone returned: one that threw is
+                    // settled again, as Close
+                    var settled = false
+                    // not ktor's writer {}: it ends its channel with its job's own cancellation (a call cancelled before
+                    // the parser ran, or after the body was read but before the writer's end), which ktor-io drops
+                    // outside the coroutines debug mode, so the cut body read as complete (and a complete one lost
+                    // what its reader had not taken yet). Every end with a cause is kept here (keptCause), and a body
+                    // read to its framed end stays complete whatever happens to the call after
+                    val channel = ByteChannel(autoFlush = true)
+                    val parser =
+                        scope.launch {
+                            try {
+                                framing.readBody(
+                                    input.withSocketTimeout(request, bodySocketTimeoutMillis(headers[HttpHeaders.ContentType])),
+                                    channel,
+                                )
+                                onBodyDone(afterResponse(keepAlive && framing.delimited, requestBodySent()))
+                                settled = true
+                            } catch (e: Throwable) {
+                                // the body's failure is its reader's, not the call's (as in ktor's writer {}): a cut body,
+                                // or the call cancelled while its body was read, fails the body with the kept cause
+                                channel.cancel(keptCause(e))
+                                return@launch
+                            }
+                            channel.flushAndClose()
+                        }
+                    parser.invokeOnCompletion { cause ->
+                        // a parser cancelled before it ran never reached its catch: the body fails with the kept cause
+                        if (cause != null) channel.cancel(keptCause(cause))
+                        if (!settled) onBodyDone(AfterResponse.Close)
+                    }
+                    H1ResponseBody(channel)
+                }
+            }
+
+        val responseBody: Any =
+            request.attributes.getOrNull(ResponseAdapterAttributeKey)?.adapt(request, status, headers, body, request.body, callContext)
+                ?: body
+        return@withContext HttpResponseData(status, requestTime, headers, version, responseBody, callContext)
     }
 
 /**
- * One response head from [input] ([readResponseHeadBytes]), within [head]'s size limit when there is one; null when the
+ * One response head from [input] ([readResponseHead]), within [head]'s size limit when there is one; null when the
  * connection ended before it.
  */
-private suspend fun readResponseHead(
+private suspend fun readLimitedHead(
     input: ByteReadChannel,
     head: HeadLimitedInput?,
-): ResponseHeadBytes? {
+): ResponseHead? {
     head?.startHead()
-    val bytes =
+    val response =
         try {
-            readResponseHeadBytes(input, MAX_RESPONSE_HEAD_BYTES)
+            readResponseHead(input)
         } catch (e: Throwable) {
             // a head cut at the limit ends like a closed connection
             if (head?.exceeded == true) throw responseHeadTooLarge()
@@ -809,7 +819,7 @@ private suspend fun readResponseHead(
         }
     if (head?.exceeded == true) throw responseHeadTooLarge()
     head?.endHead()
-    return bytes
+    return response
 }
 
 /**
@@ -836,7 +846,7 @@ internal suspend fun startTunnelThrough(
 
 /**
  * HTTP CONNECT through a proxy (RFC 9110 section 9.3.6), before TLS to the origin or a WebSocket. The proxy's response
- * head is limited to [MAX_RESPONSE_HEAD_BYTES] ([ParserException] beyond); interim 1xx heads before it are skipped, at
+ * head is limited as a response's ([readResponseHead], [ParserException] beyond); interim 1xx heads before it are skipped, at
  * most [MAX_INTERIM_HEAD_BYTES] in all; any final status but 2xx, 101 included, fails the tunnel with a ProxyException
  * carrying it (407: the proxy wants credentials; not retried). No `Proxy-Connection`: RFC 9112 appendix C.2.2,
  * "clients are encouraged not to send the Proxy-Connection header field in any requests".
@@ -865,32 +875,26 @@ internal suspend fun startTunnel(
         // the proxy's heads within the response-head limit, each read up to its end: the bytes after the final one are
         // the tunnel's; interim 1xx heads before it are skipped as for a request (RFC 9110 section 15.2), 101 is final
         val interim = InterimHeads("the CONNECT response")
-        var rawResponse: io.ktor.http.cio.Response
+        var response: ResponseHead
         while (true) {
-            val bytes =
-                readResponseHeadBytes(input, MAX_RESPONSE_HEAD_BYTES)?.bytes
-                    ?: throw ClosedReadChannelException(PeerTruncation("Failed to parse CONNECT response: unexpected EOF"))
-            rawResponse = parseResponse(ByteReadChannel(bytes))
-                ?: throw ParserException("Failed to parse CONNECT response")
-            if (rawResponse.status / 100 != 1 || rawResponse.status == HttpStatusCode.SwitchingProtocols.value) break
-            rawResponse.release()
-            interim.skipped(bytes.size)
+            response = readResponseHead(input)
+                ?: throw ClosedReadChannelException(PeerTruncation("Failed to parse CONNECT response: unexpected EOF"))
+            if (response.status / 100 != 1 || response.status == HttpStatusCode.SwitchingProtocols.value) break
+            interim.skipped(response.size)
         }
-        rawResponse.use {
-            // a 2xx makes the connection a tunnel at the end of the head: Content-Length and Transfer-Encoding are ignored
-            // (RFC 9110 section 9.3.6), the bytes that follow are the origin's
-            if (rawResponse.status / 100 != 2) {
-                @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                throw io.kuicksilver.ktor.client.ProxyException(
-                    "the proxy refused the CONNECT to $hostWithPort: ${rawResponse.status}" +
-                        if (rawResponse.status == 407) {
-                            " (it wants credentials: proxies { credentials } or a Proxy-Authorization header)"
-                        } else {
-                            ""
-                        },
-                    rawResponse.status,
-                )
-            }
+        // a 2xx makes the connection a tunnel at the end of the head: Content-Length and Transfer-Encoding are ignored
+        // (RFC 9110 section 9.3.6), the bytes that follow are the origin's
+        if (response.status / 100 != 2) {
+            @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+            throw io.kuicksilver.ktor.client.ProxyException(
+                "the proxy refused the CONNECT to $hostWithPort: ${response.status}" +
+                    if (response.status == 407) {
+                        " (it wants credentials: proxies { credentials } or a Proxy-Authorization header)"
+                    } else {
+                        ""
+                    },
+                response.status,
+            )
         }
     } finally {
         builder.release()
@@ -985,16 +989,6 @@ internal class ResponseFraming private constructor(
 internal fun Map<String, List<String>>.valuesOf(name: String): List<String> =
     entries.filter { it.key.equals(name, ignoreCase = true) }.flatMap { it.value }
 
-internal fun HttpHeadersMap.toMap(): Map<String, List<String>> {
-    val result = mutableMapOf<String, MutableList<String>>()
-    for (offset in offsets()) {
-        val key = nameAtOffset(offset).toString()
-        val value = valueAtOffset(offset).toString()
-        if (result[key]?.add(value) == null) result[key] = mutableListOf(value)
-    }
-    return result
-}
-
 /**
  * The Transfer-Encoding a request with content goes out with, or null when its Content-Length frames it. The codings the
  * application set (the request's and the content's Transfer-Encoding) come first, and `chunked` is added as the final one
@@ -1004,14 +998,11 @@ internal fun HttpHeadersMap.toMap(): Map<String, List<String>> {
  */
 internal fun chunkedTransferEncoding(request: HttpRequestData): String? {
     if (request.firstContactBody() != null) return null
-    val body = request.body.getUnwrapped()
+    val body = request.sentContent()
     val codings =
         (request.headers.getAll(HttpHeaders.TransferEncoding).orEmpty() + body.headers.getAll(HttpHeaders.TransferEncoding).orEmpty())
             .filter { it.isNotBlank() }
-    if (codings.isEmpty()) {
-        val length = request.headers[HttpHeaders.ContentLength] ?: body.contentLength?.toString()
-        return if (length == null) "chunked" else null
-    }
+    if (codings.isEmpty()) return if (framingLength(request) == null) "chunked" else null
     val value = codings.joinToString(", ")
     return if (transferCodingsOf(codings)?.lastOrNull()?.name == "chunked") value else "$value, chunked"
 }

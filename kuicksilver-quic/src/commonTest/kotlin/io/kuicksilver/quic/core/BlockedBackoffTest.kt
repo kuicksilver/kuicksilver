@@ -4,6 +4,8 @@ package io.kuicksilver.quic.core
 
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.quic.ConnectionEvent
+import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TestFrame
@@ -169,6 +171,114 @@ class BlockedBackoffTest {
             assertTrue(gaps.takeLast(5).all { it in (10.seconds - 5.milliseconds)..(10.seconds + 5.milliseconds) }, "$gaps")
         } finally {
             b.p.close()
+        }
+    }
+
+    /** A writer that gave up leaves nothing to report; the next one at the same limit is reported on the schedule it left. */
+    @Test fun aWriterThatComesBackAtTheSameLimitIsReportedAgain() {
+        val b = blocked(30.seconds)
+        b.p.use { p ->
+            b.write()
+            p.runUntil(1.seconds) { b.reports.isNotEmpty() }
+            p.client.streamWriterGone(b.id)
+            val gone = b.reports.size
+            p.runUntil(5.seconds) { false } // the repeat timer fired meanwhile
+            assertEquals(gone, b.reports.size, "nobody waits for credit")
+            assertEquals(TimeMark.NEVER, p.client.timers.blockedRepeatAt)
+            assertEquals(0L, p.client.streamWriteRoom(b.id, register = true))
+            val back = p.now
+            p.runUntil(2.minutes) { false }
+            val since = b.reports.drop(gone)
+            assertTrue(since.isNotEmpty() && since[0] - back <= 10.milliseconds, "its report was due long ago: $since, back at $back")
+            assertTrue(since.size > 10, "and repeats: ${since.size}")
+            assertNull(p.closedReason(p.clientEvents), "the reports keep the client open")
+            assertNull(p.closedReason(p.serverEvents), "and the server")
+        }
+    }
+
+    /**
+     * Writers that come and go at one limit do not restart its schedule: no more reports than one that stays. Each waits, and
+     * is gone, for several steps, so that reports fall due in both; the number of steps varies the point of the schedule at
+     * which the next one comes.
+     */
+    @Test fun negative_writersThatComeAndGoGetNoFasterSchedule() {
+        val stays =
+            blocked(30.seconds).let { b ->
+                b.p.use { p ->
+                    b.write()
+                    p.runUntil(1.minutes) { false }
+                    b.reports.size
+                }
+            }
+        for (steps in listOf(3, 5, 20)) {
+            val b = blocked(30.seconds)
+            b.p.use { p ->
+                b.write()
+                val end = p.now + 1.minutes
+                var step = 0
+                p.runUntil(1.minutes) {
+                    when (step++ % (2 * steps)) {
+                        0 -> p.client.streamWriterGone(b.id)
+                        steps -> p.client.streamWriteRoom(b.id, register = true)
+                    }
+                    p.now >= end
+                }
+                // half the time nobody waits: a report due then goes out with the next writer
+                assertTrue(b.reports.size in stays * 3 / 4..stays + 1, "$steps steps: ${b.reports.size} reports, $stays with one writer")
+            }
+        }
+    }
+
+    /** The connection's limit, reported for a stream that was reset since, is reported again for the next stream it holds up. */
+    @Test fun anotherStreamAtTheSameConnectionLimitIsReported() {
+        val p = CorePair(serverQuic = quicConfig { flowControl { initialConnectionWindow = 4000 } })
+        p.use { _ ->
+            assertTrue(p.handshake())
+            var reports = 0
+            p.filterToServer = { _, bytes ->
+                reports += nullOneRttFrames(bytes).orEmpty().count { it is TestFrame.DataBlocked }
+                true
+            }
+            val unread = p.client.openStream(true)
+            assertEquals(3500, p.client.writeStream(unread, ByteArray(3500), 0, 3500, false))
+            val a = p.client.openStream(true)
+            // the server credits what a reset abandons: too little for a MAX_DATA
+            assertEquals(500, p.client.writeStream(a, ByteArray(1000), 0, 1000, false))
+            p.runUntil(1.seconds) { reports > 0 }
+            p.client.resetStream(a, 1)
+            p.runUntil(5.seconds) { false }
+            assertEquals(TimeMark.NEVER, p.client.timers.blockedRepeatAt, "nobody waits for credit")
+            val before = reports
+            val b = p.client.openStream(true)
+            assertEquals(0, p.client.writeStream(b, ByteArray(1), 0, 1, false))
+            p.runUntil(2.minutes) { false }
+            assertTrue(reports - before > 10, "DATA_BLOCKED for the second stream: ${reports - before}")
+            assertNull(p.closedReason(p.clientEvents), "the reports keep the client open")
+        }
+    }
+
+    /** A sender blocked before the handshake is confirmed goes on with its reports once it is, however late that comes. */
+    @Test fun aBlockBeforeConfirmationIsRepeatedAfterIt() {
+        val p = CorePair(serverQuic = quicConfig { flowControl { initialConnectionWindow = 4000 } })
+        p.use { _ ->
+            assertTrue(p.runUntil { p.clientEvents.any { it is ConnectionEvent.HandshakeCompleted } })
+            p.filterToClient = { _, _ -> false }
+            var reports = 0
+            p.filterToServer = { _, bytes ->
+                reports += nullOneRttFrames(bytes).orEmpty().count { it is TestFrame.DataBlocked }
+                true
+            }
+            val id = p.client.openStream(true)
+            assertEquals(4000, p.client.writeStream(id, ByteArray(20_000), 0, 20_000, false))
+            p.runUntil(3.seconds) { false }
+            assertEquals(ConnectionState.Established, p.client.state, "HANDSHAKE_DONE is lost")
+            assertEquals(TimeMark.NEVER, p.client.timers.blockedRepeatAt, "no timer runs without an effect")
+            p.filterToClient = { _, _ -> true }
+            assertTrue(p.runUntil { p.client.state == ConnectionState.Confirmed })
+            val before = reports
+            p.runUntil(2.minutes) { false }
+            assertTrue(reports - before > 10, "reports after the confirmation: ${reports - before}")
+            assertNull(p.closedReason(p.clientEvents), "the reports keep the client open")
         }
     }
 }

@@ -9,6 +9,7 @@ internal actual suspend fun openPortableDatagramIo(
     local: InetSocketAddress,
     acceleratedRefusal: Throwable?,
     logger: KuicksilverLogger,
-): DatagramIo = NioDatagramIo.open(local, logger = logger)
+    wildcardIpv4Only: Boolean,
+): DatagramIo = NioDatagramIo.open(local, logger = logger, wildcardIpv4Only = wildcardIpv4Only)
 
 internal actual fun printWarning(line: String) = System.err.println(line)

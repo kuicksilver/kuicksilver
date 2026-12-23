@@ -1551,6 +1551,110 @@ class ConnectUdpTest {
             }
         }
 
+    /**
+     * A CancellationException the resolver throws itself is a resolution that failed, not the request's cancellation: the
+     * request is answered (section 3.1: "the UDP proxy MUST reject the request"), a timeout of the resolver's own as
+     * `dns_timeout`, and serve returns.
+     */
+    @Test fun negative_aResolversOwnCancellationIsAnswered() =
+        h3Test {
+            // no serveAll: the test serves each request itself, to see how the call ends
+            val rig =
+                ProxyRig(H3Pair.open(serverSettings = proxySettings)) { f ->
+                    UdpProxyConfig(
+                        targetFilter = UdpTargetFilter.AllowAll,
+                        resolver =
+                            UdpProxyResolver { host ->
+                                when (host) {
+                                    "timeout.example" -> withTimeout(1.milliseconds) { awaitCancellation() }
+                                    else -> throw CancellationException("the resolver's own")
+                                }
+                            },
+                        resolveTimeout = kotlin.time.Duration.INFINITE, // only the resolver ends the lookup
+                        socketFactory = f,
+                    )
+                }
+            rig.use { r ->
+                var refused = 0L
+                for ((host, status, error) in listOf(
+                    Triple("timeout.example", 504, "dns_timeout"),
+                    Triple("cancelled.example", 502, "dns_error"),
+                    Triple("cancelled.example", 502, "dns_error"), // the client's lookups are given back
+                )) {
+                    val served = CompletableDeferred<Throwable?>()
+                    r.background {
+                        val request = r.pair.server.acceptRequest()
+                        served.complete(runCatching { r.proxy.serve(request) }.exceptionOrNull())
+                    }
+                    val e =
+                        withTimeout(10.seconds) {
+                            assertFailsWith<Http3Exception.ConnectRejected>(host) { r.pair.client.connectUdp(template, host, 53) }
+                        }
+                    assertEquals(status, e.status, host)
+                    assertEquals("proxy; error=$error", e.headers["proxy-status"], host)
+                    assertEquals(null, withTimeout(10.seconds) { served.await() }, "serve() threw for $host")
+                    assertEquals(++refused, r.proxy.stats.requestsRefused)
+                    assertEquals(0, r.proxy.activeTunnels.value)
+                }
+                assertEquals(0, r.socketsOpened.load())
+            }
+        }
+
+    /** A serve() cancelled while the name is resolved stays a cancellation: the lookup is cancelled and the request reset. */
+    @Test fun negative_aCancelledServeDuringResolutionIsNotAnswered() =
+        h3Test {
+            val asked = CompletableDeferred<Unit>()
+            val rig =
+                ProxyRig(H3Pair.open(serverSettings = proxySettings)) { f ->
+                    UdpProxyConfig(
+                        targetFilter = UdpTargetFilter.AllowAll,
+                        resolver =
+                            UdpProxyResolver {
+                                asked.complete(Unit)
+                                try {
+                                    awaitCancellation()
+                                } catch (_: CancellationException) {
+                                    throw CancellationException("the resolver's own words")
+                                }
+                            },
+                        resolveTimeout = kotlin.time.Duration.INFINITE,
+                        socketFactory = f,
+                    )
+                }
+            rig.use { r ->
+                val client = CompletableDeferred<Throwable?>()
+                r.background { client.complete(runCatching { r.pair.client.connectUdp(template, "slow.example", 53) }.exceptionOrNull()) }
+                val request = withTimeout(10.seconds) { r.pair.server.acceptRequest() }
+                val served = CompletableDeferred<Throwable?>()
+                val serving = r.background { served.complete(runCatching { r.proxy.serve(request) }.exceptionOrNull()) }
+                asked.await()
+                serving.cancel()
+                assertTrue(withTimeout(10.seconds) { served.await() } is CancellationException)
+                assertEquals(Http3ErrorCode.REQUEST_CANCELLED, h3Code(withTimeout(10.seconds) { client.await() }!!))
+                assertEquals(0L, r.proxy.stats.requestsRefused)
+                assertEquals(0, r.proxy.activeTunnels.value)
+            }
+        }
+
+    /** A CancellationException a tunnel's socket throws itself is a socket that failed: the tunnel ends (section 3.1). */
+    @Test fun negative_aSocketsOwnCancellationClosesTheTunnel() =
+        h3Test {
+            for (sending in listOf(false, true)) {
+                val rig =
+                    rig { f ->
+                        UdpProxyConfig(targetFilter = UdpTargetFilter.AllowAll, socketFactory = { a -> SelfCancellingIo(f(a), sending) })
+                    }
+                rig.use { r ->
+                    val tunnel = r.pair.client.connectUdp(template, "192.0.2.50", 5000)
+                    if (sending) tunnel.send("x".encodeToByteArray())
+                    val e = assertFailsWith<Exception> { withTimeout(10.seconds) { tunnel.stream.capsules.collect { } } }
+                    assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "sending=$sending")
+                    withTimeout(10.seconds) { r.proxy.activeTunnels.first { it == 0 } }
+                    withTimeout(10.seconds) { r.socketsClosed.receive() }
+                }
+            }
+        }
+
     /** An AF_INET target socket reports IPv6 as without DF (it cannot reach IPv6 at all): later IPv6 targets are unaffected. */
     @Test fun anIpv4SocketReportingIpv6DoesNotRefuseIpv6Targets() =
         h3Test {
@@ -2259,7 +2363,69 @@ class ConnectUdpTest {
             }
         }
 
-    /** The prefixes a tunnel keeps: the latest 16 payloads, 64 bytes of each. */
+    /**
+     * RFC 9298 section 3.1: a port unreachable ends the tunnel however many payloads left since the one it quotes, and
+     * without waiting for the periodic look: the target's kernel answers the first payloads of a burst, not the last.
+     */
+    @Test fun negative_anUnreachableQuotingAnEarlierPayloadClosesTheTunnel() =
+        h3Test {
+            rig().use { rig ->
+                rig.proxy.impl.unreachablePoll = kotlin.time.Duration.INFINITE // only the receive looks
+                val got = rig.echo(echoAt)
+                val t = rig.pair.client.connectUdp(template, "192.0.2.50", 5000)
+
+                fun payload(i: Int) = "payload number $i".encodeToByteArray()
+                for (i in 0 until 300) {
+                    t.send(payload(i))
+                    withTimeout(10.seconds) { got.receive() }
+                }
+                val socket = rig.sockets.single()
+                socket.unreachable.trySend(io.kuicksilver.quic.Unreachable(echoAt, true, "payload number 300".encodeToByteArray()))
+                socket.unreachable.trySend(io.kuicksilver.quic.Unreachable(echoAt, true, payload(0)))
+                // the receive in flight returns: with a datagram here, for the report itself on the accelerated socket
+                rig.pair.quic.net
+                    .deliver(echoAt, rig.proxySocket(1), "late".encodeToByteArray())
+                val e = assertFailsWith<Throwable> { withTimeout(10.seconds) { t.stream.capsules.toList() } }
+                assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "$e")
+                assertEquals(1, rig.proxy.stats.closedUnreachable)
+                assertEquals(1, rig.proxy.stats.ignoredUnreachable)
+                withTimeout(10.seconds) { rig.proxy.activeTunnels.first { it == 0 } }
+            }
+        }
+
+    /**
+     * A report can be read before the send it answers has returned (loopback answers inside the call): what was handed to
+     * the socket is known by then.
+     */
+    @Test fun aReportReadBeforeTheSendReturnsClosesTheTunnel() =
+        h3Test {
+            val held = CompletableDeferred<ClosingIo>()
+            val rig = rig()
+            rig.use { r ->
+                r.proxy.impl.unreachablePoll = kotlin.time.Duration.INFINITE
+                r.proxy.impl.beforeAnswerForTest = {
+                    val s = r.sockets.single()
+                    s.onSend = {
+                        s.unreachable.trySend(io.kuicksilver.quic.Unreachable(echoAt, true, "to a closed port".encodeToByteArray()))
+                        r.pair.quic.net
+                            .deliver(echoAt, r.proxySocket(1), "wakes the receive".encodeToByteArray())
+                        kotlinx.coroutines.runBlocking {
+                            r.proxy.impl.changes
+                                .first { r.proxy.stats.closedUnreachable + r.proxy.stats.ignoredUnreachable == 1L }
+                        }
+                    }
+                    held.complete(s)
+                }
+                val t = r.pair.client.connectUdp(template, "192.0.2.50", 5000)
+                held.await()
+                t.send("to a closed port".encodeToByteArray())
+                assertFailsWith<Throwable> { withTimeout(10.seconds) { t.stream.capsules.toList() } }
+                assertEquals(1, r.proxy.stats.closedUnreachable)
+                assertEquals(0, r.proxy.stats.ignoredUnreachable)
+            }
+        }
+
+    /** The prefixes a tunnel keeps: the latest 16 payloads, 64 bytes of each, for a quote that is only a part of them. */
     @Test fun sentPrefixes() {
         val s = SentPrefixes()
         assertFalse(s.matches("a".encodeToByteArray()))
@@ -2278,6 +2444,55 @@ class ConnectUdpTest {
         repeat(SentPrefixes.SLOTS) { s.record(byteArrayOf(7), 0, 1) }
         assertFalse(s.matches(byteArrayOf(1, 2)), "the oldest forgotten")
         assertFalse(s.matches(long.copyOf(8)), "the oldest forgotten")
+        assertTrue(s.matches(long.copyOf(64)), "all that is kept of it, quoted: known for longer")
+        s.record(long, 1, 99)
+        assertTrue(s.matches(long.copyOfRange(1, 65)))
+        assertTrue(s.matches(long.copyOfRange(1, 9)))
+        s.forgetLatest()
+        assertFalse(s.matches(long.copyOfRange(1, 65)), "the socket refused it")
+        assertFalse(s.matches(long.copyOfRange(1, 9)), "the socket refused it")
+        assertTrue(s.matches(byteArrayOf(7)), "the ones before it stay")
+        assertTrue(s.matches(long.copyOf(64)), "the ones before it stay")
+    }
+
+    /** A quote with all that is kept of a payload is known for two seconds, at most for the latest 8192 payloads. */
+    @Test fun sentPrefixesFollowTheRate() {
+        fun payload(i: Int) = "payload ${i.toString().padStart(5, '0')}".encodeToByteArray() // none the start of another
+
+        fun sent(
+            count: Int,
+            everyMs: Long,
+        ) = SentPrefixes().also { s -> for (i in 0 until count) payload(i).let { s.record(it, 0, it.size, i * everyMs * 1_000_000) } }
+
+        fun known(
+            s: SentPrefixes,
+            range: IntRange,
+        ) = range.filter { s.matches(payload(it)) }
+
+        val slow = sent(1000, everyMs = 1000)
+        assertEquals((985..999).toList(), known(slow, 985..999), "the latest ones, whatever their age")
+        assertEquals(emptyList(), known(slow, 0..900), "one a second: a report a quarter of an hour late is not about these")
+        val busy = sent(3000, everyMs = 1)
+        assertEquals((1000..2999).toList(), known(busy, 1000..2999), "a thousand a second: two seconds of them")
+        val flood = sent(20_000, everyMs = 0)
+        assertEquals((19_999 - 8191..19_999).toList(), known(flood, 0..19_999), "the ring stops growing")
+        // a tunnel that turns quiet after a burst, and back
+        val s = sent(500, everyMs = 0)
+        for (i in 500 until 5000) payload(i).let { s.record(it, 0, it.size, i * 1_000_000_000L) }
+        assertEquals((4990..4999).toList(), known(s, 4990..4999))
+        assertEquals(emptyList(), known(s, 0..3000))
+        // a payload a second, then a burst: those of the last two seconds stay
+        val b = SentPrefixes()
+        for (i in 0 until 40) payload(i).let { b.record(it, 0, it.size, i * 1_000_000_000L) }
+        for (i in 40 until 1000) payload(i).let { b.record(it, 0, it.size, 40_000_000_000L) }
+        assertEquals((39 until 1000).toList(), known(b, 39 until 1000))
+        // refused payloads interleaved, one at each wrap and growth of the ring included
+        val r = SentPrefixes()
+        for (i in 0 until 600) {
+            payload(i).let { r.record(it, 0, it.size, 0) }
+            if (i % 2 == 1) r.forgetLatest()
+        }
+        assertEquals((0 until 600 step 2).toList(), known(r, 0 until 600))
     }
 
     /** Section 7: the proxy's own address (the one this request's connection reached) is refused, whatever the filter allows. */
@@ -2474,6 +2689,18 @@ internal fun h3Code(e: Throwable): Long? =
             else -> null
         }
     }
+
+/** A socket whose send ([sending]) or receive throws a CancellationException of its own. */
+private class SelfCancellingIo(
+    private val inner: io.kuicksilver.quic.DatagramIo,
+    private val sending: Boolean,
+) : io.kuicksilver.quic.DatagramIo by inner {
+    override suspend fun receive(into: io.kuicksilver.quic.PacketBatch): Int =
+        if (sending) inner.receive(into) else throw CancellationException("the socket's own")
+
+    override suspend fun send(batch: io.kuicksilver.quic.PacketBatch): Int =
+        if (sending) throw CancellationException("the socket's own") else inner.send(batch)
+}
 
 /** A socket whose [close] closes [inner], tells [onClose] and then throws. */
 private class ThrowingClose(

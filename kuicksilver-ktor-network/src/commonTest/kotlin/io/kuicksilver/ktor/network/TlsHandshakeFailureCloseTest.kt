@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, io.kuicksilver.annotations.DelicateKuicksilverApi::class)
 
 package io.kuicksilver.ktor.network
 
@@ -19,14 +19,19 @@ import io.ktor.utils.io.reader
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writer
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.tls.SpkiSha256
 import io.kuicksilver.tls.TlsConnection
 import io.kuicksilver.tls.TlsException
+import io.kuicksilver.tls.TofuStore
+import io.kuicksilver.tls.TrustConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -155,6 +160,78 @@ class TlsHandshakeFailureCloseTest {
             peer.closed.await()
             assertEquals(1.seconds.inWholeMilliseconds, currentTime, "closed at the handshake's deadline")
             assertIs<TlsException.Protocol>(handshake.await())
+        }
+
+    /** The context was cancelled, before a byte of the ClientHello came and after some: a stop waits for no peer. */
+    @Test fun negative_aCancelledContextClosesWithoutWaitingForThePeer() =
+        runTest {
+            for (received in listOf(0, 3)) {
+                val peer = PeerSocket(coroutineContext[ContinuationInterceptor]!!)
+                val context = Job()
+                val handshake = async { runCatching { peer.tlsServer(serverConfig(), context) }.exceptionOrNull() }
+                peer.toServer.writeFully(byteArrayOf(0x16, 0x03, 0x01), 0, received)
+                peer.toServer.flush()
+                testScheduler.runCurrent()
+                assertTrue(handshake.isActive, "it waits for the peer")
+                val start = currentTime
+                context.cancel()
+                peer.closed.await()
+                assertIs<TlsException.Protocol>(handshake.await())
+                assertEquals(start, currentTime, "closed at once with $received bytes received")
+                val sent = peer.fromServer.readBuffer().readByteArray()
+                val cancelled = listOf<Byte>(21, 3, 3, 0, 2, 1, 90, 21, 3, 3, 0, 2, 1, 0) // user_canceled, close_notify
+                assertEquals(cancelled, sent.toList(), "what went out before the FIN")
+            }
+        }
+
+    /** When a client whose own work holds the handshake past its 1 s deadline closed its socket, the server's end never coming. */
+    private suspend fun TestScope.closedAfterOwnWork(trust: TrustConfig): Long {
+        val peer = PeerSocket(coroutineContext[ContinuationInterceptor]!!)
+        val handshake =
+            async {
+                runCatching {
+                    peer.tls(
+                        clientConfig {
+                            this.trust = trust
+                            handshakeTimeout = 1.seconds
+                        },
+                    )
+                }.exceptionOrNull()
+            }
+        val fromServer = ByteChannel()
+        val server = launch { runCatching { TlsConnection.server(peer.fromServer, fromServer, serverConfig(), coroutineContext).close() } }
+        val wire = launch { fromServer.copyTo(peer.toServer) }
+        peer.closed.await()
+        val at = currentTime
+        assertIs<TlsException.Protocol>(handshake.await())
+        server.cancel()
+        wire.cancel()
+        return at
+    }
+
+    /**
+     * The handshake's own deadline passed over this side's work, here a certificate's verdict: the peer has sent its flight and
+     * may send more, so the alert is protected as after any other failure.
+     */
+    @Test fun negative_aDeadlineOverThisSidesOwnWorkProtectsItsAlert() =
+        runTest {
+            val at = closedAfterOwnWork(TrustConfig.Custom { _, _, _ -> awaitCancellation() })
+            assertEquals(1_000L + TlsSocket.CLIENT_ALERT_LINGER.inWholeMilliseconds, at)
+        }
+
+    /** A TLS 1.3 client whose handshake completed can send no alert: its output failed, and nothing is left to wait for. */
+    @Test fun aDeadlineAfterWhichNothingCanBeSentClosesAtOnce() =
+        runTest {
+            val store =
+                object : TofuStore {
+                    override suspend fun get(name: String): SpkiSha256? = null
+
+                    override suspend fun put(
+                        name: String,
+                        pin: SpkiSha256,
+                    ) = awaitCancellation()
+                }
+            assertEquals(1_000L, closedAfterOwnWork(TrustConfig.Tofu(store)))
         }
 
     /** A caller's deadline that passes during the wait for the peer leaves the handshake's own failure the one thrown. */

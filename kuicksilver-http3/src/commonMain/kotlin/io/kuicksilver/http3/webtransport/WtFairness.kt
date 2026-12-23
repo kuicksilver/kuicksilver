@@ -60,8 +60,9 @@ internal class WtFairQueue(
     private val sessions = HashMap<Any, Session>()
     private var busy = false
 
-    /** Grants handed out so far, by session key (a test hook). */
-    val grantsForTest = ArrayList<Any>()
+    /** Turns granted so far (a test hook): a count, as the queue keeps nothing of a session once it had its turn. */
+    var grantsForTest = 0L
+        private set
 
     /** Nobody holds or waits for a turn (a test hook). */
     val idleForTest: Boolean get() = !busy && sessions.isEmpty() && ring.isEmpty()
@@ -93,7 +94,7 @@ internal class WtFairQueue(
             }
             throw e
         }
-        grantsForTest += key
+        grantsForTest++
         try {
             return block()
         } finally {
@@ -249,16 +250,19 @@ internal class WtSendTurns(
 
     /**
      * Writes up to [cost] bytes of [a]'s stream with [block] (it gets the count), in turn and within the session's share;
-     * returns the count written, at least 1. In the turn the transport gets only what it takes at once ([transportRoom]:
-     * the peer's QUIC credit for the stream and the connection, and the send buffer's room), so [block] does not wait in the
-     * turn: one stream whose peer stopped reading it (without STOP_SENDING) would otherwise hold the turn, and with it every
-     * session of the connection. A stream without room waits outside the turn ([awaitTransport], which says 0 once the stream
-     * takes no more writes: [block] then fails with the reason). The share counts only bytes the transport took, all within
-     * the peer's credit: sent or about to be, released as acknowledged.
+     * returns the count written. [wanted] tells how many bytes the stream still has to send and is asked in the turn, after
+     * every wait: a stream that wants none any more writes nothing, and this returns 0. In the turn the transport gets only
+     * what it takes at once ([transportRoom]: the peer's QUIC credit for the stream and the connection, and the send
+     * buffer's room), so [block] does not wait in the turn: one stream whose peer stopped reading it (without STOP_SENDING)
+     * would otherwise hold the turn, and with it every session of the connection. A stream without room waits outside the
+     * turn ([awaitTransport], which says 0 once the stream takes no more writes: [block] then fails with the reason). The
+     * share counts only bytes the transport took, all within the peer's credit: sent or about to be, released as
+     * acknowledged.
      */
     suspend fun run(
         a: WtSendShare.Account,
         cost: Long,
+        wanted: () -> Long,
         transportRoom: suspend () -> Long,
         awaitTransport: suspend () -> Long,
         block: suspend (Int) -> Unit,
@@ -268,19 +272,30 @@ internal class WtSendTurns(
             val wrote =
                 queue.inTurn(key, urgency(), cost) {
                     // another writer of the session took the room meanwhile: wait again, outside the turn
-                    if (!share.fits(cost)) return@inTurn 0
-                    val n = minOf(cost, transportRoom()).toInt()
-                    if (n <= 0) return@inTurn -1 // the transport takes nothing now: wait for it outside the turn
+                    if (!share.fits(cost)) return@inTurn SHARE_FULL
+                    val room = transportRoom()
+                    val want = minOf(cost, wanted())
+                    if (want <= 0) return@inTurn NOT_WANTED
+                    val n = minOf(want, room).toInt()
+                    if (n <= 0) return@inTurn NO_ROOM // the transport takes nothing now: wait for it outside the turn
                     share.take(a, n.toLong())
                     block(n)
                     n
                 }
             if (wrote > 0) return wrote
-            if (wrote < 0 && awaitTransport() == 0L) {
+            if (wrote == NOT_WANTED) return 0
+            if (wrote == NO_ROOM && awaitTransport() == 0L) {
                 block(cost.toInt()) // the stream takes no more writes: this fails with the reason
                 return cost.toInt()
             }
         }
+    }
+
+    /** Why a turn wrote nothing ([run]). */
+    private companion object {
+        const val SHARE_FULL = 0
+        const val NO_ROOM = -1
+        const val NOT_WANTED = -2
     }
 }
 

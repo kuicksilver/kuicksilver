@@ -154,6 +154,7 @@ class GuideSamplesTest {
             }) {
                 // guide:ktor:websocket-deflate-server
                 install(WebSockets) {
+                    channels { incoming = bounded(8) } // messages the handler has not read yet; Ktor's default is unlimited
                     extensions { install(PerMessageDeflate) { maxInflatedMessageSize = 1024 * 1024 } }
                 }
             }
@@ -488,7 +489,7 @@ class GuideSamplesTest {
                 routing { get("/") { call.respondText("ok") } }
             }
         server.start(wait = false)
-        // for a metrics gauge: clients dropped by maxConnections or maxConnectionsPerIp since the start
+        // for a metrics gauge: clients refused by maxConnections or maxConnectionsPerIp since the start
         val refusedByLimits = server.engine.http3Stats.sumOf { it.connectionsRefusedLimits }
 
         try {

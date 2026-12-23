@@ -163,7 +163,7 @@ public sealed interface ConnectionEvent {
         public val mtu: Int,
     ) : ConnectionEvent
 
-    /** DATAGRAM payloads wait in [ConnectionCore.readDatagram] (RFC 9221). */
+    /** DATAGRAM payloads wait in [ConnectionCore.readDatagram] (RFC 9221): the first one arrived in an empty queue. */
     public object DatagramsReadable : ConnectionEvent
 
     /** [path][ConnectionEvent.PathValidated.path] answered our PATH_CHALLENGE (RFC 9000 section 8.2.3). */

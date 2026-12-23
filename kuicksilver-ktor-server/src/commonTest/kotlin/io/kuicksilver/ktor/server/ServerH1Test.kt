@@ -18,6 +18,7 @@ import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.readLineStrict
 import io.ktor.utils.io.writeFully
@@ -366,6 +367,55 @@ class ServerH1Test {
         }
 
     /**
+     * A response still streaming when a stop's grace period ends is cut. Its reader must see that: a body delimited by the
+     * connection's close (an HTTP/1.0 client, a response of unknown length) counts as complete unless the connection
+     * reports an error (RFC 9112 section 8), so the connection ends with a reset, never in order.
+     */
+    @Test fun negative_aResponseCutByTheStopDoesNotEndAsComplete() =
+        serverTest {
+            val server =
+                embeddedServer(Kuicksilver, configure = {
+                    connector {
+                        host = "127.0.0.1"
+                        port = 0
+                    }
+                }) {
+                    routing {
+                        get("/") {
+                            call.respondBytesWriter {
+                                writeStringUtf8("part")
+                                flush()
+                                kotlinx.coroutines.awaitCancellation()
+                            }
+                        }
+                    }
+                }
+            server.startSuspend(false)
+            val port =
+                server.engine
+                    .resolvedConnectors()
+                    .first()
+                    .port
+            val selector = SelectorManager(Dispatchers.IO)
+            try {
+                val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                val r = socket.openReadChannel()
+                socket.openWriteChannel(autoFlush = true).writeStringUtf8("GET / HTTP/1.0\r\n\r\n")
+                withTimeout(10.seconds) {
+                    assertEquals("HTTP/1.1 200 OK", r.readLineStrict())
+                    while (r.readLineStrict()?.isNotEmpty() == true) continue // the rest of the head
+                    assertEquals("part", r.readByteArray(4).decodeToString())
+                    server.stopSuspend(0, 100)
+                    val end = runCatching { r.readAvailable(ByteArray(1), 0, 1) }
+                    assertTrue(end.isFailure || r.closedCause != null, "the cut body ended as if complete: ${end.getOrNull()}")
+                }
+                socket.close()
+            } finally {
+                selector.close()
+            }
+        }
+
+    /**
      * Over IPv6 the connection point's addresses are RFC 5952 literals (`::1`, as over HTTP/2 and HTTP/3; java.net's own
      * text is `0:0:0:0:0:0:0:1`), and without a Host field `serverHost` is the local one in brackets, as a Host field
      * writes it (RFC 9110 section 7.2).
@@ -683,7 +733,7 @@ class ServerH1Test {
                 withTimeout(10.seconds) { server.stopSuspend(100, 500) }
                 val cause = withTimeout(10.seconds) { ended.await() }
                 assertNotNull(cause, "the dropped call ends with a cause")
-                assertEquals(emptyList(), log.lines, "a dropped client is not a server error")
+                assertEquals(emptyList(), log.callLines, "a dropped client is not a server error")
             } finally {
                 selector.close()
                 server.stop(100, 500)

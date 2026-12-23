@@ -11,6 +11,7 @@ import io.ktor.utils.io.LineEnding
 import io.ktor.utils.io.readLine
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
+import io.kuicksilver.ktor.client.AppleSystemProxyResolver
 import io.kuicksilver.ktor.client.CfProxy
 import io.kuicksilver.ktor.client.PAC_FAILED
 import io.kuicksilver.ktor.client.PAC_UNSUPPORTED
@@ -22,17 +23,24 @@ import io.kuicksilver.ktor.client.applePacTarget
 import io.kuicksilver.ktor.client.pickCfProxyWithPac
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.native.KslLoader
-import io.kuicksilver.testing.sentinel.LeakSentinel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import platform.Foundation.NSTemporaryDirectory
@@ -55,16 +63,17 @@ import kotlin.time.TimeSource
 /** The engine's own PAC engine on Apple platforms: scripts from files and plain-http URLs, the URI the script gets, limits. */
 @OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 class PacEngineAppleTest {
-    /** The scripts' download client lives for the process, made by whichever test downloads first: no test's leak. */
-    @BeforeTest fun keepThePacClientForTheProcess() {
-        LeakSentinel.shared { PacScripts.clientForTest }
-    }
-
     /** What the scripts' native calls get: blocking ones wait for [release]. */
     private class FakeHost : PacHost {
         val release = CompletableDeferred<Unit>()
         val entered = CompletableDeferred<Unit>()
         val resolveCalls = AtomicInt(0)
+
+        /** Lookups of `slow.test` started so far. */
+        val slowLookups = MutableStateFlow(0)
+
+        /** Runs in each `myIpAddressEx()`, on the PAC thread. */
+        var onMyAddressEx: () -> Unit = {}
 
         override fun resolve(
             name: String,
@@ -73,6 +82,7 @@ class PacEngineAppleTest {
             resolveCalls.incrementAndGet()
             return when (name) {
                 "slow.test" -> {
+                    slowLookups.update { it + 1 }
                     runBlocking { release.await() }
                     listOf("10.0.0.9")
                 }
@@ -89,6 +99,7 @@ class PacEngineAppleTest {
          */
         override fun myAddresses(ipv4Only: Boolean): List<String> {
             entered.complete(Unit)
+            if (!ipv4Only) onMyAddressEx()
             if (!ipv4Only) return if (release.isCompleted) listOf("192.168.1.2") else emptyList()
             runBlocking { release.await() }
             return listOf("192.168.1.2")
@@ -112,6 +123,8 @@ class PacEngineAppleTest {
             PacScripts.nowForTest = null
             PacRunner.nowForTest = null
             PacRunner.preparedForTest = null
+            PacScripts.downloadForTest = null
+            PacScripts.dispatcherForTest = null
         }
 
     /** Echoes what the script gets: the URL and host, made a host name. */
@@ -328,6 +341,338 @@ class PacEngineAppleTest {
             assertNull(PacScripts.script(url, 5_000))
             assertTrue(mark.elapsedNow() < 1.seconds, "the failure was remembered: ${mark.elapsedNow()}")
             assertEquals(1, PacScripts.downloads)
+        }
+
+    private fun auto(
+        pacUrl: String? = null,
+        wpad: Boolean = false,
+    ) = CfProxy(CfProxy.Type.AutoConfiguration, null, null, pacUrl = pacUrl, wpad = wpad)
+
+    private suspend fun evaluated(
+        entry: CfProxy,
+        timeoutMillis: Long = 10_000,
+        wpadUrls: List<String> = listOf("http://wpad/wpad.dat"),
+        host: String = "x.test",
+    ): String =
+        when (val r = evaluatePac(entry, "https://$host/", host, timeoutMillis) { wpadUrls }) {
+            is PacOutcome.Answer -> r.proxies.joinToString { "${it.host}" }
+            else -> "$r"
+        }
+
+    private fun answering(proxy: String) = "function FindProxyForURL(url, host) { return 'PROXY $proxy:1'; }"
+
+    /**
+     * A download that hangs until the lookup's whole time is over is remembered as a failure: the next lookups in that
+     * minute do not wait for it again, neither for a PAC URL nor for any of WPAD's candidates. In virtual time, once with
+     * a clock that runs true (the lookup takes its time and no more) and once with one that loses a millisecond at each
+     * reading: the download's bound then ends after one set around the whole lookup at its start would, so such a bound
+     * would cut the download off before it is remembered, every time.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun negative_aLookupsHangingDownloadIsRemembered() =
+        runTest {
+            PacScripts.nowForTest = { testScheduler.currentTime }
+            PacScripts.dispatcherForTest = StandardTestDispatcher(testScheduler)
+            // a download that takes a while to stop, as an HTTP exchange does: the lookup itself remembers the failure
+            val stopped = CompletableDeferred<Unit>()
+            PacScripts.downloadForTest = {
+                try {
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) { stopped.await() }
+                }
+            }
+            val url = "http://hang.test/p.pac"
+            val candidates = listOf("http://wpad.a.test/wpad.dat", "http://wpad/wpad.dat")
+            try {
+                for (loses in listOf(0L, 1L)) {
+                    PacScripts.clearForTest()
+                    var lost = 0L
+                    PacRunner.nowForTest = { testScheduler.currentTime - lost.also { lost += loses } }
+
+                    /** The answer for [entry], and how long the lookup took. */
+                    suspend fun timed(entry: CfProxy): Pair<String, Long> {
+                        val from = testScheduler.currentTime
+                        return evaluated(entry, 5_000, candidates) to testScheduler.currentTime - from
+                    }
+                    val (failed, waited) = timed(auto(url))
+                    assertEquals("Failed", failed)
+                    assertEquals(false, PacScripts.cachedForTest(url), "loses $loses")
+                    assertEquals("Failed" to 0L, timed(auto(url)))
+                    assertEquals(1, PacScripts.downloads)
+                    val (none, waitedForAll) = timed(auto(wpad = true))
+                    assertEquals("NoWpad", none)
+                    for (c in candidates) assertEquals(false, PacScripts.cachedForTest(c), "$c, loses $loses")
+                    assertEquals("NoWpad" to 0L, timed(auto(wpad = true)))
+                    assertEquals(3, PacScripts.downloads)
+                    if (loses == 0L) assertEquals(5_000L to 5_000L, waited to waitedForAll)
+                }
+            } finally {
+                stopped.complete(Unit)
+                testScheduler.runCurrent() // the downloads given up end
+            }
+        }
+
+    /**
+     * An answer that is no script (a captive portal's page, a script that does not load) is a failed download: it is asked
+     * for again after a minute, and WPAD goes on with its next candidate.
+     */
+    @Test fun negative_anAnswerThatIsNoScriptIsAFailedDownload() =
+        runBlocking {
+            var now = 0L
+            PacScripts.nowForTest = { now }
+            val url = "http://cfg.test/p.pac"
+            val throwing = "noSuchFunction(); ${answering("p.test")}"
+            for (body in listOf("<html>login</html>", "", "{}", "function FindProxyForURL( {", throwing)) {
+                PacScripts.clearForTest()
+                PacScripts.downloadForTest = { body }
+                assertEquals("Failed", evaluated(auto(url)), body)
+                PacScripts.downloadForTest = { answering("p.test") }
+                now += PacScripts.FAILURE_TTL_MILLIS - 1
+                assertEquals("Failed", evaluated(auto(url)), body)
+                assertEquals(1, PacScripts.downloads, body)
+                now += 1
+                assertEquals("p.test", evaluated(auto(url)), body)
+
+                val candidates = listOf("http://wpad.a.test/wpad.dat", "http://wpad.b.test/wpad.dat")
+                PacScripts.downloadForTest = { if ("wpad.a" in it) body else answering("b.test") }
+                assertEquals("b.test", evaluated(auto(wpad = true), wpadUrls = candidates), body)
+                assertEquals(false, PacScripts.cachedForTest(candidates[0]), body)
+                assertEquals("Failed", evaluated(auto(wpad = true), wpadUrls = listOf("http://wpad.a.test/x")), "no other candidate")
+            }
+        }
+
+    /** A script that loads and then fails for one URL stays the script: other URLs still get its answers. */
+    @Test fun aScriptThatFailsForOneUrlIsKept() =
+        runBlocking {
+            val script = "function FindProxyForURL(url, host) { if (host == 'bad.test') throw 1; return 'PROXY p.test:1'; }"
+            PacScripts.downloadForTest = { script }
+            val url = "http://cfg.test/p.pac"
+            assertEquals("Failed", evaluated(auto(url), host = "bad.test"))
+            assertEquals("p.test", evaluated(auto(url)))
+            assertEquals(1, PacScripts.downloads)
+        }
+
+    /**
+     * A network change forgets the last network's scripts and failures, what a script's top-level code kept, and does not
+     * keep a download that was under way: the same URL names another host's script on the new network.
+     */
+    @Test fun negative_aNetworkChangeForgetsTheLastNetworksScripts() =
+        runBlocking {
+            val wpad = auto(wpad = true)
+            PacScripts.downloadForTest = { answering("a.test") }
+            assertEquals("a.test", evaluated(wpad))
+            PacScripts.downloadForTest = { null }
+            assertEquals("a.test", evaluated(wpad), "kept on the same network")
+            AppleSystemProxyResolver.onNetworkChanged()
+            assertEquals("NoWpad", evaluated(wpad))
+            AppleSystemProxyResolver.onNetworkChanged()
+            PacScripts.downloadForTest = { answering("c.test") }
+            assertEquals("c.test", evaluated(wpad), "a failure is forgotten too")
+
+            // a download under way as the network changes
+            AppleSystemProxyResolver.onNetworkChanged()
+            val go = CompletableDeferred<Unit>()
+            PacScripts.downloadForTest = {
+                go.await()
+                answering("old.test")
+            }
+            val old = async(Dispatchers.Default) { evaluated(wpad) }
+            PacScripts.waitingForTest.first { it == 1 }
+            AppleSystemProxyResolver.onNetworkChanged()
+            PacScripts.downloadForTest = { answering("new.test") }
+            assertEquals("new.test", evaluated(wpad), "the old download is not joined")
+            go.complete(Unit)
+            old.await()
+            assertEquals("new.test", evaluated(wpad), "nor kept")
+
+            // what the script's top-level code computed
+            var address = "a"
+            PacHost.setForTest(
+                object : PacHost {
+                    override fun resolve(
+                        name: String,
+                        ipv4Only: Boolean,
+                    ) = emptyList<String>()
+
+                    override fun myAddresses(ipv4Only: Boolean) = listOf(address)
+                },
+            )
+            val script = "var ip = myIpAddress(); function FindProxyForURL() { return 'PROXY ' + ip + ':1'; }"
+            val top = CfProxy(CfProxy.Type.AutoConfiguration, null, null, pacScript = script)
+            assertEquals("a", evaluated(top))
+            address = "b"
+            AppleSystemProxyResolver.onNetworkChanged()
+            assertEquals("b", evaluated(top))
+        }
+
+    /**
+     * Each download has a connection of its own, closed with it, also when the server would keep it open: a connection
+     * of the last network leads to that network's server, so a download after a change never goes over one. Nor does the
+     * next download when the engine saw no change. Its request says so (RFC 9112 section 9.6: "A sender SHOULD send a
+     * Connection header field [...] containing the "close" connection option when it intends to close a connection").
+     */
+    @Test fun negative_aDownloadNeverUsesTheConnectionOfAnEarlierOne() {
+        val options = MutableStateFlow(emptyList<String>())
+        keepAliveServer({ n -> answering("conn$n.test") }, options) { url, ended ->
+            var now = 0L
+            PacScripts.nowForTest = { now }
+
+            suspend fun ask() = evaluated(auto(wpad = true), wpadUrls = listOf(url))
+            assertEquals("conn1.test", ask())
+            assertEquals("conn1.test", ask(), "kept on the same network")
+            AppleSystemProxyResolver.onNetworkChanged()
+            assertEquals("conn2.test", ask())
+            now += PacScripts.DISCOVERED_TTL_MILLIS
+            assertEquals("conn3.test", ask())
+            assertEquals(3, PacScripts.downloads)
+            ended.first { it == 3 } // no connection stays open
+            assertEquals(List(3) { "close" }, options.value)
+        }
+    }
+
+    /** A redirected download says on each of its connections that it closes it, and closes it. */
+    @Test fun aRedirectedDownloadClosesEachConnection() {
+        val options = MutableStateFlow(emptyList<String>())
+        keepAliveServer({ n -> answering("conn$n.test") }, options, location = { n -> if (n == 1) "/next.dat" else null }) { url, ended ->
+            assertEquals("conn2.test", evaluated(auto(wpad = true), wpadUrls = listOf(url)))
+            ended.first { it == 2 }
+            assertEquals(List(2) { "close" }, options.value)
+        }
+    }
+
+    /**
+     * A network change while a download waits on the last network's connection: the next lookup gets the script over a new
+     * one, and the old connection closes once its lookup is given up.
+     */
+    @Test fun negative_aNetworkChangeDuringADownloadLeavesItsConnectionBehind() =
+        CompletableDeferred<Unit>().let { asked ->
+            keepAliveServer({ n -> if (n == 1) null.also { asked.complete(Unit) } else answering("conn$n.test") }) { url, ended ->
+                coroutineScope {
+                    // its lookup has time enough to be still waiting when it is cancelled
+                    val old = async(Dispatchers.Default) { evaluated(auto(wpad = true), 60_000, listOf(url)) }
+                    asked.await()
+                    AppleSystemProxyResolver.onNetworkChanged()
+                    assertEquals("conn2.test", evaluated(auto(wpad = true), wpadUrls = listOf(url)))
+                    assertTrue(old.isActive, "the old lookup still waits for its server")
+                    old.cancelAndJoin()
+                    ended.first { it == 2 }
+                    assertEquals(true, PacScripts.cachedForTest(url), "the new network's script is kept")
+                }
+            }
+        }
+
+    /** A script WPAD found is asked for again after 5 minutes, as detection on Windows; the settings' own URL after 30. */
+    @Test fun aDiscoveredScriptIsKeptForLess() =
+        runBlocking {
+            var now = 0L
+            PacScripts.nowForTest = { now }
+            PacScripts.downloadForTest = { answering("a.test") }
+            val url = "http://wpad/wpad.dat"
+            assertEquals("a.test", evaluated(auto(wpad = true)))
+            now += PacScripts.DISCOVERED_TTL_MILLIS - 1
+            assertEquals("a.test", evaluated(auto(wpad = true)))
+            assertEquals(1, PacScripts.downloads)
+            now += 1
+            assertEquals("a.test", evaluated(auto(url)))
+            assertEquals(1, PacScripts.downloads, "as the settings' own URL it still counts")
+            assertEquals("a.test", evaluated(auto(wpad = true)))
+            assertEquals(2, PacScripts.downloads)
+        }
+
+    /**
+     * Scripts that wait for DNS do not hold each other up: every one of many lookups at once has its name asked for before
+     * any answer came, and gets its script's answer. Another script answers meanwhile.
+     */
+    @Test fun scriptsWaitForDnsSideBySide() =
+        runBlocking {
+            val n = 40
+            val script = "function FindProxyForURL(url, host) { return 'PROXY ' + dnsResolve('slow.test') + '.' + host + ':1'; }"
+            withTimeout(60.seconds) {
+                val lookups =
+                    (1..n).map { i ->
+                        async(Dispatchers.Default) { PacRunner.findProxy("dns", script, "https://h$i/", "h$i", 40_000) }
+                    }
+                host.slowLookups.first { it == n }
+                assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 40_000))
+                host.release.complete(Unit)
+                assertEquals((1..n).map { "PROXY 10.0.0.9.h$it:1" }, lookups.awaitAll())
+            }
+            assertEquals(0, PacRunner.abandonedThreads.value)
+        }
+
+    /** A run is over its own limit, not over the shorter one a later run has left: that one waits for its turn. */
+    @Test fun negative_aRunWithLessTimeLeftDoesNotGiveUpTheOneBeforeIt() =
+        runBlocking {
+            val now = MutableStateFlow(0L)
+            PacRunner.nowForTest = { now.value }
+            host.onMyAddressEx = {
+                now.value = 10_000
+                runBlocking { host.release.await() }
+            }
+            withTimeout(60.seconds) {
+                val long = "function FindProxyForURL(url, host) { myIpAddressEx(); return 'DIRECT'; }"
+                val first = async(Dispatchers.Default) { PacRunner.findProxy("long", long, "https://a/", "a", 40_000) }
+                now.first { it > 0 }
+                val second = async(Dispatchers.Default) { PacRunner.findProxy("ok", ok, "https://b/", "b", 5_000) }
+                PacRunner.queuedForTest.first { it == 1 || second.isCompleted }
+                assertEquals(0, PacRunner.abandonedThreads.value)
+                host.release.complete(Unit)
+                assertEquals("DIRECT", first.await())
+                assertEquals("PROXY ok.test:1", second.await())
+            }
+        }
+
+    /** A lookup cancelled while its script waits for DNS leaves nothing on the thread, and the next one is served. */
+    @Test fun negative_aLookupCancelledDuringItsDnsWaitLeavesNothing() =
+        runBlocking {
+            val script = "function FindProxyForURL(url, host) { return dnsResolve(host == 'a' ? 'slow.test' : 'fast.test') + ''; }"
+            withTimeout(30.seconds) {
+                val gone = async(Dispatchers.Default) { PacRunner.findProxy("dns", script, "https://a/", "a", 20_000) }
+                host.slowLookups.first { it == 1 }
+                gone.cancelAndJoin()
+                assertEquals("10.0.0.1", PacRunner.findProxy("dns", script, "https://b/", "b", 20_000))
+            }
+            assertEquals(0, PacRunner.abandonedThreads.value)
+        }
+
+    /**
+     * What a script does with the interruption for a name still being looked up is void: one that catches it, in its
+     * top-level code or in the call, and keeps a value of its own for the name gets the name's address all the same.
+     */
+    @Test fun negative_aScriptThatCatchesTheDnsInterruptionGetsTheAnswer() =
+        runBlocking {
+            val script =
+                "function r(n) { try { return dnsResolve(n); } catch (e) { return 'caught'; } } var top = r('top.test'), kept = {}; " +
+                    "function FindProxyForURL(url, host) { if (!kept[host]) kept[host] = r(host) + r('b.test'); " +
+                    "return 'PROXY ' + [top, kept[host], isInNet(host, '10.0.0.0', '255.0.0.0'), isResolvable('c.test'), dnsResolveEx('d.test')].join('-') + ':1'; }"
+            repeat(2) {
+                assertEquals(
+                    "PROXY 10.0.0.1-10.0.0.110.0.0.1-true-true-10.0.0.1:1",
+                    PacRunner.findProxy("catch", script, "https://x.test/", "x.test", 5_000),
+                )
+            }
+        }
+
+    /** The runs of one lookup share its time limit, and a script that asks for a new name each time ends too. */
+    @Test fun negative_interruptedRunsShareTheLimitsOfOneLookup() =
+        runBlocking {
+            var now = 0L
+            PacRunner.nowForTest = { now }
+            host.onMyAddressEx = { now += 900 }
+            val slowScript =
+                "function FindProxyForURL(url, host) { for (var i = 0; i < 3; i++) { myIpAddressEx(); dnsResolve('n' + i + '.test'); } return 'DIRECT'; }"
+            // 900 ms, then 1800 ms of its 2000
+            assertNull(PacRunner.findProxy("share", slowScript, "https://x.test/", "x.test", 2_000))
+            assertEquals(2, host.resolveCalls.value)
+            assertEquals("DIRECT", PacRunner.findProxy("share", slowScript, "https://x.test/", "x.test", 60_000))
+            val before = host.resolveCalls.value
+            val random =
+                "var n = 0; function FindProxyForURL(url, host) { for (var i = 0; i < 100; i++) dnsResolve('r' + Math.random() + (n++) + '.test'); return 'DIRECT'; }"
+            assertEquals("DIRECT", PacRunner.findProxy("random", random, "https://x.test/", "x.test", 60_000))
+            assertEquals(PAC_MAX_DNS_LOOKUPS, host.resolveCalls.value - before)
+            assertEquals(0, PacRunner.abandonedThreads.value)
         }
 
     /**
@@ -810,7 +1155,7 @@ class PacEngineAppleTest {
             assertEquals(listOf("http://wpad/wpad.dat"), wpadCandidates("file:///etc/evil.pac", emptyList()))
             assertEquals(listOf("http://wpad/wpad.dat"), wpadCandidates("ftp://x.test/p.pac", emptyList()))
             assertEquals(listOf("https://cfg.test/p.pac", "http://wpad/wpad.dat"), wpadCandidates("https://cfg.test/p.pac", emptyList()))
-            assertNull(PacScripts.script("file:///etc/hosts", 1_000, allowFile = false))
+            assertNull(PacScripts.script("file:///etc/hosts", 1_000, discovered = true))
             assertEquals(0, PacScripts.downloads)
         }
 
@@ -833,6 +1178,62 @@ class PacEngineAppleTest {
                 assertEquals(2, PacScripts.downloads)
             }
         }
+
+    /**
+     * A server that keeps its connections open and answers each request with [script] of the connection's number (from 1;
+     * null: never), or with a redirect to [location] of it, at the URL given to [block] with the count of the connections
+     * the client closed. [options] gets each request's Connection field, empty when it has none.
+     */
+    private fun keepAliveServer(
+        script: (Int) -> String?,
+        options: MutableStateFlow<List<String>> = MutableStateFlow(emptyList()),
+        location: (Int) -> String? = { null },
+        block: suspend (String, StateFlow<Int>) -> Unit,
+    ) = runBlocking {
+        val selector = SelectorManager(Dispatchers.IO)
+        val listener = bindTcp(selector, "127.0.0.1", 0)
+        val ended = MutableStateFlow(0)
+        val server =
+            launch(Dispatchers.IO) {
+                var connections = 0
+                while (true) {
+                    val s = listener.accept()
+                    val n = ++connections
+                    launch {
+                        s.use {
+                            val input = s.openReadChannel()
+                            val output = s.openWriteChannel(autoFlush = true)
+                            runCatching {
+                                while (input.readLine(LineEnding.Lenient) != null) {
+                                    var connection = ""
+                                    while (true) {
+                                        val line = input.readLine(LineEnding.Lenient)
+                                        if (line.isNullOrEmpty()) break
+                                        if (line.startsWith("Connection:", ignoreCase = true)) connection += line.substringAfter(':').trim()
+                                    }
+                                    options.update { it + connection }
+                                    val to = location(n)
+                                    if (to != null) {
+                                        output.writeStringUtf8("HTTP/1.1 302 Found\r\nLocation: $to\r\nContent-Length: 0\r\n\r\n")
+                                        continue
+                                    }
+                                    val body = script(n) ?: continue
+                                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n$body")
+                                }
+                            }
+                        }
+                        ended.update { it + 1 }
+                    }
+                }
+            }
+        try {
+            withTimeout(60.seconds) { block("http://127.0.0.1:${(listener.localAddress as InetSocketAddress).port}/wpad.dat", ended) }
+        } finally {
+            server.cancelAndJoin()
+            listener.close()
+            selector.close()
+        }
+    }
 
     /** Serves [body] with [status] to [connections] connections, one request each, recording the request lines. */
     private suspend fun servePac(

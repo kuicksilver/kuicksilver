@@ -81,6 +81,8 @@ static int alert_to_x509_error(int alert) {
         return X509_V_OK; /* certificate_unknown: libssl's default for a failed callback without an error code */
     case 48:
         return X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY;
+    case 80:
+        return X509_V_ERR_UNSPECIFIED; /* internal_error: no verdict on the certificate (the handshake was given up) */
     default:
         return X509_V_ERR_CERT_REJECTED; /* bad_certificate (42) */
     }

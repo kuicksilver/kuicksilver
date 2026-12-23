@@ -32,6 +32,7 @@ class ClientConfigMappingTest {
         val c = KuicksilverEngineConfig()
         assertEquals(10.seconds, c.connectTimeout)
         assertEquals(10.seconds, c.socketTimeout)
+        assertEquals(true, c.allowNonAsciiFieldValues) // its effect: ServerSentFieldsTest (kuicksilver-ktor-server)
         assertSame(TrustConfig.Platform, c.tls.trust)
         // tls { pins { } }: none, Leaf when some are added; add() and scope reach each connection's trust (ClientHostPinsTest)
         assertTrue(c.tls.pins.isEmpty)
@@ -164,6 +165,125 @@ class ClientConfigMappingTest {
         assertSame(ClientFixtures.trust, t.trust)
         assertNull(t.identity)
         assertEquals("proxy.test", t.serverName)
+    }
+
+    /**
+     * `proxies { tls { } }` blocks add up in the order they are written, as every block of the configuration does: a shared
+     * base configuration's trust, pins and versions hold under an application's block that sets something else, an option
+     * both set is the last one's, and the engine's creation checks see the sum.
+     */
+    @Test fun negative_aSecondProxyTlsBlockKeepsTheFirst() {
+        val pin = io.kuicksilver.tls.SpkiSha256(ByteArray(32) { 1 })
+        val backup = io.kuicksilver.tls.SpkiSha256(ByteArray(32) { 2 })
+        val client = ClientFixtures.identity()
+        val c =
+            KuicksilverEngineConfig().apply {
+                proxies {
+                    tls {
+                        trust = ClientFixtures.trust
+                        versions = TlsVersions.Tls13
+                        certificateCompression = false
+                        pins { add("proxy.test", pin) }
+                    }
+                }
+                proxies {
+                    tls { identity = client }
+                    tls {
+                        certificateCompression = true
+                        pins { add("proxy.test", backup) }
+                    }
+                }
+            }
+        // each connection to the proxy builds its configuration anew
+        repeat(2) {
+            val t = c.proxyTlsConfigFor("proxy.test")
+            val trust = t.trust as TrustConfig.Pinned
+            assertEquals(setOf(pin, backup), trust.pins)
+            assertSame(ClientFixtures.trust, trust.base)
+            assertEquals(TlsVersions.Tls13, t.versions)
+            assertSame(client, t.identity)
+            assertEquals(true, t.certificateCompression, "the last block's")
+        }
+        val e =
+            assertFailsWith<IllegalArgumentException> {
+                testClient(engine = {
+                    proxies { tls { pins { add("proxy.test", pin) } } }
+                    proxies { tls { trust = TrustConfig.Pinned(setOf(backup), base = ClientFixtures.trust) } }
+                }).close()
+            }
+        assertTrue("proxies { tls { pins { } } }" in e.message.orEmpty(), e.message)
+    }
+
+    /**
+     * Every block function of the configuration that is called twice keeps what the first call set, the nested ones included
+     * (a base configuration and the application's own).
+     */
+    @Test fun negative_everyBlockAddsUp() {
+        val c = KuicksilverEngineConfig()
+        val cases: List<Triple<String, KuicksilverEngineConfig.() -> Unit, KuicksilverEngineConfig.() -> Unit>> =
+            listOf(
+                Triple("tls", { tls { certificateCompression = false } }, { tls { versions = TlsVersions.Tls13 } }),
+                Triple("tls.ech", { tls { ech { grease = false } } }, { tls { ech { fromHttpsRecords = false } } }),
+                Triple("http3", { http3 { hints = setOf(HostPort("a.test", 443)) } }, { http3 { discovery = Http3Discovery.Preferred } }),
+                Triple("http3.quic", { http3 { quic { keepAlive = 15.seconds } } }, { http3 { quic { maxIdleTimeout = 60.seconds } } }),
+                Triple(
+                    "http3.settings",
+                    { http3 { settings { maxFieldSectionSize = 1234 } } },
+                    { http3 { settings { qpack { enableDynamicTable() } } } },
+                ),
+                Triple("http3.stall", { http3 { stall { probeTimeouts = 5 } } }, { http3 { stall { minSilence = 3.seconds } } }),
+                Triple("http3.expert", { http3 { expert { connectionIdLength = 5 } } }, {
+                    http3 {
+                        expert {
+                            clearAltSvcOnNetworkChange =
+                                false
+                        }
+                    }
+                }),
+                Triple("http3.webTransport", { http3 { webTransport { maxSessions = 3 } } }, {
+                    http3 {
+                        webTransport {
+                            maxSessionsPerConnection =
+                                2
+                        }
+                    }
+                }),
+                Triple("http1", { http1 { knownServers = KnownServers.All } }, { http1 { } }),
+                Triple("http2", { http2 { pingInterval = 9.seconds } }, { http2 { priorKnowledge = setOf(HostPort("b.test", 80)) } }),
+                Triple("http2.settings", { http2 { settings { initialStreamWindow = 1L shl 20 } } }, {
+                    http2 {
+                        settings {
+                            floodLimits {
+                                resets =
+                                    RateLimit(10, 100)
+                            }
+                        }
+                    }
+                }),
+                Triple("pool", { pool { idleTimeout = 1.minutes } }, { pool { coalescing = true } }),
+                Triple("network", { network { httpsRecordWait = 70.milliseconds } }, { network { happyEyeballsDelay = null } }),
+                Triple("proxies", { proxies { resolver = ProxyResolvers.None } }, { proxies { pacFullWebSocketUrl = true } }),
+                Triple("webSockets", { webSockets { maxMessageSize = 77 } }, { webSockets { } }),
+                Triple("observability", { observability { protocolChoiceLogLevel = LogLevel.Debug } }, { observability { qlog = null } }),
+            )
+        for ((_, first, _) in cases) c.first()
+        for ((_, _, second) in cases) c.second()
+        assertEquals(false, c.tls.certificateCompression)
+        assertEquals(false, c.tls.ech.grease)
+        assertEquals(setOf(HostPort("a.test", 443)), c.http3.hints)
+        assertEquals(15.seconds, c.resolveQuic().keepAlive)
+        assertEquals(1234L, c.resolveHttp3Settings().maxFieldSectionSize)
+        assertEquals(5, c.http3.stall.probeTimeouts)
+        assertEquals(5, c.http3.expert.connectionIdLength)
+        assertEquals(3, c.http3.webTransport.maxSessions)
+        assertSame(KnownServers.All, c.http1.knownServers)
+        assertEquals(9.seconds, c.http2.pingInterval)
+        assertEquals(1 shl 20, c.resolveHttp2Settings().initialStreamWindow)
+        assertEquals(1.minutes, c.pool.idleTimeout)
+        assertEquals(70.milliseconds, c.network.httpsRecordWait)
+        assertSame(ProxyResolvers.None, c.proxies.resolver)
+        assertEquals(77L, c.webSockets.maxMessageSize)
+        assertEquals(LogLevel.Debug, c.observability.protocolChoiceLogLevel)
     }
 
     /** `http3 { quic { } }`, `http3 { settings { } }` and `http2 { settings { } }` reach the configurations the engine builds. */

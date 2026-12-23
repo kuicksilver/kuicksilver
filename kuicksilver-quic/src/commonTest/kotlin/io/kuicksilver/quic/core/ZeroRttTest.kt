@@ -12,12 +12,16 @@ import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.CorePair
+import io.kuicksilver.quic.DatagramPacketWriter
+import io.kuicksilver.quic.DatagramSender
 import io.kuicksilver.quic.Ecn
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.VersionProfile
+import io.kuicksilver.quic.endpoint.FreshStart
 import io.kuicksilver.quic.endpoint.ZeroRttReplayRegister
 import io.kuicksilver.quic.ksl
 import io.kuicksilver.quic.quicConfig
@@ -31,10 +35,12 @@ import io.kuicksilver.tls.EncryptionLevel
 import io.kuicksilver.tls.QuicCrypto
 import io.kuicksilver.tls.QuicSessionTicket
 import io.kuicksilver.tls.QuicTlsSession
+import io.kuicksilver.tls.ServerTlsOverride
 import io.kuicksilver.tls.SessionTicketConfig
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsEvent
 import io.kuicksilver.tls.TlsRole
+import kotlinx.coroutines.runBlocking
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -118,11 +124,13 @@ class ZeroRttTest {
         serverQuic: QuicConfig = QuicConfig.Default,
         mode: EarlyDataState = EarlyDataState.Allowed,
         clientQuic: QuicConfig = QuicConfig.Default,
+        serverTls: TlsConfig = CoreFixtures.server(),
     ): Pair<CorePair, Long> {
         var id = -1L
         val p =
             CorePair(
                 clientQuic = clientQuic,
+                serverTls = serverTls,
                 crypto = ksl,
                 clientEarly = mode,
                 serverEarly = serverEarly,
@@ -135,6 +143,37 @@ class ZeroRttTest {
                 },
             )
         return p to id
+    }
+
+    /**
+     * The server's choice of identity takes a second while the client's 0-RTT request waits for its keys. RFC 9000 section 13.2.5:
+     * "endpoints SHOULD include buffering delays caused by unavailability of decryption keys" in the ACK Delay, so the client's RTT
+     * estimate stays that of the network (10 ms here).
+     */
+    @Test fun aSlowChoiceOfIdentityStaysOutOfTheClientsRtt() {
+        val ticket = ticket()
+        val delays = AckDelays()
+        val identity = ServerTlsOverride(CoreFixtures.server().identity!!)
+        val tls = CoreFixtures.server { sniSelector = { identity } }
+        val (p, id) = resumed(ticket, clientQuic = quicConfig { qlog = delays }, serverTls = tls)
+        p.autoSni = false
+        p.use { _ ->
+            assertTrue(p.runUntil(limit = 500.milliseconds) { p.serverEvents.any { it is ConnectionEvent.SniRequested } })
+            val e = p.serverEvents.filterIsInstance<ConnectionEvent.SniRequested>().single()
+            val selection = runBlocking { e.session.selectSni(e.clientHello) }
+            val s = p.server!!
+            assertTrue(s.receiver.bufferedCount > 0, "the 0-RTT packet waits for its keys")
+            p.filterToServer = { _, _ -> false } // the client's probes are lost: the first packet stays the largest one
+            p.runUntil(limit = 1.seconds) { false }
+            p.filterToServer = { _, _ -> true }
+            s.resumeSni(selection, p.now)
+            assertTrue(p.handshake(), "${p.closedReason(p.clientEvents)} / ${p.closedReason(p.serverEvents)}")
+            assertTrue(p.runUntil(limit = 2.seconds) { delays.seen.isNotEmpty() })
+            assertEquals("GET /index.html", streamText(s, id))
+            val rtt = p.client.rtt
+            assertTrue(delays.seen.first() >= 1.seconds, "ACK Delay ${delays.seen.first()}, smoothed RTT ${rtt.smoothed}")
+            assertTrue(rtt.smoothed < 50.milliseconds, "smoothed RTT ${rtt.smoothed}")
+        }
     }
 
     /**
@@ -1053,6 +1092,65 @@ class ZeroRttTest {
     }
 
     @Test fun negative_0rttReplayRejected() {
+        replayRejected(early())
+    }
+
+    /**
+     * RFC 9846 section 8.2: a freshly started server "SHOULD reject 0-RTT as long as any portion of [its] recording window
+     * overlaps the startup time". The flight another process accepted under the same ticket keys gets no early data in one
+     * that starts right after it, whose register is empty.
+     */
+    @Test fun negative_0rttReplayAfterARestartWithTheSameKeysRejected() {
+        val start = TimeMark(1_000_000_000L) // the pair's clock at its first packet
+        replayRejected(restarted(start))
+    }
+
+    /** What [early] gives in a process that started at [start]: an empty register, the same ticket keys. */
+    private fun restarted(start: TimeMark) =
+        ServerEarlyData.of(
+            QuicConfig.Default,
+            CoreFixtures.server().alpn,
+            null,
+            ZeroRttReplayRegister(Random(6)),
+            freshStart = FreshStart(start, start.nanos / 1_000_000),
+        )
+
+    /** A client's own 0-RTT is refused in the first 20 s after the start, and its handshake completes; later it is accepted. */
+    @Test fun negative_zeroRttWaitsForTheFreshStartsWindow() {
+        val now = TimeMark(100_000_000_000L)
+        for ((age, accepted) in listOf(0.seconds to false, 19.seconds to false, 21.seconds to true)) {
+            val at = TimeMark(now.nanos - age.inWholeNanoseconds)
+            val early =
+                ServerEarlyData.of(
+                    QuicConfig.Default,
+                    CoreFixtures.server().alpn,
+                    null,
+                    ZeroRttReplayRegister(Random(6)),
+                    clock = { now },
+                    freshStart = FreshStart(at, at.nanos / 1_000_000),
+                )
+            val (p, _) = resumed(ticket(), serverEarly = early)
+            assertTrue(p.handshake(), "started $age ago")
+            assertEquals(accepted, p.client.earlyDataAccepted, "started $age ago")
+            p.close()
+        }
+    }
+
+    /** Only keys another process may hold make a server wait: the generated ones are new in each process. */
+    @Test fun onlyExplicitTicketKeysMakeAServerWait() {
+        fun setup(tls: TlsConfig) =
+            QuicServerConfig
+                .Builder(tls)
+                .apply { acceptEarlyData = true }
+                .build()
+                .earlySetup(Random(1))!!
+        assertNull(setup(CoreFixtures.server()).freshStart)
+        val explicit = CoreFixtures.server { sessionTickets = SessionTicketConfig(keys = listOf(ByteArray(80) { 9 })) }
+        assertNotNull(setup(explicit).freshStart)
+    }
+
+    /** The first flight a server accepted, sent again to a server with [replayEarly]: nothing of it reaches the application. */
+    private fun replayRejected(replayEarly: ServerEarlyData) {
         val (p, id) = resumed(ticket())
         val captured = ArrayList<ByteArray>()
         p.filterToServer = { _, b ->
@@ -1076,7 +1174,7 @@ class ZeroRttTest {
                     captured[0].size,
                     null,
                     null,
-                    early = early(),
+                    early = replayEarly,
                 )!!
                 .also { made += it }
         first.close()
@@ -1202,6 +1300,155 @@ class ZeroRttTest {
             assertEquals(true, q.client.streams.peerResetStreamAt)
         } finally {
             q.close()
+        }
+    }
+
+    /** Sends each queued payload once, with its index as the id, and records what became of it. */
+    private class Datagrams(
+        vararg payloads: ByteArray,
+    ) : DatagramSender {
+        val queue = ArrayDeque(payloads.toList())
+        val acked = ArrayList<Long>()
+        val lost = ArrayList<Long>()
+        private var next = 0L
+
+        override fun hasPending(): Boolean = queue.isNotEmpty()
+
+        override fun onTransmit(packet: DatagramPacketWriter) {
+            while (true) {
+                val d = queue.firstOrNull() ?: return
+                if (d.size > packet.remaining || !packet.write(d, 0, d.size, next)) return
+                next++
+                queue.removeFirst()
+            }
+        }
+
+        override fun onAcked(id: Long) {
+            acked += id
+        }
+
+        override fun onLost(id: Long) {
+            lost += id
+        }
+    }
+
+    private fun datagramsAt(core: ConnectionCore): List<Int> {
+        val b = ByteArray(2000)
+        return generateSequence { core.readDatagram(b, 0).takeIf { it >= 0 } }.toList()
+    }
+
+    /** [t] with another remembered `max_datagram_frame_size`. */
+    private fun QuicSessionTicket.rememberDatagrams(max: Long): QuicSessionTicket {
+        val tp = TransportParametersCodec.decode(rememberedTp(remembered!!), TlsRole.Server)
+        tp.maxDatagramFrameSize = max
+        remembered = withTp(remembered!!, TransportParametersCodec.encode(tp, TlsRole.Server, 27))
+        return this
+    }
+
+    /**
+     * RFC 9221 section 3, RFC 9000 section 7.4.1: the remembered `max_datagram_frame_size` counts in 0-RTT. Datagrams of the largest
+     * size leave with the client's first flight, beside the stream's data, and the server reads them before the handshake completed.
+     */
+    @Test fun datagramsTravelIn0Rtt() {
+        val (p, id) = resumed(ticket())
+        p.use { _ ->
+            val c = p.client
+            val size = c.maxDatagramPayload
+            assertTrue(c.peerAcceptsDatagrams && size > 1100, "the remembered limit: $size")
+            val d = Datagrams(ByteArray(size), ByteArray(10), ByteArray(size))
+            c.datagramSender = d
+            p.filterToClient = { _, _ -> false }
+            val got = ArrayList<Int>()
+            assertTrue(
+                p.runUntil(limit = 1.seconds) {
+                    p.server?.let { got += datagramsAt(it) }
+                    got.size == 3
+                },
+                "$got",
+            )
+            assertEquals(listOf(10, size, size), got.sorted())
+            assertTrue(p.serverEvents.none { it is ConnectionEvent.HandshakeCompleted })
+            assertEquals("GET /index.html", streamText(p.server!!, id))
+            p.filterToClient = { _, _ -> true }
+            assertTrue(p.handshake())
+            assertTrue(p.runUntil(limit = 2.seconds) { d.acked.size == 3 }, "acknowledged ${d.acked}, lost ${d.lost}")
+            assertEquals(true, c.earlyDataAccepted)
+            assertEquals(size, c.maxDatagramPayload)
+        }
+    }
+
+    /** Only the remembered limit counts until 1-RTT, whatever the server's EncryptedExtensions say meanwhile (RFC 9000 section 7.4.1). */
+    @Test fun negative_zeroRttUsesTheRememberedDatagramLimit() {
+        for (remembered in listOf(0L, 1L, 100L)) {
+            val t = ticket().rememberDatagrams(remembered)
+            val (p, _) = resumed(t, request = "x")
+            p.use { _ ->
+                val c = p.client
+                val payload = if (remembered == 100L) 97 else 0
+                c.datagramSender = Datagrams(ByteArray(payload + 1))
+                p.filterToServer = { _, _ -> false }
+                p.step()
+                assertEquals(remembered > 0, c.peerAcceptsDatagrams)
+                assertEquals(payload, c.maxDatagramPayload)
+                val tp = TransportParametersCodec.decode(rememberedTp(t.remembered!!), TlsRole.Server)
+                tp.maxDatagramFrameSize = 65_535
+                tp.originalDestinationConnectionId = c.odcid
+                tp.initialSourceConnectionId = c.remoteCid
+                ConnectionHandshakeSink(
+                    c,
+                ).onPeerTransportParameters(TransportParametersCodec.encode(tp, TlsRole.Server, 27), c.version.version)
+                assertTrue(c.zeroRttWritable, "still sending 0-RTT")
+                assertEquals(remembered > 0, c.peerAcceptsDatagrams)
+                assertEquals(payload, c.maxDatagramPayload)
+            }
+            val (q, _) = resumed(ticket().rememberDatagrams(remembered), request = "x")
+            q.use { _ ->
+                val d = Datagrams(ByteArray(500))
+                q.client.datagramSender = d
+                assertTrue(q.handshake())
+                assertEquals(true, q.client.earlyDataAccepted)
+                assertTrue(q.client.maxDatagramPayload > 1100, "the server's limit from 1-RTT on")
+                assertTrue(q.runUntil(limit = 1.seconds) { d.acked.size == 1 })
+                assertEquals(listOf(500), datagramsAt(q.server!!))
+            }
+        }
+    }
+
+    /**
+     * RFC 9001 section 4.6.2: nothing sent in a rejected 0-RTT reached the server. Its datagrams are reported lost, once, and never
+     * sent again (RFC 9221 section 5.2); a later one goes in 1-RTT.
+     */
+    @Test fun negative_datagramsOfARejectedZeroRttAreLost() {
+        val (p, _) = resumed(ticket(), serverEarly = early(app = byteArrayOf(9)))
+        p.use { _ ->
+            val d = Datagrams(ByteArray(1000), ByteArray(20))
+            p.client.datagramSender = d
+            p.step()
+            assertTrue(d.queue.isEmpty() && p.client.zeroRttPacketsSealed > 0, "sent in 0-RTT")
+            assertTrue(p.handshake())
+            assertEquals(false, p.client.earlyDataAccepted)
+            assertEquals(listOf(0L, 1L), d.lost.sorted())
+            d.queue += ByteArray(30)
+            assertTrue(p.runUntil(limit = 2.seconds) { d.acked.isNotEmpty() })
+            assertEquals(listOf(30), datagramsAt(p.server!!), "only the one sent in 1-RTT")
+            assertEquals(2, d.lost.size)
+        }
+    }
+
+    /** A 0-RTT flight that is lost: its probe resends the stream's data, not the datagram, which is reported lost at last. */
+    @Test fun aLostZeroRttFlightResendsTheStreamAndNoDatagram() {
+        val (p, id) = resumed(ticket())
+        p.use { _ ->
+            val d = Datagrams(ByteArray(700))
+            p.client.datagramSender = d
+            p.step()
+            assertTrue(d.queue.isEmpty() && p.client.zeroRttPacketsSealed > 0, "sent in 0-RTT")
+            p.toServer.clear()
+            assertTrue(p.handshake())
+            assertTrue(p.runUntil(limit = 3.seconds) { d.lost.isNotEmpty() })
+            assertEquals("GET /index.html", streamText(p.server!!, id))
+            assertEquals(emptyList(), datagramsAt(p.server!!))
+            assertEquals(listOf(0L), d.lost)
         }
     }
 

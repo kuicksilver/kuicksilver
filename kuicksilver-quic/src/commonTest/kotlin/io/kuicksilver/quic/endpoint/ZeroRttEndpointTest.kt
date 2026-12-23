@@ -17,6 +17,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 /** 0-RTT datagrams that reach the endpoint before the Initial that creates their connection wait for it (as quic-go). */
 @OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
@@ -105,5 +106,37 @@ class ZeroRttEndpointTest {
         val r = EndpointPair(crypto = ksl, serverEarlyData = true)
         assertEquals(false, replayTo(r, flight).earlyDataAccepted, "a restarted endpoint refuses the replayed early data")
         r.close()
+    }
+
+    /**
+     * RFC 9000 section 13.2.5 for the 0-RTT datagrams the endpoint keeps until the Initial that creates their connection came: the
+     * wait for the keys counts into the ACK Delay, so the connection knows when they arrived.
+     */
+    @Test fun earlyDatagramsHeldForTheirInitialKeepTheirArrivalTime() {
+        val p = EndpointPair(crypto = ksl, serverEarlyData = true)
+        p.use { _ ->
+            val t = ticket(p)
+            val flight = ArrayList<ByteArray>()
+            p.filterToServer = { _, b ->
+                flight += b
+                false
+            }
+            val c = p.client.connect(cfg, p.serverAddr, p.now, t)
+            val id = c.openStream(bidi = true)
+            val req = ByteArray(1500) { 1 }
+            assertEquals(req.size, c.writeStream(id, req, 0, req.size, fin = true))
+            p.step()
+            // a long-header datagram of type 0-RTT (0b01) alone, ahead of the Initials
+            val early = flight.filter { it[0].toInt() and 0xb0 == 0x90 }
+            assertTrue(early.isNotEmpty(), "0-RTT went out in datagrams of its own")
+            val arrived = p.now
+            for (b in early) assertEquals(null, p.feed(p.server, b, p.clientAddr), "no connection yet")
+            p.now += 40.milliseconds
+            var s: ConnectionCore? = null
+            for (b in flight - early.toSet()) p.feed(p.server, b, p.clientAddr)?.let { if (s == null) s = it }
+            val ack = s!!.loss.space(io.kuicksilver.quic.recovery.SpaceId.Application).ack
+            assertTrue(ack.ackElicitingPending)
+            assertEquals(arrived, ack.ackDeadline(kotlin.time.Duration.ZERO), "owed since the 0-RTT packets arrived")
+        }
     }
 }

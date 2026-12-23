@@ -14,6 +14,7 @@ import io.kuicksilver.quic.core.release
 import io.kuicksilver.quic.core.serverWithKeys
 import io.kuicksilver.quic.endpoint.AdmissionQueue
 import io.kuicksilver.quic.endpoint.CidIssuance
+import io.kuicksilver.quic.endpoint.ConnectionSlots
 import io.kuicksilver.quic.endpoint.IssuedCid
 import io.kuicksilver.quic.endpoint.QuicLbRoute
 import io.kuicksilver.quic.endpoint.StatelessClose
@@ -82,9 +83,9 @@ internal fun EndpointCore.admitOne(
     }
     // ---- hard limits: no policy may lift them; a loop group's loops share them (EndpointCore.slots) ----
     if (slots.total >= config.maxConnections) {
-        initialsDropped++
         refusedLimits++
         refused(from, RefusalReason.ConnectionLimit, now)
+        statelessInitialClose(data, profile, from, TransportError.CONNECTION_REFUSED, now) // as for a full accept queue below
         return false
     }
     if (acceptBacklog() >= config.acceptQueue) {
@@ -99,12 +100,12 @@ internal fun EndpointCore.admitOne(
     // both limits at once, atomically across the group's loops; the slot goes back below unless a connection takes it
     val fromIp = slots.acquire(ipKey, config.maxConnections, config.maxConnectionsPerIp)
     if (fromIp < 0) {
-        initialsDropped++
         refusedLimits++
-        val perIp = fromIp == io.kuicksilver.quic.endpoint.ConnectionSlots.PER_IP_FULL
+        val perIp = fromIp == ConnectionSlots.PER_IP_FULL
         refused(from, if (perIp) RefusalReason.PerIpLimit else RefusalReason.ConnectionLimit, now)
+        statelessInitialClose(data, profile, from, TransportError.CONNECTION_REFUSED, now)
         // behind NAT or a proxy many clients share an address: say why they are refused, at most once per 5 minutes
-        if (fromIp == io.kuicksilver.quic.endpoint.ConnectionSlots.PER_IP_FULL && slots.perIpWarningDue(now.nanos)) {
+        if (fromIp == ConnectionSlots.PER_IP_FULL && slots.perIpWarningDue(now.nanos)) {
             config.logger.emit(LogLevel.Warn) {
                 "QUIC per-IP limit (${config.maxConnectionsPerIp}) reached for ${ipText(ipKey.bytes)}; behind NAT or kube-proxy set " +
                     "http3 { endpoint { maxConnectionsPerIp = null } }"
@@ -113,27 +114,71 @@ internal fun EndpointCore.admitOne(
         return false
     }
     pendingSlot = ipKey
-    val created =
-        try {
-            // the replay register last, after the hard limits: a token is spent only by an attempt the policy gets to see (RFC 9000
-            // section 8.1.4)
-            val newTokenNonce = (check as? TokenCheck.NewTokenValid)?.nonce
-            if (newTokenNonce != null) {
-                if (tokens.admitNewToken(newTokenNonce, now)) {
-                    newTokensAccepted++
-                } else {
-                    newTokensRejected++ // a replay, or the register is full: fail closed, as a client without a token
-                    check = TokenCheck.Absent
-                }
+    var created = false
+    var retryNonce: Long? = null
+    return try {
+        val retry = check as? TokenCheck.Valid
+        if (retry != null) {
+            if (!tokens.admitRetryToken(retry.nonce, now)) {
+                // its connection was made and is gone: the Retry SCID, that one's ID, makes no other (RFC 9000 section 10.3.2),
+                // and the token is as spent as an expired one (section 8.1.2)
+                invalidTokens++
+                refused(from, RefusalReason.InvalidToken, now)
+                statelessInitialClose(data, profile, from, TransportError.INVALID_TOKEN, now)
+                return false
             }
-            admitValidated(e, data, length, from, now, inflight, handshakeBuffer, profile, check, fromIp, ipKey)
-        } finally {
-            // no connection took the slot (the policy refused, a Retry, a failure): it goes back
-            pendingSlot?.let { slots.release(it) }
-            pendingSlot = null
+            retryNonce = retry.nonce
         }
-    if (!created && check is TokenCheck.NewTokenValid) tokens.releaseNewToken(check.nonce) // the client may show it again
-    return created
+        // the replay register last, after the hard limits: a token is spent only by an attempt the policy gets to see (RFC 9000
+        // section 8.1.4)
+        val newTokenNonce = (check as? TokenCheck.NewTokenValid)?.nonce
+        if (newTokenNonce != null) {
+            if (tokens.admitNewToken(newTokenNonce, now)) {
+                newTokensAccepted++
+            } else {
+                newTokensRejected++ // a replay, or the register is full: fail closed, as a client without a token
+                check = TokenCheck.Absent
+            }
+        }
+        created = admitValidated(e, data, length, from, now, inflight, handshakeBuffer, profile, check, fromIp, ipKey)
+        created
+    } finally {
+        // no connection took the slot (the policy refused, a Retry, a failure): it goes back
+        pendingSlot?.let { slots.release(it) }
+        pendingSlot = null
+        if (!created) { // the client may show its token again
+            (check as? TokenCheck.NewTokenValid)?.let { tokens.releaseNewToken(it.nonce) }
+            retryNonce?.let { tokens.releaseRetryToken(it) }
+        }
+    }
+}
+
+/**
+ * The connection of the queued Initial [e] could not be set up: [cause] came out of the TLS configuration (an identity closed
+ * meanwhile), the crypto provider or an allocation. It ends this attempt only: the endpoint, its connections and the queued
+ * Initials behind it go on. The client is told CONNECTION_REFUSED (RFC 9000 section 5.2.2), as far as that needs nothing that
+ * fails too; what the attempt held is already back.
+ */
+internal fun EndpointCore.setupFailed(
+    e: AdmissionQueue.Entry,
+    cause: Throwable,
+    now: TimeMark,
+) {
+    initialsDropped++
+    val warned = setupFailureWarned
+    if (warned == TimeMark.NEVER || now - warned >= ConnectionSlots.PER_IP_WARNING_INTERVAL) {
+        setupFailureWarned = now
+        config.logger.emit(LogLevel.Warn, cause) {
+            "QUIC: a client's connection could not be set up and was refused; the endpoint goes on (said at most once per 5 minutes)"
+        }
+    }
+    if (!PacketHeaderCodec.parse(e.buffer, 0, e.length, cidLength, hv) || hv.type != PacketType.Initial) return
+    val profile = VersionProfile.of(hv.version) ?: return
+    try {
+        statelessInitialClose(e.buffer, profile, e.from, TransportError.CONNECTION_REFUSED, now)
+    } catch (_: Throwable) {
+        // the refusal is sealed by the same provider: the client learns of it by its handshake timeout
+    }
 }
 
 /** The policy's decision and the connection for an attempt past the token check and the hard limits; true when a connection was created. */
@@ -153,7 +198,7 @@ private fun EndpointCore.admitValidated(
     val server = config.server!!
     val tokens = addressTokens!!
     val validated = check is TokenCheck.Valid || check is TokenCheck.NewTokenValid
-    val decision =
+    val asked =
         try {
             config.admission.admit(ConnectionAttempt(from, inflight, slots.total - 1, fromIp, handshakeBuffer, validated))
         } catch (
@@ -163,6 +208,8 @@ private fun EndpointCore.admitValidated(
             admissionContractViolations++
             AdmissionDecision.Drop
         } // fail closed
+    // the last places of both limits are for proven addresses, whatever policy let this one in
+    val decision = if (asked == AdmissionDecision.Allow && !validated && lastPlaces(fromIp)) AdmissionDecision.Retry else asked
     when (decision) {
         AdmissionDecision.Allow -> {}
 
@@ -283,6 +330,38 @@ private fun EndpointCore.admitValidated(
             route.release(cid)
             return false
         }
+    try {
+        adopt(core, issued, retryScid, ipKey, server, now)
+        deliver(core, data, length, from, e.ecn, now)
+        if (!core.anyPeerPacket) {
+            remove(core)
+            core.release()
+            droppedUndecryptable++
+            return false
+        } // the Initial did not decrypt: no state for a datagram anyone can forge (threat-model 3.2)
+        connectionsCreated++ // only now: a forged Initial creates nothing
+        accepted += core
+        if (serverEarly != null) replayEarly(core, core.initialKeyCid, now)
+    } catch (t: Throwable) {
+        // not set up whole: nothing of it stays, attached or not (its IDs, its slot, its TLS session and keys)
+        remove(core)
+        core.release()
+        throw t
+    }
+    return true
+}
+
+/** Makes [core], new from an admitted Initial, one of this endpoint's connections: its IDs route here, its settings are the endpoint's. */
+private fun EndpointCore.adopt(
+    core: ConnectionCore,
+    issued: IssuedCid,
+    retryScid: ConnectionId?,
+    ipKey: AddressClass.IpKey,
+    server: QuicServerConfig,
+    now: TimeMark,
+) {
+    val tokens = addressTokens!!
+    val cid = issued.cid
     // the address the client's Initial reached: every reply leaves from it. Unknown (a socket that does not report destinations, or one
     // that is no address to answer from, such as a broadcast) leaves the connection on the route's choice of source, as before 0.3.0
     core.paths.active.local = core.serverLocal(rxLocal)
@@ -315,17 +394,17 @@ private fun EndpointCore.admitValidated(
         // the client keeps using the original DCID (or the Retry SCID) until it learns ours (RFC 9000 section 7.2)
         registry.add(retryScid, core)
     }
-    deliver(core, data, length, from, e.ecn, now)
-    if (!core.anyPeerPacket) {
-        remove(core)
-        core.release()
-        droppedUndecryptable++
-        return false
-    } // the Initial did not decrypt: no state for a datagram anyone can forge (threat-model 3.2)
-    connectionsCreated++ // only now: a forged Initial creates nothing
-    accepted += core
-    if (serverEarly != null) replayEarly(core, core.initialKeyCid, now)
-    return true
+}
+
+/**
+ * The place an attempt from an address with [fromIp] other connections holds is one of those [ConnectionSlots.reserved] keeps,
+ * of `maxConnections` or of `maxConnectionsPerIp`.
+ */
+private fun EndpointCore.lastPlaces(fromIp: Int): Boolean {
+    val total = config.maxConnections
+    val perIp = config.maxConnectionsPerIp
+    return slots.total > total - ConnectionSlots.reserved(total) ||
+        (perIp != null && fromIp >= perIp - ConnectionSlots.reserved(perIp))
 }
 
 /**

@@ -94,9 +94,10 @@ Facts of the pinned OpenSSL 3.5.9 that fix the design:
 4. **Idempotency:** the application decides (layer 3, below).
 
 Residue (threat model): the register is per process per ticket key. Ticket keys shared between processes
-(`SessionTicketConfig.keys`) let a replay into another process (or into a restarted one, within the freshness window)
-pass the freshness check only. The HTTP/3 server's default policy still never runs an unsafe early request on
-a connection whose handshake does not complete. A replayer cannot complete the handshake because it lacks the PSK.
+(`SessionTicketConfig.keys`) let a replay into another process that runs at the same time pass the freshness check only.
+A restarted process with such keys refuses early data for its first 20 s (RFC 9846 §8.2; added in 0.3.0 final). The
+HTTP/3 server's default policy still never runs an unsafe early request on a connection whose handshake does not
+complete. A replayer cannot complete the handshake because it lacks the PSK.
 
 ### Resumption and tickets
 

@@ -2,10 +2,11 @@
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
 # Writes the Kotlin form of tools/vectors/http-fields.json (the field and message rules HTTP/2 and HTTP/3 share: RFC 9113
-# section 8, RFC 9114 section 4) into the common tests of kuicksilver-http2 (io.kuicksilver.http2.message) and
-# kuicksilver-http3 (io.kuicksilver.http3.message), where each module's HttpFieldVectorsTest runs its own copy of the
+# section 8, RFC 9114 section 4) into the common tests of kuicksilver-http2 (io.kuicksilver.http2.message),
+# kuicksilver-http3 (io.kuicksilver.http3.message) and kuicksilver-ktor-server (io.kuicksilver.ktor.server.h1, for the
+# HTTP/1.1 readers of the same fields), where each module's HttpFieldVectorsTest runs its own copy of the
 # validator on every case (ADR-0017: copies under shared vectors, not a shared module).
-# Usage: gen-field-vectors.py            writes both files
+# Usage: gen-field-vectors.py            writes the files
 #        gen-field-vectors.py --check    exits 1 when a committed file differs from what the JSON gives (CI lint)
 import json, os, sys
 
@@ -14,6 +15,7 @@ SOURCE = os.path.join(root, "tools/vectors/http-fields.json")
 TARGETS = {
     "io.kuicksilver.http2.message": os.path.join(root, "kuicksilver-http2/src/commonTest/kotlin/io/kuicksilver/http2/message/HttpFieldVectors.kt"),
     "io.kuicksilver.http3.message": os.path.join(root, "kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/message/HttpFieldVectors.kt"),
+    "io.kuicksilver.ktor.server.h1": os.path.join(root, "kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/h1/HttpFieldVectors.kt"),
 }
 
 
@@ -37,6 +39,11 @@ def kt_bool(b):
     return "true" if b else "false"
 
 
+# a length; "too large" is what contentLengthOf returns for one of 10^18 or more (CONTENT_LENGTH_TOO_LARGE)
+def kt_long(n):
+    return "null" if n is None else "Long.MAX_VALUE" if n == "too large" else f"{n}L"
+
+
 def render(pkg, d):
     lines = [
         "// Copyright 2026 The Kuicksilver Authors",
@@ -57,6 +64,13 @@ def render(pkg, d):
         "        val hostRequired: Boolean,",
         "        val portRequired: Boolean,",
         "        val valid: Boolean,",
+        "    )",
+        "",
+        "    /** What the lines [values] of `content-length` state over HTTP/1.1 and over HTTP/2 and HTTP/3; null: malformed. */",
+        "    class ContentLength(",
+        "        val values: List<String>,",
+        "        val http1: Long?,",
+        "        val http2: Long?,",
         "    )",
         "",
         "    class Section(",
@@ -101,6 +115,13 @@ def render(pkg, d):
             f"            Authority({kt_string(a['input'])}, {kt_bool(a['userinfo'])}, {kt_bool(a['hostRequired'])}, "
             f"{kt_bool(a['portRequired'])}, {kt_bool(a['valid'])}),"
         )
+    lines.append("        )")
+    lines.append("")
+    lines.append("    val CONTENT_LENGTHS: List<ContentLength> =")
+    lines.append("        listOf(")
+    for c in d["contentLengths"]:
+        values = ", ".join(kt_string(v) for v in c["values"])
+        lines.append(f"            ContentLength(listOf({values}), {kt_long(c['http1'])}, {kt_long(c['http2'])}),")
     lines.append("        )")
     lines.append("")
     sections("REQUESTS", d["requests"])

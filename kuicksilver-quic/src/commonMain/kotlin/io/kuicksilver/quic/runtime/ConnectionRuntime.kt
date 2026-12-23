@@ -34,11 +34,16 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.core.Path
+import io.kuicksilver.quic.core.closeInternal
+import io.kuicksilver.quic.core.dropHandshakeCandidate
 import io.kuicksilver.quic.core.fail
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.handshakeTimeout
+import io.kuicksilver.quic.core.idleDeadline
 import io.kuicksilver.quic.core.localCidBySeq
 import io.kuicksilver.quic.core.localCidSeqOn
+import io.kuicksilver.quic.core.onPathFailed
 import io.kuicksilver.quic.core.probeUnsettledNow
 import io.kuicksilver.quic.core.pto
 import io.kuicksilver.quic.core.remoteCidOn
@@ -52,9 +57,11 @@ import io.kuicksilver.quic.emit
 import io.kuicksilver.quic.sameIpAs
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.CertificateCompression
+import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.VerifyReason
 import io.kuicksilver.tls.VerifyResult
+import io.kuicksilver.tls.refusalAlert
 import io.kuicksilver.tls.stapleUntil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -65,6 +72,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -378,8 +386,14 @@ internal class ConnectionRuntime(
             pathList = pathList + it
         } // a path the peer moved to (server side) shares the endpoint's socket
 
-    override suspend fun addPath(io: DatagramIo): QuicPath {
-        var adopted = false // set on the loop once a path owns io; until then every way out (failure, cancellation) closes it
+    override suspend fun addPath(io: DatagramIo): QuicPath = adoptPath(io)
+
+    /**
+     * [addPath]: until it returns, the path and [io] are this call's, and every other way out (a failure, a cancellation, also
+     * one that comes as the finished path is on its way to the caller) closes them.
+     */
+    private suspend fun adoptPath(io: DatagramIo): PathRuntime {
+        var path: PathRuntime? = null // set on the loop; it owns io from then on
         try {
             return withContext(loop.dispatcher) {
                 if (finished) throw closedDeferred.await()
@@ -402,37 +416,54 @@ internal class ConnectionRuntime(
                 val id = core.addPath(core.remoteAddress, loop.now())
                 core.setPathCapabilities(id, io.capabilities.value)
                 val rt = PathRuntime(this@ConnectionRuntime, loop, id, io.localAddress, io, core.remoteAddress)
+                path = rt
                 pathList = pathList + rt
                 rt.receiver = loop.receiveOn(io, core, id)
-                adopted = true
                 rt
             }
-        } finally {
-            if (!adopted) io.close()
+        } catch (e: Throwable) {
+            val made = path
+            if (made == null) io.close() else abandon(made)
+            throw e
         }
     }
 
-    override suspend fun migrate(newIo: DatagramIo): PathEvent.Changed {
-        val p = addPath(newIo)
-        if (!p.probe()) {
-            val reason =
-                withContext(loop.dispatcher) {
-                    closePath(p as PathRuntime)
-                    p.failureReason
-                }
-            throw PathValidationException(reason ?: PathFailureReason.ValidationTimeout)
+    /**
+     * Closes [p], made for a move that did not happen, with its socket. It stays if the connection came to send on it
+     * meanwhile. Completes in a cancelled caller too.
+     */
+    private suspend fun abandon(p: PathRuntime) =
+        withContext(NonCancellable) {
+            withContext(loop.dispatcher) { if (core.path.id != p.id) closePath(p) }
         }
-        val old = withContext(loop.dispatcher) { pathRuntime(core.path.id) }
+
+    /** Throws the reason of a connection that ended: nothing completes what starts to wait on it after that. Loop dispatcher only. */
+    internal suspend fun throwIfEnded() {
+        if (finished) throw closedDeferred.await()
+    }
+
+    override suspend fun migrate(newIo: DatagramIo): PathEvent.Changed {
+        val p = adoptPath(newIo)
+        // until the connection moved, every way out leaves it where it was and closes the path and newIo: a failed validation, no
+        // unused connection ID of the server's left for the validated path (RFC 9000 section 9.5), the end of the connection, a
+        // cancelled caller
         try {
-            p.switchTo()
-        } catch (e: IllegalStateException) {
-            // validated, but no unused connection ID of the server's is left for it (RFC 9000 section 9.5): the connection stays where
-            // it was, and the path and [newIo] go, as after a failed validation
-            // unless the path became the active one meanwhile (then the connection is on it, and it stays)
-            withContext(NonCancellable + loop.dispatcher) { if (core.path.id != p.id) closePath(p as PathRuntime) }
+            if (!p.probe()) throw PathValidationException(p.failureReason ?: PathFailureReason.ValidationTimeout)
+            val caller = currentCoroutineContext()
+            // the switch and its report are one step: a caller cancelled from here on still learns of the path the connection left.
+            // Two contexts, as a hop to another dispatcher drops its result for a cancelled caller
+            return withContext(NonCancellable) {
+                withContext(loop.dispatcher) {
+                    caller.ensureActive()
+                    val old = pathRuntime(core.path.id)
+                    p.switchTo()
+                    PathEvent.Changed(old, p, PathChangeReason.ActiveMigration)
+                }
+            }
+        } catch (e: Throwable) {
+            abandon(p)
             throw e
         }
-        return PathEvent.Changed(old, p, PathChangeReason.ActiveMigration)
     }
 
     /**
@@ -498,6 +529,35 @@ internal class ConnectionRuntime(
         }
 
     /**
+     * The path whose datagrams to [to] (null: not known) leave on [target], each path's socket resolved as the send resolves it
+     * ([ioFor]): a server's path may be on a preferred-address socket, and a client's probe of the preferred address on the socket of
+     * the application's path that carries it. The core's paths, not [pathList]: one under its first validation has no
+     * [PathRuntime] yet. Null when no path of this connection sends there.
+     */
+    private fun pathSentOn(
+        target: DatagramIo,
+        to: InetSocketAddress?,
+    ): Path? = core.paths.all.firstOrNull { loop.ioOf(this, it) === target && (to == null || it.remote.sameIpAs(to)) }
+
+    /**
+     * Nothing can go out on [p], which is not the active path (RFC 9000 section 14: "MUST immediately cease sending QUIC packets"): it
+     * is closed with its [PathRuntime]; one that has none, being validated by the connection itself, fails its validation as at
+     * its timeout, and is closed.
+     */
+    private fun dropRefusedPath(p: Path) {
+        val rt = pathList.firstOrNull { it.id == p.id }
+        if (rt != null) {
+            closePath(rt)
+        } else if (p.handshakeCandidate) {
+            core.dropHandshakeCandidate()
+        } else {
+            if (p.state == PathState.Validating) core.onPathFailed(p)
+            core.closePath(p.id)
+        }
+        loop.core.markDirty(core)
+    }
+
+    /**
      * The system refused one of this connection's datagrams of [size] bytes (at most 1200), sent on [target] to [to], as above
      * the path MTU it cached ([io.kuicksilver.quic.PathMtuRefusedException]): that path cannot carry QUIC, and in DO mode every
      * later datagram on it meets the same refusal. RFC 9000 section 14: the endpoint "MUST immediately cease sending QUIC
@@ -512,18 +572,14 @@ internal class ConnectionRuntime(
         to: InetSocketAddress?,
     ) {
         if (finished || core.state == ConnectionState.Closing || core.state == ConnectionState.Draining) return
-        val p =
-            pathList.firstOrNull {
-                (it.io ?: loop.io) === target && (to == null || it.remote.sameIpAs(to)) && it.stateFlow.value != PathState.Closed
-            }
+        val p = pathSentOn(target, to)
         // a refusal for a destination none of this connection's paths on that socket has is not this connection's
         if (p == null && to != null) return
         if (p != null && p.id != core.path.id) {
             loop.observer.logger.emit(LogLevel.Warn) {
                 "a $size-byte datagram to ${p.remote} refused as above the path MTU the system cached (EMSGSIZE): closing that path"
             }
-            closePath(p)
-            loop.core.markDirty(core)
+            dropRefusedPath(p)
             return
         }
         loop.observer.logger.emit(LogLevel.Warn) {
@@ -549,15 +605,11 @@ internal class ConnectionRuntime(
         to: InetSocketAddress?,
     ) {
         if (finished || core.state == ConnectionState.Closing || core.state == ConnectionState.Draining) return
-        val p =
-            pathList.firstOrNull {
-                (it.io ?: loop.io) === target && (to == null || it.remote.sameIpAs(to)) && it.stateFlow.value != PathState.Closed
-            }
+        val p = pathSentOn(target, to)
         if (p == null && to != null) return
         if (p != null && p.id != core.path.id) {
             loop.observer.logger.emit(LogLevel.Warn) { "${e.message}; closing the path to ${p.remote}" }
-            closePath(p)
-            loop.core.markDirty(core)
+            dropRefusedPath(p)
             return
         }
         loop.observer.logger.emit(LogLevel.Warn) { "${e.message}; closing the connection: no viable path" }
@@ -671,11 +723,15 @@ internal class ConnectionRuntime(
     /** Datagrams buffered on the send side (commands not yet applied plus the queue), as seen from any thread (test hook). */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     internal val datagramsQueuedForTest: Int get() = sendQueue.count.load()
+
+    /** The send queue's records of datagram groups: registered, ended and not drained yet, with loop state (a test hook, loop only). */
+    internal val datagramGroupsForTest: List<Int>
+        get() = listOf(sendQueue.admissionCountForTest, sendQueue.closingCountForTest, sendQueue.groupCountForTest)
     private val maxDatagramSizeFlow = MutableStateFlow(0)
 
     /**
      * The core's datagram state as last drained, in one volatile word so a caller never sees half an update: [NO_DATAGRAMS]
-     * while the peer advertised no `max_datagram_frame_size` (or before its parameters), else the core's payload limit,
+     * while the peer advertised no `max_datagram_frame_size` (or before its parameters, without remembered ones), else the core's payload limit,
      * -1 when the peer's limit (1) leaves room for no frame at all.
      */
     @kotlin.concurrent.Volatile private var datagramLimit = NO_DATAGRAMS
@@ -689,7 +745,13 @@ internal class ConnectionRuntime(
     @ExperimentalKuicksilverApi
     override val resetStreamAtEnabled: Boolean get() = resetStreamAtBoth
     override val maxDatagramSize: StateFlow<Int> get() = maxDatagramSizeFlow
+
+    /**
+     * One wake-up for the collectors of [datagrams]: the core reports the first datagram of an empty queue only, and one of
+     * the collectors takes it. It passes it on while others may wait: after its read when more is queued, and when it leaves.
+     */
     private val datagramSignal = Channel<Unit>(Channel.CONFLATED)
+    private val datagramCollectors = kotlin.concurrent.atomics.AtomicInt(0)
 
     /**
      * Applies queued send commands on the loop and flushes; one coroutine per connection, woken per burst. Made and started by
@@ -714,10 +776,13 @@ internal class ConnectionRuntime(
                     kotlinx.coroutines.yield()
                 }
             }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Throwable) {
-            if (!finished) core.failInternal(e)
+            // our own cancellation goes on; a CancellationException out of the application's datagram key is the connection's failure
+            if (e is CancellationException) kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (!finished) {
+                core.failInternal(e, loop.now())
+                loop.flush(core)
+            }
         }
     }
 
@@ -836,23 +901,30 @@ internal class ConnectionRuntime(
     /** Pull-based: the core's own 128-entry queue is the only buffer, so what nobody collects is dropped there and counted. */
     override val datagrams: Flow<Datagram> get() =
         flow {
-            while (true) {
-                // read into the loop's scratch and copied out on the loop, in one task (EndpointLoop.scratch)
-                val d =
-                    withContext(loop.dispatcher) {
-                        if (finished) {
-                            CLOSED
-                        } else {
-                            val n = core.readDatagram(loop.scratch, 0)
-                            if (n >= 0) loop.scratch.copyOf(n) else null
+            datagramCollectors.fetchAndAdd(1)
+            try {
+                while (true) {
+                    // read into the loop's scratch and copied out on the loop, in one task (EndpointLoop.scratch)
+                    val d =
+                        withContext(loop.dispatcher) {
+                            if (finished) {
+                                CLOSED
+                            } else {
+                                val n = core.readDatagram(loop.scratch, 0)
+                                if (n >= 0 && core.datagramQueue.size > 0 && datagramCollectors.load() > 1) datagramSignal.trySend(Unit)
+                                if (n >= 0) loop.scratch.copyOf(n) else null
+                            }
                         }
+                    if (d === CLOSED) throw closedDeferred.await()
+                    if (d != null) {
+                        emit(Datagram(d))
+                    } else if (datagramSignal.receiveCatching().isClosed) {
+                        throw closedDeferred.await() // failed() closes the signal without a cause
                     }
-                if (d === CLOSED) throw closedDeferred.await()
-                if (d != null) {
-                    emit(Datagram(d))
-                } else if (datagramSignal.receiveCatching().isClosed) {
-                    throw closedDeferred.await() // failed() closes the signal without a cause
                 }
+            } finally {
+                // it may have taken the wake-up and not read (a cancellation); a collector that starts now reads before it waits
+                if (datagramCollectors.fetchAndAdd(-1) > 1) datagramSignal.trySend(Unit)
             }
         }
 
@@ -866,6 +938,7 @@ internal class ConnectionRuntime(
         resetStreamAtBoth = core.streams.peerResetStreamAt
         val max = maxOf(limit, 0)
         if (max != maxDatagramSizeFlow.value) maxDatagramSizeFlow.value = max
+        if (core.datagramsNeverSent && !sendQueue.isEmpty) sendQueue.dropQueued() // queued in 0-RTT on the remembered limit
         core.datagramsDroppedSend = sendQueue.dropped
         while (true) {
             val e = core.nextEvent() ?: break
@@ -879,6 +952,7 @@ internal class ConnectionRuntime(
                     handshakeStapleUntil = core.handshake.session.stapleUntil
                     ownCertificates = core.localCertificates
                     group = core.keyExchangeGroup
+                    alpn = core.negotiatedAlpn
                     // a Tofu first contact is remembered before the application gets the connection (the store may suspend: off
                     // the loop); a store that fails fails the connection, as over TCP
                     val session = core.handshake.session
@@ -936,7 +1010,7 @@ internal class ConnectionRuntime(
                 is ConnectionEvent.StreamOpened -> {
                     accepted.trySend(
                         stream(e.id).also {
-                            it.receivedEarly = core.streamReceivedEarly(e.id)
+                            it.noteEarly()
                             it.handOut.store(StreamRuntime.QUEUED)
                         },
                     )
@@ -946,6 +1020,7 @@ internal class ConnectionRuntime(
                     wrapper(e.id)?.let {
                         it.noteReceived(core.streamHighestReceived(e.id))
                         it.updateReceivedAll()
+                        it.noteEarly()
                         it.signalReadable()
                     }
                 }
@@ -1077,9 +1152,11 @@ internal class ConnectionRuntime(
 
     /**
      * Stores a Tofu first contact's key ([io.kuicksilver.tls.QuicTlsSession.commitTrust]) within [left] of the
-     * handshake timeout, then completes the handshake; fails the connection with the store's error, or with a
+     * handshake timeout, then completes the handshake; fails the connection with the TLS alert when the store has another
+     * key by now, with the store's error, or with a
      * [io.kuicksilver.quic.TimeoutKind.Handshake] timeout when the store did not answer in time (its call is
-     * cancelled). A store that returned as the deadline fired committed: the handshake completes.
+     * cancelled). A store that returned as the deadline fired committed: the handshake completes. A failure is told to the
+     * server, which has the client's Finished and may have accepted the connection already ([closeInternal]).
      */
     private suspend fun commitTrustThenComplete(
         session: io.kuicksilver.tls.QuicTlsSession,
@@ -1109,14 +1186,19 @@ internal class ConnectionRuntime(
             }
             when {
                 timedOut -> {
-                    core.silentClose(
-                        core.handshakeTimeout(),
-                    )
+                    core.closeInternal(core.handshakeTimeout(), loop.now())
+                    loop.flush(core)
+                }
+
+                // the server's key is not the one another connection's first contact stored meanwhile: refused as a chain is
+                failure is TlsException.Verify -> {
+                    val alert = core.tlsConfig.refusalAlert(failure.reason)
+                    core.fail(TransportError.crypto(alert), 0, failure.message ?: "TLS failure", failure)
                     loop.flush(core)
                 }
 
                 failure != null -> {
-                    core.failInternal(failure)
+                    core.failInternal(failure, loop.now())
                     loop.flush(core)
                 }
 
@@ -1149,11 +1231,10 @@ internal class ConnectionRuntime(
                 return@withContext
             }
             try {
-                core.resumeVerify(r)
-            } catch (c: CancellationException) {
-                throw c
+                core.resumeVerify(r, loop.now())
             } catch (t: Throwable) {
-                core.failInternal(t)
+                // the core does not suspend: a CancellationException is a callback's too (a keylog sink's), the connection's failure
+                core.failInternal(t, loop.now())
             }
             loop.flush(core)
         }
@@ -1189,15 +1270,14 @@ internal class ConnectionRuntime(
                     return@withContext
                 }
                 try {
-                    core.resumeSni(selection)
+                    core.resumeSni(selection, loop.now())
                     // the chosen identity's chain: a connection accepted with 0-RTT is served before HandshakeCompleted
                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                     sniChosenFor = core.sniSelectedFor
                     ownCertificates = core.localCertificates
-                } catch (c: CancellationException) {
-                    throw c
                 } catch (t: Throwable) {
-                    core.failInternal(t)
+                    // the core does not suspend: a CancellationException is a callback's too (a keylog sink's), the connection's failure
+                    core.failInternal(t, loop.now())
                 }
                 loop.flush(core)
             }
@@ -1244,11 +1324,12 @@ internal class ConnectionRuntime(
             for (s in streams.values) s.connectionLost(reason)
             for (d in awaitingResetAck.values) d.complete(Unit)
             resetAckWaits = null
+            for (p in pathList) p.validation.completeExceptionally(reason) // nothing if it completed
             if (core.state == ConnectionState.Closed) releasePaths()
             datagramDrainer.load()?.cancel()
             sendQueue.close()
             datagramSignal.close()
-            // every waiter (open, flush, keyUpdate, addPath, sendDatagram) wakes with the connection's own reason
+            // every other waiter (open, flush, keyUpdate, addPath, sendDatagram) wakes with the connection's own reason
             for (t in tickers) t.close(reason)
         } finally {
             loop.observer.closed(this, reason, handshakeDone)
@@ -1262,7 +1343,6 @@ internal class ConnectionRuntime(
                 it.close()
                 loop.forgetDefunct(it) // a lost path socket is not remembered past its connection
             }
-            if (!p.validation.isCompleted) p.validation.complete(false)
         }
     }
 
@@ -1329,6 +1409,16 @@ internal class ConnectionRuntime(
     /** The peer's limit on our unidirectional streams in total (its last MAX_STREAMS or transport parameter), read on the loop. */
     internal suspend fun uniStreamLimit(): Long = withContext(loop.dispatcher) { core.streams.localMaxStreamsAllowed(bidi = false) }
 
+    /** Test hook: [EndpointLoop.sleepForTest] of this connection's loop. */
+    internal suspend fun sleepForTest(time: kotlin.time.Duration): Unit = loop.sleepForTest(time)
+
+    /** Whether nothing is under way: no acknowledgment, probe or other timer of the connection is due before its idle deadline (tests). */
+    internal suspend fun quietForTest(): Boolean =
+        withContext(loop.dispatcher) { core.nextTimeoutOrNever() >= core.idleDeadline() && core.sendsSettled() }
+
+    /** Openers waiting in [open] (tests, on the loop). */
+    internal val openWaitersForTest: Int get() = openWaiters.size
+
     /** Test hook: runs on the loop right after [open] made its stream, before it is handed to the caller. */
     internal var openedForTest: ((QuicStream) -> Unit)? = null
 
@@ -1350,6 +1440,16 @@ internal class ConnectionRuntime(
                 try {
                     while (true) {
                         if (finished) throw closedDeferred.await()
+                        // the idle deadline passed and nothing closed the connection yet (the device slept, and the timer
+                        // coroutine sleeps on): the loop decides first, after it read what its sockets hold. A stream of
+                        // ours would never leave (RFC 9000 section 10.1), and its opener would take it for one that did
+                        val now = loop.timeAwake() // first: it moves the deadline by a sleep nobody noticed yet
+                        if (core.idleDeadline() <= now) {
+                            loop.wake.trySend(Unit)
+                            ticker.receive()
+                            continue
+                        }
+                        val reports = core.streams.blockedOpenReports
                         val id = core.openStream(bidi, priority)
                         if (id >= 0) {
                             val s = stream(id, priority)
@@ -1358,6 +1458,10 @@ internal class ConnectionRuntime(
                             openedForTest?.invoke(s)
                             return@withContext s
                         }
+                        // the STREAMS_BLOCKED this attempt queued leaves now (RFC 9000 section 4.6: the peer may give credit on it):
+                        // a quiet connection has no other packet to carry it. Only the attempt that queued one flushes, once per
+                        // limit: every flush wakes all the waiters ([tick])
+                        if (core.streams.blockedOpenReports != reports) loop.flush(core)
                         ticker.receive()
                     }
                     @Suppress("UNREACHABLE_CODE")
@@ -1414,8 +1518,10 @@ internal class ConnectionRuntime(
     /** See `QuicConnection.sniSelectedFor`. */
     internal val sniSelectedName: String? get() = sniChosenFor
 
+    // written on the loop once the handshake settled it (a server's accepted 0-RTT earlier), as the certificates: the TLS
+    // session belongs to the loop, which drives and frees it, and no other thread asks it
     @Volatile private var alpn: String? = null
-    override val negotiatedAlpn: String? get() = alpn ?: core.negotiatedAlpn
+    override val negotiatedAlpn: String? get() = alpn
 
     @Volatile private var group: String? = null // read on the loop when the handshake completes, as the certificates
     override val keyExchangeGroup: String? get() = group

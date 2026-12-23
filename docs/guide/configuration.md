@@ -91,7 +91,8 @@ UDP on the same port.
 Without configuring anything but the certificate, the server speaks HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on UDP of the
 same port, announces HTTP/3 with `Alt-Svc`, allows TLS 1.3 only (TLS 1.2 for old clients: `tls { versions }`), logs through
 Ktor's application log, and keeps 0-RTT and WebTransport off. A `tlsConnector` without a `host` listens on every
-interface, IPv6 and IPv4; Ktor's own `embeddedServer(..., port = ...)` connector listens on IPv4 `0.0.0.0` only.
+interface, IPv6 and IPv4; Ktor's own `embeddedServer(..., port = ...)` connector listens on IPv4 `0.0.0.0` only,
+so `[::1]` does not reach it.
 
 | Option | Type | Default | Status | What it is for |
 |---|---|---|---|---|
@@ -124,7 +125,7 @@ Some goals have several settings that look alike. Each does one thing:
 | Connections per client address | `http3 { endpoint { maxConnectionsPerIp } }` (256) | QUIC connections; `null` behind a NAT or kube-proxy, where clients share one address |
 | | `tcp { maxConnectionsPerIp }` (`null`) | TCP connections; 256 for a server that faces its clients directly ([Connection limits](server.md#connection-limits)) |
 | Connect timeout | `HttpTimeout`'s `connectTimeoutMillis` | wins when set |
-| | `engine { connectTimeout }` (10 s) | used when `HttpTimeout` sets none; also the QUIC and TLS handshake deadline |
+| | `engine { connectTimeout }` (10 s) | used when `HttpTimeout` sets none; bounds the QUIC and TLS handshakes too |
 | Time without progress on a call | `HttpTimeout`'s `socketTimeoutMillis` | wins when set (`INFINITE_TIMEOUT_MS`: none for that request) |
 | | `engine { socketTimeout }` (10 s) | used when `HttpTimeout` sets none; not on WebSocket sessions, SSE and WebTransport ([Timeouts](client.md#timeouts)) |
 | | `http3 { quic { maxIdleTimeout } }`, `http2 { pingInterval }` | watch the connection, not a call: a dead connection fails every call on it with its own error |
@@ -153,7 +154,8 @@ The DSL path of an option and its configuration-file key are the same (`http3 { 
 
 ## Ktor client
 
-`HttpClient(Kuicksilver) { engine { … } }` (`KuicksilverEngineConfig`): `connectTimeout` and `socketTimeout` at the top,
+`HttpClient(Kuicksilver) { engine { … } }` (`KuicksilverEngineConfig`): `connectTimeout`, `socketTimeout` and
+`allowNonAsciiFieldValues` at the top,
 everything else in the blocks `tls { ech { } }`, `http3 { earlyData { } stall { } webTransport { } quic { } settings { } expert { } }`,
 `http2 { settings { } }`, `http1 { }`, `pool { }`, `network { }`, `proxies { tls { } }`, `webSockets { }` and
 `observability { }`. Values are checked when the engine is created. Guide: [Client](client.md).
@@ -164,6 +166,7 @@ everything else in the blocks `tls { ech { } }`, `http3 { earlyData { } stall { 
 |---|---|---|---|---|---|---|
 | `connectTimeout` | `Duration` | 10 s | 0.2.0 | stable | | the time one connection may take to set up when `HttpTimeout` sets no `connectTimeoutMillis`: name resolution, the wait for a pool slot, and TCP + TLS or the QUIC handshake. A call that tries several connections can take a multiple of it: [what it covers](client.md#what-the-connect-timeout-covers). Fails with `ConnectTimeoutException` |
 | `socketTimeout` | `Duration?` | 10 s (0.3.0; was none) | 0.3.0 | stable | | the time without progress on a call, in either direction, when `HttpTimeout` sets no `socketTimeoutMillis` (its `INFINITE_TIMEOUT_MS`: none for a request). Fails with `SocketTimeoutException`. By default not applied to WebSockets, SSE and WebTransport, and it stands still during an HTTP/3 stall: [timeouts](client.md#timeouts). `null` for none; at least 1 ms |
+| `allowNonAsciiFieldValues` | `Boolean` | `true` | 0.3.0 | stable | | whether a request header may have a value with characters outside ASCII, sent as UTF-8 over HTTP/1.1, HTTP/2 and HTTP/3 (WebSocket and WebTransport handshakes included). `false`: such a request fails with `IllegalArgumentException` before anything of it is sent. Received values are read as ever: [Client](client.md) |
 | `proxy` (Ktor) | `ProxyConfig?` | `null` | 0.2.0 | stable | | an explicit proxy: TCP through it (HTTP/1.1, or HTTP/2 inside the tunnel; CONNECT for `https` and WebSockets, absolute form for `http`; SOCKS5 CONNECT with the proxy resolving names); off the JVM an `https://` proxy URL is TLS to the proxy; HTTP/3 is never proxied. Other proxies come from `proxies { resolver }` |
 
 `pipelining` and `threadsCount` (from Ktor's `HttpClientEngineConfig`) are not used.
@@ -172,7 +175,7 @@ everything else in the blocks `tls { ech { } }`, `http3 { earlyData { } stall { 
 
 `ClientTlsConfig`: the TLS of every connection, HTTP/3 and TCP alike (the fallback keeps the same trust and pins), and the
 base of `proxies { tls { } }`. The engine derives ALPN (`h3`, or `h2` and `http/1.1`), the server name (the URL's host;
-verify another name with `TrustConfig.ExpectedName`) and the handshake deadline (`connectTimeout`).
+verify another name with `TrustConfig.ExpectedName`) and the handshake deadline (the connect timeout).
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
@@ -357,7 +360,7 @@ limits `webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initialMaxDa
 ## Ktor server
 
 `embeddedServer(Kuicksilver, configure = { … })` (`KuicksilverApplicationEngine.Configuration`): `requestHeaderTimeout`
-at the top, everything else in the blocks `tls { }`, `tlsConnector { tls { } proxyProtocol { } }`,
+and `allowNonAsciiFieldValues` at the top, everything else in the blocks `tls { }`, `tlsConnector { tls { } proxyProtocol { } }`,
 `plainConnector { proxyProtocol { } }`, `http1 { }`, `http2 { settings { } }`,
 `http3 { earlyData { } webTransport { } quic { } settings { } endpoint { expert { } } }`, `webSockets { }`, `tcp { }`
 and `observability { }`. Values are checked when the server starts. Guide: [Server](server.md).
@@ -367,14 +370,18 @@ and `observability { }`. Values are checked when the server starts. Guide: [Serv
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
 | `requestHeaderTimeout` | `Duration` | 30 s | 0.3.0 | stable | 🔒 | the time a client has to send a complete request head on every protocol: over HTTP/1.1 from the accepted connection (TLS handshake included) or the end of the previous response, then `408 Request Timeout` and close when part of a head arrived, a close without a response when nothing did; it also bounds `maxHeaderBlockTime` of `http2 { settings { } }` and `http3 { settings { } }` and the PROXY protocol header's wait (a connector with `proxyProtocol { }` needs at least 3 s) |
+| `allowNonAsciiFieldValues` | `Boolean` | `true` | 0.3.0 | stable | | whether a response header may have a value with characters outside ASCII, sent as UTF-8 over HTTP/1.1, HTTP/2 and HTTP/3 (WebSocket and WebTransport handshakes included). `false`: setting one throws `IllegalArgumentException`, and the client gets a 500. Received values are read as ever: [Server](server.md) |
 | `shutdownGracePeriod`, `shutdownTimeout` (Ktor) | | Ktor's | 0.2.0 | stable | | `stop` sends GOAWAY and shuts the HTTP/3 endpoints down with the grace period ([Graceful stop](server.md#graceful-stop)) |
 
-Ktor's `connectionGroupSize`, `workerGroupSize` and `callGroupSize` are not used (the engine runs on `Dispatchers.IO`). Ktor's
-own connectors (`port = …`, `connector { }`) serve TLS once `tls { }` has an identity, and bind as Ktor says (`0.0.0.0`
-by default). The deployment port of `EngineMain` without `ktor.deployment.host` (or `-host`) binds every interface as a
-`tlsConnector { }` without a `host` does ([HOCON keys](#hocon-keys)). A connector bound to `::` is reported with that
-host, so Ktor logs `Responding at https://:::443` for `[::]:443`; `resolvedConnectors()` keeps the bare `::`, which
-socket APIs take back.
+Ktor's `connectionGroupSize`, `workerGroupSize` and `callGroupSize` are not used: calls run on `Dispatchers.IO` (64
+threads, or as many as the JVM has cores if that is more; on Kotlin/Native on 64 threads beside those of
+`Dispatchers.IO`), and the engine's own work (sockets, protocols, deadlines, the stop) on threads that are not counted
+among those, so handlers that block all of them hold up only other calls. Ktor's own connectors (`port = …`,
+`connector { }`) serve TLS once `tls { }` has an identity, and bind as Ktor says (`0.0.0.0` by default). The
+deployment port of `EngineMain` without `ktor.deployment.host` (or `-host`) binds every interface as a
+`tlsConnector { }` without a `host` does ([HOCON keys](#hocon-keys)). A connector bound to `::` is reported with that host, so Ktor
+logs `Responding at https://:::443` for `[::]:443`; `resolvedConnectors()` keeps the bare `::`, which socket APIs take
+back.
 
 On the running engine (*experimental*):
 
@@ -394,7 +401,7 @@ does not set is the engine's, and an identity or a trust set there replaces the 
 |---|---|---|---|---|---|---|
 | `identity` | `TlsIdentity?` | `null` | 0.3.0 | stable | 🔒 | the certificate chain and key, for TCP and QUIC; a `TlsIdentity.Reloadable` can be replaced at run time ([Certificate rotation](engine-tls.md#certificate-rotation)); setting it in a block that called `pemFiles` fails |
 | `pemFiles(certificateChain, privateKey)` | function | | 0.3.0 | stable | 🔒 | reads the chain (PEM, leaf first) and the unencrypted PKCS#8 key (`-----BEGIN PRIVATE KEY-----`) now, as `identity`; with `reloadInterval` the engine watches both files; a file larger than 1 MiB, a damaged one, an encrypted key or a key that does not match the chain is refused |
-| `reloadInterval` | `Duration?` | `null` (read once) | 0.3.0 | stable | | how often the files of `pemFiles`, `clientCaFile` and `ocspStaplingFile` are checked; a new chain is applied once two reads a second apart agree and the key matches it, a failure keeps what is in use and is retried; needs `pemFiles` (the start fails without), except the engine's interval a connector's block inherits: next to an `identity` of its own it serves that block's `clientCaFile` and `ocspStaplingFile`; at least 1 s |
+| `reloadInterval` | `Duration?` | `null` (read once) | 0.3.0 | stable | | how often the files of `pemFiles`, `clientCaFile` and `ocspStaplingFile` are checked; a new chain is applied once two reads a second apart agree and the key matches it, a failure keeps what is in use and is retried; needs `pemFiles` (the start fails without), except the engine's interval a connector's block inherits: next to an `identity` of its own it serves that block's `clientCaFile` and `ocspStaplingFile`; a connector's own interval also watches the files it inherits from an engine block without one ([server](server.md#tls-on-443-and-a-cleartext-port)); at least 1 s |
 | `clientAuth` | `ClientAuth` | `ClientAuth.None` | 0.3.0 | stable | 🔒 | ask for (`Optional`) or require (`Required`) client certificates; other than `None` it needs `clientTrust` or `clientCaFile` ([Mutual TLS](engine-tls.md#mutual-tls-client-certificates)) |
 | `clientTrust` | `TrustConfig?` | `null` | 0.3.0 | stable | 🔒 | verifies client certificates: `AnchoredCa` or `ReloadableCa` (rotated for TCP and QUIC alike), optionally under `Pinned` |
 | `clientCaFile(path)` | function | | 0.3.0 | stable | 🔒 | reads the CA certificates client certificates are verified against from a PEM file now, as `clientTrust`; watched with `reloadInterval`; a file that holds a private key is refused |
@@ -415,7 +422,7 @@ does not set is the engine's, and an identity or a trust set there replaces the 
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `host` | `String?` | `null` (every interface, IPv6 and IPv4) | 0.2.0 | stable | | the address to bind, for TCP and UDP alike; `null` binds `::` with one dual-stack socket per protocol (an IPv4 client arrives as an IPv4-mapped address, and `call.request.local` reports it as the IPv4 address it is), or `0.0.0.0` where the host has no IPv6 (logged at Info); `"0.0.0.0"` keeps IPv4 alone (0.2: `"0.0.0.0"` by default) |
+| `host` | `String?` | `null` (every interface, IPv6 and IPv4) | 0.2.0 | stable | | the address to bind, for TCP and UDP alike; `null` binds `::` with one dual-stack socket per protocol (an IPv4 client arrives as an IPv4-mapped address, and `call.request.local` reports it as the IPv4 address it is), or `0.0.0.0` where the host has no IPv6 (logged at Info); `"0.0.0.0"` keeps IPv4 alone, for TCP and UDP on every platform (0.2: `"0.0.0.0"` by default) |
 | `port` | `Int` | 443 | 0.2.0 | stable | | TCP port and UDP port of HTTP/3, 0..65 535; 0 picks a free pair (`resolvedConnectors()`) |
 | `proxyProtocol { }` | block | none | 0.3.0 | stable | 🔒 | the PROXY protocol on the TCP side ([below](#configure--tlsconnector--proxyprotocol----)) |
 | `allowMisdirectedHosts` | `Boolean` | `false` | 0.3.0 | delicate | 🔒 | `true` turns off the `421 Misdirected Request` for hosts the connection's certificate does not name (RFC 9110 section 7.4), on HTTP/1.1, HTTP/2 and HTTP/3: only for connectors whose every client is a trusted gateway ([Misdirected requests](server-proxies.md#misdirected-requests)) |
@@ -432,7 +439,7 @@ alone: [Server: TLS on 443 and a cleartext port](server.md#tls-on-443-and-a-clea
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `host` | `String?` | `null` (every interface, IPv6 and IPv4) | 0.3.0 | stable | | the address to bind; `null` binds `::` dual-stack, or `0.0.0.0` where the host has no IPv6 |
+| `host` | `String?` | `null` (every interface, IPv6 and IPv4) | 0.3.0 | stable | | the address to bind; `null` binds `::` dual-stack, or `0.0.0.0` where the host has no IPv6; `"0.0.0.0"` keeps IPv4 alone |
 | `port` | `Int` | 80 | 0.3.0 | stable | | TCP port, 0..65 535; 0 picks a free one |
 | `allowMisdirectedHosts` | `Boolean` | `false` | 0.3.0 | delicate | 🔒 | `true` serves absolute-form `https://` targets, which a plain connection otherwise answers `421 Misdirected Request` (RFC 9110 section 7.4); only for connectors whose every client is a trusted gateway |
 | `h2c` | `H2cMode` | `H2cMode.Off` | 0.3.0 | experimental | 🔒 | HTTP/2 over cleartext TCP with prior knowledge (RFC 9113 section 3.3, ADR-0018): `WithHttp11` serves HTTP/1.1 and h2c, told apart by the client preface; `Only` serves h2c alone; `Upgrade: h2c` is never taken; cleartext, so only behind a trusted network or proxy; a connector the engine's `tls { }` identity makes TLS refuses it at start ([h2c on the server](server.md#h2c-on-the-server)) |
@@ -531,11 +538,11 @@ RESET_STREAM_AT and needs QUIC datagrams.
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
 | `loops` | `Int` | 1 | 0.3.0 | stable | | endpoint loops on the UDP port: a socket each with `SO_REUSEPORT` on Linux and Android, one socket routed in process elsewhere ([Several loops on one port](quic.md#several-loops-on-one-port)) |
-| `maxConnections` | `Int` | 10 000 | 0.3.0 | stable | 🔒 | QUIC connections each listener holds over all its loops, handshakes included; beyond it new Initials are dropped silently (`EndpointStats.connectionsRefusedLimits`) |
-| `maxConnectionsPerIp` | `Int?` | 256 | 0.3.0 | stable | 🔒 | QUIC connections of one client IP on each listener, over all its loops, ports ignored; `null` turns the limit off. Beyond it a new client gets no answer and times out, and a warning is logged. Raise it when many clients share one address (NAT, kube-proxy, a UDP load balancer): [QUIC connection limits](deployment.md#quic-connection-limits) |
+| `maxConnections` | `Int` | 10 000 | 0.3.0 | stable | 🔒 | QUIC connections each listener holds over all its loops, handshakes included; beyond it a new client is refused with CONNECTION_REFUSED (`EndpointStats.connectionsRefusedLimits`) |
+| `maxConnectionsPerIp` | `Int?` | 256 | 0.3.0 | stable | 🔒 | QUIC connections of one client IP on each listener, over all its loops, ports ignored; `null` turns the limit off. Beyond it a new client is refused with CONNECTION_REFUSED, and a warning is logged. Raise it when many clients share one address (NAT, kube-proxy, a UDP load balancer): [QUIC connection limits](deployment.md#quic-connection-limits) |
 | `acceptQueue` | `Int` | 128 | 0.3.0 | stable | | handshaken QUIC connections waiting for the HTTP/3 accept loop on each listener; while full, a new client is refused with CONNECTION_REFUSED (`EndpointStats.connectionsRefusedAcceptQueue`) |
 | `admission` | `ConnectionAdmission` | `ConnectionAdmission.default()` | 0.3.0 | stable | 🔒 | admission of new QUIC connections: the default asks for a Retry above 256 handshakes in flight or 8 MiB of their buffers; `ConnectionAdmission.AlwaysRetry` validates every address first |
-| `maxConnectionLifetime` | `Duration?` | `null` (no limit) | 0.3.0 | stable | | a server connection older than this closes with NO_ERROR, whatever its activity |
+| `maxConnectionLifetime` | `Duration?` | `null` (no limit) | 0.3.0 | stable | | a server connection older than this gets GOAWAY: its requests in flight finish, new ones go to another connection; what still runs on it as long again after that, at most 5 minutes, is cut (NO_ERROR) |
 | `loadBalancer` | `QuicLbConfig?` | `null` | 0.3.0 | experimental | | QUIC-LB connection IDs of every listener (draft-ietf-quic-load-balancers-21); `engine.updateLoadBalancer(next)` changes it on the running engine ([Behind a load balancer](quic.md#behind-a-load-balancer)) |
 
 ### `configure { http3 { endpoint { expert { } } } }`
@@ -612,11 +619,14 @@ in whole milliseconds (`1.5ms` is refused); an enumeration's names in any case; 
 same checks; a refusal names the key. Every key under `kuicksilver.` must be one of these: an unknown key fails the start
 (`kuicksilver.http3.quic.maxConnections is not a Kuicksilver key; did you mean kuicksilver.http3.endpoint.maxConnections?`),
 and a key of 0.2.x or of an earlier 0.3.0 snapshot names the key that replaced it
-([Migrating from 0.2.x](#migrating-from-02x)). No old key is read.
+([Migrating from 0.2.x](#migrating-from-02x)). No old key is read. The library's own
+[system properties](#system-properties-and-environment-variables) are not keys: give them to the JVM with `-D`, which
+goes with every form of the configuration; in the file they are refused.
 
 | Key | Value | Default | Since | Sets |
 |---|---|---|---|---|
 | `kuicksilver.requestHeaderTimeout` | a duration | 30 s | 0.3.0 | `requestHeaderTimeout` |
+| `kuicksilver.allowNonAsciiFieldValues` | `true` or `false` | `true` | 0.3.0 | `allowNonAsciiFieldValues` |
 | `kuicksilver.tls.certificateChain` | a PEM file, leaf first | | 0.2.0 | with `privateKey`: `tls { pemFiles(…) }`, and the deployment port serves TLS and HTTP/3 |
 | `kuicksilver.tls.privateKey` | a PEM file, unencrypted PKCS#8 | | 0.2.0 | with `certificateChain` |
 | `kuicksilver.tls.reloadInterval` | a duration, or `off` | `off` | 0.3.0 | `tls { reloadInterval }`: how often the TLS files are checked for a renewed certificate, CA bundle or OCSP response |
@@ -705,7 +715,7 @@ are the endpoint's ([`quicEndpointConfig { }`](#quicendpointconfig--)). Guide: [
 | `initialConnectionWindow` | `Long` (bytes) | 786 432 (768 KiB) | 0.3.0 | stable | | receive window of the connection at its start (`initial_max_data`), 1..`maxConnectionWindow`; kept at least 1.5 x the largest stream window |
 | `maxStreamWindow` | `Long` (bytes) | 6 291 456 (6 MiB) | 0.3.0 | stable | | ceiling of a stream's receive window, at least `initialStreamWindow`, at most 2^30 (1 GiB: a stream's unread data is held in one buffer): the most unread data one stream holds |
 | `maxConnectionWindow` | `Long` (bytes) | 15 728 640 (15 MiB) | 0.3.0 | stable | | ceiling of the connection's receive window, at least `initialConnectionWindow`, at most 2^60 (`QuicConfig.MAX_WINDOW`); the Ktor engines raise the default to fit their WebTransport sessions, and refuse sessions whose need exceeds 2^60 |
-| `maxSendBuffer` | `Long` (bytes) | 4 194 304 (4 MiB) | 0.3.0 | stable | | unacknowledged send data the connection buffers over all streams, 1..2^30 (1 GiB); writers wait beyond it; a write takes no byte beyond the peer's credit for the stream or the connection, so a stalled stream never fills it |
+| `maxSendBuffer` | `Long` (bytes) | 4 194 304 (4 MiB) | 0.3.0 | stable | | unacknowledged send data the connection buffers over all streams, 1..2^30 (1 GiB); writers wait beyond it; the memory allocated for it stays within five times this size plus 4 KiB per stream; a write takes no byte beyond the peer's credit for the stream or the connection, so a stalled stream never fills it |
 
 ### `quicConfig { pathMtu { } }`
 
@@ -789,10 +799,10 @@ client-only endpoint), `toBuilder()`. The one place for the connection ID length
 | `server` | `QuicServerConfig?` | `null` | 0.2.0 | stable | | the server side; `null` is a client-only endpoint, which admits no connection |
 | `connectionIdLength` | `Int` (bytes) | 8 | 0.2.0 | stable | | length (4..20) of every connection ID the endpoint issues, applied to every connection's `QuicConfig`; with a `loadBalancer` it must be the load balancer's |
 | `loops` | `Int` | 1 | 0.2.0 | stable | | endpoint loops sharing the port, 1..255; more than 1 needs a `server` and no `runtime { dispatcher }` ([Several loops on one port](quic.md#several-loops-on-one-port)) |
-| `maxConnections` | `Int` | 10 000 | 0.2.0 | stable | 🔒 | beyond this many connections new Initials are dropped silently, counted over the whole endpoint, all loops; at least 1 |
-| `maxConnectionsPerIp` | `Int?` | 256 | 0.2.0 | stable | 🔒 | connections one client IP may hold, ports ignored, over the whole endpoint; `null` for no limit; the excess is dropped silently, and the first refusal logs one warning (then at most one every 5 minutes) |
+| `maxConnections` | `Int` | 10 000 | 0.2.0 | stable | 🔒 | beyond this many connections a new client is refused with CONNECTION_REFUSED, counted over the whole endpoint, all loops; at least 1. The last quarter of the places (at most 256) asks an unvalidated client for a Retry first |
+| `maxConnectionsPerIp` | `Int?` | 256 | 0.2.0 | stable | 🔒 | connections one client IP may hold, ports ignored, over the whole endpoint; `null` for no limit; the excess is refused, and the last places are kept for validated clients, the same way; the first refusal logs one warning (then at most one every 5 minutes) |
 | `acceptQueue` | `Int` | 128 | 0.2.0 | stable | | handshaken connections waiting for `accept()`, over all loops, at least 1; while full, a new client is refused statelessly with CONNECTION_REFUSED |
-| `maxConnectionLifetime` | `Duration?` | `null` (none) | 0.2.0 | stable | | server connections older than this close with NO_ERROR |
+| `maxConnectionLifetime` | `Duration?` | `null` (none) | 0.2.0 | stable | | server connections older than this close with NO_ERROR; over HTTP/3 (`Http3Endpoint`) they get GOAWAY at this age and close as long again after it, 5 minutes at most |
 | `admission` | `ConnectionAdmission` | `ConnectionAdmission.default()` | 0.2.0 | stable | 🔒 | decides per new client Initial: `Allow`, `Retry`, `Drop` or `Close(code)`; `default(maxInflightHandshakes = 256, maxHandshakeBufferBytes = 8 MiB)` asks an unvalidated client for a Retry above either |
 | `loadBalancer` | `QuicLbConfig?` | `null` | 0.3.0 | experimental | | QUIC-LB server connection IDs (draft-ietf-quic-load-balancers-21); needs a `server`, `connectionIdLength` = 1 + server ID + nonce and at least 8; change with `QuicEndpoint.updateLoadBalancer` ([Behind a load balancer](quic.md#behind-a-load-balancer)) |
 
@@ -864,7 +874,7 @@ drives QUIC, TLS over TCP and `Socket.tls()`; its properties stay readable (a `T
 | `sniSelector` | `(suspend (ClientHelloInfo) -> ServerTlsOverride?)?` | `null` | 0.2.0 | stable | | servers, TCP and QUIC: picks a `ServerTlsOverride(identity, alpn, clientAuth, trust)` per ClientHello; `null` with SNI: `unrecognized_name`, without SNI: the default `identity` (none: `missing_extension`) ([TLS guide](tls.md#certificate-per-name-sni)) |
 | `sessionTickets` | `SessionTicketConfig` | `SessionTicketConfig.Default` | 0.2.0 | stable | 🔒 | the keys and lifetime of a TLS-over-TCP server's tickets and of a QUIC server with `acceptEarlyData` (the only QUIC servers that issue tickets) |
 | `keylog` | `KeylogSink?` | `null` | 0.2.0 | delicate | 🔒 | TLS secrets as RFC 9850 key log lines ([Key logging](tls.md#key-logging)) |
-| `handshakeTimeout` | `Duration` | 10 s | 0.2.0 | stable | | TLS over TCP only (QUIC uses `QuicConfig.handshakeTimeout`); positive (`Duration.INFINITE`: no deadline); the Ktor client derives it from `connectTimeout` |
+| `handshakeTimeout` | `Duration` | 10 s | 0.2.0 | stable | | TLS over TCP only (QUIC uses `QuicConfig.handshakeTimeout`); positive (`Duration.INFINITE`: no deadline); the Ktor client sets no deadline of its own here: its connect timeout bounds the handshake |
 | `revocation` | `RevocationPolicy` | `RevocationPolicy.StapledIfPresent` | 0.3.0 | experimental | 🔒 | clients: how the OCSP response the server staples is checked: `Off`, `StapledIfPresent` (soft-fail without one), `RequireStapled` (only with a trust `ksl` verifies: `AnchoredCa`, `Platform` on Linux Native); a must-staple certificate needs one under every policy but `Off` (RFC 7633); a failed staple check is alert 113, a configured CRL gives 44, 45, 42, 51, 48 or 46 ([Certificate revocation](tls.md#certificate-revocation)) |
 | `ocspStapling` | `OcspStapling?` | `null` | 0.3.0 | experimental | | servers: the OCSP response stapled when the client asks and it is for the leaf sent and fresh; `update` replaces it at run time |
 | `keyExchangeGroups` | `KeyExchangeGroups` | `KeyExchangeGroups.Default` (X25519MLKEM768, X25519, P-256, X448, P-384, P-521; client shares for the first two) | 0.3.0 | experimental | 🔒 | 1 to 8 groups, most preferred first, no duplicates, 1 to 4 key shares from the list (clients only); with `Tls12And13` at least one elliptic curve; a server picks by its own order, a group the client sent a share for first, else a HelloRetryRequest ([Key exchange groups](tls.md#key-exchange-groups)) |
@@ -895,7 +905,7 @@ drives QUIC, TLS over TCP and `Socket.tls()`; its properties stay readable (a `T
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `keys` (constructor) | `List<ByteArray>?` | `null` (generated in the process) | 0.2.0 | stable | 🔒 | explicit ticket keys, 1 to 64 entries of 80 bytes, shared by the servers of one fleet |
+| `keys` (constructor) | `List<ByteArray>?` | `null` (generated in the process) | 0.2.0 | stable | 🔒 | explicit ticket keys, 1 to 64 entries of 80 bytes, shared by the servers of one fleet; a QUIC server with them accepts no 0-RTT in its first 20 seconds ([0-RTT](zero-rtt.md)) |
 | `rotateEvery` | `Duration` | 1 day | 0.2.0 | stable | | how often the active ticket key is replaced, positive, at most 7 days |
 | `ticketLifetime` | `Duration` | 12 hours | 0.2.0 | stable | | how long a ticket stays valid, at least 1 s, at most `rotateEvery / 2` |
 
@@ -927,7 +937,7 @@ DER.
 |---|---|---|
 | `TlsIdentity.fromPem(chainPem, keyPem, password)` | `password = null` (encrypted keys are refused) | chain plus one PKCS#8 key; `keyPem` is zeroed and the key lives in OpenSSL only |
 | `TlsIdentity.fromDer(chain, keyDer)` | | the same from DER; `keyDer` is zeroed |
-| `TlsIdentity.fromKeyStore(keyStore, alias, password)`, `fromPkcs12(bytes, password)` | | JVM only |
+| `TlsIdentity.fromKeyStore(keyStore, alias, password)`, `fromPkcs12(bytes, password)` | | JVM only; `password` is only read and stays yours to wipe |
 | `keylogFile(path)` (*delicate*) | | a 0600 key log file, refused for links, foreign owners and file systems without POSIX permissions |
 | `keylogFile(context, name)` (Android, *delicate*) | `name = "kuicksilver-keylog.txt"` | in the app's files; `null` in a non-debuggable build |
 | `keylogFromEnvironment()` (*delicate*) | | `SSLKEYLOGFILE`, read only when called |
@@ -1046,7 +1056,7 @@ a value its SETTINGS field cannot hold. Guide: [HTTP/2 on the client](client.md#
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
 | `headerTableSize` | `Long` (bytes) | 4096 | 0.3.0 | experimental | | `SETTINGS_HEADER_TABLE_SIZE`, 0..65 536: the HPACK dynamic table the peer may use towards us |
-| `maxConcurrentStreams` | `Long` | 100 | 0.3.0 | experimental | 🔒 | `SETTINGS_MAX_CONCURRENT_STREAMS`, 0..2^31 - 1: streams the peer may have open towards us; a stream the peer reset still counts until its handler has finished |
+| `maxConcurrentStreams` | `Long` | 100 | 0.3.0 | experimental | 🔒 | `SETTINGS_MAX_CONCURRENT_STREAMS`, 0..2^31 - 1: streams the peer may have open towards us, and the most requests of one connection whose handlers run at once: a handler still counts after its stream ended or was reset, and a further request waits for one to finish |
 | `initialStreamWindow` | `Long` (bytes) | 524 288 (512 KiB) | 0.3.0 | experimental | | `SETTINGS_INITIAL_WINDOW_SIZE`, 0..2^31 - 1: the receive window each stream starts with |
 | `maxStreamWindow` | `Long` (bytes) | 6 291 456 (6 MiB) | 0.3.0 | experimental | | the largest a stream's receive window grows to while the application reads faster than the window |
 | `initialConnectionWindow` | `Long` (bytes) | 786 432 (768 KiB) | 0.3.0 | experimental | | the connection's receive window, at least 65 535 |
@@ -1121,7 +1131,7 @@ above under the new name only. Behaviour that changed with the defaults is in th
 |---|---|---|
 | `trust = …`, `identity = …` | `tls { trust = …; identity = … }` | |
 | `tls { … }` (a `TlsConfig.Builder` lambda) | `tls { … }` (`ClientTlsConfig`: `versions`, `cipherSuites`, `keyExchangeGroups`, `revocation`, `certificateCompression`, `keylog`, `ech { }`) | ALPN, the server name and the handshake deadline are derived |
-| `tls { handshakeTimeout }` | `connectTimeout` | the TLS handshake's deadline is derived from it |
+| `tls { handshakeTimeout }` | `connectTimeout` | it bounds the TLS handshake with the rest of the connection's setup |
 | `tls { sessionTickets }`, `tls { genericAlerts }` | no replacement | ticket keys are a server's; the client sends the specific alert (`tlsConfig(role) { expert { genericAlerts } }` stays for the low-level API) |
 | `tls { echConfigList }` | `tls { ech { configLists = mapOf(host to list) } }` | per host; else the HTTPS record's |
 | `quic = quicConfig { … }` | `http3 { quic { … } }` | `handshakeTimeout` (= `connectTimeout`), `expert { resetStreamAt; cancelErrorCode }` are derived |

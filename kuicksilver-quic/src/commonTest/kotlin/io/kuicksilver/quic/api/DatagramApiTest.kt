@@ -6,6 +6,7 @@ import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Datagram
 import io.kuicksilver.quic.DatagramPolicy
@@ -14,10 +15,21 @@ import io.kuicksilver.quic.DatagramUnsupportedReason
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.core.MIN_WINDOW_DATAGRAM
+import io.kuicksilver.quic.endDatagramGroup
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.ConnectionRuntime
+import io.kuicksilver.quic.startDatagramGroup
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -29,6 +41,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -42,7 +55,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** RFC 9221: the datagram API over the in-memory network (all platforms). */
-@OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
+@OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class, InternalKuicksilverApi::class)
 class DatagramApiTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -111,6 +124,182 @@ class DatagramApiTest {
         p.net.release(p.clientIo.localAddress)
         p.net.release(p.server.localAddress)
     }
+
+    /** Runs the collectors' tasks one by one on the test's thread, so a test knows when a collector waits. */
+    private class Pump :
+        CoroutineDispatcher(),
+        AutoCloseable {
+        val tasks = Channel<Runnable>(Channel.UNLIMITED)
+
+        /** The collectors' own scope: a test that fails does not wait for one that sleeps. */
+        val scope = CoroutineScope(SupervisorJob() + this)
+
+        override fun close() {
+            scope.cancel()
+            tasks.close()
+        }
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            tasks.trySend(block)
+        }
+
+        /**
+         * The collector [job] of [of], just launched here, has read the empty queue and waits: its start and its return from
+         * the loop. It starts as a task of the loop, whose read then waits behind it: started elsewhere, a loop that is quick
+         * enough has read before the collector suspends, and there is no return to wait for.
+         */
+        suspend fun <J : Job> park(
+            of: QuicConnection,
+            job: J,
+        ): J {
+            val start = tasks.receive()
+            withContext((of as ConnectionRuntime).loopDispatcherForTest) { start.run() }
+            tasks.receive().run()
+            return job
+        }
+
+        suspend fun runAll() {
+            for (t in tasks) t.run()
+        }
+    }
+
+    private fun withCollectors(block: suspend CoroutineScope.(Pump, ApiPair) -> Unit) =
+        runBlocking {
+            Pump().use { pump -> ApiPair.open().use { p -> withTimeout(20.seconds) { block(pump, p) } } }
+        }
+
+    /** Two collectors split the datagrams: when one leaves with its datagram, the next datagram reaches the other. */
+    @Test fun aCollectorThatLeavesLeavesTheNextDatagramToTheOther() =
+        withCollectors { pump, p ->
+            val (c, s) = p.connect()
+            val got = Channel<Int>(Channel.UNLIMITED)
+            repeat(2) { pump.park(s, pump.scope.launch { got.send(key(s.datagrams.first())) }) }
+            val pumping = launch(start = CoroutineStart.UNDISPATCHED) { pump.runAll() }
+            c.sendDatagram(payload(1), DatagramPolicy.Reject)
+            assertEquals(1, got.receive())
+            c.sendDatagram(payload(2), DatagramPolicy.Reject)
+            assertEquals(2, got.receive(), "the other collector takes the next one")
+            pumping.cancel()
+            c.close()
+            s.close()
+        }
+
+    /** A collector that works on one datagram for long does not keep the ones behind it from the other collector. */
+    @Test fun aSlowCollectorLeavesTheQueueToTheOther() =
+        withCollectors { pump, p ->
+            val (c, s) = p.connect()
+            val got = Channel<Int>(Channel.UNLIMITED)
+            val hold = CompletableDeferred<Unit>()
+            var stuck = false
+            val jobs =
+                List(2) {
+                    pump.park(
+                        s,
+                        pump.scope.launch {
+                            s.datagrams.collect {
+                                got.send(key(it))
+                                if (!stuck) {
+                                    stuck = true
+                                    hold.await()
+                                }
+                            }
+                        },
+                    )
+                }
+            val pumping = launch(start = CoroutineStart.UNDISPATCHED) { pump.runAll() }
+            for (i in 1..20) {
+                c.sendDatagram(payload(i), DatagramPolicy.Reject)
+                assertEquals(i, got.receive())
+            }
+            hold.complete(Unit)
+            jobs.forEach { it.cancelAndJoin() }
+            pumping.cancel()
+            c.close()
+            s.close()
+        }
+
+    /** Several datagrams behind one signal: the collector that takes the first and works on it for long wakes the other for the rest. */
+    @Test fun aSlowCollectorOfABurstLeavesTheRestToTheOther() =
+        withCollectors { pump, p ->
+            val (c, s) = p.connect()
+            val runtime = s as ConnectionRuntime
+            val got = Channel<Int>(Channel.UNLIMITED)
+            val hold = CompletableDeferred<Unit>()
+            var stuck = false
+            repeat(2) {
+                pump.park(
+                    s,
+                    pump.scope.launch {
+                        s.datagrams.collect {
+                            got.send(key(it))
+                            if (!stuck) {
+                                stuck = true
+                                hold.await()
+                            }
+                        }
+                    },
+                )
+            }
+            // no collector runs before all three wait in the queue
+            for (i in 1..3) c.sendDatagram(payload(i), DatagramPolicy.Reject)
+            while (withContext(runtime.loopDispatcherForTest) { runtime.core.datagramQueue.size } < 3) kotlinx.coroutines.yield()
+            val pumping = launch(start = CoroutineStart.UNDISPATCHED) { pump.runAll() }
+            for (i in 1..3) assertEquals(i, got.receive())
+            pumping.cancel()
+            c.close()
+            s.close()
+        }
+
+    /** A burst waiting in the queue wakes every collector there is, not only the first. */
+    @Test fun aBurstReachesEveryWaitingCollector() =
+        withCollectors { pump, p ->
+            val (c, s) = p.connect()
+            val runtime = s as ConnectionRuntime
+            val all = List(4) { pump.park(s, pump.scope.async { key(s.datagrams.first()) }) }
+            val pumping = launch(start = CoroutineStart.UNDISPATCHED) { pump.runAll() }
+            p.net.hold(p.server.localAddress)
+            for (i in 1..4) c.sendDatagram(payload(i), DatagramPolicy.Reject)
+            p.net.release(p.server.localAddress)
+            assertEquals(setOf(1, 2, 3, 4), all.map { it.await() }.toSet())
+            pumping.cancel()
+            assertEquals(0, withContext(runtime.loopDispatcherForTest) { runtime.core.datagramQueue.size })
+            c.close()
+            s.close()
+        }
+
+    /** A collector cancelled after the wake-up reached it, before it read, hands the wake-up on. */
+    @Test fun negative_aCancelledCollectorTakesNoWakeUpWithIt() =
+        withCollectors { pump, p ->
+            val (c, s) = p.connect()
+            val got = Channel<Int>(Channel.UNLIMITED)
+            val first = pump.park(s, pump.scope.launch { got.send(key(s.datagrams.first())) })
+            val second = pump.park(s, pump.scope.launch { got.send(key(s.datagrams.first())) })
+            c.sendDatagram(payload(7), DatagramPolicy.Reject)
+            val woken = pump.tasks.receive() // the first collector's: the wake-up is its own now
+            first.cancel()
+            woken.run()
+            val pumping = launch(start = CoroutineStart.UNDISPATCHED) { pump.runAll() }
+            assertEquals(7, got.receive(), "the other collector takes the datagram")
+            second.join()
+            pumping.cancel()
+            c.close()
+            s.close()
+        }
+
+    /** The end of the connection reaches every collector, waiting or working. */
+    @Test fun theEndReachesEveryCollector() =
+        withCollectors { pump, p ->
+            val (c, s) = p.connect()
+            val ends = List(3) { pump.park(s, pump.scope.async { runCatching { s.datagrams.collect {} } }) }
+            val pumping = launch(start = CoroutineStart.UNDISPATCHED) { pump.runAll() }
+            c.close()
+            for (e in ends) assertIs<QuicException.ConnectionLost>(e.await().exceptionOrNull())
+            pumping.cancel()
+            s.close()
+        }
 
     @Test fun echoDatagrams() =
         runBlocking {
@@ -509,6 +698,24 @@ class DatagramApiTest {
                     assertEquals((0 until 33).toSet(), got.map { key(it) }.toSet(), "every datagram, the 33rd included")
                     c.close()
                     s.close()
+                }
+            }
+        }
+
+    /** What a connection's send queue keeps for datagram groups is bounded by the datagrams that wait in it. */
+    @Test fun negative_endedGroupsLeaveNothingOnTheConnection() =
+        runBlocking {
+            withTimeout(30.seconds) {
+                ApiPair.open().use { p ->
+                    val (c, s) = p.connect()
+                    val rt = s as ConnectionRuntime
+                    for (g in 0L until 500L) {
+                        s.startDatagramGroup(g * 4)
+                        s.endDatagramGroup(g * 4)
+                    }
+                    // the ends were handed to the loop before this
+                    assertEquals(listOf(0, 0, 0), withContext(rt.loopDispatcherForTest) { rt.datagramGroupsForTest })
+                    c.close()
                 }
             }
         }

@@ -8,9 +8,11 @@ import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.writeByte
 import io.ktor.utils.io.writeFully
 import io.ktor.websocket.Frame
+import io.ktor.websocket.RawWebSocket
 import io.ktor.websocket.WebSocketExtension
 import io.ktor.websocket.WebSocketExtensionFactory
 import io.ktor.websocket.WebSocketExtensionHeader
+import io.ktor.websocket.readReason
 import io.kuicksilver.ktor.network.WsTestFrames.Wire
 import io.kuicksilver.ktor.network.WsTestFrames.bytes
 import io.kuicksilver.ktor.network.WsTestFrames.close
@@ -18,6 +20,7 @@ import io.kuicksilver.ktor.network.WsTestFrames.frame
 import io.kuicksilver.ktor.network.WsTestFrames.frames
 import io.kuicksilver.ktor.network.WsTestFrames.header
 import io.kuicksilver.ktor.network.websocket.WebSocketInflate
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -341,6 +344,56 @@ class WebSocketInputRulesTest {
             assertContentEquals(text, out.fold(ByteArray(0)) { a, f -> a + f.payload })
         }
     }
+
+    // ---------------------------------------------------------------- RFC 6455 section 6.2: masking removed
+
+    private val maskingKeys = listOf(bytes(0, 0, 0, 0), bytes(0xff, 0xff, 0xff, 0xff), mask)
+
+    /**
+     * "A server MUST remove masking for data frames received from a client" (section 6.2): the guard removes it from every
+     * frame it hands on, whatever the key (section 5.3 allows any 32 bits), so what reads them never meets one.
+     * Fragments, payloads of every length encoding and control frames.
+     */
+    @Test fun everyFrameIsHandedOnUnmasked() {
+        val big = ByteArray(70_000) { (it * 7).toByte() }
+        for (key in maskingKeys) {
+            val input =
+                frame(0x82, bytes(1, 2, 3), key) + frame(0x02, big, key) + frame(0x89, "ping".encodeToByteArray(), key) +
+                    frame(0x00, big.copyOf(300), key) + frame(0x80, ByteArray(0), key) + frame(0x8A, bytes(9), key) +
+                    frame(0x81, "text".encodeToByteArray(), key) + close(4000, "bye".encodeToByteArray(), key)
+            guarded(input, peerMasks = true, maxMessageSize = 1L shl 20) { out ->
+                assertEquals(listOf(0x82, 0x02, 0x89, 0x00, 0x80, 0x8A, 0x81, 0x88), out.map { it.b0 })
+                assertTrue(out.all { it.mask == null }, "no frame is masked, key ${key.toList()}")
+                assertContentEquals(bytes(1, 2, 3), out[0].payload)
+                assertContentEquals(big, out[1].payload)
+                assertEquals("ping", out[2].payload.decodeToString())
+                assertContentEquals(big.copyOf(300), out[3].payload)
+                assertContentEquals(bytes(9), out[5].payload)
+                assertEquals(4000, out[7].closeCode)
+                assertEquals("bye", out[7].closeReason.decodeToString())
+            }
+        }
+    }
+
+    /** The same through Ktor's own frame reader, on every platform. */
+    @Test fun ktorsReaderGetsThePayloadWhateverTheKey() =
+        runTest {
+            for (key in maskingKeys) {
+                val raw = ByteChannel()
+                launch {
+                    raw.writeFully(frame(0x82, bytes(1, 2, 3), key) + close(4000, "bye".encodeToByteArray(), key))
+                    raw.flushAndClose()
+                }
+                val job = Job()
+                val input = guardWebSocketInput(raw, 0, untilClose = false, peerMasks = true, context = coroutineContext)
+                val ws = RawWebSocket(input, ByteChannel(), masking = false, coroutineContext = coroutineContext + job)
+                assertContentEquals(bytes(1, 2, 3), ws.incoming.receive().data, "key ${key.toList()}")
+                val reason = (ws.incoming.receive() as Frame.Close).readReason()
+                assertEquals(4000, reason?.code?.toInt())
+                assertEquals("bye", reason?.message)
+                job.cancel()
+            }
+        }
 
     // ---------------------------------------------------------------- RFC 7692 section 6.1 beside another extension
 

@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.tls
 
+import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -70,5 +74,64 @@ class HostMatchTest {
     /** RFC 9110 section 4.3.4: "A reference identity of type CN-ID MUST NOT be used". */
     @Test fun negative_commonNameIsNeverUsed() {
         assertFalse(Certificate(TestCerts.serverCnOnly).matches("cn.test")) // its subject CN
+    }
+
+    /**
+     * RFC 9525 section 6.3: names are compared "using a case-insensitive ASCII comparison", so a dNSName with a character
+     * outside ASCII is no DNS-ID and matches nothing.
+     */
+    @Test fun negative_aNameOutsideAsciiMatchesNothing() {
+        assertFalse(Certificate(HostMatchCerts.kelvin).matches("key.test"))
+        assertFalse(Certificate(HostMatchCerts.kelvinWildcard).matches("a.key.test"))
+    }
+
+    @Test fun asciiCaseIsIgnored() {
+        assertTrue(Certificate(HostMatchCerts.upperCase).matches("upper.example.test"))
+    }
+
+    /**
+     * RFC 9113 section 9.1.1: a certificate covers a further host only if it "satisfies any checks that the client would
+     * perform when forming a new TLS connection for the host", so this matcher and OpenSSL's, which a handshake asks, give
+     * the same answer on every certificate, those with an unusual name included (OpenSSL compares a trailing dot like any
+     * other character).
+     */
+    @Test fun negative_matchesWhatOpenSslMatches() {
+        KslLoader.ensureLoaded()
+        val hosts =
+            listOf(
+                "key.test",
+                "a.key.test",
+                "dot.example.test",
+                "x.example.test",
+                "example.test",
+                "upper.example.test",
+                "server.test",
+                "a.wild.test",
+                "a.b.wild.test",
+                "wild.test",
+                "f.wild.test",
+                "127.0.0.1",
+                "::1",
+                "::2",
+            )
+        val ours = Certificate(HostMatchCerts.ca)
+        val leaves =
+            listOf(HostMatchCerts.kelvin, HostMatchCerts.kelvinWildcard, HostMatchCerts.trailingDot)
+                .plus(listOf(HostMatchCerts.wildcardTrailingDot, HostMatchCerts.upperCase))
+                .map { ours to Certificate(it) } +
+                listOf(TestCerts.server, TestCerts.serverPartialWildcard, TestCerts.serverCnOnly, TestCerts.serverDnsIp)
+                    .map { Fixtures.testCa to Certificate(it) }
+        for ((ca, leaf) in leaves) {
+            for (host in hosts) {
+                val config =
+                    tlsConfig(TlsRole.Client) {
+                        serverName = host
+                        trust = TrustConfig.AnchoredCa(listOf(ca))
+                    }
+                val openSsl = runBlocking { config.verifyForReuse(listOf(leaf)) }
+                if (openSsl is VerifyResult.Rejected) assertIs<VerifyReason.HostnameMismatch>(openSsl.reason, "${leaf.dnsNames} $host")
+                assertEquals(openSsl is VerifyResult.Accepted, leaf.matches(host), "${leaf.dnsNames} for $host")
+            }
+        }
     }
 }

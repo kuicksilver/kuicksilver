@@ -22,15 +22,23 @@ import io.kuicksilver.http2.runtime.H2ServerStream
 import io.kuicksilver.http3.message.PriorityField
 import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
 import io.kuicksilver.io.keptCause
+import io.kuicksilver.ktor.network.checkSentField
 import io.kuicksilver.ktor.server.NeverIndexKey
-import io.kuicksilver.ktor.server.h1.dropKtorsEmptyLengthNextToTheApplications
+import io.kuicksilver.ktor.server.checkSentFields
 import io.kuicksilver.ktor.server.h1.httpDateNow
+import io.kuicksilver.ktor.server.responseHasNoContent
+import io.kuicksilver.ktor.server.settleContentLength
 import io.kuicksilver.quic.StreamPriority
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
+import kotlin.concurrent.Volatile
 
 /**
  * Fields that are connection-specific in HTTP/2 (RFC 9113 section 8.2.2: an endpoint MUST NOT generate them) and `te`, a
@@ -41,8 +49,8 @@ private val CONNECTION_SPECIFIC = setOf("connection", "keep-alive", "proxy-conne
 /**
  * The response of an [H2Call]: the head goes out as HEADERS (lowercase names, connection-specific fields dropped, RFC 9113
  * section 8.2), the content as DATA within the client's windows, each wait for window bounded by [sendStallMillis]. A
- * response without content (to HEAD, a 204 or a 304, RFC 9110 sections 9.3.2, 15.3.5, 15.4.5) ends with its HEADERS and
- * the application's content is not sent. The engine's `Alt-Svc` goes on a response that has no `Alt-Svc` field of its own,
+ * response without content ([responseHasNoContent]: to HEAD, a 204, a 205 or a 304) ends with its HEADERS and the
+ * application's content is not sent. The engine's `Alt-Svc` goes on a response that has no `Alt-Svc` field of its own,
  * a 421 excepted, as a field (as on HTTP/1.1) and, once per origin and value on the connection, as an ALTSVC frame ahead of
  * it ([H2AltSvc]).
  */
@@ -81,12 +89,16 @@ internal open class H2Response(
     /** Sends the content handed to [responseChannel]; joined before the stream is released. */
     private var pump: Job? = null
 
+    /** The engine's `allowNonAsciiFieldValues`, set as the call is made. */
+    internal var allowNonAsciiFieldValues: Boolean = true
+
     override val headers =
         object : ResponseHeaders() {
             override fun engineAppendHeader(
                 name: String,
                 value: String,
             ) {
+                checkSentField(name, value, allowNonAsciiFieldValues)
                 headersBuilder.append(name, value)
             }
 
@@ -98,10 +110,8 @@ internal open class H2Response(
     /** The application's final 1xx was replaced by a 500 without content. */
     private var interimReplaced = false
 
-    private fun hasNoContent(): Boolean {
-        val status = statusCode.value
-        return interimReplaced || status in 100..199 || call.request.local.method == HttpMethod.Head || status == 204 || status == 304
-    }
+    private fun hasNoContent(): Boolean =
+        interimReplaced || responseHasNoContent(statusCode.value, call.request.local.method == HttpMethod.Head)
 
     /** The head as HTTP/2 fields (RFC 9113 section 8.2): lowercase names, no connection-specific field, values without OWS. */
     protected fun fields(): List<Pair<String, String>> =
@@ -113,6 +123,15 @@ internal open class H2Response(
                 for (v in headersBuilder.getAll(name)!!) add(n to v.trim { it == ' ' || it == '\t' })
             }
         }
+
+    /** What Ktor committed the response with. */
+    private var committed: OutgoingContent? = null
+
+    override suspend fun respondOutgoingContent(content: OutgoingContent) {
+        content.checkSentFields(allowNonAsciiFieldValues)
+        committed = content
+        super.respondOutgoingContent(content)
+    }
 
     /** Sends the head; [endStream] when no content follows. */
     private fun sendHead(endStream: Boolean) {
@@ -128,6 +147,11 @@ internal open class H2Response(
             headersBuilder.clear()
             interimReplaced = true
         }
+        // one content-length at most, the content's; lines that disagree fail the call before the head goes out, and so does a
+        // head that would end the stream after declaring content (RFC 9113 section 8.1.1)
+        val declared =
+            headersBuilder.settleContentLength(statusCode.value, call.request.local.method == HttpMethod.Head, committed) ?: -1L
+        if (endStream && declared > 0 && !hasNoContent()) mismatch("no content, content-length $declared")
         // RFC 7838 section 3: "servers SHOULD instead send an ALTSVC frame (Section 4)", and "despite this recommendation,
         // Alt-Svc header fields remain valid in responses delivered over HTTP/2": the frame (once per origin and value)
         // ahead of this head, and the field, one reading of the value for both; unless the application set its own field,
@@ -137,30 +161,13 @@ internal open class H2Response(
         }
         // RFC 9110 section 6.6.1: an origin server with a clock MUST send Date (2xx to 4xx; MAY in 5xx)
         if (!headersBuilder.contains(HttpHeaders.Date)) headersBuilder.append(HttpHeaders.Date, httpDateNow())
-        dropFramingFieldsOfAResponseWithoutContent()
-        declaredLength = if (endStream) -1 else declaredLengthOf()
+        declaredLength = if (endStream) -1 else declared
         applyOwnPriority()
         h2.respond(statusCode.value, fields(), endStream, call.attributes.getOrNull(NeverIndexKey).orEmpty())
         answered = true
     }
 
-    /**
-     * A 204 has no Content-Length (RFC 9110 section 8.6); a 304 keeps one only when it is the length a 200 would have had,
-     * which Ktor's `Content-Length: 0` for empty content does not say, and a HEAD or 304 with the application's own length
-     * sends it without Ktor's "0" next to it. As on HTTP/1.1.
-     */
-    private fun dropFramingFieldsOfAResponseWithoutContent() {
-        when (statusCode.value) {
-            204 -> headersBuilder.remove(HttpHeaders.ContentLength)
-            304 -> if (headersBuilder.getAll(HttpHeaders.ContentLength) == listOf("0")) headersBuilder.remove(HttpHeaders.ContentLength)
-        }
-        // a HEAD or 304 keeps the application's length alone (RFC 9110 section 8.6)
-        if (call.request.local.method == io.ktor.http.HttpMethod.Head || statusCode.value == 304) {
-            headersBuilder.dropKtorsEmptyLengthNextToTheApplications()
-        }
-    }
-
-    /** The response's content-length, -1 without one (or with one that is not a number, which Ktor refuses earlier). */
+    /** The content-length of the head that went out ([settleContentLength]), -1 without one or without content. */
     private var declaredLength = -1L
 
     /**
@@ -194,13 +201,17 @@ internal open class H2Response(
     }
 
     private fun mismatch(what: String): Nothing {
+        val e = IOException("HTTP/2 response of stream ${h2.id}: $what (RFC 9113 section 8.1.1); the stream was reset")
+        wrongLength = e // before the reset, which is no more than its consequence
+        // Ktor logs an I/O failure at debug, as the client's doing; this one is the application's
+        call.application.environment.log
+            .warn("${call.request.local.uri}: ${e.message}")
         runCatching { h2.reset(Http2ErrorCode.INTERNAL_ERROR) }
-        throw IOException("HTTP/2 response of stream ${h2.id}: $what (RFC 9113 section 8.1.1); the stream was reset")
+        throw e
     }
 
     override suspend fun respondFromBytes(bytes: ByteArray) {
-        if (hasNoContent()) return sendHead(endStream = true)
-        if (bytes.isEmpty() && declaredLengthOf() <= 0L) return sendHead(endStream = true)
+        if (hasNoContent() || bytes.isEmpty()) return sendHead(endStream = true)
         sendHead(endStream = false)
         sendBytes(bytes)
     }
@@ -232,17 +243,56 @@ internal open class H2Response(
         } while (off < bytes.size)
     }
 
-    private fun declaredLengthOf(): Long = headersBuilder[HttpHeaders.ContentLength]?.toLongOrNull() ?: -1L
-
     override suspend fun respondNoContent(content: OutgoingContent.NoContent) {
         sendHead(endStream = true)
     }
 
-    /** As on HTTP/1.1: the application's writer does not run for a response without content. */
+    /**
+     * As on HTTP/1.1: the application's writer does not run for a response without content, and the call goes on once the
+     * content has gone out, or fails with the reason it did not. The writer hands its last bytes to the pump and returns, so
+     * a content that ends short of its length, a client that takes no more of it or cuts the response there was nobody's
+     * failure otherwise.
+     */
     override suspend fun respondWriteChannelContent(content: OutgoingContent.WriteChannelContent) {
         if (hasNoContent()) return sendHead(endStream = true)
-        super.respondWriteChannelContent(content)
+        try {
+            super.respondWriteChannelContent(Written(content))
+            pump?.join()
+        } catch (e: CancellationException) {
+            // cut as a response of bytes in hand is (sendBody): the stream is reset with CANCEL, unless it had ended
+            pump?.cancel(e)
+            withContext(NonCancellable) { pump?.join() }
+            if (call.coroutineContext.isActive) throw e // the handler's own, a timeout
+            if (!contentSent) throw contentError ?: e
+        }
+        contentError?.let { throw it }
     }
+
+    /**
+     * The application's [content]. An I/O failure its writer ends with once the engine or the client has cut the response came
+     * of that (its write met a channel closed under it): it becomes the reason of the cut. That is decided here, before Ktor
+     * ends the channel with the failure: the stream then fails with it, and could not be told from one that failed before.
+     */
+    private inner class Written(
+        private val content: OutgoingContent.WriteChannelContent,
+    ) : OutgoingContent.WriteChannelContent() {
+        override suspend fun writeTo(channel: ByteWriteChannel) {
+            try {
+                content.writeTo(channel)
+            } catch (e: IOException) {
+                throw wrongLength ?: h2.failure ?: e
+            }
+        }
+    }
+
+    /** All of the content handed to [responseChannel] went to the stream, its end included. */
+    @Volatile private var contentSent = false
+
+    /** Why the content did not go out whole; set as the [pump] ends. */
+    @Volatile private var contentError: Throwable? = null
+
+    /** The content did not match its length, and the engine reset the stream for it ([mismatch]). */
+    @Volatile private var wrongLength: IOException? = null
 
     override suspend fun respondFromChannel(readChannel: ByteReadChannel) {
         if (hasNoContent()) {
@@ -269,7 +319,11 @@ internal open class H2Response(
             CoroutineScope(call.coroutineContext).launch {
                 try {
                     send(channel)
+                    contentSent = true
                 } catch (e: Throwable) {
+                    // a cancellation says nothing, the pump's or one the writer ended the channel with: the stream's failure
+                    // cancelled the call, or the call was
+                    contentError = if (e is CancellationException) h2.failure ?: e else e
                     // the stream failed (a reset, the stall deadline, the connection): the application's writes fail with it
                     channel.cancel(keptCause(e))
                 }
@@ -290,6 +344,7 @@ internal open class H2Response(
      */
     override suspend fun respondUpgrade(upgrade: OutgoingContent.ProtocolUpgrade) {
         status(HttpStatusCode.NotImplemented) // the call's status too: listeners and logs see what was sent
+        headersBuilder.remove(HttpHeaders.ContentLength) // the application's, of content that does not follow
         sendHead(endStream = true)
     }
 

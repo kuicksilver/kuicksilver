@@ -77,6 +77,7 @@ public object EngineMain {
     internal val KNOWN_KEYS: Set<String> =
         linkedSetOf(
             "kuicksilver.requestHeaderTimeout",
+            "kuicksilver.allowNonAsciiFieldValues",
             "kuicksilver.tls.certificateChain",
             "kuicksilver.tls.privateKey",
             "kuicksilver.tls.reloadInterval",
@@ -167,8 +168,22 @@ public object EngineMain {
         )
 
     /**
+     * The system properties the library reads on the JVM (docs/guide/configuration.md, "System properties and environment
+     * variables"). Ktor loads an `application.conf` of the class path with the JVM's system properties laid over it, so one
+     * given with `-D` is among the configuration's keys there: it is no key of the engine, and no misspelt one either.
+     */
+    internal val SYSTEM_PROPERTIES: Set<String> =
+        linkedSetOf(
+            "kuicksilver.native.workdir",
+            "kuicksilver.native.path",
+            "kuicksilver.native.system",
+            "kuicksilver.ktor.versionCheck",
+        )
+
+    /**
      * Refuses every key under `kuicksilver.` that is not one of `KNOWN_KEYS`, the first in alphabetical order: an old key
-     * with its replacement, any other with the closest known key when there is one.
+     * with its replacement, any other with the closest known key when there is one. One of `SYSTEM_PROPERTIES` passes where
+     * the process has that property, and is refused where only the configuration has it: nothing would read it.
      */
     internal fun checkKeys(config: ApplicationConfig) {
         val keys =
@@ -184,6 +199,12 @@ public object EngineMain {
                 throw IllegalArgumentException("kuicksilver.http3 = true|false was replaced in 0.3.0 by kuicksilver.http3.enabled")
             }
             RENAMED_KEYS[key]?.let { throw IllegalArgumentException("$key was replaced in 0.3.0 by $it") }
+            if (key in SYSTEM_PROPERTIES) {
+                if (hasSystemProperty(key)) continue
+                throw IllegalArgumentException(
+                    "$key is a system property of the JVM, not a key of the configuration: start the JVM with -D$key=...",
+                )
+            }
             throw IllegalArgumentException(
                 "$key is not a Kuicksilver key" + (suggestion(key)?.let { "; did you mean $it?" } ?: ""),
             )
@@ -206,8 +227,8 @@ public object EngineMain {
     }
 
     /**
-     * The key meant by a [key] that is not one: the replacement of an old key within 3 edits of it, else the known key within 3
-     * edits (the closest), else the known key with the same last name that shares the longest start with it, when only one does
+     * The key meant by a [key] that is not one: the replacement of an old key within 3 edits of it, else the known key or
+     * system property within 3 edits (the closest), else the known key with the same last name that shares the longest start with it, when only one does
      * (`kuicksilver.http3.quic.maxConnections` is `kuicksilver.http3.endpoint.maxConnections`, not `kuicksilver.tcp.maxConnections`).
      */
     internal fun suggestion(key: String): String? {
@@ -216,7 +237,7 @@ public object EngineMain {
             .filter { it.first <= 3 }
             .minByOrNull { it.first }
             ?.let { return it.second }
-        KNOWN_KEYS
+        (KNOWN_KEYS + SYSTEM_PROPERTIES)
             .map { levenshtein(key, it) to it }
             .filter { it.first <= 3 }
             .minByOrNull { it.first }
@@ -253,6 +274,7 @@ public object EngineMain {
         }
         checkKeys(config)
         k.duration("kuicksilver.requestHeaderTimeout") { requestHeaderTimeout = it }
+        k.boolean("kuicksilver.allowNonAsciiFieldValues") { allowNonAsciiFieldValues = it }
         loadTls(config, k)
         k.boolean("kuicksilver.connector.allowMisdirectedHosts") { deploymentAllowMisdirectedHosts = it }
         k.enum("kuicksilver.connector.h2c", H2cMode.entries) {
@@ -553,3 +575,6 @@ public object EngineMain {
             throw IllegalArgumentException("kuicksilver.tls.keyExchangeGroups: ${e.message}", e)
         }
 }
+
+/** Whether the process has the system property [name]; false on Kotlin/Native, which has none. */
+internal expect fun hasSystemProperty(name: String): Boolean

@@ -105,6 +105,10 @@ class IdleFootprintTest {
         // (docs/benchmarks.md, "Memory"); this ceiling catches that mode coming back. 88-104 K with 4 KiB reassembly
         // windows, 292 K with per-stream staging arrays
         const val HTTP3_CEILING = 79_600L
+        // 33 944 measured (2026-12-23, JVM 21, macOS arm64): +96 B over 33 848, state of fixes. The bound on the memory of all
+        // send buffers: each crypto SendStream knows the budget it counts in (+32 for the four) and the connection has that
+        // budget (+32); the stream manager's marks for STREAMS_BLOCKED sent at once and again (+16); the rest (+16) is spread
+        // over rows too small for the list. The ceiling goes up by 100 B, the same 52 to 56 B above what is measured.
         // 33 848 measured (2026-12-19, JVM 21, every run): -80 B from 33 928, over the ceiling here and on the macOS runner. The
         // path-validation and migration fixes since 2026-12-02 made 216 B of fields up front: the core's state of a server's gate
         // for new client addresses (its refusal count and reason, the path made beside four and its cutoff, the budget, the path
@@ -143,6 +147,6 @@ class IdleFootprintTest {
         // up front, now by the first hold). 35 552 measured (2026-11-11, JVM 21): the 0.3.0 RFC 9000/9002 state a
         // connection keeps from the start (its own IDs for removal by key, per-path ECN and persistent-congestion
         // marks, the 0-RTT packet range); 35 104 before (2026-11-06), 36 160 with the DATAGRAM ring made up front
-        const val CORE_CEILING = 33_900L
+        const val CORE_CEILING = 34_000L
     }
 }

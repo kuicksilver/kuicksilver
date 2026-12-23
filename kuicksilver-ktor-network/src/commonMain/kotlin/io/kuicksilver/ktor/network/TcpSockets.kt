@@ -43,7 +43,9 @@ public expect suspend fun connectTcp(
  * connectors. On the JVM and Android this is ktor-network's `aSocket(selector).tcp().bind(host, port)`, its accepted sockets
  * writing through Kuicksilver's own writer as [connectTcp]'s do; on Kotlin/Native a
  * socket of this module that binds the exact address (a connector on `::1` listens on `::1` only), instead of ktor-network's
- * native bind (Ktor issue KTOR-10017, security, under coordinated disclosure).
+ * native bind (Ktor issue KTOR-10017, security, under coordinated disclosure). On every platform `0.0.0.0` is every IPv4
+ * address and no IPv6 one (an AF_INET socket; on Android, whose class library opens none by family, a connection of an IPv6
+ * client is closed as it is accepted), and `::` every address of both families.
  *
  * Closing: the socket's [Socket.close] ends the write channel opened with `openWriteChannel()`. A channel without autoFlush
  * is ended with ktor-io's close(), which sends what was written and not yet flushed but moves the channel's write buffer
@@ -83,12 +85,12 @@ internal expect suspend fun ServerSocket.awaitReleased()
 public expect fun ipv6Bindable(): Boolean
 
 /**
- * Sets how long [Socket.close] may let what is queued drain to the peer before it drops the rest and closes the socket; null:
- * as long as the peer takes. For the engines, which own the bound of the sockets they open: [connectTcp]'s sockets and
- * [Socket.tls] start at 3 s, [bindTcp]'s accepted sockets and [Socket.tlsServer] with none, so a server's close does not cut a
- * slow reader's last response short (whoever accepted the socket bounds it instead). Applies to a [TlsSocket] and to the
- * engines' TCP sockets on every platform. Governs a [Socket.close] not yet started: a close in progress keeps the bound it
- * started with.
+ * Sets how long [Socket.close] may let what is queued drain to the peer before it drops the rest and closes the socket (a
+ * TCP socket with a reset, so the peer sees that the stream was cut); null: as long as the peer takes. For the engines, which
+ * own the bound of the sockets they open: [connectTcp]'s sockets and [Socket.tls] start at 3 s, [bindTcp]'s accepted sockets
+ * and [Socket.tlsServer] with none, so a server's close does not cut a slow reader's last response short (whoever accepted
+ * the socket bounds it instead). Applies to a [TlsSocket] and to the engines' TCP sockets on every platform. Governs a
+ * [Socket.close] not yet started: a close in progress keeps the bound it started with.
  */
 @InternalKuicksilverApi
 public fun Socket.setCloseTimeout(timeout: Duration?) {

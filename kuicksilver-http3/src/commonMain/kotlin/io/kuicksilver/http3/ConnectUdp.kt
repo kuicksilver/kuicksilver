@@ -136,7 +136,9 @@ public interface UdpTunnel {
 
     /**
      * Ends the tunnel: our side of the stream ends (FIN) and [payloads] completes once the proxy closed its side. Bounded
-     * by `closeTimeout` of [Http3Connection.connectUdp] (the stream is reset when it expires). Calling it again does nothing more.
+     * by `closeTimeout` of [Http3Connection.connectUdp]: when it expires before the FIN and every payload queued as a capsule
+     * were sent (the proxy gives no flow-control credit for them), the stream is reset both ways, those payloads are dropped
+     * and [payloads] completes. Calling it again does nothing more.
      */
     public suspend fun close()
 
@@ -222,17 +224,26 @@ public fun interface UdpTargetFilter {
 
         /**
          * Addresses within one of [cidrs] (`192.0.2.0/24`, `2001:db8::/32`; an address alone is that host); an IPv4-mapped
-         * address matches IPv4 prefixes. Throws [IllegalArgumentException] for a malformed prefix.
+         * address is its IPv4 address, in [cidrs] as well. Throws [IllegalArgumentException] for a malformed prefix.
          */
         public fun addresses(vararg cidrs: String): UdpTargetFilter {
             val prefixes = cidrs.map { UdpAddressClass.parsePrefix(it) }
             return UdpTargetFilter { _, a, _ -> prefixes.any { (net, len) -> UdpAddressClass.inPrefix(a, net, len) } }
         }
 
-        /** Every address except those within [cidrs], as [addresses] reads them: the proxy's own public addresses, say. */
+        /**
+         * Every address except those within [cidrs] (written as for [addresses]): the proxy's own public addresses, say. An
+         * IPv6 address that carries an IPv4 one and is delivered to it (IPv4-mapped, NAT64 `64:ff9b::/96`, 6to4
+         * `2002::/16`) is refused when either of the two is within a prefix: excluding `8.8.4.4` excludes
+         * `64:ff9b::808:404` and `2002:808:404::1` too. A NAT64 prefix of the network's own (RFC 6052 section 2.2) is not
+         * known here: exclude it as an IPv6 prefix. [addresses], an allow-list, takes such an address only when a prefix
+         * names it as it is.
+         */
         public fun excluding(vararg cidrs: String): UdpTargetFilter {
             val inside = addresses(*cidrs)
-            return UdpTargetFilter { h, a, p -> !inside.allows(h, a, p) }
+            return UdpTargetFilter { h, a, p ->
+                !inside.allows(h, a, p) && UdpAddressClass.embeddedV4(a)?.let { inside.allows(h, it, p) } != true
+            }
         }
 
         /** Targets the client named by one of [names] (DNS names, compared without case and without a final dot). */
@@ -255,7 +266,8 @@ public fun interface UdpTargetFilter {
 public fun interface UdpProxyResolver {
     /**
      * The IPv4 (4 bytes) and IPv6 (16 bytes) addresses of [host], in order of preference; empty or an exception when it
-     * has none. Cancelled at the proxy's `resolveTimeout`.
+     * has none. Cancelled at the proxy's `resolveTimeout`. A CancellationException of the resolver's own is an exception like
+     * any other: the request is answered 502 with `dns_error`, or 504 with `dns_timeout` for a `withTimeout` that ran out.
      */
     public suspend fun resolve(host: String): List<ByteArray>
 
@@ -325,6 +337,9 @@ public fun interface UdpProxyResolver {
  *   host"`; the other family is still served. The proxy remembers a family as without DF only for a permanent cause: a
  *   custom factory throws [io.kuicksilver.quic.QuicException.DontFragmentUnavailable] with `permanent = false` for a
  *   failure that may pass on a later attempt (out of descriptors, a bind refused under load), so later requests try again.
+ *   The sockets [DatagramIo.open] gives wait for datagrams together on one thread for many tunnels; any other (also one that
+ *   delegates to them) is received on by its tunnel alone, so its [receive][DatagramIo.receive] should suspend, not block a
+ *   thread for as long as the tunnel is open.
  * @property socketOpenTimeout how long [socketFactory][UdpProxyConfig.socketFactory] may take to open one socket; then
  *   that family counts as failed for the request, as a factory that throws does: the other family's candidate is tried,
  *   and with none opened the answer is 502 with `proxy-status: <proxyName>; error=proxy_internal_error; details="socket

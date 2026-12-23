@@ -11,12 +11,27 @@ import io.kuicksilver.quic.StreamPriority
 internal enum class SendState { Ready, Send, DataSent, ResetAt, ResetSent, DataRecvd, ResetRecvd }
 
 /**
+ * What the ring buffers of a connection's streams hold allocated, acknowledged or not ([bytes]). The shared send buffer
+ * (`maxSendBuffer`) bounds the bytes written and not acknowledged, not what stays allocated once they were: above [maxBytes] (the same
+ * size) an acknowledgement leaves its stream's ring smaller than four times what the stream still holds, and an empty one is let go.
+ * The allocation is then at most [maxBytes] plus, per stream, [SendStream.ringBound] of what it holds (a ring grows by doubling, so
+ * to less than that).
+ */
+internal class SendRingBudget(
+    val maxBytes: Long,
+) {
+    var bytes: Long = 0
+}
+
+/**
  * The sending half of a stream (RFC 9000 section 3.1): bytes are kept in chunks until acknowledged; lost ranges are
  * re-queued ahead of new data. Flow control and the global send buffer are enforced by the manager.
  */
 internal class SendStream(
     val id: Long,
     var priority: StreamPriority,
+    /** The connection's count of ring bytes; null for the CRYPTO streams, which carry little, and a scheduling group's token. */
+    private val budget: SendRingBudget? = null,
 ) {
     var state: SendState = SendState.Ready
 
@@ -63,13 +78,50 @@ internal class SendStream(
     internal var reportedFinalSize = -1L
 
     /**
-     * Unacknowledged bytes in a ring buffer: [head] is the ring index of stream offset [releasedUpTo]; it grows to the high-water
-     * mark once and then never allocates. Empty until the first write: of a connection's four CRYPTO streams one is never written
-     * (0-RTT has none) and the others carry a few hundred bytes to a few KiB, and a stream that only receives sends nothing (P.3:
-     * 4 KiB per stream up front was a sixth of what a handshake allocated).
+     * Unacknowledged bytes in a ring buffer: [head] is the ring index of stream offset [releasedUpTo]; it grows by doubling to the
+     * high-water mark and is kept while the connection's rings are within their [budget] ([fitRing]). Empty until the first write:
+     * of a connection's four CRYPTO streams one is never written (0-RTT has none) and the others carry a few hundred bytes to a few
+     * KiB, and a stream that only receives sends nothing (P.3: 4 KiB per stream up front was a sixth of what a handshake allocated).
      */
     private var ring = EMPTY
     private var head = 0
+
+    /** Test hooks: the ring's size, and the bytes copied from one ring to another, to prove shrinking does not copy the backlog. */
+    internal val capacityForTest: Int get() = ring.size
+    internal var bytesMovedForTest: Long = 0
+        private set
+
+    /** Replaces the ring, its bytes moved to the front, and keeps the connection's count ([SendRingBudget.bytes]) exact. */
+    private fun resizeRing(size: Int) {
+        val r = if (size == 0) EMPTY else ByteArray(size)
+        val count = buffered.toInt()
+        val first = minOf(count, ring.size - head)
+        ring.copyInto(r, 0, head, head + first)
+        if (first < count) ring.copyInto(r, first, 0, count - first)
+        bytesMovedForTest += count
+        budget?.let { it.bytes += r.size - ring.size }
+        ring = r
+        head = 0
+    }
+
+    /**
+     * After bytes left the buffer: a stream that sends nothing more keeps no ring, and over the connection's [budget] an empty one
+     * goes and one of [ringBound] or more shrinks to half of that, twice what it holds. The gap between the two keeps the copies
+     * linear in the bytes written and acknowledged: after a shrink the next one needs the backlog to halve, and a growth needs it to
+     * double.
+     */
+    private fun fitRing() {
+        val b = budget
+        val size =
+            when {
+                state == SendState.DataRecvd || state == SendState.ResetSent -> 0
+                b == null || b.bytes <= b.maxBytes -> return
+                buffered == 0L -> 0
+                ring.size < ringBound(buffered) -> return
+                else -> (ringBound(buffered) / 2).toInt()
+            }
+        if (size < ring.size) resizeRing(size)
+    }
 
     /** Total bytes handed to this stream (the next write offset). */
     var written: Long = 0
@@ -99,6 +151,13 @@ internal class SendStream(
     var finAcked: Boolean = false
         private set
 
+    /**
+     * The FIN has to go out, for the first time or again after a loss. Never once it was acknowledged, also when it was queued
+     * again before the acknowledgment came: RFC 9000 section 3.3, "A sender MUST NOT send any of these frames from a terminal
+     * state ("Data Recvd" or "Reset Recvd")".
+     */
+    private val finDue: Boolean get() = finQueued && !finSent && !finAcked
+
     /** Bytes still buffered (not yet released by acknowledgement). */
     var buffered: Long = 0
         private set
@@ -111,7 +170,12 @@ internal class SendStream(
     internal var rangeStepsForTest: Long = 0
         private set
 
-    val hasRetransmit: Boolean get() = lostCount > 0
+    /**
+     * Something that was sent once has to go again: lost bytes, or a lost FIN (only a sent FIN makes the state [SendState.DataSent]).
+     * RFC 9000 section 13.3: "Endpoints SHOULD prioritize retransmission of data over sending new data", and the end of the stream
+     * is what a reader of all its bytes still waits for.
+     */
+    val hasRetransmit: Boolean get() = lostCount > 0 || (finDue && state == SendState.DataSent)
 
     /** Bytes written but never sent are waiting. */
     val hasUnsent: Boolean get() = sentEnd < written
@@ -173,7 +237,7 @@ internal class SendStream(
         ) {
             return false
         }
-        return lostCount > 0 || sentEnd < written || (finQueued && !finSent)
+        return lostCount > 0 || sentEnd < written || finDue
     }
 
     fun enqueue(
@@ -232,7 +296,7 @@ internal class SendStream(
                 finQueued && e == written
             return out.length > 0
         }
-        if (finQueued && !finSent) {
+        if (finDue) {
             out.offset = written
             out.length = 0
             out.fin = true
@@ -261,17 +325,7 @@ internal class SendStream(
         if (needed <= ring.size) return
         var size = maxOf(ring.size.toLong(), MIN_RING.toLong())
         while (size < needed) size *= 2
-        val grown = ByteArray(size.toInt())
-        val count = buffered.toInt()
-        val first = minOf(count, ring.size - head)
-        ring.copyInto(grown, 0, head, head + first)
-        if (first <
-            count
-        ) {
-            ring.copyInto(grown, first, 0, count - first)
-        }
-        ring = grown
-        head = 0
+        resizeRing(minOf(size, maxOf(needed, MAX_RING.toLong())).toInt())
     }
 
     fun markSent(
@@ -433,6 +487,7 @@ internal class SendStream(
         if (finAcked && buffered == 0L && finQueued) state = SendState.DataRecvd
         // the reliable part arrived and the frame went out
         if (state == SendState.ResetAt && releasedUpTo >= reliableSize && resetAtFinalSize >= 0) state = SendState.ResetSent
+        fitRing()
         return released
     }
 
@@ -491,6 +546,7 @@ internal class SendStream(
             i++
         }
         state = SendState.ResetAt // ResetSent once the reliable bytes are acknowledged ([onAcked]) and the frame went out
+        fitRing()
         return released
     }
 
@@ -507,14 +563,21 @@ internal class SendStream(
         lostCount = 0
         if (written > sentEnd) written = sentEnd
         state = SendState.ResetSent
+        fitRing()
         return released
     }
 
-    private companion object {
-        val EMPTY = ByteArray(0)
+    internal companion object {
+        private val EMPTY = ByteArray(0)
 
-        /** The first ring: a power of two, so that growing it by doubling keeps it one. */
+        /** The first ring. */
         const val MIN_RING = 1024
+
+        /** The largest ring: `flowControl { maxSendBuffer }` is at most this. */
+        private const val MAX_RING = 1 shl 30
+
+        /** Over the budget, a ring that holds [held] bytes is smaller than this after an acknowledgement, and always after a growth. */
+        fun ringBound(held: Long): Long = 4 * maxOf(held, MIN_RING.toLong())
     }
 }
 

@@ -81,8 +81,9 @@ public class Http2Settings private constructor(
         public var headerTableSize: Long = 4_096
 
         /**
-         * SETTINGS_MAX_CONCURRENT_STREAMS: streams the peer may have open towards us, 0..2^31 - 1; default 100. A stream the
-         * peer reset still counts until its handler has finished.
+         * SETTINGS_MAX_CONCURRENT_STREAMS: streams the peer may have open towards us, 0..2^31 - 1; default 100. It is also
+         * the most requests of one connection whose handlers run at once: a handler still counts after its stream ended or
+         * was reset, and a further request waits for one to finish.
          */
         @SecuritySensitive
         public var maxConcurrentStreams: Long = 100

@@ -15,8 +15,8 @@ import kotlin.time.Duration.Companion.seconds
  * "MUST NOT be smaller than 1 second"), or when [probeTimer] passed with neither verdict; only then does the next probe go
  * (section 5.2). The SHOULD of the same section ("larger than 15 seconds") is not followed for the loss-detection verdict:
  * docs/spec/rfc/8899.md records why. An acknowledgment that comes after all still confirms the size. Three lost packets
- * larger than the base with no full-size packet acknowledged from the first of them on mean a black hole: back to
- * 1200 and no probe for [blackHolePause]. The verdict waits for [takeBlackHole], after the whole ACK was processed:
+ * larger than the base, each with no packet at least as large acknowledged from the first of them on, mean a black hole
+ * ([LargePackets]): back to 1200 and no probe for [blackHolePause]. The verdict waits for [takeBlackHole], after the whole ACK was processed:
  * loss detection reports the losses of an ACK before its newly acknowledged packets, and a congestion burst is exactly
  * full-size packets lost while later full-size ones arrive. A verdict is undone when a full-size packet from the first of
  * those it rested on is acknowledged later on, one of them included (the path carried it: a loss declared spuriously, a peer
@@ -89,16 +89,10 @@ internal class Pmtud(
     private var pausedUntil: TimeMark = TimeMark.NEVER
     private var researchAt: TimeMark = TimeMark.NEVER
 
-    /**
-     * Lost datagrams above the base since the last reset, the lowest datagram sequence number among them, the highest acknowledged
-     * full-size one. Non-probe packets are ordered by the connection-wide sequence number of the datagram they travelled in
-     * (`SentPacket.datagramSeq`), not by packet number: Initial, Handshake and 1-RTT packet numbers are separate spaces.
-     */
-    private var bigLost = 0
+    /** What was lost and what got through above the base, for the black-hole verdict. */
+    private val large = LargePackets()
 
-    /** The datagrams [bigLost] counted (a datagram coalescing several lost packets counts once); only three are needed. */
-    private val lostSeqs = LongArray(3) { -1L }
-    private var firstBigLostSeq = -1L
+    /** The highest datagram sequence number (see [LargePackets]) acknowledged at the size in use or above. */
     private var largestBigAckedSeq = -1L
 
     /** The search state before the last black-hole verdict (0: none to undo) and the datagram sequence number after which a full-size acknowledged packet disproves it. */
@@ -205,7 +199,7 @@ internal class Pmtud(
         for (i in 0 until SENT_PROBES) sentLost[i] = false
         lostProbes = 0
         undoCurrent = 0
-        clearLosses()
+        large.clearLosses()
         current = base
         low = base
         high = minOf(upperBound, ptbFrom)
@@ -332,15 +326,17 @@ internal class Pmtud(
     }
 
     /**
-     * The probe sent as packet [pn] of [ackedSize] bytes was acknowledged at [now]; one sent before the last PTB drop
-     * changes nothing.
+     * The probe sent as packet [pn] of [ackedSize] bytes, in datagram [seq] (-1: not known), was acknowledged at [now]; one sent
+     * before the last PTB drop changes nothing.
      */
     fun onProbeAcked(
         ackedSize: Int,
         pn: Long,
         now: TimeMark,
+        seq: Long = -1L,
     ) {
         if (pn <= ptbAfterPn) return
+        if (ackedSize > base) large.onAcked(ackedSize, seq)
         // a datagram the path carried, but never a size above the range: the peer's limit may have come down since
         val size = minOf(ackedSize, upperBound)
         val disputed = if (ptbFrom > 0) ptbFrom else ptbDisproveSize
@@ -492,8 +488,8 @@ internal class Pmtud(
     }
 
     /**
-     * A regular (non-probe) packet that travelled in datagram [seq] of [size] bytes was acknowledged: a full-size one from the first lost one on (that one
-     * included: its loss was spurious) proves the path carries the MTU. One larger than [current], sent before a black-hole verdict
+     * A regular (non-probe) packet that travelled in datagram [seq] of [size] bytes was acknowledged: the path carries that size
+     * ([LargePackets.onAcked]). One larger than [current], sent before a black-hole verdict
      * and no earlier than the first packet that verdict rested on, proves the verdict wrong (RFC 8899 section 4.1: an acknowledged packet confirms its size): the search state from before it
      * comes back, without a pause. Returns true when [current] changed so.
      */
@@ -501,6 +497,7 @@ internal class Pmtud(
         size: Int,
         seq: Long,
     ): Boolean {
+        if (size > base) large.onAcked(size, seq)
         if (size < current) return false
         val undone = size > current && undoCurrent > 0 && seq > undoAfterSeq
         if (undone) {
@@ -524,35 +521,24 @@ internal class Pmtud(
             undoCurrent = 0
         }
         if (seq > largestBigAckedSeq) largestBigAckedSeq = seq
-        if (bigLost > 0 && seq >= firstBigLostSeq) clearLosses()
         return undone
     }
 
-    private fun clearLosses() {
-        bigLost = 0
-        firstBigLostSeq = -1L
-        lostSeqs.fill(-1L)
-    }
-
     /**
-     * A regular packet that travelled in datagram [seq] of [size] bytes was lost (once per datagram); counted unless a later full-size packet already arrived. A packet larger than
-     * [current] was sent before a drop and says nothing about the size in use.
+     * A regular packet that travelled in datagram [seq] of [size] bytes was lost ([LargePackets.onLost]). One larger than [current]
+     * was sent before a drop and says nothing about the size in use.
      */
     fun onPacketLost(
         size: Int,
         seq: Long,
     ) {
-        if (size <= base || size > current || seq < largestBigAckedSeq) return
-        for (i in 0 until minOf(bigLost, lostSeqs.size)) if (lostSeqs[i] == seq) return // another packet of a datagram already counted
-        if (bigLost == 0 || seq < firstBigLostSeq) firstBigLostSeq = seq
-        if (bigLost < lostSeqs.size) lostSeqs[bigLost] = seq
-        bigLost++
+        if (size > base && size <= current) large.onLost(size, seq)
     }
 
-    /** After an ACK or a loss timer was processed: true (and back to the base) when three large packets were lost with none acknowledged after them, a black hole (RFC 8899 section 4.3). */
+    /** After an ACK or a loss timer was processed: true (and back to the base) when three lost packets count, a black hole (RFC 8899 section 4.3). */
     fun takeBlackHole(now: TimeMark): Boolean {
-        if (bigLost < 3) return false
-        fallBack(now, firstBigLostSeq - 1) // the first lost datagram itself, acknowledged after all, disproves it too
+        if (large.lost < LargePackets.VERDICT) return false
+        fallBack(now, large.firstLost() - 1) // the first lost datagram itself, acknowledged after all, disproves it too
         return true
     }
 
@@ -581,7 +567,7 @@ internal class Pmtud(
             undoResearchAt = researchAt
             undoAfterSeq = disprovedAfterSeq
         }
-        clearLosses()
+        large.clearLosses()
         confirming = false
         current = base
         low = base
@@ -621,6 +607,119 @@ internal class Pmtud(
         searchDone = true
         finalProbe = false
         researchAt = now + research
+    }
+}
+
+/**
+ * The regular packets above the base size a path lost, each until a packet at least as large that was sent no earlier than the first
+ * loss of such sizes is acknowledged: that one shows the path carries the size (RFC 8899 section 4.1), a smaller one shows nothing.
+ * So a flow whose packets stay below the size in use (a DATAGRAM leaves room for an ACK) is judged by what it sends, and packets
+ * small enough for a narrower path hide no black hole. Packets are ordered by the connection-wide sequence number of the datagram
+ * they travelled in (`SentPacket.datagramSeq`), not by packet number: Initial, Handshake and 1-RTT packet numbers are separate spaces.
+ */
+internal class LargePackets {
+    /**
+     * The losses that count, up to [VERDICT] of them ([lost]); of more (one ACK may report many) the largest are kept, whose sizes the
+     * fewest acknowledgements cover, and the earliest among equals.
+     */
+    private val lostSize = IntArray(VERDICT)
+    private val lostSeq = LongArray(VERDICT)
+    var lost = 0
+        private set
+
+    /**
+     * The acknowledged packets that no later one at least as large covers, by falling size and rising sequence number: whether a loss
+     * reported now was followed by a delivered packet of its size. Past [ACKED] of them the oldest goes.
+     */
+    private val ackedSize = IntArray(ACKED)
+    private val ackedSeq = LongArray(ACKED)
+    private var acked = 0
+
+    /** The lowest sequence number among the losses that count. */
+    fun firstLost(): Long {
+        var first = Long.MAX_VALUE
+        for (i in 0 until lost) first = minOf(first, lostSeq[i])
+        return first
+    }
+
+    fun clearLosses() {
+        lost = 0
+    }
+
+    /** A packet of [size] bytes in datagram [seq] was acknowledged, a lost one whose loss was spurious included. */
+    fun onAcked(
+        size: Int,
+        seq: Long,
+    ) {
+        var first = Long.MAX_VALUE
+        for (i in 0 until lost) if (lostSize[i] <= size) first = minOf(first, lostSeq[i])
+        if (seq >= first) {
+            var n = 0
+            for (i in 0 until lost) if (lostSize[i] > size) setLost(n++, lostSize[i], lostSeq[i])
+            lost = n
+        }
+        var at = 0
+        while (at < acked && ackedSize[at] > size) at++
+        // those before [at] are larger; of the rest the first is the largest, and the latest of its size
+        if ((at > 0 && ackedSeq[at - 1] >= seq) || (at < acked && ackedSize[at] == size && ackedSeq[at] >= seq)) return
+        var end = at
+        while (end < acked && ackedSeq[end] <= seq) end++
+        if (end == at) {
+            if (acked == ACKED) {
+                if (at == 0) return // older than every other: the one to go
+                ackedSize.copyInto(ackedSize, 0, 1, at)
+                ackedSeq.copyInto(ackedSeq, 0, 1, at)
+                at--
+            } else {
+                ackedSize.copyInto(ackedSize, at + 1, at, acked)
+                ackedSeq.copyInto(ackedSeq, at + 1, at, acked)
+                acked++
+            }
+        } else if (end > at + 1) {
+            ackedSize.copyInto(ackedSize, at + 1, end, acked)
+            ackedSeq.copyInto(ackedSeq, at + 1, end, acked)
+            acked -= end - at - 1
+        }
+        ackedSize[at] = size
+        ackedSeq[at] = seq
+    }
+
+    /** A packet of [size] bytes in datagram [seq] was declared lost; one datagram counts once, however many packets it coalesced. */
+    fun onLost(
+        size: Int,
+        seq: Long,
+    ) {
+        for (i in 0 until acked) if (ackedSize[i] >= size && ackedSeq[i] > seq) return
+        for (i in 0 until lost) if (lostSeq[i] == seq) return
+        if (lost < VERDICT) {
+            setLost(lost++, size, seq)
+            return
+        }
+        var weakest = 0
+        for (i in 1 until lost) if (weaker(lostSize[i], lostSeq[i], lostSize[weakest], lostSeq[weakest])) weakest = i
+        if (weaker(lostSize[weakest], lostSeq[weakest], size, seq)) setLost(weakest, size, seq)
+    }
+
+    private fun weaker(
+        size: Int,
+        seq: Long,
+        thanSize: Int,
+        thanSeq: Long,
+    ): Boolean = size < thanSize || (size == thanSize && seq > thanSeq)
+
+    private fun setLost(
+        i: Int,
+        size: Int,
+        seq: Long,
+    ) {
+        lostSize[i] = size
+        lostSeq[i] = seq
+    }
+
+    internal companion object {
+        /** Lost packets that make a black hole. */
+        const val VERDICT = 3
+        private const val ACKED = 8
     }
 }
 

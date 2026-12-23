@@ -8,7 +8,6 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.toJavaAddress
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.LeakRegistry
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runInterruptible
@@ -19,7 +18,7 @@ import java.nio.channels.Selector
 
 /**
  * Portable JVM/Android transport (ADR-0006): a non-blocking [DatagramChannel]; `receive` waits on a selector on
- * `Dispatchers.IO` and then drains as many datagrams as the batch holds, so bursts on fast links are not dropped
+ * a thread of [receiveThreads] ([UdpThreads]) and then drains as many datagrams as the batch holds, so bursts on fast links are not dropped
  * at the socket buffer one datagram at a time. [open] puts DF on through `ksl` on the JVM ([dfProbe]), so it loads the
  * native library (once per process) where it is not loaded yet; without it the socket still opens.
  */
@@ -34,8 +33,8 @@ internal class NioDatagramIo private constructor(
     private val channel4: DatagramChannel? = null,
     /** The wildcard asked for, reported as the local address of a split socket (its channels are bound to `::` and 0.0.0.0). */
     askedHost: String? = null,
-) : DatagramIo,
-    QueuedReceive,
+) : BlockingReceive(),
+    GroupReceive,
     DfFamilyRestricted {
     override val localAddress: InetSocketAddress =
         (channel.localAddress as java.net.InetSocketAddress).let {
@@ -196,12 +195,94 @@ internal class NioDatagramIo private constructor(
         }
     }
 
+    override val receiveEnded: Boolean get() = channels.any { !it.isOpen }
+
+    /** The selector of the group this socket waits in, which [close] wakes: closing a channel does not. */
+    @Volatile private var groupSelector: Selector? = null
+
+    override fun openGroupWait(): GroupWait? =
+        try {
+            NioGroupWait(Selector.open())
+        } catch (_: java.io.IOException) {
+            null // out of descriptors
+        }
+
+    /** Many channels on one selector: a key per channel, read interest only while its receiver waits. */
+    private class NioGroupWait(
+        private val selector: Selector,
+    ) : GroupWait {
+        override fun await(
+            sockets: List<GroupReceive>,
+            n: Int,
+            ready: ByteArray,
+        ) {
+            ready.fill(0, 0, n)
+            // a socket whose receiver does not wait now would end every select while a datagram is queued on it
+            for (k in selector.keys()) if (k.isValid) interest(k, 0)
+            var closed = false
+            for (i in 0 until n) {
+                val io = sockets[i] as NioDatagramIo
+                io.groupSelector = selector // before the look at the channels: a close after it wakes the select
+                if (io.receiveEnded || !io.channels.all { watch(it, i) }) {
+                    ready[i] = 1
+                    closed = true
+                }
+            }
+            if (closed) selector.selectNow() else selector.select()
+            Thread.interrupted() // nothing interrupts this thread on purpose, and with the flag set no select blocks
+            for (k in selector.selectedKeys()) ready[k.attachment() as Int] = 1
+            selector.selectedKeys().clear()
+            for (i in 0 until n) if ((sockets[i] as NioDatagramIo).receiveEnded) ready[i] = 1
+        }
+
+        /** Read interest for the socket at [i]; false when the channel is closed. */
+        private fun watch(
+            c: DatagramChannel,
+            i: Int,
+        ): Boolean =
+            try {
+                val k = c.keyFor(selector) ?: c.register(selector, 0)
+                k.attach(i)
+                interest(k, SelectionKey.OP_READ)
+            } catch (_: java.nio.channels.ClosedChannelException) {
+                false
+            } catch (_: java.nio.channels.CancelledKeyException) {
+                false // closed since the look, its key not deregistered yet
+            }
+
+        private fun interest(
+            k: SelectionKey,
+            ops: Int,
+        ): Boolean =
+            try {
+                if (k.interestOps() != ops) k.interestOps(ops)
+                true
+            } catch (_: java.nio.channels.CancelledKeyException) {
+                false
+            }
+
+        override fun wake() {
+            try {
+                selector.wakeup()
+            } catch (_: java.nio.channels.ClosedSelectorException) {
+            }
+        }
+
+        /** A closed channel's descriptor is released when its key is deregistered, which a select does. */
+        override fun tidy() {
+            selector.selectNow()
+            selector.selectedKeys().clear()
+        }
+
+        override fun close() = selector.close()
+    }
+
     override suspend fun receive(into: PacketBatch): Int {
         if (into.count >= into.capacity) return 0
         interrupted.set(false) // left by a receive that returned with datagrams before it looked
         val immediate = drain(into)
         if (immediate > 0) return immediate
-        return runInterruptible(Dispatchers.IO) {
+        return runInterruptible(receiveThreads) {
             while (true) {
                 if (channels.any { !it.isOpen }) throw java.io.IOException("datagram channel closed")
                 if (interrupted.getAndSet(false)) return@runInterruptible 0
@@ -246,7 +327,7 @@ internal class NioDatagramIo private constructor(
         if (sent < batch.count && full != null && channels.all { it.isOpen }) {
             // the send buffer is full: wait once, briefly, for room and send the rest; what still does not fit is lost (counted by the
             // loop). A split socket waits for the channel that was full only: the other one being writable says nothing about it
-            runInterruptible(Dispatchers.IO) {
+            runInterruptible(UdpThreads.sends) {
                 for (c in channels) c.keyFor(writeSelector)?.interestOps(if (c === full) SelectionKey.OP_WRITE else 0)
                 writeSelector.select(WRITE_WAIT_MS)
                 writeSelector.selectedKeys().clear()
@@ -301,6 +382,10 @@ internal class NioDatagramIo private constructor(
             channel.close()
         } finally {
             channel4?.close()
+        }
+        try {
+            groupSelector?.wakeup()
+        } catch (_: java.nio.channels.ClosedSelectorException) {
         }
         selector.wakeup()
         selector.close()
@@ -595,11 +680,17 @@ internal class NioDatagramIo private constructor(
          * This socket's datagrams stay within 1200 bytes, so PMTUD stays off (`df` capability false); with probe mode it could
          * run here later. Returns the channel (two for a split socket), the [dfProbe] bits and the address family without DF
          * ([DF_ALL]: none).
+         *
+         * [inet] (0.0.0.0 asked for IPv4 alone, [open]): one AF_INET channel, with DF or none at all; IPv6 is a family the bind
+         * leaves out, not one without DF.
          */
-        private fun openWithDf(local: InetSocketAddress): Opened {
+        private fun openWithDf(
+            local: InetSocketAddress,
+            inet: Boolean,
+        ): Opened {
             val ip = local.ipBytesNoDns()
             val localV6 = ip?.size == 16
-            var c = newChannel(inet = false)
+            var c = newChannel(inet)
             // a wildcard whose dual-stack channel has DF on its IPv6 half only: two channels on one port instead, IPV6_V6ONLY and
             // AF_INET, each with DF (owner decision: every interface of both families; two sockets where one dual-stack socket
             // cannot be had). Where that cannot be had (no means to set IPV6_V6ONLY: the JVM without `ksl`; either without DF),
@@ -665,7 +756,7 @@ internal class NioDatagramIo private constructor(
             }
             if ((c.bits > 0 || (c.bits == 0 && linuxKernel)) && !probeComplete(c.bits)) warnProbeMissing(c.bits)
             // an AF_INET channel (an IPv4 bind that took DF only there) cannot reach IPv6 at all: refused as without DF
-            return Opened(c.ch, null, c.bits, if (c.inet && missing == DF_ALL) 6 else missing)
+            return Opened(c.ch, null, c.bits, if (c.inet && !inet && missing == DF_ALL) 6 else missing)
         }
 
         /** Says once per process that the portable socket's DF is in DO mode on a half ([bits] from [dfProbe]). */
@@ -816,14 +907,22 @@ internal class NioDatagramIo private constructor(
         /**
          * [configure] runs on the unbound channel before `bind` (Android binds it to a network); if anything throws, the channel
          * is closed. It should not connect the channel: a connected socket also gets an ICMP message as a one-shot error on its
-         * next send (Linux, even in probe mode), which [sendRefusalAware] then retries once.
+         * next send (Linux, even in probe mode), which [sendRefusalAware] then retries once. [wildcardIpv4Only]: 0.0.0.0 is every
+         * IPv4 address and no IPv6 one ([QuicEndpointConfig.wildcardIpv4Only]).
          */
         fun open(
             local: InetSocketAddress,
             logger: KuicksilverLogger = KuicksilverLogger.Default,
+            wildcardIpv4Only: Boolean = false,
             configure: (DatagramChannel) -> Unit = {},
         ): NioDatagramIo {
-            val opened = openWithDf(local)
+            val inet =
+                wildcardIpv4Only &&
+                    (local.toJavaAddress() as java.net.InetSocketAddress)
+                        .address
+                        ?.address
+                        ?.let(KslDatagramIo::isIpv4Wildcard) == true
+            val opened = openWithDf(local, inet)
             var ch = opened.ch
             var ch4 = opened.ch4
             val probe = opened.bits

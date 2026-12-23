@@ -25,8 +25,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Limits on what a server can make the HTTP/1.1 client hold for one response head: Ktor's `parseResponse` bounds each line
- * at 8 KiB but not their number, and interim 1xx heads were skipped without end.
+ * What the HTTP/1.1 client reads as a response head, and the limits on what a server can make it hold for one: its bytes,
+ * its field lines, and the interim 1xx heads before it.
  */
 class H1ResponseHeadTest {
     private val get = HttpRequestBuilder().apply { url("http://127.0.0.1:8080/") }.build()
@@ -73,6 +73,79 @@ class H1ResponseHeadTest {
                 send("Content-Length: 0\r\nConnection: close\r\n\r\n")
             }
             assertEquals(200, exchange(wire, get).statusCode.value)
+        }
+
+    /**
+     * A field line may be as long as the head's limit allows, as over HTTP/2 and HTTP/3 (a long Content-Security-Policy, a
+     * long Link): in the final response, in an interim one, joined from an obs-fold, and in a proxy's answer to CONNECT.
+     */
+    @Test fun negative_aLongFieldLineIsRead() =
+        runTest(timeout = 20.seconds) {
+            for (length in listOf(8_192, 9_000, 60_000)) {
+                val value = "p".repeat(length)
+                val wire = Wire()
+                server(wire) { send ->
+                    send("HTTP/1.1 103 Early Hints\r\nLink: $value\r\n\r\n")
+                    send("HTTP/1.1 200 OK\r\nContent-Security-Policy: $value\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                }
+                assertEquals(value, exchange(wire, get).headers["Content-Security-Policy"], "$length")
+                val folded = Wire()
+                val half = "p".repeat(length / 2)
+                server(folded) { send ->
+                    send("HTTP/1.1 200 OK\r\nX-A: $half\r\n $half\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                }
+                assertEquals("$half $half", exchange(folded, get).headers["X-A"], "$length, folded")
+                val tunnel = ByteChannel()
+                tunnel.writeStringUtf8("HTTP/1.1 200 ${"r".repeat(100)}\r\nX-A: $value\r\n\r\n")
+                tunnel.flush()
+                startTunnel(Url("https://origin.test/"), null, null, ByteChannel(), tunnel)
+            }
+        }
+
+    /**
+     * The fields of a response keep their order under one name, whatever the case of each line's name (RFC 9110 section
+     * 5.3: "The order in which field lines with the same name are received is therefore significant").
+     */
+    @Test fun negative_fieldLinesOfOneNameKeepTheirOrder() =
+        runTest(timeout = 20.seconds) {
+            val wire = Wire()
+            server(wire) { send ->
+                send("HTTP/1.1 200 OK\r\n")
+                for (i in 0 until 200) send("${if (i % 3 == 0) "x-a" else "X-A"}: $i\r\n${if (i % 7 == 0) "X-$i: b\r\n" else ""}")
+                send("Content-Length: 0\r\nConnection: close\r\n\r\n")
+            }
+            val headers = exchange(wire, get).headers
+            assertEquals((0 until 200).map { "$it" }, headers.getAll("X-A"))
+            assertEquals("b", headers["x-7"])
+        }
+
+    /**
+     * The field lines of a head are bounded in number as well as in bytes ([MAX_RESPONSE_FIELD_LINES]), the lines an
+     * obs-fold adds included: in the final response, an interim one and a proxy's answer to CONNECT alike. A head at the
+     * bound is read.
+     */
+    @Test fun negative_theFieldLinesOfAHeadAreBounded() =
+        runTest(timeout = 20.seconds) {
+            for (line in listOf("a:\n", "X-A: b\r\n", " x\n")) {
+                for (status in listOf("200 OK", "103 Early Hints")) {
+                    val wire = Wire()
+                    server(wire) { send -> send("HTTP/1.1 $status\nX-B: c\n" + line.repeat(MAX_LINES) + "\n") }
+                    val e = assertFailsWith<ParserException>("$status, $line") { exchange(wire, get) }
+                    assertTrue(e.message!!.contains("$MAX_LINES field lines"), e.message)
+                    assertTrue(wire.toServer.isClosedForWrite, "the connection was not closed")
+                }
+                val tunnel = ByteChannel()
+                tunnel.writeStringUtf8("HTTP/1.1 200 OK\nX-B: c\n" + line.repeat(MAX_LINES) + "\n")
+                tunnel.flush()
+                assertFailsWith<ParserException>(line) { startTunnel(Url("https://origin.test/"), null, null, ByteChannel(), tunnel) }
+            }
+            val wire = Wire()
+            server(wire) { send ->
+                send("HTTP/1.1 200 OK\nContent-Length: 0\nConnection: close\n" + "a:\n".repeat(MAX_LINES - 3) + " x\n\n")
+            }
+            val values = exchange(wire, get).headers.getAll("a")!!
+            assertEquals(MAX_LINES - 3, values.size)
+            assertEquals("x", values.last().trim())
         }
 
     /**
@@ -418,4 +491,9 @@ class H1ResponseHeadTest {
                 }
             assertEquals(101, refused.replyCode)
         }
+
+    private companion object {
+        /** `MAX_RESPONSE_FIELD_LINES`: 64 KiB of field section at the 32 bytes HTTP/2 and HTTP/3 count per field. */
+        const val MAX_LINES = 2_048
+    }
 }

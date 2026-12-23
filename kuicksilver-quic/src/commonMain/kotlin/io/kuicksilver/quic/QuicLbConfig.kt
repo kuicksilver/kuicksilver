@@ -34,7 +34,8 @@ import io.kuicksilver.tls.LoadBalancerKey
  * @param nonceReservation Where the nonce counter of this key and nonce length (in clear: of this nonce length, with a
  * stored permutation secret) survives a restart; see [QuicLbNonceReservation]. Required: a configuration without one is
  * refused with IllegalArgumentException (the parameter keeps its default so that the refusal names the reason). Every
- * configuration that shares the nonce space must bring the same instance.
+ * configuration that shares the nonce space must bring the same instance, and no configuration of another nonce space may:
+ * an endpoint refuses an instance that the counter of another key or nonce length uses in this process.
  */
 @ExperimentalKuicksilverApi
 public class QuicLbConfig(
@@ -104,12 +105,19 @@ public class QuicLbConfig(
  * (draft-ietf-quic-load-balancers-21 section 9.6). With it, the nonce sequence is fixed (derived from the configuration key,
  * or in clear from [secret]), and the endpoint reserves nonces in blocks of [BLOCK]: it uses nonces only below the mark it
  * stored last, and stores the end of the next block once half of the current one is drawn; a new process starts at [load].
- * A crash skips the rest of a block, never reuses one. Every process that uses the nonce space must share the store (one
- * file per key, say), and only one process may use it at a time.
+ * A crash skips the rest of a block, never reuses one. Every process that uses the nonce space must share the store, and
+ * only one process may use it at a time. A nonce space is one key and one nonce length (in clear, one nonce length), and
+ * each has its own instance and its own store: one file per key and nonce length, say. A store shared by two spaces keeps
+ * one mark for two counters, so the lower one would take the mark of the other down.
  */
 @ExperimentalKuicksilverApi
 public interface QuicLbNonceReservation {
-    /** The mark stored last, or 0 when none: nonces below it may be in use already. Called once per process and nonce space. */
+    /**
+     * The mark stored last, or 0 when nothing was ever stored: nonces below it may be in use already. Called once per
+     * process and nonce space. A store that cannot be read must throw, never answer 0: the endpoint's build, or the
+     * [QuicEndpoint.updateLoadBalancer], then fails with that exception instead of using nonces again. A mark below 0 is
+     * refused with IllegalArgumentException.
+     */
     public fun load(): Long
 
     /**

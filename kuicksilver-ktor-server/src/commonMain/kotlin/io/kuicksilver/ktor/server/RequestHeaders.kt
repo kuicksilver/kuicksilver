@@ -44,9 +44,30 @@ internal fun webSocketUpgradeHeaders(
     val b = requestHeaders(fields, authority)
     b[HttpHeaders.Connection] = "Upgrade"
     b[HttpHeaders.Upgrade] = WEBSOCKET_PROTOCOL
+    joinWebSocketLists(b)
     b.remove(HttpHeaders.SecWebSocketKey)
     b.append(HttpHeaders.SecWebSocketKey, Base64.encode(Random.nextBytes(16)))
     return b.build()
+}
+
+/**
+ * The list fields of a WebSocket opening handshake, which "MAY appear multiple times in an HTTP request (which is
+ * logically the same as a single [one] that contains all values)" (RFC 6455 sections 11.3.2 and 11.3.4).
+ */
+private val WEBSOCKET_LIST_FIELDS = listOf(HttpHeaders.SecWebSocketExtensions, HttpHeaders.SecWebSocketProtocol)
+
+/** Whether [headers] has one of the [WEBSOCKET_LIST_FIELDS] more than once. */
+internal fun hasSplitWebSocketLists(headers: Headers): Boolean = WEBSOCKET_LIST_FIELDS.any { (headers.getAll(it)?.size ?: 0) > 1 }
+
+/**
+ * Joins each of the [WEBSOCKET_LIST_FIELDS] of an upgrade request that [b] has more than once into one, in order: Ktor's
+ * WebSocket plugin and its routes read the first field only.
+ */
+internal fun joinWebSocketLists(b: HeadersBuilder) {
+    for (name in WEBSOCKET_LIST_FIELDS) {
+        val values = b.getAll(name) ?: continue
+        if (values.size > 1) b[name] = values.joinToString(", ")
+    }
 }
 
 /**

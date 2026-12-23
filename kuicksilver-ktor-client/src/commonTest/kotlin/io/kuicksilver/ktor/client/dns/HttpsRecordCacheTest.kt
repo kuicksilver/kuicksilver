@@ -208,8 +208,20 @@ class HttpsRecordCacheTest {
         strict = true
         assertEquals(true, source.isSecure())
         assertEquals(false, HttpsRecordSource.ProtectedSystem { throw IllegalStateException("no network") }.isSecure())
+        // a cancellation of its own (a timeout inside it) is no cancellation of the request
+        assertEquals(false, HttpsRecordSource.ProtectedSystem { throw kotlinx.coroutines.CancellationException("its own") }.isSecure())
         assertEquals(false, HttpsRecordSource.System.isSecure())
         assertEquals(true, HttpsRecordSource.Exchange(secure = true) { it }.isSecure())
+    }
+
+    /** A platform that cannot ask its resolver for HTTPS records has no lookup, which is not one that failed. */
+    @Test fun negative_theSystemSourcesHaveNoLookupWhereThePlatformCannotAsk() {
+        for (asks in listOf(true, false)) {
+            assertEquals(asks, HttpsRecordSource.System.lookup(1.seconds, asks) != null, "$asks")
+            assertEquals(asks, HttpsRecordSource.ProtectedSystem { true }.lookup(1.seconds, asks) != null, "$asks")
+            assertNotNull(HttpsRecordSource.Exchange { it }.lookup(1.seconds, asks), "the application's own")
+            assertEquals(null, HttpsRecordSource.Off.lookup(1.seconds, asks))
+        }
     }
 
     @Test fun negative_exchangeThatFailsOrAnswersAnotherQuestionIsAFailedLookup() =

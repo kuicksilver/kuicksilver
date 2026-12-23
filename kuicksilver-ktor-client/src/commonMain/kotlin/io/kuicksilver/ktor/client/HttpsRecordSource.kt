@@ -29,9 +29,8 @@ public sealed interface HttpsRecordSource {
 
     /**
      * The operating system's resolver, so the lookups follow the system's DNS settings (Private DNS on Android, the
-     * scoped resolvers of macOS and iOS). Android asks `DnsResolver.rawQuery` from API 29; below API 29, and on platforms
-     * where the system resolver cannot be asked for HTTPS records yet, every lookup counts as failed and requests behave as
-     * with [Off] (docs/guide/ktor.md lists the platforms).
+     * scoped resolvers of macOS and iOS). Android asks `DnsResolver.rawQuery` from API 29; below API 29 the system resolver
+     * cannot be asked for HTTPS records, so nothing is looked up and requests behave as with [Off].
      */
     public data object System : HttpsRecordSource
 
@@ -40,7 +39,8 @@ public sealed interface HttpsRecordSource {
      * says so: then a failed lookup abandons the request (RFC 9460 section 3.1), as with `Exchange(secure = true)`.
      * Called once per request, on the call's coroutine; it must be quick, and one that throws counts as false. On Android
      * `HttpsRecordSource.followingPrivateDns(connectivity)` builds one that reports Android's strict Private DNS (DNS over
-     * TLS with a configured server). On Apple platforms, Linux and Windows no public API tells whether the system's DNS is
+     * TLS with a configured server); below API 29, where [System] looks nothing up, there is nothing to protect either: the
+     * check is not called and no request is abandoned. On Apple platforms, Linux and Windows no public API tells whether the system's DNS is
      * encrypted: give a check of your own (an MDM profile you deploy, say) or use [System].
      */
     public class ProtectedSystem(
@@ -110,6 +110,12 @@ internal expect suspend fun platformHttpsQuery(
 ): DnsAnswer?
 
 /**
+ * Whether this platform has a way to ask the system resolver for HTTPS records at all: false only on Android below API 29.
+ * Without one there is no lookup, which is not a lookup that failed ([lookup]).
+ */
+internal expect val platformAsksHttpsRecords: Boolean
+
+/**
  * Whether this source's queries are private (RFC 9460 section 3.2, "appropriate privacy properties"): only then are HTTPS
  * records asked for while a proxy is in use. Only an [HttpsRecordSource.Exchange] that says so: the system resolver, even
  * [HttpsRecordSource.ProtectedSystem]'s encrypted one, gets the names outside the proxy.
@@ -137,10 +143,8 @@ internal fun HttpsRecordSource.isSecure(): Boolean =
         is HttpsRecordSource.ProtectedSystem -> {
             try {
                 isProtected()
-            } catch (e: CancellationException) {
-                throw e
             } catch (_: Exception) {
-                false
+                false // a CancellationException too: it is the check's own, which does not run in the request's coroutine
             }
         }
 
@@ -150,7 +154,12 @@ internal fun HttpsRecordSource.isSecure(): Boolean =
     }
 
 /**
- * The lookup function of this source, or null for [HttpsRecordSource.Off]: null from it is a failed lookup.
+ * The lookup function of this source, or null when there is none: null from the function is a failed lookup.
+ *
+ * There is none for [HttpsRecordSource.Off], nor for the system's resolver where the platform cannot ask it for HTTPS
+ * records ([systemAsks]). RFC 9460 section 3.1 has a client with protected DNS abandon a service whose "SVCB resolution
+ * fails due to an authentication error, SERVFAIL response, transport error, or timeout"; a query nobody can make is none of
+ * these, and counted as one it would abandon every request of [HttpsRecordSource.ProtectedSystem].
  *
  * A localhost name (`localhost`, a name under it, `_8443._https.localhost`) is answered "no records" here and never sent
  * to the system's resolver or the exchange. RFC 6761 section 6.3: name resolution APIs and libraries "SHOULD always
@@ -159,14 +168,21 @@ internal fun HttpsRecordSource.isSecure(): Boolean =
  * (`resolveFamily`).
  */
 @OptIn(ExperimentalKuicksilverApi::class, InternalKuicksilverApi::class)
-internal fun HttpsRecordSource.lookup(timeout: Duration): (suspend (String) -> DnsAnswer?)? =
+internal fun HttpsRecordSource.lookup(
+    timeout: Duration,
+    systemAsks: Boolean = platformAsksHttpsRecords,
+): (suspend (String) -> DnsAnswer?)? =
     when (this) {
         HttpsRecordSource.Off -> {
             null
         }
 
         HttpsRecordSource.System, is HttpsRecordSource.ProtectedSystem -> {
-            { name -> if (isLocalhostName(name)) DnsAnswer(emptyList()) else platformHttpsQuery(name, timeout) }
+            if (systemAsks) {
+                { name -> if (isLocalhostName(name)) DnsAnswer(emptyList()) else platformHttpsQuery(name, timeout) }
+            } else {
+                null
+            }
         }
 
         is HttpsRecordSource.Exchange -> {

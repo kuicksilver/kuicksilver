@@ -335,7 +335,7 @@ internal class EndpointNet(
 
     /** The preferred-address socket goes down (the endpoint runtime's `dropPreferred`). */
     fun preferredDown() {
-        for (c in server.connections().toList()) c.preferredSocketDown()
+        for (c in server.connections().toList()) c.preferredSocketDown(now)
         preferredUnreachable = true
     }
 
@@ -418,7 +418,7 @@ internal class EndpointNet(
         while (true) {
             val e = c.nextEvent() ?: break
             into += e
-            if (e is ConnectionEvent.VerifyRequested) c.resumeVerify(runBlocking { e.session.verifyPeer(e.chain) })
+            if (e is ConnectionEvent.VerifyRequested) c.resumeVerify(runBlocking { e.session.verifyPeer(e.chain) }, now)
         }
     }
 

@@ -233,7 +233,7 @@ internal class SharedBottleneck(
         var done = false
         while (true) {
             val e = core.nextEvent() ?: break
-            if (e is ConnectionEvent.VerifyRequested) core.resumeVerify(runBlocking { e.session.verifyPeer(e.chain) })
+            if (e is ConnectionEvent.VerifyRequested) core.resumeVerify(runBlocking { e.session.verifyPeer(e.chain) }, now)
             if (e is ConnectionEvent.HandshakeCompleted) done = true
         }
         return done

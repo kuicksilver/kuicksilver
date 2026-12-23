@@ -22,6 +22,16 @@ class KslSmokeTest {
 
     @Test fun abiVersionMatches() = assertEquals(KSL_ABI_VERSION, Ksl.abiVersion())
 
+    /** The boot clock through the bindings: there, and never going back. */
+    @Test fun theBootClockGoesOn() {
+        var last = BootClock.nanos()
+        repeat(1_000) {
+            val now = BootClock.nanos()
+            assertTrue(now >= last, "$now after $last")
+            last = now
+        }
+    }
+
     /** `ksl_live_objects` through the bindings: a context and a key handle count while they live (the soak sampler reads these). */
     @Test fun liveObjectsCountContextsAndKeys() {
         val before = Ksl.liveObjects()

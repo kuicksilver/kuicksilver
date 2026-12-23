@@ -160,7 +160,7 @@ class ServerH3CallLifecycleTest {
                     }
                 }
                 withTimeout(10.seconds) { ended.causes.first { it.size >= held } }
-                assertEquals(emptyList(), log.lines, "a cancelled call is not a server error")
+                assertEquals(emptyList(), log.callLines, "a cancelled call is not a server error")
                 val causes = ended.causes.value.take(held)
                 assertTrue(causes.all { it != null }, "each held call still ends with its cancellation as the cause: $causes")
             } finally {

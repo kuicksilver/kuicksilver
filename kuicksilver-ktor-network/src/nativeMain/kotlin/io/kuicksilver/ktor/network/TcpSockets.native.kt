@@ -172,7 +172,7 @@ internal const val LAST_CLOSE_THREADS = 64
 
 /**
  * Where the last reference of a socket that never connected is closed ([NativeTcpSocket.actualClose]): off any selector,
- * and on threads of its own, not among the 64 of [Dispatchers.IO] the read and write loops of every socket run on (a
+ * and on threads of its own, not among the 64 the read and write loops of every socket run on ([TcpThreads.loops]; a
  * view of [Dispatchers.IO] with its own limit takes its threads from the same pool, but not from that budget). Sixty-four
  * connects given up at once (the parallel requests of a client whose connect timeout fires for all of them) would
  * otherwise hold every one of those threads for the length of the kernel's wait, and no socket of the process would
@@ -407,7 +407,12 @@ internal class NativeTcpServerSocket(
                     throw IOException("Accept failed", e)
                 }
             if (fd == null) {
-                selector.select(this, SelectInterest.ACCEPT)
+                try {
+                    selector.select(this, SelectInterest.ACCEPT)
+                } catch (e: SelectorClosedException) {
+                    close() // no accept could ever wait again: as on the JVM
+                    throw e
+                }
                 continue
             }
             val socket =
@@ -507,6 +512,12 @@ internal class NativeTcpSocket(
     /** Set once the connection ends with a reset ([reset]): no shutdown may then send a FIN ahead of it. */
     private val resetFlag = AtomicBoolean(false)
 
+    /**
+     * The application ended its output and the write loop sent all of it: only then does the connection end with a FIN. A
+     * write loop that ended any other way (failed, cancelled, never started) leaves a cut stream, which ends with a reset.
+     */
+    @Volatile private var outputEnded = false
+
     /** Bytes the kernel has taken from the write loop ([bytesSent]): the progress of a drain. */
     val bytesWritten = AtomicLong(0L)
     private val actualCloseFlag = AtomicBoolean(false)
@@ -579,7 +590,7 @@ internal class NativeTcpSocket(
                 val bound = closeTimeout
                 // bounded, as on the JVM: a peer that stops reading would hold the drain, and with it the descriptor, as long
                 // as it likes. Past the bound the write loop is cancelled: what is unsent in the application's channel is
-                // dropped, and the socket closes as after any writer
+                // dropped, and the connection ends with a reset, as after any output that was cut
                 if (drain != null) {
                     if (bound == null) {
                         drain.join()
@@ -636,8 +647,8 @@ internal class NativeTcpSocket(
     /**
      * Ends the connection with a reset: `SO_LINGER` 0, then closed with the loops cancelled and no shutdown, so the
      * descriptor's close sends a reset instead of a FIN and the kernel drops what was unsent. The peer sees an error, not
-     * the end of a stream that was cut. A failed write loop ends by itself with its failure ([cancelWriteLoop] false): a
-     * cancellation would hide that failure from the application's channel. Nothing is set on a descriptor the socket has
+     * the end of a stream that was cut. A write loop that failed or was cancelled ends by itself ([cancelWriteLoop] false):
+     * a cancellation would hide a failure from the application's channel. Nothing is set on a descriptor the socket has
      * already released (its number may belong to another socket by now). Returns why `SO_LINGER` 0 could not be set, if
      * it could not: the socket is closed all the same.
      */
@@ -711,14 +722,15 @@ internal class NativeTcpSocket(
         return j
     }
 
-    // started unconfined, so the loop's own failure handling is in place before a close can cancel it; it reads on IO
+    // started unconfined, so the loop's own failure handling is in place before a close can cancel it; it reads on
+    // [TcpThreads.loops]
     private fun readLoop(user: ByteChannel): WriterJob =
         writer(Dispatchers.Unconfined, user) {
             val buffer = ByteArray(IO_BUFFER)
             var atEnd = false
             val data = ReadWait(this)
             try {
-                withContext(Dispatchers.IO) {
+                withContext(TcpThreads.loops) {
                     while (!channel.isClosedForWrite) {
                         val n =
                             try {
@@ -775,7 +787,7 @@ internal class NativeTcpSocket(
         }
 
     private fun writeLoop(user: ByteChannel): ReaderJob =
-        reader(Dispatchers.IO, user) {
+        reader(TcpThreads.loops, user) {
             val room = RoomWait(this)
             try {
                 val buffer = ByteArray(IO_BUFFER)
@@ -801,6 +813,9 @@ internal class NativeTcpSocket(
                     }
                 }
                 channel.closedCause?.let { throw it }
+                // the end of the output, while this loop still holds the descriptor
+                outputEnded = true
+                if (!resetFlag.load() && !aborted) tcpShutdown(descriptor, TCP_SHUT_WR)
             } catch (e: Throwable) {
                 // a send error, or the application's channel failed (a handler that threw mid-response): the stream is cut,
                 // and a FIN would end it as if complete (a peer reading a close-delimited body to the end would take the cut
@@ -825,7 +840,9 @@ internal class NativeTcpSocket(
             } finally {
                 room.cancel()
             }
-        }.apply { invokeOnCompletion { if (!resetFlag.load() && !aborted) tcpShutdown(descriptor, TCP_SHUT_WR) } }
+            // cancelled, also before it started, by the socket's job, a close past its bound or the application (whose channel
+            // may end with a cancellation): the stream is cut as after a failure, which has reset the connection already
+        }.apply { invokeOnCompletion { if (!outputEnded) reset(cancelWriteLoop = false) } }
 
     /**
      * The read loop's wait for data: a READ select, given up after [readRecheck] (when set) so the loop tries the receive
@@ -889,9 +906,10 @@ internal class NativeTcpSocket(
      * send again, which fails on a connection the peer has reset; and failed at once when the read loop finds the
      * connection [lost]. Without the bound, a writer on Windows waited for ever on a reset connection: ktor-network's
      * selector there (`WSAEventSelect`) waits for `FD_WRITE`, which a reset never brings (it is reported as `FD_CLOSE`,
-     * once), where `poll`/`select` on POSIX report a reset socket as writable. The select outlives a wait that gave up and
-     * serves the next one, so a peer that reads nothing for long leaves one select behind, not one per recheck. Internal for
-     * the tests.
+     * once), where `poll`/`select` on POSIX report a reset socket as writable. The engines' [PollSelector] ends the wait at
+     * an error of the socket on Windows too; a reset reported as a mere hang-up is still found by the bound. The select
+     * outlives a wait that gave up and serves the next one, so a peer that reads nothing for long leaves one select behind,
+     * not one per recheck. Internal for the tests.
      */
     internal inner class RoomWait(
         private val scope: CoroutineScope,
@@ -938,7 +956,10 @@ internal class NativeTcpSocket(
         // once the selector closed its own ([closeLastReference]).
         val spare = if (local == null) tcpDupForClose(descriptor) else null
         return try {
-            if (!resetFlag.load() && !aborted) tcpShutdown(descriptor, TCP_SHUT_RDWR)
+            if (!resetFlag.load() && !aborted) {
+                // the loops' end and this close can run before the write loop's own handler asks for the reset
+                if (readerJob.load() != null && !outputEnded) tcpLingerZero(descriptor) else tcpShutdown(descriptor, TCP_SHUT_RDWR)
+            }
             null
         } catch (cause: Throwable) {
             cause

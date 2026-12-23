@@ -158,6 +158,7 @@ struct ksl_ssl {
     size_t
         pending_write_len; /* a copy of the bytes of the write ksl_tcp_write left pending in OpenSSL (WANT_WRITE), for ksl_tcp_abort */
     int pending_write_unkept; /* such a write is pending but its copy could not be made (malloc failed) */
+    int close_notify_sent;    /* ksl_tcp_shutdown queued our close_notify: no message of ours follows it */
     SSL_SESSION *new_sessions[KSL_CLIENT_TICKETS];
     int new_sessions_n;           /* client: tickets not yet handed out by ksl_ssl_get1_session, oldest first */
     SSL_SESSION *offered_session; /* client: the session set by ksl_ssl_set_session (a reference), for own_alpn */
@@ -173,6 +174,7 @@ struct ksl_ssl {
     int nst_early_data; /* client: the NewSessionTicket just read carried early_data (ksl_msg_cb), for new_session_cb */
     int server_hello_ems,
         ems_refused; /* client: the ServerHello carried extended_master_secret; the handshake was refused for its lack (RFC 7627 section 5.2) */
+    int server_hello; /* a ServerHello that is no HelloRetryRequest was written or read (ksl_msg_cb): the handshake keys follow it */
     uint64_t records_sent,
         key_update_records; /* records written under the current key; the bound for a KeyUpdate (ksl_tcp_write) */
     int app_keys_out;       /* our application keys are in use (ksl_msg_cb): records count from here */
@@ -237,6 +239,7 @@ uint32_t ksl_pack_openssl_error(unsigned long e);
 void ksl_ctx_set_error(ksl_ctx *c, uint32_t fallback, const char *msg);
 void ksl_ssl_set_error(ksl_ssl *s, uint32_t fallback, const char *msg);
 int ksl_ssl_fail(ksl_ssl *s, uint32_t code, const char *msg); /* records, marks fatal, returns KSL_ERROR */
+int ksl_ssl_get_error(ksl_ssl *s, int r); /* SSL_get_error; ZERO_RETURN for every close_notify (ksl_ssl.c) */
 
 /* event queue (ksl_quic.c) */
 ksl_event *ksl_push_event(ksl_ssl *s, int type, const uint8_t *copy_from, size_t len);
@@ -271,6 +274,7 @@ int ksl_client_hello_sni(SSL *ssl, const unsigned char **name,
                          size_t *len); /* during the ClientHello: its host_name, if any */
 /* RFC 9846 section 4.7.3: "sending implementations MUST NOT allow the epoch -- and hence the number of key updates -- to exceed 2^48-1" */
 #define KSL_MAX_KEY_UPDATES ((UINT64_C(1) << 48) - 1)
+int ksl_tcp_record_limit_near(ksl_ssl *s); /* ksl_tcp.c: KSL_GET_RECORD_LIMIT_NEAR */
 int ksl_cert_compressors(void); /* ksl_ctx.c: bit 0 zlib, bit 1 brotli compress here (KSL_GET_CERT_COMPRESSORS) */
 void ksl_msg_cb(int write_p, int version, int content_type, const void *buf, size_t len, SSL *ssl,
                 void *arg); /* a TCP client's handshake messages (ksl_ssl.c) */

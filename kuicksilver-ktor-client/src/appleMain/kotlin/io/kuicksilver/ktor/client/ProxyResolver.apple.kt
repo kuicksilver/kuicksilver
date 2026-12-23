@@ -6,6 +6,8 @@ package io.kuicksilver.ktor.client
 
 import io.ktor.http.Url
 import io.ktor.http.isSecure
+import io.kuicksilver.ktor.client.pac.PacRunner
+import io.kuicksilver.ktor.client.pac.PacScripts
 import io.kuicksilver.ktor.client.pac.evaluatePac
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -44,6 +46,11 @@ internal actual val platformSystemProxyResolver: ProxyResolver = AppleSystemProx
  * [PAC_TIMEOUT_MILLIS]; a script that fails is skipped with a warning. The system calls run on [Dispatchers.IO].
  */
 internal object AppleSystemProxyResolver : WarningProxyResolver {
+    override suspend fun onNetworkChanged() {
+        PacScripts.onNetworkChanged()
+        PacRunner.onNetworkChanged()
+    }
+
     override suspend fun proxyFor(
         url: Url,
         warn: (String) -> Unit,

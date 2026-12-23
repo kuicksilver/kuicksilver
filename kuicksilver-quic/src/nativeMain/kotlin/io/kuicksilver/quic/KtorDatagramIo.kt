@@ -13,8 +13,6 @@ import io.ktor.utils.io.errors.PosixException
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.LeakRegistry
 import io.kuicksilver.native.toByteArray
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -209,7 +207,7 @@ internal class KtorDatagramIo private constructor(
             // the selector's loop runs as a child of selectorJob: close() only asks it to end, and the loop closes its wakeup
             // pipe on its way out, so a refused bind joins the job to return with nothing of it left open
             val selectorJob = Job()
-            val selector = SelectorManager(Dispatchers.IO + selectorJob)
+            val selector = SelectorManager(UdpThreads.ofOneSelector() + selectorJob)
             val s =
                 try {
                     aSocket(selector).udp().bind(local)
@@ -221,7 +219,7 @@ internal class KtorDatagramIo private constructor(
                     selectorJob.invokeOnCompletion { refusedSelectorsRunning.decrementAndFetch() }
                     selector.close()
                     selectorJob.complete()
-                    // bounded: a starved Dispatchers.IO must not hold a refused bind for good; past it the loop still
+                    // bounded: a starved thread pool must not hold a refused bind for good; past it the loop still
                     // closes the pipe once it runs, as before
                     withContext(NonCancellable) { withTimeoutOrNull(SELECTOR_CLOSE_WAIT) { selectorJob.join() } }
                     throw e

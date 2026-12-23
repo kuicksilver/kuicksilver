@@ -47,22 +47,18 @@ internal object FieldValidator {
     }
 
     /**
-     * null when [v] has no control character other than HTAB (NUL, CR, LF, 0x01-0x1F, 0x7F), no leading or trailing
-     * whitespace and no character above U+00FF, else the reason: RFC 9114 section 10.3 makes a character outside the RFC
-     * 9110 section 5.5 field-value grammar malformed. Field values are octets (ISO-8859-1 on the wire): a wider char would
-     * be truncated to its low byte, and U+010A would become a raw LF.
+     * null when [v] has no control character other than HTAB (NUL, CR, LF, 0x01-0x1F, 0x7F) and no leading or trailing
+     * whitespace, else the reason: RFC 9114 section 10.3 makes a character outside the RFC 9110 section 5.5 field-value
+     * grammar malformed. A character outside ASCII is obs-text there: allowed, and sent as UTF-8 ([fieldOctets]), which an
+     * unpaired surrogate has not.
      */
     fun checkValue(v: String): String? {
         for (c in v) {
             if ((c < ' ' && c != '\t') || c == '\u007F') {
                 return "control character 0x${c.code.toString(16).padStart(2, '0')} in field value"
             }
-            if (c.code >
-                0xFF
-            ) {
-                return "character U+${c.code.toString(16).uppercase()} outside ISO-8859-1 in field value"
-            }
         }
+        if (v.hasUnpairedSurrogate()) return "an unpaired surrogate in field value"
         if (v.isNotEmpty() &&
             (v.first() == ' ' || v.first() == '\t' || v.last() == ' ' || v.last() == '\t')
         ) {
@@ -70,6 +66,13 @@ internal object FieldValidator {
         }
         return null
     }
+
+    /**
+     * null when [v] is a valid value of a pseudo-header field, else the reason: [checkValue], and nothing above U+00FF. The
+     * control data is not text the application chose (a path is percent-encoded): no octets are made of a wider character.
+     */
+    fun checkPseudoValue(v: String): String? =
+        checkValue(v) ?: v.firstOrNull { it.code > 0xFF }?.let { "character U+${it.code.toString(16).uppercase()} in field value" }
 
     private const val SUB_DELIMS = "!$&'()*+,;="
 
@@ -105,8 +108,8 @@ internal object FieldValidator {
 
     /**
      * What is inside the brackets of an IP-literal (RFC 3986 section 3.2.2): IPvFuture (`v` 1*HEXDIG "." 1*(unreserved /
-     * sub-delims / ":")), or IPv6 written with hex digits, ":" and "." (its finer grammar is left to whoever parses it),
-     * with an optional RFC 6874 zone `%25` 1*(unreserved / pct-encoded).
+     * sub-delims / ":")), or an IPv6address, without a zone: RFC 9844 obsoletes RFC 6874, which had added one to this
+     * syntax, and a zone means nothing on another host (RFC 4007 section 6).
      */
     private fun isIpLiteralBody(s: String): Boolean {
         if (s.startsWith('v') || s.startsWith('V')) {
@@ -115,20 +118,14 @@ internal object FieldValidator {
             val rest = s.substring(dot + 1)
             return rest.isNotEmpty() && rest.all { isUnreservedOrSubDelim(it) || it == ':' }
         }
-        val zone = s.indexOf('%')
-        val address = if (zone < 0) s else s.substring(0, zone)
-        if (':' !in address || !address.all { isHex(it) || it == ':' || it == '.' }) return false
-        if (zone < 0) return true
-        val id = s.substring(zone)
-        return id.startsWith("%25") && id.length > 3 && isRegName(id.substring(3), colon = false) &&
-            id.substring(3).none { it in SUB_DELIMS }
+        return UdpHost.parseIpv6(s) != null
     }
 
     /**
      * null when [a] is an RFC 3986 authority, `[ userinfo "@" ] host [ ":" port ]` (section 3.2), else the reason. This is
      * the syntax `:authority` and `host` carry (RFC 9114 section 4.3.1, RFC 9110 section 7.2): a path, query, fragment,
      * whitespace or quote in them is malformed, and engines that map them to an HTTP/1.1 `Host` see only values HTTP/1.1
-     * accepts. The port is at most five digits up to 65535; [userinfo] says whether the scheme allows userinfo, and
+     * accepts. The port is `*DIGIT` (RFC 3986 section 3.2.3) up to 65535, leading zeros allowed; [userinfo] says whether the scheme allows userinfo, and
      * [hostRequired] whether the host may be empty (it may not for http and https, RFC 9110 section 4.2.1), and
      * [portRequired] whether a port from 1 to 65535 must follow it (the authority-form of CONNECT, RFC 9110 section 9.3.6).
      */
@@ -157,8 +154,10 @@ internal object FieldValidator {
         if (hostEnd == a.length) return if (portRequired) "no port" else null
         if (a[hostEnd] != ':') return "invalid character after the host"
         val port = a.substring(hostEnd + 1)
-        if (port.length > 5 || !port.all { it in '0'..'9' } || (port.isNotEmpty() && port.toInt() > 65_535)) return "invalid port"
-        if (portRequired && (port.isEmpty() || port.toInt() == 0)) return "no port"
+        if (!port.all { it in '0'..'9' }) return "invalid port"
+        val significant = port.trimStart('0') // `port = *DIGIT` (RFC 3986 section 3.2.3): any number of zeros before it
+        if (significant.length > 5 || (significant.length == 5 && significant.toInt() > 65_535)) return "invalid port"
+        if (portRequired && significant.isEmpty()) return "no port"
         return null
     }
 
@@ -240,7 +239,7 @@ internal object PseudoHeaders {
                 if (regular.isNotEmpty()) throw MalformedMessage("pseudo-header $n after regular fields")
                 if (n !in REQUEST_PSEUDO) throw MalformedMessage("pseudo-header $n not allowed in a request")
                 if (n in pseudo) throw MalformedMessage("duplicate $n")
-                FieldValidator.checkValue(v)?.let { throw MalformedMessage("$it in $n") }
+                FieldValidator.checkPseudoValue(v)?.let { throw MalformedMessage("$it in $n") }
                 pseudo[n] = v
             } else {
                 FieldValidator.checkRegular(n, v, request = true)
@@ -321,7 +320,27 @@ internal object PseudoHeaders {
         return Request(method, scheme, authority ?: host, path, protocol, Http3Headers(FieldValidator.checkContentLength(regular)))
     }
 
-    fun parseResponse(fields: List<Pair<String, String>>): Pair<Int, Http3Headers> {
+    class Response(
+        /** 100..599: the [receivedStatus], or 500 for one outside it. */
+        val status: Int,
+        /** The three digits as the server sent them. */
+        val receivedStatus: Int,
+        val headers: Http3Headers,
+    )
+
+    /**
+     * A response's field section (RFC 9114 section 4.3.2). `:status` is three digits. A code outside 100..599 is invalid,
+     * and "A client that receives a response with an invalid status code SHOULD process the response as if it had a 5xx
+     * (Server Error) status code" (RFC 9110 section 15): a 500, a 0xx too, which is no interim response. [connect]: the request was a CONNECT, whose 2xx has no content:
+     * "A client MUST ignore any Content-Length or Transfer-Encoding header fields received in a successful response to
+     * CONNECT" (RFC 9110 section 9.3.6), so its content-length is not checked, and stays among the fields as received (where
+     * the Capsule Protocol runs it is a violation whatever it says, [CapsuleRules.violation]). A transfer-encoding is
+     * malformed there too: it is a connection-specific field, which HTTP/3 does not carry (section 4.2).
+     */
+    fun parseResponse(
+        fields: List<Pair<String, String>>,
+        connect: Boolean = false,
+    ): Response {
         var status: String? = null
         val regular = ArrayList<Pair<String, String>>()
         for ((n, v) in fields) {
@@ -337,9 +356,10 @@ internal object PseudoHeaders {
         }
         val s = status ?: throw MalformedMessage(":status missing")
         if (s.length != 3 || !s.all { it in '0'..'9' }) throw MalformedMessage("invalid :status '$s'")
-        val code = s.toInt()
-        if (code !in 100..599) throw MalformedMessage(":status $code out of range")
-        return code to Http3Headers(FieldValidator.checkContentLength(regular))
+        val received = s.toInt()
+        val code = if (received in 100..599) received else 500
+        val headers = Http3Headers(if (connect && code in 200..299) regular else FieldValidator.checkContentLength(regular))
+        return Response(code, received, headers)
     }
 
     fun parseTrailers(fields: List<Pair<String, String>>): Http3Headers {

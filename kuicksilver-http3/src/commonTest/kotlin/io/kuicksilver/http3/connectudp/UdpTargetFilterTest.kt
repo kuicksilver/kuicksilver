@@ -118,6 +118,50 @@ class UdpTargetFilterTest {
         }
     }
 
+    /** Section 7: an excluded IPv4 address is refused in every form the packet still reaches it by. */
+    @Test fun negative_anExcludedIpv4AddressIsRefusedInEveryEmbeddedForm() {
+        val own = UdpTargetFilter.PublicOnly and UdpTargetFilter.excluding("8.8.4.4", "2606:4700::/32")
+        for (ip in listOf("8.8.4.4", "::ffff:8.8.4.4", "64:ff9b::808:404", "2002:808:404::1", "2002:808:404:ffff::")) {
+            assertFalse(own.allows("a", bytes(ip), 443), "$ip passed")
+        }
+        // the neighbours, and an IPv6 address that only looks similar, are not excluded
+        for (ip in listOf("8.8.4.5", "64:ff9b::808:405", "2002:808:405::1", "2a00:1450::808:404")) {
+            assertTrue(own.allows("a", bytes(ip), 443), "$ip refused")
+        }
+        // an IPv6 prefix excludes as before
+        assertFalse(own.allows("a", bytes("2606:4700::1111"), 443))
+        assertTrue(own.allows("a", bytes("2606:4701::1111"), 443))
+        // an excluded translation prefix covers its own form, not the IPv4 address itself
+        val noNat64 = UdpTargetFilter.excluding("64:ff9b::/96")
+        assertFalse(noNat64.allows("a", bytes("64:ff9b::808:404"), 443))
+        assertTrue(noNat64.allows("a", bytes("8.8.4.4"), 443))
+        // all of IPv4 excluded: its embedded forms too, native IPv6 not
+        val noV4 = UdpTargetFilter.excluding("0.0.0.0/0")
+        for (ip in listOf("1.1.1.1", "64:ff9b::101:101", "2002:101:101::1")) assertFalse(noV4.allows("a", bytes(ip), 443), ip)
+        assertTrue(noV4.allows("a", bytes("2a00:1450::1"), 443))
+        // nothing excluded, nothing refused
+        assertTrue(UdpTargetFilter.excluding().allows("a", bytes("64:ff9b::808:404"), 443))
+    }
+
+    /** An IPv4-mapped prefix names IPv4 addresses, which a proxy hands the filter in their 4 bytes. */
+    @Test fun aMappedPrefixIsItsIpv4Prefix() {
+        val own = UdpTargetFilter.excluding("::ffff:8.8.4.0/120")
+        assertFalse(own.allows("a", bytes("8.8.4.4"), 443))
+        assertFalse(own.allows("a", bytes("::ffff:8.8.4.4"), 443))
+        assertTrue(own.allows("a", bytes("8.8.5.4"), 443))
+        val only = UdpTargetFilter.addresses("::ffff:0:0/96")
+        assertTrue(only.allows("a", bytes("8.8.4.4"), 443))
+        assertFalse(only.allows("a", bytes("2a00:1450::1"), 443))
+    }
+
+    /** An allow-list stays literal: an IPv4 prefix does not let the translated forms of its addresses through. */
+    @Test fun negative_anAllowedIpv4PrefixDoesNotAllowTranslatedForms() {
+        val only = UdpTargetFilter.addresses("8.8.4.4")
+        assertTrue(only.allows("a", bytes("::ffff:8.8.4.4"), 443))
+        assertFalse(only.allows("a", bytes("64:ff9b::808:404"), 443))
+        assertFalse(only.allows("a", bytes("2002:808:404::1"), 443))
+    }
+
     @Test fun negative_configRefusesAnIdleTimeoutBelowTwoMinutesAndBadValues() {
         assertFailsWith<IllegalArgumentException> { UdpProxyConfig(idleTimeout = 119.seconds) }
         assertFailsWith<IllegalArgumentException> { UdpProxyConfig(socketOpenTimeout = kotlin.time.Duration.ZERO) }

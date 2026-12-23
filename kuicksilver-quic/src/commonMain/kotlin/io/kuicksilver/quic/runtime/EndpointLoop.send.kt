@@ -29,11 +29,9 @@ import io.kuicksilver.quic.ipFamilyOf
 import io.kuicksilver.quic.runtime.EndpointLoop.Companion.FLUSH_ROUNDS
 import io.kuicksilver.quic.sameIpAs
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 
 // Sending: the flush of every connection that has something to write, and what a send error or a full socket does to the datagram.
@@ -89,29 +87,27 @@ private suspend fun EndpointLoop.sendOrLose(
     target: DatagramIo,
     batch: PacketBatch,
     rt: ConnectionRuntime?,
-) {
-    val ctx = currentCoroutineContext()
-    sendOrLoseWith(target, batch, rt, ctx) { full -> if (full) target.trySend(batch) else target.send(batch) }
-}
+) = sendOrLoseWith(target, batch, rt) { full -> if (full) target.trySend(batch) else target.send(batch) }
 
 /** [sendOrLose]'s body; [send] sends [batch] on [target] (`trySend` once the socket refused part of a batch in this flush). */
 private inline fun EndpointLoop.sendOrLoseWith(
     target: DatagramIo,
     batch: PacketBatch,
     rt: ConnectionRuntime?,
-    ctx: CoroutineContext,
     send: (full: Boolean) -> Int,
 ) {
     var counted = 0
+    var withoutDf = emptyList<io.ktor.network.sockets.InetSocketAddress>()
     val lost =
         if (isDefunct(target)) {
             batch.count // a lost socket is not written again: its paths wait for a move to a new one
         } else {
             try {
+                withoutDf = skipSlotsWithoutDf(target, batch, copy)
                 // a socket that already refused part of a batch in this flush (after its one wait for room) is not waited on
                 // again: the flush holds flushLock, so each wait would stall ACKs and timers of every other connection
                 val full = isFullThisFlush(target)
-                val sent = send(full).coerceIn(0, batch.count)
+                val sent = if (batch.count == 0) 0 else send(full).coerceIn(0, batch.count)
                 // a datagram of this batch the kernel refused as too large: a DPLPMTUD hint (RFC 8899 section 4.6). Taken after
                 // every batch, stateless ones (rt null) too, so a refusal is never charged to the next connection's batch
                 if (target is NonSuspendingSend) {
@@ -133,10 +129,6 @@ private inline fun EndpointLoop.sendOrLoseWith(
                 observer.datagramsSent += sent
                 counted = sent
                 batch.count - sent
-            } catch (e: CancellationException) {
-                ctx.ensureActive() // else a DatagramIo's own failure: a lost batch
-                sendFailures++
-                batch.count
             } catch (e: QuicException.DontFragmentUnavailable) {
                 // no DF for this destination's address family: nothing goes out without it, the connection has no viable path
                 sendFailures++
@@ -152,35 +144,76 @@ private inline fun EndpointLoop.sendOrLoseWith(
                 if (target !== io || clientOnly) socketLost(target, e)
                 batch.count
             } catch (e: Throwable) {
+                // a CancellationException too: a flush is not cancelled ([flush]), so it is the socket's own failure
                 sendFailures++
                 batch.count
             } finally {
                 // slots the socket skipped for want of DF towards their family (no QUIC without DF): not sent, and their path
                 // fails (it closes, or the connection ends, so their packets leave loss and congestion state with it). Taken
                 // even when the send threw part-way through the batch: they are this batch's, never the next one's
-                val skipped = takeDfRefusals(target, rt)
-                if (skipped > 0) {
-                    observer.datagramsSkippedNoDf += skipped
-                    observer.datagramsSent -= minOf(skipped, counted)
+                val refused = (target as? DfFamilyRestricted)?.takeDfRefusals().orEmpty()
+                if (refused.isNotEmpty()) {
+                    reportWithoutDf(refused, target, rt)
+                    observer.datagramsSkippedNoDf += refused.size
+                    observer.datagramsSent -= minOf(refused.size, counted) // the socket answered for them as if sent
+                }
+                if (withoutDf.isNotEmpty()) {
+                    reportWithoutDf(withoutDf, target, rt)
+                    observer.datagramsSkippedNoDf += withoutDf.size
                 }
             }
         }
     if (lost > 0) lose(lost, rt)
 }
 
-/** The destinations [target] skipped for want of DF in its latest send, reported to [rt]; returns how many. */
-private fun takeDfRefusals(
+/** The destinations [refused] by [target] for want of DF in its latest send, or kept from it, reported to [rt]. */
+private fun reportWithoutDf(
+    refused: List<io.ktor.network.sockets.InetSocketAddress>,
     target: DatagramIo,
     rt: ConnectionRuntime?,
-): Int {
-    if (target !is DfFamilyRestricted) return 0
-    val refused = target.takeDfRefusals()
+) {
     for (to in refused) {
         val family = ipFamilyOf(to)
         val e = QuicException.DontFragmentUnavailable(family, "this socket has no DF for ${family?.label ?: to}")
         rt?.onDontFragmentUnavailable(e, target, to)
     }
-    return refused.size
+}
+
+/**
+ * Takes the slots of [batch] for the family [target] has no DF for ([DatagramIo.noDontFragmentFamily]) out of it, before the
+ * send: an application's own socket only names the family (RFC 9000 section 14: "UDP datagrams MUST NOT be fragmented at the
+ * IP layer"). Not for a socket of the library, which skips and reports them itself ([DfFamilyRestricted]). The other slots
+ * keep their order. Returns the destinations of those taken out.
+ */
+internal fun skipSlotsWithoutDf(
+    target: DatagramIo,
+    batch: PacketBatch,
+    scratch: ByteArray,
+): List<io.ktor.network.sockets.InetSocketAddress> {
+    val family = target.noDontFragmentFamily ?: return emptyList()
+    if ((target as? DfFamilyRestricted)?.noDfFamily != null) return emptyList()
+    val skipped = ArrayList<io.ktor.network.sockets.InetSocketAddress>()
+    var kept = 0
+    for (i in 0 until batch.count) {
+        val to = batch.address(i)
+        if (to != null && ipFamilyOf(to) == family) {
+            skipped += to
+            continue
+        }
+        if (kept != i) {
+            val n = batch.length(i)
+            batch.buffer(i).copyTo(scratch, 0, 0, n)
+            batch.buffer(kept).copyFrom(scratch, 0, 0, n)
+            batch.setLength(kept, n)
+            if (to != null) batch.setAddress(kept, to)
+            batch.setLocalAddress(kept, batch.localAddress(i))
+            batch.setEcn(kept, batch.ecn(i))
+            batch.setPath(kept, batch.path(i))
+        }
+        kept++
+    }
+    batch.count = kept
+    return skipped
 }
 
 /**
@@ -224,6 +257,11 @@ private fun EndpointLoop.isFullThisFlush(target: DatagramIo): Boolean {
  * only; [touched] joins the dirty list first. Runs on the loop's thread for every received batch, timer and application
  * write, so it allocates nothing on its own when it cannot suspend ([sendsNeverSuspend], the accelerated socket): then it
  * takes the lock without waiting and calls [flushBody] directly, and only the suspending path gets a coroutine frame.
+ *
+ * A flush works for every connection of the loop, whoever calls it: one that is on the dirty list may be on it for its
+ * timer, which left the heap for this flush ([timerTicks]). So the caller's cancellation never cuts it short: a call
+ * cancelled while it waits for its turn leaves [touched] on the dirty list and wakes the timer coroutine for it, and one
+ * that has its turn finishes the round first (a socket's wait for room, the only suspension, is short).
  */
 internal suspend fun EndpointLoop.flush(
     touched: ConnectionCore? = null,
@@ -231,46 +269,46 @@ internal suspend fun EndpointLoop.flush(
 ) {
     // the admission path's refusals of the batch just handled, to the listener (bounded by RefusalReports)
     core.refusals?.drain { remote, reason -> observer.refused(remote, reason) }
+    if (released) return // a coroutine resumed after the close job freed the batches
+    if (touched != null) core.markDirty(touched) // before any wait: a flush under way takes it in its next round
     if (sendsNeverSuspend() && flushLock.tryLock()) {
         try {
-            flushNow(touched, signalTimer, currentCoroutineContext())
+            flushNow(signalTimer)
         } finally {
             flushLock.unlock()
         }
         return
     }
-    flushSuspending(touched, signalTimer)
+    flushSuspending(signalTimer)
 }
 
 /** [flush] when no send can suspend; `flushLock` held. */
-private fun EndpointLoop.flushNow(
-    touched: ConnectionCore?,
-    signalTimer: Boolean,
-    ctx: CoroutineContext,
-) {
+private fun EndpointLoop.flushNow(signalTimer: Boolean) {
     flushBody(
-        touched,
         signalTimer,
-        ctx,
-        sendOut = { rt, out -> sendOutWith(rt, out) { t, b, r -> sendOrLoseWith(t, b, r, ctx) { t.trySend(b) } } },
-        sendStateless = { t, b -> sendOrLoseWith(t, b, null, ctx) { t.trySend(b) } },
+        sendOut = { rt, out -> sendOutWith(rt, out) { t, b, r -> sendOrLoseWith(t, b, r) { t.trySend(b) } } },
+        sendStateless = { t, b -> sendOrLoseWith(t, b, null) { t.trySend(b) } },
     )
 }
 
 /** [flush] through the lock, each send through [sendOrLose] (it may wait for room). */
-private suspend fun EndpointLoop.flushSuspending(
-    touched: ConnectionCore?,
-    signalTimer: Boolean,
-) {
-    flushLock.withLock {
-        val ctx = currentCoroutineContext()
-        flushBody(
-            touched,
-            signalTimer,
-            ctx,
-            sendOut = { rt, out -> sendOutWith(rt, out) { t, b, r -> sendOrLose(t, b, r) } },
-            sendStateless = { t, b -> sendOrLose(t, b, null) },
-        )
+private suspend fun EndpointLoop.flushSuspending(signalTimer: Boolean) {
+    try {
+        flushLock.lock()
+    } catch (e: CancellationException) {
+        wake.trySend(Unit) // the flush under way may be past its rounds: the timer coroutine's takes what is dirty
+        throw e
+    }
+    try {
+        withContext(NonCancellable) {
+            flushBody(
+                signalTimer,
+                sendOut = { rt, out -> sendOutWith(rt, out) { t, b, r -> sendOrLose(t, b, r) } },
+                sendStateless = { t, b -> sendOrLose(t, b, null) },
+            )
+        }
+    } finally {
+        flushLock.unlock()
     }
 }
 
@@ -313,17 +351,14 @@ private const val DUE_ROUNDS = 16
 /** How much later a connection whose deadline nothing serves is woken again ([rearmAfterFlush]). */
 private val STUCK_DEADLINE_DELAY: Duration = Duration.parse("1ms")
 
-/** What a flush does, with its two kinds of send passed in; `flushLock` held. */
+/** What a flush does, with its two kinds of send passed in; `flushLock` held, nothing cancels it. */
 private inline fun EndpointLoop.flushBody(
-    touched: ConnectionCore?,
     signalTimer: Boolean,
-    ctx: CoroutineContext,
     sendOut: (rt: ConnectionRuntime, out: PacketBatch) -> Unit,
     sendStateless: (target: DatagramIo, batch: PacketBatch) -> Unit,
 ) {
-    if (released) return // a coroutine resumed after the close job freed the batches
-    if (touched != null) core.markDirty(touched)
-    val now = now()
+    if (released) return // freed while this flush waited for the lock
+    val now = timeAwake()
     val dirty = core.dirtyConnections
     if (dirty.isEmpty() && !core.hasStateless) return
     val head = timers.peek()?.heapDeadline ?: TimeMark.NEVER
@@ -360,10 +395,10 @@ private inline fun EndpointLoop.flushBody(
                     if (c.state == ConnectionState.Draining) c.releaseCryptoIfDraining()
                     rt.tick()
                 } catch (e: Throwable) {
-                    // our own cancellation goes on; a CancellationException out of a callback is that connection's failure
-                    if (e is CancellationException) ctx.ensureActive()
-                    c.failInternal(e)
+                    // a CancellationException too: out of a callback, it is that connection's failure
+                    c.failInternal(e, now)
                     rt.drainEvents()
+                    if (c.state == ConnectionState.Closing) core.markDirty(c) // the next round sends its CONNECTION_CLOSE
                 }
                 if (c.state ==
                     ConnectionState.Closed
@@ -382,8 +417,8 @@ private inline fun EndpointLoop.flushBody(
             }
         }
     } finally {
-        // the round's connections are not kept past the flush, also when it ends in an exception (our cancellation):
-        // a closed one would stay reachable from the loop
+        // the round's connections are not kept past the flush, also when it ends in an exception: a closed one would stay
+        // reachable from the loop
         flushRound.clear()
     }
     if (dirty.isNotEmpty()) wake.trySend(Unit) // still more after the bounded rounds: the timer coroutine flushes again

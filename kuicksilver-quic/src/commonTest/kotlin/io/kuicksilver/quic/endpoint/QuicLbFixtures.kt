@@ -185,7 +185,7 @@ internal class LbPair(
     private fun drain(c: ConnectionCore) {
         while (true) {
             val e = c.nextEvent() ?: break
-            if (e is ConnectionEvent.VerifyRequested) c.resumeVerify(runBlocking { e.session.verifyPeer(e.chain) })
+            if (e is ConnectionEvent.VerifyRequested) c.resumeVerify(runBlocking { e.session.verifyPeer(e.chain) }, now)
         }
     }
 

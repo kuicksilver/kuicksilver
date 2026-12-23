@@ -132,7 +132,8 @@ sets up several can take a multiple of it:
 - **To bound the whole call**, set `HttpTimeout`'s `requestTimeoutMillis`: it has no default.
 - **A WebSocket over HTTP/1.1** also waits at most this long for the answer to its opening handshake
   (`ConnectTimeoutException`).
-- **The QUIC and TLS handshake deadline** is the same value: the engine derives it.
+- **The QUIC and TLS handshakes** are bounded by it too. TLS over TCP, to the origin or to an `https://` proxy, has no
+  deadline besides it, so a handshake that takes too long is a `ConnectTimeoutException`.
 
 ## Android and iOS
 
@@ -568,20 +569,33 @@ How the engine behaves in detail, for when a guide above is not enough.
   quad (`192.0.2.1`), the address the connection goes to; and a name as it is. Write `<domain>` entries in these
   spellings. A host that can be in none of them fails before the policy is asked, with an `IOException` of its own: an
   IP literal that is no IPv6 address ("not an IP address"), an IPv4 form that platforms read differently (`010.0.0.1`),
-  a host beginning with a dot, and a name with non-ASCII characters: the engine does not map an internationalised name
+  a host beginning with a dot, a name with a character no host name has (a control character, a space, `/`, `@` and
+  the like; an underscore is taken), and a name with non-ASCII characters: the engine does not map an internationalised name
   to its A-label, so the URL must carry the A-label (`xn--...`), as the `<domain>` entry does.
-- HTTP/1.1 requests are written and responses parsed with Ktor's CIO code (vendored, see `docs/ktor-internal-api.md`):
+- The path and query of a request go out in the characters RFC 3986 gives them: Ktor keeps a query in a URL string as it
+  was typed, and the engine percent-encodes what has no place there (`?q=a|b` is sent as `?q=a%7Cb`). Ktor's Digest
+  authentication does not see this: it computes its `uri` and hash from the query as typed, and a server that compares
+  them with the request it received refuses it. With Digest, encode such a query yourself, or set it with
+  `parameter(name, value)`, which encodes it.
+- HTTP/1.1 requests are written and response bodies read with Ktor's CIO code (vendored, see `docs/ktor-internal-api.md`):
   chunked bodies, `Expect: 100-continue`, keep-alive with at most `pool { maxIdleConnectionsPerRoute }` idle connections per route
   (a pooled connection the server already closed is replaced once, transparently, for idempotent requests; a POST
   that failed on one is reported, never sent again). Requests on one connection are
   sequential; `pipelining` is not used. Limits and idle cleanup: see [Connection pool](#connection-pool). A response head (status
-  line and header fields) is limited to 64 KiB, the same as the HTTP/3 field section, and the interim (1xx) responses
-  skipped before the final one to 64 KiB in all, however many they are (RFC 9110 section 15.2); beyond either the
+  line and header fields) is limited to 64 KiB, the same as the HTTP/3 field section, with no other limit on a single line,
+  and to 2,048 header lines (as many as such a field section can hold), and the interim (1xx) responses
+  skipped before the final one to 64 KiB in all, however many they are (RFC 9110 section 15.2); beyond any of them the
   request fails with Ktor's `ParserException` and the connection is closed. A chunked response body must follow RFC
   9112 section 7.1 exactly, as on the server: a chunk-size line with whitespace right before its CRLF (`5 \r\n`, which
   Go's net/http and nginx tolerate) fails the response with "Whitespace before the end of a chunk size line" since
   0.3.0. A proxy's response to `CONNECT` has the same
   limits.
+- A request header no protocol can carry (a name that is no token, a value with a control character other than tab, a
+  `Content-Length` that is not only digits) fails the request with `IllegalArgumentException` before anything is sent, over
+  HTTP/1.1, HTTP/2 and HTTP/3 alike. A value may have characters outside ASCII: they are sent as UTF-8, and a received value
+  is read as UTF-8, or as ISO-8859-1 when it is not that (RFC 9110 section 5.5 allows the octets and names no encoding, so
+  a server may read them differently). `allowNonAsciiFieldValues = false` makes a request with such a value fail in the same
+  way; what is received does not change.
 - Requests go through a proxy when one applies (by default the platform's proxy settings): TCP only (HTTP/1.1, or HTTP/2
   inside the tunnel), see [Proxies](client-proxies.md#proxies).
 - Timeouts: see [Timeouts](#timeouts).

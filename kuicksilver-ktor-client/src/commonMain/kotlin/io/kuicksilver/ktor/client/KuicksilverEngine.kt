@@ -245,7 +245,7 @@ internal class KuicksilverEngine(
     internal val httpsRecordsForTest: HttpsRecords? =
         MAX_HTTPS_RECORD_QUERY.let { timeout ->
             config.network.httpsRecords
-                .lookup(timeout)
+                .lookup(timeout, config.systemHttpsQueriesForTest ?: platformAsksHttpsRecords)
                 // RFC 9460 section 12: answers are cached only where a network change can be seen (networkId, or the
                 // networks http3 { migration } follows). TTLs run on an ExpiryClock, the boot clock: no wall clock step
                 // moves one, and a device that slept keeps no record past its TTL
@@ -602,6 +602,7 @@ internal class KuicksilverEngine(
         data.attributes.remove(H2NotProcessedKey) // nor had one refused
         data.attributes.remove(NoCoalescingKey) // a 421 of the previous call's coalesced attempt is not this call's
         data.attributes.remove(AbandonResponseKey) // nor the previous call's response (a redirect or a retry copies them)
+        data.attributes.remove(MeasuredBytesKey) // nor the previous call's bytes: the content may make others now
         data.attributes.remove(io.kuicksilver.ktor.client.h3.KeptRequestBodyKey) // nor the channel it kept (released at its end)
         val r =
             try {
@@ -781,7 +782,10 @@ internal class KuicksilverEngine(
         // byte of the request: HTTP/3 sent it as a POST without a body and succeeded, HTTP/1.1 sent the head and reset the
         // connection (which could drop our TLS Finished still queued in front of the socket)
         if (takesOverTheConnection(data.body)) throw UnsupportedContentTypeException(data.body)
+        checkSentRequest(data, config.allowNonAsciiFieldValues)
         val url = data.url
+        // a method, a target or a Content-Length that no protocol can send: before any connection as well
+        requireSendable(data)
         // a host that platforms read differently goes nowhere, directly or through a proxy: no rule (no_proxy, loopback)
         // may judge one address while a proxy reaches another
         requireOneReading(url.host)
@@ -1211,14 +1215,16 @@ internal class KuicksilverEngine(
                 if (changed) {
                     withContext(NonCancellable) {
                         networkClearsForTest?.invoke()
+                        // the old network's resolver answered those; before the clears below, after which a request may look a
+                        // name up for the new network (a PAC script's host) and would join a lookup still under way
+                        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                        io.kuicksilver.ktor.network
+                            .clearLookupCache()
                         h3.clearResumptionBackoff(null) // the backoff and the tickets stored during it
                         h1.h2Refused.onNetworkChanged()
                         proxies.onNetworkChanged() // the answers (a PAC script's included) and a WPAD detection that found nothing
                         httpsRecords?.onNetworkChanged()
                         Nat64.system.reset() // RFC 7050 section 3: the new network's Pref64::/n is discovered when needed
-                        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-                        io.kuicksilver.ktor.network
-                            .clearLookupCache() // the old network's resolver answered those
                     }
                 } else if (flushRecords) {
                     withContext(NonCancellable) {

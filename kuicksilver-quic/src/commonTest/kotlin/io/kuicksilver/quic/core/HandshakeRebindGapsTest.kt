@@ -89,6 +89,50 @@ class HandshakeRebindGapsTest {
     }
 
     /**
+     * The server's flight goes unanswered for a few PTOs, then the client is heard from another address, still in the handshake. RFC 9000
+     * section 9.4: another IP starts over with a fresh RTT estimate, and so does the PTO backoff, measured where the client was; a
+     * new port of the same IP keeps both. Going back to the first address is a change of IP like any other.
+     */
+    @Test fun theProbeTimeoutStartsOverForAnotherIpDuringTheHandshake() {
+        val elsewhere = InetSocketAddress("10.0.0.9", 40002)
+        for ((to, kept) in listOf(elsewhere to false, other to true)) {
+            val p = EndpointPair()
+            p.use { _ ->
+                val s = midHandshake(p)
+                backOff(p, s)
+                s.onHandshakeAddressChange(PathId.Initial, to, 1200, datagram = 100, initial = false, newest = true)
+                assertTrue(s.paths.active.isRemote(to), "a Handshake packet moves the path at once")
+                assertEquals(ConnectionState.Handshaking, s.state)
+                if (kept) {
+                    assertTrue(s.stats.ptoCount >= 2, "$to: the same network path")
+                } else {
+                    assertEquals(0, s.stats.ptoCount, "$to")
+                    backOff(p, s)
+                    s.onHandshakeAddressChange(PathId.Initial, p.clientAddr, 1200, datagram = 101, initial = false, newest = true)
+                    assertTrue(s.paths.active.isRemote(p.clientAddr))
+                    assertEquals(0, s.stats.ptoCount, "back at the first address")
+                }
+            }
+        }
+    }
+
+    /** What [s] sends is lost until its PTO backed off twice. */
+    private fun backOff(
+        p: EndpointPair,
+        s: ConnectionCore,
+    ) {
+        s.paths.active.amplification.validated = true // the anti-amplification limit does not stop the probes
+        for (i in 0 until 20) {
+            p.batch.clear()
+            s.poll(p.batch, p.now)
+            if (s.stats.ptoCount >= 2) return
+            p.now = maxOf(p.now, assertNotNull(s.nextTimeout()))
+            s.onTimeout(p.now)
+        }
+        assertTrue(s.stats.ptoCount >= 2, "the PTO backed off")
+    }
+
+    /**
      * Once a Handshake packet shows the client holds its keys, the flight is no longer mirrored. A second address that got nothing of
      * it is dropped; one that got some is validated like any other new address, with a PATH_CHALLENGE (RFC 9000 section 8.2).
      */

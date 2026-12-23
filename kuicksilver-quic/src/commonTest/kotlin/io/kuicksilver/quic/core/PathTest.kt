@@ -4398,4 +4398,135 @@ class PathTest {
             assertEquals(1, sent, "the budget the client's next packets gave was left for it")
         }
     }
+
+    /** A NewReno that remembers the datagram size it was last told ([io.kuicksilver.quic.CongestionController.onMtuUpdate]). */
+    private class Sized(
+        private val inner: NewReno = NewReno(),
+    ) : io.kuicksilver.quic.CongestionController by inner {
+        var size = 1200
+
+        override fun onMtuUpdate(maxDatagramSize: Int) {
+            size = maxDatagramSize
+            inner.onMtuUpdate(maxDatagramSize)
+        }
+    }
+
+    /**
+     * RFC 9002 section 7.2 counts the windows in max_datagram_size, the path's current one. A NAT rebinding takes the controller along and
+     * leaves the old path a fresh one; when the new port does not validate, the connection is back on the old path (RFC 9000 section
+     * 9.3.2), whose datagrams kept their size: its controller knows it.
+     */
+    @Test fun aPathLeftByARebindingKeepsItsDatagramSizeInItsNewController() {
+        val (p, c) = connected(serverQuic = quicConfig { congestionController = { Sized() } })
+        p.use { _ ->
+            val s = p.server()
+            s.setMtu(s.path, 1452)
+            val old = s.path
+            val first = old.cc
+            p.clientListensOnSource = false
+            p.clientSource = InetSocketAddress("10.0.0.1", 40002)
+            send(c)
+            p.step()
+            p.clientSource = p.clientAddr
+            assertSame(first, s.path.cc, "the rebound path has the controller")
+            assertEquals(1452, s.path.mtu)
+            val fresh = assertIs<Sized>(old.cc)
+            assertNotSame(first, fresh)
+            assertEquals(1452, old.mtu)
+            assertEquals(1452, fresh.size)
+            assertTrue(p.runUntil(10.seconds) { s.path === old }, "back on the validated path")
+            assertEquals(s.path.mtu, (s.path.cc as Sized).size)
+        }
+    }
+
+    /** A path at the base size leaves its controller alone: it starts there. */
+    @Test fun aPathAtTheBaseSizeTellsItsNewControllerNothing() {
+        var told = 0
+        val fresh =
+            object : io.kuicksilver.quic.CongestionController by NewReno() {
+                override fun onMtuUpdate(maxDatagramSize: Int) {
+                    told++
+                }
+            }
+        val path = Path(PathId(1), other, PathId.Initial, NewReno(), 100.milliseconds)
+        path.startController(fresh)
+        assertSame<Any>(fresh, path.cc)
+        assertEquals(0, told)
+    }
+
+    /**
+     * The PTO backoff measured the path it grew on: a client that moves off a dead path probes the new one after its first PTO (RFC
+     * 9002 section 6.2.1: about a second without an RTT sample), not after 64 of them, which outlasts the idle timeout.
+     */
+    @Test fun aMoveOffADeadPathStartsTheProbeTimeoutOver() {
+        val (p, c) = connected()
+        p.use { _ ->
+            val s = p.server()
+            val id = c.addPath(p.serverAddr, p.now)
+            p.clientSocketSources[id] = other
+            p.clientListens += other
+            c.probePath(id, p.now)
+            assertTrue(p.runUntil { c.pathState(id) == PathState.Validated })
+            p.settle()
+            p.filterToServer = { _, _ -> false }
+            send(c)
+            assertTrue(p.runUntil(20.seconds) { c.stats.ptoCount >= 6 }, "the old path is dead")
+            c.switchPath(id, p.now)
+            assertEquals(0, c.stats.ptoCount)
+            val sent = p.sentToServer
+            p.step() // the first flight on the new path is lost
+            assertTrue(p.sentToServer > sent, "something left on the new path")
+            p.filterToServer = { _, _ -> true }
+            assertTrue(p.runUntil(2.seconds) { s.remoteAddressForTest == other }, "the server hears of the move from the next probe")
+            assertTrue(p.runUntil(2.seconds) { c.stats.bytesInFlight == 0L }, "and the data is delivered")
+        }
+    }
+
+    /**
+     * On the server: a client heard from a new IP starts the backoff over with the RTT estimate (RFC 9000 section 9.4), one behind a NAT
+     * that changed its port keeps both. The packet that moves the connection acknowledges nothing.
+     */
+    @Test fun theProbeTimeoutStartsOverWithTheRttEstimate() {
+        for ((addr, kept) in listOf(other to false, InetSocketAddress("10.0.0.1", 40002) to true)) {
+            val (p, c) = connected()
+            p.use { _ ->
+                val s = p.server()
+                p.filterToClient = { _, _ -> false }
+                send(s)
+                assertTrue(p.runUntil(20.seconds) { s.stats.ptoCount >= 4 })
+                p.clientSource = addr
+                send(c)
+                p.step()
+                assertEquals(addr, s.remoteAddressForTest)
+                if (kept) {
+                    assertTrue(s.stats.ptoCount >= 4, "$addr: the same network path")
+                } else {
+                    assertEquals(0, s.stats.ptoCount, "$addr")
+                }
+            }
+        }
+    }
+
+    /** Moves back and forth between two dead paths: every one starts over, and a PTO still sends no more than its two probes. */
+    @Test fun negative_movesBetweenDeadPathsSendNoMoreThanTheProbes() {
+        val (p, c) = connected()
+        p.use { _ ->
+            val id = c.addPath(p.serverAddr, p.now)
+            p.clientSocketSources[id] = other
+            p.clientListens += other
+            c.probePath(id, p.now)
+            assertTrue(p.runUntil { c.pathState(id) == PathState.Validated })
+            p.settle()
+            p.filterToServer = { _, _ -> false }
+            send(c)
+            assertTrue(p.runUntil(20.seconds) { c.stats.ptoCount >= 4 })
+            val sent = p.sentToServer
+            val moves = 20
+            repeat(moves) { i ->
+                val to = if (i % 2 == 0) id else PathId.Initial
+                if (c.pathState(to) == PathState.Validated && runCatching { c.switchPath(to, p.now) }.isSuccess) p.step()
+            }
+            assertTrue(p.sentToServer - sent <= 3 * moves, "${p.sentToServer - sent} datagrams for $moves moves")
+        }
+    }
 }

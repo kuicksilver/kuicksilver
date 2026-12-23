@@ -11,6 +11,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.WebTransportSession
 import io.kuicksilver.http3.http3Request
+import io.kuicksilver.ktor.network.checkSentField
 
 /**
  * Opens a WebTransport session (draft-ietf-webtrans-http3-17) to [urlString], an `https` URL. Sessions share the
@@ -69,6 +70,7 @@ public suspend fun HttpClient.webTransport(
             ?: throw IllegalStateException("webTransport needs the Kuicksilver engine, not ${engine::class.simpleName}")
     val url = Url(urlString)
     require(url.protocol == URLProtocol.HTTPS) { "WebTransport needs an https URL, not ${url.protocol.name}" }
+    for ((name, value) in headers.fields) checkSentField(name, value, engine.config.allowNonAsciiFieldValues)
     if (!engine.config.http3.enabled) {
         throw UnsupportedOperationException("WebTransport needs HTTP/3, which http3 { enabled = false } turns off")
     }
@@ -105,7 +107,7 @@ public suspend fun HttpClient.webTransport(
         )
     }
     val authority = url.wireAuthority() // an IPv6 literal in brackets, without its zone (wireHost)
-    val request = http3Request("CONNECT", authority, url.wirePath()) { this.headers = headers }
+    val request = http3Request("CONNECT", authority, url.requestTarget()) { this.headers = headers }
     // through the origin's HTTPS records when they are looked up, as a request (RFC 9848 section 5.3)
     return engine.webTransportSession(url, request, protocols)
 }

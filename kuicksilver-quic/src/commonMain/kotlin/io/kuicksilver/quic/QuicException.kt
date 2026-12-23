@@ -132,7 +132,8 @@ public sealed class QuicException(
         }
 
         /**
-         * A local timer expired ([TimeoutKind.Idle] or [TimeoutKind.Handshake]); the connection closed without a CONNECTION_CLOSE.
+         * A local timer expired ([TimeoutKind.Idle] or [TimeoutKind.Handshake]); the connection closed without a CONNECTION_CLOSE,
+         * except when a `TofuStore` did not store the key of a completed handshake in time: the server is told then.
          * The message of a handshake timeout the connection reports names the peer's address and says whether anything came
          * back from it: nothing at all usually means UDP is blocked on the path, or no QUIC server listens on that port.
          *
@@ -228,7 +229,11 @@ public sealed class QuicException(
             override fun createCopy(): ServerConnectionIdChanged = copiedTo(ServerConnectionIdChanged(resumptionOffered))
         }
 
-        /** A bug or an unexpected failure inside the stack: the connection is dropped silently (no CONNECTION_CLOSE leaves, the peer sees an idle timeout) and the cause is kept for the report. */
+        /**
+         * A bug or an unexpected failure inside the stack, or a trust store of the application's that failed; the cause is kept
+         * for the report. The peer gets a CONNECTION_CLOSE with INTERNAL_ERROR that says nothing of the cause (RFC 9000 section
+         * 11.1), or sees an idle timeout when none can leave: no key to send with, or the endpoint's loop itself died.
+         */
         public class Internal(
             message: String,
             cause: Throwable? = null,

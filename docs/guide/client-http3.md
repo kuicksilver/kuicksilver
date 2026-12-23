@@ -212,8 +212,9 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
 `HttpsRecordSource.System` asks the operating system's resolver, so lookups follow the system's DNS settings:
 `res_nquery` on Linux (JVM and Kotlin/Native), `DNSServiceQueryRecord` on macOS and iOS, `DnsQuery_W` on Windows, and
 `DnsResolver.rawQuery` on the default network (Private DNS included) on Android from API 29. On Android API 24 to 28 there
-is no public way to ask for a record type (and a resolver of the engine's own would bypass Private DNS), so every lookup
-counts as failed there and requests behave as without records. At most four system lookups run at once per process.
+is no public way to ask for a record type (and a resolver of the engine's own would bypass Private DNS), so nothing
+is looked up there and requests behave as without records, also with `ProtectedSystem` and `followingPrivateDns`: no
+lookup was made, so none failed and no request is abandoned. At most four system lookups run at once per process.
 `HttpsRecordSource.Exchange` works everywhere. Its queries carry ID 0 (RFC 8484 section 4.1: DoH clients "SHOULD use
 a DNS ID of 0 in every DNS request") and the
 engine checks the question of a response, not its ID, so the exchange must tie each response to its query: DNS over
