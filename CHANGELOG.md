@@ -974,6 +974,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   meanwhile (a handler that has not answered yet, a streamed response gone quiet, the connection's last request); such a
   handler used to run until the server stopped. A client's half-close after a complete request (a FIN, or close_notify
   over TLS) does not: RFC 9112 section 9.6 says it does not mean the client lost interest in the response.
+- Kotlin/Native on Linux and Apple: a stopped server can listen on its port again at once. The listening socket sets
+  `SO_REUSEADDR` for a fixed port, as on the JVM; before, the start failed with "Address already in use" for as long as
+  the system remembered connections the server had closed first (30 s on macOS, 60 s on Linux). A port another socket
+  listens on is still refused.
 
 ### Security
 

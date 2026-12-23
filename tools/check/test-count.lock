@@ -4002,6 +4002,8 @@ kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNa
 kuicksilver-ktor-network/src/nativeTest	io.kuicksilver.ktor.network.TcpSocketsNativeTest.readBackoffDoublesToEightTimesAndStartsOverAfterData
 kuicksilver-ktor-network/src/posixTest	io.kuicksilver.ktor.network.CloseOnExecTest.everyDescriptorIsNonBlockingAndCloseOnExec
 kuicksilver-ktor-network/src/posixTest	io.kuicksilver.ktor.network.HardStopCloseTest.aSocketWhoseJobWasCancelledStillClosesItsDescriptor
+kuicksilver-ktor-network/src/posixTest	io.kuicksilver.ktor.network.ListenerRebindTest.aListenerTakesThePortItsClosedConnectionsStillRemember
+kuicksilver-ktor-network/src/posixTest	io.kuicksilver.ktor.network.ListenerRebindTest.negative_aSecondListenerOnTheSameAddressFails
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.AcceptFailureReporterTest.firstFailureIsLoggedThenAtMostOncePerInterval
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.AcceptFailureReporterTest.refusalLineSaysHowManyWereLeftOut
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.AcceptLoopTest.cancellationDuringTheBackoffEndsTheLoop
