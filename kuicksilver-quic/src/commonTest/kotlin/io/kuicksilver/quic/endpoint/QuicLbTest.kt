@@ -418,6 +418,112 @@ class QuicLbTest {
         }
     }
 
+    /**
+     * Section 9.6 across processes: one reservation holds one mark, so it serves one nonce space only. A second space (the
+     * same key with another nonce length, another key, a plaintext one) with an instance some space already has is refused,
+     * whichever comes first, before its store is touched; the space that has it goes on.
+     */
+    @Test fun negative_oneReservationServesOneNonceSpace() {
+        KslQuicCrypto.newLoadBalancerKey(hex("00112233445566778899aabbccddee07")).use { k ->
+            KslQuicCrypto.newLoadBalancerKey(hex("00112233445566778899aabbccddee08")).use { other ->
+                val store = MemoryReservation()
+                val s = QuicLbState(LbNullCrypto, kotlin.random.Random(1), QuicLbConfig(1, hex("0a0b0c"), 4, k, store), 1, 8)
+                try {
+                    val taken =
+                        listOf(
+                            QuicLbConfig(2, hex("0a0b"), 5, k, store),
+                            QuicLbConfig(2, hex("0a0b0c"), 4, other, store),
+                            QuicLbConfig(2, hex("0d0e0f"), 4, null, store),
+                        )
+                    for (c in taken) {
+                        val e = assertFailsWith<IllegalArgumentException>(c.toString()) { s.update(c) }
+                        assertTrue("nonceReservation" in e.message.orEmpty(), e.message)
+                        assertFailsWith<IllegalArgumentException>("built with $c") {
+                            QuicLbState(LbNullCrypto, kotlin.random.Random(2), c, 1, 8).close()
+                        }
+                    }
+                    assertEquals(listOf(65_536L), store.stores, "the refused spaces stored nothing")
+                    assertTrue(s.update(QuicLbConfig(2, hex("0a0b"), 5, k, MemoryReservation())), "its own store: accepted")
+                    assertTrue(s.update(QuicLbConfig(3, hex("0a0b0c"), 4, k, store)), "back to the space that has it")
+                } finally {
+                    s.close()
+                }
+            }
+        }
+    }
+
+    /**
+     * Two configurations made at once with one reservation: neither space exists when the other one looks. Here the second is
+     * made while the first one reads the store, so it takes the reservation, and the first is refused and stores nothing.
+     */
+    @Test fun negative_oneReservationServesOneNonceSpaceOfTwoMadeAtOnce() {
+        KslQuicCrypto.newLoadBalancerKey(hex("00112233445566778899aabbccddee0a")).use { k ->
+            KslQuicCrypto.newLoadBalancerKey(hex("00112233445566778899aabbccddee0b")).use { other ->
+                val inner = MemoryReservation()
+                var meanwhile: (() -> Unit)? = null
+                val store =
+                    object : io.kuicksilver.quic.QuicLbNonceReservation by inner {
+                        override fun load(): Long {
+                            meanwhile.also { meanwhile = null }?.invoke()
+                            return inner.load()
+                        }
+                    }
+                val first = QuicLbConfig(1, hex("0a0b0c"), 4, k, store)
+                val second = QuicLbConfig(1, hex("0a0b0c"), 4, other, store)
+                var taken: QuicLbNonceSpace? = null
+                meanwhile = { taken = QuicLbNonceSpaces.of(second, other, LbNullCrypto, kotlin.random.Random(1)) }
+                val e = assertFailsWith<IllegalArgumentException> { QuicLbNonceSpaces.of(first, k, LbNullCrypto, kotlin.random.Random(2)) }
+                assertTrue("nonceReservation" in e.message.orEmpty(), e.message)
+                assertEquals(listOf(65_536L), inner.stores, "only the space that has the reservation stored")
+                assertTrue(QuicLbNonceSpaces.of(second, other, LbNullCrypto, kotlin.random.Random(3)) === assertNotNull(taken))
+            }
+        }
+    }
+
+    /** The stored mark never goes down whatever nonce lengths a key was used with: a restart repeats no nonce of either. */
+    @Test fun negative_aRestartRepeatsNoNonceOfAnyLength() {
+        val keyBytes = "00112233445566778899aabbccddee09"
+        val stores = HashMap<Int, MemoryReservation>()
+        val seen = HashSet<String>()
+        repeat(2) { process ->
+            QuicLbNonceSpaces.forgetForTest() // a new process
+            KslQuicCrypto.newLoadBalancerKey(hex(keyBytes)).use { k ->
+                for (length in listOf(4, 5, 4)) {
+                    val sid = if (length == 4) hex("0a0b0c") else hex("0a0b")
+                    val c = QuicLbConfig(1, sid, length, k, stores.getOrPut(length) { MemoryReservation() })
+                    val space = QuicLbNonceSpaces.of(c, k, LbNullCrypto, kotlin.random.Random(process))
+                    repeat(if (length == 4) 70_000 else 10) { assertTrue(seen.add(hexOf(assertNotNull(space.next(null))))) }
+                }
+            }
+        }
+        for (r in stores.values) for (i in 1 until r.stores.size) assertTrue(r.stores[i] > r.stores[i - 1], "${r.stores}")
+    }
+
+    /**
+     * A mark below 0 is not one [io.kuicksilver.quic.QuicLbNonceReservation.store] was given: a damaged store, whose nonces in
+     * use are not known. The configuration is refused, naming load(), and nothing is stored over it; a repaired store works.
+     */
+    @Test fun negative_aStoredMarkBelowZeroIsRefused() {
+        KslQuicCrypto.newLoadBalancerKey(hex("00112233445566778899aabbccddee0a")).use { k ->
+            for (key in listOf(k, null)) {
+                for (mark in listOf(-1L, Long.MIN_VALUE)) {
+                    val store = MemoryReservation().also { it.mark = mark }
+                    val c = QuicLbConfig(1, hex("0a0b0c"), 4, key, store)
+                    val e =
+                        assertFailsWith<IllegalArgumentException> {
+                            QuicLbState(LbNullCrypto, kotlin.random.Random(1), c, 1, 8).close()
+                        }
+                    assertTrue("QuicLbNonceReservation.load()" in e.message.orEmpty(), e.message)
+                    assertEquals(emptyList(), store.stores, "nothing stored over the damaged mark")
+                    store.mark = 7
+                    QuicLbState(LbNullCrypto, kotlin.random.Random(1), c, 1, 8).close()
+                    assertEquals(listOf(65_543L), store.stores, "past the repaired mark")
+                    QuicLbNonceSpaces.forgetForTest()
+                }
+            }
+        }
+    }
+
     /** Section 9.6 in clear across processes: the stored secret keys the permutation, the mark moves the counter on. */
     @Test fun plaintextReservationSurvivesARestart() {
         val store = MemoryReservation()

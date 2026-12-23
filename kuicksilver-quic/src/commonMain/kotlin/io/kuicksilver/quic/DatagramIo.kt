@@ -110,11 +110,12 @@ internal suspend fun openDatagramIo(
     prefer: IoPreference,
     logger: KuicksilverLogger,
 ): DatagramIo {
+    val at = AddressLookup.bindAddress(local)
     var refused: Throwable? = null
     if (prefer == IoPreference.Accelerated) {
-        KslDatagramIo.open(local, logger = logger, refused = { refused = it })?.let { return it }
+        KslDatagramIo.open(at, logger = logger, refused = { refused = it })?.let { return it }
     }
-    return openPortableDatagramIo(local, refused, logger)
+    return openPortableDatagramIo(at, refused, logger)
 }
 
 /**

@@ -1726,6 +1726,88 @@ class EndpointCoreTest {
         }
     }
 
+    /** Up to how many IDs the server gives this client: `active_connection_id_limit`, at most 8. */
+    private fun fullSet(s: ConnectionCore): Int = minOf(s.peerTp!!.activeConnectionIdLimit, 8L).toInt()
+
+    /**
+     * RFC 9000 section 5.1.1 ("An endpoint SHOULD ensure that its peer has a sufficient number of available and unused
+     * connection IDs"): a connection whose handshake ID took the last reserved nonce gets the rest of its IDs once the store
+     * works again, although neither side retires one.
+     */
+    @Test fun quicLbConnectionGetsItsMissingIdsAfterAStoreOutage() {
+        val reservation = FlakyReservation()
+        val key = QuicLbFixtures.key("0f0e0d0c0b0a0908070605040302010c")
+        val p = LbPair(QuicLbConfig(2, QuicLbFixtures.SID, 4, key, reservation))
+        try {
+            val space =
+                p.server.lb!!
+                    .routes.current!!
+                    .space
+            reservation.fail = true
+            space.useUpReservationForTest(left = 1)
+            val c = p.connect()
+            assertTrue(p.handshake(c))
+            val s = p.server.connections().single()
+            assertFalse(s.unroutableCid, "the handshake ID is routable")
+            assertEquals(1, s.cids.localCount, "no nonce for more")
+            val drawn = space.drawnForTest
+            repeat(20) { p.step() }
+            assertEquals(1, s.cids.localCount)
+            assertEquals(drawn, space.drawnForTest, "nothing drawn during the outage")
+            reservation.fail = false
+            repeat(200) { p.step() }
+            assertEquals(fullSet(s), s.cids.localCount, "the full set")
+            assertTrue(localCids(s).all { (it[0].toInt() and 0xff) ushr 5 == 2 }, "all of the configuration")
+            val after = space.drawnForTest
+            repeat(50) { p.step() }
+            assertEquals(after, space.drawnForTest, "and no more than that")
+        } finally {
+            p.close()
+        }
+    }
+
+    /**
+     * The same for IDs the client retired during an outage that outlasted their grace period, for several connections, when the
+     * store fails again in the middle of the refill, and with one of them gone meanwhile.
+     */
+    @Test fun quicLbRetiredIdsAreReplacedAfterAStoreOutage() {
+        val reservation = FlakyReservation()
+        val key = QuicLbFixtures.key("0f0e0d0c0b0a0908070605040302010d")
+        val p = LbPair(QuicLbConfig(2, QuicLbFixtures.SID, 4, key, reservation))
+        try {
+            val clients = List(3) { p.connect() }
+            for (c in clients) assertTrue(p.handshake(c))
+            repeat(20) { p.step() }
+            val servers = p.server.connections().toList()
+            for (s in servers) assertEquals(fullSet(s), s.cids.localCount)
+            val space =
+                p.server.lb!!
+                    .routes.current!!
+                    .space
+            reservation.fail = true
+            space.useUpReservationForTest()
+            for (c in clients) {
+                assertTrue(c.cids.rotatePeerCid())
+                c.remoteCid = c.cids.activePeerCid()
+            }
+            repeat(300) { p.step() } // the retirements arrive, and their grace period ends
+            for (s in servers) assertEquals(fullSet(s) - 1, s.cids.localCount, "a nonce short")
+            clients[2].close(0, "", p.now)
+            repeat(300) { p.step() }
+            assertEquals(ConnectionState.Closed, servers[2].state)
+            // one nonce comes back, then none again, then all
+            space.useUpReservationForTest(left = 1)
+            repeat(5) { p.step() }
+            assertEquals(1, servers.take(2).count { it.cids.localCount == fullSet(it) }, "the one nonce went to one of them")
+            reservation.fail = false
+            repeat(1500) { p.step() }
+            for (s in servers.take(2)) assertEquals(fullSet(s), s.cids.localCount)
+            assertEquals(fullSet(servers[2]) - 1, servers[2].cids.localCount, "a connection that ended draws nothing")
+        } finally {
+            p.close()
+        }
+    }
+
     /** A loop that issues far more IDs than the others: their pools fill, then the IDs carry an owner exception; none is wasted. */
     @Test fun quicLbSkewedIssuanceWastesNoNonce() {
         val cfg = QuicLbFixtures.config(keyHex = "0f0e0d0c0b0a09080706050403020105")

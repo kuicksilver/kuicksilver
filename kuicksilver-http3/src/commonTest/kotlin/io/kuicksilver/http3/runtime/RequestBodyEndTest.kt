@@ -11,6 +11,9 @@ import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.TimeoutKind
+import io.kuicksilver.quic.sleepForTest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -19,9 +22,12 @@ import kotlinx.io.readByteArray
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -99,6 +105,35 @@ class RequestBodyEndTest {
                         "request() on a server's connection was refused",
                     ) { p.server.request(post(body)) }
                 assertReleased(body, e)
+            }
+        }
+
+    /**
+     * A device that slept past the idle timeout finds its connection over as the next request asks for a stream (RFC 9000
+     * section 10.1): nothing of the request left, so it may go on another connection whatever its method, with its body.
+     */
+    @Test fun requestAfterASleepPastTheIdleTimeoutKeepsItsBody() =
+        h3Test {
+            H3Pair.open().useScoped { p ->
+                p.client.quic.awaitHandshake()
+                @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                p.client.quic.sleepForTest(24.hours, p.server.quic)
+                val body = ByteChannel()
+                val e = assertFailsWith<Http3Exception.RequestNotProcessed> { p.client.request(post(body)) }
+                @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                assertTrue(e.neverSent && e.retrySafe, "nothing went out: $e")
+                val end =
+                    p.client.quic.closed
+                        .await()
+                assertEquals(TimeoutKind.Idle, assertIs<QuicException.ConnectionLost.Timeout>(end).kind)
+                assertFalse(body.isClosedForWrite, "the body of a request never sent stays open for a retry")
+                // requests that were handed this connection with the first one find it ended: nothing of them left either
+                p.client.closed.await()
+                val late = ByteChannel()
+                val behind = assertFailsWith<Http3Exception.RequestNotProcessed> { p.client.request(post(late)) }
+                @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                assertTrue(behind.neverSent && behind.retrySafe, "nothing went out: $behind")
+                assertFalse(late.isClosedForWrite, "its body stays open too")
             }
         }
 

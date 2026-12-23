@@ -2901,12 +2901,18 @@ internal fun ResolvedProxy.tunnels(data: HttpRequestData): Boolean =
     kind == ResolvedProxy.Kind.Socks5 || data.url.protocol.isSecure() ||
         data.attributes.contains(io.ktor.client.plugins.websocket.WEBSOCKETS_KEY)
 
-/** Milliseconds on a monotonic clock, for idle and lifetime expiry. */
+/**
+ * Milliseconds on the boot clock ([io.kuicksilver.ktor.client.bootTimeMillis]) since this call, for idle and lifetime
+ * expiry: a connection ages while the device sleeps, as it does at the peer.
+ */
 internal fun monotonicMillis(): () -> Long {
     val start =
-        kotlin.time.TimeSource.Monotonic
-            .markNow()
-    return { start.elapsedNow().inWholeMilliseconds }
+        io.kuicksilver.ktor.client
+            .bootTimeMillis()
+    return {
+        io.kuicksilver.ktor.client
+            .bootTimeMillis() - start
+    }
 }
 
 /** The pool limits of this configuration; validates them. */

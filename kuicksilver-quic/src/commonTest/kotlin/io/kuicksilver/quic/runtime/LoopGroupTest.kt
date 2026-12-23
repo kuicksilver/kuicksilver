@@ -4,6 +4,7 @@ package io.kuicksilver.quic.runtime
 
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.readByte
 import io.ktor.utils.io.readFully
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
@@ -32,11 +33,13 @@ import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.endpoint.LbNullCrypto
 import io.kuicksilver.quic.endpoint.QuicLbFixtures
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.sleepForTest
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -54,6 +57,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -61,6 +65,7 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(
     ExperimentalKuicksilverApi::class,
     DelicateKuicksilverApi::class,
+    io.kuicksilver.annotations.InternalKuicksilverApi::class,
     kotlin.concurrent.atomics.ExperimentalAtomicApi::class,
     kotlinx.coroutines.ExperimentalCoroutinesApi::class,
 )
@@ -510,6 +515,14 @@ class LoopGroupTest {
                             .readByteArray()
                     assertEquals(20_000, got.size, "data over the forwarded preferred path")
                     assertTrue(group.forwardedForTest(1) > 0, "loop 0 forwarded the preferred-socket datagrams to loop 1")
+                    // the server's device sleeps past the idle timeout, and the first thing loop 1 does then is to take a
+                    // forwarded packet the client sent meanwhile: it keeps the connection
+                    val after = c.openUni()
+                    s.sleepForTest(1.hours, c)
+                    after.output.writeFully(ByteArray(1) { 7 })
+                    after.output.flush()
+                    assertEquals(7, s.acceptStream().input.readByte())
+                    s.openUni()
                     assertEquals(1, group.connectionsPerLoopForTest()[1])
                     assertEquals(
                         io.kuicksilver.quic.PREFERRED_SOCKET,
@@ -526,6 +539,142 @@ class LoopGroupTest {
                     client.close()
                     group.close()
                 }
+            }
+        }
+
+    /** A client connection of a group with a socket per loop: it lives on loop 1, whose socket is [otherAddr]. */
+    private suspend fun withGroupClient(
+        cfg: QuicEndpointConfig = config,
+        preferred: (MemoryNetwork) -> List<List<DatagramIo>> = { emptyList() },
+        block: suspend (net: MemoryNetwork, group: LoopGroup, c: io.kuicksilver.quic.QuicConnection, token: ByteArray) -> Unit,
+    ) = withTimeout(30.seconds) {
+        val net = MemoryNetwork()
+        val group = LoopGroup.create(cfg, listOf(net.open(serverAddr), net.open(otherAddr)), preferred = preferred(net))
+        val server =
+            QuicEndpoint.bind(
+                resetFrom,
+                QuicEndpointConfig
+                    .Builder()
+                    .apply {
+                        server = QuicServerConfig.Builder(CoreFixtures.server()).build()
+                        runtime { crypto = NullCryptoProvider }
+                        runtime { io = { net.open(it) } }
+                    }.build(),
+            )
+        try {
+            coroutineScope {
+                val accepted = async { server.accept() }
+                val c = group.connect(resetFrom, clientConfig) // round-robin from loop 1
+                val s = accepted.await()
+                assertEquals(listOf(0, 1), group.connectionsPerLoopForTest().toList(), "the connection lives on loop 1")
+                block(net, group, c, assertNotNull((s as ConnectionRuntime).core.cids.localToken(0), "the server's reset token"))
+            }
+        } finally {
+            server.close()
+            group.close()
+        }
+    }
+
+    private val resetFrom = InetSocketAddress("10.0.7.7", 443)
+
+    /** A Stateless Reset shaped as a short header to [dcid] (RFC 9000 section 10.3), or as another version's long header. */
+    private fun resetTo(
+        dcid: ByteArray,
+        token: ByteArray,
+        long: Boolean = false,
+    ): ByteArray {
+        val b = ByteArray(48) { (it * 37 + 11).toByte() }
+        if (long) {
+            byteArrayOf(0xc0.toByte(), 0x7a, 0x7a, 0x7a, 0x7a, 0xff.toByte()).copyInto(b)
+        } else {
+            b[0] = 0x4b
+            dcid.copyInto(b, 1)
+        }
+        token.copyInto(b, b.size - 16)
+        return b
+    }
+
+    private suspend fun idOf(
+        group: LoopGroup,
+        loop: Int,
+    ): ByteArray =
+        withContext(group.loopForTest(loop).dispatcher) {
+            group
+                .loopForTest(loop)
+                .core.route
+                .newCid(kotlin.random.Random(1), client = false)
+                .toByteArray()
+        }
+
+    /**
+     * RFC 9000 section 10.3.1 with a socket per loop: a Stateless Reset names no connection ID of ours, so the kernel may hand it
+     * to any loop's socket. Whatever its random ID looks like there, it reaches the connection whose peer's token it ends with.
+     */
+    @Test fun aStatelessResetOnAnotherLoopsSocketEndsItsConnection() =
+        runBlocking {
+            for (shape in listOf("an ID of the loop it arrives on", "an ID of the connection's loop", "no loop's ID", "a long header")) {
+                withGroupClient { net, group, c, token ->
+                    val dcid =
+                        when (shape) {
+                            "an ID of the loop it arrives on" -> idOf(group, 0)
+                            "an ID of the connection's loop" -> idOf(group, 1)
+                            else -> ByteArray(8) { 0xee.toByte() }
+                        }
+                    net.deliver(resetFrom, serverAddr, resetTo(dcid, token, long = shape == "a long header"))
+                    val why = withTimeoutOrNull(5.seconds) { c.closed.await() }
+                    assertIs<QuicException.ConnectionLost.StatelessReset>(why, shape)
+                    assertEquals(0L, group.stats.statelessResets, "$shape: no reset in answer")
+                    val st = group.statsForTest()[0]
+                    assertEquals(0L, st.datagramsDroppedStateless + st.datagramsDroppedUndecryptable, "$shape: handed over, not dropped")
+                }
+            }
+        }
+
+    /** The preferred address has a socket per loop too. */
+    @Test fun aStatelessResetOnAnotherLoopsPreferredSocketEndsItsConnection() =
+        runBlocking {
+            val pref = InetSocketAddress("10.0.0.4", 4433)
+            val withPreferred =
+                QuicEndpointConfig
+                    .Builder()
+                    .apply {
+                        server =
+                            QuicServerConfig
+                                .Builder(CoreFixtures.server())
+                                .apply { preferredAddress = io.kuicksilver.quic.PreferredAddress(pref, null) }
+                                .build()
+                        runtime { crypto = NullCryptoProvider }
+                        loops = 2
+                    }.build()
+            withGroupClient(
+                withPreferred,
+                { net -> net.open(pref).let { listOf(listOf(it), listOf(SharedPortTwin(it))) } },
+            ) { net, _, c, token ->
+                net.deliver(resetFrom, pref, resetTo(ByteArray(8) { 0xee.toByte() }, token))
+                assertIs<QuicException.ConnectionLost.StatelessReset>(withTimeoutOrNull(5.seconds) { c.closed.await() })
+            }
+        }
+
+    /**
+     * RFC 9000 section 10.3.1: the token counts only from an address the connection sends to. The loop that has the token
+     * checks that, so a copy from elsewhere ends nothing; and once the connection is gone its token names no loop.
+     */
+    @Test fun negative_aTokenFromAnotherAddressEndsNoConnectionOfAnotherLoop() =
+        runBlocking {
+            withGroupClient { net, group, c, token ->
+                val dcid = idOf(group, 1)
+                net.deliver(InetSocketAddress("10.0.7.8", 443), serverAddr, resetTo(ByteArray(8) { 0xee.toByte() }, token))
+                while (group.forwardedForTest(1) < 1L) kotlinx.coroutines.yield()
+                val st = c.openBidi() // the connection's loop took the copy, then this
+                assertTrue(!c.closed.isCompleted)
+                st.reset(0)
+                net.deliver(resetFrom, serverAddr, resetTo(dcid, token))
+                assertIs<QuicException.ConnectionLost.StatelessReset>(withTimeoutOrNull(5.seconds) { c.closed.await() })
+                while (group.connectionsPerLoopForTest()[1] != 0) kotlinx.coroutines.yield()
+                val before = group.forwardedForTest(1)
+                net.deliver(resetFrom, serverAddr, resetTo(ByteArray(8) { 0xee.toByte() }, token))
+                while (group.statsForTest()[0].datagramsDroppedStateless < 1L) kotlinx.coroutines.yield()
+                assertEquals(before, group.forwardedForTest(1), "nobody's token: dropped where it arrived")
             }
         }
 

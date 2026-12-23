@@ -37,6 +37,7 @@ import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.core.fail
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.handshakeTimeout
+import io.kuicksilver.quic.core.idleDeadline
 import io.kuicksilver.quic.core.localCidBySeq
 import io.kuicksilver.quic.core.localCidSeqOn
 import io.kuicksilver.quic.core.probeUnsettledNow
@@ -719,7 +720,13 @@ internal class ConnectionRuntime(
     @ExperimentalKuicksilverApi
     override val resetStreamAtEnabled: Boolean get() = resetStreamAtBoth
     override val maxDatagramSize: StateFlow<Int> get() = maxDatagramSizeFlow
+
+    /**
+     * One wake-up for the collectors of [datagrams]: the core reports the first datagram of an empty queue only, and one of
+     * the collectors takes it. It passes it on while others may wait: after its read when more is queued, and when it leaves.
+     */
     private val datagramSignal = Channel<Unit>(Channel.CONFLATED)
+    private val datagramCollectors = kotlin.concurrent.atomics.AtomicInt(0)
 
     /**
      * Applies queued send commands on the loop and flushes; one coroutine per connection, woken per burst. Made and started by
@@ -866,23 +873,30 @@ internal class ConnectionRuntime(
     /** Pull-based: the core's own 128-entry queue is the only buffer, so what nobody collects is dropped there and counted. */
     override val datagrams: Flow<Datagram> get() =
         flow {
-            while (true) {
-                // read into the loop's scratch and copied out on the loop, in one task (EndpointLoop.scratch)
-                val d =
-                    withContext(loop.dispatcher) {
-                        if (finished) {
-                            CLOSED
-                        } else {
-                            val n = core.readDatagram(loop.scratch, 0)
-                            if (n >= 0) loop.scratch.copyOf(n) else null
+            datagramCollectors.fetchAndAdd(1)
+            try {
+                while (true) {
+                    // read into the loop's scratch and copied out on the loop, in one task (EndpointLoop.scratch)
+                    val d =
+                        withContext(loop.dispatcher) {
+                            if (finished) {
+                                CLOSED
+                            } else {
+                                val n = core.readDatagram(loop.scratch, 0)
+                                if (n >= 0 && core.datagramQueue.size > 0 && datagramCollectors.load() > 1) datagramSignal.trySend(Unit)
+                                if (n >= 0) loop.scratch.copyOf(n) else null
+                            }
                         }
+                    if (d === CLOSED) throw closedDeferred.await()
+                    if (d != null) {
+                        emit(Datagram(d))
+                    } else if (datagramSignal.receiveCatching().isClosed) {
+                        throw closedDeferred.await() // failed() closes the signal without a cause
                     }
-                if (d === CLOSED) throw closedDeferred.await()
-                if (d != null) {
-                    emit(Datagram(d))
-                } else if (datagramSignal.receiveCatching().isClosed) {
-                    throw closedDeferred.await() // failed() closes the signal without a cause
                 }
+            } finally {
+                // it may have taken the wake-up and not read (a cancellation); a collector that starts now reads before it waits
+                if (datagramCollectors.fetchAndAdd(-1) > 1) datagramSignal.trySend(Unit)
             }
         }
 
@@ -1369,6 +1383,16 @@ internal class ConnectionRuntime(
     /** The peer's limit on our unidirectional streams in total (its last MAX_STREAMS or transport parameter), read on the loop. */
     internal suspend fun uniStreamLimit(): Long = withContext(loop.dispatcher) { core.streams.localMaxStreamsAllowed(bidi = false) }
 
+    /** Test hook: [EndpointLoop.sleepForTest] of this connection's loop. */
+    internal suspend fun sleepForTest(time: kotlin.time.Duration): Unit = loop.sleepForTest(time)
+
+    /** Whether nothing is under way: no acknowledgment, probe or other timer of the connection is due before its idle deadline (tests). */
+    internal suspend fun quietForTest(): Boolean =
+        withContext(loop.dispatcher) { core.nextTimeoutOrNever() >= core.idleDeadline() && core.sendsSettled() }
+
+    /** Openers waiting in [open] (tests, on the loop). */
+    internal val openWaitersForTest: Int get() = openWaiters.size
+
     /** Test hook: runs on the loop right after [open] made its stream, before it is handed to the caller. */
     internal var openedForTest: ((QuicStream) -> Unit)? = null
 
@@ -1390,6 +1414,15 @@ internal class ConnectionRuntime(
                 try {
                     while (true) {
                         if (finished) throw closedDeferred.await()
+                        // the idle deadline passed and nothing closed the connection yet (the device slept, and the timer
+                        // coroutine sleeps on): the loop decides first, after it read what its sockets hold. A stream of
+                        // ours would never leave (RFC 9000 section 10.1), and its opener would take it for one that did
+                        val now = loop.timeAwake() // first: it moves the deadline by a sleep nobody noticed yet
+                        if (core.idleDeadline() <= now) {
+                            loop.wake.trySend(Unit)
+                            ticker.receive()
+                            continue
+                        }
                         val id = core.openStream(bidi, priority)
                         if (id >= 0) {
                             val s = stream(id, priority)

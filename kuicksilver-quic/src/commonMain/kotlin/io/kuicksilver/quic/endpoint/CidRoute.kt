@@ -38,7 +38,8 @@ internal enum class CidIssuance {
 /**
  * A connection ID and what the configuration that made it allows ([CidIssuance]). [temporary]: an unroutable ID only because
  * no nonce was reserved just now (a failed `QuicLbNonceReservation.store`), not because the nonces are spent: a connection
- * that has IDs skips this one and goes on issuing later.
+ * that has IDs skips this one and gets the missing ones once nonces are reserved again
+ * ([io.kuicksilver.quic.core.ConnectionIdManager.retryPendingIssue]).
  */
 internal class IssuedCid(
     val cid: ConnectionId,

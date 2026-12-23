@@ -4,9 +4,11 @@ package io.kuicksilver.quic.api
 
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.readByte
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.KuicksilverLogger
@@ -26,6 +28,7 @@ import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.ConnectionRuntime
+import io.kuicksilver.quic.sleepForTest
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -45,10 +48,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /** RFC 9000 section 9: client-initiated migration through the coroutine API, over the in-memory network (all platforms). */
-@OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
+@OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class, InternalKuicksilverApi::class)
 class MigrationApiTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -167,6 +171,64 @@ class MigrationApiTest {
                     val before = assertNotNull(prefIo).received
                     assertTrue(echo(c, s, 1 shl 20), "1 MiB echoed after the move")
                     assertTrue(prefIo.received - before > 500, "through the preferred socket: ${prefIo.received - before} datagrams")
+                    c.close()
+                    s.close()
+                }
+            } finally {
+                client.close()
+                server.close()
+            }
+        }
+
+    /**
+     * A device that slept past the idle timeout first reads a packet the peer sent meanwhile, on a preferred-address socket
+     * (the server's) or on a migration path's (the client's): the packet keeps the connection there as on the endpoint's own.
+     */
+    @Test fun aPacketReadAfterASleepKeepsTheConnectionOnEverySocket() =
+        runBlocking {
+            val net = MemoryNetwork()
+            val a = net.open(InetSocketAddress("10.0.0.1", 1111))
+            val b = net.open(InetSocketAddress("10.0.0.2", 2222))
+            val pref = InetSocketAddress("10.0.0.4", 4433)
+            val prefIo = net.open(pref)
+            val server =
+                QuicEndpoint.bind(
+                    b.localAddress,
+                    QuicEndpointConfig
+                        .Builder()
+                        .apply {
+                            this.server =
+                                QuicServerConfig
+                                    .Builder(CoreFixtures.server())
+                                    .apply { preferredAddress = PreferredAddress(pref, null) }
+                                    .build()
+                            runtime { io = { at -> if (at == pref) prefIo else b } }
+                        }.build(),
+                )
+            val client = QuicEndpoint.bind(a.localAddress, QuicEndpointConfig.Builder().apply { runtime { io = { a } } }.build())
+            try {
+                withTimeout(30.seconds) {
+                    val accepted = async { server.accept() }
+                    val c = client.connect(server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build())
+                    val s = accepted.await()
+                    while (c.paths.singleOrNull()?.let { it.remoteAddress.port == 4433 && it.state.value == PathState.Validated } != true) {
+                        kotlinx.coroutines.yield()
+                    }
+                    val moved = net.open(newAddr)
+                    c.migrate(moved)
+                    val before = prefIo.received to moved.received
+                    for ((slept, peer) in listOf(s to c, c to s)) {
+                        val toSlept = peer.openUni()
+                        slept.sleepForTest(1.hours, peer)
+                        toSlept.output.writeFully(ByteArray(1) { 7 })
+                        toSlept.output.flush()
+                        assertEquals(7, slept.acceptStream().input.readByte())
+                        val back = slept.openUni()
+                        back.output.writeFully(ByteArray(1) { 8 })
+                        back.output.flush()
+                        assertEquals(8, peer.acceptStream().input.readByte())
+                    }
+                    assertTrue(prefIo.received > before.first && moved.received > before.second, "through the two sockets")
                     c.close()
                     s.close()
                 }

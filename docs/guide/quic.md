@@ -172,7 +172,9 @@ client.close()
   `TransportClosed(code = 0x0178)` ([troubleshooting](troubleshooting.md#the-handshake-fails-with-an-alpn-mismatch)).
 - **Names.** `connect` resolves a host name in the `InetSocketAddress` once, through the system resolver, and uses the
   first address; `serverName` in the TLS configuration is what goes into SNI and what the certificate is checked against,
-  so connecting to an IP literal with `serverName` set works.
+  so connecting to an IP literal with `serverName` set works. The lookup runs off the calling thread, and cancelling `connect`
+  or closing the endpoint ends the wait; `handshakeTimeout` counts from its answer. On the JVM and Android the lookup comes
+  earlier: the `InetSocketAddress` constructor resolves the name on the thread that builds the address.
 - **Reading lines.** `readLine(LineEnding.Lenient)` (ktor-io) reads one line and accepts both `\n` and `\r\n`; it returns
   null at the end of the stream. The other samples on this page and the README read the same way.
 - **Datagrams.** `sendDatagram` takes a `ByteArray`; `datagrams` is a `Flow<Datagram>` whose `data` is the payload. Both
@@ -925,14 +927,15 @@ two ways, chosen by the platform (there is no switch):
 
 - **Kernel balancing** (Linux, Android): each loop has its own accelerated socket bound with `SO_REUSEPORT`, and the
   kernel hashes every client flow onto one of them. Receiving, decrypting and sending all run in parallel. A datagram
-  that lands on another loop after a NAT rebind is copied to the owner.
+  that lands on another loop after a NAT rebind is copied to the owner. A Stateless Reset from a peer, which names no
+  connection ID of ours, is copied to the loop whose connection holds the peer's reset token.
 - **In-process routing** (macOS, iOS, Windows, and any endpoint with a caller-supplied `io`): the loops share one socket.
   Darwin hands a port's unicast datagrams to one `SO_REUSEPORT` socket only, and Windows binds with `SO_EXCLUSIVEADDRUSE`,
   so neither can balance. One receiver thread reads the socket and hands each datagram to the loop its connection ID names
   (a new client's Initial goes to a loop chosen by a keyed hash of its connection ID, the same loop for its
   retransmissions); every loop sends through its own clone of the socket (`ksl_udp_sender`), or through the caller's
-  socket under a lock. A migrated or rebound client reaches its loop directly. A Stateless Reset from a peer, which names
-  no connection ID of ours, goes to the loop whose connection holds the peer's reset token, and an ICMP Packet Too Big
+  socket under a lock. A migrated or rebound client reaches its loop directly. A Stateless Reset goes to its loop by the
+  token here too, and an ICMP Packet Too Big
   (Linux and Android) to every loop, each checking it against its own connections. A loop that falls behind has 512
   datagrams waiting at most: the receiver drops the rest for that loop, counted in `EndpointStats.datagramsDispatchDropped`,
   and never waits for it, so the other loops go on. Each loop's ring holds 512 slots of 1500 bytes on the heap,
@@ -999,9 +1002,11 @@ so they show no pattern and none repeats: every endpoint of the process that use
 clear, the same nonce length), with any server ID, draws from one counter. These counters live as long as the process.
 The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so every
 configuration brings a `nonceReservation` (`reservation` above: your implementation of `QuicLbNonceReservation`), with a
-key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key),
+key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key and nonce length),
 one block of 65,536 nonces ahead of need, and the next process starts past it; in clear it also keeps a 16-byte random
-`secret()` that keys the permutation. A crash skips the rest of a block and never reuses one. A failed `store` is
+`secret()` that keys the permutation. It holds one mark, so each key and nonce length (in clear, each nonce length) needs
+its own instance and its own file: an instance that another one uses is refused with `IllegalArgumentException`. When the file
+cannot be read, `load()` must throw, never answer 0 (a mark below 0 is refused). A crash skips the rest of a block and never reuses one. A failed `store` is
 retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one store a round, nothing drawn
 meanwhile) and counted in `EndpointStats.loadBalancerReservationFailures`; once the reserved nonces are used up, the
 requests in between get an unroutable ID.

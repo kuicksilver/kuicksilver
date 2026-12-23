@@ -708,21 +708,25 @@ internal class H3Entry(
 }
 
 /**
- * Monotonic milliseconds since it was made, as [io.kuicksilver.ktor.client.h1.monotonicMillis]. A class of its own, not a
+ * Milliseconds on the boot clock ([io.kuicksilver.ktor.client.bootTimeMillis]) since it was made, as
+ * [io.kuicksilver.ktor.client.h1.monotonicMillis]. A class of its own, not a
  * `() -> Long`: [H3Pool.execute]'s retry loop reads it (`entry.release(clock())`), and a call through `Function0`, a type
  * every lambda implements, with its boxed result, is a guarded call ART 7.x may deoptimize the loop at
  * (docs/spec/art7-deopt-loops.md); this one is bound (a class nothing extends) and returns a `long`.
  */
 internal class MonotonicMillis {
-    private val start =
-        kotlin.time.TimeSource.Monotonic
-            .markNow()
+    /** The boot clock's reading this one counts from. */
+    internal val origin: Long =
+        io.kuicksilver.ktor.client
+            .bootTimeMillis()
 
     /** Milliseconds added to the clock: a test moves it past a timeout instead of waiting for one. */
     @kotlin.concurrent.Volatile
     internal var aheadForTest: Long = 0
 
-    operator fun invoke(): Long = start.elapsedNow().inWholeMilliseconds + aheadForTest
+    operator fun invoke(): Long =
+        io.kuicksilver.ktor.client
+            .bootTimeMillis() - origin + aheadForTest
 }
 
 /**
@@ -742,9 +746,16 @@ internal class H3Pool(
     /** The engine's one-WebSocket-CONNECTING-per-host lock (RFC 6455 section 4.1 step 2), shared with HTTP/1.1. */
     private val webSocketConnecting: WebSocketConnecting = WebSocketConnecting(),
 ) {
-    // the pool's clock (MonotonicMillis says why it is no lambda), and the same clock as a `() -> Long` for the stall monitors
+    // the pool's clock (MonotonicMillis says why it is no lambda)
     internal val clock = MonotonicMillis()
-    private val clockFn: () -> Long = { clock() }
+
+    // the stall monitors': a path is judged by how long it stays silent to a device that is awake, so this one stands still
+    // while the device sleeps (Android, Linux, the JVM). On the boot clock the first look after a sleep would find a request's
+    // probe unanswered for as long as the sleep took, and give up a connection whose path is fine
+    private val awakeSince =
+        kotlin.time.TimeSource.Monotonic
+            .markNow()
+    private val clockFn: () -> Long = { awakeSince.elapsedNow().inWholeMilliseconds + clock.aheadForTest }
 
     private val lock = Mutex()
 

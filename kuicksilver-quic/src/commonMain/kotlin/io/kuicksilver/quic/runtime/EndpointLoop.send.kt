@@ -358,7 +358,7 @@ private inline fun EndpointLoop.flushBody(
     sendStateless: (target: DatagramIo, batch: PacketBatch) -> Unit,
 ) {
     if (released) return // freed while this flush waited for the lock
-    val now = now()
+    val now = timeAwake()
     val dirty = core.dirtyConnections
     if (dirty.isEmpty() && !core.hasStateless) return
     val head = timers.peek()?.heapDeadline ?: TimeMark.NEVER

@@ -18,6 +18,7 @@ import io.kuicksilver.quic.Releaser
 import io.kuicksilver.quic.emit
 import io.kuicksilver.quic.endpoint.SipKey
 import io.kuicksilver.quic.withLiteralHost
+import io.kuicksilver.tls.awakeNanos
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -25,7 +26,6 @@ import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
-import kotlin.time.TimeSource
 
 /**
  * `QuicEndpointConfig.loops` endpoint loops on one port (docs/guide/quic.md, "Several loops on one port"): each has its own
@@ -65,7 +65,7 @@ internal class LoopGroup private constructor(
      * and key rotation, RFC 9000 section 8.1.3; the NEW_TOKEN replay register; the per-IP warning) compares marks taken on
      * different loops, which only means something on one origin. Taken before any loop is built.
      */
-    internal val clockOrigin: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow()
+    internal val clockOrigin: Long = awakeNanos()
 
     /** The client's session tickets, shared by every loop: `connect` picks loops round-robin (ADR-0015). */
     private val sessions = config.sessionCache ?: io.kuicksilver.tls.SessionCache()
@@ -289,7 +289,11 @@ internal class LoopGroup private constructor(
             }
             // the first socket logs through the endpoint's logger (a split socket's Info line, once per endpoint); its twins quietly
             var first = true
-            return bindWith(local, config) { at ->
+            return bindWith(
+                io.kuicksilver.quic.AddressLookup
+                    .bindAddress(local),
+                config,
+            ) { at ->
                 val logger = if (first) config.logger else io.kuicksilver.quic.KuicksilverLogger.None
                 first = false
                 KslDatagramIo.open(at, reusePort = true, logger = logger)?.let { SharedPortSocket(it, it.reusePortGranted) }
@@ -451,7 +455,7 @@ internal class LoopGroup private constructor(
                     allocate = allocate,
                     afterBuild = afterBuild,
                     // before any loop starts: every connection's peer reset tokens are known to the receivers from the first one
-                    eachBuilt = { it.core.peerResetTokens = resets },
+                    resets = resets,
                 )
             g.dispatchers = listOf(main) + others
             try {
@@ -476,12 +480,17 @@ internal class LoopGroup private constructor(
             for (l in preferred) for (p in l) r.release { p.close() }
         }
 
-        /** Builds every loop first, then starts them: a loop that receives before its peers exist would forward into nothing. [afterBuild] is a test hook. */
+        /**
+         * Builds every loop first, then starts them: a loop that receives before its peers exist would forward into nothing.
+         * [resets]: the peers' reset tokens of every loop's connections, for the loops and, in process, the sockets' receivers.
+         * [eachBuilt] and [afterBuild] are test hooks.
+         */
         internal suspend fun create(
             config: QuicEndpointConfig,
             ios: List<io.kuicksilver.quic.DatagramIo>,
             preferred: List<List<io.kuicksilver.quic.DatagramIo>> = emptyList(),
             allocate: (Int) -> PacketBuffer = PacketBuffer::allocate,
+            resets: io.kuicksilver.quic.endpoint.ResetTokenIndex? = null,
             eachBuilt: (EndpointLoop) -> Unit = {},
             afterBuild: suspend () -> Unit = {},
         ): LoopGroup {
@@ -522,6 +531,9 @@ internal class LoopGroup private constructor(
                 }
             val loops = ArrayList<EndpointLoop>(ios.size)
             try {
+                val peerResets =
+                    resets ?: io.kuicksilver.quic.endpoint
+                        .ResetTokenIndex(KslRandom.newSource())
                 for ((i, io) in ios.withIndex()) {
                     loops +=
                         EndpointLoop
@@ -537,7 +549,10 @@ internal class LoopGroup private constructor(
                                 preferred.getOrElse(i) { emptyList() },
                                 allocate,
                                 lb,
-                            ).also(eachBuilt)
+                            ).also {
+                                it.core.peerResetTokens = peerResets
+                                eachBuilt(it)
+                            }
                 }
                 afterBuild()
             } catch (e: Throwable) {

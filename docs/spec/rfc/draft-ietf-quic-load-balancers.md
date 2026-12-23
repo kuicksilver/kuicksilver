@@ -70,12 +70,16 @@ Stateless Resets.
   space must bring the same one) the start and the permutation are fixed (derived from the key, or in clear from the
   reservation's stored `secret()`), and the counter goes on past the mark the last process stored: nonces are used only
   below the stored mark, the next block of 65,536 is stored ahead of need outside any lock, and a crash skips, never
-  reuses. Only the space instance the registry keeps ever stores, so the stored mark only moves up; the first block is
+  reuses. A reservation instance serves one nonce space: one that another space of the process has is refused, and only the
+  space instance the registry keeps ever stores, so the stored mark only moves up. `load()` answering a mark below 0
+  (a damaged store) is refused before anything is stored. The first block is
   stored when an update builds the configuration, on `Dispatchers.IO`, off the loops (one update at a time; a stale
   reuse is prepared again; a caller cancelled after the commit leaves it in force). A failed store is retried after a
   back-off counted in receive batches of every loop (requests do not count: a flood cannot drive it), scaled by the number of
   loops (about one store try a round for the group), and counted apart (`loadBalancerReservationFailures`); while no
-  nonce is reserved nothing is drawn, and a request gets an unroutable ID for itself only. The derivation blocks end in
+  nonce is reserved nothing is drawn, and a request gets an unroutable ID for itself only. A connection that could not be
+  given all its IDs meanwhile (up to the client's `active_connection_id_limit`, or the replacement of a retired one) gets the
+  missing ones once nonces are reserved again, at the next receive batch (RFC 9000 section 5.1.1). The derivation blocks end in
   0x80..0x82, never a Feistel pass number, so none is an `expand` block under the same key. Once 2^(8 x nonce length) values are drawn the endpoint
   issues unroutable IDs, counts it in `loadBalancerNoncesExhausted` and logs it.
 - `endpoint/CidRoute.kt`: `QuicLbRoute` makes every ID (server connections under the current configuration; unroutable
@@ -92,7 +96,8 @@ Stateless Resets.
   cannot be built without it); keys are made and nonce spaces looked up outside its lock. It frees a configuration's key
   copy and permutation key once it is neither current nor previous and no loop uses it, and refuses a server ID used in
   clear and encrypted (9.7, over every configuration the endpoint used), a codepoint the current or previous
-  configuration holds with another key, server ID or nonce length, and another nonce reservation than the space's.
+  configuration holds with another key, server ID or nonce length, another nonce reservation than the space's, and a
+  reservation another space has.
 - `QuicEndpoint.updateLoadBalancer`: new IDs use the new configuration at once; every live server connection gets one
   NEW_CONNECTION_ID under it whose Retire Prior To retires every earlier ID (`ConnectionIdManager.requestReissue`), and
   the replacements the client's retirements call for come from it too. A change while the client has not retired what the
@@ -114,10 +119,12 @@ Stateless Resets.
 output, round trips of lengths 4..19, `nonceCounterNeverRepeats`, `noncesArePermuted`, `nonceExhaustionReturnsNull`,
 `nonceSpaceSharedByKeyAcrossServerIdsAndEndpoints`, `nonceReservationSurvivesARestart`,
 `negative_reservationFailureGoesUnroutable`, `reservationStoreBacksOff`, `negative_reservationMustMatchTheNonceSpace`,
+`negative_oneReservationServesOneNonceSpace`, `negative_aRestartRepeatsNoNonceOfAnyLength`, `negative_aStoredMarkBelowZeroIsRefused`,
 `plaintextReservationSurvivesARestart`, `negative_configIdSevenRejected`, `negative_sidPlusNonceOver19Rejected`,
 `negative_nonceUnder4Rejected`, `negative_plaintextWithoutReservationRejected`,
 `negative_encryptedWithoutReservationRejected`), `EndpointCoreTest.quicLbIssuedCidsDecodeToServerId`,
 `.quicLbOwnerLoopMatchesIssuingLoop`, `.quicLbOwnerOfAnOlderConfigurationsId`, `.quicLbRotationKeepsOldConnectionsRouting`,
+`.quicLbConnectionGetsItsMissingIdsAfterAStoreOutage`, `.quicLbRetiredIdsAreReplacedAfterAStoreOutage`,
 `.quicLbBackToBackUpdatesWaitForRetirements`, `.quicLbExhaustionGoesUnroutable`, `.quicLbExhaustionAfterHandshakeStopsIssuing`,
 `.quicLbPlaintextHandsOutOneCid`, `.quicLbUnroutableUpdateStopsIssuing`, `.negative_lengthMismatchWithEndpointRejected`,
 `.negative_updateLoadBalancerRefused`, `.negative_quicLbGroupCoresWithoutSharedState`,

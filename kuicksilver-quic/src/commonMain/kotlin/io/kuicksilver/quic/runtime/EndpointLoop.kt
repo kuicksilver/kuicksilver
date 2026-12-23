@@ -9,6 +9,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.LeakRegistry
 import io.kuicksilver.native.PacketBuffer
+import io.kuicksilver.quic.AddressLookup
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionCreated
 import io.kuicksilver.quic.DatagramIo
@@ -44,6 +45,8 @@ import io.kuicksilver.quic.tokenStoreKey
 import io.kuicksilver.quic.withLiteralHost
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.SessionCache
+import io.kuicksilver.tls.awakeNanos
+import io.kuicksilver.tls.bootNanos
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -68,7 +71,6 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.time.Duration
-import kotlin.time.TimeSource
 
 /**
  * The endpoint loop (docs/architecture.md, `kuicksilver-quic`): one single-threaded dispatcher owns the [EndpointCore] and every [ConnectionCore].
@@ -224,8 +226,20 @@ internal class EndpointLoop private constructor(
     internal val scratch = ByteArray(SCRATCH)
 
     /** The origin of [now]: the group's own when this loop is one of a [LoopGroup], so marks of its loops compare ([LoopGroup.clockOrigin]). */
-    internal val clockOrigin: TimeSource.Monotonic.ValueTimeMark = group?.clockOrigin ?: TimeSource.Monotonic.markNow()
-    private val start = clockOrigin
+    internal val clockOrigin: Long = group?.clockOrigin ?: awakeNanos()
+
+    /** Test hook: nanoseconds the device slept since: only the clock that counts sleep went on (no wait of the loop ended). */
+    @Volatile private var sleptForTest: Long = 0
+
+    /** Test hook: the device sleeps for [time] between two tasks of the loop. */
+    internal suspend fun sleepForTest(time: Duration): Unit = withContext(dispatcher) { sleptForTest += time.inWholeNanoseconds }
+
+    /** The time asleep up to now, from an arbitrary origin: how far the clock that counts it is ahead of the loop's ([timeAwake]). */
+    internal fun asleepNanos(): Long = bootNanos() + sleptForTest - awakeNanos()
+
+    /** The part of [asleepNanos] charged to the connections already ([noticeSleep]). */
+    internal var asleepCharged: Long = asleepNanos()
+
     private val closingFlag = AtomicInt(0) // set once, by compare-and-set: two concurrent close() calls must not both tear down
     internal val closing: Boolean get() = closingFlag.load() != 0
     override val localAddress: InetSocketAddress get() = io.localAddress
@@ -266,7 +280,25 @@ internal class EndpointLoop private constructor(
     /** Test hook: every datagram received on this socket is handed to loop [testMisrouteTo] as if the kernel had hashed it there. */
     @Volatile internal var testMisrouteTo: Int = -1
 
-    internal fun now(): TimeMark = TimeMark(1_000_000_000L + start.elapsedNow().inWholeNanoseconds)
+    /**
+     * The time every deadline of the loop is set on and compared with: the time awake, which stands still while the device
+     * sleeps. What loss recovery, congestion control and the pacer measure is the network, not the sleep: an acknowledgment
+     * that waited in the socket through one must not become an RTT sample of its length, which would stretch the PTO and the
+     * idle timeout (at least 3 PTO, RFC 9000 section 10.1) by a multiple of it. The two timers that do count the time asleep
+     * are charged with it by [timeAwake].
+     */
+    internal fun now(): TimeMark = TimeMark(1_000_000_000L + awakeNanos() - clockOrigin)
+
+    /**
+     * [now], after the time the device slept since the last call was charged to the connections ([noticeSleep]). The loop takes
+     * its time from here wherever a connection's idle or keep-alive timer is set (a datagram processed, a connection made, a
+     * flush) or decides (the timers, a new stream): set on a time before the charge, a timer would be charged for a sleep it
+     * began after. Loop dispatcher only.
+     */
+    internal fun timeAwake(): TimeMark {
+        noticeSleep()
+        return now()
+    }
 
     /** [now] for the receivers, read without boxing. */
     internal val clock = BatchReceiver.LoopClock { now() }
@@ -390,7 +422,7 @@ internal class EndpointLoop private constructor(
                     batch.clear()
                     receiver.receive(batch, untilTimer)
                     observer.datagramsReceived += batch.count
-                    val now = now()
+                    val now = timeAwake()
                     for (i in 0 until batch.count) {
                         this@EndpointLoop.core.handleDatagram(
                             batch.buffer(i),
@@ -587,14 +619,19 @@ internal class EndpointLoop private constructor(
      * the target. A name that could not be resolved fails here, the same on every platform:
      * [QuicException.ConnectionLost.NoViablePath] caused by an `IOException` naming it, with the resolver's failure as its
      * cause (on the JVM an unresolved name's datagrams were lost until the handshake timeout; on Kotlin/Native the lookup's
-     * stale-errno `PosixException` escaped). Resolution may fail transiently (EAI_AGAIN): a later connect may succeed.
+     * stale-errno `PosixException` escaped). Resolution may fail transiently (EAI_AGAIN): a later connect may succeed. The
+     * lookup runs off the caller's thread, and its cancellation or the endpoint's close ends the wait ([AddressLookup]).
      */
-    private fun resolveOnce(remote: InetSocketAddress): InetSocketAddress {
+    private suspend fun resolveOnce(remote: InetSocketAddress): InetSocketAddress {
         if (closing || shuttingDown) throw QuicException.EndpointClosing()
         if (remote.ipBytesNoDns() != null) return remote.withLiteralHost()
         val bytes =
             try {
-                addressLookup(remote)
+                AddressLookup.find(remote, closed = drained, lookup = addressLookup)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: QuicException.EndpointClosing) {
+                throw e
             } catch (e: Exception) {
                 throw unresolvable(remote, e)
             } ?: throw unresolvable(remote, null)
@@ -636,7 +673,7 @@ internal class EndpointLoop private constructor(
                             )
                         }
                         checkPayloadSize(config.quic)
-                        val c = core.connect(config, remote, now(), ticket)
+                        val c = core.connect(config, remote, timeAwake(), ticket)
                         c.initialToken = token
                         val rt = adopt(c)
                         // the caller that asked for it learns its handle, by identity (ConnectionCreated)
@@ -959,7 +996,7 @@ internal class EndpointLoop private constructor(
             val io =
                 config.io?.invoke(local)
                     ?: if (config.server != null && !portableServerSupported) {
-                        acceleratedForServer(local, config)
+                        acceleratedForServer(AddressLookup.bindAddress(local), config)
                     } else {
                         io.kuicksilver.quic.openDatagramIo(local, io.kuicksilver.quic.IoPreference.Accelerated, config.logger)
                     }

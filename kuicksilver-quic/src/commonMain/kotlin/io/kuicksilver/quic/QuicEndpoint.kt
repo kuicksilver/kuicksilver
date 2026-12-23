@@ -29,7 +29,9 @@ public interface QuicEndpoint : AutoCloseable {
      * likely with a short `connectionIdLength` and many connections). A [remote] given as a host name is looked up here with the
      * system resolver, whatever the endpoint's `DatagramIo` (a custom one or a CONNECT-UDP tunnel's included); one that could not
      * be resolved fails at once with [QuicException.ConnectionLost.NoViablePath], its cause a `kotlinx.io.IOException` naming it
-     * (the resolver's failure as that one's cause), on every platform. A tunnel's endpoint therefore connects to an IP literal or
+     * (the resolver's failure as that one's cause), on every platform. The lookup does not hold the caller's thread: a cancelled
+     * call and the endpoint's close end the wait, and `handshakeTimeout` starts once the name is resolved (on the JVM and
+     * Android the name is looked up earlier, by the `InetSocketAddress` constructor, on the thread that builds the address). A tunnel's endpoint therefore connects to an IP literal or
      * to the placeholder its `UdpTunnel.remoteAddress` documents (192.0.2.0/24), never to the target's name.
      * [QuicException.EndpointClosing] once the endpoint is closing, whatever [remote] is.
      */
@@ -137,7 +139,8 @@ public interface QuicEndpoint : AutoCloseable {
          * [QuicException.DontFragmentUnavailable] when the socket cannot set Don't Fragment on any of its traffic (RFC
          * 9000 section 14), and `UnsupportedOperationException` for a server on Kotlin/Native without the accelerated
          * `ksl` socket (and no [QuicEndpointConfig.Builder.Runtime.io]): the portable socket there serves clients only, and is not
-         * tried.
+         * tried. A [local] given as a host name is looked up off the caller's thread; one that does not resolve is a
+         * `kotlinx.io.IOException`.
          */
         public suspend fun bind(
             local: InetSocketAddress,
@@ -409,6 +412,23 @@ public val QuicStream.receivedAll: Boolean
 public suspend fun QuicStream.awaitReceivedAllForTest() {
     val s = this as? io.kuicksilver.quic.runtime.StreamRuntime ?: error("not a runtime stream: ${this::class}")
     s.awaitReceivedAll()
+}
+
+/**
+ * Test hook: the device of [this] connection's endpoint sleeps for [time]: the clock that counts sleep goes on by as
+ * much, and nothing else does, no wait of the endpoint ends. It falls asleep once neither end, [peer] being the other one, has anything under
+ * way on the connection, so no packet of before the sleep arrives after it. Fails for connections of another implementation.
+ */
+@InternalKuicksilverApi
+public suspend fun QuicConnection.sleepForTest(
+    time: kotlin.time.Duration,
+    peer: QuicConnection,
+) {
+    val ends =
+        listOf(this, peer).map { it as? io.kuicksilver.quic.runtime.ConnectionRuntime ?: error("not a runtime connection: ${it::class}") }
+    // twice in turn: an end found with nothing in flight and nothing owed, before and after the other one was, sends no more
+    while (!(ends + ends).all { it.quietForTest() }) kotlinx.coroutines.yield()
+    ends[0].sleepForTest(time)
 }
 
 /**

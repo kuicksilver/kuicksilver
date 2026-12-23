@@ -95,7 +95,8 @@ public sealed class Http3Exception(
 
         /**
          * True when nothing of the request left this client: it was refused before its HEADERS were written (this client
-         * had sent GOAWAY, the server's GOAWAY was already known, or, for an Extended CONNECT and a WebTransport session,
+         * had sent GOAWAY, the server's GOAWAY was already known, the connection turned out idle past its timeout or
+         * dropped by the server before the request had a stream, or, for an Extended CONNECT and a WebTransport session,
          * the connection had ended or ended before the server's SETTINGS came, which the CONNECT waits for), so its body,
          * if any, was never read and it can be sent again whatever the body and the method. False when the server refused
          * a request it may have received in part.
@@ -127,6 +128,10 @@ public sealed class Http3Exception(
         internal companion object {
             /** This client sent GOAWAY: it issues no new requests (RFC 9114 section 5.2). */
             fun ownGoAway() = RequestNotProcessed(true, true, "request not sent: this client sent GOAWAY")
+
+            /** The connection was idle past its timeout, or the server had dropped it, before the request opened a stream. */
+            fun connectionGone(end: Throwable) =
+                RequestNotProcessed(true, true, "request not sent: the connection had ended (${end.message})")
 
             /** The server's GOAWAY already excludes the request's stream. */
             fun peerGoAway() = RequestNotProcessed(true, true, "request not sent: the server sent GOAWAY")

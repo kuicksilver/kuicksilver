@@ -269,6 +269,33 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   CONNECTION_REFUSED (RFC 9000 section 5.2.2), `EndpointStats.initialsDropped` counts it, the logger gets a warning with
   the cause at most once per 5 minutes, and the endpoint, its connections and the clients behind it go on, as
   `TlsIdentity.close` says ("running connections are not affected").
+- QUIC and Ktor client: the time a device sleeps counts as idle (RFC 9000 section 10.1). The endpoint's timers ran on a clock
+  that stands still in deep sleep on Android and while a Linux or macOS host is suspended, so a connection the server had
+  dropped long ago looked alive after the wake-up: the next request went into it, waited, and could mark HTTP/3 broken for
+  5 minutes. The idle and keep-alive timers now count the time a second clock says the device slept (Android
+  `elapsedRealtimeNanos`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows the performance counter; on the JVM
+  the host's, through `libksl`); round trips and retransmission timeouts are still measured on the time awake, on
+  Kotlin/Native for Apple too now. `openBidi` and `openUni` on a connection past its idle timeout wait for the endpoint's
+  decision instead of handing out a stream that is never sent. An HTTP/3 request that finds its connection ended so fails
+  with `RequestNotProcessed` with `neverSent`, and the Ktor engine sends it on a new connection, whatever its method and
+  body. The client's HTTP/3 and HTTP/1.1 pools count sleep in both the idle time and the lifetime of a connection, the
+  HTTP/2 pool in the lifetime only; on the JVM all of them stay on `System.nanoTime`.
+- QUIC on Kotlin/Native: `QuicEndpoint.connect`, `connectEarly` and `bind` with a host name no longer hold the calling thread
+  while the system resolver looks the name up (on iOS, the main thread for the resolver's whole timeout), and a cancelled
+  call, a `withTimeout` or the endpoint's close ends the wait at once.
+- QUIC server with `loops > 1` on Linux and Android: a Stateless Reset from the peer of a connection reaches that
+  connection whichever loop's socket the kernel hands it to (RFC 9000 section 10.3.1). It ended a connection only when it
+  arrived on the socket of the connection's own loop; else the connection waited for its idle timeout.
+- QUIC: several collectors of `QuicConnection.datagrams` all keep receiving. When one took a datagram and ended (`first()`), was
+  cancelled, or worked on it for long, the others were not woken for the datagrams after it.
+- QUIC-LB (experimental): one `QuicLbNonceReservation` serves one key and nonce length (in clear, one nonce length), as its
+  store holds one mark. An instance that another key or nonce length uses in the process is refused with
+  `IllegalArgumentException`; the documentation suggested one file per key, with which a key used with two nonce lengths
+  could repeat nonces after a restart (draft-ietf-quic-load-balancers-21 section 9.6). Give each its own store. A stored
+  mark below 0 is refused as well, naming `load()`; it restarted the counter at 0.
+- QUIC-LB (experimental): a connection that was short of connection IDs because the nonce reservation could not be stored gets
+  the missing ones once the store works again (RFC 9000 section 5.1.1). It kept what it had, so a client left with no
+  spare ID could not migrate.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and
@@ -898,7 +925,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   avoided after it failed while HTTP/1.1 worked), the resumption backoff after `ServerConnectionIdChanged`, the
   HTTP_1_1_REQUIRED routes, and the TTLs of the HTTPS records, the NAT64 prefix, the proxy answers and a WPAD detection
   that found nothing run on a boot clock, never stepped and counting sleep (Android `elapsedRealtimeNanos`, Linux
-  `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`); on the JVM on `System.nanoTime`, never
+  `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows the performance counter); on the JVM on `System.nanoTime`, never
   stepped, so on a desktop that slept a backoff can only last longer, and a TTL also reads the wall clock and ends once
   either clock has seen it pass (RFC 1035 section 3.2.1). Before, a period ended on whichever of a monotonic clock and
   the wall clock passed it first, so a wall clock stepped forward (NTP, a user) ended it early: the alternative was

@@ -1,8 +1,13 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.client
 
-import android.os.SystemClock
+import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.native.BootClock
 
-/** The time since boot, deep sleep included. */
-internal actual fun bootTimeMillis(): Long = SystemClock.elapsedRealtimeNanos() / 1_000_000L
+internal actual fun bootTimeMillis(): Long = BootClock.nanos() / 1_000_000L
+
+/** `elapsedRealtimeNanos` counts deep sleep. */
+internal actual val bootClockCountsSleep: Boolean = true
