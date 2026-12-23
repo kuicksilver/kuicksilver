@@ -5,9 +5,13 @@
 package io.kuicksilver.ktor.client.h3
 
 import io.kuicksilver.ktor.client.QuicHandshakeProgress
+import io.kuicksilver.ktor.client.RequestDns
+import io.kuicksilver.ktor.network.AddressResolution
 import io.kuicksilver.ktor.network.TcpAddress
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -102,6 +106,67 @@ class QuicReachabilityTest {
         assertFalse(r.silent(address(2)))
         assertFalse(r.answers(address(3)))
     }
+
+    private val ip6 = TcpAddress(ByteArray(16).also { it[0] = 0x20 }, 443)
+
+    private fun ip4(n: Int) = TcpAddress(byteArrayOf(9, 0, 0, n.toByte()), 443)
+
+    @Test fun negative_theTicketWaitsForTheAddressOfTheLastHandshake() =
+        runTest {
+            r.answered(QuicPath(ip4(1), ip4(1).withPort(0)), "a.test")
+            val paths = QuicPaths(r, RequestDns.dualStackSortForTest(), "a.test")
+            var ipv4: List<TcpAddress> = listOf(ip4(1))
+            val resolution =
+                paths.watching(
+                    object : AddressResolution {
+                        override suspend fun addresses(ipv6: Boolean) = if (ipv6) listOf(ip6) else ipv4
+                    },
+                )
+            paths.order(resolution.addresses(true))
+            assertFalse(paths.mayResume(ip6), "IPv4 has not answered")
+            resolution.addresses(false)
+            assertFalse(paths.mayResume(ip6), "its answer has the address, though the race has not taken it yet")
+            ipv4 = listOf(ip4(2))
+            resolution.addresses(false)
+            assertTrue(paths.mayResume(ip6), "the name has other addresses now")
+            paths.order(listOf(ip6, ip4(2)))
+            assertTrue(paths.mayResume(ip4(2)))
+            assertFalse(paths.mayGoEarly(ip4(2)))
+        }
+
+    /** The expected address counts only from the source it answered to, for its own origin, and while it is trusted. */
+    @Test fun negative_theTicketWaitsForNoAddressOfAnotherNetworkOrOrigin() =
+        runTest {
+            val v4 = QuicPath(ip4(1), ip4(1).withPort(0))
+
+            fun paths(
+                origin: String = "a.test",
+                source: (TcpAddress) -> TcpAddress? = { it },
+            ) = QuicPaths(r, RequestDns.dualStackSortForTest(source), origin).also { it.order(listOf(ip6)) }
+            r.answered(v4, "a.test")
+            assertFalse(paths().mayResume(ip6))
+            assertTrue(paths(origin = "b.test").mayResume(ip6))
+            assertTrue(paths(source = { ip4(7).withPort(0) }).mayResume(ip6))
+            r.failed(v4, r.handedOutEarly(v4) { true })
+            assertTrue(paths().mayResume(ip6))
+        }
+
+    @Test fun aFailedLookupLeavesTheTicketToTheOthers() =
+        runTest {
+            r.answered(QuicPath(ip4(1), ip4(1).withPort(0)), "a.test")
+            val paths = QuicPaths(r, RequestDns.dualStackSortForTest(), "a.test")
+            val resolution =
+                paths.watching(
+                    object : AddressResolution {
+                        override suspend fun addresses(ipv6: Boolean): List<TcpAddress> =
+                            if (ipv6) listOf(ip6) else throw kotlinx.io.IOException("no answer")
+                    },
+                )
+            paths.order(resolution.addresses(true))
+            assertFalse(paths.mayResume(ip6))
+            assertFails { resolution.addresses(false) }
+            assertTrue(paths.mayResume(ip6))
+        }
 
     @Test fun onlyAnAttemptThatHadItsTimeAndGotNoPacketCountsAsSilent() {
         val none = QuicHandshakeProgress.NoPacketReceived

@@ -4,6 +4,7 @@
 
 package io.kuicksilver.ktor.client.h3
 
+import io.kuicksilver.ktor.network.AddressResolution
 import io.kuicksilver.ktor.network.DestinationSort
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.network.interleaveFamilies
@@ -51,6 +52,9 @@ internal class QuicReachability(
 
     private val seen = SharedMap<QuicPath, Seen>()
 
+    /** Where the last handshake with each origin (its host, as the session tickets are kept) completed. */
+    private val last = SharedMap<String, QuicPath>()
+
     /** Set when the network is gone: a setup that began before that must not take the old network's word for the new one. */
     @kotlin.concurrent.Volatile
     private var over = false
@@ -70,6 +74,26 @@ internal class QuicReachability(
         while (next.size > MAX_ADDRESSES) next.remove(next.keys.first())
         next
     }
+
+    /** A QUIC handshake of [origin] with [a] completed ([answered]), so [a] is where its next one is expected to. */
+    fun answered(
+        a: QuicPath,
+        origin: String,
+        of: Early? = null,
+    ) {
+        answered(a, of)
+        last.update { m ->
+            if (m[origin] == a) return@update m
+            val next = LinkedHashMap(m)
+            next.remove(origin)
+            next[origin] = a
+            while (next.size > MAX_ADDRESSES) next.remove(next.keys.first())
+            next
+        }
+    }
+
+    /** The path the last handshake of [origin] completed on, while it counts as one that answers. */
+    fun lastAnswered(origin: String): QuicPath? = last.load()[origin]?.takeIf(::answers)
 
     /**
      * A QUIC handshake with [a] completed, that of the connection [of] when it was handed out early. It outweighs the
@@ -125,19 +149,20 @@ internal class QuicReachability(
         /** How long a silent address goes last: as the first period of a broken alternative. */
         val SILENT_MILLIS: Long = 5.minutes.inWholeMilliseconds
 
-        /** Addresses kept at most. */
+        /** Addresses kept at most, and origins. */
         const val MAX_ADDRESSES: Int = 1024
     }
 }
 
 /**
- * What one setup's address race takes from [reachable]: the order of its addresses ([sort] is the race's own), which of
+ * What one setup's address race to [origin] takes from [reachable]: the order of its addresses ([sort] is the race's own), which of
  * them go last, and what the attempt at each may do. [order] and [unreachable] are for the race's own coroutine, the rest
  * for any thread.
  */
 internal class QuicPaths(
     private val reachable: QuicReachability,
     private val sort: DestinationSort,
+    private val origin: String,
 ) {
     /** An address of the race: its path (null: the system has no source for it) and whether it was a used one when it came. */
     private class Received(
@@ -156,11 +181,37 @@ internal class QuicPaths(
 
     private fun pathTo(a: TcpAddress): QuicPath? = received.load()[a]?.path
 
+    /** The answers of the families that answered (true: IPv6), a failed lookup's empty. */
+    private val answers = SharedMap<Boolean, List<TcpAddress>>()
+
+    /** Where the origin's last handshake completed, when the system still sends there from the same source. */
+    @kotlin.concurrent.Volatile
+    private var expected: QuicPath? = null
+
+    /** [resolution] for the race, with each family's answer noted as it comes. */
+    fun watching(resolution: AddressResolution): AddressResolution =
+        object : AddressResolution {
+            override val ipv6Only: Boolean get() = resolution.ipv6Only
+
+            override suspend fun addresses(ipv6: Boolean): List<TcpAddress> {
+                var found = emptyList<TcpAddress>()
+                try {
+                    found = resolution.addresses(ipv6)
+                    return found
+                } finally {
+                    answers.update { it + (ipv6 to found) }
+                }
+            }
+        }
+
     /**
      * RFC 8305 section 4: the RFC 6724 sort with the rule "which prefers used addresses over unused ones", the used ones
      * being those a QUIC handshake completed with ([QuicReachability.answers]), then the families interleaved.
      */
-    fun order(list: List<TcpAddress>): List<TcpAddress> = interleaveFamilies(sort.sort(list) { look(it).used })
+    fun order(list: List<TcpAddress>): List<TcpAddress> {
+        expected = reachable.lastAnswered(origin)?.takeIf { sort.sourceOf(it.address) == it.source }
+        return interleaveFamilies(sort.sort(list) { look(it).used })
+    }
 
     /** Whether [a] is known to be unreachable: it goes last. */
     fun unreachable(a: TcpAddress): Boolean = look(a).path?.let(reachable::silent) == true
@@ -170,16 +221,24 @@ internal class QuicPaths(
 
     /**
      * Whether an attempt at [a] may resume. A server's ticket is used once and one is kept, so an address that never
-     * answered leaves it to one that did, when the race has such an address: only there does it save a round trip.
+     * answered leaves it to one that did, when the race has such an address: only there does it save a round trip. The race
+     * may still get it: an attempt also leaves the ticket to the address of the origin's last handshake until that
+     * address's family has answered without it. Nothing waits for that: the attempt starts, with a full handshake.
      */
-    fun mayResume(a: TcpAddress): Boolean = mayGoEarly(a) || received.load().values.none { it.path?.let(reachable::answers) == true }
+    fun mayResume(a: TcpAddress): Boolean {
+        if (mayGoEarly(a)) return true
+        if (received.load().values.any { it.path?.let(reachable::answers) == true }) return false
+        val last = expected?.takeIf { it.address.port == a.port && reachable.answers(it) } ?: return true
+        val answer = answers.load()[last.address.isIpv6] ?: return false
+        return last.address !in answer
+    }
 
     /** [QuicReachability.answered] for [a]'s path. */
     fun answered(
         a: TcpAddress,
         of: QuicReachability.Early? = null,
     ) {
-        pathTo(a)?.let { reachable.answered(it, of) }
+        pathTo(a)?.let { reachable.answered(it, origin, of) }
     }
 
     /** [QuicReachability.handedOutEarly] for [a]'s path. */

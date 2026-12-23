@@ -25,6 +25,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -62,6 +64,8 @@ class ClientEarlyDataAddressTest {
         names: List<String> = listOf("server.test"),
         ios: FaultyIos = FaultyIos(),
         timeout: Duration = 5.seconds,
+        ipv4Answers: MutableStateFlow<Boolean> = MutableStateFlow(true),
+        engine: KuicksilverEngineConfig.() -> Unit = {},
         block: suspend (HttpClient, String, tried: MutableList<String>) -> Unit,
     ) = h3Test {
         if (!ipv6LoopbackAvailable()) return@h3Test skipTest("no IPv6 loopback")
@@ -88,14 +92,20 @@ class ClientEarlyDataAddressTest {
                     earlyData { enabled = true }
                     endpointIoForTest = { local -> ios.open(local) }
                 }
-                familyResolverForTest = { _, v6 -> listOf(if (v6) loopback6 else loopback4) }
+                familyResolverForTest = { _, v6 ->
+                    if (!v6) ipv4Answers.first { it }
+                    listOf(if (v6) loopback6 else loopback4)
+                }
                 sourceForTest = source
+                engine()
             }).use { c ->
                 c.pool.endpointChosenForTest = { remote, _ -> tried += remote.ipLiteral() }
                 for (name in names) {
                     repeat(2) { assertEquals("ok", c.get("https://$name:$port/").bodyAsText()) } // the ticket arrives meanwhile
                 }
-                assertEquals(listOf("::1") + names.map { "127.0.0.1" }, tried) // ::1 raced once, then known to be silent
+                // ::1 raced once, then known to be silent; without a source it goes first or last, as the answers come
+                if (source(loopback6) == null) tried.removeAll { it == "::1" } else assertEquals("::1", tried.removeFirst())
+                assertEquals(names.map { "127.0.0.1" }, tried)
                 assertEquals(names.size, c.pool.ticketsForTest(), "tickets to resume with")
                 c.pool.dropConnectionsForTest().forEach { it.close() }
                 tried.clear()
@@ -168,6 +178,35 @@ class ClientEarlyDataAddressTest {
             "handed out before its handshake",
         )
     }
+
+    /**
+     * The IPv6 answer comes first and its attempt starts before the IPv4 answer is there: the ticket waits for the address
+     * the server's last handshake completed with. [source6]: the source the system has for the IPv6 address.
+     */
+    private fun ipv6StartsBeforeTheIpv4Answer(source6: TcpAddress?) {
+        val answer4 = MutableStateFlow(true)
+        resumedBehindASilentAddress(source = { if (it.isIpv6) source6 else it }, ipv4Answers = answer4) { c, url, tried ->
+            if (source6 != null) { // else nothing is known of ::1 as it is
+                c.pool.clearResumptionBackoff(null)
+                c.pool.reachabilityForTest.answered(path(loopback4, url), "server.test")
+            }
+            answer4.value = false
+            c.pool.endpointChosenForTest = { remote, _ ->
+                tried += remote.ipLiteral()
+                answer4.value = true
+            }
+            assertEquals("ok", c.get(url).bodyAsText())
+            assertEquals(listOf("::1", "127.0.0.1"), tried)
+            val conn = c.pool.connectionsForTest().single()
+            conn.quic.awaitHandshake()
+            assertEquals(true, conn.quic.earlyDataAccepted, "resumed with 0-RTT")
+        }
+    }
+
+    @Test fun negative_aNewAddressLeavesTheTicketWhileTheOtherFamilyIsAwaited() = ipv6StartsBeforeTheIpv4Answer(source6 = loopback6)
+
+    /** As on a host without IPv6, where nothing is ever known of such an address. */
+    @Test fun negative_anAddressWithoutASourceLeavesTheTicketToTheOneThatAnswered() = ipv6StartsBeforeTheIpv4Answer(source6 = null)
 
     /**
      * What was learned on one network says nothing about the next (RFC 8305 section 4, MUST NOT): the addresses race again,

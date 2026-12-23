@@ -1545,7 +1545,7 @@ internal class H3Pool(
         // set inside the timeout: a handshake that completes as the timeout fires still lands here, never orphaned
         var made: Http3Connection? = null
         val failures = ArrayList<Throwable>()
-        val paths = pathsOf(dns)
+        val paths = pathsOf(dns, originHost)
         try {
             // withTimeoutOrNull: only this setup's own timeout is a connect timeout. The caller's (an application's
             // withTimeout around the session) cancels the call, and the sessions waiting for it set up another
@@ -1582,8 +1582,10 @@ internal class H3Pool(
 
     /** What a setup knows of the addresses, kept where a connection may be handed out before its handshake (0-RTT). */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-    private fun pathsOf(dns: RequestDns): QuicPaths? =
-        if (config.http3.earlyData.enabled) QuicPaths(reachability.load(), dns.sort()) else null
+    private fun pathsOf(
+        dns: RequestDns,
+        originHost: String,
+    ): QuicPaths? = if (config.http3.earlyData.enabled) QuicPaths(reachability.load(), dns.sort(), originHost) else null
 
     /**
      * Happy Eyeballs over QUIC (RFC 8305, [raceAddresses]): the handshakes to [host]'s addresses, as [dns] resolves them
@@ -1594,7 +1596,7 @@ internal class H3Pool(
      * silent last ([QuicReachability]). An attempt at one that completed a handshake returns as soon as it can send 0-RTT (a
      * resumed session) and wins at once; its handshake failing later fails the requests sent on it, which then fall back as
      * before, and the next setup races that address again. An attempt at any other address wins with its handshake only, and
-     * resumes only when the race has no address that answered ([connectAttempt]).
+     * resumes only when the race has no address that answered and awaits none ([QuicPaths.mayResume]).
      * When every attempt failed, the failure reported is a refusal (CONNECTION_REFUSED, no broken mark) only when every
      * attempt was refused, else the last attempt's other failure ([quicRaceFailure]).
      */
@@ -1612,7 +1614,7 @@ internal class H3Pool(
         val delay = config.network.happyEyeballsDelay ?: kotlin.time.Duration.INFINITE
         return raceAddresses(
             host,
-            dns.resolution(host, port),
+            dns.resolution(host, port).let { paths?.watching(it) ?: it },
             delay,
             paths?.let { it::order } ?: dns.order(),
             connect = { a -> connect(InetSocketAddress(a.hostText, a.port), a).also { connected(it, a) } },
@@ -2480,7 +2482,7 @@ internal class H3Pool(
             // every attempt the race started, for the report of a connect timeout (those it cancelled)
             val started = kotlin.concurrent.atomics.AtomicReference(emptyList<QuicAttemptProgress>())
 
-            val paths = pathsOf(dns)
+            val paths = pathsOf(dns, t.originHost)
             try {
                 beforeSetupForTest?.invoke()
                 // a connection the race made as the connect timeout fires is the connection: made is set as the race
@@ -3027,6 +3029,7 @@ internal class H3Pool(
         connectFrom(checkNotNull(a.destination) { "a direct attempt has its address" }) { ep, remote ->
             val mayGoEarly = paths?.mayGoEarly(address) == true
             val mayResume = mayGoEarly || paths?.mayResume(address) == true
+            resumptionForTest?.invoke(remote, mayResume, mayGoEarly)
             connectNoting(a) {
                 // ECH (RFC 9849): the endpoint's configuration (RFC 9848) or the origin's; a rejection is retried on a new
                 // connection to the same address with the retry configurations, or without ECH when the server sent none
@@ -3060,6 +3063,10 @@ internal class H3Pool(
             throw e
         }
     }
+
+    /** Test hook: what each attempt at an address may do: resume, and go early ([QuicPaths]). */
+    @kotlin.concurrent.Volatile
+    internal var resumptionForTest: ((InetSocketAddress, mayResume: Boolean, mayGoEarly: Boolean) -> Unit)? = null
 
     /** Test hook: runs as a resumed attempt that may not go early starts to wait for its handshake. */
     @kotlin.concurrent.Volatile
