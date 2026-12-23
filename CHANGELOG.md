@@ -1195,8 +1195,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   response was being written then; now and then it was `H3_REQUEST_CANCELLED`, which for a client means that nothing failed
   on the server.
 - HTTP/3: what was written to a stream before its peer stopped it counts as written. `CapsuleStream.close()` could fail
-  though every capsule was with the transport, and `sendInformational` though the interim response had gone out, when the
-  peer's STOP_SENDING came right after the last byte.
+  though every capsule was with the transport, `sendInformational` though the interim response had gone out, and
+  `openUni()` and `openBidi()` of a WebTransport session though the peer had the new stream, when the peer's STOP_SENDING
+  came right after the last byte.
 - Ktor server, HTTP/1.1: the answer to a malformed chunked request body is the engine's 400, whole, also when the handler
   answers the failure of its own read at that moment. Now and then such an answer was cut before its first byte went out,
   and the client got a closed connection without a response. A response that began before the body broke is cut as before,
