@@ -123,7 +123,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>190 controls in 59 test classes</summary>
+<details><summary>209 controls in 60 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -137,7 +137,8 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ClientTls12KslServerTest`: `negative_pinsHoldOverTls12`
 - `DetachedVerifierTest`: `negative_aCallCancelledBeforeItsThreadNeverRuns`, `negative_aCancelledCallerDoesNotWaitForTheVerifier`, `negative_theHandshakeDeadlineDoesNotWaitForTheVerifier`
 - `EngineMainTest`: `negative_clientAuthKeyWithoutTheIdentityFilesRefused`
-- `GivenUpConnectionTest`: `negative_aClientsRefusalAfterTheHandshakeNamesItsAlertWhereItCan`, `negative_aRefusalReachesThePeerOverANarrowTransport`, `negative_aServersRefusalAfterTheHandshakeNamesItsAlertWhereItCan`
+- `GivenUpConnectionTest`: `negative_aCallerCancelledAfterTheHandshakeSendsAnAlertWhereItCan`, `negative_aClientsRefusalAfterTheHandshakeNamesItsAlertWhereItCan`, `negative_aDeadlineThatPassesAfterTheHandshakeSendsAnAlertWhereItCan`, `negative_aJobThatEndsWithTheHandshakeSendsAnAlertWhereItCan`, `negative_aRefusalReachesThePeerOverANarrowTransport`, `negative_aServersDeadlineThatPassesAfterTheHandshakeSendsAnAlertWhereItCan`, `negative_aServersRefusalAfterTheHandshakeNamesItsAlertWhereItCan`, `negative_aStoreThatFailsAfterTheHandshakeIsNamedInAnAlertWhereItCan`
+- `GivenUpHandshakeTest`: `negative_aClientWhoseServerIsSilentCancelsInOrder`, `negative_aClientWhoseVerifierIsStillAskedSendsAnAlert`, `negative_aFailureOfThisSideIsNamedInAnAlert`, `negative_aPeerThatEndsItsSideIsAnsweredWithCloseNotify`, `negative_aPeerThatReadsNothingDoesNotHoldTheEnd`, `negative_aRetriedHandshakeIsCancelledInOrderOnBothSides`, `negative_aServerWhoseClientIsSilentCancelsInOrder`, `negative_aServerWhoseSelectorIsStillAskedCancelsInOrder`, `negative_aServerWithHalfAClientHelloCancelsInOrder`, `negative_aTls12ClientCancelsInOrderInsideTheServersFlight`, `negative_aTls12ClientThatHasFinishedFailsItsTransport`, `negative_aTls12ServerCancelsInOrderWhileItAwaitsTheKeyExchange`, `negative_aTls13ClientInsideTheServersFlightFailsItsTransport`, `negative_aTls13ServerThatAwaitsTheFinishedFailsItsTransport`
 - `H1CloseNotifyRuleTest`: `negative_aResponseRecordTheClientCannotDecryptEndsWithItsAlertAndAFin`, `negative_aWebSocketCloseThatCannotSendCloseNotifyResetsTheConnection`, `negative_anOrderlyClosePastItsBoundResetsTheConnection`
 - `HandshakeTest`: `negative_serverDefersOneRttUntilFinished`
 - `HostMatchTest`: `negative_aNameOutsideAsciiMatchesNothing`, `negative_commonNameIsNeverUsed`, `negative_dnsNameSpellingAnAddressIsNoIpId`, `negative_ipv4WithLeadingZerosIsNoAddress`, `negative_matchesWhatOpenSslMatches`, `negative_namesAndAddressesTheLeafDoesNotCarry`, `negative_partialWildcardMatchesNothing`

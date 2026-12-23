@@ -45,6 +45,7 @@ class GivenUpConnectionTest {
 
     @AfterTest fun close() {
         TlsConnection.handshakeLoopEndedForTest = null
+        TlsConnection.handshakeCompletedForTest = null
         caches.close()
     }
 
@@ -218,9 +219,38 @@ class GivenUpConnectionTest {
         assertEquals(BAD_CERTIFICATE, read)
     }
 
+    /** The store fails when it is asked again, or when it takes the pin. */
+    @Test fun negative_aStoreThatFailsAfterTheHandshakeIsNamedInAnAlertWhereItCan() {
+        val boom = IllegalStateException("store unavailable")
+        for (store in listOf({ Store(again = { throw boom }) }, { Store(onPut = { throw boom }) })) {
+            bothVersions(INTERNAL_ERROR, FAILED, { client(TrustConfig.Tofu(store())) }) {
+                assertEquals(boom.message, assertIs<TlsException.Protocol>(it).cause?.message)
+            }
+        }
+    }
+
+    @Test fun negative_aDeadlineThatPassesAfterTheHandshakeSendsAnAlertWhereItCan() =
+        bothVersions(
+            INTERNAL_ERROR,
+            FAILED,
+            { client(TrustConfig.Tofu(Store(onPut = { awaitCancellation() }))) { handshakeTimeout = 2.seconds } },
+        ) { assertTrue(assertIs<TlsException.Protocol>(it).isHandshakeTimeout) }
+
+    /** What follows a server's last flight holds it past the deadline (its tickets wait for room, say). */
+    @Test fun negative_aServersDeadlineThatPassesAfterTheHandshakeSendsAnAlertWhereItCan() {
+        TlsConnection.handshakeCompletedForTest = { awaitCancellation() }
+        val server = {
+            TcpFixtures.server {
+                versions = TlsVersions.Tls12And13
+                handshakeTimeout = 2.seconds
+            }
+        }
+        bothVersions(FAILED, INTERNAL_ERROR, server) { assertTrue(assertIs<TlsException.Protocol>(it).isHandshakeTimeout) }
+    }
+
     /** The caller gives up while the store is asked. */
-    @Test fun negative_aCallerCancelledAfterTheHandshakeIsNoCleanEnd() {
-        for (version in listOf(KslConst.TLS1_2, KslConst.TLS1_3)) {
+    @Test fun negative_aCallerCancelledAfterTheHandshakeSendsAnAlertWhereItCan() {
+        for ((version, expected) in listOf(KslConst.TLS1_2 to INTERNAL_ERROR, KslConst.TLS1_3 to FAILED)) {
             val asked = CompletableDeferred<Unit>()
             val store =
                 Store(onPut = {
@@ -232,18 +262,18 @@ class GivenUpConnectionTest {
                     asked.await()
                     it.cancelAndJoin()
                 }
-            assertEquals(FAILED, read)
+            assertEquals(expected, read)
         }
     }
 
     /** The connection's own job ends as the handshake does, and nothing in the handshake fails. */
-    @Test fun negative_aJobThatEndsWithTheHandshakeIsNoCleanEnd() {
-        for (version in listOf(KslConst.TLS1_2, KslConst.TLS1_3)) {
+    @Test fun negative_aJobThatEndsWithTheHandshakeSendsAnAlertWhereItCan() {
+        for ((version, expected) in listOf(KslConst.TLS1_2 to INTERNAL_ERROR, KslConst.TLS1_3 to FAILED)) {
             val job = Job()
             val store = Store(onPut = { job.cancel(CancellationException("the engine stops")) })
             val (failure, read) = run(client(TrustConfig.Tofu(store)), version, context = job)
             assertIs<TlsException.Protocol>(failure)
-            assertEquals(FAILED, read)
+            assertEquals(expected, read)
         }
     }
 
@@ -251,6 +281,7 @@ class GivenUpConnectionTest {
         const val CLOSE_NOTIFY = 0
         const val HANDSHAKE_FAILURE = 40
         const val BAD_CERTIFICATE = 42
+        const val INTERNAL_ERROR = 80
 
         /** The transport ended in order with neither an alert nor close_notify. */
         const val TRUNCATED = -1

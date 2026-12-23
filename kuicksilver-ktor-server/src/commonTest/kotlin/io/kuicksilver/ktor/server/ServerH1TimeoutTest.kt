@@ -49,7 +49,10 @@ import kotlin.time.Duration.Companion.seconds
 class ServerH1TimeoutTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    /** A client that connects to a TLS connector and never starts the handshake is closed at the deadline. */
+    /**
+     * A client that connects to a TLS connector and never starts the handshake is closed at the deadline, with the alerts of a
+     * handshake given up (RFC 9846 section 6.1: user_canceled, then close_notify).
+     */
     @Test fun negative_silentClientOnTlsConnectorIsClosed() =
         serverTest {
             val (server, port) =
@@ -58,7 +61,8 @@ class ServerH1TimeoutTest {
                 ) { routing { get("/") { call.respondText("ok") } } }
             try {
                 val received = withTimeout(10.seconds) { rawHttp(port, "", tls = null) }
-                assertEquals("", received)
+                val alert = "\u0015\u0003\u0003\u0000\u0002\u0001" // a plaintext alert record, level warning; its code follows
+                assertEquals("${alert}\u005a${alert}\u0000", received)
             } finally {
                 server.stop(100, 500)
             }

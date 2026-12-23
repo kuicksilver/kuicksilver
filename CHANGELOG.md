@@ -274,8 +274,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   handshake (RFC 9846 section 6.2), or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose
   handshake had succeeded read an empty, complete stream. OpenSSL can send no alert there for a TLS 1.3 client and a TLS
   1.2 server: `transportOut` is cancelled with a `TlsException` instead of closed, and its owner resets the transport. The
-  same holds when the alert is cut short, or the call is cancelled or fails once the handshake completed (RFC 9846
-  section 6.1).
+  same holds when the alert is cut short.
+- TLS over TCP: a handshake given up says so (RFC 9846 section 6.1): when its deadline passes or its caller is cancelled,
+  the peer gets `user_canceled` and `close_notify` while the handshake is in plaintext, `internal_error` while the
+  certificate is under verification or, once the handshake completed, where OpenSSL can send an alert (a TLS 1.3 server, a
+  TLS 1.2 client); a `TofuStore` that fails is reported the same way. Where OpenSSL can send nothing (under TLS 1.3 from the
+  ServerHello on) `transportOut` is cancelled and its owner resets the transport. The transport ended in order with neither
+  an alert nor `close_notify` in all of these cases. The end waits for room on the transport for 1 s at most.
 - TLS over TCP: what the peer sent before this side's writes failed stays readable: `TlsConnection.input` delivers it, then
   the failure. A server that answers early and closes under a request body still being written (413, 401) had its answer
   dropped with the first failed write. An output the application cancels with a cause ends `input` with that cause; where
