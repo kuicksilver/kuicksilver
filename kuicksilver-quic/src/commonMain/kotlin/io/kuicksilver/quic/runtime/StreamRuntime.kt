@@ -548,11 +548,12 @@ internal class StreamRuntime(
 
     /**
      * Ends a half of this stream, or both, for the application: its [input] or its [output] fails with the cause given, and
-     * the core gets [frames]. The hand-over is queued on the loop before the channels show the end, so whatever a reader or a writer does because of it
-     * (HTTP/3 abandons a response whose write failed, with a code of its own) comes after it. The core takes the first end
-     * of a half and drops a later one (RFC 9000 section 3.1: a reset stream is in "Reset Sent" and leaves it only for "Reset
-     * Recvd"), so the peer gets the code the half was ended with. The loop ends the channels too, ahead of the core: a
-     * write that meets the reset there fails with its code. Any thread; returns at once.
+     * the core gets [frames]. The hand-over is queued on the loop before the channels show the end, so whatever a reader
+     * or a writer does because of it (HTTP/3 abandons a response whose write failed, with a code of its own) comes after
+     * it. The core takes the first end of a half and drops a later one (RFC 9000 section 3.1: a reset stream is in "Reset
+     * Sent" and leaves it only for "Reset Recvd"), so the peer gets the code the half was ended with. The loop ends the
+     * channels too, ahead of the core: a write that meets the reset there fails with its code. Any thread; returns at
+     * once.
      */
     internal inline fun abort(
         input: Throwable? = null,

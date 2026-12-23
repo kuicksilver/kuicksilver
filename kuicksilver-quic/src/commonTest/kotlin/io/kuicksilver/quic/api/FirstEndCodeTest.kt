@@ -156,7 +156,7 @@ class FirstEndCodeTest {
             assertWritesFailWith(OWN, ours)
         }
 
-    /** An end that comes from the peer or from the connection is told by both halves too, whoever reacts to one of them. */
+    /** Once the peer or the connection ended the output, a write fails with that end, not with a later one of the application's own. */
     @Test fun negative_anEndFromOutsideIsWhatTheOutputTells() {
         ended({ it.peerStopped(OWN) }, onLoop = true) { ours, _ ->
             val e = assertIs<QuicException.StreamError.Stopped>(ours.output.closedCause)

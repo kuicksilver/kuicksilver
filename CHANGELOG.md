@@ -1190,10 +1190,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   over TLS) does not: RFC 9112 section 9.6 says it does not mean the client lost interest in the response.
 - QUIC: a stream's half ends with the code of the call that ended it. A coroutine that met the end of the stream because
   of a `reset` or a `stopSending` and ended the stream itself could reach the connection first, and the peer got that
-  code. When both halves end at once, or the peer or the connection ends them, each half reports that end, not a later one
-  of the application's own. HTTP/3: a request reset by the server's application carries the application's code also when a
-  response was being written then; now and then it was `H3_REQUEST_CANCELLED`, which for a client means that nothing failed
-  on the server.
+  code. When both halves end at once, each reports that end; when the peer or the connection ends the stream, what is
+  written then fails with that end, not with a later one of the application's own. HTTP/3: a request reset by the
+  server's application carries the application's code also when a response was being written then; now and then it was
+  `H3_REQUEST_CANCELLED`, which for a client means that nothing failed on the server.
 - HTTP/3: what was written to a stream before its peer stopped it counts as written. `CapsuleStream.close()` could fail
   though every capsule was with the transport, `sendInformational` though the interim response had gone out, and
   `openUni()` and `openBidi()` of a WebTransport session though the peer had the new stream, when the peer's STOP_SENDING
