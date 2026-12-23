@@ -30,6 +30,9 @@ internal fun responseHasNoContent(
  *   the application said goes out (RFC 9110 section 8.6: "in the absence of Transfer-Encoding, an origin server SHOULD send
  *   a Content-Length header field when the content size is known"), and the content is held to it. Not with a coding applied
  *   to the content after the application said it (a compression, [lengthLostToACoding]): it is the length of something else.
+ *   Content without a Transfer-Encoding from Ktor is no such content: its length is known, 0 for empty content whatever its
+ *   Content-Encoding, and stays (RFC 9112 section 9.3: "In order to remain persistent, all messages on a connection need to
+ *   have a self-defined message length").
  * - A response to HEAD and a 304 say the length the GET (or the 200) would have had, or none (RFC 9110 section 8.6). The
  *   `0` Ktor appends for an empty content of unknown length says neither: it goes. So does the application's length when a
  *   coding was applied to the content after it, and lines that do not say one length.
@@ -48,7 +51,8 @@ internal fun HeadersBuilder.settleContentLength(
         when {
             status in 100..199 || status == 204 -> null
             status == 205 -> 0L
-            (chunked && contains(HttpHeaders.TransferEncoding)) || content?.lengthLostToACoding() == true -> null
+            contains(HttpHeaders.TransferEncoding) && (chunked || content?.lengthLostToACoding() == true) -> null
+            (head || status == 304) && content?.lengthLostToACoding() == true -> null
             head || status == 304 -> oneLength(lengthsOfTheGet(status, content as? OutgoingContent.NoContent))
             else -> oneContentLength()
         }

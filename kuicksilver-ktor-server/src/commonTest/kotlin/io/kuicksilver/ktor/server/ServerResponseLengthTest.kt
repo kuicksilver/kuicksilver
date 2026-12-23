@@ -8,6 +8,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.content.compressed
+import io.ktor.http.headersOf
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.server.application.Application
 import io.ktor.server.application.install
@@ -99,6 +100,19 @@ class ServerResponseLengthTest {
         override val status = of
     }
 
+    /** Content without any, with the fields of coded content: a plugin's, or a cached response's. */
+    private object CodedEmpty : OutgoingContent.NoContent() {
+        override val headers = headersOf(HttpHeaders.ContentEncoding, "gzip")
+    }
+
+    private class CodedStream(
+        override val status: HttpStatusCode,
+    ) : OutgoingContent.WriteChannelContent() {
+        override val headers = headersOf(HttpHeaders.ContentEncoding, "gzip")
+
+        override suspend fun writeTo(channel: ByteWriteChannel) = channel.writeFully(ByteArray(SIZE))
+    }
+
     private fun Application.routes() {
         install(AutoHeadResponse)
         sendPipeline.intercept(ApplicationSendPipeline.ContentEncoding) {
@@ -137,6 +151,8 @@ class ServerResponseLengthTest {
                 )
             }
             get("/ok") { call.respond(HttpStatusCode.OK) }
+            get("/coded-empty") { call.respond(CodedEmpty) }
+            get("/coded-103") { call.respond(CodedStream(HttpStatusCode(103, "Early Hints"))) }
             get("/205/text") { call.respondText("done", status = HttpStatusCode.ResetContent) }
             get("/205/status") { call.respond(HttpStatusCode.ResetContent) }
             get("/205/length") {
@@ -351,6 +367,52 @@ class ServerResponseLengthTest {
             each(port, "/ok") { what, a ->
                 assertEquals(listOf("0"), a.lengths, what)
                 assertTrue(a.complete, what)
+            }
+        }
+
+    /** Content without any says 0 also with a Content-Encoding: nothing was coded, so no length was lost. */
+    @Test fun codedContentWithoutAnySaysZero() =
+        lengthTest { port ->
+            each(port, "/coded-empty", protocols = Protocol.entries) { what, a ->
+                assertEquals(listOf("0"), a.lengths, what)
+                assertTrue(a.complete, what)
+                assertEquals(0, a.content.size, what)
+            }
+        }
+
+    /** What a connection kept alive carries for GET [path], sent twice at once over HTTP/[version]: the response heads. */
+    private suspend fun twoOnOneConnection(
+        port: Int,
+        path: String,
+        version: String,
+        method: String = "GET",
+    ): List<String> {
+        val request = "$method $path HTTP/$version\r\nHost: server.test\r\n"
+        val got = withTimeout(10.seconds) { rawHttp(port, "${request}Connection: keep-alive\r\n\r\n${request}Connection: close\r\n\r\n") }
+        return got.split("HTTP/1.1 ").drop(1)
+    }
+
+    /**
+     * RFC 9112 section 9.3: "In order to remain persistent, all messages on a connection need to have a self-defined message
+     * length". A response that says neither a length nor `chunked` is read until the close (section 6.3 item 8), the next
+     * response as its content. A Content-Encoding on content that does not go out takes no length away: neither from empty
+     * content nor from the engine's own 500 for a final 1xx.
+     */
+    @Test fun negative_noResponseWithoutALengthOnAConnectionThatGoesOn() =
+        lengthTest { port ->
+            for (version in listOf("1.1", "1.0")) {
+                for ((path, status) in listOf("/coded-empty" to "200", "/coded-103" to "500")) {
+                    val responses = twoOnOneConnection(port, path, version)
+                    assertEquals(2, responses.size, "HTTP/$version $path: $responses")
+                    for (r in responses) {
+                        assertTrue(r.startsWith("$status "), "HTTP/$version $path: $r")
+                        assertTrue("\r\nContent-Length: 0\r\n" in r && r.endsWith("\r\n\r\n"), "HTTP/$version $path: $r")
+                    }
+                    assertFalse("\r\nConnection: close" in responses[0], "HTTP/$version $path: $responses")
+                }
+                // the 500 is the engine's own, so its length is known for HEAD too
+                val head = twoOnOneConnection(port, "/coded-103", version, "HEAD")
+                assertTrue(head.size == 2 && head.all { "\r\nContent-Length: 0\r\n" in it }, "HTTP/$version HEAD: $head")
             }
         }
 

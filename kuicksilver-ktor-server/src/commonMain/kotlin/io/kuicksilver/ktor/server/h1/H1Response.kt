@@ -320,7 +320,7 @@ internal class H1Response(
         this.statusCode = statusCode
     }
 
-    /** What Ktor committed the response with. */
+    /** What Ktor committed the response with, null once the engine sends its own answer in its place. */
     private var committed: OutgoingContent? = null
 
     private suspend fun sendResponseMessage(contentReady: Boolean) {
@@ -403,6 +403,7 @@ internal class H1Response(
         status(HttpStatusCode.InternalServerError) // the call's status too: listeners and logs see what was sent
         headersBuilder.clear()
         headersBuilder.append(HttpHeaders.ContentLength, "0")
+        committed = null
         interimReplaced = true
     }
 
@@ -427,6 +428,7 @@ internal class H1Response(
         headersBuilder.clear()
         headersBuilder.append(HttpHeaders.ContentType, "text/plain; charset=utf-8")
         headersBuilder.append(HttpHeaders.ContentLength, TUNNEL_NOT_SUPPORTED.size.toString())
+        committed = null
     }
 
     /**

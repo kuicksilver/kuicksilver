@@ -5,6 +5,7 @@ package io.kuicksilver.ktor.server
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
+import io.ktor.http.headersOf
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
@@ -18,6 +19,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.head
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.native.KslLoader
@@ -41,14 +43,21 @@ class ServerH1ResponseFramingTest {
     /** Bodies the application produced for responses that have none (the streamed routes below count them). */
     private val producedForNothing = AtomicInt(0)
 
+    /** Content with a coding of its own and without a length. */
+    private object CodedStream : OutgoingContent.WriteChannelContent() {
+        override val headers = headersOf(HttpHeaders.ContentEncoding, "gzip")
+
+        override suspend fun writeTo(channel: ByteWriteChannel) = channel.writeStringUtf8("tunnel")
+    }
+
     private val routes: Application.() -> Unit = {
         // a CONNECT target is in authority-form, which routing by path does not see
         intercept(ApplicationCallPipeline.Plugins) {
             if (call.request.local.method.value == "CONNECT") {
-                if (call.request.local.uri == "stream.example:443") {
-                    call.respondBytesWriter { writeStringUtf8("tunnel") }
-                } else {
-                    call.respondText("tunnel")
+                when (call.request.local.uri) {
+                    "stream.example:443" -> call.respondBytesWriter { writeStringUtf8("tunnel") }
+                    "coded.example:443" -> call.respond(CodedStream)
+                    else -> call.respondText("tunnel")
                 }
                 finish()
             }
@@ -385,7 +394,7 @@ class ServerH1ResponseFramingTest {
         serverTest {
             val log = CapturedLog()
             plainServer(log) { port ->
-                for (target in listOf("a.example:443", "stream.example:443")) {
+                for (target in listOf("a.example:443", "stream.example:443", "coded.example:443")) {
                     val resp =
                         withTimeout(10.seconds) {
                             rawHttp(port, "CONNECT $target HTTP/1.1\r\nHost: $target\r\n\r\nGET / HTTP/1.1\r\nHost: s\r\n\r\n", tls = null)
@@ -400,7 +409,7 @@ class ServerH1ResponseFramingTest {
                     assertEquals("This server does not support CONNECT tunnels.\n", body, "$target: $resp")
                 }
             }
-            assertEquals(2, log.lines.count { it.level == "WARN" && "CONNECT" in it.message }, "${log.lines}")
+            assertEquals(3, log.lines.count { it.level == "WARN" && "CONNECT" in it.message }, "${log.lines}")
         }
 
     /** The 501 that replaces a 2xx to CONNECT is the status the call reports, as listeners and logs read it. */

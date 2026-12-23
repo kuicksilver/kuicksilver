@@ -941,6 +941,7 @@
 3.8 negative_noReplayGetsThroughAGrowth
 3.20 negative_noRequestRunsAfterAFailedHandler
 3.23 negative_noResetOnIdleStream
+3.20 negative_noResponseWithoutALengthOnAConnectionThatGoesOn
 3.1 negative_noRetransmissionWithoutARepeatedClientHello
 3.2 negative_noSlotKeptWithoutAConnection
 3.6 negative_noSniWithoutDefaultIdentityClosesWithMissingExtension
