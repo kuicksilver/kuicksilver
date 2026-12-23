@@ -376,7 +376,8 @@ class ClientH3LostEndpointTest {
 
     /**
      * The loss right as the connection is handed out, before anything watches it: still found, and the connection ends for
-     * it, with whatever waits on it, before any request asks for its socket.
+     * it, with whatever waits on it, before any request asks for its socket. The request that made the connection is held
+     * until then: it would find the socket gone itself and have the pool close the connection, which is an end too.
      */
     @Test fun negative_aSocketLostAsTheSetupEndsIsNoticed() =
         withServer(Http3Discovery.H3Only) { c, origin, sockets, _ ->
@@ -395,8 +396,15 @@ class ClientH3LostEndpointTest {
                     withTimeout(10.seconds) { seen.await() }
                 }
             }
-            assertEquals("HTTP/3", withTimeout(10.seconds) { c.get("$origin/").bodyAsText() })
-            assertIs<QuicException.ConnectionLost.NoViablePath>(withTimeout(10.seconds) { lost.load()!!.closed.await() })
+            val ends = AtomicReference(emptyList<QuicException.ConnectionLost>())
+            pool.beforeCountForTest = { conn ->
+                if (conn.quic === lost.load()) {
+                    val end = withTimeout(10.seconds) { conn.quic.closed.await() }
+                    ends.update { it + end }
+                }
+            }
+            assertEquals("HTTP/3", withTimeout(20.seconds) { c.get("$origin/").bodyAsText() })
+            assertIs<QuicException.ConnectionLost.NoViablePath>(ends.load().single())
             assertEquals(2, sockets.opened.load().size)
         }
 
