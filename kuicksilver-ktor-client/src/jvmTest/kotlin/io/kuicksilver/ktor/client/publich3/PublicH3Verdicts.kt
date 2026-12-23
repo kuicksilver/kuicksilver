@@ -692,6 +692,22 @@ internal fun isTlsTransportClosure(
 }
 
 /**
+ * The evidence of a connection of an attempt that ended with [end]: as [evidenceOf], except that a connection our client
+ * closed before any packet came ([answered] false: a handshake it gave up) says that the server was silent, not that our
+ * client judged what it sent.
+ */
+internal fun evidenceOfEnd(
+    end: QuicException.ConnectionLost,
+    answered: Boolean,
+    stalledAfterHandshake: Boolean,
+): Evidence =
+    if (!answered && end is QuicException.ConnectionLost.ApplicationClosed && end.initiator == Initiator.Local) {
+        Evidence.ConnectTimeout(QuicHandshakeProgress.NoPacketReceived)
+    } else {
+        evidenceOf(end, null, stalledAfterHandshake)
+    }
+
+/**
  * The evidence of a failed attempt: from [t] (its causes and suppressed exceptions included) and the call's [diagnostics]
  * (taken from [t] when null), the most specific fact first; [stalledAfterHandshake] is whether the connection that was
  * still open when the attempt's deadline ran out had completed its handshake (the probe's connection listener knows).

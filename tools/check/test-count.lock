@@ -3922,6 +3922,7 @@ kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.h1.FirstContactDe
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.aCertificateTheServerLetLapseWarnsOneWeRejectWronglyFails
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.aClosedByteChannelPassesTheWalkOnButDecidesNothing
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.aConnectionEndWithoutGoAwayOverANonTransportCauseFails
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.aHandshakeTheClientGaveUpUnansweredIsAWarning
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.aRotatedTokenOrTicketIsTheServersChoice
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.aServerCloseFailsOnlyWithACodeThatBlamesTheClient
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.aServerThatClosesWithoutGoAwayIsAWarning

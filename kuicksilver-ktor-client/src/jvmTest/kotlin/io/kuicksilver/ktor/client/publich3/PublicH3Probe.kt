@@ -186,6 +186,9 @@ internal class Recorder : ConnectionListener {
     val zeroRtt = CopyOnWriteArrayList<ZeroRttOutcome>()
     val closed = CopyOnWriteArrayList<QuicException.ConnectionLost>()
 
+    /** Those of [closed] whose connection got no packet from the server. */
+    private val unanswered = CopyOnWriteArrayList<QuicException.ConnectionLost>()
+
     /** The address of every QUIC connection attempt, in order. */
     val tried = CopyOnWriteArrayList<String>()
 
@@ -260,8 +263,12 @@ internal class Recorder : ConnectionListener {
         reason: QuicException.ConnectionLost,
     ) {
         open.remove(connection.id)
+        if (connection.connection.stats.packetsReceived == 0L) unanswered += reason
         closed += reason
     }
+
+    /** Whether the connection that ended with [end] got a packet from the server. */
+    fun answered(end: QuicException.ConnectionLost): Boolean = unanswered.none { it === end }
 
     /** Waits until [n] handshakes completed, at most [limit]; whether they did. */
     suspend fun awaitHandshakes(
@@ -409,7 +416,7 @@ internal class PublicH3Probe(
                     FallbackReason.BrokenAlternative -> {
                         val end = rec.closed.firstOrNull()
                         return if (end != null) {
-                            classify(evidenceOf(end, null, rec.stalledAfterHandshake))
+                            classify(evidenceOfEnd(end, rec.answered(end), rec.stalledAfterHandshake))
                         } else {
                             Judged.warn("the h3 alternative was marked broken by a setup that never opened a connection")
                         }

@@ -62,6 +62,15 @@ class PublicH3VerdictsTest {
         assertEquals(Verdict.Fail, verdict(Evidence.Stalled(handshakeCompleted = true)))
     }
 
+    /** With UDP blocked the client gives its handshake up itself, with an application close: nothing came to be judged. */
+    @Test fun aHandshakeTheClientGaveUpUnansweredIsAWarning() {
+        val givenUp = QuicException.ConnectionLost.ApplicationClosed(0, "connect cancelled", Initiator.Local)
+        assertEquals(Verdict.Warn, verdict(evidenceOfEnd(givenUp, answered = false, stalledAfterHandshake = false)))
+        assertEquals(Verdict.Fail, verdict(evidenceOfEnd(givenUp, answered = true, stalledAfterHandshake = false)))
+        val internal = QuicException.ConnectionLost.Internal("loop failed")
+        assertEquals(Verdict.Fail, verdict(evidenceOfEnd(internal, answered = false, stalledAfterHandshake = false)))
+    }
+
     @Test fun aServerCloseFailsOnlyWithACodeThatBlamesTheClient() {
         val blaming =
             listOf(
