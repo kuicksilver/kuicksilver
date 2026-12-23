@@ -989,11 +989,12 @@ class LifecycleTest {
         val p = CorePair()
         p.use { _ ->
             // the reassembly buffers' allocation: the connection window held unread, as much again kept after reads (the budget),
-            // the doubling slack on what is unread, and the smallest buffer of each stream the peer may open; the send rings' the
-            // same way, for the send buffer and the bidirectional streams
+            // the doubling slack on what is unread, and the smallest buffer of each stream the peer may open; the send rings':
+            // the send buffer kept after acknowledgements, four times what is unacknowledged, and four smallest rings of each
+            // bidirectional stream the peer may open
             assertEquals(
                 3L * c.maxConnectionWindow + 1024L * (c.maxBidiStreams + c.maxUniStreams) +
-                    3L * c.maxSendBuffer + 2048L * c.maxBidiStreams +
+                    5L * c.maxSendBuffer + 4096L * c.maxBidiStreams +
                     3L * c.limits.cryptoOutOfOrderPerLevel + c.limits.cryptoPostHandshake +
                     c.limits.undecryptablePackets * 1200L +
                     c.limits.qlogBytes,

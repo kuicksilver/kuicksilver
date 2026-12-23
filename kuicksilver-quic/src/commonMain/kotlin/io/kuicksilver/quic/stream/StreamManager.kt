@@ -419,10 +419,9 @@ internal class StreamManager(
         if (allocated != budget.bytes) return "reassembly buffers hold $allocated bytes, counted ${budget.bytes}"
         if (allocated > allowed) return "reassembly buffers hold $allocated bytes, above $allowed"
         if (sendBufferedBytes < 0) return "negative send buffer $sendBufferedBytes"
-        // the allocation of the send rings, the same way
+        // the allocation of the send rings: counted exactly, and within the budget plus the bound of what each stream still holds
         val rings = sendCapacityForTest()
-        val most =
-            ringBudget.maxBytes + streams.values.sumOf { e -> e.send?.let { 2 * maxOf(it.buffered, SendStream.MIN_RING.toLong()) } ?: 0L }
+        val most = ringBudget.maxBytes + streams.values.sumOf { e -> e.send?.let { SendStream.ringBound(it.buffered) } ?: 0L }
         if (rings != ringBudget.bytes) return "send rings hold $rings bytes, counted ${ringBudget.bytes}"
         if (rings > most) return "send rings hold $rings bytes, above $most"
         val unsent = streams.values.sumOf { e -> e.send?.let { unsentOf(it) } ?: 0L }

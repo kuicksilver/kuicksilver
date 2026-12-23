@@ -83,7 +83,7 @@ class SendRingBudgetTest {
         }
         assertEquals(100L, m.sendBufferedBytes)
         val held = m.sendCapacityForTest()
-        assertTrue(held <= size + 100L * 2 * SendStream.MIN_RING, "$held bytes of send rings held by 100 streams with a byte each")
+        assertTrue(held <= size + 100L * 4 * SendStream.MIN_RING, "$held bytes of send rings held by 100 streams with a byte each")
     }
 
     /** A stream whose sending half is done keeps no ring while the peer's half stays open. */
@@ -187,7 +187,86 @@ class SendRingBudgetTest {
         val moved = streams.sumOf { it.bytesMovedForTest }
         assertTrue(moved <= sent / 10, "$moved bytes copied for $sent sent")
         assertEquals(streams.sumOf { it.capacityForTest.toLong() }, budget.bytes)
-        assertTrue(budget.bytes <= (1L shl 20) + 4 * 2 * 41L * chunk, "allocation ${budget.bytes}")
+        assertTrue(budget.bytes <= (1L shl 20) + 4 * 4 * 41L * chunk, "allocation ${budget.bytes}")
+    }
+
+    /** Writes [bytes] to [s] and sends them all; returns the offset they start at. */
+    private fun fill(
+        s: SendStream,
+        bytes: Int,
+    ): Long {
+        val from = s.written
+        s.enqueue(ByteArray(bytes), 0, bytes, false)
+        val r = SendRange()
+        while (s.nextRange(16_384, r)) s.markSent(r.offset, r.length)
+        return from
+    }
+
+    /**
+     * Over the budget a stream that drains packet by packet, while others hold what they sent, copies no more than what is
+     * acknowledged: each copy waits until the backlog has halved.
+     */
+    @Test fun negative_aStreamThatDrainsOverTheBudgetCopiesInProportionToWhatIsAcknowledged() {
+        for ((idle, tail) in listOf(1_100_000 to 3_000_000, 2_200_000 to 1_900_000, 4_194_304 to 500_000, 0 to 4_100_000)) {
+            val budget = SendRingBudget(4L shl 20)
+            val other = SendStream(0, StreamPriority.Default, budget)
+            if (idle > 0) fill(other, idle)
+            // rings of drained streams keep the connection over its budget to the end
+            val drained = List(4) { SendStream(4L * it + 8, StreamPriority.Default, budget) }
+            if (idle == 0) drained.forEach { fill(it, 1 shl 20) }
+            val s = SendStream(4, StreamPriority.Default, budget)
+            fill(s, tail)
+            val grown = s.bytesMovedForTest
+            var resizes = 0
+            for (offset in 0 until tail step 1200) {
+                val before = s.capacityForTest
+                val n = minOf(1200, tail - offset)
+                assertEquals(n.toLong(), s.onAcked(offset.toLong(), n))
+                if (s.capacityForTest != before) resizes++
+                val held = 4 * maxOf(s.buffered, SendStream.MIN_RING.toLong())
+                assertTrue(budget.bytes <= budget.maxBytes || s.capacityForTest <= held, "${s.capacityForTest} for ${s.buffered}")
+            }
+            val moved = s.bytesMovedForTest - grown
+            assertTrue(moved <= tail, "$idle idle: $moved bytes copied for $tail acknowledged")
+            assertTrue(resizes <= 14, "$idle idle: $resizes resizes for $tail acknowledged")
+        }
+    }
+
+    /** The costliest order: a backlog that swings between the size its ring grows at and the size it shrinks at. */
+    @Test fun negative_aBacklogThatSwingsBetweenGrowingAndShrinkingIsCopiedInProportion() {
+        val budget = SendRingBudget(0)
+        val s = SendStream(0, StreamPriority.Default, budget)
+        val low = 50_000
+        fill(s, 2 * low + 1)
+        var acked = 0L
+        repeat(100) {
+            while (s.buffered > low) {
+                val n = minOf(1200L, s.buffered - low).toInt()
+                s.onAcked(acked, n)
+                acked += n
+            }
+            while (s.buffered <= 2 * low) fill(s, 1200)
+        }
+        assertTrue(s.bytesMovedForTest <= 4 * s.written, "${s.bytesMovedForTest} bytes copied for ${s.written} written")
+    }
+
+    /** One packet written, one acknowledged, at every backlog around a ring size: no step of it pays a copy each time. */
+    @Test fun negative_oneByteBackAndForthDoesNotResizeEachTime() {
+        for (held in listOf(1023, 1024, 1025, 2047, 2048, 2049, 4096, 65_535, 65_536, 65_537)) {
+            val budget = SendRingBudget(0)
+            val s = SendStream(0, StreamPriority.Default, budget)
+            fill(s, held)
+            var resizes = 0
+            repeat(200) { k ->
+                val before = s.capacityForTest
+                s.onAcked(k.toLong(), 1)
+                val between = s.capacityForTest
+                fill(s, 1)
+                if (between != before) resizes++
+                if (s.capacityForTest != between) resizes++
+            }
+            assertTrue(resizes <= 2, "$held held: $resizes resizes in 200 rounds")
+        }
     }
 
     /** The bytes stay right through growth, shrinking and wrap-around, in any order of writes, sends, losses and acknowledgements. */
@@ -227,7 +306,8 @@ class SendRingBudgetTest {
                 }
                 val held = streams.sumOf { it.capacityForTest.toLong() }
                 assertEquals(held, budget.bytes)
-                assertTrue(held <= 4096 + streams.sumOf { 2 * maxOf(it.buffered, SendStream.MIN_RING.toLong()) }, "allocation $held")
+                assertTrue(held <= 4096 + streams.sumOf { 4 * maxOf(it.buffered, SendStream.MIN_RING.toLong()) }, "allocation $held")
             }
+            for (s in streams) assertTrue(s.bytesMovedForTest <= 4 * s.written, "${s.bytesMovedForTest} copied for ${s.written} written")
         }
 }

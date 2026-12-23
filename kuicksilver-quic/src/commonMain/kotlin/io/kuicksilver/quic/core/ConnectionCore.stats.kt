@@ -55,14 +55,14 @@ internal fun ConnectionCore.sizesForTest(): Map<String, Long> {
 // the receive term is what the reassembly buffers may hold allocated (RangeBudget): the connection window unread, as much again
 // kept after reads, the doubling slack on what is unread, and twice the smallest buffer of each stream the peer may open
 // (saturating at Long.MAX_VALUE: 2^60 streams of each kind times the smallest buffer would overflow a Long). The send term is what the
-// streams' rings may hold allocated (SendRingBudget), the same way: the send buffer unacknowledged, as much again kept after
-// acknowledgements, the doubling slack, and twice the smallest ring of each bidirectional stream the peer may open
+// streams' rings may hold allocated (SendRingBudget): the send buffer kept after acknowledgements, and SendStream.ringBound of what is
+// unacknowledged: four times the send buffer, and four times the smallest ring of each bidirectional stream the peer may open
 internal fun ConnectionCore.memoryCeiling(): Long =
     listOf(
         satMul(3L, config.maxConnectionWindow),
         satMul(2L * Reassembler.MIN_WINDOW, satAdd(config.maxBidiStreams, config.maxUniStreams)),
-        satMul(3L, config.maxSendBuffer),
-        satMul(2L * SendStream.MIN_RING, config.maxBidiStreams),
+        satMul(5L, config.maxSendBuffer),
+        satMul(4L * SendStream.MIN_RING, config.maxBidiStreams),
         satMul(3L, config.limits.cryptoOutOfOrderPerLevel.toLong()),
         config.limits.cryptoPostHandshake.toLong(),
         satMul(config.limits.undecryptablePackets.toLong(), path.mtu.toLong()),

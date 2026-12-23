@@ -886,10 +886,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: a lost end of a stream (FIN) is sent again ahead of new data of the same urgency, and in a PTO probe ahead of
   datagrams, as lost bytes are (RFC 9000 section 13.3 SHOULD). It was queued as new data, so a peer that had every byte
   could wait for the end of the stream as long as a stream with a lower ID had data.
-- QUIC: the memory the streams' send buffers keep allocated is bounded by `flowControl { maxSendBuffer }` over the whole
-  connection, also after the data was acknowledged: it was bounded per stream only, so every stream that once filled the
-  buffer kept its share until it ended. `ConnectionStats.memoryCeiling` counts it (3 x `maxSendBuffer` plus 2 KiB for each
-  bidirectional stream the peer may open).
+- QUIC: the memory the streams' send buffers keep allocated is bounded over the whole connection, by five times
+  `flowControl { maxSendBuffer }` plus 4 KiB for each stream, and by `maxSendBuffer` alone once everything was
+  acknowledged. `ConnectionStats.memoryCeiling` counts it, with the bidirectional streams the peer may open.
 - QUIC: a datagram of the largest size (`maxDatagramSize`) leaves also while the connection reports many ACK ranges (after
   losses in the other direction). It waited until the ranges were fewer; the ranges that only repeat what was
   acknowledged now leave it its room (RFC 9000 section 13.2.3).

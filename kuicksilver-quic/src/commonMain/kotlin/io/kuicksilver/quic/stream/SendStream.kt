@@ -13,9 +13,9 @@ internal enum class SendState { Ready, Send, DataSent, ResetAt, ResetSent, DataR
 /**
  * What the ring buffers of a connection's streams hold allocated, acknowledged or not ([bytes]). The shared send buffer
  * (`maxSendBuffer`) bounds the bytes written and not acknowledged, not what stays allocated once they were: above [maxBytes] (the same
- * size) an acknowledgement leaves its stream's ring no larger than twice what the stream still holds, and an empty one is let go.
- * The allocation is then at most [maxBytes] plus, per stream, twice what it holds or twice [SendStream.MIN_RING], whichever is more
- * (a ring grows by doubling).
+ * size) an acknowledgement leaves its stream's ring smaller than four times what the stream still holds, and an empty one is let go.
+ * The allocation is then at most [maxBytes] plus, per stream, [SendStream.ringBound] of what it holds (a ring grows by doubling, so
+ * to less than that).
  */
 internal class SendRingBudget(
     val maxBytes: Long,
@@ -78,10 +78,10 @@ internal class SendStream(
     internal var reportedFinalSize = -1L
 
     /**
-     * Unacknowledged bytes in a ring buffer: [head] is the ring index of stream offset [releasedUpTo]; it grows by
-     * doubling to the high-water mark and is kept while the connection's rings are within their [budget] ([fitRing]). Empty until the first write: of a connection's four CRYPTO streams one is never written
-     * (0-RTT has none) and the others carry a few hundred bytes to a few KiB, and a stream that only receives sends nothing (P.3:
-     * 4 KiB per stream up front was a sixth of what a handshake allocated).
+     * Unacknowledged bytes in a ring buffer: [head] is the ring index of stream offset [releasedUpTo]; it grows by doubling to the
+     * high-water mark and is kept while the connection's rings are within their [budget] ([fitRing]). Empty until the first write:
+     * of a connection's four CRYPTO streams one is never written (0-RTT has none) and the others carry a few hundred bytes to a few
+     * KiB, and a stream that only receives sends nothing (P.3: 4 KiB per stream up front was a sixth of what a handshake allocated).
      */
     private var ring = EMPTY
     private var head = 0
@@ -106,8 +106,9 @@ internal class SendStream(
 
     /**
      * After bytes left the buffer: a stream that sends nothing more keeps no ring, and over the connection's [budget] an empty one
-     * goes and a larger one shrinks to twice what it holds. Twice, not exactly, so that a stream whose backlog goes up and down a
-     * little does not copy it at every acknowledgement: a shrink or a growth needs what it holds to halve or double first.
+     * goes and one of [ringBound] or more shrinks to half of that, twice what it holds. The gap between the two keeps the copies
+     * linear in the bytes written and acknowledged: after a shrink the next one needs the backlog to halve, and a growth needs it to
+     * double.
      */
     private fun fitRing() {
         val b = budget
@@ -116,7 +117,8 @@ internal class SendStream(
                 state == SendState.DataRecvd || state == SendState.ResetSent -> 0
                 b == null || b.bytes <= b.maxBytes -> return
                 buffered == 0L -> 0
-                else -> minOf(2 * maxOf(buffered, MIN_RING.toLong()), MAX_RING.toLong()).toInt()
+                ring.size < ringBound(buffered) -> return
+                else -> (ringBound(buffered) / 2).toInt()
             }
         if (size < ring.size) resizeRing(size)
     }
@@ -573,6 +575,9 @@ internal class SendStream(
 
         /** The largest ring: `flowControl { maxSendBuffer }` is at most this. */
         private const val MAX_RING = 1 shl 30
+
+        /** Over the budget, a ring that holds [held] bytes is smaller than this after an acknowledgement, and always after a growth. */
+        fun ringBound(held: Long): Long = 4 * maxOf(held, MIN_RING.toLong())
     }
 }
 
