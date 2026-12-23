@@ -228,6 +228,10 @@ internal class StreamOutput(
     private val buffer = Buffer()
     override val autoFlush: Boolean get() = true
 
+    /** A flush has begun to hand [buffer] to the core and not ended it: also once it was cancelled or failed. Loop only. */
+    internal var midWrite = false
+        private set
+
     /** Bytes written to this output and not yet handed to the core (a flush that was cancelled leaves them). */
     internal val holdsUnsent: Boolean get() = !buffer.exhausted()
 
@@ -262,6 +266,7 @@ internal class StreamOutput(
     private suspend fun drain() {
         var unsent = false
         var expired: StreamRuntime.SendStall? = null
+        midWrite = true
         while (!buffer.exhausted()) {
             closedCause?.let { throw ClosedWriteChannelException(it) }
             // the head segment's bytes go to the core straight from the buffer, and only what the core accepted leaves it, so a
@@ -295,6 +300,7 @@ internal class StreamOutput(
                 }
             }
         }
+        midWrite = false
     }
 
     /**

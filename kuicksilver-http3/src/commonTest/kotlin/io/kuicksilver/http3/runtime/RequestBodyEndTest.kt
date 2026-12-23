@@ -6,6 +6,7 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.H3Pair
+import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.http3Request
@@ -69,11 +70,11 @@ class RequestBodyEndTest {
         )
     }
 
-    /** A request on a connection that already ended fails at once: its body ends with the connection's error. */
+    /** A request on a connection that already ended with an error fails at once: its body ends with the connection's error. */
     @Test fun requestOnAnEndedConnectionReleasesItsBody() =
         h3Test {
             H3Pair.open().useScoped { p ->
-                p.server.close()
+                p.server.close(Http3ErrorCode.INTERNAL_ERROR, "") // H3_NO_ERROR would bring a GOAWAY, which refuses the request
                 withTimeout(5.seconds) { p.client.closed.await() }
                 val body = ByteChannel()
                 val e = assertFailsWith<Throwable>("a request on an ended connection failed") { p.client.request(post(body)) }

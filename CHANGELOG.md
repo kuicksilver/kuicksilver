@@ -191,6 +191,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: every close with `H3_NO_ERROR` carries a GOAWAY, in the packet of the CONNECTION_CLOSE (RFC 9114 sections 3.3 and
+  5.3): `Http3Connection.close()`, `Http3Endpoint.close()` and the close a client makes once a stopping server left it idle.
+  The other side learns which requests were taken, and a Kuicksilver client fails a request the server never saw with
+  `RequestNotProcessed`, so it can be sent again on a new connection. The close still waits for nothing.
 - QUIC: `QuicEndpoint.closeAndJoin()` and `shutdown()` called while another call closes the endpoint return once the endpoint
   is closed and its port is free, as the first call does; they could return just before the work began. With several loops,
   the second call no longer closes some connections with code 0 in place of the first call's code.

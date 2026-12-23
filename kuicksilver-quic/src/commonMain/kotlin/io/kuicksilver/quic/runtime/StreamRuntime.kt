@@ -306,6 +306,21 @@ internal class StreamRuntime(
             if (live()) conn.core.streamSendCredit(id) else 0L
         }
 
+    /**
+     * On the loop: hands [frame] to the core whole, or not at all (false): the stream is not one of [on]'s that still takes
+     * writes, a write to it is under way (its bytes would end up inside another's), or the credit does not cover it.
+     */
+    internal fun writeWhole(
+        on: ConnectionRuntime,
+        frame: ByteArray,
+    ): Boolean {
+        val out = outChannel ?: return false
+        if (conn !== on || !live() || out.isClosedForWrite || out.midWrite) return false
+        if (conn.core.streamWriteRoom(id, register = false) < frame.size) return false
+        sentToCore += conn.core.writeStream(id, frame, 0, frame.size, fin = false)
+        return true
+    }
+
     /** Moves on at every StreamWritable of this stream and at its end, for [awaitSendCredit]. */
     private val creditTicks = kotlinx.coroutines.flow.MutableStateFlow(0L)
 

@@ -14,6 +14,7 @@ import io.kuicksilver.http3.Http3PeerSettings
 import io.kuicksilver.http3.Http3Role
 import io.kuicksilver.http3.Http3ServerHost
 import io.kuicksilver.http3.Http3Settings
+import io.kuicksilver.http3.frame.ControlFrames
 import io.kuicksilver.http3.frame.FrameHeaders
 import io.kuicksilver.http3.frame.FrameType
 import io.kuicksilver.http3.frame.H3ProtocolError
@@ -39,6 +40,7 @@ import io.kuicksilver.quic.qlogRecorder
 import io.kuicksilver.quic.receiveAborted
 import io.kuicksilver.quic.receivedAll
 import io.kuicksilver.quic.rememberedApplicationData
+import io.kuicksilver.quic.runtime.ClosingFrame
 import io.kuicksilver.quic.runtime.QuicStreamLimits
 import io.kuicksilver.quic.sendCredit
 import kotlinx.coroutines.CancellationException
@@ -85,7 +87,7 @@ internal class H3Session(
     val settings: Http3Settings,
     /** Server: what the engine above settled for its connections; null without one. */
     val host: Http3ServerHost? = null,
-) {
+) : ClosingFrame {
     val isServer: Boolean get() = role == Http3Role.Server
     val dispatcher: kotlinx.coroutines.CoroutineDispatcher = dispatcherForTest ?: Dispatchers.Default.limitedParallelism(1)
     internal val job = SupervisorJob()
@@ -456,6 +458,13 @@ internal class H3Session(
     internal var critical: Critical? = null
 
     /**
+     * Our control stream once its type and SETTINGS are with the transport, a moment before [critical]: a frame may follow
+     * them. Written on the dispatcher; [onClosing] reads it on the endpoint's loop.
+     */
+    @Volatile
+    internal var openControl: QuicStream? = null
+
+    /**
      * Client: how often our critical streams were given up because the server rejected the 0-RTT that carried them (RFC 9001
      * section 4.6.2). What was made for the streams of an older generation is not written on newer ones. Dispatcher only.
      */
@@ -678,7 +687,11 @@ internal class H3Session(
     /** The one round of [goAway], in the session's scope; every caller waits for it. Session dispatcher only. */
     internal var goAwayRound: Deferred<Unit>? = null
 
-    /** Server: requests with ids from here on are rejected; client: 0 once we sent ours. */
+    /**
+     * Server: requests with ids from here on are rejected; client: 0 once we sent ours. Set before the final GOAWAY is
+     * written, on the dispatcher; [onClosing] reads it on the endpoint's loop.
+     */
+    @Volatile
     var goAwaySentId: Long? = null
         internal set
     var maxRequestId = -1L // server: highest client stream id seen
@@ -816,6 +829,7 @@ internal class H3Session(
      * still fails the start.
      */
     suspend fun start(criticalStreamsDeadline: Duration = CRITICAL_STREAMS_DEADLINE) {
+        ClosingFrame.set(quic, this)
         scope.launch {
             val e = quic.closed.await()
             beforeTransportClosedForTest?.invoke()
@@ -1340,6 +1354,29 @@ internal class H3Session(
     ) {
         writeCritical(controlLock, { it.control }, FrameHeaders.frame(type, payload), again) { control ->
             qlog { it.frameCreated(control.id, type, payload.size.toLong(), it.controlFrame(type, payload)) }
+        }
+    }
+
+    /**
+     * RFC 9114 section 3.3: "When either endpoint chooses to close the HTTP/3 connection, the terminating endpoint SHOULD
+     * first send a GOAWAY frame (Section 5.2) so that both endpoints can reliably determine whether previously sent frames have
+     * been processed". For every H3_NO_ERROR close of this side, whoever asks for it (the session, the application, the
+     * endpoint), unless the final GOAWAY of [goAway] went before; an error close is none that section 5.2 calls graceful.
+     * A server names the first request it never saw, which none of its ids can pass; a client takes no push. On the
+     * endpoint's loop: it reads what the dispatcher publishes and changes nothing (the session is closed with it).
+     */
+    override fun onClosing(
+        code: Long,
+        firstUnseenBidi: Long,
+        send: (QuicStream, ByteArray) -> Boolean,
+    ) {
+        val control = openControl
+        if (code != Http3ErrorCode.NO_ERROR || goAwaySentId != null || control == null) return
+        val payload = ControlFrames.goAwayPayload(if (isServer) firstUnseenBidi else 0)
+        if (send(control, FrameHeaders.frame(FrameType.GOAWAY, payload))) {
+            qlog {
+                it.frameCreated(control.id, FrameType.GOAWAY, payload.size.toLong(), it.controlFrame(FrameType.GOAWAY, payload))
+            }
         }
     }
 

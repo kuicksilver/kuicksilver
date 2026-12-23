@@ -858,7 +858,7 @@ internal class EndpointLoop private constructor(
                     if (ownsSessions) sessions.close()
                     val now = now()
                     for (c in core.connections().toList()) {
-                        c.close(code, reason, now)
+                        runtimes[c]?.closeCore(code, reason, now) ?: c.close(code, reason, now)
                         core.markDirty(c)
                     }
                     flush(signalTimer = false)

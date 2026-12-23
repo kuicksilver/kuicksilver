@@ -166,7 +166,11 @@ public class Http3Connection private constructor(
         session.goAway()
     }
 
-    /** Closes with an HTTP/3 error code (H3_NO_ERROR by default) in CONNECTION_CLOSE 0x1d. */
+    /**
+     * Closes with an HTTP/3 error code (H3_NO_ERROR by default) in CONNECTION_CLOSE 0x1d, at once: exchanges under way are
+     * cut. A close with H3_NO_ERROR says in a GOAWAY, in the same packet, which requests were taken (RFC 9114 sections 3.3
+     * and 5.3), so the client may send the others again; [goAway] is the way that lets them finish.
+     */
     public suspend fun close(
         code: Long = Http3ErrorCode.NO_ERROR,
         reason: String = "",
