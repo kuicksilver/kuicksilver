@@ -43,12 +43,12 @@ import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.quic.qlog.DirectoryQlogSink
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.EchConfigList
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -548,7 +548,7 @@ internal class PublicH3Probe(
             // two requests on the first connection: the session ticket follows the handshake, the second gives it time
             repeat(2) { c.get(t.url).drain() }
             val h3 = (c.engine as KuicksilverEngine).h3
-            withTimeoutOrNull(TICKET_WAIT) { while (h3.ticketsForTest() == 0) delay(50) } // a poll: the ticket has no event
+            withTimeoutOrNull(TICKET_WAIT) { while (h3.ticketsForTest() == 0) yield() } // a ticket has no event to wait for
             val tickets = h3.ticketsForTest()
             rec.resumptions.clear()
             h3.dropConnectionsForTest().forEach { it.close() }
