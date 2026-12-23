@@ -637,7 +637,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-23"></a>3.23 HTTP/2 and HPACK (RFC 9113 §10, RFC 7541 §7)
 
-<details><summary>120 controls in 35 test classes</summary>
+<details><summary>125 controls in 36 test classes</summary>
 
 - `ClientH2Test`: `negative_aBodyOfAnotherLengthThanItsContentLengthIsNotSentAsComplete`, `negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing`
 - `ClientH2WebSocketTest`: `negative_webSocketCookieIsNeverIndexedOnASharedConnection`
@@ -658,6 +658,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H2ResponseStatusTest`: `negative_aStatusThatIsNotThreeDigitsIsMalformed`
 - `H2RuntimeTest`: `negative_aMalformedResponseIsResetBeforeItsFailureWakesAnyone`, `negative_aResponseHeadAboveTheListSizeIsResetBeforeItsFailureWakesAnyone`, `negative_invalidResponseFieldsAreNeverSent`, `negative_ownTrailersRefuseHostAndContentLength`, `negative_trailersOnAReleasedStreamStartNoRequest`
 - `H2ServerBodyCancelTest`: `negative_aMalformedRequestIsResetAlsoAfterItsBodyWasCancelled`
+- `H2UploadAfterHeadTest`: `negative_aTunnelIsBoundedAfterItsHead`, `negative_anInterimResponseDoesNotLiftTheBound`, `negative_anUnboundedWaitEndsWithTheStream`, `negative_anUploadHeldBackAfterTheResponseHeadIsNotStalled`, `negative_theEndOfAnUploadHeldBackAfterTheResponseHeadIsNotStalled`
 - `HeldRequestTest`: `negative_heldRequestsStartInOrderOnePerHandlerThatReturns`, `negative_requestsHeldInARowAreBounded`
 - `HpackLimitsTest`: `negative_fieldsMarkedNeverIndexedAreNeitherIndexedNorReferenced`
 - `Http2SettingsBuilderTest`: `negative_countLimitsAboveTheirCeilingAreRefused`, `negative_floodBudgetsAboveTheirCeilingAreRefused`

@@ -92,7 +92,7 @@ every piece of the body the connection takes and every byte of the response that
 download that keeps moving never times out however long it takes, and one that stalls (the server stops reading or
 answering, the application stops writing) fails that long after its last progress. Over HTTP/2 an upload that waits for its
 turn behind another one on the same connection does not time out while the server reads that one. Every read of the
-response body then has it on its own. `HttpTimeout`'s value wins when set, for the client or for one request
+response body then has it on its own; what is left of the upload has none once the response head is there. `HttpTimeout`'s value wins when set, for the client or for one request
 (`timeout { socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }` turns it off for that request).
 
 - **Left alone by default:** WebSockets (the opening handshake is bounded by the connect timeout, the session by its
@@ -227,8 +227,10 @@ switch does not turn HTTP/2 off. `http2 { enabled = false }` offers only `http/1
   does not answer takes no new request and the request goes to a new connection. Calls still running on it are not cut:
   the connection gets GOAWAY and closes once they are done (or closes at once when none run). With
   `pool { maxConnectionsPerRoute = 1 }` such a connection keeps the route's only slot until those calls end, and new requests
-  wait for it within their connect timeout. Within an exchange, a response or a send window that stays shut is bounded by the socket timeout
-  (`HttpTimeout`), and with `pingInterval` a connection whose PING is still unanswered at the next one is closed and its
+  wait for it within their connect timeout. Within an exchange, a response that does not come or stops, and a send window
+  that stays shut before the response head came, are bounded by the socket timeout (`HttpTimeout`); once the head is there
+  the reads of the response decide, so a server may answer first and take the rest of the upload later, as over HTTP/1.1
+  and HTTP/3. With `pingInterval` a connection whose PING is still unanswered at the next one is closed and its
   calls fail; with neither, a connection that dies mid-exchange holds the call until TCP gives up, as over HTTP/1.1.
 - **TLS 1.2.** The client allows TLS 1.2 by default ([TLS versions on the client](engine-tls.md#tls-versions-on-the-client))
   and offers `h2` there too, so a server without TLS 1.3 gets HTTP/2 over TLS 1.2 under RFC 9113 section 9.2: SNI from the URL's host, no TLS compression, and

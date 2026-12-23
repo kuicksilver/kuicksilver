@@ -712,8 +712,8 @@ with the engine-level flood defences and h2spec 2.6.0 passing all 146 cases).
   renegotiation request is refused and ends the connection with PROTOCOL_ERROR (RFC 9113 §9.2.1). Waits on the server: its preface within the connect
   timeout, our SETTINGS acknowledged within `settingsAckTimeout`, a health PING (bounded, one per connection at a time) before a
   connection quiet for 10 s takes a request (a failed one stops new requests there: GOAWAY while calls still run on it,
-  closed when none do), idle connections closed after `idleTimeout`; within an exchange, a response or a shut send
-  window is bounded by the request's socket timeout or the optional PING interval, and without either by TCP alone, as
+  closed when none do), idle connections closed after `idleTimeout`; within an exchange, a response, and a shut
+  send window until the response head came, are bounded by the request's socket timeout or the optional PING interval, and without either by TCP alone, as
   over HTTP/1.1. Memory per stream follows the application's reading (credit only for what the application pulled; a
   response it does not read stops the server at the stream window); a response field section above
   SETTINGS_MAX_HEADER_LIST_SIZE (an HPACK bomb included) fails its call only; a malformed response (RFC 9113 §8.1.1:
@@ -896,7 +896,7 @@ with the engine-level flood defences and h2spec 2.6.0 passing all 146 cases).
   `connectionServer` within 7 s, three of them with no seeds at all; the targets as they were before missed all four in
   60 s each (2.2 million executions per run).
 
-- **Negative controls by name:** 120 further controls: see [controls §3.23](threat-model-controls.md#s3-23).
+- **Negative controls by name:** 125 further controls: see [controls §3.23](threat-model-controls.md#s3-23).
 
 #### <a id="3-23-1-h2c"></a>3.23.1 h2c: HTTP/2 over cleartext TCP (RFC 9113 §3.3, §10; CWE-319)
 

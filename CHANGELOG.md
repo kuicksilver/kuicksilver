@@ -1706,6 +1706,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   application's own condition (RFC 9110 section 10.1.1). It goes out as given, with or without content, the content does
   not wait for it, and a 417 to it is the call's answer. The engine took every `Expect` value for `100-continue`: it held
   the content back and sent the request again without the condition. A request with an empty body no longer expects a 100.
+- Ktor client, HTTP/2: once the response head arrived, an upload the server does not take on no longer ends the call after
+  the socket timeout while the response goes on; the reads of the response decide, as over HTTP/1.1 and HTTP/3. In
+  `kuicksilver-http2` the bound of `H2ClientStream.sendBody` ends with the final response head (a tunnel's stays).
 
 ### Security
 

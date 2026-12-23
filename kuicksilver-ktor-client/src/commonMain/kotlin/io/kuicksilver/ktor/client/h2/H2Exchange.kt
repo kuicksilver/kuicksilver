@@ -210,8 +210,9 @@ private fun h2Fields(data: HttpRequestData): List<Pair<String, String>> {
  * One exchange on a stream of [conn] (reserved by the caller, which also emitted `connectionAcquired`). The request body
  * goes in its own coroutine while the response head is awaited, within the server's flow-control windows; the socket
  * timeout covers both as inactivity (a body that keeps moving, or waits only for its turn behind other requests' on a
- * connection that moves, never times out) and bounds every wait for window after that. The stream is released when
- * the call ends (its body read or abandoned): an unfinished one is reset with CANCEL.
+ * connection that moves, never times out), and each wait of the body for the server's window until the response head
+ * came; from then on the response decides, whose reads have the same timeout, as over HTTP/1.1 and HTTP/3. The stream is
+ * released when the call ends (its body read or abandoned): an unfinished one is reset with CANCEL.
  *
  * Throws [H2NotProcessed] when the server provably did not process the request (only after the body could be sent
  * again) and [H2Http11Required] for HTTP_1_1_REQUIRED; any other failure is the call's.
