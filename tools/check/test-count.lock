@@ -6821,6 +6821,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_encryptedWithoutReservationRejected
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_nonceUnder4Rejected
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_oneReservationServesOneNonceSpace
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_oneReservationServesOneNonceSpaceOfTwoMadeAtOnce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_plaintextWithoutReservationRejected
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_reservationFailureGoesUnroutable
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_reservationMustMatchTheNonceSpace

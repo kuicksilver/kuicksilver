@@ -452,6 +452,34 @@ class QuicLbTest {
         }
     }
 
+    /**
+     * Two configurations made at once with one reservation: neither space exists when the other one looks. Here the second is
+     * made while the first one reads the store, so it takes the reservation, and the first is refused and stores nothing.
+     */
+    @Test fun negative_oneReservationServesOneNonceSpaceOfTwoMadeAtOnce() {
+        KslQuicCrypto.newLoadBalancerKey(hex("00112233445566778899aabbccddee0a")).use { k ->
+            KslQuicCrypto.newLoadBalancerKey(hex("00112233445566778899aabbccddee0b")).use { other ->
+                val inner = MemoryReservation()
+                var meanwhile: (() -> Unit)? = null
+                val store =
+                    object : io.kuicksilver.quic.QuicLbNonceReservation by inner {
+                        override fun load(): Long {
+                            meanwhile.also { meanwhile = null }?.invoke()
+                            return inner.load()
+                        }
+                    }
+                val first = QuicLbConfig(1, hex("0a0b0c"), 4, k, store)
+                val second = QuicLbConfig(1, hex("0a0b0c"), 4, other, store)
+                var taken: QuicLbNonceSpace? = null
+                meanwhile = { taken = QuicLbNonceSpaces.of(second, other, LbNullCrypto, kotlin.random.Random(1)) }
+                val e = assertFailsWith<IllegalArgumentException> { QuicLbNonceSpaces.of(first, k, LbNullCrypto, kotlin.random.Random(2)) }
+                assertTrue("nonceReservation" in e.message.orEmpty(), e.message)
+                assertEquals(listOf(65_536L), inner.stores, "only the space that has the reservation stored")
+                assertTrue(QuicLbNonceSpaces.of(second, other, LbNullCrypto, kotlin.random.Random(3)) === assertNotNull(taken))
+            }
+        }
+    }
+
     /** The stored mark never goes down whatever nonce lengths a key was used with: a restart repeats no nonce of either. */
     @Test fun negative_aRestartRepeatsNoNonceOfAnyLength() {
         val keyBytes = "00112233445566778899aabbccddee09"
