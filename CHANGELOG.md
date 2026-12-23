@@ -195,7 +195,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   answered. The first address of the name (IPv6 as a rule) could send 0-RTT and won the address race before the server had
   said anything, so on a host whose IPv6 leads nowhere every request after a reconnect waited for the connect timeout and
   failed (`H3Only`) or fell back to TCP. Now only an address that completed a handshake before on this network is used
-  without a race, and one that stayed silent goes last (RFC 8305 section 4, RFC 6724 section 6 Rule 1).
+  without a race, addresses used before go before new ones that rank the same, and one that stayed silent goes last
+  (RFC 8305 section 4, RFC 6724 section 6 Rule 1). What was learned from one source address is not used from another.
 - TLS, JVM with ECH: the offline check of a server whose name ECH hid finds a valid chain whatever the order of the
   certificates the server sent and whichever of them are extra (an old and a new certificate of one intermediate,
   cross-certificates; RFC 9846 section 4.5.1), within a fixed bound on its work. It followed the first issuer that fitted

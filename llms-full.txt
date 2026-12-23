@@ -1064,9 +1064,10 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   ticket while the race has one that completed a handshake. One that sent nothing back while another answered goes last for
   5 minutes. Both are forgotten on a network change the engine sees (`network { networkId }` or `http3 { migration }`), and
   hold only while the system sends to the address from the same source address, so not through another interface. When
-  every address fails, a server's CONNECTION_REFUSED counts as a refusal (no broken mark) only when every address refused. The [h3/h1 race](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#racing-and-fallback) runs on top: each
-  side races the addresses of the request's one resolution. An `Alt-Svc` alternative's host and an HTTPS record's
-  endpoint are raced the same way, and [connection migration](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#connection-migration) follows the connection that won.
+  every address fails, a server's CONNECTION_REFUSED counts as a refusal (no broken mark) only when every address refused.
+  The [h3/h1 race](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#racing-and-fallback) runs on top: each side races the addresses of the request's one
+  resolution. An `Alt-Svc` alternative's host and an HTTPS record's endpoint are raced the same way, and
+  [connection migration](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#connection-migration) follows the connection that won.
 - **IPv6-only networks (NAT64).** When the host has a global IPv6 address and no IPv4 route (464XLAT, as Android's
   clatd and iOS on cellular run it, gives one, and the engine then leaves IPv4 to the platform), an IPv4 address the
   host has no route to (an IPv4 literal, or a name with IPv4 addresses only) is reached through the network's NAT64:
