@@ -2249,6 +2249,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.theRaceAsksTheDnsOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.aFailedEarlyConnectionIsForgotten
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.aFurtherWebTransportConnectionPassesTheSilentAddress
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.aNameThatMovedResumesAtItsNewAddress
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.aResumedConnectionGoesToTheAddressThatAnswered
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.aSilentAddressIsNotedWhenTheEarlyWinnerAnswers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEarlyDataAddressTest.aUsedAddressGoesBeforeANewOne
@@ -3821,6 +3822,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachab
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.negative_whatOneSourceLearnedIsNotUsedFromAnother
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.onlyAnAttemptThatHadItsTimeAndGotNoPacketCountsAsSilent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.silenceEndsWithAnAnswerOrItsTime
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.theOriginsLastAddressIsTheLatestOne
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.QuicReachabilityTest.theWatchedResolutionStillSaysThatItIsIpv6Only
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffConcurrencyTest.marksAndClearsOnEightThreadsAtOnceKeepEveryHost
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.aPeriodEndsWhenItsClockPassesIt
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h3.ResumptionBackoffTest.clearForgetsOneHost

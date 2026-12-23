@@ -399,6 +399,7 @@ class ClientEarlyDataAddressTest {
      */
     private fun resumedWithANewAddressInFront(
         source: (TcpAddress) -> TcpAddress? = { it },
+        offered: List<TcpAddress> = listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), 0), loopback4),
         block: suspend (HttpClient, String, tried: MutableList<String>) -> Unit,
     ) = h3Test {
         val (server, port) =
@@ -419,13 +420,24 @@ class ClientEarlyDataAddressTest {
                 assertTrue(pool.ticketsForTest() > 0, "no ticket to resume with")
                 pool.dropConnectionsForTest().forEach { it.close() }
                 tried.clear()
-                answer = listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), 0), loopback4)
+                answer = offered
                 block(c, url, tried)
             }
         } finally {
             server.stop(100, 500)
         }
     }
+
+    /** A name that moved: its last address is no longer offered, so the new one resumes, and waits for its handshake. */
+    @Test fun aNameThatMovedResumesAtItsNewAddress() =
+        resumedWithANewAddressInFront(offered = listOf(loopback4)) { c, url, _ ->
+            c.pool.clearResumptionBackoff(null) // 127.0.0.1 is a new address again
+            c.pool.reachabilityForTest.answered(path(TcpAddress(byteArrayOf(127, 0, 0, 9), 0), url), "server.test")
+            val attempts = ArrayList<String>()
+            c.pool.resumptionForTest = { remote, resume, early -> attempts += "${remote.ipLiteral()} resume=$resume early=$early" }
+            assertEquals("ok", c.get(url).bodyAsText())
+            assertEquals(listOf("127.0.0.1 resume=true early=false"), attempts)
+        }
 
     /** RFC 8305 section 4: "prefers used addresses over unused ones". */
     @Test fun aUsedAddressGoesBeforeANewOne() =

@@ -147,9 +147,10 @@ The job fails when the client is wrong:
   is no transport closure (an unexpected ksl state, a resumed session without a cached chain, refused ciphertext, a
   renegotiation, a failure of the ksl shim, a "transport closed" over our own close, the "transport failure" wrapper over
   anything but a transport failure);
-- a server that answered our Initial but whose handshake never completed (any byte of the server's counts as an answer,
-  also a packet our client could not open; of several addresses the one that answered is judged); a stall on a connection whose own handshake
-  had completed (the attempt's deadline, or the engine's stall detection). The stalled connection is the one the
+- a server that answered our Initial but whose handshake never completed (any byte of the
+  server's that reached the connection counts as an answer, also a packet our client could not open; of several
+  addresses the one that answered is judged); a stall on a connection whose own handshake had completed (the attempt's
+  deadline, or the engine's stall detection). The stalled connection is the one the
   stalled call's diagnostics name (the engine's event listener notes it at the call's end or failure); a call that
   stalled before any connection was its is judged by the attempt's connections still open, the limit of what the
   listeners can tell;

@@ -135,6 +135,27 @@ class QuicReachabilityTest {
         }
 
     /** The expected address counts only from the source it answered to, for its own origin, and while it is trusted. */
+    /** The latest handshake's address counts, not the first one's. */
+    @Test fun theOriginsLastAddressIsTheLatestOne() {
+        val (first, second) = address(1) to address(2)
+        r.answered(first, "a.test")
+        r.answered(second, "a.test")
+        assertEquals(second, r.lastAnswered("a.test"))
+    }
+
+    /** RFC 8305 section 7: on a network with IPv6 alone the resolution says so, and the race must still hear it. */
+    @Test fun theWatchedResolutionStillSaysThatItIsIpv6Only() {
+        for (alone in listOf(true, false)) {
+            val resolution =
+                object : AddressResolution {
+                    override val ipv6Only get() = alone
+
+                    override suspend fun addresses(ipv6: Boolean) = emptyList<TcpAddress>()
+                }
+            assertEquals(alone, QuicPaths(r, RequestDns.dualStackSortForTest(), "a.test").watching(resolution).ipv6Only)
+        }
+    }
+
     @Test fun negative_theTicketWaitsForNoAddressOfAnotherNetworkOrOrigin() =
         runTest {
             val v4 = QuicPath(ip4(1), ip4(1).withPort(0))
