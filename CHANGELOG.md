@@ -1188,6 +1188,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   meanwhile (a handler that has not answered yet, a streamed response gone quiet, the connection's last request); such a
   handler used to run until the server stopped. A client's half-close after a complete request (a FIN, or close_notify
   over TLS) does not: RFC 9112 section 9.6 says it does not mean the client lost interest in the response.
+- Ktor server, `EngineMain`: the library's system properties (`-Dkuicksilver.native.workdir`, `kuicksilver.native.path`,
+  `kuicksilver.native.system`, `kuicksilver.ktor.versionCheck`) go with an `application.conf` among the application's
+  resources, as they do with a file given by `-config` or an `application.yaml`. Ktor lays the JVM's system properties
+  over a bundled file, and the start failed with "is not a Kuicksilver key". Written in the configuration itself, where
+  nothing reads them, they are refused with a message that says where they belong.
 
 ### Security
 

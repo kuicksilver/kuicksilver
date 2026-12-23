@@ -758,7 +758,12 @@ keys is in the [configuration reference](configuration.md#hocon-keys). Anything 
   `kuicksilver.http3.enabled` now (or `kuicksilver.http3 { enabled = true }`). If one file has both, HOCON keeps the
   later definition, so search the file for the old line.
 - "<key> is not a Kuicksilver key[; did you mean <key>?]": a misspelt or invented key; the hint is the closest known
-  key (a renamed key or a known one within three edits, or the known key with the same last name).
+  key (a renamed key or a known one within three edits, or the known key with the same last name). An `application.conf`
+  among the application's resources is loaded with the JVM's system properties laid over it, so a `-Dkuicksilver.…` that
+  is neither a key nor one of the library's
+  [system properties](configuration.md#system-properties-and-environment-variables) is refused there as well.
+- "<key> is a system property of the JVM, not a key of the configuration: start the JVM with -D<key>=...": one of the
+  library's system properties (`kuicksilver.native.workdir`, say) stands in the file or in `-P:`, where nothing reads it.
 - "<key>: use off instead of 0": "none" or "no limit" is `off` for the keys that have one (`tls.reloadInterval`,
   `http2.repeatOffenderPenalty`, `http3.endpoint.maxConnectionsPerIp`, `http3.quic.maxIdleTimeout`,
   `http3.quic.keepAlive`, `tcp.maxConnectionsPerIp`); `0` there was "off" for some keys in 0.2.x and is refused.

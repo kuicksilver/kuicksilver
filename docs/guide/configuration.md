@@ -612,7 +612,9 @@ in whole milliseconds (`1.5ms` is refused); an enumeration's names in any case; 
 same checks; a refusal names the key. Every key under `kuicksilver.` must be one of these: an unknown key fails the start
 (`kuicksilver.http3.quic.maxConnections is not a Kuicksilver key; did you mean kuicksilver.http3.endpoint.maxConnections?`),
 and a key of 0.2.x or of an earlier 0.3.0 snapshot names the key that replaced it
-([Migrating from 0.2.x](#migrating-from-02x)). No old key is read.
+([Migrating from 0.2.x](#migrating-from-02x)). No old key is read. The library's own
+[system properties](#system-properties-and-environment-variables) are not keys: give them to the JVM with `-D`, which
+goes with every form of the configuration; in the file they are refused.
 
 | Key | Value | Default | Since | Sets |
 |---|---|---|---|---|
