@@ -5,6 +5,7 @@ package io.kuicksilver.ktor.network
 import io.ktor.network.sockets.Socket
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.tls.TlsConnection
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers
@@ -13,7 +14,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -36,6 +39,14 @@ class TlsSessionJobTest {
     ) : Socket by memory {
         override val socketContext: CompletableJob = Job()
         override val coroutineContext: CoroutineContext = socketContext + Dispatchers.Default
+
+        /** Runs as this socket is closed, by the test's peer or by an abort of the TLS socket. */
+        @Volatile var onClose: () -> Unit = {}
+
+        override fun close() {
+            onClose()
+            memory.close()
+        }
     }
 
     private fun sessionJob(raw: Socket): Job = TlsSocket.sessionContext(raw, raw.coroutineContext).job
@@ -73,7 +84,10 @@ class TlsSessionJobTest {
         assertSame(context, TlsSocket.sessionContext(raw, context))
     }
 
-    /** Through [tls]: the session still runs once the TCP socket's job has failed and all that hangs on that job has ended. */
+    /**
+     * Through [tls]: the session still runs once the TCP socket's job has failed and all that hangs on that job has ended. The
+     * TLS socket then releases it, the TCP socket first: the session is looked at in that close, whenever it comes.
+     */
     @Test fun theSessionRunsOnAfterTheTcpSocketFailed() =
         runBlocking {
             val raw = OwnJobSocket()
@@ -81,11 +95,14 @@ class TlsSessionJobTest {
             val client = withTimeout(20.seconds) { raw.tls(clientConfig()) }
             try {
                 withTimeout(20.seconds) { server.await() }
-                client.openReadChannel() // its relay, which reads the session until that ends, keeps the socket for a while
+                val endedAtClose = CompletableDeferred<Boolean>()
+                raw.onClose = {
+                    // a session that is a child of the job would have ended before the job completes
+                    val completed = runBlocking { withTimeoutOrNull(20.seconds) { raw.socketContext.join() } } != null
+                    endedAtClose.complete(!completed || client.tls.pumpsEnded)
+                }
                 raw.socketContext.completeExceptionally(IOException("the connection was reset"))
-                // a session that is a child of the job would have ended before the job completes
-                withTimeout(20.seconds) { raw.socketContext.join() }
-                assertFalse(client.tls.pumpsEnded, "the session's pumps")
+                assertFalse(withTimeout(20.seconds) { endedAtClose.await() }, "the session's pumps")
             } finally {
                 client.abort()
                 server.await().close()

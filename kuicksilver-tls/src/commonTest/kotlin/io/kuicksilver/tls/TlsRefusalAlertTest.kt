@@ -98,6 +98,7 @@ class TlsRefusalAlertTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     @AfterTest fun closeCaches() {
+        TlsConnection.handshakeLoopEndedForTest = null
         refusing.cancel()
         caches.close()
     }
@@ -328,17 +329,22 @@ class TlsRefusalAlertTest {
         }
     }
 
-    /** Handshakes and reads on until the peer ends: the alert it failed the session with, null when the transport just ended. */
+    /**
+     * Handshakes ([established] completes with it) and reads on until the peer ends: the alert it failed the session with,
+     * null when the transport just ended.
+     */
     private suspend fun readToTheEnd(
         ssl: Long,
         input: ByteReadChannel,
         output: ByteWriteChannel,
+        established: CompletableDeferred<Unit> = CompletableDeferred(),
     ): Int? {
         val buf = ByteArray(16 * 1024)
         var done = false
         while (true) {
             try {
                 if (!done) done = Ksl.drive(ssl) == KslConst.OK
+                if (done) established.complete(Unit)
                 while (done) {
                     val r = Ksl.tcpRead(ssl, buf, 0, buf.size)
                     check(r != -KslConst.EOF) { "a clean end" }
@@ -385,11 +391,16 @@ class TlsRefusalAlertTest {
         runBlocking {
             rawTls12(KslConst.CLIENT) { ssl ->
                 val pair = ChannelPair()
+                // the verdict after the client's handshake: a transport that failed under it would end the client anyway
+                val established = CompletableDeferred<Unit>()
+                TlsConnection.handshakeLoopEndedForTest = { c -> if (c.transportInForTest === pair.serverIn) established.await() }
                 val server =
                     refusing.async {
                         TlsConnection.server(pair.serverIn, pair.serverOut, pinningServer { versions = TlsVersions.Tls12And13 })
                     }
-                assertEquals(null, withTimeout(10.seconds) { readToTheEnd(ssl, pair.clientIn, pair.clientOut) }, "no alert")
+                val end = withTimeout(10.seconds) { readToTheEnd(ssl, pair.clientIn, pair.clientOut, established) }
+                assertEquals(null, end, "no alert")
+                assertTrue(established.isCompleted, "the client had finished its handshake")
                 assertPinMismatch(server)
                 assertIs<TlsException.Verify>(resetCause(pair.serverOut))
             }

@@ -123,7 +123,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>210 controls in 61 test classes</summary>
+<details><summary>213 controls in 62 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -175,6 +175,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `TlsFailedStreamTest`: `negative_aCancelledStreamEndsWithInternalError`, `negative_aStreamFailingAsTheCloseBeginsEndsWithInternalError`
 - `TlsHandshakeFailureCloseTest`: `negative_aDeadlineOverThisSidesOwnWorkProtectsItsAlert`
 - `TlsRefusalAlertTest`: `negative_aCallerCancelledAfterTheHandshakeFailsTheTransport`, `negative_aClientRefusedByATls12ServerReadsNoCleanEnd`, `negative_aClientRefusedByItsPinGetsBadCertificate`, `negative_aClientRefusedByThePinOfAnSniOverrideGetsBadCertificate`, `negative_aContextCancelledAfterTheHandshakeFailsTheTransport`, `negative_aRefusalWhoseAlertIsCutShortFailsTheTransport`, `negative_aServerRefusedByATls12ClientGetsBadCertificate`, `negative_aServerRefusedByATls13ClientReadsNoCleanEnd`, `negative_aStoreThatFailsAfterTheHandshakeFailsTheTransport`, `negative_genericAlertsHideTheReasonOfALateRefusalToo`
+- `TlsTransportEndTest`: `negative_aReadChannelOpenedAfterTheOutputFailedIsNoLocalClose`, `negative_aWriteAfterTheInputFailedIsNoLocalClose`, `negative_channelsOpenedAfterTheInputFailedAreNoLocalClose`
 - `TlsWriteFailureTest`: `negative_aCancelledTransportInputFailsTheInputWithATlsException`, `negative_aCancelledTransportOutputFailsTheOutput`, `negative_aCancelledTransportOutputMetByTheDrainerFailsBothChannels`, `negative_aTransportCancelledDuringTheHandshakeIsATlsFailure`, `negative_anOutputCancelledUnderHeldInputEndsTheInputWithItsCause`, `negative_anOutputCancelledWithACancellationFailsTheConnection`, `negative_plaintextReceivedBeforeAFailedDrainIsDelivered`, `negative_plaintextReceivedBeforeAFailedWriteIsDelivered`, `negative_whatAServerReceivedBeforeAFailedDrainIsDelivered`
 - `TofuCommitTest`: `negative_tcpStoreThatFailsFailsTheConnection`
 - `TofuOverlapTest`: `negative_aFirstContactWaitsForTheOneBeingStored`, `negative_aStoreThatCannotBeReadAgainFailsTheConnection`, `negative_aTcpConnectionWithAnotherKeyThanTheOneStoredMeanwhileFails`, `negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey`
