@@ -177,6 +177,9 @@ internal class H1Connection(
             when {
                 closed -> false
 
+                // its session has few records left (RFC 9325 section 4.4): the next request goes on a connection with new keys
+                tls?.recordLimitNear?.isCompleted == true -> false
+
                 // the watch reads the input while the connection is idle: what it saw answers, the input is not looked
                 // into from here (the pool's thread)
                 watched -> !watchSignalled
@@ -2658,6 +2661,10 @@ internal class H1Pool(
                                 throw e
                             }
                         h2Owned = true
+                        // the session's keys near their last record (RFC 9325 section 4.4, TLS 1.2): GOAWAY, the requests in
+                        // flight finish and the next ones go on a connection with new keys (RFC 9113 section 6.8). Called at
+                        // once when it is so already; dropped with the session, which lives as long as the connection
+                        tls.recordLimitNear.invokeOnCompletion { client.shutdown() }
                         try {
                             afterH2StartForTest?.invoke(client, tcp)
                             // a direct connection may carry other origins (coalescing): where it goes and what its server

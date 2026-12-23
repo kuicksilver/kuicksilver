@@ -1411,33 +1411,6 @@ class TlsServerTest {
             }
         }
 
-    /** Drives a raw `ksl` TCP session over channels until its handshake completes; returns the last drive result. */
-    private suspend fun rawHandshake(
-        ssl: Long,
-        input: ByteReadChannel,
-        output: ByteWriteChannel,
-    ): Int {
-        val buf = ByteArray(16 * 1024)
-        while (true) {
-            val rc = Ksl.drive(ssl)
-            while (true) {
-                val n = Ksl.tcpDrain(ssl, buf, 0, buf.size)
-                if (n <= 0) break
-                output.writeFully(buf, 0, n)
-            }
-            output.flush()
-            if (rc != KslConst.WANT_READ) return rc
-            val n = input.readAvailable(buf, 0, buf.size)
-            if (n < 0) return rc
-            var off = 0
-            while (off < n) {
-                val used = Ksl.tcpFeed(ssl, buf, off, n - off)
-                if (used <= 0) return rc
-                off += used
-            }
-        }
-    }
-
     private fun both(
         client: TlsConfig,
         server: TlsConfig,
@@ -1687,5 +1660,32 @@ class SessionResumptionTest {
         assertEquals(1, c2.peerCertificates.size)
         assertTrue(!r, "different trust config: no resumption")
         assertTrue(stored(SessionCache.key("server.test", "server.test", other.trust, null)))
+    }
+}
+
+/** Drives a raw `ksl` TCP session over channels until its handshake completes; returns the last drive result. */
+internal suspend fun rawHandshake(
+    ssl: Long,
+    input: ByteReadChannel,
+    output: ByteWriteChannel,
+): Int {
+    val buf = ByteArray(16 * 1024)
+    while (true) {
+        val rc = Ksl.drive(ssl)
+        while (true) {
+            val n = Ksl.tcpDrain(ssl, buf, 0, buf.size)
+            if (n <= 0) break
+            output.writeFully(buf, 0, n)
+        }
+        output.flush()
+        if (rc != KslConst.WANT_READ) return rc
+        val n = input.readAvailable(buf, 0, buf.size)
+        if (n < 0) return rc
+        var off = 0
+        while (off < n) {
+            val used = Ksl.tcpFeed(ssl, buf, off, n - off)
+            if (used <= 0) return rc
+            off += used
+        }
     }
 }

@@ -48,7 +48,8 @@ extern "C" {
    section 6.1; new functions, no KSL_OPT or KSL_GET number); Encrypted Client Hello (RFC 9849, ADR-0019): KSL_OPT_ECH_GREASE,
    KSL_OPT_ECH_ALPN_PAD (16), KSL_SET_ECH_CONFIG_LIST, KSL_GET_ECH_STATUS, KSL_GET_ECH_RETRY_CONFIGS, KSL_GET_VERIFY_NAME,
    ksl_ech_config_list_check,
-   ksl_ech_keys_new, ksl_ech_keys_free, ksl_ctx_set_ech_keys (15 to 17) and KSL_LIVE_ECH_KEYS (7; KSL_LIVE_COUNT is 8) */
+   ksl_ech_keys_new, ksl_ech_keys_free, ksl_ctx_set_ech_keys (15 to 17) and KSL_LIVE_ECH_KEYS (7; KSL_LIVE_COUNT is 8);
+   KSL_GET_RECORD_LIMIT_NEAR (19) */
 
 /* return codes */
 #define KSL_OK 0
@@ -188,6 +189,10 @@ extern "C" {
 #define KSL_GET_CERT_COMPRESSORS 18 /* 1 byte, the same for every session: the algorithms this OpenSSL compresses certificates with,
                                       bit 0 zlib, bit 1 brotli (RFC 8879). A build with either decompresses both; the bundled
                                       OpenSSL of Android and iOS compresses with zlib only (ADR-0025). Additive in ABI 7 */
+#define KSL_GET_RECORD_LIMIT_NEAR 19 /* TCP, 1 byte: 1 once the sending keys have written 7/8 of the records they may protect and no
+                                      KeyUpdate can replace them (TLS 1.2): the session will end at the limit (ksl_tcp_write), so the
+                                      caller winds the connection down now, while what runs on it can still finish (RFC 9325 section
+                                      4.4: "approaching CL"). Additive in ABI 7 */
 /* clang-format on */
 /* KSL_GET_ECH_STATUS values */
 #define KSL_ECH_NONE                                                                                                   \

@@ -103,6 +103,11 @@ internal class H1Connection(
     val output: ByteWriteChannel,
     val remoteAddress: H1Address?,
     val localAddress: H1Address?,
+    /**
+     * Whether the transport asks for the connection to end soon (a TLS session with few records left, RFC 9325 section 4.4):
+     * the next response head says `Connection: close` (RFC 9112 section 9.6), and the client goes on with a new connection.
+     */
+    val windingDown: () -> Boolean = { false },
 ) {
     /**
      * Set when the pipeline ended because the client took nothing of a response for the send-stall deadline: its close
@@ -999,7 +1004,8 @@ private fun CoroutineScope.serveH1Requests(
                                 upgraded,
                                 upgradeInput = upgradeInput,
                                 closing = {
-                                    draining?.isCompleted == true || bodyTimedOut.isCompleted || body?.endsConnectionAtResponse() == true
+                                    draining?.isCompleted == true || connection.windingDown() || bodyTimedOut.isCompleted ||
+                                        body?.endsConnectionAtResponse() == true
                                 },
                                 continueSent = continueSent,
                                 endsConnection = endsConnection,

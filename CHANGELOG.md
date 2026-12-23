@@ -1208,6 +1208,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   value with DEL or another control character, a `Content-Length` that is not only digits), and a request method that is
   no token, is refused with `IllegalArgumentException` before anything goes out, over every version of HTTP (section 2.2,
   MUST NOT): the client's request fails, the server answers 500. Before, HTTP/1.1 sent it and the peer refused it.
+- **HTTP over TLS 1.2 moves to a new connection before its keys run out** (RFC 9325 section 4.4, RFC 9113 section 6.8, RFC 9112
+  section 9.6): TLS 1.2 cannot replace the keys of a connection, which may protect 2^24.5 records with AES-GCM. With an eighth
+  of them left the HTTP/2 server and client send GOAWAY, the HTTP/1.1 server answers with `Connection: close` and the
+  HTTP/1.1 client takes the connection out of its pool; the requests in flight finish. TLS 1.3 connections replace their
+  keys (KeyUpdate) and go on.
 
 ### Security
 

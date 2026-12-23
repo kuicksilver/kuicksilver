@@ -42,6 +42,13 @@ kotlin { jvm { val main = compilations.getByName("main"); compilations.create("f
 tasks.named("jvmTest") { dependsOn("compileFirstScreenTestKotlinJvm") }
 tasks.named<Test>("jvmTest") {
     useJUnitPlatform()
+    // the native test hooks (kuicksilver-tls/build.gradle.kts): the tests that lower a session's record limit
+    dependsOn(":kuicksilver-native:buildTestHooksJni")
+    val ext = if (System.getProperty("os.name").lowercase().contains("mac")) "dylib" else "so"
+    systemProperty(
+        "ksl.testhooks.lib",
+        rootProject.projectDir.resolve("kuicksilver-native/build/test-hooks/jni/libksl_test_hooks.$ext").path,
+    )
     // -Pkuicksilver.browserTests=true runs ChromeWebTransportTest against an installed Chrome (docs/guide/ktor.md)
     providers.gradleProperty("kuicksilver.browserTests").orNull?.let { systemProperty("kuicksilver.browserTests", it) }
     // -Pkuicksilver.manualWebTransport=true (and .cert, .key, .port, .dir, .timeoutSeconds, .lbChange) runs ManualWebTransportServer

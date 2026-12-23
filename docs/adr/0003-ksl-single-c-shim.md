@@ -208,3 +208,9 @@ certificate's alert for a peer refused once its handshake had completed (a pin, 
 `ksl_tcp_abort` sends internal_error. The alert is chosen where OpenSSL lets a callback choose it, in an extension that is
 never sent: a TLS 1.2 client's ClientHello, as before, and now a TLS 1.3 server's NewSessionTicket, whose ticket callback
 could only fail with internal_error. JNI `KslNative.tcpAbort` and Kotlin `Ksl.tcpAbort` take the alert. 102 functions.
+
+Under ABI 7 as well: `KSL_GET_RECORD_LIMIT_NEAR` (19, one byte, TCP): 1 once the sending keys wrote 7/8 of the records they may
+protect and no KeyUpdate can replace them, which is TLS 1.2 with AES-GCM (a TLS 1.3 session only once its KeyUpdates are used
+up). The session still ends at the limit (`ksl_tcp_write`); the getter tells its owner in time to move to a new connection
+(RFC 9325 section 4.4). Kotlin: `KslConst.GET_RECORD_LIMIT_NEAR`, read by `TlsConnection` once per filled write buffer of a
+TLS 1.2 connection and told as `recordLimitNear`. No function is added.

@@ -416,6 +416,10 @@ int ksl_ssl_get(ksl_ssl *s, int what, uint8_t *out, size_t cap, size_t *len) {
         uint8_t b = s->renegotiations > 0;
         return copy_out(out, cap, len, &b, 1);
     }
+    case KSL_GET_RECORD_LIMIT_NEAR: {
+        uint8_t b = (uint8_t)ksl_tcp_record_limit_near(s);
+        return copy_out(out, cap, len, &b, 1);
+    }
     case KSL_GET_ECH_STATUS: {
         uint8_t b = (uint8_t)ksl_ech_status(s);
         return copy_out(out, cap, len, &b, 1);

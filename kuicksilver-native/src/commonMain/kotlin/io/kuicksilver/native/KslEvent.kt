@@ -163,6 +163,12 @@ public object KslConst {
     public const val GET_RENEGOTIATION: Int = 11
 
     /**
+     * TCP, 1 byte: 1 once the sending keys wrote 7/8 of the records they may protect and no KeyUpdate can replace them (TLS
+     * 1.2): the session ends at the limit, so what runs on it has to finish before (RFC 9325 section 4.4; additive in ABI 7).
+     */
+    public const val GET_RECORD_LIMIT_NEAR: Int = 19
+
+    /**
      * Client, 9 bytes: the `OCSP_*` of the stapled response the handshake accepted ([OCSP_GOOD] or [OCSP_UNKNOWN]), 0xff when
      * none was checked, then the epoch second (8 bytes big-endian) until which it is fresh (additive in ABI 7).
      */

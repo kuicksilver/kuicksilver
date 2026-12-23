@@ -75,7 +75,8 @@ public class TlsConnection private constructor(
     internal val contextForTest: KslContext get() = ctx
 
     /** Runs [block] with the session's ksl handle under the session lock (the native test hooks). */
-    internal suspend fun <T> withSslForTest(block: (Long) -> T): T = lock.withLock { block(s()) }
+    @InternalKuicksilverApi
+    public suspend fun <T> withSslForTest(block: (Long) -> T): T = lock.withLock { block(s()) }
 
     private val callerJob: Job? = context[Job]
     private val scope = CoroutineScope(context + SupervisorJob(callerJob) + Dispatchers.Default)
@@ -215,6 +216,27 @@ public class TlsConnection private constructor(
      */
     @InternalKuicksilverApi
     public val renegotiationAttempted: Boolean get() = renegotiation
+
+    private val nearRecordLimit = Job()
+
+    /**
+     * Completes when this side's sending keys come near the records they may protect and nothing replaces them: TLS 1.2 with
+     * AES-GCM, with an eighth of its 2^24.5 records left. RFC 9325 section 4.4: "When a sender is approaching CL, the
+     * implementation SHOULD initiate a new handshake (in TLS 1.3, this can be achieved by sending a KeyUpdate message on the
+     * established session) to rotate the session key." Renegotiation is off, so the new handshake is a new connection's: the
+     * protocol above takes no new work on this one and lets what runs on it finish (HTTP/2's GOAWAY, HTTP/1.1's `close`).
+     * [output] ends at the limit itself. Never completes on a TLS 1.3 connection, which sends a KeyUpdate, nor with
+     * ChaCha20-Poly1305, and is not completed by the connection's end.
+     */
+    @InternalKuicksilverApi
+    public val recordLimitNear: Job get() = nearRecordLimit
+
+    /** Once per filled write buffer: an eighth of the limit is some 3 million records, a buffer a few. */
+    private suspend fun checkRecordLimit() {
+        if (protocolVersion != TlsVersion.Tls12 || nearRecordLimit.isCompleted) return
+        // outside the lock: what waits runs on this coroutine (invokeOnCompletion)
+        if (lock.withLock { Ksl.sslGet(s(), KslConst.GET_RECORD_LIMIT_NEAR)[0].toInt() } == 1) nearRecordLimit.complete()
+    }
 
     @Volatile private var renegotiation = false
 
@@ -1069,6 +1091,7 @@ public class TlsConnection private constructor(
                         throw TlsException.Protocol(null, "the peer's handshake message ended incomplete, and no data can follow it", null)
                     }
                 }
+                checkRecordLimit()
             }
         } catch (
             e: Throwable,
@@ -1533,7 +1556,9 @@ public class TlsConnection private constructor(
         private const val SHUTDOWN_WANT_WRITE_RETRIES = 4
 
         /** Tests: runs on the handshake's coroutine after the last flight, before the negotiated parameters are read. */
-        @Volatile internal var handshakeCompletedForTest: (suspend (TlsConnection) -> Unit)? = null
+        @InternalKuicksilverApi
+        @Volatile
+        public var handshakeCompletedForTest: (suspend (TlsConnection) -> Unit)? = null
 
         /** Tests: runs on the handshake's coroutine once its loop ended, still inside the handshake deadline. */
         @Volatile internal var handshakeLoopEndedForTest: (suspend (TlsConnection) -> Unit)? = null
