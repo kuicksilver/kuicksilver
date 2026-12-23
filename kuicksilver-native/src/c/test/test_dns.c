@@ -12,7 +12,6 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <netinet/in.h>
-#include <sys/resource.h>
 #include <sys/socket.h>
 #include <poll.h>
 
@@ -290,6 +289,10 @@ static void negative_dns_tcp_other_messages(void) {
 #endif
 
 #if defined(__linux__) && !defined(__ANDROID__)
+#include <resolv.h>
+extern int ksl_test_dns_init_fails; /* ksl_dns.c, KSL_TEST only: what res_ninit gives */
+extern unsigned long ksl_test_dns_options;
+
 typedef struct {
     int fd;
     int answer; /* 0 silent, 1 the answer, 2 a truncated one with no record, 3 a truncated one with it */
@@ -439,7 +442,7 @@ static void dns_query_use_vc(void) {
     tcp_dns d;
     uint8_t out[1024], addr[KSL_UDP_ADDR_LEN] = {4, 0, 0, 0, 127, 0, 0, 1};
     size_t len = 0;
-    setenv("RES_OPTIONS", "use-vc", 1);
+    ksl_test_dns_options = RES_USEVC; /* as `options use-vc` in resolv.conf */
     CHECK(tcp_dns_start(&d, TCP_ANSWER, 0) == 0, "a DNS server over TCP");
     addr[2] = (uint8_t)(d.port >> 8), addr[3] = (uint8_t)d.port;
     int r = ksl_dns_query("a.example", 65, addr, 2000, out, sizeof out, &len);
@@ -450,24 +453,19 @@ static void dns_query_use_vc(void) {
     r = ksl_dns_query("a.example", 65, addr, 200, out, sizeof out, &len);
     tcp_dns_stop(&d);
     CHECK(r == KSL_ERROR && d.asked == 1 && !d.gave_up, "dns_query_use_vc: within the bound");
-    unsetenv("RES_OPTIONS");
+    ksl_test_dns_options = 0;
 }
-/* A resolver state that could not be set up (no descriptor left to read resolv.conf with) is released without closing one that is
-   not its own. Must be the first lookup of the process: glibc keeps the configuration it read */
-static void dns_query_without_a_descriptor_left(void) {
+/* a resolver state that could not be set up is not released: descriptor 0, which a zeroed one names, stays the process's */
+static void dns_query_state_not_set_up(void) {
     int placeholder =
         fcntl(0, F_GETFD) == -1 ? open("/dev/null", O_RDONLY) : -1; /* descriptor 0, when the run has none */
-    struct rlimit old, none;
-    CHECK(getrlimit(RLIMIT_NOFILE, &old) == 0, "getrlimit");
-    none = old;
-    none.rlim_cur = 0;
     uint8_t out[512];
-    size_t len = 0;
-    CHECK(setrlimit(RLIMIT_NOFILE, &none) == 0, "no descriptor can be opened");
+    size_t len = 7;
+    ksl_test_dns_init_fails = 1;
     int r = ksl_dns_query("a.example", 65, NULL, 1000, out, sizeof out, &len);
-    setrlimit(RLIMIT_NOFILE, &old);
-    CHECK(r == KSL_ERROR && len == 0, "dns_query_without_a_descriptor_left: an error");
-    CHECK(fcntl(0, F_GETFD) != -1, "dns_query_without_a_descriptor_left: descriptor 0 is still open");
+    ksl_test_dns_init_fails = 0;
+    CHECK(r == KSL_ERROR && len == 0, "dns_query_state_not_set_up: an error");
+    CHECK(fcntl(0, F_GETFD) != -1, "dns_query_state_not_set_up: descriptor 0 is still open");
     if (placeholder >= 0)
         close(placeholder);
 }
@@ -536,9 +534,6 @@ static void dns_apple_cname_does_not_end_the_query(void) {
 
 void run_dns(void) {
     SECTION("dns");
-#if defined(__linux__) && !defined(__ANDROID__)
-    dns_query_without_a_descriptor_left(); /* first */
-#endif
 #if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
     dns_tcp_answers();
     negative_dns_tcp_wait_is_bounded();
@@ -550,6 +545,7 @@ void run_dns(void) {
     dns_apple_cname_does_not_end_the_query();
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
+    dns_query_state_not_set_up();
     dns_query_fake_server_linux();
     dns_query_small_cap_fails_cleanly();
     dns_query_timeout_bounded();

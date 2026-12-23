@@ -233,6 +233,21 @@ static int dns_servers(const struct __res_state *st, dns_server out[MAXNS]) {
     return n;
 }
 
+#ifdef KSL_TEST
+/* what a test's lookups get from res_ninit whatever the glibc: a failure that leaves the state as it was (glibc 2.26 and later, when
+   resolv.conf cannot be opened), or RES_ options as resolv.conf sets them (those glibc read stay the process's until the file changes) */
+int ksl_test_dns_init_fails;
+unsigned long ksl_test_dns_options;
+static int dns_init(struct __res_state *st) {
+    if (ksl_test_dns_init_fails || res_ninit(st) != 0)
+        return -1;
+    st->options |= ksl_test_dns_options;
+    return 0;
+}
+#else
+#define dns_init res_ninit
+#endif
+
 int ksl_dns_query(const char *name, uint16_t type, const uint8_t *server, int timeout_ms, uint8_t *out, size_t cap,
                   size_t *len) {
     if (len)
@@ -243,7 +258,7 @@ int ksl_dns_query(const char *name, uint16_t type, const uint8_t *server, int ti
         return KSL_DNS_NOT_SUPPORTED; /* an IPv6 server would need the glibc-private _u._ext */
     struct __res_state st;
     memset(&st, 0, sizeof st);
-    if (res_ninit(&st) != 0)
+    if (dns_init(&st) != 0)
         return KSL_ERROR; /* nothing to release: res_nclose would close the socket st names, and in this zeroed state that is 0 */
     int64_t started = dns_now_ms();
     if (server) {
