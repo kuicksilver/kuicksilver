@@ -16,7 +16,6 @@ import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.qlog.QlogWriter
 import io.kuicksilver.quic.recovery.LossDetection
-import io.kuicksilver.quic.recovery.Pacer
 import io.kuicksilver.quic.recovery.SpaceId
 import io.kuicksilver.quic.wire.ConnectionId
 import io.kuicksilver.quic.wire.QuicWireException
@@ -383,8 +382,7 @@ internal fun ConnectionCore.onVersionNegotiation(offered: IntArray) {
     loss = LossDetection(rtt, config, role, ConnectionLossListener(this))
     loss.rttEpochFrom = path.rttEpoch
     paths.retired = null // no packet of the new history was counted by a retired controller
-    path.cc = config.congestionController()
-    path.pacer = Pacer()
+    path.startController(config.congestionController())
     cryptoStreams =
         // the abandoned version's flight leaves the congestion state too
         CryptoStreams(config.limits)

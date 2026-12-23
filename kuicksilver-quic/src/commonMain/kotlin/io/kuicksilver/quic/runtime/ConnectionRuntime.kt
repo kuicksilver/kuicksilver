@@ -34,12 +34,15 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.core.Path
+import io.kuicksilver.quic.core.dropHandshakeCandidate
 import io.kuicksilver.quic.core.fail
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.handshakeTimeout
 import io.kuicksilver.quic.core.idleDeadline
 import io.kuicksilver.quic.core.localCidBySeq
 import io.kuicksilver.quic.core.localCidSeqOn
+import io.kuicksilver.quic.core.onPathFailed
 import io.kuicksilver.quic.core.probeUnsettledNow
 import io.kuicksilver.quic.core.pto
 import io.kuicksilver.quic.core.remoteCidOn
@@ -525,6 +528,35 @@ internal class ConnectionRuntime(
         }
 
     /**
+     * The path whose datagrams to [to] (null: not known) leave on [target], each path's socket resolved as the send resolves it
+     * ([ioFor]): a server's path may be on a preferred-address socket, and a client's probe of the preferred address on the socket of
+     * the application's path that carries it. The core's paths, not [pathList]: one under its first validation has no
+     * [PathRuntime] yet. Null when no path of this connection sends there.
+     */
+    private fun pathSentOn(
+        target: DatagramIo,
+        to: InetSocketAddress?,
+    ): Path? = core.paths.all.firstOrNull { loop.ioOf(this, it) === target && (to == null || it.remote.sameIpAs(to)) }
+
+    /**
+     * Nothing can go out on [p], which is not the active path (RFC 9000 section 14: "MUST immediately cease sending QUIC packets"): it
+     * is closed with its [PathRuntime]; one that has none, being validated by the connection itself, fails its validation as at
+     * its timeout, and is closed.
+     */
+    private fun dropRefusedPath(p: Path) {
+        val rt = pathList.firstOrNull { it.id == p.id }
+        if (rt != null) {
+            closePath(rt)
+        } else if (p.handshakeCandidate) {
+            core.dropHandshakeCandidate()
+        } else {
+            if (p.state == PathState.Validating) core.onPathFailed(p)
+            core.closePath(p.id)
+        }
+        loop.core.markDirty(core)
+    }
+
+    /**
      * The system refused one of this connection's datagrams of [size] bytes (at most 1200), sent on [target] to [to], as above
      * the path MTU it cached ([io.kuicksilver.quic.PathMtuRefusedException]): that path cannot carry QUIC, and in DO mode every
      * later datagram on it meets the same refusal. RFC 9000 section 14: the endpoint "MUST immediately cease sending QUIC
@@ -539,18 +571,14 @@ internal class ConnectionRuntime(
         to: InetSocketAddress?,
     ) {
         if (finished || core.state == ConnectionState.Closing || core.state == ConnectionState.Draining) return
-        val p =
-            pathList.firstOrNull {
-                (it.io ?: loop.io) === target && (to == null || it.remote.sameIpAs(to)) && it.stateFlow.value != PathState.Closed
-            }
+        val p = pathSentOn(target, to)
         // a refusal for a destination none of this connection's paths on that socket has is not this connection's
         if (p == null && to != null) return
         if (p != null && p.id != core.path.id) {
             loop.observer.logger.emit(LogLevel.Warn) {
                 "a $size-byte datagram to ${p.remote} refused as above the path MTU the system cached (EMSGSIZE): closing that path"
             }
-            closePath(p)
-            loop.core.markDirty(core)
+            dropRefusedPath(p)
             return
         }
         loop.observer.logger.emit(LogLevel.Warn) {
@@ -576,15 +604,11 @@ internal class ConnectionRuntime(
         to: InetSocketAddress?,
     ) {
         if (finished || core.state == ConnectionState.Closing || core.state == ConnectionState.Draining) return
-        val p =
-            pathList.firstOrNull {
-                (it.io ?: loop.io) === target && (to == null || it.remote.sameIpAs(to)) && it.stateFlow.value != PathState.Closed
-            }
+        val p = pathSentOn(target, to)
         if (p == null && to != null) return
         if (p != null && p.id != core.path.id) {
             loop.observer.logger.emit(LogLevel.Warn) { "${e.message}; closing the path to ${p.remote}" }
-            closePath(p)
-            loop.core.markDirty(core)
+            dropRefusedPath(p)
             return
         }
         loop.observer.logger.emit(LogLevel.Warn) { "${e.message}; closing the connection: no viable path" }
@@ -1203,7 +1227,7 @@ internal class ConnectionRuntime(
                 return@withContext
             }
             try {
-                core.resumeVerify(r)
+                core.resumeVerify(r, loop.now())
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
@@ -1243,7 +1267,7 @@ internal class ConnectionRuntime(
                     return@withContext
                 }
                 try {
-                    core.resumeSni(selection)
+                    core.resumeSni(selection, loop.now())
                     // the chosen identity's chain: a connection accepted with 0-RTT is served before HandshakeCompleted
                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                     sniChosenFor = core.sniSelectedFor
@@ -1423,6 +1447,7 @@ internal class ConnectionRuntime(
                             ticker.receive()
                             continue
                         }
+                        val reports = core.streams.blockedOpenReports
                         val id = core.openStream(bidi, priority)
                         if (id >= 0) {
                             val s = stream(id, priority)
@@ -1431,6 +1456,10 @@ internal class ConnectionRuntime(
                             openedForTest?.invoke(s)
                             return@withContext s
                         }
+                        // the STREAMS_BLOCKED this attempt queued leaves now (RFC 9000 section 4.6: the peer may give credit on it):
+                        // a quiet connection has no other packet to carry it. Only the attempt that queued one flushes, once per
+                        // limit: every flush wakes all the waiters ([tick])
+                        if (core.streams.blockedOpenReports != reports) loop.flush(core)
                         ticker.receive()
                     }
                     @Suppress("UNREACHABLE_CODE")

@@ -8,9 +8,13 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
 import io.kuicksilver.native.toByteArray
+import io.kuicksilver.quic.CongestionController
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.Ecn
+import io.kuicksilver.quic.IoCapabilities
+import io.kuicksilver.quic.NewReno
+import io.kuicksilver.quic.PathId
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.ksl
@@ -225,6 +229,52 @@ class ClientVersionNegotiationTest {
             feed(p, vn(first, 0x0a0a0a0a))
             assertNull(p.closedReason(p.clientEvents), "the Version Negotiation after a Retry is discarded")
             assertNull(p.client.receivedVnVersions)
+        }
+    }
+
+    /**
+     * The attempt restarted after Version Negotiation has a fresh congestion controller, while its datagrams keep the configured size:
+     * the controller counts in it (RFC 9002 section 7.2: max_datagram_size).
+     */
+    @Test fun theRestartedAttemptsControllerKnowsTheDatagramSize() {
+        val sizes = ArrayList<IntArray>()
+        val p =
+            CorePair(
+                clientQuic =
+                    quicConfig {
+                        versions = listOf(VersionProfile.V2, VersionProfile.V1)
+                        pathMtu { initial = 1400 }
+                        congestionController = {
+                            val size = intArrayOf(1200).also { sizes += it }
+                            val inner = NewReno()
+                            object : CongestionController by inner {
+                                override fun onMtuUpdate(maxDatagramSize: Int) {
+                                    size[0] = maxDatagramSize
+                                    inner.onMtuUpdate(maxDatagramSize)
+                                }
+                            }
+                        }
+                    },
+                crypto = ksl,
+            )
+        var initial = ByteArray(0)
+        p.filterToServer = { _, b ->
+            initial = b
+            false
+        }
+        p.use { _ ->
+            p.client.setPathCapabilities(
+                PathId.Initial,
+                IoCapabilities(ecnSend = false, ecnReceive = false, gsoMaxSegments = 1, gro = false, df = true, batch = 1),
+            )
+            p.step()
+            assertEquals(1400, p.client.path.mtu)
+            val before = sizes.size
+            feed(p, vn(initial, 0x00000001))
+            assertEquals(VersionProfile.V1, p.client.version)
+            assertEquals(before + 1, sizes.size, "a controller of its own")
+            assertEquals(1400, p.client.path.mtu)
+            assertEquals(1400, sizes.last()[0])
         }
     }
 }

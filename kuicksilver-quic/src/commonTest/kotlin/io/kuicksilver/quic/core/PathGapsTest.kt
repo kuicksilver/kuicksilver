@@ -1080,7 +1080,7 @@ class PathGapsTest {
             val held = assertNotNull(s.cids.takePathPeer())
             q.peerCid = held
             s.cids.takeRetireFrames()
-            assertTrue(s.preferredSocketDown())
+            assertTrue(s.preferredSocketDown(p.now))
             assertFalse(q in s.paths.all)
             assertNull(q.peerCid)
             assertEquals(listOf(held.seq), s.cids.takeRetireFrames(), "the path's peer ID is retired")
@@ -1096,7 +1096,7 @@ class PathGapsTest {
             val s = serverOf(r)
             val q = addValidated(s, io.kuicksilver.quic.PREFERRED_SOCKET, InetSocketAddress("10.0.0.8", 40008))
             s.paths.active = q
-            assertTrue(s.preferredSocketDown())
+            assertTrue(s.preferredSocketDown(r.now))
             assertTrue(
                 s.state == io.kuicksilver.quic.ConnectionState.Closing || s.state == io.kuicksilver.quic.ConnectionState.Closed,
                 "the active path's socket is gone: ${s.state}",

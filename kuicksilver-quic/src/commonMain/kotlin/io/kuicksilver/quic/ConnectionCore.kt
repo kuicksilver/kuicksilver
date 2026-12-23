@@ -1357,9 +1357,14 @@ public class ConnectionCore internal constructor(
 
     /**
      * Resumes a handshake paused by [ConnectionEvent.VerifyRequested] with the verdict of `session.verifyPeer`; a rejected chain closes the
-     * connection with the TLS alert (CRYPTO_ERROR).
+     * connection with the TLS alert (CRYPTO_ERROR). [now] is the time of the call, as for every other entry point: the verdict may
+     * come long after the last datagram, and the closing period (RFC 9000 section 10.2) runs from it.
      */
-    public fun resumeVerify(result: VerifyResult) {
+    public fun resumeVerify(
+        result: VerifyResult,
+        now: TimeMark,
+    ) {
+        this.now = now
         try {
             handshake.resumeVerify(result)
             checkTlsInput()
@@ -1374,13 +1379,18 @@ public class ConnectionCore internal constructor(
     /**
      * Resumes a handshake paused by [ConnectionEvent.SniRequested] with the result of `session.selectSni`: the chosen identity
      * answers the ClientHello, or the handshake ends with the selection's TLS alert (CRYPTO_ERROR). Takes [selection] over:
-     * one that arrives after the handshake ended, or that nobody waits for, is closed.
+     * one that arrives after the handshake ended, or that nobody waits for, is closed. [now] is the time of the call, as in
+     * [resumeVerify].
      */
-    public fun resumeSni(selection: io.kuicksilver.tls.SniSelection) {
+    public fun resumeSni(
+        selection: io.kuicksilver.tls.SniSelection,
+        now: TimeMark,
+    ) {
         if (released || state == ConnectionState.Closing || state == ConnectionState.Draining || state == ConnectionState.Closed) {
             selection.close()
             return
         }
+        this.now = now
         try {
             handshake.resumeSni(selection)
             checkTlsInput()

@@ -64,7 +64,7 @@ public class IdleCores(
             client.poll(toServer, now)
             if (server == null && toServer.count > 0) server = ConnectionCore.server(quic, serverTls, crypto, clientAddr, random, now, toServer.buffer(0), toServer.length(0))
             server?.poll(toClient, now)
-            while (true) { val e = client.nextEvent() ?: break; if (e is ConnectionEvent.VerifyRequested) client.resumeVerify(VerifyResult.Accepted(e.chain)); if (e === ConnectionEvent.HandshakeCompleted) clientDone = true }
+            while (true) { val e = client.nextEvent() ?: break; if (e is ConnectionEvent.VerifyRequested) client.resumeVerify(VerifyResult.Accepted(e.chain), now); if (e === ConnectionEvent.HandshakeCompleted) clientDone = true }
             server?.let { s -> while (true) { val e = s.nextEvent() ?: break; if (e === ConnectionEvent.HandshakeCompleted) serverDone = true } }
             // a few round trips and every ACK delay after both completed: what is left after that is the idle state
             if (settleUntil == null && clientDone && serverDone) settleUntil = now + SETTLE

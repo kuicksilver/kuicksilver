@@ -720,6 +720,10 @@ internal class StreamManager(
     /** An [open] of that type ([0] bidi, [1] uni) was refused at the peer's limit; MAX_STREAMS then raises StreamsAvailable. */
     private val openBlocked = BooleanArray(2)
 
+    /** STREAMS_BLOCKED reports [open] queued so far: a caller that sees it grow has a frame to send (RFC 9000 section 4.6). */
+    var blockedOpenReports = 0L
+        private set
+
     fun open(
         bidi: Boolean,
         priority: StreamPriority,
@@ -731,6 +735,7 @@ internal class StreamManager(
                     0
                 ) {
                     queueControl(if (bidi) ControlKind.StreamsBlockedBidi else ControlKind.StreamsBlockedUni, 0, it)
+                    blockedOpenReports++
                 }
             }
             return -1

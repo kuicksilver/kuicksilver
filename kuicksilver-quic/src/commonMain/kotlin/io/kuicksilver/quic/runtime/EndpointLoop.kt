@@ -550,7 +550,7 @@ internal class EndpointLoop private constructor(
         for (p in preferredIos) c.setSocketCapabilities(PREFERRED_SOCKET, p.capabilities.value, isV6Socket(p))
         c.onEcnFailed =
             { path ->
-                ioFor(rt, path)?.disableEcnMarking()
+                c.paths.byId(path)?.let { ioOf(rt, it)?.disableEcnMarking() }
             }
         // the failed path's own socket; a per-datagram io ignores it
         core.markDirty(c)

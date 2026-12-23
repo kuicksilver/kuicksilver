@@ -93,6 +93,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- QUIC (breaking): `ConnectionCore.resumeVerify` and `ConnectionCore.resumeSni` take the time of the call, `now`, as every
+  other entry point of the core does. Only code that drives a `ConnectionCore` itself calls them.
 - Documentation site: the landing page says what the library is, that it is experimental, the dependency to install and where to go for Android, iOS, the Ktor client and the Ktor server; the full feature table stays in the README. The header links the quickstart.
 - Quickstart: one path from the dependency block to the client's output, each program in one block with its imports; the parts about certbot, the engines' defaults, the server's log and key formats are in the deployment, configuration, server and troubleshooting guides.
 - Ktor client engine, HTTP/1.1: a response head, an interim one and a proxy's answer to CONNECT may have at most 2,048
@@ -296,6 +298,26 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC-LB (experimental): a connection that was short of connection IDs because the nonce reservation could not be stored gets
   the missing ones once the store works again (RFC 9000 section 5.1.1). It kept what it had, so a client left with no
   spare ID could not migrate.
+- QUIC: a NEW_CONNECTION_ID with a known connection ID and a larger Retire Prior To retires the IDs below that value, as RFC
+  9000 section 5.1.2 asks ("MUST stop using the corresponding connection IDs and retire them"). A peer that repeats a lost
+  frame with its current value (quinn, picoquic) had it taken for a mere repeat.
+- QUIC server: a client that probes a new path before it moves there gets a NEW_TOKEN token for its new IP (RFC 9000 section
+  9.3), as one that moves first does.
+- QUIC: the closing period of a connection that ends with a certificate verdict, a refused server name or the loss of a
+  preferred-address socket runs from that moment, at least three PTOs (RFC 9000 section 10.2), so the CONNECTION_CLOSE is
+  repeated for a peer that missed it.
+- QUIC: the ACK Delay of a packet that waited for its keys counts from the packet's arrival (RFC 9000 section 13.2.5), so a slow
+  certificate check, choice of identity or handshake does not raise the peer's RTT estimate and PTO.
+- QUIC: a preferred-address socket that refuses a datagram of 1200 bytes, or has lost Don't Fragment, ends the connection that
+  moved there with NO_VIABLE_PATH at once, as the endpoint's own socket does (RFC 9000 section 14); a path still being
+  validated there is given up and the connection goes on where it was. A failed ECN validation there turns the marking off on
+  that socket only.
+- QUIC: `openBidi()` and `openUni()` at the peer's stream limit send STREAMS_BLOCKED at once (RFC 9000 section 4.6). On a quiet
+  connection it waited for the next packet, and so did the opener when the peer held credit back.
+- QUIC: the congestion controller a path starts anew with (after a NAT rebinding that did not validate, after a Version
+  Negotiation) counts in the datagram size the path has, not in 1200 bytes (RFC 9002 section 7.2).
+- QUIC: a connection that moves off a dead path probes the new one after one PTO. The backoff of the old path's unanswered
+  probes went along, and the first probe on the new path could come after the idle timeout.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

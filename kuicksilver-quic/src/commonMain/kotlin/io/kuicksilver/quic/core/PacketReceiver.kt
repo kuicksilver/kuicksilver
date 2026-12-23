@@ -70,7 +70,8 @@ internal class PacketReceiver(
 
     /**
      * When the packet being processed arrived: [now], or for a packet held for its keys and fed again ([replayBuffered]) the
-     * time it came in. An ACK it carries is an RTT sample from then: the wait for keys is a local delay (RFC 9002 section 5.3).
+     * time it came in. An ACK it carries is an RTT sample from then: the wait for keys is a local delay (RFC 9002 section 5.3). Its
+     * own acknowledgement counts its ACK Delay from then (RFC 9000 section 13.2.5).
      */
     internal var arrivedAt = TimeMark(0)
     internal var space = SpaceId.Initial
@@ -645,7 +646,9 @@ internal class PacketReceiver(
             c.fail(TransportError.PROTOCOL_VIOLATION, 0, "${c.loss.pathFramePackets} path validation packets unacknowledged", null)
             return true
         }
-        sp.ack.onPacketReceived(pn, ackEliciting, now, ce = datagramEcn == io.kuicksilver.quic.Ecn.Ce)
+        // from its arrival, not [now]: "endpoints SHOULD include buffering delays caused by unavailability of decryption keys" (RFC
+        // 9000 section 13.2.5) in the ACK Delay, and max_ack_delay counts from then too
+        sp.ack.onPacketReceived(pn, ackEliciting, arrivedAt, ce = datagramEcn == io.kuicksilver.quic.Ecn.Ce)
         if (type == PacketType.Handshake &&
             c.role == TlsRole.Server
         ) {
@@ -824,6 +827,7 @@ internal class PacketReceiver(
      */
     fun replayBuffered(level: Int) {
         if (buffered.none { it.level == level }) return
+        now = c.now // the keys may come with a late verdict or a poll, long after the last datagram ([onDatagram])
         val again = buffered.filter { it.level == level }
         buffered.removeAll { it.level == level }
         val savedSocket = socket

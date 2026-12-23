@@ -396,6 +396,7 @@ private fun ConnectionCore.resetForNewIp(
     if (p === paths.active) {
         loss.rtt = p.rtt
         loss.rttEpochFrom = p.rttEpoch
+        loss.resetPtoBackoff() // it measured the old address ([switchPath])
     }
     setMtu(p, 1200)
     p.pmtud?.let { p.pmtud = newPmtud(1200) }
@@ -726,9 +727,10 @@ private fun ConnectionCore.moveToPreferredSocket(p: Path) {
  * Server: the preferred-address sockets went down (the endpoint degrades, docs/guide/quic.md). A connection whose active path is there
  * is closed with INTERNAL_ERROR (the close may not reach the client: no socket is left on that address); a path there still under
  * validation or waiting for the move is given up and the connection stays on its original path (RFC 9000 section 9.6.1). True when
- * something changed.
+ * something changed. [now]: the time of the call, from which the closing period runs (section 10.2).
  */
-internal fun ConnectionCore.preferredSocketDown(): Boolean {
+internal fun ConnectionCore.preferredSocketDown(now: TimeMark): Boolean {
+    this.now = now
     if (paths.active.socket == PREFERRED_SOCKET) {
         fail(TransportError.INTERNAL_ERROR, 0, "the server's preferred-address socket failed", null)
         return true
@@ -1010,6 +1012,9 @@ internal fun ConnectionCore.switchPath(
     old.waitDcidSeq = -1L
     // old.revalidateOnceSending stays: the address was not heard from recently, and is validated when the path is active again
     p.peerProbed = false
+    // the PTO backoff measured the path the connection leaves: on a path with an RTT estimator of its own it starts over (as
+    // ngtcp2's; a NAT rebinding, [Path.inheritFrom], keeps both)
+    if (loss.rtt !== p.rtt) loss.resetPtoBackoff()
     loss.rtt = p.rtt
     loss.activePath = p.id.value
     loss.rttEpochFrom = p.rttEpoch
@@ -1045,6 +1050,10 @@ internal fun ConnectionCore.switchPath(
         }
     }
     remoteCid = cids.activePeerCid()
+    // RFC 9000 section 9.3: "After verifying a new client address, the server SHOULD send new address validation tokens": the client that
+    // probes its new path first and moves there once it is validated (section 9.2) gets its token with the move; one that moves
+    // first gets it with the validation ([onPathResponse]). One per IP ([issueNewToken])
+    if (role == TlsRole.Server && p.state == PathState.Validated) issueNewToken(p.remote)
     events += ConnectionEvent.PathChanged(old.id, p.id, reason)
     pathChangedForTest?.invoke(p, reason)
     // a path whose stale address a revert could not validate (it could not send then) is validated now that it is active and can
