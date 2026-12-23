@@ -169,6 +169,7 @@ public class TlsSocket private constructor(
      * read helpers (`readAvailable`, `read {}`, `peek`, `discard`, `copyTo`, `readRemaining`, `readLine`, `readBuffer`) can
      * take a failed session for a clean end (RFC 9846 section 6: only `close_notify` ends the data). Once a read threw the
      * failure, every later read throws it too, also when the relay flushed a last chunk as the socket ended under it.
+     * Open it before the connection can fail: a channel opened after the end gets nothing but the failure.
      *
      * This member hides ktor's `openReadChannel` extension wherever the receiver's static type is [TlsSocket]. ktor's
      * extension itself (through a reference typed `Socket`, ktor's `Socket.connection()`, a Java caller of
@@ -309,10 +310,14 @@ public class TlsSocket private constructor(
         // set: it ends here then (both sides set their own flag before they read the other's, so one of them sees the
         // other's). It cannot read alongside the close's drop either way: the close cancels the session's input
         // (TlsConnection.cancelInput) once the relay it saw has ended, and a relay that came after reads only that input
-        ended()?.let { endRelay(job, it) }
+        if (closeBegun || localEnd) endRelay(job, readEnd())
         // the relay's job is its own, so the socket's cancellation (its scope cancelled, its job failed) reaches it here; the
-        // link goes with the relay
-        val link = onSocketCancelled { c -> endRelay(job, ended() ?: if (c is CancellationException) readEnd() else c) }
+        // link goes with the relay. A failure of the TCP socket ends the session's input instead, and the relay with it
+        // ([endAfterInput])
+        val link =
+            onSocketCancelled { c ->
+                if (!isTransportFailure(c)) endRelay(job, ended() ?: if (c is CancellationException) readEnd() else c)
+            }
         job.job.invokeOnCompletion { link?.dispose() }
         return job
     }
@@ -330,8 +335,18 @@ public class TlsSocket private constructor(
             if (c != null) action(c)
         })
 
-    /** The socket's job is being cancelled (its scope cancelled, an abort): the pumps' cancellations come from that end. */
-    private fun socketCancelling(): Boolean = this.coroutineContext[Job]?.isCancelled == true
+    /** The socket's job is the TCP socket's, which failed with [cause]: the transport's failure, no cancellation. */
+    private fun isTransportFailure(cause: Throwable): Boolean =
+        cause !is CancellationException && coroutineContext[Job] === raw.socketContext
+
+    /** The socket's job ended with the transport's failure ([isTransportFailure]). */
+    @Volatile private var jobFailedWithTransport = false
+
+    /**
+     * The socket's job is being cancelled (its scope cancelled, an abort): the pumps' cancellations come from that end. Not
+     * when it failed with the transport.
+     */
+    private fun socketCancelling(): Boolean = this.coroutineContext[Job]?.isCancelled == true && !jobFailedWithTransport
 
     /** Why the socket ended, once it did: this side's end ([readEnd]) or the transport's failure; null while it stands. */
     private fun ended(): Throwable? = if (closeBegun || localEnd) readEnd() else transportFailure
@@ -382,12 +397,22 @@ public class TlsSocket private constructor(
 
     @OptIn(InternalAPI::class)
     private suspend fun relay(channel: ByteChannel) {
-        val source = tls.input
+        val source = relaySourceForTest ?: tls.input
+        // a child of the relay, so that its cancellation ends the wait for room as well
+        val room = Job(currentCoroutineContext()[Job])
+        val link = noWaitForRoom.invokeOnCompletion { room.cancel() }
         try {
             while (true) {
                 if (source.readBuffer.exhausted() && !source.awaitContent()) break
                 source.readBuffer.transferTo(channel.writeBuffer)
-                channel.flush()
+                channel.flushWriteBuffer()
+                try {
+                    withContext(room) { channel.flush() }
+                } catch (e: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    if (!room.isCancelled) throw e
+                    // the transport failed: the rest is taken without waiting for the application to read
+                }
             }
             source.closedCause?.let { throw it }
         } catch (e: CancellationException) {
@@ -416,9 +441,11 @@ public class TlsSocket private constructor(
             // before the writer's own cancel, which then finds the channel closed: what was relayed stays readable
             readDelivery.fail(channel, failure)
             throw failure
+        } finally {
+            link.dispose()
+            room.cancel() // the relay waits for its children
         }
-        // the session's input ended cleanly under the socket's end ([abortTls] closes the session; the write pump met the
-        // transport's failure first): not the peer's close_notify
+        // the session's input ended cleanly under this side's end ([abortTls] closes the session)
         endOfRelay()?.let {
             readDelivery.fail(channel, it)
             throw CancellationException("the TLS socket ended")
@@ -437,8 +464,44 @@ public class TlsSocket private constructor(
         readDelivery.endCleanly(channel)
     }
 
-    /** What the relay reports once the socket ended under it: this side's end, else the transport's failure; null else. */
-    private fun endOfRelay(): Throwable? = if (localEnd) readEnd() else transportFailure
+    /**
+     * What the relay reports instead of a clean end once this side ended the socket under it; null else. A failed transport
+     * is no reason: the session's input ends cleanly at the peer's close_notify only, which came before it then.
+     */
+    private fun endOfRelay(): Throwable? = if (localEnd) readEnd() else null
+
+    /** Cancelled once the transport failed: the relay then waits for no room in the application's channel ([endAfterInput]). */
+    private val noWaitForRoom = Job()
+
+    /** Tests: what the relay reads instead of the session's input. */
+    @Volatile internal var relaySourceForTest: ByteReadChannel? = null
+
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private val endingAfterInput = kotlin.concurrent.atomics.AtomicBoolean(false)
+
+    /**
+     * Ends the socket whose transport failed ([transportFailure]), first what the peer sent before: the session's input
+     * holds it, or still decrypts it, and ends by itself, since the transport brings nothing more. The relay hands all of
+     * it to the application's channel at once, without waiting for room there (it is bounded by what the session and the
+     * transport's channel held), and fails the channel after it. Then, after [ALERT_CLOSE_TIMEOUT] at the latest,
+     * everything is released ([abortTls]), whether the application reads or not.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class, DelicateCoroutinesApi::class)
+    private fun endAfterInput() {
+        if (!endingAfterInput.compareAndSet(expectedValue = false, newValue = true)) return
+        closing = true
+        noWaitForRoom.cancel()
+        // outside the socket's scope, whose job may have failed with the transport
+        GlobalScope.launch(Dispatchers.Default) {
+            awaitRelayEnd()
+            abortTls(local = false)
+        }
+    }
+
+    /** Waits, a while at most, until the relay took all of the session's input. */
+    private suspend fun awaitRelayEnd() {
+        withTimeoutOrNull(ALERT_CLOSE_TIMEOUT) { attachedReader?.job?.join() }
+    }
 
     /** This side ended the socket: what a read gets from then on. */
     private fun readEnd(): ConnectionEndedException.LocalClose =
@@ -562,6 +625,7 @@ public class TlsSocket private constructor(
                         // the transport failed under the pump: the peer's end
                         else -> {
                             failTls(e, applicationFailure = false)
+                            channel.cancel(keptCause(pumpEndCause()))
                         }
                     }
                     throw e
@@ -834,17 +898,21 @@ public class TlsSocket private constructor(
         }
         val alerted = runCatching { tls.abortOutput(cause, ALERT_CLOSE_TIMEOUT) }.getOrDefault(false)
         if (!alerted) {
-            abortTls(local = applicationFailure)
+            if (applicationFailure) abortTls() else endAfterInput()
             return
         }
         // this end owns the transport from here (the FIN, the linger, the close): a close under way leaves it alone
         alertEndTaken = true
         closing = true
-        tls.close()
+        if (applicationFailure) tls.close() else noWaitForRoom.cancel()
         @OptIn(DelicateCoroutinesApi::class)
         GlobalScope.launch(Dispatchers.Default) {
             // outside the socket's scope, whose job ends only after this pump: the alert and a FIN, then what the peer still
             // sends is read and dropped until it closes (lingerAfterAlert, once the session's pumps no longer read), bounded
+            if (!applicationFailure) {
+                awaitRelayEnd() // as in [endAfterInput]
+                tls.close()
+            }
             val closed =
                 withTimeoutOrNull(ALERT_CLOSE_TIMEOUT) {
                     // under the drain lock: the session's close above does not wait for the drainer pump (closeTransportOutput)
@@ -856,6 +924,20 @@ public class TlsSocket private constructor(
                 }
             if (closed == null) abortTls(local = applicationFailure)
         }
+    }
+
+    init {
+        // last in the class: the TCP socket may have ended already, and the handlers run here then. The first of the links
+        // to its job: the relay's and the pump's find [jobFailedWithTransport] set
+        onSocketCancelled { c ->
+            if (isTransportFailure(c)) {
+                jobFailedWithTransport = true
+                if (transportFailure == null) transportFailure = c
+                endAfterInput()
+            }
+        }
+        // closed under the session, without a failure of its own: the session's input ends as well
+        raw.socketContext.invokeOnCompletion { c -> if (c == null && !closing) endAfterInput() }
     }
 
     /** The factory behind [Socket.tls] and [Socket.tlsServer]; internal, so no empty companion is part of the public ABI. */
@@ -902,6 +984,28 @@ public class TlsSocket private constructor(
             }
         }
 
+        /**
+         * The context of the TLS session on [raw]: [context], but a job of its own where that has the job of the TCP socket.
+         * That job fails with the transport, and a session that is its child would end with it at once, with the plaintext
+         * the application has not read yet ([endAfterInput] ends it instead). A cancellation ends the session as a parent's
+         * does; the job's normal end ends it as its failure does.
+         */
+        @OptIn(InternalCoroutinesApi::class)
+        private fun sessionContext(
+            raw: Socket,
+            context: CoroutineContext,
+        ): CoroutineContext {
+            val job = context[Job] ?: return context
+            if (job !== raw.socketContext) return context
+            val own = Job()
+            val link =
+                job.invokeOnCompletion(onCancelling = true, invokeImmediately = true, handler = { c ->
+                    if (c is CancellationException) own.cancel(c)
+                })
+            own.invokeOnCompletion { link.dispose() }
+            return context + own
+        }
+
         internal suspend fun start(
             raw: Socket,
             config: TlsConfig,
@@ -910,6 +1014,7 @@ public class TlsSocket private constructor(
             sessions: SessionCache? = null,
         ): TlsSocket {
             val ctx = raw.coroutineContext + context
+            val session = sessionContext(raw, ctx)
             val rawIn = opened ?: raw.openDeliveringReadChannel()
             val rawOut = raw.openWriteChannel(autoFlush = true)
             val tls =
@@ -918,12 +1023,12 @@ public class TlsSocket private constructor(
                         TlsRole.Client
                     ) {
                         if (sessions == null) {
-                            TlsConnection.client(rawIn, rawOut, config, ctx)
+                            TlsConnection.client(rawIn, rawOut, config, session)
                         } else {
-                            TlsConnection.client(rawIn, rawOut, config, ctx, sessions)
+                            TlsConnection.client(rawIn, rawOut, config, session, sessions)
                         }
                     } else {
-                        TlsConnection.server(rawIn, rawOut, config, ctx)
+                        TlsConnection.server(rawIn, rawOut, config, session)
                     }
                 } catch (t: Throwable) {
                     try {

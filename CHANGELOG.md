@@ -991,6 +991,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   The engines wait on their sockets with a selector of their own over `poll` (`WSAPoll` on Windows), which takes a
   descriptor of any number. On macOS one connector or client engine waits on 10,239 sockets at most, and one past that
   fails alone. A selector that fails is logged on Kotlin/Native too, and a listener on it closes, as on the JVM.
+- `TlsSocket`: when a write meets the connection's failure while the application is still behind with its reading, all the
+  plaintext the session holds reaches the application before the failure, and the peer's `close_notify` among it still
+  ends the stream cleanly. Only what the read channel itself had room for did.
 
 ### Security
 

@@ -207,6 +207,109 @@ class TlsDeliveringReadTest {
             assertFailsWith<IllegalStateException> { c.connection() }
         }
 
+    /**
+     * The write pump meets the transport's failure while the application is behind with its reading: what the session's
+     * input still holds, more than fits the application's channel, is read first, then the failure is thrown.
+     */
+    @Test fun whatTheSessionHoldsWhenAWriteFailsIsReadBeforeTheFailure(): Unit =
+        heldThenTransportFailure(Meets.WritePump, TlsException.Protocol(null, "the transport failed", null))
+
+    /** The same with the peer's close_notify among what the session held: the stream is complete. */
+    @Test fun aStreamCompleteInTheSessionWhenAWriteFailsEndsCleanly(): Unit = heldThenTransportFailure(Meets.WritePump, null)
+
+    /** The same when no write of the application's meets the failure: on Kotlin/Native the TCP socket's job fails with it. */
+    @Test fun whatTheSessionHoldsWhenTheTcpSocketFailsIsReadBeforeTheFailure(): Unit =
+        heldThenTransportFailure(Meets.TcpSocket, TlsException.Protocol(null, "the transport failed", null))
+
+    private enum class Meets { WritePump, TcpSocket }
+
+    /** [end] null: the held input ends cleanly. */
+    private fun heldThenTransportFailure(
+        meets: Meets,
+        end: TlsException?,
+    ): Unit =
+        session { c, s ->
+            lateinit var source: DeliveringReadChannel
+            val held = ByteArray(4 shl 20) { (it % 251).toByte() }
+            val input = ByteChannel()
+            c.relaySourceForTest = DeliveringReadChannel(input).also { source = it }
+            val relay = CompletableDeferred<Job>()
+            c.afterReadRelayStartForTest = { relay.complete(it.job) }
+            val r = c.openReadChannel()
+            // a full application's channel, whose relay waits for room, then the rest and the end, as the session's reader
+            // pump leaves them
+            for (mib in 1..2) {
+                hold(input, held, (mib - 1) shl 20, mib shl 20)
+                withTimeout(10.seconds) { r.awaitContent(mib shl 20) }
+            }
+            hold(input, held, 2 shl 20, held.size)
+            if (end == null) input.close() else source.failAfterBuffered(end)
+            s.resetTransport()
+            when (meets) {
+                Meets.WritePump -> {
+                    val w = c.openWriteChannel(autoFlush = true)
+                    val chunk = ByteArray(64 shl 10)
+                    val wrote = runCatching { withTimeout(20.seconds) { while (true) w.writeFully(chunk, 0, chunk.size) } }
+                    assertTrue(wrote.exceptionOrNull() !is kotlinx.coroutines.TimeoutCancellationException, "the write met the reset")
+                }
+
+                Meets.TcpSocket -> {
+                    val chunk = ByteArray(64 shl 10)
+                    val wrote = runCatching { withTimeout(20.seconds) { while (true) c.tls.output.writeFully(chunk, 0, chunk.size) } }
+                    assertTrue(wrote.exceptionOrNull() !is kotlinx.coroutines.TimeoutCancellationException, "the write met the reset")
+                }
+            }
+            if (meets == Meets.WritePump) {
+                // everything is released, although the application has read nothing yet
+                withTimeout(20.seconds) { relay.await().join() }
+                withTimeout(20.seconds) { c.socketContext.join() }
+            }
+            assertContentEquals(held, withTimeout(10.seconds) { ByteArray(held.size).also { r.readFully(it) } }, "what was held")
+            val past = runCatching { withTimeout(10.seconds) { r.readAvailable(ByteArray(8), 0, 8) } }
+            if (end == null) {
+                assertEquals(-1, past.getOrElse { fail("a complete stream ended with $it") })
+                assertNull(r.closedCause, "no failure after the clean end")
+            } else {
+                val thrown = past.exceptionOrNull() ?: fail("a clean end after a failed transport: ${past.getOrNull()}")
+                assertTrue(generateSequence(thrown) { it.cause }.any { it is TlsException }, "the session's failure: $thrown")
+                assertTrue(!r.isClosedForRead, "a failed channel is not closed for read")
+            }
+        }
+
+    /** This side's abort does not wait for a session's input that has not ended yet. */
+    @Test fun negative_anAbortAfterTheTransportFailedEndsTheReadAtOnce(): Unit =
+        session { c, s ->
+            val source = ByteChannel()
+            c.relaySourceForTest = source
+            val relay = CompletableDeferred<Job>()
+            c.afterReadRelayStartForTest = { relay.complete(it.job) }
+            val r = c.openReadChannel()
+            source.writeFully(A)
+            source.flush()
+            withTimeout(10.seconds) { r.awaitContent(A.size) }
+            s.resetTransport()
+            val w = c.openWriteChannel(autoFlush = true)
+            val chunk = ByteArray(64 shl 10)
+            runCatching { withTimeout(20.seconds) { while (true) w.writeFully(chunk, 0, chunk.size) } }
+            c.abort()
+            withTimeout(10.seconds) { relay.await().join() }
+            assertContentEquals(A, withTimeout(10.seconds) { ByteArray(A.size).also { r.readFully(it) } }, "the bytes before")
+            assertTrue(runCatching { r.readAvailable(ByteArray(8), 0, 8) }.isFailure, "a read past the abort")
+            withTimeout(20.seconds) { c.socketContext.join() }
+        }
+
+    /** Puts the bytes of [held] in [input] without waiting for room. */
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
+    private fun hold(
+        input: ByteChannel,
+        held: ByteArray,
+        from: Int,
+        to: Int,
+    ) {
+        input.writeBuffer.write(held, from, to)
+        input.flushWriteBuffer()
+    }
+
     private enum class End { Close, Abort, ResetUnderTheWritePump }
 
     private fun cleanEndThenLocalEnd(
