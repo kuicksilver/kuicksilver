@@ -32,7 +32,7 @@ class UpgradeDispatcherTest {
         job: Job = Job(),
     ): String {
         dispatcher.dispatch(if (name == null) job else job + CoroutineName(name), Runnable {})
-        return went.removeLast()
+        return went.removeAt(went.lastIndex)
     }
 
     @Test fun frameLoopsGoToTheEngine() {

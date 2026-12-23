@@ -193,11 +193,16 @@ class HttpsRecordCacheTest {
             assertEquals(emptyList<String>(), asked, "no query for a localhost name")
             assertNotNull(exchange("localhost.example"))
             assertEquals(listOf("query"), asked, "an ordinary name is asked")
-            val system = HttpsRecordSource.System.lookup(1.seconds)!!
-            val protected = HttpsRecordSource.ProtectedSystem { true }.lookup(1.seconds)!!
-            for (name in listOf("localhost", "app.localhost.")) {
-                assertEquals(emptyList(), assertNotNull(system(name), name).records, name)
-                assertEquals(emptyList(), assertNotNull(protected(name), name).records, name)
+            // none where the platform cannot ask (Android before 10)
+            val systems =
+                listOfNotNull(
+                    HttpsRecordSource.System.lookup(1.seconds),
+                    HttpsRecordSource.ProtectedSystem { true }.lookup(1.seconds),
+                )
+            for (lookup in systems) {
+                for (name in listOf("localhost", "app.localhost.")) {
+                    assertEquals(emptyList(), assertNotNull(lookup(name), name).records, name)
+                }
             }
         }
 
