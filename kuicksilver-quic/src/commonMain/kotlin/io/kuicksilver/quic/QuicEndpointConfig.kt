@@ -182,11 +182,11 @@ public class QuicServerConfig private constructor(
         /**
          * Default false. True issues session tickets that allow 0-RTT and accepts early data (RFC 9001 section 4.6): fresh
          * (OpenSSL's ±10 s ticket-age check), once per ticket (the server's replay register) and only for the configuration
-         * that issued the ticket. With explicit ticket keys (`SessionTicketConfig(keys = ...)`) none is accepted in the first 20 s
-         * after the process's first such endpoint started (RFC 9846 section 8.2). A connection then reaches `accept()` as soon as its 0-RTT is accepted, before the handshake
-         * completes: early data can still be a replay, so the application acts on anything not safe to repeat only after
-         * `QuicConnection.awaitHandshake()`. Not with client certificates. A Ktor server sets it from
-         * `http3 { earlyData { enabled } }`.
+         * that issued the ticket. With explicit ticket keys (`SessionTicketConfig(keys = ...)`) none is accepted in the
+         * first 20 s after the process's first such endpoint started (RFC 9846 section 8.2). A connection whose 0-RTT is
+         * accepted reaches `accept()` at once, before the handshake completes: early data can still be a replay, so the
+         * application acts on anything not safe to repeat only after `QuicConnection.awaitHandshake()`. Not with client
+         * certificates. A Ktor server sets it from `http3 { earlyData { enabled } }`.
          */
         @ExperimentalKuicksilverApi
         @SecuritySensitive
