@@ -6938,6 +6938,10 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.flow.StreamLimitsTest.peerSt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.flow.StreamLimitsTest.streamsBlockedWhenLocalLimitReached
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.qlog.AsyncQlogSinkTest.aStalledSinkDoesNotStallTheLoop
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.qlog.AsyncQlogSinkTest.headerValuesAreTheDelegatesChoice
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.qlog.AsyncQlogSinkTest.negative_aCancellationOutOfTheDelegateEndsItsTraceOnly
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.qlog.AsyncQlogSinkTest.negative_aClosedDispatcherEndsTheSink
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.qlog.AsyncQlogSinkTest.negative_aClosedThreadEndsTheSink
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.qlog.AsyncQlogSinkTest.negative_aDispatcherClosedFromTheStartLeavesNothingWaiting
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.qlog.AsyncQlogSinkTest.recordsKeepTheirOrderAndCloseClosesLiveTraces
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.qlog.AsyncQlogSinkTest.sampleEveryTracesOneConnectionInN
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.qlog.DirectoryQlogSinkTest.ceilingsMustBePositive

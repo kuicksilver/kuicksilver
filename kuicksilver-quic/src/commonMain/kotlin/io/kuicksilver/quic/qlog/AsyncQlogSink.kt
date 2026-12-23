@@ -6,12 +6,15 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.tls.TlsRole
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlin.concurrent.atomics.AtomicInt
@@ -19,6 +22,7 @@ import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.coroutines.CoroutineContext
 
 /**
  * A [QlogSink] that never blocks the endpoint loop (docs/guide/quic.md, "qlog"): `delegate`'s `open`, `write` and `close`
@@ -46,6 +50,28 @@ public class AsyncQlogSink(
         require(sampleEvery >= 1) { "sampleEvery must be positive" }
     }
 
+    /**
+     * The application's dispatcher, which it may close under the sink. The JVM's then cancels the coroutine and lets it finish on
+     * Dispatchers.IO; Kotlin/Native's throws, out of the [open], `write` or [flush] that queued something. The same on both here.
+     */
+    private class WriterDispatcher(
+        private val target: CoroutineDispatcher,
+    ) : CoroutineDispatcher() {
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean = target.isDispatchNeeded(context)
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            try {
+                target.dispatch(context, block)
+            } catch (e: Throwable) {
+                context.cancel(CancellationException("the dispatcher of the qlog writer is closed", e))
+                Dispatchers.IO.dispatch(context, block)
+            }
+        }
+    }
+
     private sealed interface Op
 
     private class Open(
@@ -67,11 +93,12 @@ public class AsyncQlogSink(
         val done: CompletableDeferred<Unit>,
     ) : Op
 
-    private val ops = Channel<Op>(Channel.UNLIMITED)
+    /** A [Barrier] the writer never gets to (its dispatcher was closed) is answered as the channel drops it: no [flush] waits for it. */
+    private val ops = Channel<Op>(Channel.UNLIMITED) { op -> if (op is Barrier) op.done.complete(Unit) }
     private val queued = AtomicInt(0)
     private val droppedCount = AtomicLong(0)
     private val connections = AtomicLong(0)
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + WriterDispatcher(dispatcher))
 
     /** The delegate's: whether HTTP/3 events carry field values. */
     override val logHeaderValues: Boolean get() = delegate.logHeaderValues
@@ -84,11 +111,18 @@ public class AsyncQlogSink(
     private val failureCount = AtomicLong(0)
 
     init {
-        scope.launch {
-            val live = HashSet<Trace>() // the writer's own: traces still open in the delegate
-            for (op in ops) perform(op, live)
-            for (t in live) closeLive(t) // close(): what live connections traced so far is kept
-        }
+        val writer =
+            scope.launch {
+                val live = HashSet<Trace>() // the writer's own: traces still open in the delegate
+                try {
+                    for (op in ops) perform(op, live)
+                } finally {
+                    for (t in live) closeLive(t) // close(): what live connections traced so far is kept
+                }
+            }
+        // nothing queues behind a writer that is over, whatever ended it: close(), or a dispatcher the application closed,
+        // which cancels the writer (before it ran at all, if it was closed already). Nothing to drop after a close()
+        writer.invokeOnCompletion { ops.cancel() }
     }
 
     /**
@@ -138,12 +172,13 @@ public class AsyncQlogSink(
         t.target?.let { guard { it.close() } }
     }
 
-    /** Runs [block] on the writer; an exception closes nothing here, it is counted and answered with null. */
+    /**
+     * Runs [block] on the writer; an exception closes nothing here, it is counted and answered with null. A
+     * CancellationException too: [block] does not suspend, so it comes out of the delegate and is never the writer's own.
+     */
     private inline fun <T> guard(block: () -> T): T? =
         try {
             block()
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
         } catch (_: Throwable) {
             failureCount.incrementAndFetch()
             null
@@ -182,7 +217,7 @@ public class AsyncQlogSink(
         return t
     }
 
-    /** Waits until everything queued before the call has reached `delegate`. */
+    /** Waits until everything queued before the call has reached `delegate`, or until the writer is over ([close], a closed `dispatcher`). */
     public suspend fun flush() {
         val done = CompletableDeferred<Unit>()
         if (ops.trySend(Barrier(done)).isFailure) return
