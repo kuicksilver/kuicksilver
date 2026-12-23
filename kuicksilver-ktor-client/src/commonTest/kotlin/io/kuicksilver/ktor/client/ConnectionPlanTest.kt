@@ -738,6 +738,90 @@ class ConnectionPlanTest {
                 unanswered = 0,
                 missedBeforeStream = setOf(1),
             ),
+            // the pool's own repeat of a request that never went out is one setup more of the same endpoint: when it fails, the
+            // request still never went out, so the next endpoint has it, whatever the method
+            Row(
+                "HS Auto, a POST not processed on its first connection, whose repeat misses the HTTP/2 preface before its stream: never sent, the next endpoint",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                call = Call.Post,
+                connectTimeout = 20.seconds,
+                before = { engine, _ -> engine.h1.lostBeforeItsStream(atRepeat = { it.endPrefaceWaitForTest() }) },
+                sends = 1,
+                retryEvents = 1,
+                unanswered = 0,
+            ),
+            Row(
+                "HS Auto, a POST not processed on its first connection, whose repeat's connection is lost each time: never sent, the next endpoint",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                call = Call.Post,
+                connectTimeout = 20.seconds,
+                before = { engine, _ ->
+                    engine.h1.lostBeforeItsStream(atRepeat = { it.abort(kotlinx.io.IOException("connection reset (the test)")) })
+                },
+                sends = 1,
+                retryEvents = 2,
+                unanswered = 0,
+            ),
+            Row(
+                "HS Auto, a POST not processed on its first connection, whose repeat finds nobody listening: never sent, the next endpoint",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                call = Call.Post,
+                connectTimeout = 20.seconds,
+                before = { engine, _ ->
+                    engine.h1.lostBeforeItsStream(dialAgain = { throw kotlinx.io.IOException("connection refused (the test)") })
+                },
+                sends = 1,
+                retryEvents = 1,
+                unanswered = 0,
+            ),
+            Row(
+                "HS Auto, a streamed PUT not processed on its first connection, whose repeat misses the HTTP/2 preface before its stream: never sent, the next endpoint",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(null, viaRecord = true)),
+                call = Call.StreamedPut,
+                connectTimeout = 20.seconds,
+                before = { engine, _ -> engine.h1.lostBeforeItsStream(atRepeat = { it.endPrefaceWaitForTest() }) },
+                sends = 1,
+                retryEvents = 1,
+                unanswered = 0,
+            ),
+            Row(
+                "LC Auto, a GET the server may have processed (HTTP_1_1_REQUIRED on its stream), whose one repeat finds nobody listening: the call's failure",
+                Http3Discovery.Auto,
+                listOf(Endpoint("h11.test", Ep.RequiresH11, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Fails(kotlinx.io.IOException::class)),
+                before = { engine, _ ->
+                    engine.h1.lostBeforeItsStream(loseFirst = false, dialAgain = {
+                        throw kotlinx.io.IOException("connection refused (the test)")
+                    })
+                },
+                sends = 1,
+                retryEvents = 1,
+            ),
+            Row(
+                "CC Auto, a POST not processed on its first connection, whose repeat's handshake refuses the client's certificate: the call's failure",
+                Http3Discovery.Auto,
+                listOf(Endpoint("nopreface.test", Ep.NoH2Preface, listOf("h2"), quicOnly = false), Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Fails(Throwable::class)),
+                call = Call.Post,
+                connectTimeout = 20.seconds,
+                before = { engine, _ ->
+                    engine.h1.lostBeforeItsStream(dialAgain = {
+                        throw io.kuicksilver.tls.TlsException
+                            .AlertReceived(116, "certificate_required")
+                    })
+                },
+                sends = 0,
+                retryEvents = 1,
+                unanswered = 0,
+            ),
             Row(
                 "PM Auto, a preface missed after the request, then one missed before its stream: one repeat, then the next endpoint",
                 Http3Discovery.Auto,
@@ -1807,6 +1891,36 @@ class ConnectionPlanTest {
 
     /** The relay of the running row's [Ep.LiveRelayed] endpoint. */
     @kotlin.concurrent.Volatile private var blockedRelay: UdpRelay? = null
+
+    /**
+     * The first HTTP/2 connection is lost once a request has its stream reserved there and before the stream opens, so the
+     * pool repeats the request (RFC 9113 section 8.7). Then [atRepeat] meets each later connection as it started, before
+     * anything is reserved on it, or [dialAgain] each later dial. Without [loseFirst] the first connection serves on.
+     */
+    private fun io.kuicksilver.ktor.client.h1.H1Pool.lostBeforeItsStream(
+        atRepeat: (io.kuicksilver.http2.runtime.H2ClientConnection) -> Unit = {},
+        dialAgain: () -> Unit = {},
+        loseFirst: Boolean = true,
+    ) {
+        val started =
+            kotlin.concurrent.atomics
+                .AtomicReference(emptyList<io.kuicksilver.http2.runtime.H2ClientConnection>())
+        val dials = AtomicInt(0)
+        beforeDialForTest = { if (dials.incrementAndFetch() > 1) dialAgain() }
+        afterH2StartForTest = { client, _ ->
+            started.update { it + client }
+            if (started.load().size > 1) {
+                atRepeat(client)
+                client.awaitClosed()
+            }
+        }
+        obtainedForTest = {
+            started.load().singleOrNull()?.takeIf { loseFirst && it.isUsable }?.let {
+                it.abort(kotlinx.io.IOException("connection reset (the test)"))
+                it.awaitClosed()
+            }
+        }
+    }
 
     /**
      * A TCP twin another socket holds (as on the Windows CI, 2026-12-18): [withTcpTwin] pairs again, and the server of the

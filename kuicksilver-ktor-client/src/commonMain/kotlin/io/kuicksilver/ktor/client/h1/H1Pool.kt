@@ -1692,6 +1692,9 @@ internal class H1Pool(
         var announced: HttpProtocolVersion? = null
         var h2Repeats = 0
         var attempt = 1 // this call's attempts on the TCP path, for the retry event
+        // no server can have processed the request so far: a repeat's connection that cannot be set up is then a failed
+        // setup like the first one's, and an endpoint of the records is left for the next (H2NotProcessedKey)
+        var nothingProcessed = true
 
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         val diagnostics = data.attributes.getOrNull(io.kuicksilver.ktor.client.KuicksilverDiagnosticsKey)
@@ -1733,7 +1736,16 @@ internal class H1Pool(
                                 onSelected?.invoke(protocol)
                             }
                         }
+                        if (nothingProcessed && !e.refusal) data.attributes.put(io.kuicksilver.ktor.client.H2NotProcessedKey, Unit)
                         throw e.loss
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        // the server's refusal of this client's credentials is the call's answer at any endpoint
+                        if (nothingProcessed && !e.isCredentialRefusal()) {
+                            data.attributes.put(io.kuicksilver.ktor.client.H2NotProcessedKey, Unit)
+                        }
+                        throw e
                     }
                 }
             // a WebSocket holds the address its connection actually goes to (RFC 6455 section 4.1): one its keys did not
@@ -1851,6 +1863,7 @@ internal class H1Pool(
                     // RFC 9110 section 10.1.1: the request goes once more without its expectation, as below over HTTP/1.1
                     // (after this one repeat the request no longer expects, so a second 417 is the call's answer)
                     data.attributes.put(ExpectationFailedKey, Unit)
+                    nothingProcessed = false
                     attempt++
                     val number = data.countRepeat(attempt)
                     events.emit("retry") { retry(data, number, e) }
@@ -1863,6 +1876,7 @@ internal class H1Pool(
                     h2c.hosts.record(url.host, accepted = false)
                     data.attributes.put(NoCoalescingKey, Unit)
                     if (e.bodyConsumed) throw e.consumed()
+                    nothingProcessed = false
                     attempt++
                     val number = data.countRepeat(attempt)
                     events.emit("retry") { retry(data, number, e) }
@@ -1888,6 +1902,7 @@ internal class H1Pool(
                             e.cause,
                         )
                     }
+                    if (!e.cause.notProcessed) nothingProcessed = false
                     attempt++
                     val number = data.countRepeat(attempt)
                     events.emit("retry") { retry(data, number, e.cause) }
@@ -2188,6 +2203,7 @@ internal class H1Pool(
                     bodyGoesAgain(data.body.isReplayable()) { !bodySent }
                 ) {
                     data.attributes.put(ExpectationFailedKey, Unit)
+                    nothingProcessed = false
                     attempt++
                     val number = data.countRepeat(attempt)
                     val repeat =
@@ -2240,6 +2256,7 @@ internal class H1Pool(
                     data.claimSentRepeat(replayable = true)
                 ) {
                     first = false
+                    nothingProcessed = false
                     attempt++
                     val number = data.countRepeat(attempt)
                     bodyJob?.job?.cancel() // its connection is closed
