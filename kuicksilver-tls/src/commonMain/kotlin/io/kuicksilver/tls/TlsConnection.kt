@@ -221,7 +221,8 @@ public class TlsConnection private constructor(
 
     /**
      * Completes when this side's sending keys come near the records they may protect and nothing replaces them: TLS 1.2 with
-     * AES-GCM, with an eighth of its 2^24.5 records left. RFC 9325 section 4.4: "When a sender is approaching CL, the
+     * AES-GCM, with an eighth of its 2^24.5 records left (`ksl` tells the same of AES-CCM and its 2^23 records, which the
+     * fixed TLS 1.2 suites here do not include). RFC 9325 section 4.4: "When a sender is approaching CL, the
      * implementation SHOULD initiate a new handshake (in TLS 1.3, this can be achieved by sending a KeyUpdate message on the
      * established session) to rotate the session key." Renegotiation is off, so the new handshake is a new connection's: the
      * protocol above takes no new work on this one and lets what runs on it finish (HTTP/2's GOAWAY, HTTP/1.1's `close`).
