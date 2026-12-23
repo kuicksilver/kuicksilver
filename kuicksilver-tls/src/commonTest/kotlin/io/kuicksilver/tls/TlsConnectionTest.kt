@@ -1299,6 +1299,9 @@ class TlsServerTest {
             assertEquals(0, SessionCache.Default.size(), "TLS 1.3: no ticket reached the rejected client")
 
             val pair = ChannelPair()
+            // the verdict waits for the client's handshake: a refusal cancels the transport, and with it what the client did not read
+            val clientDone = CompletableDeferred<Unit>()
+            TlsConnection.handshakeLoopEndedForTest = { c -> if (c.transportInForTest === pair.serverIn) clientDone.await() }
             val sd2 = testScope.async { TlsConnection.server(pair.serverIn, pair.serverOut, server) }
             val ctx = Ksl.ctxNew(KslConst.CLIENT)
             try {
@@ -1318,6 +1321,7 @@ class TlsServerTest {
                         "the TLS 1.2 client finishes before the server's verdict",
                     )
                     assertEquals(byteArrayOf(0x03, 0x03).toList(), Ksl.sslGet(ssl, KslConst.GET_VERSION).toList())
+                    clientDone.complete(Unit)
                     assertIs<VerifyReason.PinMismatch>(
                         assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { sd2.await() } }.reason,
                     )
@@ -1326,6 +1330,8 @@ class TlsServerTest {
                     Ksl.sslFree(ssl)
                 }
             } finally {
+                TlsConnection.handshakeLoopEndedForTest = null
+                clientDone.complete(Unit)
                 Ksl.ctxFree(ctx)
             }
         }
