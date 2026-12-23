@@ -25,7 +25,7 @@ import java.net.URI
 internal fun selectorUri(url: Url): URI {
     val origin = "${if (url.protocol.isSecure()) "https" else "http"}://${url.wireHostWithPort()}"
     if (url.protocol.name == "ws" || url.protocol.name == "wss") {
-        runCatching { URI(origin + url.encodedPathAndQuery.ifEmpty { "/" }) }
+        runCatching { URI(origin + url.requestTarget()) }
             .getOrNull()
             ?.let { return it }
     }

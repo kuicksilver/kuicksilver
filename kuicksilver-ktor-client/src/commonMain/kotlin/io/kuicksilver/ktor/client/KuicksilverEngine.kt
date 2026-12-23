@@ -602,6 +602,7 @@ internal class KuicksilverEngine(
         data.attributes.remove(H2NotProcessedKey) // nor had one refused
         data.attributes.remove(NoCoalescingKey) // a 421 of the previous call's coalesced attempt is not this call's
         data.attributes.remove(AbandonResponseKey) // nor the previous call's response (a redirect or a retry copies them)
+        data.attributes.remove(MeasuredBytesKey) // nor the previous call's bytes: the content may make others now
         data.attributes.remove(io.kuicksilver.ktor.client.h3.KeptRequestBodyKey) // nor the channel it kept (released at its end)
         val r =
             try {
@@ -782,6 +783,8 @@ internal class KuicksilverEngine(
         // connection (which could drop our TLS Finished still queued in front of the socket)
         if (takesOverTheConnection(data.body)) throw UnsupportedContentTypeException(data.body)
         val url = data.url
+        // a method, a target or a Content-Length that no protocol can send: before any connection as well
+        requireSendable(data)
         // a host that platforms read differently goes nowhere, directly or through a proxy: no rule (no_proxy, loopback)
         // may judge one address while a proxy reaches another
         requireOneReading(url.host)

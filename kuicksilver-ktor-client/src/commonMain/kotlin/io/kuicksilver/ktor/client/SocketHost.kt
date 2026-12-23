@@ -2,9 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client
 
-import io.ktor.http.HttpMethod
-import io.ktor.http.fullPath
-
 /**
  * [host] as a socket address takes it: an IPv6 literal without its URL brackets. Ktor keeps the brackets in `Url.host`
  * ("[::1]"); the JVM resolver accepts them, but Kotlin/Native resolves through `getaddrinfo`, which rejects them
@@ -67,21 +64,6 @@ internal fun altUsedValue(
 
 /** The authority a request names ([wireHost]): the port only when it is not the scheme's default (RFC 9112 section 3.2). */
 internal fun io.ktor.http.Url.wireAuthority(): String = if (port == protocol.defaultPort) wireHost(host) else "${wireHost(host)}:$port"
-
-/**
- * The path and query a request with [method] (null: a CONNECT that opens a session) for this URL names, the same over
- * every protocol: "/" for a URL without a path, also before a query (`?a=1` is `/?a=1`; RFC 9110 section 4.2.3), and
- * [SERVER_WIDE] for an OPTIONS whose URL has neither (RFC 9112 section 3.2.4, RFC 9113 section 8.3.1, RFC 9114 section
- * 4.3.1).
- */
-internal fun io.ktor.http.Url.wirePath(method: HttpMethod? = null): String {
-    val path = fullPath
-    return when {
-        path.startsWith('/') -> path
-        path.isEmpty() && method == HttpMethod.Options -> SERVER_WIDE
-        else -> "/$path"
-    }
-}
 
 /** The request-target of a server-wide OPTIONS, the asterisk-form (RFC 9112 section 3.2.4). */
 internal const val SERVER_WIDE = "*"

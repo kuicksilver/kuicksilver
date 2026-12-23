@@ -11,7 +11,7 @@
 #   chunk          a chunk of 0x1f3 bytes throws IllegalStateException (shared)    seed-chunk-1f3 of h1Response
 #                  (the server's pipeline answers it with a 400; the sequential   seed-chunk-1f3 of h1Request
 #                  pass must report it)
-#   client-lf      the line end after a field X-B is a bare LF                      seed-obsfold of h1Response
+#   client-value   the value of a field X-B keeps a space after it                  seed-obsfold of h1Response
 #   client-limit   a response head may take 64 bytes more than its limit           seed-head-over-limit of h1Response
 #   client-length  a Content-Length 5 body gets one byte more                        seed-length of h1Response
 #   client-head    the answer to HEAD is read as having a body                       seed-head-request of h1Response
@@ -68,12 +68,9 @@ plants = [
     (exchange, "                val copied = input.copyToKeepingCause(out, contentLength)\n",
      "                val copied = input.copyToKeepingCause(out, contentLength)\n"
      "                if (contentLength == 5L) out.writeFully(byteArrayOf(0x21))\n"),
-    (exchange, "                    request.method == HttpMethod.Head || status == HttpStatusCode.NotModified ||",
-     "                    status == HttpStatusCode.NotModified ||"),
-    (rhead, "        head.write(f)\n        head.write(CRLF)\n",
-     "        head.write(f)\n"
-     "        if (f.size >= 3 && f[0] == 'X'.code.toByte() && f[1] == '-'.code.toByte() && f[2] == 'B'.code.toByte()) {\n"
-     "            head.write(byteArrayOf(LF))\n        } else {\n            head.write(CRLF)\n        }\n"),
+    (exchange, "                request.method == HttpMethod.Head || status == HttpStatusCode.NotModified ||",
+     "                status == HttpStatusCode.NotModified ||"),
+    (rhead, " += textOf(value, 0, value.size)\n", " += textOf(value, 0, value.size) + (if (name == \"X-B\") \" \" else \"\")\n"),
     (rhead, "            if (taken == maxBytes) throw responseHeadTooLarge(maxBytes)\n",
      "            if (taken == maxBytes + 64) throw responseHeadTooLarge(maxBytes)\n"),
     (rhead, "            val window = minOf(from.size, (maxBytes - taken).toLong())\n",
@@ -117,7 +114,7 @@ results = "build/test-results/jvmTest/TEST-io.kuicksilver.ktor.{0}.fuzz.{1}.xml"
 expect = [  # plant, module, class, input, text the failure must contain; a shared plant has a row for each target
     ("chunk", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-chunk-1f3", "PLANTED-chunk"),
     ("chunk", "kuicksilver-ktor-server", ("server", "H1RequestFuzzTest"), "seed-chunk-1f3", "PLANTED-chunk"),
-    ("client-lf", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-obsfold", "an LF without CR"),
+    ("client-value", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-obsfold", "whitespace around a value"),
     ("client-limit", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-head-over-limit", "a head that took"),
     ("client-length", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-length", "for Content-Length 5"),
     ("client-head", "kuicksilver-ktor-client", ("client", "H1ResponseFuzzTest"), "seed-head-request", "a body for HEAD"),

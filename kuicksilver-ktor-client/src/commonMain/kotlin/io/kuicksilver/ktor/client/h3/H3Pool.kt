@@ -87,13 +87,14 @@ import io.kuicksilver.ktor.client.originKeyOf
 import io.kuicksilver.ktor.client.priority
 import io.kuicksilver.ktor.client.priorityUpdater
 import io.kuicksilver.ktor.client.proxyTlsConfigFor
+import io.kuicksilver.ktor.client.requestTarget
 import io.kuicksilver.ktor.client.resumedServerCidChange
+import io.kuicksilver.ktor.client.sentContent
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.statusRepeatOf
 import io.kuicksilver.ktor.client.tlsConfigFor
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.wireAuthority
-import io.kuicksilver.ktor.client.wirePath
 import io.kuicksilver.ktor.client.withEchRetry
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.client.withSocketTimeout
@@ -3797,7 +3798,7 @@ internal class H3Pool(
         misdirectedFails: Boolean = false,
     ): HttpResponseData {
         val requestTime = GMTDate()
-        val body = data.body.unwrap()
+        val body = data.sentContent()
         // the socket timeout measures inactivity (Ktor: "maximum time of inactivity between two data packets"): the body
         // goes out while the response is awaited, and every piece of it the stream takes restarts the timer
         val socketMillis = data.socketTimeoutMillis(config)
@@ -3999,9 +4000,9 @@ internal class H3Pool(
         channel?.let { onChannel(SentBody(it, touched)) }
         return try {
             conn.request(
-                http3Request(data.method.value, data.url.authority(), data.url.wirePath(data.method)) {
+                http3Request(data.method.value, data.url.authority(), data.url.requestTarget(data.method)) {
                     headers =
-                        (headersOf(data, body) + Http3Headers(extraHeaders)).let { h ->
+                        (headersOf(data) + Http3Headers(extraHeaders)).let { h ->
                             val marked = data.attributes.getOrNull(io.kuicksilver.ktor.client.NeverIndexKey).orEmpty()
                             @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                             if (marked.isEmpty()) h else h.withNeverIndexed(*marked.toTypedArray())
@@ -4097,7 +4098,7 @@ internal class H3Pool(
     ): HttpResponseData {
         val requestTime = GMTDate()
         val headers =
-            Http3Headers(headersOf(data, data.body.unwrap()).fields.filter { it.first !in WS_HOP_BY_HOP } + extraHeaders).let { h ->
+            Http3Headers(headersOf(data).fields.filter { it.first !in NOT_IN_WS_CONNECT } + extraHeaders).let { h ->
                 val marked = data.attributes.getOrNull(io.kuicksilver.ktor.client.NeverIndexKey).orEmpty()
                 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                 if (marked.isEmpty()) h else h.withNeverIndexed(*marked.toTypedArray())
@@ -4123,7 +4124,7 @@ internal class H3Pool(
                 withTimeoutOrNull(millis) {
                     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                     conn.connect(
-                        http3Request("CONNECT", data.url.authority(), data.url.wirePath()) {
+                        http3Request("CONNECT", data.url.authority(), data.url.requestTarget()) {
                             this.headers = headers
                             priority = data.priority
                         },
@@ -4314,12 +4315,17 @@ internal class H3Pool(
          * Connection-specific fields (RFC 9114 section 4.2, RFC 9113 section 8.2.2), and `proxy-authorization`: HTTP/2 and
          * HTTP/3 requests go to the origin only (directly, or inside a proxy's tunnel, the CONNECT having carried the
          * field), and the field is for the proxy that asked for it (RFC 9110 section 11.7.2), as HTTP/1.1 drops it inside a
-         * tunnel. `te` is among them for every value but `trailers`, which [headersOf] lets through. [WS_HOP_BY_HOP]:
-         * HTTP/1.1 WebSocket handshake fields RFC 9220 drops.
+         * tunnel. `te` is among them for every value but `trailers`, which [headersOf] lets through.
          */
         val HOP_BY_HOP =
             setOf("connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "host", "te", "proxy-authorization")
-        val WS_HOP_BY_HOP = setOf("sec-websocket-key", "sec-websocket-accept")
+
+        /**
+         * What a WebSocket's extended CONNECT leaves out besides: the HTTP/1.1 handshake fields RFC 9220 and RFC 8441 drop,
+         * and `content-length`, whatever method the application named (RFC 9110 section 9.3.6: "A CONNECT request message
+         * does not have content"; section 8.6).
+         */
+        val NOT_IN_WS_CONNECT = setOf("sec-websocket-key", "sec-websocket-accept", "content-length")
 
         /** `:authority` (HTTP/2, HTTP/3): [wireAuthority], so without an IPv6 zone. */
         fun io.ktor.http.Url.authority(): String = wireAuthority()
@@ -4333,17 +4339,14 @@ internal class H3Pool(
                 else -> false
             }
 
-        fun headersOf(
-            data: HttpRequestData,
-            body: OutgoingContent,
-        ): Http3Headers {
+        fun headersOf(data: HttpRequestData): Http3Headers {
             val out = ArrayList<Pair<String, String>>()
             val ownPriority = data.priority != null // HttpRequestBuilder.priority replaces a raw field: one signal
             // a 100-continue expectation only with content, and not on the request sent again after a 417 (RFC 9110 section
             // 10.1.1: "A client MUST NOT generate a 100-continue expectation in a request that does not include content"),
             // as over HTTP/1.1
             val expects = expectsContinue(data)
-            mergeRequestFields(data.headers, data.body) { k, v ->
+            mergeRequestFields(data) { k, v ->
                 val n = k.lowercase()
                 if (n == "expect" && !expects) return@mergeRequestFields
                 // RFC 9113 section 8.2.2, RFC 9114 section 4.2: TE "MAY be present" in a request and "MUST NOT contain any
@@ -4356,14 +4359,6 @@ internal class H3Pool(
                 // Ktor allows OWS around a value (its WebSocket plugin writes `Sec-WebSocket-Extensions: x-test `); an
                 // HTTP/3 field value carries none (RFC 9110 section 5.5), as on the server side
                 if (n !in HOP_BY_HOP && !(ownPriority && n == "priority")) out += n to v.trim { it == ' ' || it == '\t' }
-            }
-            if (out.none { it.first == "content-length" }) {
-                body.contentLength?.let {
-                    if (body !is OutgoingContent.NoContent) {
-                        out +=
-                            "content-length" to it.toString()
-                    }
-                }
             }
             return Http3Headers(out)
         }

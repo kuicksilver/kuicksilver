@@ -95,6 +95,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Documentation site: the landing page says what the library is, that it is experimental, the dependency to install and where to go for Android, iOS, the Ktor client and the Ktor server; the full feature table stays in the README. The header links the quickstart.
 - Quickstart: one path from the dependency block to the client's output, each program in one block with its imports; the parts about certbot, the engines' defaults, the server's log and key formats are in the deployment, configuration, server and troubleshooting guides.
+- Ktor client engine, HTTP/1.1: a response head, an interim one and a proxy's answer to CONNECT may have at most 2,048
+  header lines, as many as the 64 KiB header section of HTTP/2 and HTTP/3 can hold; with more the call fails with
+  `ParserException` and the connection closes.
 - Internal: the engines' rate-limited warnings (the client's failing network check and `http3 { allowed }`
   switch, the server's accept failures and refusals at accept) share one rate limit, `RateLimitedLog` in
   `kuicksilver-ktor-network`; the HTTP/3 hand-off queue takes the library's `SpinLock` instead of a lock of its own; and
@@ -450,6 +453,44 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   text is UTF-8, and left compressed binary messages out: a text that referred back into one (RFC 7692 section 7.2.2) was
   refused with `ProtocolViolationException`, or the next text failed and the connection was reset. A compressed message
   that does not inflate at all still passes, and no compressed text is checked after it.
+- Ktor client engine, HTTP/1.1: the body of a request with `Expect: 100-continue` waits for the server's `100 Continue` for
+  1 s at most, whatever else the server sends in that time (RFC 9110 section 10.1.1).
+- Ktor client engine, HTTP/1.1: a request body of bytes or text above 64 KiB is sent while the response is read, as a
+  streamed one is (RFC 9112 section 9.5). A server that answers early (413, 401) and stops reading now gives the call its
+  answer; the call ended with a timeout or a write failure. Such a body also restarts the socket timeout as it moves, so
+  a large upload over a slow network no longer runs into it, and it is written in pieces instead of being copied whole
+  into the connection's buffer.
+- Ktor client engine, HTTP/1.1: a call that is cancelled, times out or fails right after its connection went back to the
+  pool leaves that connection alone. Such a call closed it, and the idle connection was lost or the next request, which
+  already used it, failed. A failure of a call's own `ResponseAdapter` on a reused connection no longer repeats the
+  request, and `connectionReleased` is reported once for every `connectionAcquired` (a call that failed while its
+  connection waited for the end of an upload reported it twice).
+- Ktor client engine, HTTP/1.1: a response header line may be as long as the limit of the whole head allows (64 KiB), as the
+  guide says and as over HTTP/2 and HTTP/3. The engine now reads the head with a parser of its own; Ktor's failed a line
+  above 8 KiB (a long `Content-Security-Policy` or `Link`) with "Line exceeds limit of 8192 bytes", also in a proxy's
+  answer to CONNECT. Header lines of one name spelled in different cases keep all their values, in order.
+- Ktor client engine: a request's `Content-Length` is the length of what it sends (RFC 9110 section 8.6), also when its
+  fields name another one (copied from another request). Bytes, a text or any content that says its length go out with
+  that length; over HTTP/1.1 the application's field was sent instead and such a call failed. Bytes that do not say their
+  length are asked for once in a call and measured: they were chunked over HTTP/1.1 and went without the field over HTTP/2
+  and HTTP/3. A request without content goes out with `Content-Length: 0` where its method defines content (POST, PUT,
+  PATCH), and without the field in a GET, HEAD, DELETE, OPTIONS, TRACE or CONNECT, over every protocol; HTTP/2 and HTTP/3
+  sent 0 with each of them, a WebSocket's CONNECT included, and HTTP/1.1 with a DELETE. Its connection stays usable for the
+  next request. A field states the length only of a content that does not say it; the content is held to it, the same
+  length given twice goes out once, and a value that is no number, several that differ, or one of 10^18 or more fail the
+  call with `IllegalArgumentException` before any connection. A `Content-Length` in the content's own headers now counts
+  over HTTP/1.1 as over HTTP/2 and HTTP/3, instead of a chunked body.
+- Ktor client engine: the path and query of a request go out in the characters RFC 3986 gives them, the same over HTTP/1.1,
+  HTTP/2 and HTTP/3. Ktor keeps a URL's query as it was typed; a space, `|`, `"`, `{`, `[` or a letter outside ASCII in it
+  is now percent-encoded (UTF-8), and an escape that is there already stays as written. Before, such a query went out as
+  typed (a strict server answers 400 or a redirect), or HTTP/2 and HTTP/3 refused it. A control character in the path or
+  query, or a method that is no token, fails the call with `IllegalArgumentException` before any connection. A
+  WebSocket's URL reaches a PAC script or the JVM's `ProxySelector` the same way: the selector lost the path of a URL
+  with such a query. With Ktor's Digest authentication encode such a query yourself (see the client guide).
+- Ktor client engine: the cookies of a request always go out joined with "; ", over HTTP/1.1, HTTP/2 and HTTP/3. Several
+  values given under a name spelled another way than `Cookie` (`cookie`, as copied from an HTTP/2 or HTTP/3 request), or
+  one in the request and one in its content's headers, were joined with a comma, which RFC 9113 section 8.2.3 says a
+  Cookie field does not use as a separator.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and

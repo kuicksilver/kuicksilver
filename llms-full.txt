@@ -1165,13 +1165,19 @@ How the engine behaves in detail, for when a guide above is not enough.
   a host beginning with a dot, a name with a character no host name has (a control character, a space, `/`, `@` and
   the like; an underscore is taken), and a name with non-ASCII characters: the engine does not map an internationalised name
   to its A-label, so the URL must carry the A-label (`xn--...`), as the `<domain>` entry does.
-- HTTP/1.1 requests are written and responses parsed with Ktor's CIO code (vendored, see `docs/ktor-internal-api.md`):
+- The path and query of a request go out in the characters RFC 3986 gives them: Ktor keeps a query in a URL string as it
+  was typed, and the engine percent-encodes what has no place there (`?q=a|b` is sent as `?q=a%7Cb`). Ktor's Digest
+  authentication does not see this: it computes its `uri` and hash from the query as typed, and a server that compares
+  them with the request it received refuses it. With Digest, encode such a query yourself, or set it with
+  `parameter(name, value)`, which encodes it.
+- HTTP/1.1 requests are written and response bodies read with Ktor's CIO code (vendored, see `docs/ktor-internal-api.md`):
   chunked bodies, `Expect: 100-continue`, keep-alive with at most `pool { maxIdleConnectionsPerRoute }` idle connections per route
   (a pooled connection the server already closed is replaced once, transparently, for idempotent requests; a POST
   that failed on one is reported, never sent again). Requests on one connection are
   sequential; `pipelining` is not used. Limits and idle cleanup: see [Connection pool](#connection-pool). A response head (status
-  line and header fields) is limited to 64 KiB, the same as the HTTP/3 field section, and the interim (1xx) responses
-  skipped before the final one to 64 KiB in all, however many they are (RFC 9110 section 15.2); beyond either the
+  line and header fields) is limited to 64 KiB, the same as the HTTP/3 field section, with no other limit on a single line,
+  and to 2,048 header lines (as many as such a field section can hold), and the interim (1xx) responses
+  skipped before the final one to 64 KiB in all, however many they are (RFC 9110 section 15.2); beyond any of them the
   request fails with Ktor's `ParserException` and the connection is closed. A chunked response body must follow RFC
   9112 section 7.1 exactly, as on the server: a chunk-size line with whitespace right before its CRLF (`5 \r\n`, which
   Go's net/http and nginx tolerate) fails the response with "Whitespace before the end of a chunk size line" since

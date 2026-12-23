@@ -105,7 +105,7 @@ public suspend fun HttpClient.webTransport(
         )
     }
     val authority = url.wireAuthority() // an IPv6 literal in brackets, without its zone (wireHost)
-    val request = http3Request("CONNECT", authority, url.wirePath()) { this.headers = headers }
+    val request = http3Request("CONNECT", authority, url.requestTarget()) { this.headers = headers }
     // through the origin's HTTPS records when they are looked up, as a request (RFC 9848 section 5.3)
     return engine.webTransportSession(url, request, protocols)
 }
