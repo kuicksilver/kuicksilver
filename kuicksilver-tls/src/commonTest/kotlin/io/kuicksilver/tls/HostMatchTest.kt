@@ -71,4 +71,17 @@ class HostMatchTest {
     @Test fun negative_commonNameIsNeverUsed() {
         assertFalse(Certificate(TestCerts.serverCnOnly).matches("cn.test")) // its subject CN
     }
+
+    /**
+     * RFC 9525 section 6.3: names are compared "using a case-insensitive ASCII comparison", so a dNSName with a character
+     * outside ASCII is no DNS-ID and matches nothing.
+     */
+    @Test fun negative_aNameOutsideAsciiMatchesNothing() {
+        assertFalse(Certificate(HostMatchCerts.kelvin).matches("key.test"))
+        assertFalse(Certificate(HostMatchCerts.kelvinWildcard).matches("a.key.test"))
+    }
+
+    @Test fun asciiCaseIsIgnored() {
+        assertTrue(Certificate(HostMatchCerts.upperCase).matches("upper.example.test"))
+    }
 }

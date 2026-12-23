@@ -7848,7 +7848,9 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.EndpointKeysTest.resetTokenDet
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.EndpointKeysTest.resetTokenDiffersAcrossKeys
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.EndpointKeysTest.tokenRoundTrip
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.EndpointKeysTest.tokenTamperedReturnsNull
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostMatchTest.asciiCaseIsIgnored
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostMatchTest.namesAndAddressesOfTheLeaf
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostMatchTest.negative_aNameOutsideAsciiMatchesNothing
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostMatchTest.negative_commonNameIsNeverUsed
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostMatchTest.negative_dnsNameSpellingAnAddressIsNoIpId
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostMatchTest.negative_ipv4WithLeadingZerosIsNoAddress

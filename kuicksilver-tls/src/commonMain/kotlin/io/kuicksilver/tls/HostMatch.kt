@@ -13,7 +13,8 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
  * after ASCII lower-casing and removal of one trailing dot, or a wildcard entry whose left-most label is `*` alone and which
  * has at least two more labels (`*.example.com`): the `*` stands for exactly one non-empty label. Partial wildcards
  * (`f*.example.com`) and wildcards anywhere else never match, as with OpenSSL's `X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS`, which
- * the client verifier uses. The subject common name is never used (RFC 9110 section 4.3.4: no CN-ID). A certificate whose
+ * the client verifier uses. An entry with a character outside ASCII matches nothing.
+ * The subject common name is never used (RFC 9110 section 4.3.4: no CN-ID). A certificate whose
  * names cannot be read matches nothing.
  */
 @ExperimentalKuicksilverApi
@@ -30,6 +31,8 @@ public fun Certificate.matchesHost(host: HostName): Boolean {
     }
     val name = host.value
     return dns.any { presented ->
+        // all ASCII from here on, so lowercase() is ASCII lower-casing
+        if (presented.any { it.code >= 0x80 }) return@any false
         val p = presented.lowercase().let { if (it.length > 1 && it.endsWith('.')) it.dropLast(1) else it }
         when {
             '*' !in p -> {
