@@ -675,7 +675,7 @@ internal class ConnectionRuntime(
 
     /**
      * The core's datagram state as last drained, in one volatile word so a caller never sees half an update: [NO_DATAGRAMS]
-     * while the peer advertised no `max_datagram_frame_size` (or before its parameters), else the core's payload limit,
+     * while the peer advertised no `max_datagram_frame_size` (or before its parameters, without remembered ones), else the core's payload limit,
      * -1 when the peer's limit (1) leaves room for no frame at all.
      */
     @kotlin.concurrent.Volatile private var datagramLimit = NO_DATAGRAMS
@@ -866,6 +866,7 @@ internal class ConnectionRuntime(
         resetStreamAtBoth = core.streams.peerResetStreamAt
         val max = maxOf(limit, 0)
         if (max != maxDatagramSizeFlow.value) maxDatagramSizeFlow.value = max
+        if (core.datagramsNeverSent && !sendQueue.isEmpty) sendQueue.dropQueued() // queued in 0-RTT on the remembered limit
         core.datagramsDroppedSend = sendQueue.dropped
         while (true) {
             val e = core.nextEvent() ?: break

@@ -538,7 +538,17 @@ internal class DatagramSendQueue(
 
     val isFull: Boolean get() = queued >= maxCount || queuedBytes >= maxBytes
 
-    /** Datagrams dropped because they outgrew the path MTU. */
+    /** Loop only: drops everything queued: the peer takes no datagrams after all (the server refused the 0-RTT they were queued in). */
+    fun dropQueued() {
+        while (true) {
+            val i = first()
+            if (i < 0) return
+            release(removeFirst(rings[i].first()))
+            dropped++
+        }
+    }
+
+    /** Datagrams dropped because they outgrew the path MTU, or because the peer takes none ([dropQueued]). */
     var dropped: Long = 0
         private set
 

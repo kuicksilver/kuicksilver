@@ -193,7 +193,11 @@ internal fun ConnectionCore.probeOtherHandshakeSpace(space: SpaceId) {
  * owed for that flight, and left pending it would exempt a datagram from the window and the pacer (RFC 9002 section 7).
  */
 internal fun ConnectionCore.discardZeroRttPackets(each: (SentPacket) -> Unit) {
-    loss.discardZeroRtt(now, each)
+    loss.discardZeroRtt(now) { p ->
+        // its datagrams did not arrive and are not sent again (RFC 9221 section 5.2)
+        for (i in 0 until p.frames.dgCount) if (p.frames.dgId[i] >= 0) datagramSender?.onLost(p.frames.dgId[i])
+        each(p)
+    }
     probePending[SpaceId.Application.ordinal] = 0
 }
 

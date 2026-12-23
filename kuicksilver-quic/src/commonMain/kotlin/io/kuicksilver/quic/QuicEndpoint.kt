@@ -46,7 +46,8 @@ public interface QuicEndpoint : AutoCloseable {
      * [QuicConnection.awaitHandshake] before the rest. When the server rejects 0-RTT, every stream opened before the handshake
      * completed is reset (RFC 9001 section 4.6.2: the client "MUST reset the state of all streams") and fails with
      * [QuicException.StreamError.EarlyDataRejected]; nothing of it reached the server, and the application sends again on
-     * new streams what it still wants.
+     * new streams what it still wants. Datagrams travel in 0-RTT too, within the size the ticket remembers; of a rejected 0-RTT
+     * those sent are lost, and those still queued go once the handshake completed if the server's new limit lets them.
      */
     @ExperimentalKuicksilverApi
     public suspend fun connectEarly(

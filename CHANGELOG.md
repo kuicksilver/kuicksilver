@@ -897,6 +897,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   1200 bytes, however far apart, put the MTU back to 1200 for 60 seconds unless a packet of exactly the path MTU was
   acknowledged in between, and a packet with a datagram never fills it. An acknowledged packet at least as large as the
   lost one now counts (RFC 8899 section 4.3).
+- QUIC client: datagrams can be sent in 0-RTT. Until the server's transport parameters arrived, a connection from
+  `connectEarly` answered `Unsupported(PeerDoesNotSupport)` with `maxDatagramSize` 0, although its ticket remembers the
+  server's `max_datagram_frame_size`; that value now counts from the start (RFC 9000 section 7.4.1, RFC 9221 section 3).
 - QUIC: data beyond the final size of a stream, or a reset with another final size, is FINAL_SIZE_ERROR also after
   the stream was closed (RFC 9000 section 4.5 SHOULD), for the 64 streams retired most recently; such frames were
   ignored. Late retransmissions within the final size are still ignored.

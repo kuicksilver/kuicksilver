@@ -5767,10 +5767,12 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TransportClosedMessageTe
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.acceptedEarlyRequestsCancelledAndNeverAcknowledgedLetTheirWrappersGo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.acceptedEarlyStreamsResetAndNeverAcknowledgedLetTheirWrappersGo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.connectEarlySendsRequestIn0Rtt
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.datagramsLeaveIn0Rtt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.earlyDataDisabledByDefault
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.earlyStreamResetBeforeTheAnswerHasItsSizeOnAccept
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.earlyStreamResetThroughARetryHasItsSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.keysOfResumedConnectionsAreFreed
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_datagramsQueuedEarlyAreDroppedWhenTheServerTakesNone
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_earlyStreamResetBeforeARejectionFailsItsSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_earlyStreamResetThenConnectionLossFailsItsSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_earlyStreamResetThroughARetryThenARejectionFailsItsSize
@@ -6596,10 +6598,12 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.VersionUpgradeTest.v1On
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.VersionUpgradeTest.versionInformationCheckedOnBothSides
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.WindowAutoTuneTest.fastReaderGrowsTheWindow
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.WindowAutoTuneTest.slowReaderKeepsTheInitialWindow
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.aLostZeroRttFlightResendsTheStreamAndNoDatagram
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.aServerStreamOfTheHalfRttFlightIsReportedAfterTheRejection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.anAcceptedZeroRttReadsTheHalfRttFlightAfterTheAcceptance
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.applicationDataRidesWithTheRememberedParameters
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.concurrentSameTicketGetsEarlyDataOnce
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.datagramsTravelIn0Rtt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.earlyBidiResetAndStoppedReportsAfterTheAccept
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.earlyBidiResetThenAnsweredReportsBothSizesBeforeItsEnd
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.earlyResetAcknowledgedBeforeTheAnswerHasItsEndHeldAfterItsSize
@@ -6617,6 +6621,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_0r
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_aHalfRttAckOfARejectedZeroRttPacketIsProtocolViolation
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_acceptedZeroRttRaisingMaxDataWakesAConnRefusedWriter
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_ackOfARejectedZeroRttPacketIsProtocolViolation
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_datagramsOfARejectedZeroRttAreLost
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_earlyBidiResetBeforeARejectionReportsNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_earlyStreamOfARequiredRejectionReportsNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_earlyStreamOfAnAcceptedThenFailedConnectionReportsNothing
@@ -6636,6 +6641,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_ve
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_zeroRttFromARebindingAddressLeavesOnePathThere
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_zeroRttFromAnotherAddressWithMigrationOffMakesNoPath
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_zeroRttStopsAtTheAeadLimit
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_zeroRttUsesTheRememberedDatagramLimit
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.negative_zeroRttUsesTheRememberedResetStreamAt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.noEarlyDataWithoutServerOption
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ZeroRttTest.noKeyPhaseWhenTheConnectionEndsBeforeTheZeroRttAnswer
