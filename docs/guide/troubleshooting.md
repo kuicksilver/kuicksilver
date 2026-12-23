@@ -473,7 +473,8 @@ search for 60 s
   (experimental; [QUIC: Choosing a congestion controller](quic.md#choosing-a-congestion-controller)).
 - **Receive windows**: a slow reader keeps the initial windows (512 KiB per stream, 768 KiB per connection); they grow
   to `maxStreamWindow` (6 MiB) and `maxConnectionWindow` (15 MiB) only while the application reads a whole window in
-  under four RTTs. On a long fat path, raise `initialStreamWindow` / `initialConnectionWindow` and the maxima.
+  under four RTTs. A client that leaves responses unread stops the connection's other requests only once 15 MiB
+  (`maxConnectionWindow`) are unread in all: read or cancel them. On a long fat path, raise `initialStreamWindow` / `initialConnectionWindow` and the maxima.
 - **Send buffer**: `maxSendBuffer` (4 MiB) bounds unacknowledged data per connection; writers wait beyond it. The memory
   behind it follows: at most as much again is kept allocated once the data was acknowledged. A write
   takes no byte beyond the peer's flow-control credit (its MAX_STREAM_DATA for the stream, its MAX_DATA for the

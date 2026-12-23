@@ -3370,9 +3370,10 @@ until the session ends ([Closing the client](https://github.com/kuicksilver/kuic
 
 - **Collect or cancel sessions promptly.** A session holds its call until it has read its body to the end, or was
   cancelled: not merely until the whole body arrived. A session nobody collects keeps its call, its stream slot and,
-  over HTTP/2, the flow-control credit of what it has not read, up to the stream's window (`http2 { settings {
-  initialStreamWindow } }`, 512 KiB, growing up to `maxStreamWindow` while read) out of the `maxConnectionWindow` (15 MiB)
-  that the unread content of one connection may take before its other streams wait.
+  over HTTP/2 and HTTP/3, the flow-control credit of what it has not read, up to the stream's window (`http2 { settings {
+  initialStreamWindow } }` and `http3 { quic { flowControl { initialStreamWindow } } }`, 512 KiB, growing up to
+  `maxStreamWindow` while read) out of the `maxConnectionWindow` (15 MiB) that the unread content of one connection may
+  take before its other streams wait.
 - **Cancellation before the session is handed out leaks, on every Ktor engine.** `serverSentEventsSession()` (and `sse
   {}`, which calls it) runs the request in a coroutine of the client's own scope: when the coroutine that called it is
   cancelled before the response head came, the request goes on, and the session made from the response is handed to
@@ -6219,7 +6220,7 @@ are the endpoint's ([`quicEndpointConfig { }`](#quicendpointconfig--)). Guide: [
 | `initialStreamWindow` | `Long` (bytes) | 524 288 (512 KiB) | 0.3.0 | stable | | receive window of each stream at its start (`initial_max_stream_data_*`), 1..`maxStreamWindow`; doubles while the application reads a whole window in under four RTTs. HTTP/3 (`Http3Endpoint`, both Ktor engines) refuses less than 1024 (RFC 9114 section 6.2) |
 | `initialConnectionWindow` | `Long` (bytes) | 786 432 (768 KiB) | 0.3.0 | stable | | receive window of the connection at its start (`initial_max_data`), 1..`maxConnectionWindow`; kept at least 1.5 x the largest stream window |
 | `maxStreamWindow` | `Long` (bytes) | 6 291 456 (6 MiB) | 0.3.0 | stable | | ceiling of a stream's receive window, at least `initialStreamWindow`, at most 2^30 (1 GiB: a stream's unread data is held in one buffer): the most unread data one stream holds |
-| `maxConnectionWindow` | `Long` (bytes) | 15 728 640 (15 MiB) | 0.3.0 | stable | | ceiling of the connection's receive window, at least `initialConnectionWindow`, at most 2^60 (`QuicConfig.MAX_WINDOW`); the Ktor engines raise the default to fit their WebTransport sessions, and refuse sessions whose need exceeds 2^60 |
+| `maxConnectionWindow` | `Long` (bytes) | 15 728 640 (15 MiB) | 0.3.0 | stable | | ceiling of the connection's receive window, at least `initialConnectionWindow`, at most 2^60 (`QuicConfig.MAX_WINDOW`); on a client also the most data the streams of one connection hold unread before its other streams wait for credit; the Ktor engines raise the default to fit their WebTransport sessions, and refuse sessions whose need exceeds 2^60 |
 | `maxSendBuffer` | `Long` (bytes) | 4 194 304 (4 MiB) | 0.3.0 | stable | | unacknowledged send data the connection buffers over all streams, 1..2^30 (1 GiB); writers wait beyond it; the memory allocated for it stays within five times this size plus 4 KiB per stream; a write takes no byte beyond the peer's credit for the stream or the connection, so a stalled stream never fills it |
 
 #### `quicConfig { pathMtu { } }`
@@ -7227,7 +7228,8 @@ search for 60 s
   (experimental; [QUIC: Choosing a congestion controller](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md#choosing-a-congestion-controller)).
 - **Receive windows**: a slow reader keeps the initial windows (512 KiB per stream, 768 KiB per connection); they grow
   to `maxStreamWindow` (6 MiB) and `maxConnectionWindow` (15 MiB) only while the application reads a whole window in
-  under four RTTs. On a long fat path, raise `initialStreamWindow` / `initialConnectionWindow` and the maxima.
+  under four RTTs. A client that leaves responses unread stops the connection's other requests only once 15 MiB
+  (`maxConnectionWindow`) are unread in all: read or cancel them. On a long fat path, raise `initialStreamWindow` / `initialConnectionWindow` and the maxima.
 - **Send buffer**: `maxSendBuffer` (4 MiB) bounds unacknowledged data per connection; writers wait beyond it. The memory
   behind it follows: at most as much again is kept allocated once the data was acknowledged. A write
   takes no byte beyond the peer's flow-control credit (its MAX_STREAM_DATA for the stream, its MAX_DATA for the
@@ -8281,7 +8283,9 @@ doubles, up to `maxStreamWindow` (6 MiB) / `maxConnectionWindow` (15 MiB), only 
 window in less than four smoothed RTTs, that is faster than the window lets the peer send (quic-go's auto-tuning
 rule); the connection window stays at least 1.5 x the largest stream window. A busy reader's window settles at 4–8 x
 the bandwidth-delay product, a slow reader keeps the initial window, and the ceilings bound the unread data one
-connection can hold. Out of the windows HTTP/3 takes at most 144 KiB of a body the application does not read, and at most
+connection can hold. A client's connection window also moves past data the application has not read yet, until
+`maxConnectionWindow` is unread in all, so streams that wait for their reader do not stop the connection's others; a
+server's follows the reading alone. Out of the windows HTTP/3 takes at most 144 KiB of a body the application does not read, and at most
 224 KiB ahead of one it reads (more only when one read waits for more bytes at once). The defaults are quic-go's.
 A sender blocked by a window repeats `DATA_BLOCKED` / `STREAM_DATA_BLOCKED` while it stays blocked, and the receiver
 answers a stale report with its current limit, so a lost window update costs a few PTOs, not a stall. The repeats come

@@ -117,7 +117,10 @@ public class QuicConfig private constructor(
     /** Ceiling of a stream's receive window in bytes, at most 2^30 (1 GiB): the most data one stream can hold unread. */
     @property:InternalKuicksilverApi
     public val maxStreamWindow: Long,
-    /** Ceiling of the connection's receive window in bytes: the most unread stream data the whole connection can hold. */
+    /**
+     * Ceiling of the connection's receive window in bytes: the most unread stream data the whole connection can hold. Below
+     * it, a stream a client's application does not read takes no credit from the connection's others.
+     */
     @property:InternalKuicksilverApi
     public val maxConnectionWindow: Long,
     /**
@@ -519,7 +522,8 @@ public class QuicConfig private constructor(
 
             /**
              * Default 15 MiB, at least [initialConnectionWindow], at most [MAX_WINDOW]: the most unread stream data the whole
-             * connection can hold.
+             * connection can hold. Below it, a stream a client's application does not read takes no credit from the
+             * connection's others; a server's connection window follows its application's reading.
              * A Ktor engine raises the default to fit its WebTransport sessions.
              */
             public var maxConnectionWindow: Long = 15_728_640

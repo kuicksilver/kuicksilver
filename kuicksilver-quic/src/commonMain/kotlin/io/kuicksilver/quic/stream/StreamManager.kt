@@ -393,6 +393,10 @@ internal class StreamManager(
     internal fun invariantViolationForTest(): String? {
         if (finishedBeforeFinalSize > 0) return "$finishedBeforeFinalSize streams finished before the final size of a half was reported"
         if (connReceived > connFlow.limit) return "connection received $connReceived beyond the advertised ${connFlow.limit}"
+        // the memory bound (RFC 9000 section 4.1): what is unread and what the peer may still send stay within the largest window
+        if (connFlow.limit - connFlow.consumedForTest > config.maxConnectionWindow) {
+            return "the peer may have ${connFlow.limit - connFlow.consumedForTest} bytes unread, above ${config.maxConnectionWindow}"
+        }
         var streamsReceived = 0L
         for (e in streams.values) streamsReceived += e.recv?.highest ?: 0L
         if (streamsReceived > connReceived) return "streams received $streamsReceived, the connection was charged $connReceived"
@@ -847,6 +851,7 @@ internal class StreamManager(
         ) {
             events += e.readable
         }
+        creditPastUnread()
     }
 
     fun onResetStream(
@@ -883,8 +888,9 @@ internal class StreamManager(
         reportReceivedFinal(id, r, finalBefore)
         if (r.takeResetAtReached()) {
             resetAtSurfaced(e, r)
-        } else if (r.readable > 0) {
-            events += e.readable
+        } else {
+            creditPastUnread() // the final size is charged now, the bytes up to the reliable size are still to be read
+            if (r.readable > 0) events += e.readable
         }
     }
 
@@ -989,7 +995,18 @@ internal class StreamManager(
             0
         ) {
             connFlow.onConsumed(bytes, now, smoothedRtt).let { if (it >= 0) queueOnce(ControlKind.MaxData, 0, it) }
+            creditPastUnread()
         }
+    }
+
+    /**
+     * On a client, data the application leaves unread must not hold the credit the connection's other streams need: the
+     * connection's limit moves past it, up to `maxConnectionWindow` unread in all ([RecvFlowController.makeRoom]). A server's
+     * follows the reading alone: there the peer decides how many requests are open, and what they hold is the server's memory.
+     */
+    private fun creditPastUnread() {
+        if (role != TlsRole.Client) return
+        connFlow.makeRoom(connReceived).let { if (it >= 0) queueOnce(ControlKind.MaxData, 0, it) }
     }
 
     /** Streams that ran out of connection-level credit, rescheduled by the next MAX_DATA that raises it (and only by that). */

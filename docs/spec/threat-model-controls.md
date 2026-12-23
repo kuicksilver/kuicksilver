@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>145 controls in 52 test classes</summary>
+<details><summary>157 controls in 55 test classes</summary>
 
 - `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`, `negative_limitRefusalsAreRateLimited`, `negative_theHardLimitsRefuseStatelessly`, `negative_theLastPlacesKeepThePolicysRefusal`, `negative_unvalidatedHandshakesGiveTheirPlacesBack`, `negative_unvalidatedHandshakesNeverFillALimit`
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
@@ -63,6 +63,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `PathTest`: `negative_heldResponsesCostNoQueueScansPerDatagram`, `negative_owedPathResponsesGoWhenTheConnectionCloses`, `negative_responsesHeldForBudgetCostNoQueueScansPerDatagram`, `negative_spoofedInitialFromNewAddressDoesNotSpinTimers`, `negative_strayPathResponseTakesNoIdWithAFullRetirementBacklog`
 - `QuicSniTest`: `negative_aHotSetOfAnswersSurvivesManyOthers`, `negative_answersNeverEvictTheBaseConfigurationsContexts`, `negative_selectionsThatAreNeverAppliedLeakNoContext`, `negative_theAnswerCacheIsBounded`
 - `ReassemblerTest`: `negative_bufferSizesStayWithinOneBufferAtTheBoundOfTheWindow`
+- `RecvWindowTuningTest`: `negative_creditPastUnreadDataDoesNotSlowTheWindowsGrowth`, `negative_roomStaysWithinTheLargestWindowAndTheVarintRange`, `negative_theSameReadingGivesTheSameConnectionWindow`
 - `RefusalReportTest`: `negative_aFloodOfRefusalsIsBoundedPerSecond`, `negative_anUnknownVersionIsNotReported`, `negative_noListenerKeepsNothing`
 - `ReloadIdentityQuicTest`: `negative_aClosedIdentityFailsOnlyNewHandshakes`
 - `RespondBytesHeapJvmTest`: `negative_largeBytesResponseOverHttp1FitsAHeapWithoutRoomForACopy`, `negative_largeBytesResponseOverHttp3FitsAHeapWithoutRoomForACopy`
@@ -80,6 +81,8 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `TlsIncompleteMessageTest`: `negative_aHeldCloseEndsWithTheTransport`, `negative_aHeldCloseIsBounded`, `negative_aShutdownOverAHeldWriteIsBounded`, `negative_aWriteAfterTheTransportEndedOnAnIncompleteMessageFails`, `negative_aWriteHeldAsTheTransportEndsFails`, `negative_aWriteWaitsForTheRestOfAMessageWithoutRetrying`, `negative_anAlertInsideTheMessageEndsAHeldWrite`, `negative_everyFurtherPieceIsOneMoreTryAtMost`
 - `TlsShutdownReleasesTest`: `negative_aFailedAfterSentReleasesTheSession`, `negative_aShutdownCancelledWhileItDrainsReleasesTheSession`, `negative_aShutdownCancelledWhileItWaitsForThePeerReleasesTheSession`, `negative_aShutdownInACancelledCoroutineReleasesTheSession`
 - `TlsWriteFailureTest`: `negative_aFailedWriteEndsAnIdleInput`, `negative_aShutdownAfterAFailedWriteDoesNotWaitForTheApplication`, `negative_whatIsReadAfterAFailedWriteIsBounded`
+- `UnreadBodyTest`: `negative_unreadHttp3ResponsesDoNotStopTheConnectionsOthers`
+- `UnreadDataCreditTest`: `negative_aConnectionWindowThatMayNotGrowFollowsTheReading`, `negative_aServersConnectionWindowFollowsTheReadingAlone`, `negative_aStreamGivenUpReturnsItsUnreadDataOnce`, `negative_aStreamResetAtLeavesTheConnectionCreditForOthers`, `negative_aThirdStreamIsServedWhileTwoWaitForTheirReader`, `negative_creditAndUnreadDataNeverPassTheLargestWindow`, `negative_unreadDataStaysWithinTheLargestConnectionWindow`, `negative_unreadStreamsLeaveTheConnectionCreditForOthers`
 - `WtTurnsTest`: `negative_costOverTheQuantumIsRefused`
 
 </details>

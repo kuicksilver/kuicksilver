@@ -485,6 +485,37 @@ class UnreadBodyTest {
         }
 
     /**
+     * Two large responses the application has not read yet: a third on the same connection is served whole, with the default
+     * windows, and the two are whole once they are read.
+     */
+    @Test fun negative_unreadHttp3ResponsesDoNotStopTheConnectionsOthers() =
+        h3Test {
+            H3Pair.open().useScoped { p ->
+                val content = ByteArray(1 shl 20) { (it * 7).toByte() }
+                val server =
+                    launch {
+                        repeat(3) {
+                            val r = p.server.acceptRequest()
+                            launch {
+                                val w = r.respond(200)
+                                w.output.writeFully(content)
+                                w.finish()
+                            }
+                        }
+                    }
+                // each waits for its reader before the next request goes out, the earlier one's data ahead of the later one's
+                val unread =
+                    List(2) {
+                        withTimeout(5.seconds) { p.client.request(get("/")) }.also { awaitWaiting(it.body) }
+                    }
+                val third = withTimeout(5.seconds) { p.client.request(get("/")) }
+                assertContentEquals(content, withTimeout(5.seconds) { third.body.readAllBytes() })
+                for (r in unread) assertContentEquals(content, withTimeout(5.seconds) { r.body.readAllBytes() })
+                server.join()
+            }
+        }
+
+    /**
      * The application's reset names the code for the request's body as well, also when the response's pump, whose write that
      * same reset failed, abandons the exchange before the call returned. The stream here abandons it from inside the call.
      */

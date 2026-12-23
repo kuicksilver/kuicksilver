@@ -13,7 +13,8 @@ import kotlin.time.Duration
  * (`flow_controller_base.go` `maybeAdjustWindowSize`): an epoch starts at the first read; at an update, once more than
  * half a window was read in the epoch, the window doubles (up to [maxWindow]) when that part took less than
  * 4 x fraction x sRTT — the application reads a whole window in under four RTTs, so the window limits the peer — and a
- * new epoch starts. The window settles at 4-8 x the bandwidth-delay product of what the application reads.
+ * new epoch starts. The window settles at 4-8 x the bandwidth-delay product of what the application reads. A client's
+ * connection also gets credit past data that nobody reads ([makeRoom]), which leaves the auto-tuning as it is.
  */
 internal class RecvFlowController(
     initialWindow: Long,
@@ -24,6 +25,9 @@ internal class RecvFlowController(
     var limit: Long = minOf(initialWindow, MAX_LIMIT)
         private set
     private var consumed: Long = 0
+
+    /** The limit for the application's reading alone, at most [limit]: [makeRoom] moves only [limit]. It paces the auto-tuning. */
+    private var readLimit: Long = limit
 
     /** The bytes credited back so far, read or abandoned (a probe: they never exceed what the peer was charged). */
     internal val consumedForTest: Long get() = consumed
@@ -57,7 +61,7 @@ internal class RecvFlowController(
         }
         consumed += bytes
         val w = effective
-        if (limit - consumed > w - w / 4) return -1
+        if (readLimit - consumed > w - w / 4) return -1
         val inEpoch = consumed - epochStartOffset
         if (inEpoch > window / 2) {
             // elapsed < 4 x (inEpoch / window) x sRTT, multiplied out in doubles (no division, no Long overflow)
@@ -68,10 +72,35 @@ internal class RecvFlowController(
             epochStart = now
             epochStartOffset = consumed
         }
-        val next = advertised(consumed, effective)
-        // no update when nothing grew: at the clamp (2^62-1) no credit is left to give, and after a lower floor or a smaller
-        // window the new limit may be below the last one, which stands (an advertised limit never goes down)
-        if (next <= limit) return -1
+        return if (raise(effective)) limit else -1
+    }
+
+    /**
+     * Takes the limit the application's reading gives with window [w]; true when the advertised one grew. It did not when no
+     * credit is left to give (the clamp at 2^62-1), when a lower floor or a smaller window gives less than the last limit,
+     * which stands (an advertised limit never goes down), or when [makeRoom] gave that credit already.
+     */
+    private fun raise(w: Long): Boolean {
+        readLimit = maxOf(readLimit, advertised(consumed, w))
+        if (readLimit <= limit) return false
+        limit = readLimit
+        return true
+    }
+
+    /**
+     * Credit past the data that arrived ([received]: what the peer was charged) and was not read: once a quarter of the
+     * window or less is left, a whole window more, while credit and unread data together stay within [maxWindow]. Returns
+     * the new limit to advertise, or -1. At that bound the peer gets back what was read since in steps of a quarter window,
+     * or, when it has next to nothing left, of [SMALLEST_STEP]: the one stream that is read may have nothing else to go on
+     * with, and smaller steps cost more frames than they are worth (RFC 9000 section 4.2).
+     */
+    fun makeRoom(received: Long): Long {
+        val w = effective
+        val left = limit - received
+        if (left > w / 4) return -1
+        val next = minOf(advertised(received, w), advertised(consumed, maxWindow))
+        val step = if (left < SMALLEST_STEP) minOf(SMALLEST_STEP, w / 4) else w / 4
+        if (next <= limit || next - limit < step) return -1
         limit = next
         return limit
     }
@@ -83,12 +112,7 @@ internal class RecvFlowController(
      */
     fun setFloor(w: Long): Boolean {
         floor = minOf(maxOf(w, 0L), maxWindow)
-        val l = advertised(consumed, effective)
-        if (l > limit) {
-            limit = l
-            return true
-        }
-        return false
+        return raise(effective)
     }
 
     /** Keeps this (connection) window at least [w], capped at the ceiling: the connection window follows the stream windows. True when the limit grew (a MAX_DATA is due). */
@@ -100,12 +124,12 @@ internal class RecvFlowController(
             return false
         }
         window = target
-        val l = advertised(consumed, window)
-        if (l > limit) {
-            limit = l
-            return true
-        }
-        return false
+        return raise(window)
+    }
+
+    private companion object {
+        /** About a packet's worth. */
+        const val SMALLEST_STEP = 1_024L
     }
 }
 
