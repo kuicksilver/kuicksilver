@@ -185,6 +185,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: a NEW_CONNECTION_ID with a known connection ID and a larger Retire Prior To retires the IDs below that value, as RFC
   9000 section 5.1.2 asks ("MUST stop using the corresponding connection IDs and retire them"). A peer that repeats a lost
   frame with its current value (quinn, picoquic) had it taken for a mere repeat.
+- QUIC server: a client that probes a new path before it moves there gets a NEW_TOKEN token for its new IP (RFC 9000 section
+  9.3), as one that moves first does.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

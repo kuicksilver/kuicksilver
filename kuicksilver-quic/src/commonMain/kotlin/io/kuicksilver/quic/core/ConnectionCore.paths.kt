@@ -1045,6 +1045,10 @@ internal fun ConnectionCore.switchPath(
         }
     }
     remoteCid = cids.activePeerCid()
+    // RFC 9000 section 9.3: "After verifying a new client address, the server SHOULD send new address validation tokens": the client that
+    // probes its new path first and moves there once it is validated (section 9.2) gets its token with the move; one that moves
+    // first gets it with the validation ([onPathResponse]). One per IP ([issueNewToken])
+    if (role == TlsRole.Server && p.state == PathState.Validated) issueNewToken(p.remote)
     events += ConnectionEvent.PathChanged(old.id, p.id, reason)
     pathChangedForTest?.invoke(p, reason)
     // a path whose stale address a revert could not validate (it could not send then) is validated now that it is active and can

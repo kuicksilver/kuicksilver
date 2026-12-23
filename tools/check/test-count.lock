@@ -6774,6 +6774,8 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.LeftAddressIdsTest.
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.LeftAddressIdsTest.negative_lookupLongerThanAnIdIsRejected
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.LeftAddressIdsTest.negative_oneConnectionCannotPushOutTheOthers
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.LeftAddressIdsTest.rememberedUntilItsDeadline
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.NewTokenTest.aClientThatProbesFirstGetsATokenForItsNewIp
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.NewTokenTest.aClientThatProbesFirstGetsOneTokenPerIp
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.NewTokenTest.foreignTokenThatReadsAsARetryTokenIsTreatedAsAbsent
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.NewTokenTest.negative_counterNeverWraps
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.NewTokenTest.negative_eachTokenKindHasItsOwnKeyAndCounter

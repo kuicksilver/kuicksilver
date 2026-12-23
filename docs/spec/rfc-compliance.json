@@ -2443,6 +2443,18 @@
        ]
       },
       {
+       "name": "NewTokenTest.aClientThatProbesFirstGetsATokenForItsNewIp",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/NewTokenTest.kt"
+       ]
+      },
+      {
+       "name": "NewTokenTest.aClientThatProbesFirstGetsOneTokenPerIp",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/NewTokenTest.kt"
+       ]
+      },
+      {
        "name": "NewTokenTest.negative_invalidNewTokenIsTreatedAsAbsent",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/NewTokenTest.kt"
