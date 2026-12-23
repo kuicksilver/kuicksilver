@@ -16,20 +16,26 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.cancel
+import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.server.h1.inputEndedForTest
 import io.kuicksilver.ktor.server.h1.lastBytesFlushedForTest
+import io.kuicksilver.ktor.server.h1.pipelineResponseTakenForTest
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.IOException
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -48,6 +54,7 @@ class ServerH1LastBytesTest {
 
     @AfterTest fun hooks() {
         lastBytesFlushedForTest = null
+        pipelineResponseTakenForTest = null
         inputEndedForTest = null
     }
 
@@ -189,6 +196,81 @@ class ServerH1LastBytesTest {
                 withTimeout(10.seconds) { server.engine.openTcpSockets.first { it == 0 } }
                 assertFalse(cancelled.isCompleted, "the writer was cancelled with its client")
                 end.complete(Unit)
+            }
+        }
+
+    /**
+     * Content that its application failed while the client had not read on: the response is cut and carries no last chunk
+     * (RFC 9112 section 8). The connection's writer is held until then, so the encoder waits for room.
+     */
+    @Test fun negative_contentFailedBeforeTheClientReadsOnHasNoLastChunk() =
+        serverTest {
+            val failed = CompletableDeferred<Unit>()
+            pipelineResponseTakenForTest = { failed.await() }
+            val server =
+                kuicksilverServer(null, configure = {
+                    http3 { enabled = false }
+                    connector {
+                        host = "127.0.0.1"
+                        port = 0
+                    }
+                }) {
+                    routing {
+                        post("/") {
+                            call.respondBytesWriter {
+                                writeFully(ByteArray(3 * 1024 * 1024) { 'x'.code.toByte() })
+                                flush()
+                                cancel(IOException("the source broke"))
+                                failed.complete(Unit)
+                            }
+                        }
+                    }
+                }
+            server.startSuspend(false)
+            val selector = SelectorManager(Dispatchers.IO)
+            try {
+                val port =
+                    server.engine
+                        .resolvedConnectors()
+                        .first()
+                        .port
+                val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                try {
+                    val output = socket.openWriteChannel(autoFlush = true)
+                    val input = socket.openReadChannel()
+                    output.writeStringUtf8("POST / HTTP/1.1\r\nHost: server.test\r\nContent-Length: 0\r\n\r\n")
+                    val b = ByteArray(64 * 1024)
+                    var tail = ""
+                    coroutineScope {
+                        // the reset that ends the cut response is sent once and can be lost (TlsFailedStreamTest): a byte to
+                        // the server's closed socket brings another
+                        val nudge =
+                            launch {
+                                failed.await()
+                                server.engine.openTcpSockets.first { it == 0 }
+                                runCatching { output.writeStringUtf8("x") }
+                            }
+                        // to the connection's end, a reset or a FIN: what counts is what came before it
+                        try {
+                            while (!tail.endsWith("\r\n0\r\n\r\n")) {
+                                val n = input.readOrFail(b)
+                                if (n < 0) break
+                                tail = (tail + b.decodeToString(maxOf(0, n - 8), n)).takeLast(8)
+                            }
+                        } catch (_: IOException) {
+                        }
+                        nudge.cancel()
+                    }
+                    assertTrue(failed.isCompleted, "the connection ended before the content failed")
+                    assertFalse(tail.endsWith("\r\n0\r\n\r\n"), "the cut response has a last chunk")
+                } finally {
+                    socket.abort()
+                    withContext(NonCancellable) { socket.socketContext.join() }
+                }
+            } finally {
+                failed.complete(Unit)
+                selector.close()
+                server.stop(0, 500)
             }
         }
 }

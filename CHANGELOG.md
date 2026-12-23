@@ -189,7 +189,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   to the connection, so it runs to its end whatever its client does from then on, as over HTTP/2 and HTTP/3. A response
   with a Content-Length ends with the last byte of that length, one without content with its head: the next response on
   the connection no longer waits for a content writer that works on after its last byte. Bytes written past the length
-  after that fail the writer and leave the response as it went out.
+  after that fail the writer and leave the response as it went out. While the flush of the last bytes waits for a client
+  that does not read, only a reset or the send stall (5 minutes by default) ends it, not an input that fails alone.
 - JVM and Android: the descriptor of a TCP socket, of a listener and of the portable UDP socket is closed only while no
   thread is inside a system call on it: a close that meets one takes effect as that call returns, and no further call
   starts. A cancelled receive on the portable UDP socket leaves the socket open.

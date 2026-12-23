@@ -19,6 +19,7 @@ import io.ktor.http.content.OutgoingContent
 import io.ktor.server.engine.BaseApplicationResponse
 import io.ktor.server.response.ResponseHeaders
 import io.ktor.util.cio.use
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
@@ -611,7 +612,11 @@ internal fun encodeChunkedResponse(output: ByteWriteChannel): ReaderJob =
         if (content.endedWhole) output.flushAndClose()
     }
 
-/** [inner] as the chunk encoder reads it; [onEnd] runs once the encoder saw its clean end, before it writes the last chunk. */
+/**
+ * [inner] as the chunk encoder reads it; [onEnd] runs once the encoder saw its clean end, before it writes the last chunk.
+ * A failure is thrown where the encoder looks for the end: it asks only a [ByteChannel] itself for its cause, and would take
+ * content that failed while it waited for room in the output for content that ended.
+ */
 @OptIn(InternalAPI::class)
 private class EncodedContent(
     private val inner: ByteReadChannel,
@@ -623,7 +628,8 @@ private class EncodedContent(
     override val isClosedForRead: Boolean
         get() {
             if (!inner.isClosedForRead) return false
-            if (!endedWhole && inner.closedCause == null) {
+            inner.closedCause?.let { throw it }
+            if (!endedWhole) {
                 endedWhole = true
                 onEnd()
             }

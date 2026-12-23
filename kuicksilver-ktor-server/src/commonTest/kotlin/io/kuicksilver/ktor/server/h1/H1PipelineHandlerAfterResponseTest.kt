@@ -369,30 +369,46 @@ class H1PipelineHandlerAfterResponseTest {
             }
         }
 
-    /** Chunked content that failed has no last chunk: its handler has not answered, and is cancelled when the client is gone. */
+    /**
+     * Chunked content that failed has no last chunk, whether the encoder waits for more content or for room in the response
+     * then: the response is cut, no other follows it, and its handler, which has not answered, is cancelled when the client is
+     * gone.
+     */
     @Test fun negative_aHandlerWhoseContentFailedHasNotAnswered() =
         runTest {
-            val breaks = CompletableDeferred<Unit>()
-            val c =
-                pipeline {
-                    head("Transfer-Encoding: chunked")
-                    val encoder = encodeChunkedResponse(output)
-                    encoder.channel.writeStringUtf8("ok")
-                    encoder.channel.flush()
-                    breaks.await()
-                    encoder.channel.cancel(IOException("the source broke"))
-                    encoder.job.join()
-                    awaitCancellation()
+            for ((waitsFor, content) in mapOf("content" to "ok", "room" to "x".repeat(8 * 1024 * 1024))) {
+                cancelled.clear()
+                val breaks = CompletableDeferred<Unit>()
+                val c =
+                    pipeline { target ->
+                        if (target == "/next") return@pipeline respondInFull("next")
+                        head("Transfer-Encoding: chunked")
+                        val encoder = encodeChunkedResponse(output)
+                        encoder.channel.writeStringUtf8(content)
+                        encoder.channel.flush()
+                        breaks.await()
+                        encoder.channel.cancel(IOException("the source broke"))
+                        encoder.job.join()
+                        awaitCancellation()
+                    }
+                c.send("GET /cut HTTP/1.1\r\nHost: s\r\n\r\nGET /next HTTP/1.1\r\nHost: s\r\n\r\n")
+                runCurrent()
+                breaks.complete(Unit)
+                runCurrent()
+                // the client reads on only now; the connection's end is a failure, so what it did not read by then is lost to it
+                val response = StringBuilder()
+                while (c.fromServer.closedCause == null && c.fromServer.availableForRead > 0) {
+                    response.append(c.fromServer.readAvailableText())
+                    runCurrent()
                 }
-            c.send(post)
-            runCurrent()
-            breaks.complete(Unit)
-            runCurrent()
-            assertNotNull(c.fromServer.closedCause, "the cut response did not end the connection with a failure")
-            c.toServer.cancel(IOException("reset"))
-            runCurrent()
-            assertEquals(setOf("/post"), cancelled.keys)
-            assertTrue(c.job.isCompleted)
+                assertNotNull(c.fromServer.closedCause, "$waitsFor: the cut response did not end the connection with a failure")
+                assertFalse(response.endsWith("0\r\n\r\n"), "$waitsFor: the cut response has a last chunk")
+                assertFalse("next" in response, "$waitsFor: a response follows the cut one")
+                c.toServer.cancel(IOException("reset"))
+                runCurrent()
+                assertEquals(setOf("/cut"), cancelled.keys, waitsFor)
+                assertTrue(c.job.isCompleted, waitsFor)
+            }
         }
 
     /** The body breaks between a response's last bytes and the end of its channel: the response stays whole, the handler runs on. */
