@@ -143,32 +143,31 @@ internal class LoopGroup private constructor(
             val first = loops[0]
             // built off the loops (a nonce reservation's first store may fsync), switched to on loop 0
             val lb = first.core.lb ?: throw IllegalStateException("updateLoadBalancer needs an endpoint built with a loadBalancer")
-            // once committed on loop 0, the other loops' connections move too, even if the caller is cancelled meanwhile
             // once committed on loop 0, the other loops move their connections: here as a fast path, launched in the group's
-            // scope so the caller never waits on a stuck loop; a loop that misses it moves at its next receive batch anyway
+            // scope so the caller never waits on a stuck loop; a loop whose receive batch comes first moves them there
             // (EndpointCore.reissueForLoadBalancer, by the configuration's generation)
             applyLoadBalancer(lb, config, first) {
                 fanOutForTest =
                     lbScope.launch {
                         for (l in loops) {
                             if (l === first || l.closing) continue
-                            // posted to the loop; given up after the timeout (the task then does nothing when it finally
-                            // runs: that loop moves at its next receive batch). The wait is not on the loop's dispatcher,
-                            // so a stuck loop cannot hold it past the timeout
-                            val abandoned = kotlin.concurrent.atomics.AtomicInt(0)
+                            // posted to the loop, and waited for until the timeout. The wait is not on the loop's dispatcher, so
+                            // a stuck loop cannot hold it longer; the task still moves the connections when that loop runs
+                            // again (unless its receive batch did: once per change, by the generation), since a quiet
+                            // connection may see no datagram for long
                             val done = kotlinx.coroutines.CompletableDeferred<Unit>()
                             l.scope.launch {
-                                if (abandoned.compareAndSet(0, 2)) l.core.reissueForLoadBalancer()
+                                if (!l.closing) l.moveToLoadBalancer()
                                 done.complete(Unit)
                             }
                             if (kotlinx.coroutines.withTimeoutOrNull(fanOutTimeout) { done.await() } == null &&
-                                abandoned.compareAndSet(0, 1) &&
+                                !done.isCompleted &&
                                 !l.closing &&
                                 closingFlag.load() == 0 // a loop closing meanwhile never runs the task: no warning for it
                             ) {
                                 l.observer.logger.emit(io.kuicksilver.quic.LogLevel.Warn) {
                                     "QUIC-LB: loop ${l.index} did not take the configuration change within $fanOutTimeout; " +
-                                        "it moves its connections at its next receive batch"
+                                        "it moves its connections once it runs again"
                                 }
                             }
                         }

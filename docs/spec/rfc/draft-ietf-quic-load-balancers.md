@@ -96,9 +96,10 @@ Stateless Resets.
 - `QuicEndpoint.updateLoadBalancer`: new IDs use the new configuration at once; every live server connection gets one
   NEW_CONNECTION_ID under it whose Retire Prior To retires every earlier ID (`ConnectionIdManager.requestReissue`), and
   the replacements the client's retirements call for come from it too. A change while the client has not retired what the
-  last one asked for waits for those retirements (RFC 9000 5.1.2), one at most. In a group, loop 0 commits; the other
-  loops move their connections in the background (5 s each), and a loop that missed it moves them at its next receive
-  batch, by the configuration's generation, so none keeps the old configuration's IDs (section 3.1). The issuance mode follows the ID actually
+  last one asked for waits for those retirements (RFC 9000 5.1.2), one at most. The frames leave with the change, also on
+  a connection with no traffic of its own and when the caller was cancelled after the commit. In a group, loop 0 commits;
+  the other loops move their connections in the background (each waited for 5 s, then logged), and a loop that was busy
+  moves them when it runs again, by the configuration's generation, so none keeps the old configuration's IDs (section 3.1). The issuance mode follows the ID actually
   made: a plaintext change sends exactly one ID (fills of a connection that had the full set stop), an unroutable one
   none. `null` switches to unroutable IDs: new connections get one ID and `disable_active_migration`, live ones keep
   their IDs and stop handing out new ones. After a Retry the connection keeps the Retry's SCID as its one server ID
@@ -126,7 +127,9 @@ output, round trips of lengths 4..19, `nonceCounterNeverRepeats`, `noncesArePerm
 `StatelessResetTest.negative_quicLbDecryptionsAreRateLimited`, `.negative_quicLbResetsOverTheLimitAreCountedRateLimited`,
 `StatelessResetTest.quicLbResetForOwnUnknownCid`, `.negative_quicLbNoResetForOtherServerId`,
 `.negative_quicLbNoResetForUnknownConfigId`, `.negative_quicLbNoResetForUnroutableCid`,
-`.negative_quicLbNoResetFromNonOwnerLoop`, `LoopGroupTest.quicLbForwardedToOwner`, `GuideSamplesTest.loadBalancerSamples`,
+`.negative_quicLbNoResetFromNonOwnerLoop`, `LoopGroupTest.quicLbForwardedToOwner`,
+`.quicLbUpdateReachesAQuietConnection`, `.quicLbCancelledUpdateStillReachesAQuietConnection`,
+`.quicLbGroupUpdateReachesAQuietConnectionOfAnotherLoop`, `.quicLbLoopBusyDuringTheFanOutMovesItsQuietConnectionAfterwards`, `GuideSamplesTest.loadBalancerSamples`,
 `ServerQuicLoadBalancerTest`, `KslCryptoTest.lbKey*`, C `lb_key_fips197`, `lb_key_concurrent_ecb16` (TSAN),
 `negative_lb_key_wrong_kind`.
 

@@ -29,6 +29,7 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicLbConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.core.sendsSettled
 import io.kuicksilver.quic.endpoint.LbNullCrypto
 import io.kuicksilver.quic.endpoint.QuicLbFixtures
 import io.kuicksilver.quic.quicConfig
@@ -43,6 +44,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlinx.io.IOException
 import kotlinx.io.readByteArray
 import kotlin.concurrent.Volatile
@@ -1058,6 +1060,7 @@ class LoopGroupTest {
     private suspend fun lbGroup(
         net: MemoryNetwork,
         lb: QuicLbConfig,
+        serverQuic: io.kuicksilver.quic.QuicConfig? = null,
     ): LoopGroup =
         LoopGroup.create(
             QuicEndpointConfig
@@ -1066,7 +1069,7 @@ class LoopGroupTest {
                     server =
                         QuicServerConfig
                             .Builder(CoreFixtures.server())
-                            .apply { quic = quicConfig { connectionIdLength = 9 } }
+                            .apply { quic = serverQuic ?: quicConfig { connectionIdLength = 9 } }
                             .build()
                     connectionIdLength = 9
                     runtime { crypto = LbNullCrypto }
@@ -1240,6 +1243,168 @@ class LoopGroupTest {
         input.readFully(ByteArray(1))
         return input
     }
+
+    /** Until nothing [loop]'s connections sent waits for an answer: no datagram or loss timer flushes the loop meanwhile. */
+    private suspend fun settle(loop: EndpointLoop) {
+        while (!loop.runOnLoop { loop.core.connections().all { it.state == ConnectionState.Confirmed && it.sendsSettled() } }) yield()
+    }
+
+    /** What a client connection was told by its server: a connection ID of the configuration with codepoint [configId]. */
+    private suspend fun awaitIdOf(
+        client: QuicEndpoint,
+        configId: Int,
+    ) {
+        val loop = client as EndpointLoop
+        while (loop.runOnLoop {
+                loop.core
+                    .connections()
+                    .single()
+                    .peerCidsForTest()
+                    .none { (it.first[0].toInt() and 0xff) ushr 5 == configId }
+            }
+        ) {
+            yield()
+        }
+    }
+
+    /** No PMTUD probe, keep-alive or idle close of the test's connection flushes its loop. */
+    private val quiet =
+        quicConfig {
+            keepAlive = null
+            maxIdleTimeout = null
+            pathMtu { discovery = false }
+        }
+
+    /**
+     * draft-ietf-quic-load-balancers-21 section 3.1: "Servers MUST use that QUIC version's methods to update the client with CIDs
+     * (e.g., NEW_CONNECTION_ID frames) using the new configuration". The frames leave with the change itself: a connection that
+     * neither sends nor receives gets its ID too.
+     */
+    @Test fun quicLbUpdateReachesAQuietConnection() =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val net = MemoryNetwork()
+                val config =
+                    QuicEndpointConfig
+                        .Builder()
+                        .apply {
+                            server = QuicServerConfig.Builder(CoreFixtures.server()).apply { quic = quiet }.build()
+                            runtime { crypto = LbNullCrypto }
+                            loadBalancer = QuicLbFixtures.config(configId = 1)
+                            runtime { io = { net.open(serverAddr) } }
+                        }.build()
+                val ep = QuicEndpoint.bind(serverAddr, config) as EndpointLoop
+                val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
+                try {
+                    val accepted = async { ep.accept() }
+                    client.connect(serverAddr, QuicClientConfig.Builder(CoreFixtures.client()).apply { quic = quiet }.build())
+                    accepted.await()
+                    settle(ep)
+                    settle(client as EndpointLoop)
+                    ep.updateLoadBalancer(QuicLbFixtures.config(configId = 3))
+                    // whatever the change left to do on the loop is queued ahead of this task
+                    assertTrue(ep.runOnLoop { ep.core.dirtyConnections.isEmpty() }, "the change was flushed")
+                    awaitIdOf(client, 3)
+                } finally {
+                    client.close()
+                    ep.closeAndJoin()
+                }
+            }
+        }
+
+    /** The same for a caller cancelled as the change was committed: the frames go out all the same. */
+    @Test fun quicLbCancelledUpdateStillReachesAQuietConnection() =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val net = MemoryNetwork()
+                val group = quietLbGroup(net)
+                val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
+                try {
+                    val accepted = async { group.accept() }
+                    client.connect(serverAddr, QuicClientConfig.Builder(CoreFixtures.client()).apply { quic = quiet }.build())
+                    accepted.await()
+                    val loop0 = group.loopForTest(0)
+                    settle(loop0)
+                    settle(client as EndpointLoop)
+                    val caller = kotlinx.coroutines.CompletableDeferred<kotlinx.coroutines.Job>()
+                    loop0.afterLbCommitForTest = { caller.getCompleted().cancel() }
+                    val job = launch { group.updateLoadBalancer(lbConfig(3)) }
+                    caller.complete(job)
+                    job.join()
+                    assertTrue(job.isCancelled)
+                    assertTrue(loop0.runOnLoop { loop0.core.dirtyConnections.isEmpty() }, "the change was flushed")
+                    awaitIdOf(client, 3)
+                } finally {
+                    client.close()
+                    group.close()
+                }
+            }
+        }
+
+    private fun lbConfig(configId: Int) =
+        QuicLbConfig(configId, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key(), QuicLbFixtures.reservation())
+
+    /** [lbGroup] with [quiet] connections. */
+    private suspend fun quietLbGroup(net: MemoryNetwork): LoopGroup = lbGroup(net, lbConfig(2), quiet)
+
+    /** A group's fan-out sends too: the quiet connection of loop 1 gets its ID without a datagram reaching that loop. */
+    @Test fun quicLbGroupUpdateReachesAQuietConnectionOfAnotherLoop() =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val net = MemoryNetwork()
+                val group = quietLbGroup(net)
+                val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
+                try {
+                    val accepted = async { group.accept() }
+                    client.connect(otherAddr, QuicClientConfig.Builder(CoreFixtures.client()).apply { quic = quiet }.build())
+                    accepted.await()
+                    val loop1 = group.loopForTest(1)
+                    settle(loop1)
+                    settle(client as EndpointLoop)
+                    group.updateLoadBalancer(lbConfig(3))
+                    assertNotNull(group.fanOutForTest).join()
+                    assertTrue(loop1.runOnLoop { loop1.core.dirtyConnections.isEmpty() }, "the change was flushed")
+                    awaitIdOf(client, 3)
+                } finally {
+                    client.close()
+                    group.close()
+                }
+            }
+        }
+
+    /** A loop too busy for the fan-out moves its connections as soon as it runs again, also when no datagram reaches it. */
+    @Test fun quicLbLoopBusyDuringTheFanOutMovesItsQuietConnectionAfterwards() =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val net = MemoryNetwork()
+                val group = quietLbGroup(net)
+                val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
+                val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+                try {
+                    val accepted = async { group.accept() }
+                    client.connect(otherAddr, QuicClientConfig.Builder(CoreFixtures.client()).apply { quic = quiet }.build())
+                    accepted.await()
+                    val loop1 = group.loopForTest(1)
+                    settle(loop1)
+                    settle(client as EndpointLoop)
+                    group.fanOutTimeout = 50.milliseconds
+                    val blocked = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    loop1.scope.launch {
+                        blocked.complete(Unit)
+                        while (!release.isCompleted) { /* busy */ }
+                    }
+                    blocked.await()
+                    group.updateLoadBalancer(lbConfig(3))
+                    assertNotNull(group.fanOutForTest).join() // gave loop 1 up
+                    release.complete(Unit)
+                    awaitIdOf(client, 3)
+                } finally {
+                    release.complete(Unit)
+                    client.close()
+                    group.close()
+                }
+            }
+        }
 }
 
 /** A caller's socket without DF for IPv4 ([io.kuicksilver.quic.DfFamilyRestricted]); it sends nothing anyway in these tests. */

@@ -8970,7 +8970,7 @@ update builds the new configuration on `Dispatchers.IO` (a reservation's first `
 endpoint's loops, and switches to it on them, one update at a time; a caller cancelled after the switch leaves it in force. The call cannot be
 cancelled while it waits for the reservation's `store` or for a loop: a store that hangs, or a wedged loop, holds it (a
 group switches on loop 0 and the other loops move their connections in the background, after the call returned; one
-that does not within 5 s is logged and moves them at its next receive batch).
+that does not within 5 s is logged and moves them once it runs again).
 Later stores run on the loop that draws past half a block; after a failed store the retries are paced by the receive
 batches of every loop (never by the requests themselves, so a flood of them cannot drive it), with the back-off scaled
 by the number of loops, so

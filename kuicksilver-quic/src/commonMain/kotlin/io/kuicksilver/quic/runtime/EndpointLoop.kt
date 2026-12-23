@@ -722,6 +722,16 @@ internal class EndpointLoop private constructor(
     /** Test hook: runs on the loop right after a configuration was committed (a caller cancelled there must not undo it). */
     internal var afterLbCommitForTest: (() -> Unit)? = null
 
+    /**
+     * The loop's server connections move to the QUIC-LB configuration in force ([EndpointCore.reissueForLoadBalancer]) and their
+     * NEW_CONNECTION_ID frames leave now: a quiet connection has nothing else to flush it (draft-ietf-quic-load-balancers-21
+     * section 3.1). Through [wake], so the frames go whatever becomes of the caller. Loop dispatcher only.
+     */
+    internal fun moveToLoadBalancer() {
+        core.reissueForLoadBalancer()
+        if (core.dirtyConnections.isNotEmpty()) wake.trySend(Unit)
+    }
+
     /** [block] on the loop's dispatcher while the endpoint is open (the core is alive there); [QuicException.EndpointClosing] once it closes. */
     internal suspend fun <T> runOnLoop(block: () -> T): T {
         if (closing) throw QuicException.EndpointClosing()
@@ -1115,6 +1125,7 @@ internal suspend fun applyLoadBalancer(
             loop.runOnLoop {
                 loop.core.commitLoadBalancer(prepared)
                 committed = true
+                loop.moveToLoadBalancer()
                 loop.afterLbCommitForTest?.invoke()
             }
             return
