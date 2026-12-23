@@ -79,11 +79,11 @@ class TunnelCloseBoundTest {
     private val capsuleSize = 1 + 4 + 1 + payload.size
 
     /**
-     * How many payloads wait for a peer that reads nothing. Its HTTP/3 layer takes a little over 1 MiB before it stops giving
+     * How many payloads wait for a peer that reads nothing. Its HTTP/3 layer takes less than 100 KiB before it stops giving
      * credit; what is left waits at the sender: less than its stream writer's channel holds (1 MiB), about as much, and more
      * than that channel and the capsule queue together.
      */
-    private val backlogs = listOf(24, 40, 100)
+    private val backlogs = listOf(10, 20, 100)
 
     /** A tunnel with [payloads] sent by its target, whose client has read nothing, once the client or the idle timeout ended it. */
     private suspend fun proxyTunnelEnded(
@@ -151,9 +151,10 @@ class TunnelCloseBoundTest {
     /** What the client's side takes in without its application reading has left the proxy, and so has the FIN behind it. */
     @Test fun aBacklogTheClientHoldsEndsWithAFin() =
         h3Test {
-            proxyTunnelEnded(5, idle = false, closeTimeout = 1.minutes) { r, stream ->
+            // more than the stream's window, less than the 64 KiB of an unread body the client's HTTP/3 layer takes
+            proxyTunnelEnded(1, idle = false, closeTimeout = 1.minutes) { r, stream ->
                 withTimeout(10.seconds) { r.proxy.activeTunnels.first { it == 0 } }
-                assertEquals(5 * capsuleSize, withTimeout(10.seconds) { stream.input.readAllBytes() }.size)
+                assertEquals(capsuleSize, withTimeout(10.seconds) { stream.input.readAllBytes() }.size)
             }
         }
 
