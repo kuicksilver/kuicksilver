@@ -16,6 +16,7 @@ import io.kuicksilver.native.KslException
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -28,7 +29,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.io.Buffer
-import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -77,14 +77,17 @@ class GivenUpHandshakeTest {
             ssl = Ksl.sslNew(ctx, KslConst.MODE_TCP)
         }
 
-        /** Drives the session and writes what it has to say, at most its first [records] records. */
-        suspend fun speak(records: Int = Int.MAX_VALUE) {
+        /** Drives the session and writes what it has to say, at most its first [records] records, and [then] with it. */
+        suspend fun speak(
+            records: Int = Int.MAX_VALUE,
+            then: ByteArray = byteArrayOf(),
+        ) {
             done = Ksl.drive(ssl) == KslConst.OK
             val n = Ksl.tcpDrain(ssl, buf, 0, buf.size)
             check(n in 1 until buf.size) { "the peer has a flight to send" }
             var end = 0
             repeat(records) { if (end < n) end += 5 + u16(buf, end + 3) }
-            output.writeFully(buf, 0, minOf(end, n))
+            output.writeFully(buf.copyOf(minOf(end, n)) + then)
             output.flush()
         }
 
@@ -150,11 +153,11 @@ class GivenUpHandshakeTest {
         return (seen + "end").joinToString(" ")
     }
 
-    private enum class By { Deadline, Cancellation }
+    private enum class By { Deadline, Cancellation, Context }
 
     /**
      * [config] against a raw peer of [version] that follows [script] and is silent after it; this side then gives up by its
-     * deadline and, in a second run, because its caller is cancelled. [ownWork]: the deadline passes over this side's work, not
+     * deadline and, in a second and a third run, because its caller or the job of its context is cancelled. [ownWork]: the deadline passes over this side's work, not
      * over a silent peer. [check] gets the peer and what the peer can still read.
      */
     private fun givesUp(
@@ -179,13 +182,14 @@ class GivenUpHandshakeTest {
                 }
                 val built = if (client) TcpFixtures.client(block) else TcpFixtures.server(block)
                 val cache = SessionCache()
+                val context = Job()
                 val start =
                     async {
                         try {
                             if (client) {
-                                TlsConnection.client(p.clientIn, p.clientOut, built, EmptyCoroutineContext, cache)
+                                TlsConnection.client(p.clientIn, p.clientOut, built, context, cache)
                             } else {
-                                TlsConnection.server(p.serverIn, p.serverOut, built)
+                                TlsConnection.server(p.serverIn, p.serverOut, built, context)
                             }
                             null
                         } catch (t: Throwable) {
@@ -206,6 +210,14 @@ class GivenUpHandshakeTest {
                         val before = currentTime
                         start.cancelAndJoin()
                         assertEquals(before, currentTime, "a cancelled caller waits for nothing")
+                    } else if (by == By.Context) {
+                        runCurrent()
+                        val before = currentTime
+                        context.cancel()
+                        val failure = assertIs<TlsException.Protocol>(start.await(), "the call was not cancelled itself")
+                        assertTrue("its context was cancelled" in failure.message.orEmpty(), "$failure")
+                        assertEquals(before, currentTime, "a call whose context is cancelled waits for nothing")
+                        assertEquals(0, context.children.count(), "left on the context's job")
                     } else {
                         val failure = assertIs<TlsException.Protocol>(start.await())
                         assertTrue(failure.isHandshakeTimeout)
@@ -402,6 +414,7 @@ class GivenUpHandshakeTest {
     /** A server over [pair]: how its handshake failed. */
     private fun CoroutineScope.serverThatWaitsForRoom(
         pair: HeldPair,
+        context: Job = Job(),
         config: TlsConfig.Builder.() -> Unit = {},
     ) = async {
         val built =
@@ -410,7 +423,7 @@ class GivenUpHandshakeTest {
                 handshakeTimeout = 5.seconds
                 config()
             }
-        runCatching { TlsConnection.server(pair.serverIn, pair.serverOut, built) }.exceptionOrNull()
+        runCatching { TlsConnection.server(pair.serverIn, pair.serverOut, built, context) }.exceptionOrNull()
     }
 
     /**
@@ -451,7 +464,62 @@ class GivenUpHandshakeTest {
             }
         }
 
-    /** The deadline passes while a refusal's alert waits for room: the refusal stays the failure, and is not said twice. */
+    /** The context's job is cancelled while the end waits for room, after the deadline: that wait ends, the failure stays. */
+    @Test fun negative_aContextCancelledWhileTheEndWaitsForRoomEndsTheWait() =
+        runTest {
+            val context = Job()
+            val pair = HeldPair { wait -> if (wait == 2) launch { context.cancel() } }
+            pair.room = CompletableDeferred()
+            Peer(KslConst.CLIENT, KslConst.TLS1_2, null, pair.clientIn, pair.clientOut).use { peer ->
+                peer.speak()
+                val start = serverThatWaitsForRoom(pair, context)
+                assertTrue(assertIs<TlsException.Protocol>(start.await()).isHandshakeTimeout)
+                assertTrue(context.isCancelled, "the end waited")
+                assertTrue(currentTime <= 5_000, "no longer than the context: $currentTime ms")
+                assertEquals(FAILED, rest(pair.clientIn))
+            }
+        }
+
+    /**
+     * The application's own code cancels the context and returns: the handshake meets a session that is closed already, which
+     * is a cancellation all the same and no failure of this side.
+     */
+    @Test fun negative_aSelectorThatCancelsTheContextCancelsInOrder() =
+        runTest {
+            val context = Job()
+            val pair = HeldPair { }
+            Peer(KslConst.CLIENT, KslConst.TLS1_3, null, pair.clientIn, pair.clientOut).use { peer ->
+                peer.speak()
+                val start =
+                    serverThatWaitsForRoom(pair, context) {
+                        sniSelector = {
+                            context.cancel()
+                            null
+                        }
+                    }
+                val failure = assertIs<TlsException.Protocol>(start.await())
+                assertTrue("its context was cancelled" in failure.message.orEmpty(), "$failure")
+                assertEquals(CANCELED, rest(pair.clientIn))
+            }
+        }
+
+    /**
+     * A fatal alert of the peer arrives with its ClientHello, and the flight that answered that waits for room past the
+     * deadline: the alert ended the session, and nothing is owed to the peer behind the flight.
+     */
+    @Test fun negative_aPeersAlertNeedsNoAnswerWhenTheDrainBehindItIsCutShort() =
+        runTest {
+            val pair = lateRoom().also { it.room = CompletableDeferred() }
+            Peer(KslConst.CLIENT, KslConst.TLS1_2, null, pair.clientIn, pair.clientOut).use { peer ->
+                peer.speak(then = byteArrayOf(21, 3, 3, 0, 2, 2, INTERNAL_ERROR.toByte()))
+                val start = serverThatWaitsForRoom(pair)
+                assertTrue(assertIs<TlsException.Protocol>(start.await()).isHandshakeTimeout)
+                val seen = rest(pair.clientIn)
+                assertEquals("end", seen.trimStart('2', ' '), "the flight, then the end: $seen")
+            }
+        }
+
+    /** The deadline passes while a refusal's alert waits for room: the refusal stays the failure, and room is not awaited again. */
     @Test fun negative_aDeadlineOverARefusalsAlertLeavesTheRefusal() =
         runTest {
             val pair = HeldPair { }
@@ -470,6 +538,7 @@ class GivenUpHandshakeTest {
                 pair.room = CompletableDeferred()
                 peer.speak()
                 assertIs<VerifyReason.PinMismatch>(assertIs<TlsException.Verify>(start.await()).reason)
+                assertTrue(currentTime <= 5_000, "the end comes with the deadline: $currentTime ms")
                 assertEquals(FAILED, rest(pair.clientIn))
             }
         }

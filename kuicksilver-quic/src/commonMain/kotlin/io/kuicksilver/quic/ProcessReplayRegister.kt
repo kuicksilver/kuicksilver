@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.quic
 
+import io.kuicksilver.quic.endpoint.FreshStart
 import io.kuicksilver.quic.endpoint.ZeroRttReplayRegister
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -34,4 +35,10 @@ internal object ProcessReplayRegister {
 
     /** The wall clock in milliseconds since the epoch: what OpenSSL's ticket-age check uses. */
     fun wallMillis(): Long = Clock.System.now().toEpochMilliseconds()
+
+    /**
+     * When this object was made, by the first endpoint that accepts early data: no earlier than the process's start, and
+     * before anything of this process was recorded.
+     */
+    val start: FreshStart = FreshStart(now(), wallMillis())
 }

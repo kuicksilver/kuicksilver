@@ -25,6 +25,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -834,7 +835,8 @@ class TlsConnectionTest {
                 if (c.contextForTest.config.role == TlsRole.Client) {
                     client = c
                     clientJob.cancel()
-                    delay(300) // the free, had it been launched, has run by now
+                    // the free, had it been launched, has run by now; the end of the job ends every other wait of the handshake
+                    withContext(NonCancellable) { delay(300) }
                     freedUnderTheHandshake = c.nativeFreedForTest
                 }
             }

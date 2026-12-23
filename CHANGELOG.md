@@ -400,6 +400,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC: an application that blocks every thread of `Dispatchers.IO` no longer delays the receive of its endpoints: a
   socket an endpoint reads has a receive thread of its own, so its packets are acknowledged and restart the idle timer
   (RFC 9000 sections 13.2.1 and 10.1). A socket from `DatagramIo.open` shares 64 threads with the others of its kind.
+- TLS and QUIC clients: a cached session ticket ends 7 days after it came (RFC 9846 section 4.7.1), whatever the wall clock
+  does meanwhile: its age is counted on the boot clock too, and a clock set back by more than a minute ends the ticket.
+  `QuicTlsSession.resume` refuses an older ticket its holder kept.
+- TLS and QUIC clients that share a session cache: a session made under `RevocationPolicy.Off`, for which no staple was
+  asked, resumes only under `Off`. A client with another policy makes a full handshake and checks the server's staple.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and
@@ -428,16 +433,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   handshake had succeeded read an empty, complete stream. OpenSSL can send no alert there for a TLS 1.3 client and a TLS
   1.2 server: `transportOut` is cancelled with a `TlsException` instead of closed, and its owner resets the transport. The
   same holds when the alert is cut short.
-- TLS over TCP: a handshake given up says so (RFC 9846 section 6.1): when its deadline passes or its caller is cancelled,
-  the peer gets `user_canceled` and `close_notify` while the handshake is in plaintext, `internal_error` while the
-  certificate is under verification or, once the handshake completed, from a TLS 1.3 server and a TLS 1.2 client; a
-  `TofuStore` that fails is reported the same way. In the other states `transportOut` is cancelled and its owner resets the
-  transport: between the ServerHello and the end of a TLS 1.3 handshake, and between this side's ChangeCipherSpec and the
-  end of a TLS 1.2 one, OpenSSL can send nothing; from a TLS 1.3 client and a TLS 1.2 server whose handshake completed it
-  can send `close_notify` but no alert, and that alone would tell the peer of a complete, empty stream. The transport ended
-  in order with neither an alert nor `close_notify` in all of these cases. The end waits for room on the transport for 1 s
-  at most, and `Socket.tls` reads what the peer still sends before it closes unless the deadline passed waiting for a
-  silent peer.
+- TLS over TCP: a handshake given up says so (RFC 9846 section 6.1): when its deadline passes or its caller or its `context`
+  is cancelled, the peer gets `user_canceled` and `close_notify` while the handshake is in plaintext (also from a server
+  that still waits for the ClientHello), `internal_error` while the certificate is under verification or, once the
+  handshake completed, from a TLS 1.3 server and a TLS 1.2 client; a `TofuStore` that fails is reported the same way. In the
+  other states `transportOut` is cancelled with a `TlsException`, so that its owner can reset the transport: between the
+  ServerHello and the end of a TLS 1.3 handshake, and between this side's ChangeCipherSpec and the end of a TLS 1.2 one,
+  OpenSSL can send nothing, nor can a side whose flight of more than about 17 KiB stopped inside a record; from a TLS 1.3
+  client and a TLS 1.2 server whose handshake completed it can send `close_notify` but no alert, and that alone would tell
+  the peer of a complete, empty stream. The transport ended in order with neither an alert nor `close_notify` in all of
+  these cases. The engines' own sockets are reset; ktor-network's (`aSocket(...).tcp()` under `Socket.tls`) may still end
+  with a FIN. The end waits for room on the transport for 1 s at most, and `Socket.tls` reads what the peer still sends
+  before it closes unless the deadline passed waiting for a silent peer or the call or its `context` was cancelled.
+- TLS over TCP: cancelling the `context` of `TlsConnection.client` or `server` ends a handshake at once, whatever it waits
+  for: the peer, a verifier, a `TofuStore`, an `sniSelector`, room on the transport. Code of the application that must
+  finish there needs `NonCancellable`, as under a cancelled call.
 - TLS over TCP: a peer's `close_notify` after a `user_canceled` (RFC 9846 section 6.1) ends `TlsConnection.input` cleanly
   under TLS 1.3, and a handshake it cancels fails with a message that says so; both were reported as a truncation.
 - TLS over TCP: what the peer sent before this side's writes failed stays readable: `TlsConnection.input` delivers it, then
@@ -1707,6 +1717,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/2, both engines: one SETTINGS frame holds at most 32 parameters, nghttp2's limit, checked on the frame's header
   before anything of it is buffered; more end the connection with ENHANCE_YOUR_CALM (RFC 9113 section 10.5), so the
   work of a SETTINGS frame is bounded whatever `maxFrameSize` allows.
+- QUIC and HTTP/3 servers with explicit session ticket keys (`SessionTicketConfig(keys = ...)`) accept no 0-RTT in the
+  first 20 seconds after the process's first endpoint with 0-RTT started, as RFC 9846 section 8.2 asks of a freshly
+  started server; the handshakes go on in 1-RTT. Servers with the default, generated keys accept it from the start.
 - TLS over TCP: a write that has to wait for the rest of a handshake message the peer sent in several records (RFC 9846
   section 5.1) waits for it without doing any work meanwhile, goes out once it came, and fails with the connection when
   the peer's side ends before it.

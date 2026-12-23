@@ -905,7 +905,7 @@ drives QUIC, TLS over TCP and `Socket.tls()`; its properties stay readable (a `T
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `keys` (constructor) | `List<ByteArray>?` | `null` (generated in the process) | 0.2.0 | stable | 🔒 | explicit ticket keys, 1 to 64 entries of 80 bytes, shared by the servers of one fleet |
+| `keys` (constructor) | `List<ByteArray>?` | `null` (generated in the process) | 0.2.0 | stable | 🔒 | explicit ticket keys, 1 to 64 entries of 80 bytes, shared by the servers of one fleet; a QUIC server with them accepts no 0-RTT in its first 20 seconds ([0-RTT](zero-rtt.md)) |
 | `rotateEvery` | `Duration` | 1 day | 0.2.0 | stable | | how often the active ticket key is replaced, positive, at most 7 days |
 | `ticketLifetime` | `Duration` | 12 hours | 0.2.0 | stable | | how long a ticket stays valid, at least 1 s, at most `rotateEvery / 2` |
 

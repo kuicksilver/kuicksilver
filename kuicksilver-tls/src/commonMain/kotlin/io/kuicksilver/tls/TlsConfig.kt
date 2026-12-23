@@ -108,6 +108,8 @@ public class CipherSuites(
  *   are zeroed when the constructor returns, also when it throws; keep the source of the keys (a secret store), not the arrays.
  *   Explicit keys are not rotated by the library: construct a new configuration with the new key first and the old one after.
  *   Each distinct set stays in native memory for the life of the process (at most 1024 distinct sets).
+ *   A QUIC server with explicit keys accepts no 0-RTT in its first 20 seconds (RFC 9846 section 8.2): what an earlier
+ *   process with the same keys accepted is not in its replay register. Its clients resume in 1-RTT meanwhile.
  * @property rotateEvery how often the process-wide generated keys rotate (default 1 day, positive, at most 7 days); the previous key
  *   still decrypts until the next rotation. The generated keys are one set per process, shared by every server that uses them:
  *   configurations with different periods rotate the same keys, so the shortest period in use sets the pace (a ticket then
@@ -125,6 +127,10 @@ public class SessionTicketConfig(
 ) {
     /** The `ksl` id of the explicit keys, 0 for the generated ones. */
     internal val keysId: Int
+
+    /** Whether the keys were given (`keys`), so another process, or an earlier run of this one, may hold them too. */
+    @InternalKuicksilverApi
+    public val explicitKeys: Boolean get() = keysId != 0
 
     init {
         try {
