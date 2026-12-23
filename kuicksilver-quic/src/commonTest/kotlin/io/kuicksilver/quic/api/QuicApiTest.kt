@@ -10,6 +10,8 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.CoreFixtures
+import io.kuicksilver.quic.DatagramPolicy
+import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
@@ -19,6 +21,7 @@ import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.core.silentClose
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.ConnectionRuntime
+import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.quic.runtime.KslRandom
 import io.kuicksilver.quic.runtime.flush
 import kotlinx.coroutines.async
@@ -506,27 +509,72 @@ class QuicApiTest {
             }
         }
 
+    private suspend fun assertPeerIsTold(
+        c: QuicConnection,
+        s: QuicConnection,
+    ) {
+        assertIs<QuicException.ConnectionLost.Internal>(s.closed.await())
+        val r = assertIs<QuicException.ConnectionLost.TransportClosed>(c.closed.await())
+        assertEquals(io.kuicksilver.quic.TransportError.INTERNAL_ERROR, r.code)
+        assertEquals(Initiator.Peer, r.initiator)
+    }
+
     /**
      * A failure while the loop builds a connection's datagrams (here its datagram source throws) is told to the peer as one while
-     * it reads them: the same flush goes on to send the CONNECTION_CLOSE (RFC 9000 section 11.1).
+     * it reads them: the same flush goes on to send the CONNECTION_CLOSE (RFC 9000 section 11.1). Both sides are settled first,
+     * so no late packet of the client draws the CONNECTION_CLOSE instead.
      */
     @Test fun aFailureWhileSendingReachesThePeer() =
         runBlocking {
-            ApiPair.open(serverQuic = quicConfig { maxIdleTimeout = null }).use { p ->
+            ApiPair.open(serverQuic = quietQuic).use { p ->
                 withTimeout(20.seconds) {
-                    val (c, s) = p.connect(quicConfig { maxIdleTimeout = null })
+                    val (c, s) = p.connect(quietQuic)
+                    val loop = p.server as EndpointLoop
+                    awaitSettled(loop)
+                    awaitSettled(p.client as EndpointLoop)
                     withContext((s as ConnectionRuntime).loopDispatcherForTest) {
                         s.core.datagramSender =
                             object : io.kuicksilver.quic.DatagramSender by s.core.datagramSender!! {
                                 override fun hasPending(): Boolean = throw IllegalStateException("boom")
                             }
-                        (p.server as io.kuicksilver.quic.runtime.EndpointLoop).flush(s.core)
+                        val sent = loop.observer.datagramsSent
+                        loop.flush(s.core)
+                        assertEquals(sent + 1, loop.observer.datagramsSent, "the flush that failed sent the CONNECTION_CLOSE")
                     }
-                    assertIs<QuicException.ConnectionLost.Internal>(s.closed.await())
-                    val r = assertIs<QuicException.ConnectionLost.TransportClosed>(c.closed.await())
-                    assertEquals(io.kuicksilver.quic.TransportError.INTERNAL_ERROR, r.code)
-                    assertEquals(Initiator.Peer, r.initiator)
+                    assertPeerIsTold(c, s)
                 }
             }
         }
+
+    /** A datagram key whose `equals`, called on the loop when a second datagram looks for one to replace, throws [e]. */
+    private class ThrowingKey(
+        private val e: Exception,
+    ) {
+        override fun equals(other: Any?): Boolean = throw e
+
+        override fun hashCode(): Int = 0
+    }
+
+    private fun datagramKeyThatThrows(e: Exception) =
+        runBlocking {
+            ApiPair.open(serverQuic = quietQuic).use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect(quietQuic)
+                    awaitSettled(p.server as EndpointLoop)
+                    awaitSettled(p.client as EndpointLoop)
+                    // both from one turn of the loop: the pass that takes the second finds the first still queued
+                    withContext((s as ConnectionRuntime).loopDispatcherForTest) {
+                        val policy = DatagramPolicy.LatestWins(ThrowingKey(e))
+                        repeat(2) { assertEquals(DatagramSendResult.Sent, s.trySendDatagram(byteArrayOf(1), policy)) }
+                    }
+                    assertPeerIsTold(c, s)
+                }
+            }
+        }
+
+    /**
+     * A failure while the loop takes the application's datagrams, on a connection nothing else flushes: the CONNECTION_CLOSE goes
+     * out with it (RFC 9000 section 11.1).
+     */
+    @Test fun aFailureWhileQueueingDatagramsReachesThePeer() = datagramKeyThatThrows(IllegalStateException("boom"))
 }

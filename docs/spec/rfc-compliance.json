@@ -4288,6 +4288,12 @@
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicApiTest.kt"
        ]
+      },
+      {
+       "name": "QuicApiTest.aFailureWhileQueueingDatagramsReachesThePeer",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicApiTest.kt"
+       ]
       }
      ],
      "verify": [

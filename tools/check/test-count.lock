@@ -5650,6 +5650,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.PathMtuRefusedTest.negat
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.PathMtuRefusedTest.negative_aSkippedSlotIsTakenEvenWhenTheSendThrows
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.PathMtuRefusedTest.negative_noDontFragmentForThePeerEndsTheConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.PathMtuRefusedTest.negative_noDontFragmentOnAProbedPathClosesThatPathOnly
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.QuicApiTest.aFailureWhileQueueingDatagramsReachesThePeer
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.QuicApiTest.aFailureWhileSendingReachesThePeer
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.QuicApiTest.acceptStreamInOrder
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.QuicApiTest.clientOfAForgottenConnectionIsResetAndItsFlushMayFail

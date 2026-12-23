@@ -7,6 +7,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.MemoryDatagramIo
@@ -18,10 +19,14 @@ import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.quic.core.sendsSettled
+import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.tls.QuicCrypto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.yield
 
 /** Two endpoints over an in-memory datagram pair (all platforms). */
 @OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
@@ -156,3 +161,16 @@ internal suspend fun awaitSpareConnectionId(c: io.kuicksilver.quic.QuicConnectio
         while (!c.core.cids.hasSparePeerForTest || c.core.state != io.kuicksilver.quic.ConnectionState.Confirmed) kotlinx.coroutines.yield()
     }
 }
+
+/** Until nothing [loop]'s connections sent waits for an answer: no datagram or loss timer flushes the loop meanwhile. */
+internal suspend fun awaitSettled(loop: EndpointLoop) {
+    while (!loop.runOnLoop { loop.core.connections().all { it.state == ConnectionState.Confirmed && it.sendsSettled() } }) yield()
+}
+
+/** No PMTUD probe, keep-alive or idle close of a connection flushes its loop: once [awaitSettled], only the test does. */
+internal val quietQuic: QuicConfig =
+    quicConfig {
+        keepAlive = null
+        maxIdleTimeout = null
+        pathMtu { discovery = false }
+    }
