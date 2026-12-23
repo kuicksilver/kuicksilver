@@ -1349,7 +1349,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   HTTP_1_1_REQUIRED) that the engine repeats, or a final response that came before the body. The attempt's writer
   stayed suspended in the call's context, so the call's Job never completed: the call did not return, and the stream
   of the attempt that answered was not released. An HTTP/2 attempt now ends its own body channel whenever it stops
-  reading it, as HTTP/3 does; a streamed body's channel is the application's and is left alone.
+  reading it, as HTTP/3 does.
 - Ktor client: a call that was already running when the client was closed could wait for ever instead of finishing,
   when it still had to connect and both HTTP/3 and TCP were candidates: with `RaceHeadStart.NoRace`, or when the TCP
   connection failed too. `close()` lets such calls finish, but the engine started their HTTP/3 connection setup in a
@@ -1709,6 +1709,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client, HTTP/2: once the response head arrived, an upload the server does not take on no longer ends the call after
   the socket timeout while the response goes on; the reads of the response decide, as over HTTP/1.1 and HTTP/3. In
   `kuicksilver-http2` the bound of `H2ClientStream.sendBody` ends with the final response head (a tunnel's stays).
+- Ktor client, HTTP/2: a streamed request body (`setBody(ByteReadChannel)`, `File.readChannel()`) whose upload ends before
+  the body does, on an early answer, a reset, a lost connection, a timeout or the call's end, has its channel cancelled, as
+  over HTTP/1.1 and HTTP/3. A producer that waited for room in the channel stayed suspended, with its file open, and a
+  `coroutineScope` around it and the call never completed.
 
 ### Security
 

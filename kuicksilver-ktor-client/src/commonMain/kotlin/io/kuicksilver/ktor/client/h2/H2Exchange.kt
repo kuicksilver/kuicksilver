@@ -283,21 +283,21 @@ internal suspend fun h2Exchange(
     val released = kotlin.concurrent.atomics.AtomicBoolean(false)
     var sender: Job? = null
 
-    // this attempt's own body channel, when the body is replayable (bytes, or a writer started for this attempt alone, in
-    // the call's context): the attempt ends it whenever it stops reading it, however that came (its stream refused or
-    // reset, an answer before the body was sent, a failed or stalled send, the call's end). A writer that had filled its
-    // channel waited for ever otherwise, and with it the call's Job, which a repeat's stream is released by. A streamed
-    // body's channel is the application's, the same for every attempt, and is left alone (as over HTTP/3, H3Pool.send)
-    var ownSource: ByteReadChannel? = null
+    // the channel this attempt's body is read from: the attempt ends it whenever it stops reading it, however that came
+    // (its stream refused or reset, an answer before the body was sent, a failed or stalled send, the call's end), as over
+    // HTTP/1.1 and HTTP/3. Whoever fills it waits for room in it for ever otherwise: a writer (one per attempt, in the
+    // call's context) and with it the call's Job, which a repeat's stream is released by; for a streamed body the
+    // application's own producer and its file. A streamed body that has started exists once, so no repeat wants its channel
+    var source: ByteReadChannel? = null
 
-    fun endOwnSource(cause: Throwable?) {
-        ownSource?.cancel(keptCause(cause) ?: kotlinx.io.IOException("the HTTP/2 request body is no longer sent"))
+    fun endSource(cause: Throwable?) {
+        source?.cancel(keptCause(cause) ?: kotlinx.io.IOException("the HTTP/2 request body is no longer sent"))
     }
 
     fun release(cause: Throwable? = null) {
         if (!released.compareAndSet(false, true)) return
         sender?.cancel()
-        endOwnSource(cause) // also when the sender was cancelled before it ran
+        endSource(cause) // also when the sender was cancelled before it ran
         try {
             stream.release()
         } finally {
@@ -349,11 +349,11 @@ internal suspend fun h2Exchange(
                     // a final response that came first does not want the body: the stream is reset when the call ends
                     if (!stream.hasResponse) {
                         bodyStarted = true
-                        val source = bodyChannel(body, callContext, data.attributes.getOrNull(KeptRequestBodyKey))
-                        if (source != null) {
-                            if (body.isReplayable()) ownSource = source
+                        val content = bodyChannel(body, callContext, data.attributes.getOrNull(KeptRequestBodyKey))
+                        if (content != null) {
+                            source = content
                             // held to the content-length the request's head carries, as over HTTP/1.1 and HTTP/3
-                            val checked = declaredLength?.let { DeclaredLengthBody(source, it) } ?: source
+                            val checked = declaredLength?.let { DeclaredLengthBody(content, it) } ?: content
                             val counted = activity?.let { ConsumedBody(checked, it) } ?: checked
                             sender =
                                 GlobalScope
@@ -363,10 +363,10 @@ internal suspend fun h2Exchange(
                                                 data.socketTimeoutException(socketMillis, null)
                                             }
                                         } catch (e: CancellationException) {
-                                            endOwnSource(e)
+                                            endSource(e)
                                             throw e
                                         } catch (e: Throwable) {
-                                            endOwnSource(e)
+                                            endSource(e)
                                             // the stream is reset with it, so the response read fails with it too (unless it was complete)
                                             runCatching {
                                                 if (events.logger.isEnabled(io.kuicksilver.quic.LogLevel.Debug)) {
@@ -379,7 +379,7 @@ internal suspend fun h2Exchange(
                                             }
                                         }
                                         // sent to its end (nothing left to end), or the stream takes no more of it
-                                        endOwnSource(null)
+                                        endSource(null)
                                     }
                         }
                     }
