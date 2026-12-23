@@ -3953,6 +3953,7 @@ kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.http3CodesBlameTheClientOnlyForItsOwnProtocolUse
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.migrationFailuresAreTheServersChoiceExceptAnUnexplainedStateError
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.migrationThatPassedNowhereFailsOnceThreeTargetsAllowedIt
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.negative_anAnswerTheClientCouldNotOpenIsNoSilence
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.negative_theSitesAreReadFromTheTestResourcesAlone
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.noQuicAnswerIsAWarningButAServerThatAnsweredAndNeverFinishedFails
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.onlyTheListedPeerAndPathMessagesAreTransportFailures
@@ -3963,6 +3964,7 @@ kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.theSecondAttemptDecides
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.theSummaryAndTheResultsNameEveryVerdict
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.theUdpControlProbeFollowsTheInvariantsAndOnlyItsOwnVersionNegotiationCounts
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.theZeroRttVerdictNamesItsCause
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.tlsAlertsSplitIntoTheServersPolicyAndOurClientHello
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.traceAndAltSvcParsing
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.publich3.PublicH3VerdictsTest.versionNegotiationFailsOnlyWhenItListsAVersionWeSupport

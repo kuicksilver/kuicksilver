@@ -19,6 +19,8 @@ import io.kuicksilver.ktor.client.h3.QuicPath
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.server.KuicksilverApplicationEngine
 import io.kuicksilver.ktor.server.webTransport
+import io.kuicksilver.quic.ConnectionInfo
+import io.kuicksilver.quic.ConnectionListener
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.tls.ServerTlsOverride
@@ -30,6 +32,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -313,8 +316,15 @@ class ClientEarlyDataAddressTest {
     /** The race was over before the address had a connection attempt delay to answer in: that says nothing about it. */
     @Test fun negative_anAddressCutShortIsNotSilent() {
         val ipv6Answers = MutableStateFlow(true)
+        val opened = MutableStateFlow(0)
         resumedBehindASilentAddress(engine = {
             network { happyEyeballsDelay = 1.seconds }
+            observability {
+                connectionListener =
+                    object : ConnectionListener {
+                        override fun onOpened(connection: ConnectionInfo) = opened.update { it + 1 }
+                    }
+            }
             familyResolverForTest = { _, v6 ->
                 if (v6) ipv6Answers.first { it }
                 listOf(if (v6) loopback6 else loopback4)
@@ -322,13 +332,13 @@ class ClientEarlyDataAddressTest {
         }) { c, url, tried ->
             c.pool.clearResumptionBackoff(null)
             ipv6Answers.value = false
-            val second = CompletableDeferred<Unit>()
+            val before = opened.value
             c.pool.endpointChosenForTest = { remote, _ ->
                 tried += remote.ipLiteral()
                 ipv6Answers.value = true
-                if (tried.size == 2) second.complete(Unit)
             }
-            c.pool.attemptConnectedForTest = { second.await() } // 127.0.0.1 wins as soon as ::1 was started
+            // 127.0.0.1 wins as soon as ::1 has sent its first packets
+            c.pool.attemptConnectedForTest = { opened.first { it == before + 2 } }
             assertEquals("ok", c.get(url).bodyAsText())
             assertEquals(listOf("127.0.0.1", "::1"), tried)
             assertFalse(c.pool.reachabilityForTest.silent(path(loopback6, url)))
