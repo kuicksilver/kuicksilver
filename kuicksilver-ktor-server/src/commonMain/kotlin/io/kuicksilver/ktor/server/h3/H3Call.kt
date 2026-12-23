@@ -323,9 +323,15 @@ internal open class H3Response(
             304 -> if (headersBuilder.getAll(HttpHeaders.ContentLength) == listOf("0")) headersBuilder.remove(HttpHeaders.ContentLength)
         }
         // a HEAD or 304 keeps the application's length alone (RFC 9110 section 8.6)
-        if (call.request.local.method == io.ktor.http.HttpMethod.Head || statusCode.value == 304) {
+        if (call.request.local.method == HttpMethod.Head || statusCode.value == 304) {
             headersBuilder.dropKtorsEmptyLengthNextToTheApplications()
         }
+    }
+
+    /** A response that carries no content whatever the application gives it: to HEAD, a 204, a 304 (RFC 9110 section 6.4.1). */
+    private fun hasNoContent(): Boolean {
+        val status = statusCode.value
+        return call.request.local.method == HttpMethod.Head || status == 204 || status == 304
     }
 
     override suspend fun responseChannel(): ByteWriteChannel = start().output
@@ -340,13 +346,21 @@ internal open class H3Response(
         start().finish()
     }
 
+    /** As on HTTP/1.1 and HTTP/2: the application's writer does not run for a response without content. */
+    override suspend fun respondWriteChannelContent(content: OutgoingContent.WriteChannelContent) {
+        if (hasNoContent()) {
+            start().finish()
+            return
+        }
+        super.respondWriteChannelContent(content)
+    }
+
     /**
      * A channel that failed cuts the response short (the stream is reset, RFC 9114 section 4.1.1), never ends it with a FIN
      * ([copyContentFrom]). A response without content (HEAD, 204, 304) does not read the channel: it ends after its head.
      */
     override suspend fun respondFromChannel(readChannel: ByteReadChannel) {
-        val status = statusCode.value
-        if (call.request.local.method == HttpMethod.Head || status == 204 || status == 304) {
+        if (hasNoContent()) {
             readChannel.cancel(null)
             start().finish()
             return

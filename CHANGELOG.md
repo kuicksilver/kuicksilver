@@ -186,6 +186,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   longer than the send-stall time HTTP/1.1 and HTTP/2 have (the longer of `http3 { idleTimeout }` and 5 minutes without
   progress): the stream is then reset with `H3_REQUEST_CANCELLED` (RFC 9114 section 4.1.1) and the call ends. The time
   also bounds the answers the HTTP/3 layer makes itself; any progress starts it again.
+- Ktor server, HTTP/3: `respondBytesWriter`, `respondOutputStream` and other written content do not run for a response
+  without content (to HEAD, a 204, a 304), as over HTTP/1.1 and HTTP/2: the response ends after its head. What they
+  wrote was dropped, but the call lasted until they were done.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and

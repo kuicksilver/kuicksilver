@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>126 controls in 46 test classes</summary>
+<details><summary>127 controls in 47 test classes</summary>
 
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
@@ -67,6 +67,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `SendStallTest`: `negative_aCancelledWriteIsNotTimedAnyMore`, `negative_aResponseHeadTheClientTakesNothingOfEndsAtTheBound`, `negative_aTunnelTheClientTakesNothingOfEndsAtTheBound`, `negative_anAnswerOfThisLayerEndsAtTheBound`, `negative_anInterimResponseTheClientTakesNothingOfEndsAtTheBound`, `negative_contentTheClientTakesNothingOfEndsAtTheBound`, `negative_trailersTheClientTakesNothingOfEndAtTheBound`
 - `SentPacketsTest`: `negative_appendingIsAmortizedConstantWork`
 - `ServerH3CallLifecycleTest`: `negative_clientThatOnlyPingsGetsGoAwayWhenIdle`
+- `ServerH3ContentTest`: `negative_aWriterDoesNotRunForAResponseWithoutContent`
 - `ServerQuicLimitsTest`: `negative_perIpLimitOfTwoRefusesTheThirdConnection`
 - `ServerWebSocketCloseOrderTest`: `negative_h3ClientWithoutFinIsStoppedWithNoErrorAfterTheCloseWait`
 - `StreamManagerGapsTest`: `negative_closingOurStreamGrantsThePeerNoStreams`

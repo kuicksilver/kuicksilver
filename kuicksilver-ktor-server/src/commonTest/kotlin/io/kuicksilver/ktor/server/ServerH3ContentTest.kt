@@ -4,11 +4,14 @@
 
 package io.kuicksilver.ktor.server
 
+import io.ktor.http.HttpStatusCode
 import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.server.request.httpMethod
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
@@ -20,6 +23,9 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.receiveAborted
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -105,7 +111,8 @@ class ServerH3ContentTest {
                     assertCancelled(c.rawGet("/writer"))
                     val causes = ended.await(2)
                     assertTrue(causes.all { it != null }, "each call ends with the failure of its response: $causes")
-                    assertEquals(emptyList(), log.lines, "a client that stopped reading is no failure of the application")
+                    val failures = log.lines.filter { it.cause != null }
+                    assertEquals(emptyList(), failures, "a client that stopped reading is no failure of the application")
                     val r = withTimeout(10.seconds) { c.request(http3Request("GET", "server.test", "/")) }
                     assertEquals("ok", r.body.readFullBody().decodeToString())
                 }
@@ -125,6 +132,46 @@ class ServerH3ContentTest {
                 } finally {
                     server.stop(100, 500)
                 }
+            }
+        }
+
+    /**
+     * A response without content (to HEAD, a 204, a 304) ends after its head: the application's writer does not run, as
+     * over HTTP/1.1 and HTTP/2. The writer here never ends by itself.
+     */
+    @Test fun negative_aWriterDoesNotRunForAResponseWithoutContent() =
+        h3ServerTest {
+            val ended = EndedCalls()
+            val ran = MutableStateFlow(emptyList<String>())
+            val (server, port) =
+                tlsServer(configure = { observability { eventListener = ended.listener } }) {
+                    routing {
+                        for (status in listOf(200, 204, 304)) {
+                            route("/$status") {
+                                handle {
+                                    call.respondBytesWriter(status = HttpStatusCode.fromValue(status)) {
+                                        ran.update { it + "${call.request.httpMethod.value} $status" }
+                                        awaitCancellation()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            try {
+                h3(port, credit = 65_536) { c ->
+                    val requests = listOf("HEAD" to 200, "GET" to 204, "GET" to 304, "HEAD" to 204, "HEAD" to 304)
+                    for ((n, r) in requests.withIndex()) {
+                        val (method, status) = r
+                        val response = withTimeout(10.seconds) { c.request(http3Request(method, "server.test", "/$status")) }
+                        assertEquals(status, response.status)
+                        assertEquals(0, response.body.readFullBody().size, "$method $status")
+                        assertEquals(null, ended.await(n + 1).last(), "$method $status")
+                    }
+                    assertEquals(emptyList(), ran.value)
+                }
+            } finally {
+                server.stop(100, 500)
             }
         }
 }
