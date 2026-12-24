@@ -44,9 +44,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -680,18 +682,26 @@ class ClientEchTest {
     @Test fun negative_aCallCancelledInThatWaitDoesNotRetry() =
         h3Test {
             afterEarlyRejection(tcpToo = false) {
-                val call = async { runCatching { client.get(url) } }
+                var request: Job? = null
+                val call = async { runCatching { client.get(url) { request = executionContext } } }
                 withTimeout(20.seconds) { waiting.await() }
+                val rejected = (client.engine as KuicksilverEngine).h3.connectionsForTest().single()
                 call.cancel()
-                call.join()
                 answer.complete(Unit)
-                val r = client.get(url)
+                val end = withTimeout(20.seconds) { rejected.quic.closed.await() }
+                assertNotNull(echRejectionIn(end), "$end")
+                // the call's caller returns at once; what the engine runs for it are children of the request's job
+                withTimeout(20.seconds) {
+                    call.join()
+                    assertNotNull(request).children.toList().joinAll()
+                }
+                val tillThen = listOf<String?>("server.test", EchTestKeys.PUBLIC_NAME)
+                assertEquals(tillThen, names.all(), "no connection of the cancelled call's after the rejected one")
+
+                // the rejected connection has ended, so this call makes its own: with the record's offer, then with the retry's
+                val r = withTimeout(40.seconds) { client.get(url) }
                 assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
-                assertEquals(
-                    listOf<String?>("server.test", EchTestKeys.PUBLIC_NAME, "server.test"),
-                    names.all(),
-                    "no connection of the cancelled call's after the rejected one",
-                )
+                assertEquals(tillThen + listOf(EchTestKeys.PUBLIC_NAME, "server.test"), names.all(), "its own two connections")
                 assertEquals(2, hits.load(), "the first request and the last")
             }
         }
