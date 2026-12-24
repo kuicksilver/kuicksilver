@@ -861,7 +861,7 @@ internal class H3Pool(
     internal val noResumption = ResumptionBackoff() // on the boot clock: no wall clock step ends it, sleep counts
 
     /** Which addresses answered QUIC on the current network ([QuicReachability]); a new network starts a new one. */
-    private val reachability = kotlin.concurrent.atomics.AtomicReference(QuicReachability(::bootTimeMillis))
+    private val reachability = kotlin.concurrent.atomics.AtomicReference(QuicReachability(config.historyClock()))
 
     /** Tests: what is known of the addresses now. */
     internal val reachabilityForTest: QuicReachability get() = reachability.load()
@@ -3233,7 +3233,7 @@ internal class H3Pool(
                 io.kuicksilver.ktor.client
                     .asciiLowercase(it)
             } // as an [H3Target] names it
-        if (named == null) reachability.exchange(QuicReachability(::bootTimeMillis)).end()
+        if (named == null) reachability.exchange(QuicReachability(config.historyClock())).end()
         val hosts = if (named == null) noResumption.onNetworkChanged() else listOfNotNull(named.takeIf { noResumption.clear(it) })
         if (hosts.isNotEmpty()) settleLock.withLock { for (h in hosts) runCatching { tickets.dropQuic(h) } }
     }

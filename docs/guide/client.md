@@ -475,7 +475,8 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   ticket while the race has one that completed a handshake, or while the lookup that may bring the address of the server's
   last handshake has not answered (it starts all the same, with a full handshake). A name that answers with a new address
   resumes there, but its first requests wait for the handshake. One that sent nothing back while another answered goes last for
-  5 minutes. Both are forgotten on a network change the engine sees (`network { networkId }` or `http3 { migration }`), and
+  5 minutes, and one that completed a handshake counts for an hour after its last one. Both are forgotten on a network
+  change the engine sees (`network { networkId }` or `http3 { migration }`), and
   hold only while the system sends to the address from the same source address, so not through another interface. When
   every address fails, a server's CONNECTION_REFUSED counts as a refusal (no broken mark) only when every address refused.
   The [h3/h1 race](client-http3.md#racing-and-fallback) runs on top: each side races the addresses of the request's one

@@ -246,7 +246,7 @@ open yet, the engine races connection setups (RFC 8305 section 5, after Chromium
 TCP + TLS starts when QUIC fails, or after a head start of 1.5 x the host's smoothed RTT (250 ms without history,
 clamped to 100 ms..2 s: `RaceHeadStart.Adaptive`; `http3 { expert { raceHeadStart = RaceHeadStart.Fixed(d) } }`
 overrides it) — and after 10 ms, the least RFC 8305 section 5 allows between two attempts, on a network where QUIC was
-never seen working (`RaceHeadStart.NoRace` starts TCP only once QUIC failed, on any network). The TCP side is HTTP/2 when the server offers it (`raceEnded` reports `HTTP_2_0`), and an
+never seen working (`RaceHeadStart.NoRace` starts TCP only once QUIC failed, on any network). The RTT is that of the origin's last HTTP/3 connection: it counts for an hour, on the network and the interface it was measured on. The TCP side is HTTP/2 when the server offers it (`raceEnded` reports `HTTP_2_0`), and an
 HTTP/2 connection to the origin that is already open serves it at once. The request runs once, on the winner. A QUIC
 setup that loses the race keeps going in the background and serves the next requests once it is up; a TCP connection
 that loses goes back to the pool. When both setups fail, the TCP

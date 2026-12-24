@@ -525,7 +525,7 @@ internal fun usableAsDestination(t: TcpAddress): Boolean {
     return !(b.all { it == 0.toByte() } || b[0] == 0xff.toByte())
 }
 
-private fun isIpv4Mapped(b: ByteArray): Boolean =
+internal fun isIpv4Mapped(b: ByteArray): Boolean =
     b.size == 16 && (0 until 10).all { b[it] == 0.toByte() } && b[10] == 0xff.toByte() && b[11] == 0xff.toByte()
 
 /**

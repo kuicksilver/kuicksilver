@@ -33,6 +33,7 @@ import io.kuicksilver.ktor.client.dns.HttpsResolution
 import io.kuicksilver.ktor.client.dns.httpsQueryName
 import io.kuicksilver.ktor.client.h1.H1Pool
 import io.kuicksilver.ktor.client.h1.SpinLock
+import io.kuicksilver.ktor.client.h1.WebSocketConnecting
 import io.kuicksilver.ktor.client.h1.isCredentialRefusal
 import io.kuicksilver.ktor.client.h1.monotonicMillis
 import io.kuicksilver.ktor.client.h3.AttemptNetwork
@@ -42,13 +43,17 @@ import io.kuicksilver.ktor.client.h3.H3NotSent
 import io.kuicksilver.ktor.client.h3.H3Pool
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
 import io.kuicksilver.ktor.client.h3.H3Target
+import io.kuicksilver.ktor.client.h3.OriginRtts
+import io.kuicksilver.ktor.client.h3.QuicPath
 import io.kuicksilver.ktor.client.h3.credentialRefusal
+import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.network.engineSelector
 import io.kuicksilver.native.LeakRegistry
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.activePath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineName
@@ -399,7 +404,14 @@ internal class KuicksilverEngine(
     /** Races HTTP/3 against TCP with the configured head start (`http3 { expert { raceHeadStart } }`). */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private val race = ProtocolRace(config.http3.expert.raceHeadStart)
-    private val srtt = LinkedHashMap<String, kotlin.time.Duration>() // per origin, from the last HTTP/3 connection; LRU-bounded
+
+    /**
+     * Each origin's RTT from its last HTTP/3 connection on the current network; a new network starts a new one. Set and
+     * used under [altSvcLock]; an attempt reads it as it starts and records in that one ([recordQuicWorking]).
+     */
+    @kotlin.concurrent.Volatile
+    internal var rtts = OriginRtts(config.historyClock())
+        private set
     private var lastNetwork: String? = null
     private var networkSeen = false
 
@@ -1162,7 +1174,7 @@ internal class KuicksilverEngine(
         val (complete, written) =
             altSvcUpdateWritten {
                 brokenAltSvc.clear(key)
-                if (key == null) srtt.clear() else srtt.remove(key)
+                rtts.clear(key)
                 altSvc.clear(key)
             }
         h3.clearResumptionBackoff(origin?.host)
@@ -1189,7 +1201,7 @@ internal class KuicksilverEngine(
 
     /**
      * A new network (`networkId`, else the networks `http3 { migration }` follows) forgets broken marks, QUIC confirmation,
-     * the resumption backoff, the HTTP_1_1_REQUIRED routes, the HTTPS records, the NAT64 prefixes ([Nat64]), the kept name lookups and, if asked, non-persistent alternatives (RFC
+     * the origins' RTTs and which addresses answered QUIC (RFC 8305 section 4), the resumption backoff, the HTTP_1_1_REQUIRED routes, the HTTPS records, the NAT64 prefixes ([Nat64]), the kept name lookups and, if asked, non-persistent alternatives (RFC
      * 7838 section 2.2), and takes no new request on a TCP connection of the old one ([H1Pool.onNetworkChanged]). The first network the engine sees
      * is compared with the one the store's entries were learned on ([AltSvcStore.networkId], kept across restarts by
      * [FileAltSvcStore]) when it comes from `networkId`. A network of the followed source has no identity that is stable
@@ -1246,6 +1258,7 @@ internal class KuicksilverEngine(
                         storeBehind = true
                         storeCompares = fromNetworkId
                     }
+                    if (changed) rtts = OriginRtts(config.historyClock())
                     networkSeen = true
                     lastNetwork = id
                     if (storeBehind) {
@@ -1538,9 +1551,10 @@ internal class KuicksilverEngine(
         val capped = data.budgetCapped()
         val origin = originKey(data.url)
         val alt = "${t.host}:${t.port}"
-        val (broken, confirmed, rtt) =
+        val rtts = rtts // this network's: what the attempt measures says nothing about the next one
+        val (broken, confirmed, kept) =
             altSvcLock.withLock {
-                Triple(brokenAltSvc.brokenReason(origin, alt), brokenAltSvc.quicConfirmedOn(network), srtt[origin])
+                Triple(brokenAltSvc.brokenReason(origin, alt), brokenAltSvc.quicConfirmedOn(network), rtts.find(origin))
             }
         if (broken != null) {
             d.brokenSince = broken
@@ -1552,6 +1566,7 @@ internal class KuicksilverEngine(
             selected(data, HttpProtocolVersion.HTTP_3_0, ProtocolReason.ExistingConnection, d)
             return h3WithFallback(t, data, callContext, d, extraHeaders, dns, tcpDns = tcpDns, setupFailures = setupFailures)
         }
+        val rtt = kept?.rttVia(dns.sort()::sourceOf)
         // the HTTP/3 attempt outlives a lost race: it fills the pool for the next request, or marks the alternative broken.
         // A 0-RTT connection is usable before its handshake, but on a network where QUIC was never seen working it must
         // complete the handshake to win (as Chromium requires confirmation there): a path that drops UDP then loses to
@@ -1570,7 +1585,7 @@ internal class KuicksilverEngine(
             } catch (e: CancellationException) {
                 // the call was cancelled while its setups ran: the QUIC one goes on without it, so its outcome still has
                 // an owner (it confirms QUIC or marks the alternative, as after a lost race) and close() can end it
-                settleLostQuic(h3Attempt, network, origin, alt, capped, attempt)
+                settleLostQuic(h3Attempt, network, origin, alt, capped, attempt, rtts, dns)
                 throw e
             } catch (e: Throwable) {
                 // both setups failed: the TCP failure is the call's, HTTP/3's is in it (suppressed) and in the diagnostics
@@ -1618,11 +1633,11 @@ internal class KuicksilverEngine(
                 // handshake marks nothing here: the request's fallback marks the alternative broken
                 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                 if (conn.quic.isHandshakeComplete) {
-                    altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
+                    recordQuicWorking(network, rtts, origin, alt, conn, dns)
                 } else {
                     setupScope.launch {
                         if (runCatching { conn.quic.awaitHandshake() }.isSuccess) {
-                            altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
+                            recordQuicWorking(network, rtts, origin, alt, conn, dns)
                         }
                     }
                 }
@@ -1630,7 +1645,7 @@ internal class KuicksilverEngine(
             }
 
             Protocol.H1 -> {
-                settleLostQuic(h3Attempt, network, origin, alt, capped, attempt)
+                settleLostQuic(h3Attempt, network, origin, alt, capped, attempt, rtts, dns)
                 val lost = result.value as? H1Pool.LostBeforeRequest
                 if (lost != null) {
                     // the TCP setup completed and won; its new HTTP/2 connection was refused before it took the request
@@ -1687,6 +1702,9 @@ internal class KuicksilverEngine(
         // the setup ran under a capped budget (ConnectBudget.capped): its timeout marks nothing
         capped: Boolean,
         attempt: AttemptNetwork,
+        // the RTTs of the network the setup began on, and its resolution
+        rtts: OriginRtts,
+        dns: RequestDns,
     ) {
         keepLostSetup(h3Attempt)
         // started now, while the call is still in flight (the scope takes it), not when the setup ends: by then the engine
@@ -1701,14 +1719,11 @@ internal class KuicksilverEngine(
                 ensureActive() // ended by close(): nothing is marked
                 if (outcome == null) {
                     // lost the race, but QUIC works here
+                    val conn = h3Attempt.getCompleted()
+                    val path = pathOf(conn, dns)
                     altSvcLock.withLock {
                         brokenAltSvc.confirmQuic(network)
-                        rememberSrtt(
-                            origin,
-                            h3Attempt
-                                .getCompleted()
-                                .quic.stats.smoothedRtt,
-                        )
+                        rtts.remember(origin, conn.quic.stats.smoothedRtt, path)
                     }
                 } else if (outcome !is CancellationException && !isTransientRefusal(outcome) && !resumptionOnly(outcome) &&
                     !timeoutUnderCap(outcome, capped)
@@ -1722,16 +1737,36 @@ internal class KuicksilverEngine(
         keepLostSetup(settle)
     }
 
-    /** Under [altSvcLock]: QUIC completed a handshake on [network] through [alt] of [origin], with [conn]'s measured RTT. */
-    private fun recordQuicWorking(
+    /**
+     * QUIC completed a handshake on [network] through [alt] of [origin], with [conn]'s measured RTT, which goes to [rtts]:
+     * those of the network the attempt began on.
+     */
+    private suspend fun recordQuicWorking(
         network: String?,
+        rtts: OriginRtts,
         origin: String,
         alt: String,
         conn: io.kuicksilver.http3.Http3Connection,
+        dns: RequestDns,
     ) {
-        brokenAltSvc.confirmQuic(network)
-        brokenAltSvc.markWorking(origin, alt)
-        rememberSrtt(origin, conn.quic.stats.smoothedRtt)
+        val path = pathOf(conn, dns)
+        altSvcLock.withLock {
+            brokenAltSvc.confirmQuic(network)
+            brokenAltSvc.markWorking(origin, alt)
+            rtts.remember(origin, conn.quic.stats.smoothedRtt, path)
+        }
+    }
+
+    /** Where [conn] goes, with the source address the system has for it; null without one. Reads literals, looks nothing up. */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
+    private fun pathOf(
+        conn: io.kuicksilver.http3.Http3Connection,
+        dns: RequestDns,
+    ): QuicPath? {
+        val remote = (conn.quic.activePath ?: conn.quic.paths.firstOrNull())?.remoteAddress ?: return null
+        val ip = WebSocketConnecting.peerIp(remote) ?: return null
+        val address = TcpAddress(if (isIpv4Mapped(ip)) ip.copyOfRange(12, 16) else ip, remote.port)
+        return dns.sort().sourceOf(address)?.let { QuicPath(address, it) }
     }
 
     /** Runs once a records endpoint's new QUIC connection over QUIC alone completed its handshake ([h3Alone]; tests). */
@@ -1765,21 +1800,11 @@ internal class KuicksilverEngine(
     internal suspend fun altSvcSnapshot(url: io.ktor.http.Url): List<AltSvcEntry> =
         altSvcLock.withLock { config.http3.altSvcStore.get(originKey(url)) }
 
-    /** Under [altSvcLock]: the smoothed RTT of [origin]'s last HTTP/3 connection; internal for tests. */
-    internal fun rememberSrtt(
-        origin: String,
-        rtt: kotlin.time.Duration,
-    ) {
-        srtt.remove(origin)
-        srtt[origin] = rtt
-        srtt.evictEldest(AltSvcCache.MAX_ORIGINS)
-    }
-
     /** The engine's table sizes (the resource probe, [KuicksilverClientProbe]). */
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
     internal suspend fun probeSizes(): Map<String, Long> {
         val h1Pool = h1.pool
-        val (broken, rtts) = altSvcLock.withLock { brokenAltSvc.size to srtt.size }
+        val (broken, srtt) = altSvcLock.withLock { brokenAltSvc.size to rtts.size }
         return linkedMapOf(
             "client.h1Live" to h1Pool.liveCount.toLong(),
             "client.h1Idle" to h1Pool.idleCount.toLong(),
@@ -1793,12 +1818,9 @@ internal class KuicksilverEngine(
             "client.h3Connections" to h3.connectionsForProbe().toLong(),
             "client.h3WebTransportSessions" to h3.webTransportSessions.value.toLong(),
             "client.brokenAltSvc" to broken.toLong(),
-            "client.srtt" to rtts.toLong(),
+            "client.srtt" to srtt.toLong(),
         )
     }
-
-    /** The origins with a remembered RTT (tests). */
-    internal val srttOrigins: Int get() = srtt.size
 
     /** Whether an HTTP/3 connection to the origin of [url] is open (tests). */
     internal suspend fun hasH3Connection(url: io.ktor.http.Url): Boolean = h3.existing(H3Target(url.host, url.host, url.port)) != null
@@ -2686,6 +2708,7 @@ internal class KuicksilverEngine(
             kotlin.time.TimeSource.Monotonic
                 .markNow() + data.connectTimeoutMillis(config).milliseconds
         val existing = h3.existing(t)
+        val rtts = rtts // as in raced
         val attempt = h3.newAttempt()
         val conn =
             existing ?: try {
@@ -2703,7 +2726,7 @@ internal class KuicksilverEngine(
                 )
             }
         if (existing == null) h3AloneHandshakeDoneForTest?.invoke()
-        if (existing == null) altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
+        if (existing == null) recordQuicWorking(network, rtts, origin, alt, conn, dns)
         if (webSocket && peerAllowsExtendedConnect(conn, -deadline.elapsedNow()) != true) {
             // a connection the server's refusal of this client's credentials ended after this side's handshake (no SETTINGS
             // come then): the call's answer, as in the handshake above, not an endpoint without Extended CONNECT
