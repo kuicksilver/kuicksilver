@@ -104,8 +104,9 @@ class FlowControlTest {
     fun autotuneDoublesUpToMax() {
         // the application reads each frame at once, far faster than a window per 4 RTT: the window doubles to its maximum
         assertEquals(6_291_456L, largestCredit(nanosPerFrame = 10_000, total = 64L * 1024 * 1024)) // maxStreamWindow, not beyond
-        // a window takes this reader 320 ms, longer than 4 RTT (200 ms): the window it has is enough and stays
-        assertEquals(524_288L, largestCredit(nanosPerFrame = 10 * MS, total = 8L * 1024 * 1024))
+        // a window takes this reader 256 ms, longer than 4 RTT (200 ms): the window it has is enough and stays. It is measured
+        // over three quarters of a window, under 200 ms: the share read counts, not the time alone
+        assertEquals(524_288L, largestCredit(nanosPerFrame = 8 * MS, total = 8L * 1024 * 1024))
     }
 
     /** The largest stream credit a server had at an RTT of 50 ms, with an application that takes [nanosPerFrame] for a frame. */
