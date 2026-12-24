@@ -244,11 +244,10 @@ class AdmissionTest {
         val p = EndpointPair { admission = rec }
         p.use { _ ->
             val initial = firstInitial(p)
-            assertNull(p.feed(p.server, initial.copyOf(1199), addr(1)))
-            val short = initial.copyOf()
-            short[5] = 7
-            assertNull(p.feed(p.server, short, addr(2)))
+            assertNull(p.feed(p.server, wellFormedInitial(ByteArray(8) { 0x21 }, size = 1199), addr(1)))
+            assertNull(p.feed(p.server, wellFormedInitial(ByteArray(7) { 0x21 }), addr(2)))
             assertEquals(0, rec.attempts.size)
+            assertEquals(2L, p.server.stats.datagramsDroppedStateless, "dropped by the checks, not as packets that do not parse")
             assertEquals(0L, p.server.stats.initialsDropped, "sub-1200 and short-DCID datagrams are noise, not admission drops")
             assertNotNull(p.feed(p.server, initial, addr(3)))
             assertEquals(1, rec.attempts.size)
@@ -258,6 +257,9 @@ class AdmissionTest {
             assertEquals(0, a.connections)
             assertEquals(0, a.connectionsFromAddress)
             assertFalse(a.addressValidated)
+            // the same Initial with 1200 bytes and an 8-byte DCID does reach it
+            p.feed(p.server, wellFormedInitial(ByteArray(8) { 0x21 }), addr(4))
+            assertEquals(2, rec.attempts.size)
         }
     }
 

@@ -35,6 +35,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.nanoseconds
@@ -405,10 +406,17 @@ class RetryTest {
             val c = p.connect()
             assertTrue(p.runUntil { c.retryReceivedForTest })
             val before = c.remoteCid
+            val token = c.retryToken?.toList()
+            // no other server packet came yet: only "a client MUST accept and process at most one Retry packet for each connection
+            // attempt" (RFC 9000 section 17.2.5.2) can drop the next one
+            assertFalse(c.anyPeerPacket)
             val second = dup!!.copyOf()
-            second[10] = (second[10].toInt() xor 1).toByte() // another SCID
-            p.feed(p.client, second, p.serverAddr)
+            assertEquals(8, second[5].toInt(), "bytes 6 to 13 are the DCID, byte 14 the SCID's length")
+            second[15] = (second[15].toInt() xor 1).toByte() // another SCID, to the same client connection
+            second[23] = (second[23].toInt() xor 1).toByte() // and another token; the null crypto's integrity tag holds still
+            assertSame(c, p.feed(p.client, second, p.serverAddr), "the second Retry reached the connection")
             assertEquals(before, c.remoteCid, "a second Retry is ignored")
+            assertEquals(token, c.retryToken?.toList(), "and its token")
             assertTrue(p.confirmed(c))
         }
     }

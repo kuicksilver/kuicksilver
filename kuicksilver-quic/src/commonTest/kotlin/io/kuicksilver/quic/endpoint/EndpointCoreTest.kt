@@ -322,12 +322,21 @@ class EndpointCoreTest {
     }
 
     @Test fun dcidShorterThan8Dropped() {
-        val srv = server()
-        val c = clientEndpoint().connect(clientConfig(), a2, now)
-        val d = firstInitial(c)
-        d[5] = 4 // DCID length 4 — our server CIDs are 8 bytes
-        assertNull(feed(srv, d, a1))
-        assertEquals(0, srv.connectionCount)
+        // RFC 9000 section 7.2: the client's first DCID "MUST be at least 8 bytes in length"; the same Initial with 8 is taken
+        for ((length, taken) in listOf(7 to 0, 8 to 1)) {
+            val srv = server()
+            val d = wellFormedInitial(ByteArray(length) { 0x21 })
+            val b = PacketBuffer.of(d)
+            try {
+                assertNull(srv.handleDatagram(b, d.size, a1, Ecn.NotEct, now))
+            } finally {
+                b.close()
+            }
+            assertEquals(taken, srv.pendingInitials, "a DCID of $length bytes")
+            srv.processPending(now)
+            assertEquals(taken, srv.connectionCount, "a DCID of $length bytes")
+            assertEquals(1L - taken, srv.stats.datagramsDroppedStateless, "dropped for the length, not as a packet nobody can read")
+        }
     }
 
     /** A stateless answer leaves from the address the datagram it answers was sent to (RFC 9000 section 9), here Version Negotiation. */

@@ -29,13 +29,16 @@ class LossDetectionTest {
         ld.handshakeConfirmed = true
         ld.peerAddressValidated = true
         ld.peerAckDelayExponent = 20
+        // the first sample is taken as it is (RFC 9002 section 5.3): the delay counts from the second on
         send(ld, SpaceId.Application, 0, t0)
-        ld.onAck(SpaceId.Application, ack(0L to 0L, delay = Long.MAX_VALUE / 4), t0 + 100.milliseconds)
-        assertEquals(listOf(0L), l.acked)
-        assertTrue(
-            ld.rtt.smoothed > Duration.ZERO && ld.rtt.smoothed <= 100.milliseconds,
-            "a peer-chosen ack_delay cannot wrap the arithmetic: ${ld.rtt.smoothed}",
-        )
+        ld.onAck(SpaceId.Application, ack(0L to 0L), t0 + 100.milliseconds)
+        assertEquals(100.milliseconds, ld.rtt.smoothed)
+        val t1 = t0 + 1.seconds
+        send(ld, SpaceId.Application, 1, t1)
+        ld.onAck(SpaceId.Application, ack(0L to 1L, delay = Long.MAX_VALUE / 4), t1 + 200.milliseconds)
+        assertEquals(listOf(0L, 1L), l.acked)
+        // 7/8 of 100 ms and 1/8 of the sample less the peer's max_ack_delay (200 - 25 ms): a wrapped delay is negative and adds
+        assertEquals(109_375.microseconds, ld.rtt.smoothed, "a peer-chosen ack_delay cannot wrap the arithmetic")
     }
 
     private val t0 = TimeMark(10_000_000_000L)
