@@ -386,8 +386,9 @@ public suspend fun QuicStream.sendCredit(): Long = (this as? io.kuicksilver.quic
 /**
  * When the data written to [this] stream last moved, on the clock of [sinceSendMoved]: the peer acknowledged some of it, or
  * acknowledged other data of the connection while this stream's waited for its turn (RFC 9218 section 10: streams of one
- * urgency go in stream order), for room in the send buffer, or for the connection's credit in use by other streams. The
- * wait of a stream the peer gives no credit, or on a connection whose peer acknowledges nothing, does not count. A mark
+ * urgency go in stream order), for room in the send buffer, or for the connection's credit in use by other streams; or the
+ * peer raised the spent credit a write waited for (MAX_STREAM_DATA, MAX_DATA). The wait of a stream the peer gives no
+ * credit, or on a connection whose peer acknowledges nothing, does not count. A mark
  * at 0 before any did, once the stream is gone, and for streams of other implementations.
  */
 @InternalKuicksilverApi
@@ -410,11 +411,12 @@ public suspend fun QuicStream.awaitSendCredit(): Long =
     (this as? io.kuicksilver.quic.runtime.StreamRuntime)?.awaitSendCredit() ?: Long.MAX_VALUE
 
 /**
- * Bounds how long a write to [this] stream waits for the peer: when the peer lets nothing more go out for [timeout] (it
- * raises neither MAX_STREAM_DATA nor MAX_DATA for a write held at its credit, and acknowledges nothing for one held by a
- * full send buffer), both directions are abandoned with application error [code], as [io.kuicksilver.quic.runtime.stopSendingAndReset]
- * does, and the write fails with an IOException. Any progress starts the time again, and a stream with nothing to write is
- * never timed. A null [timeout], the default, waits as long as the connection lives. Counts for waits that begin after the
+ * Bounds how long a write to [this] stream waits for the peer: once the write takes no more bytes and the stream has not
+ * moved for [timeout] ([sendMovedAt]), both directions are abandoned with application error [code], as
+ * [io.kuicksilver.quic.runtime.stopSendingAndReset] does, and the write fails with an IOException. A stream moves when the peer
+ * acknowledges its data or raises the credit it waits for, and, while it waits for its turn behind other streams (RFC 9218
+ * section 10), for the send buffer or for the connection's credit they use, when the peer acknowledges theirs. A stream with
+ * nothing to write is never timed. A null [timeout], the default, waits as long as the connection lives. Counts for waits that begin after the
  * call; ignored for streams of other implementations.
  */
 @InternalKuicksilverApi
@@ -449,6 +451,17 @@ public val QuicStream.receivedAll: Boolean
 public suspend fun QuicStream.awaitReceivedAllForTest() {
     val s = this as? io.kuicksilver.quic.runtime.StreamRuntime ?: error("not a runtime stream: ${this::class}")
     s.awaitReceivedAll()
+}
+
+/**
+ * Test hook: [this] endpoint reads its time, in nanoseconds, from [clock], a hand-set one that never goes back and starts
+ * at 2 s or later. With the endpoint's dispatcher on the same virtual time, its timers and what it measures agree. Set
+ * before the first connection; fails for an endpoint of several loops and for other implementations.
+ */
+@InternalKuicksilverApi
+public fun QuicEndpoint.clockForTest(clock: () -> Long) {
+    val loop = this as? io.kuicksilver.quic.runtime.EndpointLoop ?: error("not an endpoint of one loop: ${this::class}")
+    loop.clockForTest = clock
 }
 
 /**

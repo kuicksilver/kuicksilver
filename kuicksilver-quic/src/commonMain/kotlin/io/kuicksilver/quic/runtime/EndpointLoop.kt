@@ -228,6 +228,9 @@ internal class EndpointLoop private constructor(
     /** The origin of [now]: the group's own when this loop is one of a [LoopGroup], so marks of its loops compare ([LoopGroup.clockOrigin]). */
     internal val clockOrigin: Long = group?.clockOrigin ?: awakeNanos()
 
+    /** Test hook: a hand-set clock [now] reads instead of [awakeNanos] ([io.kuicksilver.quic.clockForTest]). */
+    @Volatile internal var clockForTest: (() -> Long)? = null
+
     /** Test hook: nanoseconds the device slept since: only the clock that counts sleep went on (no wait of the loop ended). */
     @Volatile private var sleptForTest: Long = 0
 
@@ -287,7 +290,7 @@ internal class EndpointLoop private constructor(
      * idle timeout (at least 3 PTO, RFC 9000 section 10.1) by a multiple of it. The two timers that do count the time asleep
      * are charged with it by [timeAwake].
      */
-    internal fun now(): TimeMark = TimeMark(1_000_000_000L + awakeNanos() - clockOrigin)
+    internal fun now(): TimeMark = TimeMark(clockForTest?.invoke() ?: (1_000_000_000L + awakeNanos() - clockOrigin))
 
     /**
      * [now], after the time the device slept since the last call was charged to the connections ([noticeSleep]). The loop takes

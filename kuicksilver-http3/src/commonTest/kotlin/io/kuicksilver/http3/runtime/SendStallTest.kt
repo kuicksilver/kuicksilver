@@ -10,7 +10,6 @@ package io.kuicksilver.http3.runtime
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
-import io.kuicksilver.http3.H3Fixtures
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Headers
@@ -28,7 +27,6 @@ import io.kuicksilver.http3.webtransport.wtConnect
 import io.kuicksilver.http3.webtransport.wtOn
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Initiator
-import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
@@ -108,17 +106,23 @@ class SendStallTest {
         webTransport: Boolean = false,
     ) {
         now {
-            // RESET_STREAM_AT on both sides, which WebTransport needs
-            pair = QuicPair.open(if (webTransport) H3Fixtures.quic else QuicConfig.Default, dispatcher = dispatcher)
+            // no idle timeout: the waits are longer than the default one. RESET_STREAM_AT on both sides, which WebTransport needs
             val quic =
                 quicConfig {
+                    maxIdleTimeout = null
                     expert { resetStreamAt = webTransport }
-                    flowControl {
-                        initialStreamWindow = credit
-                        maxStreamWindow = credit
-                    }
                 }
-            val (c, s) = pair.connect(quic)
+            pair = QuicPair.open(quic, dispatcher = dispatcher, clock = { 2_000_000_000L + scheduler.currentTime * 1_000_000 })
+            val limited =
+                quic
+                    .toBuilder()
+                    .apply {
+                        flowControl {
+                            initialStreamWindow = credit
+                            maxStreamWindow = credit
+                        }
+                    }.build()
+            val (c, s) = pair.connect(limited)
             client = c
             server = Http3Connection.start(s, Http3Role.Server, settings, host = Http3ServerHost(stall))
             raw = RawPeer(c)
@@ -294,7 +298,9 @@ class SendStallTest {
             }
         pass(STALL * 3)
         assertFalse(assertNotNull(st.receiveAborted).isCompleted, "the stream is reset")
-        assertEquals(size, now { st.input.readAllBytes() }.size)
+        val read = scope.async { st.input.readAllBytes().size }
+        pass(STALL)
+        assertEquals(size, read.getCompleted())
         assertEquals(null, write.getCompletionExceptionOrNull())
     }
 

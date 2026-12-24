@@ -8,6 +8,7 @@ import io.ktor.utils.io.ClosedWriteChannelException
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.core.blockedReportOwed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -21,6 +22,7 @@ import kotlinx.io.Sink
 import kotlinx.io.Source
 import kotlinx.io.unsafe.UnsafeBufferOperations
 import kotlin.concurrent.Volatile
+import kotlin.time.Duration.Companion.milliseconds
 
 // The two ktor-io halves of a [StreamRuntime]: StreamInput pulls from the core when the application awaits content,
 // StreamOutput hands bytes to the core on every flush. Every core access hops onto the loop.
@@ -261,6 +263,8 @@ internal class StreamOutput(
      */
     private suspend fun drain() {
         var unsent = false
+        // for [StreamRuntime.sendStall]: when the core stopped taking this write or its data last moved since, NEVER while it takes it
+        var heldSince = TimeMark.NEVER
         var expired: StreamRuntime.SendStall? = null
         while (!buffer.exhausted()) {
             closedCause?.let { throw ClosedWriteChannelException(it) }
@@ -274,9 +278,15 @@ internal class StreamOutput(
             if (w > 0) {
                 unsent = true
                 expired = null
+                heldSince = TimeMark.NEVER
             } else {
-                // only after another look at the core: room that came as the bound fired is progress
-                expired?.let { throw ClosedWriteChannelException(stream.sendStalled(it)) }
+                expired?.let {
+                    // only after another look at the core: room that came as the bound fired is progress, and so is the
+                    // connection's while this stream waits for its turn on it: the bound runs from there then
+                    val movedAt = stream.conn.core.streamSendMovedAt(stream.id)
+                    if (movedAt <= heldSince) throw ClosedWriteChannelException(stream.sendStalled(it))
+                    heldSince = movedAt
+                }
                 // only a flush that sends what was handed over since the last one, or the report that this writer is blocked,
                 // which a quiet connection sends for nobody else: a flush that sends nothing would only spin.
                 // The core registered this writer for what held it back (buffer room, the stream's or the connection's credit)
@@ -285,8 +295,9 @@ internal class StreamOutput(
                     stream.loop.flush(stream.conn.core)
                     unsent = false
                 }
+                if (heldSince == TimeMark.NEVER) heldSince = stream.loop.now()
                 try {
-                    expired = awaitRoom()
+                    expired = awaitRoom(heldSince)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -298,22 +309,21 @@ internal class StreamOutput(
     }
 
     /**
-     * Waits until the core may take more of this stream; returns the stream's [StreamRuntime.sendStall] once the peer let
-     * nothing move for that long, null otherwise (always without a bound). The core wakes every writer held back by the credit or
-     * the buffer room that comes, so a wait that ends with nothing is the peer's doing, not another stream's turn.
+     * Waits until the core may take more of this stream; returns the stream's [StreamRuntime.sendStall] once its time has
+     * passed since [heldSince], null otherwise (always without a bound). Being woken does not start the time again: the room
+     * may be another stream's again by now, or come from a reset of ours, which says nothing of the peer. What the peer does
+     * for this stream is what the core notes of it ([io.kuicksilver.quic.stream.StreamManager.sendMovedAt]).
      */
-    private suspend fun awaitRoom(): StreamRuntime.SendStall? {
+    private suspend fun awaitRoom(heldSince: TimeMark): StreamRuntime.SendStall? {
         val bound = stream.sendStall
         if (bound == null) {
             stream.ticker.receive()
             return null
         }
-        val woken =
-            withTimeoutOrNull(bound.timeout) {
-                stream.ticker.receive()
-                true
-            }
-        return if (woken == null) bound else null
+        // at least 1 ms: room that is there already when the time is up is taken, a timeout of 0 would not look
+        val left = (bound.timeout - (stream.loop.now() - heldSince)).coerceAtLeast(1.milliseconds)
+        withTimeoutOrNull(left) { stream.ticker.receive() } ?: return bound
+        return bound.takeIf { stream.loop.now() - heldSince >= it.timeout }
     }
 
     /**

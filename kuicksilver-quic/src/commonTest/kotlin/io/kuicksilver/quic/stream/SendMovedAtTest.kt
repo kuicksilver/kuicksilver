@@ -30,8 +30,8 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * [StreamManager.sendMovedAt]: when a stream's data last moved, for a bound on its sender's wait. Waiting for its turn, for
- * the shared buffer or for connection credit others use counts what the connection moves; waiting for credit the peer
- * does not give, or on a connection that moves nothing, does not.
+ * the shared buffer or for connection credit others use counts what the connection moves, and credit counts when it comes;
+ * waiting for credit the peer does not give, or on a connection that moves nothing, does not.
  */
 class SendMovedAtTest {
     private val buffer = PacketBuffer.of(ByteArray(FRAME + 64))
@@ -200,6 +200,70 @@ class SendMovedAtTest {
         m.give(waiting, 100)
         m.onFramesAcked(assertNotNull(m.packet()))
         assertEquals(120, m.moved(waiting))
+    }
+
+    /**
+     * A writer refused for connection credit that is spent moves with the MAX_DATA that raises it, also when another stream
+     * takes all of the new credit. A stream without credit of its own does not: that credit is not what it waits for.
+     */
+    @Test fun negative_connectionCreditThatComesMovesTheWritersThatWaitedForIt() {
+        val m = manager(maxData = 3L * FRAME, streamWindow = 1_000)
+        val first = m.stream()
+        val waiting = m.stream()
+        val held = m.stream()
+        m.onMaxStreamData(first, 1L shl 30)
+        assertEquals(1_000, m.give(held, 5_000))
+        m.onFramesAcked(assertNotNull(m.packet()))
+        assertEquals(3 * FRAME - 1_000, m.give(first, 10 * FRAME))
+        assertEquals(0, m.give(waiting, 100))
+        assertEquals(0, m.give(held, 100), "neither credit")
+        for (round in 1..3) {
+            // all the credit goes out at once, so its acknowledgments come after the last of it was sent
+            val sent = generateSequence { m.packet() }.toList()
+            m.at(100L * round)
+            sent.forEach(m::onFramesAcked)
+            assertEquals(if (round == 1) 0 else 100L * round - 50, m.moved(waiting))
+            m.at(100L * round + 50)
+            m.onMaxData((3L + round) * FRAME)
+            assertEquals(FRAME, m.give(first, 10 * FRAME))
+            assertEquals(0, m.give(waiting, 100), "another took it")
+            assertEquals(100L * round + 50, m.moved(waiting), "the peer gave credit")
+        }
+        assertEquals(0, m.moved(held), "it waits for MAX_STREAM_DATA")
+    }
+
+    /** MAX_DATA from a peer that acknowledges nothing moves nobody while credit it gave before is unused. */
+    @Test fun negative_creditOnTopOfUnusedCreditMovesNobody() {
+        val m = manager(maxData = 3L * FRAME)
+        val first = m.stream()
+        val waiting = m.stream()
+        assertEquals(3 * FRAME, m.give(first, 10 * FRAME))
+        assertEquals(0, m.give(waiting, 100))
+        assertNotNull(m.packet()) // the congestion window has no room for more
+        for (round in 1..3) {
+            m.at(100L * round)
+            m.onMaxData((3L + round) * FRAME)
+            assertEquals(FRAME, m.give(first, 10 * FRAME))
+            assertEquals(0, m.give(waiting, 100))
+            assertEquals(0, m.moved(waiting))
+        }
+    }
+
+    /** MAX_STREAM_DATA moves the writer refused at that credit, also when the connection's credit then holds it back. */
+    @Test fun creditOfItsOwnMovesAStream() {
+        val m = manager(maxData = 2_000, streamWindow = 1_000)
+        val s = m.stream()
+        val other = m.stream()
+        assertEquals(1_000, m.give(s, 5_000))
+        assertEquals(1_000, m.give(other, 1_000))
+        generateSequence { m.packet() }.toList().forEach(m::onFramesAcked)
+        m.at(60)
+        m.onMaxStreamData(s, 3_000)
+        assertEquals(0, m.give(s, 1_000), "no connection credit")
+        assertEquals(60, m.moved(s))
+        m.at(90)
+        m.onMaxStreamData(s, 4_000)
+        assertEquals(60, m.moved(s), "it waits for the connection's credit now")
     }
 
     /** What moved while a writer waited its turn stays counted when that writer gives up, without room having come for it. */

@@ -438,7 +438,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor server, HTTP/3: a response, a WebSocket or a CONNECT-UDP tunnel waits for a client that takes nothing of it no
   longer than the send-stall time HTTP/1.1 and HTTP/2 have (the longer of `http3 { idleTimeout }` and 5 minutes without
   progress): the stream is then reset with `H3_REQUEST_CANCELLED` (RFC 9114 section 4.1.1) and the call ends. The time
-  also bounds the answers the HTTP/3 layer makes itself; any progress starts it again.
+  also bounds the answers the HTTP/3 layer makes itself; any progress starts it again. The time a response waits for its
+  turn behind others the client takes (RFC 9218 section 10), or for the send buffer or the connection credit they use, is
+  not counted, as over HTTP/2; credit the client raises once it is spent is progress.
 - Ktor server, HTTP/3: `respondBytesWriter`, `respondOutputStream` and other written content do not run for a response
   without content (to HEAD, a 204, a 304), as over HTTP/1.1 and HTTP/2: the response ends after its head.
 - Ktor server, HTTP/3 and HTTP/1.1: the memory a `respondBytes` holds besides the application's array is bounded: the

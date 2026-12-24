@@ -18,6 +18,7 @@ import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.quic.clockForTest
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsIdentity
@@ -211,7 +212,8 @@ internal class QuicPair private constructor(
     companion object {
         /**
          * [df]: the sockets set Don't Fragment, so DPLPMTUD raises the path MTU above 1200 (the network has no limit).
-         * [dispatcher]: both endpoints' loops run on it (a test's, whose virtual time their waits then take).
+         * [dispatcher]: both endpoints' loops run on it (a test's, whose virtual time their waits then take). [clock]: the
+         * time they read, in nanoseconds, the same virtual one.
          */
         suspend fun open(
             serverQuic: QuicConfig = QuicConfig.Default,
@@ -219,6 +221,7 @@ internal class QuicPair private constructor(
             serverQlog: io.kuicksilver.quic.QlogSink? = null,
             clientQlog: io.kuicksilver.quic.QlogSink? = null,
             dispatcher: kotlinx.coroutines.CoroutineDispatcher? = null,
+            clock: (() -> Long)? = null,
         ): QuicPair {
             val net = MemoryNet()
             val caps = if (df) IoCapabilities(false, false, 1, false, true, 1) else IoCapabilities.Portable
@@ -254,6 +257,7 @@ internal class QuicPair private constructor(
                             observability { qlog = clientQlog }
                         }.build(),
                 )
+            clock?.let { listOf(server, client).forEach { e -> e.clockForTest(it) } }
             return QuicPair(server, client, net)
         }
     }

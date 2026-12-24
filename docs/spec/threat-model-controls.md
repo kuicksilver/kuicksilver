@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>157 controls in 55 test classes</summary>
+<details><summary>161 controls in 56 test classes</summary>
 
 - `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`, `negative_limitRefusalsAreRateLimited`, `negative_theHardLimitsRefuseStatelessly`, `negative_theLastPlacesKeepThePolicysRefusal`, `negative_unvalidatedHandshakesGiveTheirPlacesBack`, `negative_unvalidatedHandshakesNeverFillALimit`
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
@@ -71,6 +71,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `RetiredFinalSizesTest`: `negative_keepsNoMoreThanItsBoundAndForgetsTheOldestFirst`, `negative_removedStreamsAreForgottenAndTheRestKeepTheirAge`, `negative_removingEverythingLeavesAnEmptyRecordThatStillWorks`
 - `SendReleasedTest`: `negative_anUnreadStreamHoldsNothingPastItsCredit`
 - `SendStallTest`: `negative_aCancelledWriteIsNotTimedAnyMore`, `negative_aResponseHeadTheClientTakesNothingOfEndsAtTheBound`, `negative_aTunnelTheClientTakesNothingOfEndsAtTheBound`, `negative_anAnswerOfThisLayerEndsAtTheBound`, `negative_anInterimResponseTheClientTakesNothingOfEndsAtTheBound`, `negative_contentTheClientTakesNothingOfEndsAtTheBound`, `negative_trailersTheClientTakesNothingOfEndAtTheBound`
+- `SendTurnTest`: `negative_aClientThatIsGoneStallsEveryResponse`, `negative_aResponseTheClientDoesNotReadIsStalledWhileOthersMove`, `negative_cancelledRequestsDoNotKeepAStalledResponseWaiting`, `negative_streamsWithoutConnectionCreditAreStalled`
 - `SentPacketsTest`: `negative_appendingIsAmortizedConstantWork`
 - `ServerH3CallLifecycleTest`: `negative_clientThatOnlyPingsGetsGoAwayWhenIdle`
 - `ServerH3ContentTest`: `negative_aWriterDoesNotRunForAResponseWithoutContent`
@@ -603,7 +604,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-21"></a>3.21 TCP peers that read slowly or not at all (JVM and Android)
 
-<details><summary>28 controls in 16 test classes</summary>
+<details><summary>29 controls in 16 test classes</summary>
 
 - `ClientH2WebSocketTest`: `negative_clientWriterIsHeldAtTheWindowAndTheLead`, `negative_closeWaitIsBoundedWhenTheServerNeverOpensTheWindow`, `negative_closeWaitIsBoundedWithALastFrameBeyondTheLead`, `negative_ownCloseIsBoundedBehindALastFrameBeyondTheLead`, `negative_ownCloseIsBoundedWhenTheServerNeverAnswers`
 - `ClientH3ParallelUploadTest`: `negative_uploadsOnAConnectionThatStopsTimeOut`
@@ -616,7 +617,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H2SendTurnTest`: `negative_aConnectionThatTakesNothingStallsEveryStream`, `negative_aQueuedFrameWithoutWindowIsStalledWhileOthersMove`, `negative_aStreamWithoutWindowIsStalledWhileOthersMove`, `negative_failingStreamsDoNotKeepAStalledBodyWaiting`
 - `H2StreamOutputTest`: `negative_writerIsHeldAtTheLimit`
 - `InactivityTest`: `negative_stalledSenderTimesOut`
-- `SendMovedAtTest`: `negative_aFrameWithoutWindowDoesNotMove`, `negative_aSilentPeerMovesNoWaitingStream`, `negative_aStreamWithoutCreditDoesNotMoveWithTheOthers`, `negative_connectionCreditThatIsGoneIsNoTurn`
+- `SendMovedAtTest`: `negative_aFrameWithoutWindowDoesNotMove`, `negative_aSilentPeerMovesNoWaitingStream`, `negative_aStreamWithoutCreditDoesNotMoveWithTheOthers`, `negative_connectionCreditThatIsGoneIsNoTurn`, `negative_creditOnTopOfUnusedCreditMovesNobody`
 - `ServerWebSocketH2Test`: `negative_clientThatStopsReadingStallsTheServerUntilTheDeadline`
 - `TcpSocketContractTest`: `negative_aCloseIsBoundedWhileThePeerDoesNotRead`, `negative_aConnectedSocketsCloseIsBoundedByDefault`
 - `TlsCancelInputTest`: `negative_aClientStopsDroppingPastTheBound`
