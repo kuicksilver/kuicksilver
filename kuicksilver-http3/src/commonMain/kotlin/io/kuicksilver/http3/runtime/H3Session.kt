@@ -694,6 +694,10 @@ internal class H3Session(
     @Volatile
     var goAwaySentId: Long? = null
         internal set
+
+    /** The final GOAWAY is on the control stream: a close need not send it ([onClosing]). */
+    @Volatile
+    internal var finalGoAwayWritten = false
     var maxRequestId = -1L // server: highest client stream id seen
 
     // server: accepted requests whose response has not ended (and request streams whose HEADERS are still being read)
@@ -1362,7 +1366,8 @@ internal class H3Session(
      * first send a GOAWAY frame (Section 5.2) so that both endpoints can reliably determine whether previously sent frames have
      * been processed". For every H3_NO_ERROR close of this side, whoever asks for it (the session, the application, the
      * endpoint), unless the final GOAWAY of [goAway] went before; an error close is none that section 5.2 calls graceful.
-     * A server names the first request it never saw, which none of its ids can pass; a client takes no push. On the
+     * A server names the first request it never saw, or the id [goAway] chose and had no time to send: from there on
+     * requests are rejected, and the ids sent never grow (section 5.2). A client takes no push. On the
      * endpoint's loop: it reads what the dispatcher publishes and changes nothing (the session is closed with it).
      */
     override fun onClosing(
@@ -1371,8 +1376,9 @@ internal class H3Session(
         send: (QuicStream, ByteArray) -> Boolean,
     ) {
         val control = openControl
-        if (code != Http3ErrorCode.NO_ERROR || goAwaySentId != null || control == null) return
-        val payload = ControlFrames.goAwayPayload(if (isServer) firstUnseenBidi else 0)
+        if (code != Http3ErrorCode.NO_ERROR || finalGoAwayWritten || control == null) return
+        val id = if (isServer) minOf(firstUnseenBidi, goAwaySentId ?: firstUnseenBidi) else 0
+        val payload = ControlFrames.goAwayPayload(id)
         if (send(control, FrameHeaders.frame(FrameType.GOAWAY, payload))) {
             qlog {
                 it.frameCreated(control.id, FrameType.GOAWAY, payload.size.toLong(), it.controlFrame(FrameType.GOAWAY, payload))

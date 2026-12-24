@@ -25,6 +25,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.yield
 import kotlinx.io.readByteArray
 import kotlin.test.BeforeTest
@@ -151,6 +152,31 @@ class CloseGoAwayTest {
         assertEquals(listOf((1L shl 62) - 4, 4L), ids)
         assertNoError(end)
     }
+
+    /** A close that finds the final GOAWAY chosen but not sent (its write waits for the stream) tells it instead. */
+    @Test fun negative_aCloseDuringGoAwayTellsTheFinalId() =
+        h3Test {
+            QuicPair.open().useScoped { q ->
+                val (c, s) = q.connect()
+                val server = Http3Connection.server(s)
+                val raw = RawPeer(c)
+                raw.openControl()
+                val control = controlOf(c)
+                request(raw, c)
+                server.acceptRequest()
+                server.awaitControlOpen()
+                val round = launch { runCatching { server.goAway() } }
+                while (control.readControlFrame().first != FrameType.GOAWAY) continue // the first, for any request
+                server.session.controlLock.withLock {
+                    awaitCondition("the final id chosen") { server.session.goAwaySentId != null }
+                    server.close(Http3ErrorCode.NO_ERROR, "")
+                }
+                val (ids, end) = goAwaysUntilTheEnd(c, control)
+                assertEquals(listOf(4L), ids)
+                assertNoError(end)
+                round.join()
+            }
+        }
 
     /** A client sends push ID 0: it takes no push. */
     @Test fun negative_aClientsCloseSendsItsGoAway() =

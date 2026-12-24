@@ -260,8 +260,8 @@ again on a new connection (the Ktor engine does that by itself). Once the reques
 `Http3Connection.close()` and `Http3Endpoint.close()` end a connection, or every one, at once with `H3_NO_ERROR` (a QUIC
 endpoint's `close()` sends application code 0, which HTTP/3 does not define). The packet that closes it carries a GOAWAY as
 well (0.3.0), which says which requests were taken: a client may send the others again. Requests under way are cut;
-`Http3Endpoint.shutdown(grace)` is the graceful way: it sends GOAWAY on every live connection, also on one that `accept()` returns meanwhile, refuses new clients, and closes what is
-left at the end of the grace.
+`Http3Endpoint.shutdown(grace)` is the graceful way: it sends GOAWAY on every live connection, also on one that `accept()`
+returns meanwhile, refuses new clients, and closes what is left at the end of the grace.
 
 A peer that keeps sending frames nobody needs (unknown frames on the control stream or on a request stream; reserved
 GREASE frames and empty DATA frames beyond the first 8 of a stream, the control stream included;

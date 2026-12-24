@@ -955,6 +955,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.aC
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.anErrorCloseCarriesNoGoAway
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aClientsCloseSendsItsGoAway
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aClientsIdleCloseSendsItsGoAway
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aCloseDuringGoAwayTellsTheFinalId
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aCloseNeverWaitsForCreditNorCutsAFrame
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aCloseTwiceTellsItOnce
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aCloseWhoseCallerIsCancelledStillTellsIt

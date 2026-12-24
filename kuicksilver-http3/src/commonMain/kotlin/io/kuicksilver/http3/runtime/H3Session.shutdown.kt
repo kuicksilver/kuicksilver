@@ -91,7 +91,7 @@ private suspend fun H3Session.goAwayConfined() {
         goAwayPhase = 2
         goAwaySentId = 0
         goAwaySeen.complete(Unit)
-        sendGoAway(0)
+        if (sendGoAway(0)) finalGoAwayWritten = true
         return
     }
     goAwayPhase = 1
@@ -101,6 +101,7 @@ private suspend fun H3Session.goAwayConfined() {
     goAwayPhase = 2
     goAwaySentId = id
     if (!sendGoAway(id)) return
+    finalGoAwayWritten = true
     // a request below the GOAWAY id whose HEADERS never complete must not hold the connection open forever
     scope.launch {
         delay(headerDeadlineAfterGoAway)

@@ -592,12 +592,11 @@ that binds and connects the address `getaddrinfo` returned. So on every platform
   threads the sockets run on (threat model 3.21). An address literal is never looked up.
 
 HTTP/3 uses the accelerated `ksl` UDP socket, which carries the full address on every platform (the Ktor client's endpoint
-is dual-stack, ADR-0006). The portable Kotlin/Native UDP socket (`IoPreference.Portable`, or a sandbox that refuses the
-accelerated one) still uses `ktor-network`: it refuses to bind a specific IPv6 address (`UnsupportedOperationException`)
-and to send to an IPv6 address (`IOException`), for the same reason. Tests:
+is dual-stack, ADR-0006). Kotlin/Native has no other UDP socket for QUIC: where a sandbox refuses this one, calls go over
+TCP. Tests:
 `ServerH1Test.negative_ipv6ConnectorListensOnItsAddressOnly`,
 `ClientH1Test.negative_h1ToIpv6LiteralReachesThatAddressOnly`, `ClientH1Test.plainHttpToIpv6Literal`,
-`ClientH3Test.h1ToIpv6Loopback`, `TcpSocketsTest`, `KtorDatagramIoTest`.
+`ClientH3Test.h1ToIpv6Loopback`, `TcpSocketsTest`.
 
 ## Ktor client engine
 
@@ -7261,9 +7260,9 @@ search for 60 s
 
 #### The accelerated socket is not used
 
-The accelerated `ksl` socket brings batching, ECN, DF (so PMTUD) and, on Linux, GSO/GRO. When it cannot open, the
-endpoint uses the portable socket (NIO on the JVM, `ktor-network` on Kotlin/Native): MTU 1200, no ECN marks read, one
-datagram per call.
+The accelerated `ksl` socket brings batching, ECN, DF (so PMTUD) and, on Linux, GSO/GRO. When it cannot open, an endpoint
+on the JVM or Android uses the portable NIO socket: MTU 1200, no ECN marks read, one datagram per call. Kotlin/Native has
+no such second socket: QUIC is not used there ([below](#quic-is-not-used-dontfragmentunavailable)).
 
 - When a bind of the accelerated socket is refused, the logger says once per process at `Warn`: "accelerated UDP socket
   refused on <address> (<reason>); using the portable socket". The reason is the failing system call and its error
@@ -8352,10 +8351,10 @@ USO/URO and ECN where the Windows version grants them (`io.capabilities` tells),
 `0.0.0.0` falls back to an IPv4 socket). That goes for a server's endpoint too: `QuicEndpoint.bind` and `Http3Endpoint.bind`
 on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
 ([Ktor server engine](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md)).
-With `IoPreference.Portable`, or where `ksl` cannot open its socket, the portable socket is used (NIO on the JVM,
-`ktor-network` on Native); `io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per
-path. A QUIC server on Kotlin/Native needs the accelerated socket (Linux, Apple, Windows): without it `bind` with a `server` throws
-`UnsupportedOperationException`, since the portable Native socket is client-only (ADR-0006). Socket buffer sizes, GSO
+With `IoPreference.Portable`, or where `ksl` cannot open its socket, the JVM and Android use the portable NIO socket;
+`io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per path. Kotlin/Native needs the
+accelerated socket (Linux, Apple, Windows): without it `bind` throws `QuicException.DontFragmentUnavailable`, and with a
+`server` `UnsupportedOperationException`, since `ktor-network`'s socket there cannot set Don't Fragment (ADR-0006). Socket buffer sizes, GSO
 and GRO on a server host: [Deploying the HTTP/3 server: The host](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/deployment.md#the-host).
 
 ```kotlin
@@ -10500,8 +10499,8 @@ again on a new connection (the Ktor engine does that by itself). Once the reques
 `Http3Connection.close()` and `Http3Endpoint.close()` end a connection, or every one, at once with `H3_NO_ERROR` (a QUIC
 endpoint's `close()` sends application code 0, which HTTP/3 does not define). The packet that closes it carries a GOAWAY as
 well (0.3.0), which says which requests were taken: a client may send the others again. Requests under way are cut;
-`Http3Endpoint.shutdown(grace)` is the graceful way: it sends GOAWAY on every live connection, also on one that `accept()` returns meanwhile, refuses new clients, and closes what is
-left at the end of the grace.
+`Http3Endpoint.shutdown(grace)` is the graceful way: it sends GOAWAY on every live connection, also on one that `accept()`
+returns meanwhile, refuses new clients, and closes what is left at the end of the grace.
 
 A peer that keeps sending frames nobody needs (unknown frames on the control stream or on a request stream; reserved
 GREASE frames and empty DATA frames beyond the first 8 of a stream, the control stream included;
