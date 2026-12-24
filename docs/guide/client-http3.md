@@ -315,7 +315,8 @@ calls use HTTP/3 again. Per request:
 
 - a request that may be repeated — an idempotent method (RFC 9110 section 9.2.2: GET, HEAD, OPTIONS, PUT, DELETE,
   TRACE), a body that can be sent again (bytes, a writer, none), and no response yet — goes over TCP at once
-  (`fallback = QuicStalled`, the `fallback` event with a `QuicStalledException`, at most one `altSvcMarkedBroken` per stalled connection);
+  (`fallback = QuicStalled`, the `fallback` event with a `QuicStalledException`, or the `retry` event with it for a request
+  sent on a connection that was open already, at most one `altSvcMarkedBroken` per stalled connection);
   a request that waited for the handshake, or was handed the connection as it stalled, was never sent and goes over
   TCP whatever its method;
 - any other (a POST, a streamed body) and a response body under way wait on: a short outage (a handover between radio

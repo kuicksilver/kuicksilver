@@ -346,6 +346,62 @@ class ClientH3ConnectionReuseTest {
         }
 
     /**
+     * A setup that gives way to an older connection to the same address answers for that connection's network, to the call
+     * that set it up and to one that joined it: its own began after the network changed.
+     */
+    @Test fun negative_aKeptConnectionAnswersForItsOwnNetwork() =
+        h3Test {
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
+                    connectTimeout = 30.seconds
+                }).use { c ->
+                    val h3 = (c.engine as KuicksilverEngine).h3
+                    val setups = kotlin.concurrent.atomics.AtomicInt(0)
+                    val secondStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    val firstDone = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    val joined = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    h3.beforeSetupForTest = {
+                        if (setups.addAndFetch(1) == 1) {
+                            h3.networkEpoch++ // the network changes under the first setup, before the second begins
+                            secondStarted.await()
+                        } else {
+                            secondStarted.complete(Unit)
+                            firstDone.await()
+                            joined.await()
+                        }
+                    }
+                    val data =
+                        io.ktor.client.request
+                            .HttpRequestBuilder()
+                            .apply { url("https://server.test:$port/") }
+                            .build()
+                    val origin = H3Target("server.test", "server.test", port)
+                    val alias = H3Target("server.test", "alias.test", port)
+                    val (first, second, joiner) = List(3) { h3.newAttempt() }
+                    kotlinx.coroutines.coroutineScope {
+                        val a = async { h3.connection(origin, data, attempt = first) }
+                        while (setups.load() < 1) kotlinx.coroutines.yield()
+                        val b = async { h3.connection(alias, data, attempt = second) }
+                        while (setups.load() < 2) kotlinx.coroutines.yield()
+                        val j = async { h3.connection(alias, data, attempt = joiner) }
+                        val conn = a.await()
+                        firstDone.complete(Unit)
+                        while (h3.setupWaitersForTest.load() < 1) kotlinx.coroutines.yield()
+                        joined.complete(Unit)
+                        assertTrue(conn === b.await() && conn === j.await(), "one connection, kept")
+                    }
+                    assertEquals(0L, first.epoch, "the first")
+                    assertEquals(0L, second.epoch, "the setup that gave way")
+                    assertEquals(0L, joiner.epoch, "the call that joined it")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * A connection the server moved to its preferred address (RFC 9000 section 9.6) is compared by that address from then
      * on: a new destination of the origin resolving there shares it.
      */

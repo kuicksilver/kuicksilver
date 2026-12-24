@@ -169,6 +169,8 @@ class CloseGoAwayTest {
                 while (control.readControlFrame().first != FrameType.GOAWAY) continue // the first, for any request
                 server.session.controlLock.withLock {
                     awaitCondition("the final id chosen") { server.session.goAwaySentId != null }
+                    request(raw, c) // rejected: from the id on, so the id told stays below it
+                    awaitCondition("the later request seen") { server.session.maxRequestId == 4L }
                     server.close(Http3ErrorCode.NO_ERROR, "")
                 }
                 val (ids, end) = goAwaysUntilTheEnd(c, control)
