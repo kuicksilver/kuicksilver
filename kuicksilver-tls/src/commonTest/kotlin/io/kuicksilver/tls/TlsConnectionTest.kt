@@ -436,6 +436,9 @@ class TlsConnectionTest {
                         }
                     }
                 assertTrue(seen.isFailure, "the peer read a clean end after ${seen.getOrNull()} bytes of a failed stream")
+                val e = seen.exceptionOrNull()!!
+                val tls = generateSequence(e) { it.cause }.filterIsInstance<TlsException.Protocol>().firstOrNull()
+                assertTrue(tls?.message.orEmpty().contains("truncation"), "the peer never learned of the end: $e / cause ${e.cause}")
             } finally {
                 c.close()
                 s.close()

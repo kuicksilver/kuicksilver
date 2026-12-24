@@ -4,8 +4,12 @@
 
 package io.kuicksilver.tls
 
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -124,25 +128,63 @@ class TlsCancelInputTest {
         }
 
     /**
+     * Transports of a few KiB per direction whose server gets the ClientHello at once and what the client sends after it once
+     * [release] is complete: until then the server has no Finished and sends no ticket.
+     */
+    private class HeldClientFlight : ChannelPair() {
+        private val fromClient = BoundedPipe()
+        private val toServer = BoundedPipe()
+        private val s2c = BoundedPipe()
+        val release = CompletableDeferred<Unit>()
+        override val clientIn: ByteReadChannel get() = s2c.read
+        override val clientOut: ByteWriteChannel get() = fromClient.write
+        override val serverIn: ByteReadChannel get() = toServer.read
+        override val serverOut: ByteWriteChannel get() = s2c.write
+
+        suspend fun relay() {
+            val header = fromClient.read.readExactly(5)
+            val length = (header[3].toInt() and 0xff shl 8) or (header[4].toInt() and 0xff)
+            toServer.write.writeFully(header + fromClient.read.readExactly(length))
+            toServer.write.flush()
+            release.await()
+            val buf = ByteArray(4096)
+            while (true) {
+                val n = fromClient.read.readAvailable(buf, 0, buf.size)
+                if (n < 0) break
+                toServer.write.writeFully(buf, 0, n)
+                toServer.write.flush()
+            }
+            toServer.write.flushAndClose()
+        }
+    }
+
+    /**
      * The server's tickets (RFC 9846 section 4.7.1; six after a full TCP handshake) that came before the client's cut are
-     * still stored: the cut ends the reading, not the records the session read before it.
+     * still stored: the cut ends the reading, not the records the session read before it. The server gets the client's
+     * Finished, and with it sends the tickets, only once the client's input is cancelled: the pass that drops reads them.
      */
     @Test fun aTicketReadBeforeTheCutIsStored(): Unit =
         runBlocking {
             val cache = caches.new()
-            val (cd, sd) = connect(TcpFixtures.client(), TcpFixtures.server(), BoundedChannelPair(), cache)
-            val client = withTimeout(20.seconds) { cd.await() }
-            val server = withTimeout(20.seconds) { sd.await() }
+            val pair = HeldClientFlight()
+            val relay = launch(Dispatchers.Default) { runCatching { pair.relay() } }
+            val (cd, sd) = connect(TcpFixtures.client(), TcpFixtures.server(), pair, cache)
             try {
+                val client = withTimeout(20.seconds) { cd.await() }
+                assertEquals(0, cache.size(), "tickets before the server had the client's Finished")
                 client.cancelInput(kotlinx.io.IOException("the test reads no more"))
+                pair.release.complete(Unit)
+                val server = withTimeout(20.seconds) { sd.await() }
                 val sent = async(Dispatchers.Default) { server.writeBytes(64 shl 20) }
                 withTimeout(30.seconds) { client.shutdown(drainTimeout = 30.seconds) }
                 assertTrue(client.droppedInputForTest > TlsConnection.INPUT_DROP_LIMIT, "the client was cut past its bound")
-                assertTrue(cache.size() > 0, "no ticket of the server was stored before the cut")
+                assertEquals(6, cache.size(), "the server's tickets stored before the cut")
                 sent.cancelAndJoin()
             } finally {
-                server.close()
-                client.close()
+                pair.release.complete(Unit)
+                sd.closeIfMade()
+                cd.closeIfMade()
+                relay.cancelAndJoin()
             }
         }
 }
