@@ -233,10 +233,18 @@ internal class CountedOutput(
 
     override fun cancel(cause: Throwable?) {
         if (detached) return cutShort() // the handler's word that its response is not whole; the pipeline cuts it
+        if (failedWith == null && !inner.isClosedForWrite) failedWith = cause
         // a cancellation's cause kept on every runtime (keptCause, as KeptCauseWriteChannel): a response cancelled with a
         // job's own cancellation is cut, never read as ended cleanly
         inner.cancel(keptCause(cause))
     }
+
+    /**
+     * What the handler's side (the application, Ktor, the chunk encoder) failed this response with, while it was still open;
+     * null when it did not, or when the connection's writer had ended the response before.
+     */
+    @kotlin.concurrent.Volatile var failedWith: Throwable? = null
+        private set
 
     /**
      * Set by [detach] when the request's body proves malformed: from then on what the handler and its call machinery write,
@@ -292,6 +300,14 @@ internal class CountedOutput(
  * encoder's included, [CountedOutput]), so its stack trace is where the output was detached.
  */
 internal class MalformedBodyStop : CancellationException("the request body was malformed")
+
+/**
+ * Cancels a handler because the client is gone: the connection failed ([cause]). The engine's own cut of a response that failed
+ * ends the connection too, and is seen the same way ([CountedOutput.failedWith] tells them apart).
+ */
+internal class ClientGone(
+    override val cause: Throwable,
+) : CancellationException("the client is gone: ${cause.message}")
 
 /**
  * One request of an [H1Connection]: its body ([input]), its response ([output]), for an upgrade whether it happened and
@@ -840,7 +856,7 @@ private fun CoroutineScope.serveH1Requests(
         }
 
         fun cancelHandlers(cause: Throwable) {
-            handlers.cancelUnanswered(CancellationException("the client is gone: ${cause.message}", cause))
+            handlers.cancelUnanswered(ClientGone(cause))
             // after it, so that the call ends with what happened to the connection
             for (h in handlers) h.tellClosed()
         }

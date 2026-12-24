@@ -295,7 +295,7 @@ internal class H1Response(
             super.respondOutgoingContent(sent)
         } catch (cause: Throwable) {
             if (sent !is OutgoingContent.ProtocolUpgrade) failResponse(cause)
-            throw cause
+            throw ownFailureBefore(cause) ?: cause
         }
         chunkedChannel?.flushAndClose()
         chunkedJob?.join()
@@ -531,6 +531,19 @@ internal class H1Response(
         output.close(keptCause(cause))
     }
 
+    /**
+     * The failure of this response that came before [cause], a cancellation of the call for a client that is gone; null for
+     * any other [cause], and when the client went first. A response that failed ends the connection, and the pipeline, which
+     * sees the connection end, cancels the handler ([ClientGone]) maybe before the failure has reached the call: the call then
+     * ended with "the client is gone" instead of what failed its response.
+     */
+    private fun ownFailureBefore(cause: Throwable): Throwable? {
+        if (!cause.saysClientGone()) return null
+        return (output as? CountedOutput)?.failedWith?.takeUnless { it.saysClientGone() }?.let { contentFailure(it) }
+    }
+
+    private fun Throwable.saysClientGone(): Boolean = generateSequence(this) { it.cause }.take(CAUSES).any { it is ClientGone }
+
     /** The Content-Length of the head that went out ([settleContentLength]), null for none. */
     private var contentLength: Long? = null
 
@@ -617,6 +630,9 @@ internal class H1Response(
         return KeptCauseWriteChannel(chunkedOutput)
     }
 }
+
+/** How far down a failure's causes a [ClientGone] is looked for. */
+private const val CAUSES = 8
 
 /**
  * Ktor's chunk encoder ([encodeChunked]) into [output]: content that ended whole ends the response, with its last chunk
