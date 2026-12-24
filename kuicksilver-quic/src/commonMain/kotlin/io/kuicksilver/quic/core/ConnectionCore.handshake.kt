@@ -32,6 +32,7 @@ import io.kuicksilver.tls.PacketProtector
 import io.kuicksilver.tls.QuicSessionTicket
 import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsRole
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 // The handshake half of [ConnectionCore]: transport parameters, Initial keys, Retry, TLS driving, key limits, space discard,
@@ -225,29 +226,61 @@ internal fun ConnectionCore.onPeerInitialCid(cid: ConnectionId) {
 }
 
 /**
- * Server, a client Initial repeated CRYPTO data we already have: the client is waiting for our flight. RFC 9002 section
- * 6.2.3: "an endpoint MAY, for a limited number of times per connection, send a packet containing unacknowledged CRYPTO
- * data earlier than the PTO expiry, subject to the address validation limits in Section 8.1 of [QUIC-TRANSPORT]. Doing
- * so at most once for each connection is adequate to quickly recover from a single packet loss." Once per connection,
- * while the handshake runs, one packet in the Initial and one in the Handshake space take over what the oldest
- * unacknowledged packet of each carried, as a PTO probe would (RFC 9002 section 6.2.4), without the PTO's backoff: the
- * count of timeouts is not touched. The anti-amplification limit holds as for any packet (the builder's budget). With
- * the server's PTO backed off and its flight lost again, the client's retransmission was answered with an ACK alone
- * and the flight waited for the next PTO (ngtcp2 does the same on a duplicate Initial CRYPTO frame).
+ * Server, the client's newest Initial packet asked for an answer and brought nothing new: CRYPTO data repeated, or a PING alone
+ * once all its own was acknowledged. A client with Handshake keys sends Handshake packets instead (RFC 9002 section 6.2.2.1),
+ * so it lacks part of our Initial CRYPTO data, or its RTT estimate is too small. RFC 9002 section 6.2.3: "an endpoint MAY,
+ * for a limited number of times per connection, send a packet containing unacknowledged CRYPTO data earlier than the PTO
+ * expiry, subject to the address validation limits in Section 8.1 of [QUIC-TRANSPORT]."
+ *
+ * What goes is the ServerHello whole, however many packets it takes ([EARLY_INITIAL_PACKETS] at most: with a hybrid key share it
+ * takes two, and a client with half of it cannot answer in the Handshake space), and the oldest unacknowledged Handshake
+ * packet, at most [MAX_EARLY_FLIGHTS] times per connection. No probe is owed: this is no PTO expiration, so the congestion
+ * window and the pacer hold it as any data (section 7), the anti-amplification limit too, and the PTO's count and backoff are
+ * not touched. The PTO runs again from these packets (section 6.2.1), at most once per early flight.
+ *
+ * A probe that comes less than [earlyFlightInterval] after our Initial CRYPTO data last left was sent before the answer could
+ * arrive (or is the second of two sent together): it changes nothing and does not use the count up, nor does one that the
+ * window or the anti-amplification limit leaves no room to answer.
  */
 internal fun ConnectionCore.retransmitHandshakeEarly() {
-    if (handshakeRetransmittedEarly || role != TlsRole.Server || state != ConnectionState.Handshaking) return
-    for (space in EARLY_RETRANSMIT_SPACES) {
-        val i = space.ordinal
-        // nothing unacknowledged there, no keys any more, or a probe is owed already: nothing to bring forward
-        if (spaceDiscarded[i] || probePending[i] > 0 || loss.space(space).ackElicitingInFlight <= 0) continue
-        probePending[i] = 1
-        requeueForProbe(space, 1)
-        handshakeRetransmittedEarly = true
-    }
+    if (earlyFlights >= MAX_EARLY_FLIGHTS || role != TlsRole.Server || state != ConnectionState.Handshaking) return
+    val initial = loss.space(SpaceId.Initial)
+    val crypto = cryptoStreams.send[0]
+    // nothing unacknowledged there (no ServerHello yet, or no keys any more), or it is on its way out already
+    if (spaceDiscarded[SpaceId.Initial.ordinal] || initial.ackElicitingInFlight <= 0 || crypto.hasPending) return
+    if (now - initial.lastAckElicitingTime < earlyFlightInterval()) return
+    if (cc.cwnd - cc.bytesInFlight < MIN_WINDOW_DATAGRAM || amplification.budget() < MIN_WINDOW_DATAGRAM) return
+    requeueForProbe(SpaceId.Initial, EARLY_INITIAL_PACKETS)
+    if (!crypto.hasPending) return // all of it was acknowledged in another copy
+    earlyFlightCount++
+    requeueForProbe(SpaceId.Handshake, 1)
 }
 
-private val EARLY_RETRANSMIT_SPACES = arrayOf(SpaceId.Initial, SpaceId.Handshake)
+/**
+ * How long after our Initial CRYPTO data left a client's probe can be a reaction to its loss. With an RTT sample, the time after
+ * which an unacknowledged packet counts as late (RFC 9002 section 6.1.2: 9/8 of the RTT). Without one, [EARLY_FLIGHT_INTERVAL].
+ */
+private fun ConnectionCore.earlyFlightInterval(): Duration = if (rtt.hasSample) loss.lossDelay() else EARLY_FLIGHT_INTERVAL
+
+/**
+ * Early flights per connection. RFC 9002 section 6.2.3: "Doing so at most once for each connection is adequate to quickly recover
+ * from a single packet loss". Losses come in runs, and a client that assumes a shorter RTT than the path has spends one or two on
+ * probes sent before the answer could arrive (200, then 400 ms apart with quic-go): three leave one for a loss. A fourth gains
+ * nothing in simulated handshakes at 30 % loss (`HandshakeLossSeededTest`). ngtcp2 allows one, picoquic answers every such
+ * Initial until the client's address is validated, quic-go's server none.
+ */
+internal const val MAX_EARLY_FLIGHTS = 3
+
+/** The packets of Initial CRYPTO data an early flight repeats: a ServerHello takes one or two, a HelloRetryRequest before it one. */
+private const val EARLY_INITIAL_PACKETS = 3
+
+/**
+ * [earlyFlightInterval] before the first RTT sample, which a server has only once the client acknowledged something. Not the
+ * initial RTT (333 ms): a client that did take a sample probes after about 3 RTT, 100 ms on a path of 34 ms, and would be put off
+ * until its third probe. 50 ms is longer than two probes sent together (section 6.2.4) lie apart on arrival and shorter than the
+ * first probe of such a client on a path of 17 ms or more; on a shorter path its next one, twice as far, comes in time.
+ */
+internal val EARLY_FLIGHT_INTERVAL = 50.milliseconds
 
 internal fun ConnectionCore.confirmHandshake() {
     if (handshakeConfirmedAt != null || state == ConnectionState.Closing || state == ConnectionState.Draining ||

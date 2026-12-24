@@ -196,6 +196,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC server: a handshake whose packets are lost recovers sooner. When a client's Initial packet shows that it still waits for
+  the ServerHello (it repeats the ClientHello, or is a PING because the ClientHello was acknowledged), the server sends all of
+  the ServerHello again at once, both packets of it with an ML-KEM key share, up to three times per connection (RFC 9002
+  section 6.2.3). It did so once, with the first packet only and not for a PING, and then waited for its probe timeout, so
+  a client could reach its handshake timeout under heavy loss. These packets now also wait for the congestion window
+  (section 7).
 - Ktor client: `close()` does not wait for the handshake of a 0-RTT connection whose server went silent. The engine noted in the
   background whether QUIC works, and its cleanup (sockets, sessions) waited for that up to the connect timeout.
 - Ktor server: Ktor's plugins (`MicrometerMetrics`, `CallLogging`, any `ResponseSent` hook) hear once of the end of every

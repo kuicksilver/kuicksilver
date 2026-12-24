@@ -256,6 +256,7 @@
 3.7 negative_aPlantedWipeLoopIsFound
 3.6 negative_aPlatformVerifierThatThrowsIsARefusal
 3.5 negative_aPostponedValidationRunsWhenThePathIsActiveAgain
+3.1 negative_aProbeBeforeTheAnswerCanArriveBringsNothing
 3.5 negative_aProbeDoesNotEvictAValidationStillHeardFrom
 3.5 negative_aProbeOfAPathActiveAgainBeforeItsDeferredRevalidationGoesOutWithTheSwitch
 3.5 negative_aProbeOfAPathLeftWhileItWaitedFollowsItsDeferredRevalidation
@@ -296,6 +297,7 @@
 3.20 negative_aRefusedRequestIsReadBeforeTheClose
 3.16 negative_aRefusedStatelessSendDoesNotEndTheNextConnection
 3.31 negative_aRejectedRetryOfAnAwaitedConnectionIsNotRetriedAgain
+3.1 negative_aReorderedOrDuplicatedProbeBringsNothing
 3.23 negative_aRequestCancelledAfterItsHeadWentOutMayHaveBeenProcessed
 3.23 negative_aRequestCancelledBeforeItsHeadWentOutWasNotProcessed
 3.23 negative_aRequestPastItsLengthFailsTheHandlersReadWithTrailersBehindIt
@@ -549,6 +551,7 @@
 3.20.1 negative_anAnswerOutsideTheGrammarFails
 3.20 negative_anApplicationsHostFieldIsNotSent
 3.23 negative_anEarlyAnswerEndsAStreamedBody
+3.1 negative_anEarlyFlightStaysWithinTheCongestionWindow
 3.31 negative_anEarlyRequestOnARejectedRetryIsNotSentAThirdTime
 3.31 negative_anEarlyRetrySecurelyDisabledGoesOnceMoreWithEchOff
 3.20 negative_anEmptyConnectionFieldIsAccepted
@@ -1152,6 +1155,7 @@
 3.20 negative_noContentLengthWithTransferEncoding
 3.25 negative_noDefaultAlpnWithValueIsMalformed
 3.16 negative_noDontFragmentOnThePreferredSocketEndsTheConnectionThatMovedThere
+3.1 negative_noEarlyFlightWithoutBudget
 3.20 negative_noFramingFieldsOn204And304
 3.5 negative_noHandshakeMoveAfterTheHandshake
 3.25 negative_noHttpsRecordLookupForALocalhostName
@@ -1187,6 +1191,7 @@
 3.5 negative_nonceUnder4Rejected
 3.6 negative_notYetValid
 3.6a negative_not_an_ocsp_response
+3.1 negative_nothingIsBroughtForwardOnceTheServerHelloIsAcknowledged
 3.20 negative_nulInFieldValueFails
 3.20 negative_obsFoldInTrailersOnlyWhereAccepted
 3.29 negative_oddNamesAndOperatorsAreRejected
@@ -1561,7 +1566,7 @@
 3.20 negative_theFieldLinesOfAHeadAreBounded
 3.10 negative_theFinalSizeOfARetiredStreamHoldsHoweverItEnded
 3.16 negative_theFirstLostPacketAcknowledgedAfterAllDisprovesTheBlackHole
-3.1 negative_theFlightIsBroughtForwardOnlyOnce
+3.1 negative_theFlightIsBroughtForwardAtMostThreeTimes
 3.6 negative_theHandshakeDeadlineDoesNotWaitForTheVerifier
 3.2 negative_theHardLimitsRefuseStatelessly
 3.20.1 negative_theHeldEndIsOverWithinTwoCloseWaitsWhenTheLockStaysTaken
@@ -1590,6 +1595,7 @@
 3.23 negative_theSameReadingGivesTheSameWindow
 3.6 negative_theScopeIsLeafByDefault
 3.6 negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey
+3.1 negative_theServersPtoStillComesWhileTheClientProbes
 3.22 negative_theSocketClosesOnlyAfterTheResponseWriterStopped
 3.20 negative_theSocksTargetTakesTheConnectPathsLiterals
 3.23 negative_theStreamsOfOneRefusalMarkTheRouteOnce
@@ -1639,6 +1645,7 @@
 3.20.1 negative_twoExtensionsFieldsFailTheHandshake
 3.2 negative_twoGroupedFloodersDoNotHoldTheLoop
 3.20.1 negative_twoKeysGet400
+3.1 negative_twoProbesTogetherBringTheFlightOnce
 3.20.1 negative_twoSubprotocolsFailTheHandshake
 3.20.1 negative_twoVersionFieldsGet400
 3.16 negative_udp_df_fallback_halves_carried
