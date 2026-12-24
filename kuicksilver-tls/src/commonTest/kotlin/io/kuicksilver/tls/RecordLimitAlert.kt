@@ -63,11 +63,50 @@ internal fun recordLimitEndsWithInternalError(lowerRecordLimit: (ssl: Long, reco
     }
 
 /**
+ * The same limit where no alert can be sent (a TLS 1.2 server, whose version has no KeyUpdate either): the record the limit
+ * keeps for the end carries close_notify, and the connection counts as ended in order ([TlsConnection.abortOutput]).
+ */
+internal fun recordLimitEndsWithCloseNotify(lowerRecordLimit: (ssl: Long, records: Long) -> Unit): Unit =
+    withTls12Client { s, client, pair ->
+        s.withSslForTest { lowerRecordLimit(it, 4) }
+        for (i in 1..3) {
+            s.output.writeFully(byteArrayOf(i.toByte()), 0, 1)
+            s.output.flush()
+            assertEquals(i.toByte(), withTimeout(10.seconds) { rawReadByte(client, pair.clientIn) }, "record $i under the keys")
+        }
+        runCatching {
+            s.output.writeFully(byteArrayOf(4), 0, 1)
+            s.output.flush()
+        }
+        assertEquals(null, withTimeout(10.seconds) { rawReadByte(client, pair.clientIn) }, "close_notify behind the last record")
+        assertTrue(s.abortOutput(IOException("the stream failed at the record limit")), "the session counts as ended")
+        assertFalse(s.alertSent)
+    }
+
+/**
  * RFC 9325 section 4.4: "When a sender is approaching CL, the implementation SHOULD initiate a new handshake". A TLS 1.2
  * session cannot replace its keys, so [TlsConnection.recordLimitNear] completes while an eighth of the records is left, for
  * the protocol above to move to a new connection, and what is written after it still goes out.
  */
 internal fun recordLimitNearIsToldBeforeTheLimit(lowerRecordLimit: (ssl: Long, records: Long) -> Unit): Unit =
+    withTls12Client { s, client, pair ->
+        s.withSslForTest { lowerRecordLimit(it, 80) }
+
+        // one record a byte: the raw client has decrypted it before the next one is written
+        suspend fun record(value: Int) {
+            s.output.writeFully(byteArrayOf(value.toByte()), 0, 1)
+            s.output.flush()
+            assertEquals(value.toByte(), withTimeout(10.seconds) { rawReadByte(client, pair.clientIn) }, "record $value")
+        }
+        for (i in 1..60) record(i)
+        assertFalse(s.recordLimitNear.isCompleted, "a quarter of the records is left")
+        for (i in 61..75) record(i)
+        withTimeout(10.seconds) { s.recordLimitNear.join() }
+        for (i in 76..78) record(i)
+    }
+
+/** A server and a raw client held to TLS 1.2, connected. */
+private fun withTls12Client(block: suspend (TlsConnection, Long, ChannelPair) -> Unit): Unit =
     runBlocking {
         KslLoader.ensureLoaded()
         val pair = ChannelPair()
@@ -86,19 +125,7 @@ internal fun recordLimitNearIsToldBeforeTheLimit(lowerRecordLimit: (ssl: Long, r
                 val s = withTimeout(10.seconds) { accepted.await() }
                 try {
                     assertEquals(TlsVersion.Tls12, s.protocolVersion)
-                    s.withSslForTest { lowerRecordLimit(it, 80) }
-
-                    // one record a byte: the raw client has decrypted it before the next one is written
-                    suspend fun record(value: Int) {
-                        s.output.writeFully(byteArrayOf(value.toByte()), 0, 1)
-                        s.output.flush()
-                        assertEquals(value.toByte(), withTimeout(10.seconds) { rawReadByte(ssl, pair.clientIn) }, "record $value")
-                    }
-                    for (i in 1..60) record(i)
-                    assertFalse(s.recordLimitNear.isCompleted, "a quarter of the records is left")
-                    for (i in 61..75) record(i)
-                    withTimeout(10.seconds) { s.recordLimitNear.join() }
-                    for (i in 76..78) record(i)
+                    block(s, ssl, pair)
                 } finally {
                     s.close()
                 }
@@ -110,15 +137,17 @@ internal fun recordLimitNearIsToldBeforeTheLimit(lowerRecordLimit: (ssl: Long, r
         }
     }
 
+/** The next byte the server sent; null at its close_notify. */
 private suspend fun rawReadByte(
     ssl: Long,
     input: io.ktor.utils.io.ByteReadChannel,
-): Byte {
+): Byte? {
     val buf = ByteArray(4096)
     val plain = ByteArray(1)
     while (true) {
         val n = Ksl.tcpRead(ssl, plain, 0, 1)
         if (n == 1) return plain[0]
+        if (n == -KslConst.EOF) return null
         check(n == -KslConst.WANT_READ) { "tcpRead answered $n" }
         val got = input.readAvailable(buf, 0, buf.size)
         check(got >= 0) { "the server ended the connection" }

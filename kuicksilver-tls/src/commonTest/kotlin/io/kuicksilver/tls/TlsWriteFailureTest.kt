@@ -148,6 +148,7 @@ class TlsWriteFailureTest {
         withPair { c, _ ->
             c.output.cancel(CancellationException("the stream was cut", CancellationException("job")))
             tlsFailureOf { c.input.awaitContent() }
+            assertTrue(c.abortOutput(broken), "close_notify left")
         }
 
     /** The same during the handshake: a [TlsException], not a cancellation the caller did not have. */
@@ -330,7 +331,7 @@ class TlsWriteFailureTest {
             c.assertRefusedWith(80)
         }
 
-    /** The same on a TLS 1.3 client, whose session ends without an alert: it reads what the transport holds, then the failure. */
+    /** The same on a TLS 1.3 client, which ends with close_notify: that closes its own direction, and it reads what the transport holds. */
     @Test fun aClientsOutputCancelledUnderHeldInputReadsWhatIsHeld() =
         withPair { c, s ->
             val sent = fill(s)
@@ -338,6 +339,7 @@ class TlsWriteFailureTest {
             val (got, e) = readToTheFailure(c, sent)
             assertTrue(e.hasCause(broken), "after $got bytes: $e")
             assertEquals(sent.size, got)
+            assertTrue(c.abortOutput(broken), "close_notify left")
         }
 
     /** A transport output whose flush waits and then fails with [failure], once [held]. */
@@ -349,12 +351,41 @@ class TlsWriteFailureTest {
         val waiting = CompletableDeferred<Unit>()
         val failure = CompletableDeferred<Throwable>()
 
+        /** A flush that waited was cancelled: its session gave up on the transport. */
+        @Volatile var givenUp = false
+
         override suspend fun flush() {
             if (held) {
                 waiting.complete(Unit)
-                throw failure.await()
+                try {
+                    throw failure.await()
+                } catch (e: CancellationException) {
+                    givenUp = true
+                    throw e
+                }
             }
             inner.flush()
+        }
+    }
+
+    /** A transport that takes nothing: a TLS 1.3 client's close_notify does not leave, and the abort says so at its bound. */
+    @Test fun negative_aFailedOutputOverAFullTransportIsBounded() {
+        val pair =
+            object : ChannelPair() {
+                val out = FailingOutput(super.clientOut)
+                override val clientOut: ByteWriteChannel get() = out
+            }
+        withPair(pair) { c, _ ->
+            pair.out.held = true
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { runCatching { c.input.awaitContent() } }
+            runTest {
+                assertEquals(false, c.abortOutput(broken, 1.seconds))
+                assertEquals(1_000, testScheduler.currentTime, "the abort waits its bound")
+            }
+            assertEquals(false, c.mayEndTransport, "a FIN would follow neither an alert nor close_notify")
+            assertTrue(assertIs<Throwable>(withTimeout(10.seconds) { waiting.await() }.exceptionOrNull()).hasCause(broken))
+            assertEquals(false, pair.out.givenUp, "the input waited for the transport")
+            pair.out.failure.complete(broken)
         }
     }
 

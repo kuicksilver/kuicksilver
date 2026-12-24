@@ -29,6 +29,12 @@ class RecordLimitAlertJvmTest {
         recordLimitEndsWithInternalError(KslTestHooks::setRecordLimit)
     }
 
+    @Test fun negative_aTls12ServerAtItsRecordLimitEndsWithCloseNotify() {
+        assumeTrue(!System.getProperty("os.name").lowercase().contains("win"), "no native test hooks on Windows hosts")
+        assertNotNull(KslTestHooks.path, "native test hooks missing (tools/build-test-hooks.sh)")
+        recordLimitEndsWithCloseNotify(KslTestHooks::setRecordLimit)
+    }
+
     @Test fun aTls12SessionTellsThatItsRecordLimitIsNear() {
         assumeTrue(!System.getProperty("os.name").lowercase().contains("win"), "no native test hooks on Windows hosts")
         assertNotNull(KslTestHooks.path, "native test hooks missing (tools/build-test-hooks.sh)")

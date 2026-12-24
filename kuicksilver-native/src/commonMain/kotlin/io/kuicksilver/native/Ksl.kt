@@ -354,15 +354,16 @@ public expect object Ksl {
     /**
      * `ksl_tcp_shutdown`: OK or WANT_READ once close_notify is queued (a queued KeyUpdate or ticket goes out before it),
      * WANT_WRITE when it found no room (drain, then again), WANT_PEER when a handshake message of the peer has arrived only
-     * in part (again once more ciphertext was fed and read).
+     * in part (again once more ciphertext was fed and read). Also for a session that [tcpAbort] or its keys' record limit ended
+     * without an alert; any other failed session sends none.
      */
     public fun tcpShutdown(ssl: Long): Int
 
     /**
      * `ksl_tcp_abort_with`: fails the session with the fatal [alert] (internal_error unless told otherwise) instead of
-     * close_notify. True when the alert is
-     * queued (drain it with [tcpDrain]); false when OpenSSL can send none for this role and version (a TLS 1.3 client, a TLS
-     * 1.2 server) or the session is not established. The session takes no more data either way.
+     * close_notify. True when the alert is queued (drain it with [tcpDrain]); false when OpenSSL can send none for this role and
+     * version (a TLS 1.3 client, a TLS 1.2 server: [tcpShutdown] then sends close_notify) or the session is not established.
+     * The session takes no more data either way.
      */
     public fun tcpAbort(
         ssl: Long,
