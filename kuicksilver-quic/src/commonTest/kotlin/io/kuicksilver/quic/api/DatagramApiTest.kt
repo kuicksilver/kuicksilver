@@ -247,7 +247,8 @@ class DatagramApiTest {
             for (i in 1..3) c.sendDatagram(payload(i), DatagramPolicy.Reject)
             while (withContext(runtime.loopDispatcherForTest) { runtime.core.datagramQueue.size } < 3) kotlinx.coroutines.yield()
             val pumping = launch(start = CoroutineStart.UNDISPATCHED) { pump.runAll() }
-            for (i in 1..3) assertEquals(i, got.receive())
+            // in no order between the two: the second may have its datagram before the first, back from the loop, goes on
+            assertEquals(setOf(1, 2, 3), List(3) { got.receive() }.toSet())
             pumping.cancel()
             c.close()
             s.close()
