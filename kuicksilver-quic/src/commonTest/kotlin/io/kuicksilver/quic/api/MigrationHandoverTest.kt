@@ -333,21 +333,32 @@ class MigrationHandoverTest {
             }
         }
 
-    /** The connection ends after each number of steps a migration takes: it fails with the reason or it moved, and never hangs. */
+    /**
+     * The connection ends after each number of steps a migration takes: it fails with the reason or it moved, and never hangs. A
+     * wait whose event came first is no step (see [cancelledAfterEachStep]), so this goes on until one round had four of them.
+     */
     @Test fun negative_aConnectionThatEndsAtAnyPointOfAMigrationEndsTheCall() =
         runBlocking {
             ApiPair.open(serverQuic = anyAddress).use { p ->
                 withTimeout(20.seconds) {
                     val loop = p.client as EndpointLoop
+                    var sockets = 0
                     var steps = 1
                     while (true) {
                         val (c, _) = p.connect(shortValidation)
                         awaitSpareConnectionId(c)
                         val d = StepDispatcher()
-                        val io = p.net.open(addr(steps))
+                        val io = p.net.open(addr(++sockets))
                         val job = CoroutineScope(Job() + d).async { runCatching { c.migrate(io) } }
                         repeat(steps) { if (!job.isCompleted) d.step() }
-                        if (job.isCompleted) break
+                        if (job.isCompleted) {
+                            job.await().getOrThrow() // nothing ended this connection: it moved
+                            c.close()
+                            awaitRetired(loop)
+                            if (steps >= 4) break
+                            steps = 1
+                            continue
+                        }
                         val resumed = d.held()
                         c.close(7, "done")
                         awaitRetired(loop)
@@ -359,7 +370,6 @@ class MigrationHandoverTest {
                         assertTrue(io.closed, "after $steps steps")
                         steps++
                     }
-                    assertTrue(steps >= 4, "$steps")
                 }
             }
         }

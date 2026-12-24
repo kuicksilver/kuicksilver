@@ -34,8 +34,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.atomics.update
@@ -323,6 +325,102 @@ class ServerH1ClientGoneTest {
                     }
                 }
             }
+        }
+
+    /** GET /stream of a TLS client, answered by [answer], until `requestEnded`; [then] runs once the client has read "first". */
+    private suspend fun causeOfStream(
+        answer: suspend (ApplicationCall) -> Unit,
+        then: suspend (Conn) -> Unit,
+    ): List<Throwable> {
+        val ended = Ended()
+        var causes = emptyList<Throwable>()
+        server(tls = true, ended, { routing { get("/stream") { answer(call) } } }) { port ->
+            val c = Conn.open(port, tls = true)
+            try {
+                c.send("GET /stream HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                withTimeout(10.seconds) { c.readUntil("first") }
+                then(c)
+                causes = generateSequence(withTimeout(10.seconds) { ended.cause.await() }) { it.cause }.toList()
+            } finally {
+                c.close()
+            }
+        }
+        return causes
+    }
+
+    /**
+     * The engine cuts the connection of a response that failed, and cancels the call for the connection it lost: the writer
+     * here cancels its channel and returns only after that cancellation. The response had failed before, so the call ends with
+     * the writer's failure, not with a client that is gone.
+     */
+    @Test fun negative_aResponseThatFailedBeforeItsCutEndsTheCallWithItsOwnFailure() =
+        serverTest {
+            val seen = CompletableDeferred<Unit>()
+            val cancelled = CompletableDeferred<Unit>()
+            val causes =
+                causeOfStream(
+                    answer = { call ->
+                        val callsEnd = Job(call.coroutineContext.job) // ends with the call's cancellation
+                        call.respondBytesWriter {
+                            writeStringUtf8("first")
+                            flush()
+                            seen.await()
+                            cancel(CancellationException("upstream gone"))
+                            withContext(NonCancellable) { callsEnd.join() }
+                            cancelled.complete(Unit)
+                        }
+                    },
+                ) {
+                    seen.complete(Unit)
+                    withTimeout(10.seconds) { cancelled.await() }
+                }
+            assertTrue(causes.first() is kotlinx.io.IOException, "$causes")
+            assertTrue(causes.any { it.message == "upstream gone" }, "$causes")
+        }
+
+    /** The same when the cancellation meets the application as it cleans up after the failed response. */
+    @Test fun negative_aCleanupCancelledAfterAFailedResponseKeepsTheResponsesFailure() =
+        serverTest {
+            val seen = CompletableDeferred<Unit>()
+            val failure = IllegalStateException("export failed")
+            val causes =
+                causeOfStream(
+                    answer = { call ->
+                        try {
+                            call.respondBytesWriter {
+                                writeStringUtf8("first")
+                                flush()
+                                seen.await()
+                                throw failure
+                            }
+                        } finally {
+                            awaitCancellation() // a cleanup that suspends: it ends with the call's cancellation
+                        }
+                    },
+                ) { seen.complete(Unit) }
+            assertTrue(causes.any { it.message == failure.message }, "$causes")
+        }
+
+    /** A client that really left first stays the cause, whatever the writer then fails its response with. */
+    @Test fun negative_aResponseFailedAfterTheClientLeftEndsTheCallAsTheClientsLeaving() =
+        serverTest {
+            val causes =
+                causeOfStream(
+                    answer = { call ->
+                        call.respondBytesWriter {
+                            try {
+                                writeStringUtf8("first")
+                                flush()
+                                awaitCancellation()
+                            } catch (e: CancellationException) {
+                                cancel(kotlinx.io.IOException("export aborted"))
+                                throw e
+                            }
+                        }
+                    },
+                ) { it.reset() }
+            assertTrue(causes.any { it.message.orEmpty().startsWith("the client is gone") }, "$causes")
+            assertTrue(causes.none { it.message == "export aborted" }, "$causes")
         }
 
     /**

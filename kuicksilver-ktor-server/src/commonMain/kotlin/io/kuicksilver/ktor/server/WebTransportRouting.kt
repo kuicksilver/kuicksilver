@@ -171,13 +171,17 @@ internal class WebTransportUpgrade(
         // leaves once it read the close (its connection's end abandons the request) cancels that wait; the CONNECT is ended
         // in the connection's scope all the same, and the call, answered and closed cleanly, is not failed by it, as any call
         // answered before its cancellation. A session that ended otherwise (the connection lost under it, before any close)
-        // keeps the cancellation as its call's failure
+        // keeps the cancellation as its call's failure; one whose cancellation has not come yet, or never does (the client
+        // reset or stopped the CONNECT stream and its connection goes on), ends as cancelled by the session's end
         try {
             session.close()
         } catch (_: CancellationException) {
             // decided below, by how the session ended
         }
-        if (!endedCleanly(session)) currentCoroutineContext().ensureActive()
+        if (!endedCleanly(session)) {
+            currentCoroutineContext().ensureActive()
+            abruptEnd(session)?.let { throw CancellationException("the WebTransport session was cut: ${it.message}", it) }
+        }
     }
 }
 
@@ -185,6 +189,11 @@ internal class WebTransportUpgrade(
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 private fun endedCleanly(session: WebTransportSession): Boolean =
     session.closed.isCompleted && !session.closed.isCancelled && session.closed.getCompleted().cause == null
+
+/** What ended [session] abruptly; null while it is open, and after a clean end. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+private fun abruptEnd(session: WebTransportSession): Throwable? =
+    if (!session.closed.isCompleted) null else session.closed.getCompletionExceptionOrNull() ?: session.closed.getCompleted().cause
 
 /**
  * Calls [report] once when [session] says a draft-14 peer left it without flow-control credit

@@ -531,6 +531,9 @@ internal class H1Response(
         output.close(keptCause(cause))
     }
 
+    /** What the handler's side failed this response with before the pipeline cancelled the call ([CountedOutput.failedWith]). */
+    internal val failedWith: Throwable? get() = (output as? CountedOutput)?.failedWith
+
     /** The Content-Length of the head that went out ([settleContentLength]), null for none. */
     private var contentLength: Long? = null
 

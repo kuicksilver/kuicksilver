@@ -397,6 +397,43 @@ class ServerWebTransportTest {
         }
 
     /**
+     * The handler returns as soon as its session was cut, while the client's connection goes on, so nothing cancels the call:
+     * it still fails, as one whose cancellation came before the handler returned.
+     */
+    @Test fun negative_aCutSessionFailsItsCallWithoutTheCallsCancellation() =
+        h3ServerTest {
+            val ended = EndedCalls()
+            val started = CompletableDeferred<Unit>()
+            val (server, port) =
+                tlsServer({
+                    http3 { webTransport { enabled = true } }
+                    observability { eventListener = ended.listener }
+                }) {
+                    routing {
+                        webTransport("/wt") { session ->
+                            started.complete(Unit)
+                            session.closed.await()
+                        }
+                    }
+                }
+            try {
+                h3(port) { c ->
+                    c.peerSettings.filterNotNull().first()
+                    val st = rawExtendedConnect(c.quic, "webtransport-h3", "/wt", listOf("origin" to "https://server.test"))
+                    withTimeout(5.seconds) { started.await() }
+                    st.stopSending(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR)
+                    val cause = ended.await(1).single() // the client is still connected
+                    assertTrue(cause is kotlinx.coroutines.CancellationException, "requestEnded cause: $cause")
+                    val causes = generateSequence<Throwable>(cause) { it.cause }.toList()
+                    val closed = causes.filterIsInstance<io.kuicksilver.http3.WebTransportException.SessionClosed>()
+                    assertTrue(closed.isNotEmpty(), "it says how the session ended: $causes")
+                }
+            } finally {
+                server.stopSuspend(100, 1000)
+            }
+        }
+
+    /**
      * Waits until both calls of a test ended, and checks that one of them ended with the handler's exception (the call
      * phase logged it before) and the other, whose handler returned, without a cause.
      */

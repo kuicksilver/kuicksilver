@@ -13,6 +13,8 @@ import io.ktor.util.AttributeKey
 import io.ktor.util.cio.ChannelIOException
 import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.util.pipeline.execute
+import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
+import io.kuicksilver.ktor.server.contentFailure
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -55,7 +57,8 @@ internal fun EnginePipeline.installH1CallHandling() {
                 ?: context as? io.kuicksilver.ktor.server.h3.H3Call ?: return@intercept
         try {
             call.application.execute(call)
-        } catch (error: Throwable) {
+        } catch (thrown: Throwable) {
+            val error = call.ownFailureBefore(thrown) ?: thrown
             if (!currentCoroutineContext().isActive) {
                 // the call's own coroutine was cancelled under it (the client's RST_STREAM, its connection gone, the
                 // engine stopping): nobody is left to answer, and a cancellation is not a failure of the application.
@@ -100,6 +103,18 @@ internal fun EnginePipeline.installH1CallHandling() {
 }
 
 /**
+ * What failed the HTTP/1.1 response of this call before [cause], a failure that came of the cancellation for a client that is
+ * gone ([ClientGone] among its causes); null for any other [cause], and when the client went first. The engine cuts the connection for a response that failed, and the
+ * pipeline, which sees the connection end, cancels the call, maybe before the failure has got here (or while the application
+ * cleans up after it): the call then ended with "the client is gone" instead of what failed its response.
+ */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+private fun ApplicationCall.ownFailureBefore(cause: Throwable): Throwable? {
+    if (generateSequence(cause) { it.cause }.take(MAX_CAUSE_DEPTH).none { it is ClientGone }) return null
+    return (response as? H1Response)?.failedWith?.let { contentFailure(it) }
+}
+
+/**
  * The routing call of [call], which Ktor's phase hands to `handleFailure`: Ktor keeps it under its `routingCallKey`,
  * internal to Kotlin callers, whose name is "RoutingHandler" in 3.6 (docs/ktor-internal-api.md).
  */
@@ -111,7 +126,7 @@ private fun routingCallOf(call: ApplicationCall): ApplicationCall? {
 
 /**
  * What [installH1CallHandling] logged and kept as the call's failure: what the application threw once its call's
- * coroutine was cancelled, the connection's own failure (a `ChannelIOException`), or a failure after the response was
+ * coroutine was cancelled, or what had failed the response before that ([ownFailureBefore]), the connection's own failure (a `ChannelIOException`), or a failure after the response was
  * committed.
  */
 private val KeptCallFailureKey = AttributeKey<Throwable>("KuicksilverKeptCallFailure")

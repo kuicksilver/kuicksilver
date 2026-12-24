@@ -82,7 +82,8 @@ public abstract class KuicksilverServerEventListener {
      * nor is any cancellation of a WebTransport call whose handler returned and whose session ended cleanly (a
      * WT_CLOSE_SESSION or FIN from either side), whatever cancelled the engine's close (the client leaving during it, the
      * handler's own cancellation): such a call ends without a cause. One whose session ended abruptly (the connection
-     * lost, the CONNECT stream reset or stopped) keeps its cancellation as the cause.
+     * lost, the CONNECT stream reset or stopped) ends with a cancellation as the cause: the call's own, or one that
+     * carries how the session ended.
      */
     public open fun requestEnded(
         protocol: HttpProtocolVersion,
