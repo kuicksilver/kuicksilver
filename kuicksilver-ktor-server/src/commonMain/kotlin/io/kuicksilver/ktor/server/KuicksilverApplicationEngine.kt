@@ -698,6 +698,7 @@ public class KuicksilverApplicationEngine(
     internal var stopWasForcedForTest = false
 
     /** Replaces [webSocketGoodbye], so that a test's session ends long before its stop cuts it. */
+    @Volatile
     internal var webSocketGoodbyeForTest: Duration? = null
 
     /**

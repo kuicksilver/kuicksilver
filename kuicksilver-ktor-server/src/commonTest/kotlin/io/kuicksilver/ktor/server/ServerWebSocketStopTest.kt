@@ -233,17 +233,18 @@ class ServerWebSocketStopTest {
     /**
      * [block] on an open WebSocket on [path] over each protocol while its server stops with [grace] and [timeout]. The Close
      * goes 200 ms into the stop and the input ends halfway through the rest, so seconds are left for an end in order before
-     * the cut; [theCloseIsTimedFromTheStop] has the engine's own moments.
+     * the cut. With [engineTimes] the Close goes when the engine has it go.
      */
     private fun atStop(
         path: String,
         grace: Long = 8_000,
         timeout: Long = 10_000,
+        engineTimes: Boolean = false,
         block: suspend (String, Peer) -> Unit,
     ) = h3ServerTest {
         for (protocol in listOf("HTTP/1.1", "HTTP/2", "HTTP/3")) {
             val (server, port) = tlsServer { routes() }
-            server.engine.webSocketGoodbyeForTest = grace.milliseconds - 200.milliseconds
+            if (!engineTimes) server.engine.webSocketGoodbyeForTest = grace.milliseconds - 200.milliseconds
             var stopped = false
             val session: suspend (Peer) -> Unit = { peer ->
                 // the session runs before the stop: the client's Ping is answered
@@ -286,11 +287,13 @@ class ServerWebSocketStopTest {
         }
 
     /**
-     * `ApplicationEngine.stop()`'s defaults leave no time after the grace period: 500 ms both. Longer here, so that the
-     * Close has time to arrive before the cut; [theCloseGoesOutWithinTheGracePeriod] has the defaults.
+     * `ApplicationEngine.stop()`'s defaults leave no time after the grace period: 500 ms both. Longer here, which leaves the
+     * Close a second to arrive in before the cut, not 125 ms; [theCloseGoesOutWithinTheGracePeriod] has the defaults.
      */
     @Test fun aStopWithoutTimeAfterItsGracePeriodClosesTheSessionToo() =
-        atStop("/ws", grace = 4_000, timeout = 4_000) { protocol, peer -> assertEquals(goingAway, frame(peer.input), protocol) }
+        atStop("/ws", grace = 4_000, timeout = 4_000, engineTimes = true) { protocol, peer ->
+            assertEquals(goingAway, frame(peer.input), protocol)
+        }
 
     @Test fun negative_aClientThatNeverAnswersStillSeesAnEndInOrder() =
         atStop("/ws") { protocol, peer ->
