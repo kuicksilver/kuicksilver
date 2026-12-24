@@ -34,21 +34,13 @@ class ListenerRebindTest {
     /**
      * The end that closes first keeps the connection in TIME_WAIT for a while (RFC 9293 section 3.6.1). A server that
      * closed one of its connections and stopped can listen on the same port again meanwhile, as on the JVM (which sets
-     * SO_REUSEADDR on a listening socket on POSIX).
+     * SO_REUSEADDR on a listening socket on POSIX). Twice: after a listener whose port the system picked, and after one that
+     * asked for it. Linux looks at the option of the connections too, which they have from the listener that accepted them.
      */
     @Test fun aListenerTakesThePortItsClosedConnectionsStillRemember() =
         test { selector ->
-            val first = bindTcp(selector, "127.0.0.1", 0)
-            val port = first.port()
-            val client = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
-            val accepted = first.accept()
-            accepted.close() // the server's end closes first: TIME_WAIT is on its side
-            awaitDescriptorClosed(accepted)
-            assertEquals(-1, client.openReadChannel().readAvailable(ByteArray(1), 0, 1), "the client saw the server's end")
-            client.close()
-            awaitDescriptorClosed(client)
-            first.close()
-            awaitDescriptorClosed(first)
+            val port = rememberedPort(selector, 0)
+            assertEquals(port, rememberedPort(selector, port))
             val second = bindTcp(selector, "127.0.0.1", port)
             assertEquals(port, second.port())
             // and it serves
@@ -57,6 +49,25 @@ class ListenerRebindTest {
             again.close()
             second.close()
         }
+
+    /** The port of a listener on [at] that is closed, as is its one connection, by the server's end first. */
+    private suspend fun rememberedPort(
+        selector: SelectorManager,
+        at: Int,
+    ): Int {
+        val first = bindTcp(selector, "127.0.0.1", at)
+        val port = first.port()
+        val client = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+        val accepted = first.accept()
+        accepted.close() // the server's end closes first: TIME_WAIT is on its side
+        awaitDescriptorClosed(accepted)
+        assertEquals(-1, client.openReadChannel().readAvailable(ByteArray(1), 0, 1), "the client saw the server's end")
+        client.close()
+        awaitDescriptorClosed(client)
+        first.close()
+        awaitDescriptorClosed(first)
+        return port
+    }
 
     /** Two listeners never share an address and port: the second bind fails while the first listens, and works after it. */
     @Test fun negative_aSecondListenerOnTheSameAddressFails() =
