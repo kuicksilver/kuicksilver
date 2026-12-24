@@ -1,66 +1,39 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package io.kuicksilver.http2.runtime
 
-import io.ktor.utils.io.ByteChannel
-import io.kuicksilver.http2.Http2Settings
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.yield
-import kotlin.concurrent.Volatile
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
-import kotlin.test.fail
-import kotlin.time.Duration
 
 /**
- * A health check whose PING acknowledgement was read as the check's bound fired (the timeout lands on another thread after
- * the answer, before the bound's scope completed) reports a live connection: a "dead" verdict there retired a healthy one.
- * A run whose hook was not reached before the bound (a cold JVM's first PING round trip) is repeated with the bound doubled.
+ * A health check whose PING acknowledgement was read as the check's bound fired (the timeout lands after the answer, before
+ * the bound's scope completed) reports a live connection: a "dead" verdict there retired a healthy one. Virtual time: the
+ * hook, which runs in that gap, moves the clock past the bound.
  */
 class H2HealthDeadlineRaceTest {
-    @Volatile private var reached = false
-
-    @Test fun negative_aPingAnsweredAsTheBoundFiresIsALiveConnection() {
-        var bound = 200L
-        repeat(7) {
-            reached = false
-            val alive = check(bound)
-            if (reached) {
-                assertTrue(alive, "the PING was answered")
-                return
+    @Test fun negative_aPingAnsweredAsTheBoundFiresIsALiveConnection() =
+        runTest {
+            val (client, _) = h2Pair()
+            var fired = false
+            client.rt.healthAnsweredForTest = {
+                val bound = currentCoroutineContext().job
+                assertTrue(bound.isActive, "the PING was answered within the bound")
+                advanceTimeBy(BOUND_MILLIS + 1)
+                fired = bound.isCancelled
             }
-            bound *= 2
+            val alive = client.checkHealth(BOUND_MILLIS)
+            assertTrue(fired, "the bound fired after the answer")
+            assertTrue(alive, "the PING was answered")
         }
-        fail("the PING round trip never ended within ${bound / 2} ms")
+
+    private companion object {
+        const val BOUND_MILLIS = 200L
     }
-
-    private fun check(bound: Long): Boolean =
-        runBlocking {
-            val toServer = ByteChannel()
-            val toClient = ByteChannel()
-            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-            try {
-                val close = {
-                    toServer.close()
-                    toClient.close()
-                }
-                H2ServerConnection.start(toServer, toClient, Http2Settings.Default, scope, close)
-                val client = H2ClientConnection.start(toClient, toServer, Http2Settings.Default, scope, Duration.INFINITE, close)
-                client.rt.healthAnsweredForTest = {
-                    yield() // throws when the bound already fired: the run does not count
-                    reached = true
-                    val job = currentCoroutineContext().job
-                    while (!job.isCancelled) Thread.onSpinWait()
-                }
-                client.checkHealth(bound)
-            } finally {
-                scope.cancel()
-            }
-        }
 }
