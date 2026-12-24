@@ -697,6 +697,9 @@ public class KuicksilverApplicationEngine(
     @Volatile
     internal var stopWasForcedForTest = false
 
+    /** Replaces [webSocketGoodbye], so that a test's session ends long before its stop cuts it. */
+    internal var webSocketGoodbyeForTest: Duration? = null
+
     /**
      * The engine's own work: the server's job and its stop, the accept loops, the HTTP/1.1 pipelines with their deadlines, the
      * HTTP/2 connections, the dispatch of requests. A view of `Dispatchers.IO` with a limit of its own, not counted among the
@@ -759,7 +762,8 @@ public class KuicksilverApplicationEngine(
         timeoutMillis: Long,
     ) {
         stopGraceMillis = gracePeriodMillis
-        stopRequest.complete(StopRequest(gracePeriodMillis.coerceAtLeast(0).milliseconds))
+        val grace = gracePeriodMillis.coerceAtLeast(0).milliseconds
+        stopRequest.complete(StopRequest(grace, goodbye = webSocketGoodbyeForTest ?: webSocketGoodbye(grace)))
         try {
             val result =
                 withTimeoutOrNull(gracePeriodMillis) {
