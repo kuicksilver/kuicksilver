@@ -62,6 +62,12 @@ private fun engineResponseOf(call: PipelineCall) =
     call.attributes.getOrNull(io.ktor.server.engine.BaseApplicationResponse.EngineResponseAttributeKey)
 
 /**
+ * Whether a call that ends with [failure] has nobody left to answer: it was cancelled (this coroutine is the call's), or its
+ * connection failed. Asked before the engine resets the call's stream: over HTTP/2 the reset itself cancels the call.
+ */
+internal suspend fun callIsGone(failure: Throwable?): Boolean = !currentCoroutineContext().isActive || failure is IOException
+
+/**
  * Tells the plugins of the call that it is over, when Ktor did not. A plugin hears of it after the engine's send, in the
  * send pipeline ([ApplicationSendPipeline.Engine]: Ktor's `ResponseSent` hook, CallLogging's own): MicrometerMetrics lowers
  * its gauge of active requests there, CallLogging writes its line, DoubleReceive deletes its files. A call that was
@@ -71,19 +77,18 @@ private fun engineResponseOf(call: PipelineCall) =
  * The engine's call sites run this when the pipeline is over. The response is committed without a byte on the wire
  * ([PluginEndResponse.commitUnsent]), then the interceptors of that one phase run, those of the call's route among them.
  * The phases before it do not: StatusPages, compression, an application's transformations work on a response that goes
- * out, and here none does. [failure] is the call's; a response that never went out ends as [CLIENT_CLOSED_REQUEST] when the
- * call was cancelled or its connection failed, else as 500, and one whose head went out keeps its status. An interceptor
- * that fails is logged, one that does not return is given up after [wait]; neither fails the call.
+ * out, and here none does. A response that never went out ends as [CLIENT_CLOSED_REQUEST] when the call is [gone]
+ * ([callIsGone]), else as 500, and one whose head went out keeps its status. An interceptor that fails is logged, one that
+ * does not return is given up after [wait]; neither fails the call.
  */
 internal suspend fun PipelineCall.endForPlugins(
-    failure: Throwable?,
+    gone: Boolean,
     wait: Duration,
 ) {
     val response = response as? PluginEndResponse ?: return
     if (!response.pluginsWait) return
     response.pluginsWait = false
     val log = application.environment.log
-    val gone = !currentCoroutineContext().isActive || failure is IOException
     try {
         if (!response.headSent) response.commitUnsent(if (gone) CLIENT_CLOSED_REQUEST else HttpStatusCode.InternalServerError)
         // the routing call's pipeline is the application's with the interceptors of its route

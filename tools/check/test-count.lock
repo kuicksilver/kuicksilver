@@ -5298,6 +5298,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPluginEn
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPluginEndTest.negative_callsWhoseResponseWasCutEndOnceForThePlugins
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPluginEndTest.negative_nothingIsSentAtTheEndOfACallWithoutAResponse
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPluginEndTest.negative_statusPagesIsNotAskedForAStatusThatNeverGoesOut
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPluginEndTest.negative_theResetOfAnUnansweredCallDoesNotWaitForItsPlugins
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPriorityTest.h2PriorityUpdateReachesHandler
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPriorityTest.h2ResponseScheduledByPriority
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPriorityTest.negative_priorityFieldGarbageIsDefault
