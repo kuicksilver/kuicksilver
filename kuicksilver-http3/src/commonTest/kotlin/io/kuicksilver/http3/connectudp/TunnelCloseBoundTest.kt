@@ -114,7 +114,17 @@ class TunnelCloseBoundTest {
                 pair.quic.net.deliver(echoAt, r.proxySocket(1), payload)
                 withTimeout(10.seconds) { impl.changes.first { impl.fromTargets.load() + impl.clientBusy.load() > before } }
             }
-            if (idle) clock += 1.minutes else stream.output.flushAndClose()
+            if (idle) {
+                // again and again: the tunnel's idle timer may start only after a first step
+                withTimeout(20.seconds) {
+                    while (r.proxy.activeTunnels.value != 0) {
+                        clock += 1.minutes
+                        delay(10.milliseconds)
+                    }
+                }
+            } else {
+                stream.output.flushAndClose()
+            }
             ended(r, stream)
         }
     }

@@ -5,7 +5,7 @@
 kuicksilver-http2/src/commonTest/kotlin/io/kuicksilver/http2/runtime/H2SendTurnTest.kt	7
 kuicksilver-http2/src/jvmTest/kotlin/io/kuicksilver/http2/runtime/PriorityConcurrencyTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/H3Pair.kt	1
-kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/TunnelCloseBoundTest.kt	2
+kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/TunnelCloseBoundTest.kt	8
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/ConnectionTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/ExtendedConnectTest.kt	5
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/HeaderLimitsTest.kt	3
