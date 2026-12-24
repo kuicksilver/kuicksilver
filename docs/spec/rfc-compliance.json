@@ -4789,6 +4789,24 @@
        ]
       },
       {
+       "name": "flow.RecvWindowTuningTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/flow/RecvWindowTuningTest.kt"
+       ]
+      },
+      {
+       "name": "stream.UnreadDataCreditTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/stream/UnreadDataCreditTest.kt"
+       ]
+      },
+      {
+       "name": "UnreadBodyTest.negative_unreadHttp3ResponsesDoNotStopTheConnectionsOthers",
+       "files": [
+        "kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/UnreadBodyTest.kt"
+       ]
+      },
+      {
        "name": "StreamLimitsTest.*",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/flow/StreamLimitsTest.kt"

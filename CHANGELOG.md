@@ -1755,6 +1755,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/2 client: responses the application has not read yet leave the connection's other responses their credit, until they
   hold `maxConnectionWindow` (15 MiB) together. Each response still stops at its own stream window, and a server's
   connection window follows its application's reading as before.
+- QUIC and HTTP/3 client: streams the application has not read yet leave the connection's other streams their credit, until
+  they hold `quic { flowControl { maxConnectionWindow } }` (15 MiB) together. With the default windows two unread
+  responses of 512 KiB or more held up every other request on the connection. Each stream still stops at its own window,
+  and a server's connection window follows its application's reading as before.
 
 ### Security
 
