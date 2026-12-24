@@ -582,8 +582,8 @@ class ClientEchTest {
      * A client with a ticket and a server that has just rotated its ECH keys from A to B, while the origin's HTTPS record
      * still has A: the next request finds a connection with 0-RTT keys whose handshake the engine waits for before it
      * chooses HTTP/3, and which the server rejects (RFC 9849 section 6.1.6) only once [EarlyRejection.answer] is
-     * completed, so never within the connection's setup. [tcpToo]: the record's endpoint has TCP as well, on a network where
-     * QUIC has not been seen working (the race, with TCP only after HTTP/3 failed); else HTTP/3 alone.
+     * completed, so never within the connection's setup. [tcpToo]: the record's endpoint has TCP as well, while QUIC
+     * is not known to work on the network (the race, with TCP only after HTTP/3 failed); else HTTP/3 alone.
      */
     private suspend fun afterEarlyRejection(
         tcpToo: Boolean,
@@ -604,7 +604,6 @@ class ClientEchTest {
         try {
             val name = "_$port._https.server.test"
             val rec = record(name, "server.test", "h3", ech = listA.bytes, noDefaultAlpn = !tcpToo)
-            var network = "one"
             client(if (tcpToo) Http3Discovery.Auto else Http3Discovery.H3Only, more = {
                 http3 {
                     earlyData { enabled = true }
@@ -612,7 +611,6 @@ class ClientEchTest {
                 }
                 network {
                     httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() }
-                    networkId = { network }
                 }
             }).use { c ->
                 val engine = c.engine as KuicksilverEngine
@@ -620,7 +618,9 @@ class ClientEchTest {
                 withTimeout(30.seconds) { while (engine.h3.ticketsForTest() == 0) yield() }
                 engine.h3.dropConnectionsForTest().forEach { it.close() }
                 keys.rotate(listOf(keyB))
-                network = "two"
+                // forgets that QUIC worked here, not that the address answered (a new network forgets both, and the next setup
+                // would wait for its handshake itself)
+                engine.altSvcLock.withLock { engine.brokenAltSvc.clear(null) }
                 armed.store(1)
                 val waiting = CompletableDeferred<Unit>()
                 val setups = AtomicInt(0)
