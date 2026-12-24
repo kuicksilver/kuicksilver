@@ -1619,9 +1619,38 @@ internal class ConnectionRuntime(
         withContext(loop.dispatcher) {
             // a fresh clock reading, taken on the loop: enterClosing logs it as the qlog connection_closed time, which
             // tools/interop/closing-challenge.py relies on; do not pass a cached `core.now`
-            core.close(code, reason, loop.now())
+            closeCore(code, reason, loop.now())
             loop.flush(core)
         }
+    }
+
+    /** What the protocol above says as the connection closes ([ClosingFrame]). */
+    @Volatile
+    internal var closingFrame: ClosingFrame? = null
+
+    /**
+     * Closes [core] with the application [code], the [closingFrame] in the packet of the CONNECTION_CLOSE; the caller flushes.
+     * A closing connection stays as it is. Loop only.
+     */
+    internal fun closeCore(
+        code: Long,
+        reason: String,
+        now: io.kuicksilver.quic.TimeMark,
+    ) {
+        val open =
+            core.state != ConnectionState.Closing && core.state != ConnectionState.Draining && core.state != ConnectionState.Closed
+        if (open) {
+            try {
+                closingFrame?.onClosing(code, core.streams.firstUnseenPeerBidi()) { st, frame ->
+                    val written = (st as? StreamRuntime)?.writeWhole(this, frame) == true
+                    if (written) core.closeWithCritical = true
+                    written
+                }
+            } catch (_: Throwable) {
+                // the frame is the peer's convenience, the close is owed
+            }
+        }
+        core.close(code, reason, now)
     }
 
     override fun close() {

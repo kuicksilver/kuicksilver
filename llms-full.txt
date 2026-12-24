@@ -2199,7 +2199,7 @@ response's `Content-Length` is never sent as a complete response (the stream is 
 length, pass it as `contentLength` (`call.respondBytesWriter(contentLength = n) { }`). A `Content-Length` header set on the
 call next to content without one goes out over HTTP/2 and HTTP/3 only (Ktor frames such content with `chunked` over
 HTTP/1.1, which excludes it), and not when Compression changed the content. A streamed response returns to the handler once its content has gone out, and throws if it could not (over HTTP/3
-too, as over HTTP/1.1). A 1xx as the final status goes out as a 500. A call that ends without a response resets its stream; one
+too, as over HTTP/1.1); a source that is cancelled while the call goes on fails it with an `IOException`. A 1xx as the final status goes out as a 500. A call that ends without a response resets its stream; one
 stream's failure (a client's reset, a handler's exception) never affects the others on the connection.
 
 Never-indexed fields (RFC 7541 sections 6.2.3 and 7.1.3, experimental): `call.request.neverIndexedHeaders` lists the
@@ -10497,9 +10497,10 @@ again on a new connection (the Ktor engine does that by itself). Once the reques
 (bodies read, tunnels ended), a client that received GOAWAY closes the connection with `H3_NO_ERROR`. A client's own
 `goAway()` sends GOAWAY(0) and stops issuing requests. `goAway()` may be called from any thread; it runs on the connection's own dispatcher.
 
-`Http3Endpoint.close()` ends every connection at once, without GOAWAY, with `H3_NO_ERROR` (a QUIC endpoint's `close()`
-sends application code 0, which HTTP/3 does not define); `Http3Endpoint.shutdown(grace)` is the graceful way: it sends
-GOAWAY on every live connection, also on one that `accept()` returns meanwhile, refuses new clients, and closes what is
+`Http3Connection.close()` and `Http3Endpoint.close()` end a connection, or every one, at once with `H3_NO_ERROR` (a QUIC
+endpoint's `close()` sends application code 0, which HTTP/3 does not define). The packet that closes it carries a GOAWAY as
+well (0.3.0), which says which requests were taken: a client may send the others again. Requests under way are cut;
+`Http3Endpoint.shutdown(grace)` is the graceful way: it sends GOAWAY on every live connection, also on one that `accept()` returns meanwhile, refuses new clients, and closes what is
 left at the end of the grace.
 
 A peer that keeps sending frames nobody needs (unknown frames on the control stream or on a request stream; reserved

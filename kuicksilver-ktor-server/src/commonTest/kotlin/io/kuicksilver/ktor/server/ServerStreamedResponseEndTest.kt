@@ -13,9 +13,12 @@ import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.cancel
 import io.ktor.utils.io.writeFully
+import io.ktor.utils.io.writer
 import io.kuicksilver.http2.runtime.Http2Exception
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3ErrorCode
@@ -24,6 +27,8 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterNotNull
@@ -506,5 +511,123 @@ class ServerStreamedResponseEndTest {
                 }
             }
             assertEquals(emptyList(), log.callLines)
+        }
+
+    /**
+     * An answer whose source ends with a cancellation of its own while the call goes on: the response is cut and the call
+     * fails with an I/O failure that carries the cancellation, over every protocol alike. The call itself was not cancelled,
+     * so a bare CancellationException would say something else.
+     */
+    private fun sourceCancelled(answer: suspend (ApplicationCall) -> Unit) =
+        h3ServerTest {
+            withServer(module = { answers(answer) }) { port ->
+                h2(port) { raw ->
+                    assertNotNull(raw.await { it.type == RawFrame.RST_STREAM })
+                    assertSourceCancelled("HTTP/2", ended.await(1)[0])
+                }
+                h3(port) { st ->
+                    withTimeout(10.seconds) { st.receivedFinalSize!!.await() }
+                    assertSourceCancelled("HTTP/3", ended.await(2)[1])
+                }
+                runCatching { rawHttp(port, "GET / HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n") }
+                assertSourceCancelled("HTTP/1.1", ended.await(3)[2])
+            }
+        }
+
+    private fun assertSourceCancelled(
+        protocol: String,
+        cause: Throwable?,
+    ) {
+        assertIs<IOException>(cause, "$protocol: $cause")
+        assertTrue(generateSequence<Throwable>(cause) { it.cause }.any { it is CancellationException }, "$protocol: $cause")
+    }
+
+    private fun content(
+        length: Long? = null,
+        source: () -> ByteReadChannel,
+    ) = object : OutgoingContent.ReadChannelContent() {
+        override val contentLength = length
+
+        override fun readFrom() = source()
+    }
+
+    @Test fun negative_aSourceCancelledBeforeItsReadFailsTheCall() =
+        sourceCancelled { call -> call.respond(content { ByteChannel().apply { cancel(CancellationException("upstream gone")) } }) }
+
+    @Test fun negative_aSourceOfAKnownLengthThatIsCancelledFailsTheCall() =
+        sourceCancelled { call -> call.respond(content(10) { ByteChannel().apply { cancel(CancellationException("upstream gone")) } }) }
+
+    /** The source is cancelled while the response waits for more of it. */
+    @Test fun negative_aSourceWhoseJobIsCancelledUnderTheResponseFailsTheCall() =
+        sourceCancelled { call ->
+            val upstream = Job()
+            val source =
+                CoroutineScope(upstream).writer {
+                    channel.writeFully(ByteArray(3))
+                    channel.flush()
+                    upstream.cancel(CancellationException("upstream gone"))
+                    awaitCancellation()
+                }
+            call.respond(content { source.channel })
+        }
+
+    /** The writer ends the response's channel with a cancellation itself, and returns; with and without a length. */
+    @Test fun negative_aWriterThatCancelsItsChannelFailsTheCall() {
+        for (length in listOf(null, 10L)) {
+            ended.causes.value = emptyList()
+            sourceCancelled { call ->
+                call.respondBytesWriter(contentLength = length) {
+                    writeFully(ByteArray(3))
+                    cancel(CancellationException("upstream gone"))
+                }
+            }
+        }
+    }
+
+    /** A source that ends within the handler's own timeout: the timeout is what the handler sees, on every protocol. */
+    @Test fun negative_aWritersOwnTimeoutStaysATimeout() =
+        h3ServerTest {
+            val seen = CompletableDeferred<List<Throwable?>>()
+            withServer(
+                module = {
+                    val all = ArrayList<Throwable?>()
+                    routing {
+                        get("/") {
+                            val e = runCatching { call.respondBytesWriter { throw GaveUp() } }.exceptionOrNull()
+                            all += e
+                            if (all.size == 3) seen.complete(all.toList())
+                        }
+                    }
+                },
+            ) { port ->
+                h2(port) { assertNotNull(it.await { f -> f.type == RawFrame.RST_STREAM }) }
+                h3(port) { st -> withTimeout(10.seconds) { st.receivedFinalSize!!.await() } }
+                runCatching { rawHttp(port, "GET / HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n") }
+                for (e in withTimeout(10.seconds) { seen.await() }) assertIs<GaveUp>(e)
+            }
+        }
+
+    /** A source that is cancelled with its call is no failure of the source: the call ends with its own cancellation. */
+    @Test fun negative_aSourceCancelledWithItsCallEndsTheCallAsCancelled() =
+        serverTest {
+            withServer(
+                module = {
+                    answers { call ->
+                        val source =
+                            CoroutineScope(call.coroutineContext).writer {
+                                channel.writeFully(ByteArray(3))
+                                channel.flush()
+                                awaitCancellation()
+                            }
+                        call.respond(content { source.channel })
+                    }
+                },
+            ) { port ->
+                h2(port) { raw ->
+                    assertNotNull(raw.await { it.type == RawFrame.DATA })
+                    raw.rstStream(1, 0x8)
+                    assertIs<CancellationException>(withTimeout(10.seconds) { thrown.await() })
+                }
+            }
         }
 }

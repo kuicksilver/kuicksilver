@@ -816,6 +816,12 @@ public class ConnectionCore internal constructor(
      */
     internal var closeAfterFlight = false
 
+    /**
+     * What waits on the critical streams (HTTP/3's GOAWAY, `runtime.ClosingFrame`) goes out in the 1-RTT packet of the
+     * CONNECTION_CLOSE, ahead of the frame, as far as the packet has room beside it.
+     */
+    internal var closeWithCritical = false
+
     /** CONNECTION_CLOSE already carried by a packet of this space since the last (re)send trigger. */
     internal val closeSentIn = BooleanArray(3)
     internal var closeSent: Boolean

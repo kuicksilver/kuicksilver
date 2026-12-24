@@ -522,6 +522,9 @@ internal class StreamManager(
     /** The number of [bidi] or unidirectional streams the peer may open, as our last MAX_STREAMS (or transport parameter) said. */
     internal fun peerMaxStreamsGranted(bidi: Boolean): Long = limits.peerMaxStreamsGranted(bidi)
 
+    /** The ID of the first bidirectional stream of the peer's beyond every one it opened so far (RFC 9000 section 2.1). */
+    internal fun firstUnseenPeerBidi(): Long = limits.peerStreamsOpened(bidi = true) * 4 + if (role == TlsRole.Client) 1 else 0
+
     /** The number of [bidi] or unidirectional streams we may open in total, as the peer's last MAX_STREAMS (or transport parameter) said. */
     internal fun localMaxStreamsAllowed(bidi: Boolean): Long = limits.peerMaxStreams(bidi)
 

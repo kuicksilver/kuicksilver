@@ -231,6 +231,51 @@ class ServerH1ResponseFramingTest {
         }
 
     /**
+     * RFC 9112 section 9.3: a connection persists after an HTTP/1.0 request only by the `keep-alive` option, in the
+     * request and in the response ("If the received protocol is HTTP/1.0, the "keep-alive" connection option is present"),
+     * so a response the connection goes on after says it, next to the options the application listed, and one it ends with
+     * says `close` instead. An HTTP/1.1 connection persists without a word.
+     */
+    @Test fun negative_aConnectionKeptForAnHttp10ClientIsSaidToBe() =
+        serverTest {
+            plainServer { port ->
+                val asked = listOf("Connection: keep-alive", "Connection: x, Keep-Alive", "Connection: x\r\nConnection: keep-alive")
+                for (connection in asked) {
+                    for ((path, expected) in listOf(
+                        "/" to "keep-alive",
+                        "/102" to "keep-alive",
+                        "/103-text" to "keep-alive",
+                        "/204" to "keep-alive",
+                        "/hop" to "X-Hop, keep-alive",
+                        "/keep-alive" to "keep-alive, X-Hop",
+                    )) {
+                        val resp =
+                            withTimeout(10.seconds) {
+                                rawHttp(port, "GET $path HTTP/1.0\r\n$connection\r\n\r\nGET / HTTP/1.0\r\n\r\n", tls = null)
+                            }
+                        val heads = resp.split("HTTP/1.1 ").drop(1).map { it.substringBefore("\r\n\r\n") }
+                        assertEquals(2, heads.size, "$path [$connection]: $resp") // the connection went on
+                        assertEquals(listOf(expected, "close"), heads.map(::connectionOf), "$path [$connection]: $resp")
+                    }
+                }
+                val resp =
+                    withTimeout(10.seconds) {
+                        rawHttp(
+                            port,
+                            "GET /102 HTTP/1.1\r\nHost: s\r\n\r\nGET / HTTP/1.1\r\nHost: s\r\nConnection: close\r\n\r\n",
+                            tls = null,
+                        )
+                    }
+                val heads = resp.split("HTTP/1.1 ").drop(1).map { it.substringBefore("\r\n\r\n") }
+                assertEquals(listOf("", "close"), heads.map(::connectionOf), resp)
+            }
+        }
+
+    /** The Connection field lines of a response's [head], as one value. */
+    private fun connectionOf(head: String): String =
+        head.lines().filter { it.startsWith("Connection:", ignoreCase = true) }.joinToString("|") { it.substringAfter(':').trim() }
+
+    /**
      * The application's own Connection options are read with OWS of SP and HTAB only (RFC 9110 section 5.6.3): `close<NBSP>`
      * is not the `close` option, so the server still announces its own `close` for a request that asked for it. Before,
      * Kotlin's Unicode `trim()` took it for `close` and the response went out without one.

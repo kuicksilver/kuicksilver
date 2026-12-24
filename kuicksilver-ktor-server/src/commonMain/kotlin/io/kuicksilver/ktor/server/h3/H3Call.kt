@@ -45,6 +45,7 @@ import io.kuicksilver.ktor.server.RequestPriorityKey
 import io.kuicksilver.ktor.server.WebTransportRequestKey
 import io.kuicksilver.ktor.server.WebTransportUpgrade
 import io.kuicksilver.ktor.server.checkSentFields
+import io.kuicksilver.ktor.server.contentFailure
 import io.kuicksilver.ktor.server.copyContentFrom
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.responseHasNoContent
@@ -55,6 +56,8 @@ import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.tls.Certificate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.io.IOException
 import kotlin.coroutines.CoroutineContext
 
@@ -388,7 +391,12 @@ internal open class H3Response(
     override suspend fun respondWriteChannelContent(content: OutgoingContent.WriteChannelContent) {
         if (hasNoContent()) return start().finish()
         super.respondWriteChannelContent(content)
-        start().finish()
+        try {
+            start().finish()
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive() // the call's end, or the handler's own
+            throw contentFailure(e) // the writer cancelled its channel and returned: a failed content, no end of this call
+        }
     }
 
     /**

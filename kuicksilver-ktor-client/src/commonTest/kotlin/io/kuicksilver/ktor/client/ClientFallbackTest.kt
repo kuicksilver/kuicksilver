@@ -27,8 +27,10 @@ import io.kuicksilver.quic.AdmissionDecision
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.runtime.ClosingFrame
 import io.kuicksilver.tls.SpkiSha256
 import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsIdentity
@@ -258,6 +260,7 @@ class ClientFallbackTest {
                                     }
 
                                     "/close-no-error" -> {
+                                        ClosingFrame.set(conn.quic, NoClosingFrame) // our own server says GOAWAY as it closes
                                         conn.close(Http3ErrorCode.NO_ERROR, "")
                                     }
 
@@ -277,6 +280,16 @@ class ClientFallbackTest {
             }
         }
         return ep
+    }
+
+    /** Another stack's server, which closes without a GOAWAY. */
+    private object NoClosingFrame : ClosingFrame {
+        override fun onClosing(
+            code: Long,
+            firstUnseenBidi: Long,
+            send: (QuicStream, ByteArray) -> Boolean,
+        ) {
+        }
     }
 
     /** An HTTP/1.1 origin that announces its UDP twin as `h3` (RFC 7838) on every response, and [refusingH3] on that twin. */

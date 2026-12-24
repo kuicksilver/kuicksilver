@@ -268,7 +268,8 @@ public class Http3Endpoint private constructor(
     }
 
     /**
-     * Closes the endpoint and every connection on it with H3_NO_ERROR (RFC 9114 section 5.2), at once and without GOAWAY;
+     * Closes the endpoint and every connection on it with H3_NO_ERROR, at once: each is told in the packet that closes it, by
+     * a GOAWAY, which of its requests were taken (RFC 9114 sections 3.3 and 5.3), and none of them gets time to finish.
      * [shutdown] is the graceful way. Asynchronous: the CONNECTION_CLOSE frames go out on the endpoint loop after it returns.
      */
     override fun close() {

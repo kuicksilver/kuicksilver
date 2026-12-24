@@ -42,6 +42,7 @@ import io.kuicksilver.ktor.server.UpgradeDispatcher
 import io.kuicksilver.ktor.server.awaitWebSocketHeldEnd
 import io.kuicksilver.ktor.server.checkSentFields
 import io.kuicksilver.ktor.server.checkWebSocketRsvConflicts
+import io.kuicksilver.ktor.server.contentFailure
 import io.kuicksilver.ktor.server.copyContentFrom
 import io.kuicksilver.ktor.server.oneContentLength
 import io.kuicksilver.ktor.server.releaseHeldEndOnStop
@@ -314,6 +315,12 @@ internal class H1Response(
             return
         }
         super.respondWriteChannelContent(content)
+        // a writer that ended its channel with a failure and returned: the response is cut, and the call fails with it as with
+        // one the writer throws; a cancellation of the channel is none of this call
+        (chunkedChannel ?: output).closedCause?.let {
+            currentCoroutineContext().ensureActive()
+            throw contentFailure(it)
+        }
     }
 
     /**
@@ -377,6 +384,8 @@ internal class H1Response(
         // 6.1: "either apply chunked as the final transfer coding or terminate the message by closing the connection"). A
         // response without content needs no close
         if (!hasNoContent() && contentLength == null && !chunkedIsFinal()) announceClose()
+        // the connection goes on: to a client of HTTP/1.0 only the `keep-alive` option says so (RFC 9112 section 9.3)
+        if (http10 && statusCode != HttpStatusCode.SwitchingProtocols && !saysClose()) announceKeepAlive()
         // a server that sends the "close" option MUST initiate the close after this response and MUST NOT process any
         // further request on the connection (RFC 9112 section 9.6); a 101 hands the connection to the new protocol
         endsConnection?.complete(statusCode != HttpStatusCode.SwitchingProtocols && saysClose())
@@ -468,21 +477,29 @@ internal class H1Response(
      */
     private fun announceClose() {
         if (saysClose()) return
-        val options =
-            headersBuilder
-                .getAll(HttpHeaders.Connection)
-                .orEmpty()
-                .flatMap { it.split(',') }
-                .map { it.trim(' ', '\t') }
-                .filter { it.isNotEmpty() && !it.equals("keep-alive", ignoreCase = true) }
+        val options = ownConnectionOptions().filterNot { it.equals("keep-alive", ignoreCase = true) }
         headersBuilder[HttpHeaders.Connection] = (options + "close").joinToString(", ")
     }
 
-    /** Whether a Connection field line of the response carries the `close` option (RFC 9110 section 7.6.1, any case). */
-    private fun saysClose(): Boolean =
-        headersBuilder.getAll(HttpHeaders.Connection).orEmpty().any { line ->
-            line.split(',').any { it.trim(' ', '\t').equals("close", ignoreCase = true) }
+    /** Adds the `keep-alive` option to the response's Connection field, after the options the application listed. */
+    private fun announceKeepAlive() {
+        val options = ownConnectionOptions()
+        if (options.none { it.equals("keep-alive", ignoreCase = true) }) {
+            headersBuilder[HttpHeaders.Connection] = (options + "keep-alive").joinToString(", ")
         }
+    }
+
+    /** Whether a Connection field line of the response carries the `close` option (RFC 9110 section 7.6.1, any case). */
+    private fun saysClose(): Boolean = ownConnectionOptions().any { it.equals("close", ignoreCase = true) }
+
+    /** The options of the response's Connection field, over all of its lines (RFC 9110 sections 5.6.1 and 7.6.1). */
+    private fun ownConnectionOptions(): List<String> =
+        headersBuilder
+            .getAll(HttpHeaders.Connection)
+            .orEmpty()
+            .flatMap { it.split(',') }
+            .map { it.trim(' ', '\t') }
+            .filter { it.isNotEmpty() }
 
     /**
      * Whether this response has no content, whatever the application writes: the response to HEAD (RFC 9110 section

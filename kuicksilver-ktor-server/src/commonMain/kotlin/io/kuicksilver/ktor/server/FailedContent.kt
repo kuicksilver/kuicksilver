@@ -43,7 +43,7 @@ private class FailureIsNoEnd(
     override val isClosedForRead: Boolean get() = inner.isClosedForRead && inner.closedCause == null
 
     override val readBuffer: Source get() {
-        inner.closedCause?.let { throw failure(it) }
+        inner.closedCause?.let { throw contentFailure(it) }
         return inner.readBuffer
     }
 
@@ -52,16 +52,20 @@ private class FailureIsNoEnd(
             inner.awaitContent(min)
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive() // the reader itself was cancelled
-            throw failure(inner.closedCause ?: e)
+            throw contentFailure(inner.closedCause ?: e)
         }
 
     override fun cancel(cause: Throwable?) {
         inner.cancel(keptCause(cause))
     }
-
-    private fun failure(cause: Throwable): Throwable =
-        if (cause is CancellationException) IOException("the channel was cancelled: ${cause.message}", cause) else cause
 }
+
+/**
+ * What a channel that ended with [cause] fails its reader with: a cancellation is an IOException that carries it, for a reader
+ * whose own coroutine goes on ([failureIsNoEnd]).
+ */
+internal fun contentFailure(cause: Throwable): Throwable =
+    if (cause is CancellationException) IOException("the channel was cancelled: ${cause.message}", cause) else cause
 
 /**
  * Ktor's `respondFromChannel` copy of [readChannel] into this response channel, through [failureIsNoEnd]: a failed

@@ -191,6 +191,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3: every close with `H3_NO_ERROR` carries a GOAWAY, in the packet of the CONNECTION_CLOSE (RFC 9114 sections 3.3 and
+  5.3): `Http3Connection.close()`, `Http3Endpoint.close()` and the close a client makes once a stopping server left it idle.
+  The other side learns which requests were taken, and a Kuicksilver client fails a request the server never saw with
+  `RequestNotProcessed`, so it can be sent again on a new connection. The close still waits for nothing.
+- QUIC: `QuicEndpoint.closeAndJoin()` and `shutdown()` called while another call closes the endpoint return once the endpoint
+  is closed and its port is free, as the first call does; they could return just before the work began. With several loops,
+  the second call no longer closes some connections with code 0 in place of the first call's code.
+- Ktor server: a response whose source is cancelled while the call goes on (a `ByteReadChannel` of a cancelled upstream call,
+  a writer that cancels its own channel) fails the call with an `IOException` that carries the cancellation, over HTTP/1.1,
+  HTTP/2 and HTTP/3 alike. Over HTTP/2 it looked like a cancelled call; a writer that cancelled its channel over HTTP/1.1 was
+  reported nowhere. The response is cut, as before.
+- Ktor server: a response to an HTTP/1.0 request says `Connection: keep-alive` whenever the connection goes on after it: also
+  the 500 that replaces a final 1xx, a response with a `Connection` field of the application's, and one to a request that
+  lists `keep-alive` among other options (RFC 9112 section 9.3).
 - Ktor client: with `http3 { earlyData { enabled } }` a resumed HTTP/3 connection no longer goes to an address that never
   answered. The first address of the name (IPv6 as a rule) could send 0-RTT and won the address race before the server had
   said anything, so on a host whose IPv6 leads nowhere every request after a reconnect waited for the connect timeout and

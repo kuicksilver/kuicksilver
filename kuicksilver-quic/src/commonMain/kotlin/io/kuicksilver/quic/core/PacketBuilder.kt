@@ -858,6 +858,12 @@ internal class PacketBuilder(
                     cs.markSent(range.offset, range.length)
                 }
             }
+            if (c.closeWithCritical && type == PacketType.OneRtt) {
+                val end = w.limit
+                w.limit = end - FrameEncoder.connectionCloseOverhead(app, code, close.frameType, reason.size) // the frame is owed whole
+                while (w.remaining > 8) if (!c.streams.writeStreamFrame(w, frames, below = 0)) break
+                w.limit = end
+            }
             var reasonLength = reason.size
             if (FrameEncoder.connectionCloseOverhead(app, code, close.frameType, reasonLength) > w.remaining) {
                 val room = w.remaining - bare // bare counts a 1-byte reason length; up to 63 bytes keep it

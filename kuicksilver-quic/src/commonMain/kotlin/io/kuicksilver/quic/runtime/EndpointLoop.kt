@@ -738,13 +738,20 @@ internal class EndpointLoop private constructor(
         return c
     }
 
-    /** Closes every connection with CONNECTION_CLOSE (one last flush), then frees the native resources and the socket; all of it on the loop. */
-    private var closeJob: kotlinx.coroutines.Job? = null
+    /**
+     * The job that closes every connection with CONNECTION_CLOSE (one last flush), then frees the native resources and the
+     * socket; all of it on the loop. Completed by the call that won [closingFlag] once the job runs: whoever finds the flag
+     * taken waits for the job here, also in the moment before there is one.
+     */
+    private val closeJob = kotlinx.coroutines.CompletableDeferred<kotlinx.coroutines.Job>()
 
     override suspend fun closeAndJoin() {
         close()
-        closeJob?.join()
+        awaitClosed()
     }
+
+    /** Waits until a close asked of this loop, by whomever, is done: the connections closed and the socket released. */
+    internal suspend fun awaitClosed() = closeJob.await().join()
 
     override suspend fun updateLoadBalancer(config: io.kuicksilver.quic.QuicLbConfig?) {
         if (group != null) return group.updateLoadBalancer(config)
@@ -801,7 +808,7 @@ internal class EndpointLoop private constructor(
         beginShutdown()
         withTimeoutOrNull(grace) { drained.await() }
         closeWith(code, reason)
-        closeJob?.join()
+        awaitClosed()
     }
 
     /** Stops taking new connections (a second call ends the grace period at once); a [LoopGroup] calls it on every loop. */
@@ -841,7 +848,7 @@ internal class EndpointLoop private constructor(
         observer.logger.emit(LogLevel.Info) { "endpoint ${io.localAddress} loop $index closing" }
         if (group == null) acceptQueue.close(QuicException.EndpointClosing()) // a group's queue is shared: only LoopGroup.close() closes it
         forwarded.close()
-        closeJob =
+        closeJob.complete(
             scope.launch {
                 // created first: a failure of the body below is the one rethrown, the releases' failures are suppressed into it
                 val r = Releaser()
@@ -851,7 +858,7 @@ internal class EndpointLoop private constructor(
                     if (ownsSessions) sessions.close()
                     val now = now()
                     for (c in core.connections().toList()) {
-                        c.close(code, reason, now)
+                        runtimes[c]?.closeCore(code, reason, now) ?: c.close(code, reason, now)
                         core.markDirty(c)
                     }
                     flush(signalTimer = false)
@@ -895,7 +902,8 @@ internal class EndpointLoop private constructor(
                     scope.cancel()
                     r.finish()
                 }
-            }
+            },
+        )
     }
 
     companion object {

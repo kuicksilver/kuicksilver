@@ -206,6 +206,7 @@ internal suspend fun H3Session.noteRejectedZeroRttHere() {
     if (held.any { droppedByRejectedZeroRtt(it) }) {
         criticalGen++
         critical = null
+        openControl = null
         if (criticalStreams.isCompleted) criticalStreams = CompletableDeferred()
     }
 }
@@ -330,6 +331,7 @@ internal suspend fun H3Session.openCriticalStreams(
                 earlyControl = null
             }
             control.output.flush()
+            openControl = control
         }
         hook?.invoke(AttemptStep.ControlWritten, gen)
         encoderLock.withLock {
