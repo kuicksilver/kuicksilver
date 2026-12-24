@@ -14,6 +14,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -949,10 +950,17 @@ class NioDatagramIoTest {
 
     @Test fun closeUnblocksReceive() =
         runBlocking {
-            val a = one()
+            var selector: java.nio.channels.Selector? = null
+            NioDatagramIo.registeredForTest = { _, s -> selector = s }
+            val a =
+                try {
+                    one()
+                } finally {
+                    NioDatagramIo.registeredForTest = null
+                }
             val inb = PacketBatch(4)
             val job =
-                async {
+                async(start = CoroutineStart.UNDISPATCHED) {
                     try {
                         a.receive(inb)
                         "returned"
@@ -962,10 +970,21 @@ class NioDatagramIoTest {
                         "failed"
                     }
                 }
+            withTimeout(10.seconds) { while (!isWaitedOn(checkNotNull(selector))) yield() }
+            assertFalse(job.isCompleted, "the receive waits")
             a.close()
-            assertTrue(withTimeout(1.seconds) { job.await() } == "failed")
+            assertEquals("failed", withTimeout(1.seconds) { job.await() }, "the close woke the waiting receive")
             inb.close()
         }
+
+    /** Whether a thread is inside [selector]'s select: it holds the selector's monitor for as long as it waits. */
+    private fun isWaitedOn(selector: java.nio.channels.Selector): Boolean {
+        val id = System.identityHashCode(selector)
+        return java.lang.management.ManagementFactory
+            .getThreadMXBean()
+            .dumpAllThreads(true, false)
+            .any { t -> t.lockedMonitors.any { it.identityHashCode == id && it.className == selector.javaClass.name } }
+    }
 
     @Test fun emptyDatagramDoesNotStopReceive() =
         runBlocking {
