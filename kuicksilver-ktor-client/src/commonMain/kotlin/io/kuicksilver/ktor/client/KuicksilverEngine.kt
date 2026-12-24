@@ -1201,14 +1201,17 @@ internal class KuicksilverEngine(
 
     /**
      * A new network (`networkId`, else the networks `http3 { migration }` follows) forgets broken marks, QUIC confirmation,
-     * the origins' RTTs and which addresses answered QUIC (RFC 8305 section 4), the resumption backoff, the HTTP_1_1_REQUIRED routes, the HTTPS records, the NAT64 prefixes ([Nat64]), the kept name lookups and, if asked, non-persistent alternatives (RFC
-     * 7838 section 2.2), and takes no new request on a TCP connection of the old one ([H1Pool.onNetworkChanged]). The first network the engine sees
-     * is compared with the one the store's entries were learned on ([AltSvcStore.networkId], kept across restarts by
-     * [FileAltSvcStore]) when it comes from `networkId`. A network of the followed source has no identity that is stable
-     * across restarts (an Android network handle is a number the system reuses, an Apple path key an interface), so it is
-     * never stored: at its first value the engine takes the network as changed, as it does for what it learned before that
-     * value came (requests wait for it until [firstNetworkDeadline], one deadline for all). Without either source the engine knows no network: null,
-     * and nothing is compared.
+     * the origins' RTTs and which addresses answered QUIC (RFC 8305 section 4), the resumption backoff, the
+     * HTTP_1_1_REQUIRED routes, the HTTPS records, the NAT64 prefixes ([Nat64]), the kept name lookups and, if asked,
+     * non-persistent alternatives (RFC 7838 section 2.2), and takes no new request on a TCP connection of the old one
+     * ([H1Pool.onNetworkChanged]).
+     *
+     * The first network the engine sees is compared with the one the store's entries were learned on
+     * ([AltSvcStore.networkId], kept across restarts by [FileAltSvcStore]) when it comes from `networkId`. A network of the
+     * followed source has no identity that is stable across restarts (an Android network handle is a number the system
+     * reuses, an Apple path key an interface), so it is never stored: at its first value the engine takes the network as
+     * changed, as it does for what it learned before that value came (requests wait for it until [firstNetworkDeadline], one
+     * deadline for all). Without either source the engine knows no network: null, and nothing is compared.
      */
     internal suspend fun checkNetwork(flushRecords: Boolean = false): String? {
         val networkId = config.network.networkId
