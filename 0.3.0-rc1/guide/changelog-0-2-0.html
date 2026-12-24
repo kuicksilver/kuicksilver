@@ -1,0 +1,1375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changes: 0.2.0 (2026-10-18) - Kuicksilver 0.3.0-rc1</title>
+<link rel="alternate" type="text/markdown" href="changelog-0-2-0.md">
+<script>document.documentElement.className = "js" + (navigator.clipboard ? " clip" : "");</script>
+<style>
+:root { --bg: #ffffff; --fg: #1b1f23; --muted: #59626b; --line: #d6dbe0; --code: #f4f6f7; --link: #005c87; --hi: #e9eef1;
+  --k: #1b1f23; --s: #005c87; --c: #59626b; --n: #005c87; --a: #59626b; --p: #1b1f23; --v: #005c87; --t: #1b1f23; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #14171a; --fg: #e3e7ea; --muted: #9aa4ad; --line: #353c43; --code: #1d2226; --link: #72bfe4; --hi: #283037;
+    --k: #e3e7ea; --s: #72bfe4; --c: #9aa4ad; --n: #72bfe4; --a: #9aa4ad; --p: #e3e7ea; --v: #72bfe4; --t: #e3e7ea; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+/* one grid for every page: the header, the sidebar (on the landing page the section headings) and the text start at the same
+   x, also in a window wider than the page */
+header { border-bottom: 1px solid var(--line); padding: 10px max(24px, calc((100% - 1440px) / 2 + 24px)); display: flex;
+  gap: 8px 20px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { color: var(--fg); text-decoration: none; }
+header nav.site a:hover { color: var(--link); text-decoration: underline; }
+header nav.site a[aria-current] { font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 13px; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge { display: none; }
+details.versions summary .devof { margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 14px; color: var(--muted); white-space: nowrap; }
+.badge:has(+ .badge)::after { content: ","; } td .badge { font-size: inherit; color: inherit; }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--muted); border-radius: 4px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px 16px 120px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+/* closed in the page: a phone without the script gets the button, not the whole list above the text. A wide window shows the
+   list all the same (without ::details-content in the browser: the button, or the script opens it) */
+@supports selector(::details-content) { @media (min-width: 761px) {
+  nav.pages details:not([open]) > summary { display: none; }
+  nav.pages details::details-content { content-visibility: visible; } } }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a:hover { color: var(--link); }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 20px 0 4px; padding: 0 8px; font-size: 14px; font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; container-type: inline-size; }
+/* a line of text stays readable whatever the window: tables alone take the whole column */
+main > :is(h1, h2, h3, h4, p, ul, ol, dl, pre, blockquote, .codeblock, .pager) { max-width: 760px; }
+/* the landing page: a row per section, its heading where the guide has its sidebar */
+main.landing { max-width: 1440px; margin: 0 auto; padding: 0 24px 64px; }
+main.landing > section { display: grid; grid-template-columns: 226px minmax(0, 760px); gap: 0 32px; max-width: none;
+  padding: 32px 0; border-top: 1px solid var(--line); }
+main.landing > section:first-child { border-top: 0; padding-top: 48px; }
+main.landing > section > div { grid-column: 2; }
+main.landing > section > div > :first-child { margin-top: 0; } main.landing > section > div > :last-child { margin-bottom: 0; }
+main.landing h1 { font-size: 30px; line-height: 1.3; letter-spacing: -.01em; }
+main.landing h2 { font-size: 18px; line-height: 26px; margin: 0; }
+main.landing table { display: table; width: 100%; } main.landing th, main.landing td { border: 0; border-bottom: 1px solid var(--line); padding: 8px 16px 8px 0; }
+main.landing tr > :last-child { padding-right: 0; } main.landing tbody tr:last-child > * { border-bottom: 0; }
+main.landing thead th { color: var(--muted); font-size: 14px; font-weight: 400; padding-top: 0; }
+main.landing dd code { background: none; padding: 0; }
+p.note { color: var(--muted); }
+dl.links { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px 16px; margin: 16px 0 0; }
+dl.links.wide { grid-template-columns: 260px minmax(0, 1fr); } dl.links dt { font-weight: 600; } dl.links dd { margin: 0; }
+nav.lang { display: flex; gap: 12px; font-size: 14px; }
+nav.lang a[aria-current] { color: var(--fg); text-decoration: none; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus, .fits .copy { opacity: 1; }
+/* always visible on a touch screen or a narrow page: in a strip of its own above the code (.clip: HEAD_SCRIPT, so the
+   strip is there from the first paint) */
+@media (hover: none), (max-width: 760px) { .copy { opacity: 1; } .clip main pre:not(:has(> .language-text)) { padding-top: 38px; } }
+/* what a command or program prints: framed, not filled, and nothing to copy */
+pre:has(> .language-text) { background: none; border: 1px solid var(--line); }
+.tok-k { color: var(--k); font-weight: 600; } .tok-s { color: var(--s); } .tok-c { color: var(--c); } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+/* a table of options (label_cells): the description on a line of its own, across the table, under the option's other columns */
+table.options, table.options :is(thead, tbody) { display: block; }
+table.options tr { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 5fr) 64px 116px 36px; border-bottom: 1px solid var(--line); padding: 8px 0; }
+table.options :is(th, td) { border: 0; padding: 0 12px 0 0; overflow-wrap: anywhere; }
+table.options :is(th, td):last-child { grid-column: 1 / -1; padding: 4px 0 0; }
+table.options td:first-child { font-weight: 600; }
+.lock svg { width: 14px; height: 14px; fill: currentColor; vertical-align: -2px; }
+/* a guide table of three columns or more where the text column is narrow (a phone, a window with the sidebar): a card per
+   row, each cell under the last with its column's name, instead of a table that scrolls sideways */
+@container (max-width: 720px) {
+  table.cards, table.cards tbody, table.cards tr, table.cards td { display: block; }
+  table.cards { overflow: visible; }
+  table.cards thead { display: none; }
+  table.cards tr { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 12px; padding: 8px 12px; }
+  table.cards td { border: 0; padding: 2px 0; overflow-wrap: anywhere; }
+  table.cards td:empty { display: none; }
+  table.cards td[data-label]::before { content: attr(data-label) " "; color: var(--muted); }
+  table.cards td:first-child { font-weight: 600; }
+  table.cards td:first-child::before { content: none; }
+  table.cards td .lock .sr { position: static; width: auto; height: auto; clip: auto; margin-left: 4px; }
+}
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: ""; display: inline-block; width: 8px; height: 12px; margin-left: 6px; vertical-align: -1px; background: var(--muted);
+  clip-path: polygon(50% 0, 100% 42%, 0 42%, 0 58%, 100% 58%, 50% 100%, 0 58%, 0 42%); }   /* up and down: the order a click gives */
+th[aria-sort=ascending] button.sort::after { background: currentColor; clip-path: polygon(50% 0, 100% 42%, 0 42%); }
+th[aria-sort=descending] button.sort::after { background: currentColor; clip-path: polygon(0 58%, 100% 58%, 50% 100%); }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h1 { font-size: 32px; letter-spacing: -.01em; } h2 { font-size: 22px; margin: 44px 0 12px; } h3 { font-size: 18px; margin: 32px 0 8px; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px max(24px, calc((100% - 1440px) / 2 + 24px)); }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } .snapshot a { color: #79c0ff; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; padding-bottom: 16px; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  header, .snapshot { padding-left: 16px; padding-right: 16px; } main { padding: 16px; } h1, main.landing h1 { font-size: 26px; }
+  main.landing { padding: 0 16px 48px; } main.landing > section, main.landing > section:first-child { display: block; padding: 24px 0; }
+  main.landing h2 { font-size: 20px; margin-bottom: 12px; }
+  :lang(en) main.landing pre { white-space: pre-wrap; overflow-wrap: anywhere; }   /* the version is in the first line: in view */
+  main.landing :is(table, tbody, tr, tbody th, td) { display: block; } main.landing thead { display: none; }
+  main.landing tr { padding: 10px 0; border-bottom: 1px solid var(--line); } main.landing tr:last-child { border: 0; padding-bottom: 0; }
+  main.landing tbody :is(th, td) { border: 0; padding: 0; }
+  dl.links { display: block; } dl.links dd { margin-bottom: 12px; } dl.links dd:last-child { margin-bottom: 0; }
+  .search { margin-left: 0; width: 100%; } .search input { width: 100%; }
+  .js:not(.ready) nav.pages details > :not(summary) { display: none; } }   /* as the script leaves it: nothing jumps */
+.js .search[hidden] { display: block !important; visibility: hidden; }   /* its place, until the script shows it */
+details.versions .missing { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-searchfailed="The search did not load. Reload the page, or type again to retry." data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.3.0-rc1 <span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/changelog-0-2-0.html"><span>dev</span><span class="devof">main at <code>d12cd62</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/guide/changelog-0-2-0.html" aria-current="true"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><!--ksl:start--><a href="../guide/quickstart.html">Get started</a><!--/ksl:start--><a href="../guide/index.html">Guide</a><a href="../api/index.html">API</a><!--ksl:verify--><a href="../verify/index.html">Verification</a><!--/ksl:verify--><!--ksl:changelog--><a href="../guide/changelog.html" aria-current="true">Changelog</a><!--/ksl:changelog--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar"><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Get started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="install.html">Install</a></li><li><a href="modules.html">Which module</a></li><li><a href="stability.html">API stability and support</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li></ul><span class="group" id="navgroup-4">Platforms</span><ul aria-labelledby="navgroup-4"><li><a href="platforms.html">Platforms</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li></ul><span class="group" id="navgroup-5">Protocols</span><ul aria-labelledby="navgroup-5"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-6">Operations</span><ul aria-labelledby="navgroup-6"><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="observability.html">Observability and diagnostics</a></li></ul><span class="group" id="navgroup-7">Migrating</span><ul aria-labelledby="navgroup-7"><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-8">Reference</span><ul aria-labelledby="navgroup-8"><li><a href="configuration.html">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li></ul></li><li><a href="glossary.html">Glossary</a></li><li><a href="building.html">Building from source</a></li><li><a href="changelog.html">Changelog</a><ul class="sub"><li><a href="changelog-0-3-0-rc1.html">Changes: 0.3.0-rc1 (2026-12-09)</a></li><li><a href="changelog-0-2-1.html">Changes: 0.2.1 (2026-11-04)</a></li><li><a href="changelog-0-2-0.html" aria-current="page">Changes: 0.2.0 (2026-10-18)</a></li><li><a href="changelog-0-1-0.html">Changes: 0.1.0 candidate (never published)</a></li></ul></li></ul></details></nav><main id="content">
+<div class="part-of">Part of <a href="changelog.html">Changelog</a></div>
+<h1 id="020---2026-10-18">0.2.0 (2026-10-18)</h1>
+<p><strong>Removed from Maven Central</strong>, because its Kotlin/Native artifacts contained a local build path. Use 0.3.0-rc1 or newer.</p>
+<p>The first version published on Maven Central, made on top of the 0.1.0 candidate. That candidate, frozen on 2026-10-09,
+was never published (no tag, no Central deployment); it is summarised in the last section, and its changes reach users
+with 0.2.0.</p>
+<h3 id="added-2">Added <a class="anchor" href="#added-2" aria-label="Link to this section">#</a></h3>
+<p>QUIC (<code>kuicksilver-quic</code>, <code>kuicksilver-native</code>):</p>
+<ul>
+<li>
+<p>0-RTT, opt-in and experimental (ADR-0015, RFC 9001 section 4.6, RFC 8470): <code>QuicClientConfig.earlyData</code>,
+<code>QuicServerConfig.earlyData</code>/<code>earlyDataContext</code>, <code>QuicEndpoint.connectEarly</code>, <code>QuicConnection.awaitHandshake</code>/
+<code>earlyDataAccepted</code>/<code>isHandshakeComplete</code>, <code>QuicStream.receivedEarly</code>, <code>QuicException.ConnectionLost.ZeroRttRejected</code>;
+HTTP/3 <code>Http3Endpoint.connectEarly</code>, <code>Http3Request.allowEarlyData</code>, <code>Http3Settings.earlyData</code>
+(<code>Http3EarlyDataPolicy.WaitForHandshake</code>/<code>Reject425</code>), <code>Http3ServerRequest.receivedEarly</code>; Ktor client
+<code>http3 { earlyData }</code>, server <code>quicEarlyData</code> and <code>ApplicationRequest.receivedEarly</code>. Off by default. Anti-replay:
+OpenSSL ticket-age freshness, a per-server replay register keyed by ticket, tickets bound to the server
+configuration, safe methods only before the handshake.</p>
+</li>
+<li>
+<p>QUIC server on Kotlin/Native macOS: the accelerated <code>ksl</code> UDP socket (ADR-0006) works on Apple platforms — ECN marks
+sent and read per datagram, DF set for PMTUD (<code>IP_DONTFRAG</code>), no GSO/GRO (Darwin has none). <code>QuicEndpoint.bind</code> with
+a server and the Ktor server engine over HTTP/3 run on <code>macosArm64</code> and on the iOS simulator, where every module's
+suite runs and <code>iosHostInteropTest</code> connects a host JVM client to a server on iOS; <code>iosArm64</code> is compiled and linked,
+not yet run on a device.</p>
+</li>
+<li>
+<p>QUIC server on Kotlin/Native Windows (<code>mingwX64</code>): <code>ksl_udp</code> over Winsock (<code>WSASendMsg</code>/<code>WSARecvMsg</code> with <code>WSAPoll</code> and
+a wake socket, ECN through <code>IP_ECN</code>/<code>IPV6_ECN</code> where Windows accepts them (probed when the socket opens; verified on Windows 11), USO/URO where the system grants them,
+DF, dual-stack IPv6 sockets, <code>SO_EXCLUSIVEADDRUSE</code>); the JVM on Windows uses the same socket through JNI. Winsock is
+started when the Kotlin/Native runtime starts (not from a C constructor, which in a <code>sharedLib</code> would run under the
+loader lock), so address lookups before the first socket do not fail with <code>WSANOTINITIALISED</code>. Verified in a local
+Windows 11 VM (Kotlin/Native and the JVM); the GitHub Actions workflows are disabled.</p>
+</li>
+<li>
+<p><code>NetworkMigrator</code> (experimental): a client connection follows a <code>Flow</code> of networks, migrating to each new one (RFC 9000
+section 9) and closing the path it left; a failed migration keeps the old path, <code>disable_active_migration</code> is
+respected, <code>MigrationEvent</code> reports <code>Migrated</code>, <code>Failed</code>, <code>NetworkLost</code> and <code>SourceFailed</code> (the network flow threw; the
+migrator stops without failing the caller's scope). <code>start()</code> and <code>close()</code> are thread-safe.</p>
+</li>
+<li>
+<p>Android: <code>QuicConnection.followDefaultNetwork(connectivityManager, scope)</code> keeps a client connection on the device's
+default network (Wi-Fi ↔ cellular), <code>ConnectivityManager.defaultNetworks()</code> (one shared callback per manager, whatever
+the number of connections) and <code>DatagramIo.open(local, network, prefer)</code>, which binds a socket to an
+<code>android.net.Network</code>. The <code>kuicksilver-quic</code> AAR now declares <code>ACCESS_NETWORK_STATE</code>.</p>
+</li>
+<li>
+<p>BBR congestion control, opt-in and experimental: <code>quicConfig { congestionController = { Bbr() } }</code>
+(draft-ietf-ccwg-bbr-06, BBRv3: delivery-rate sampling, windowed max bandwidth and min RTT,
+Startup/Drain/ProbeBW/ProbeRTT, <code>inflight_longterm</code> and the short-term bounds from loss, ECN-CE treated as loss, undo
+of a loss episode found spurious, pacing at the estimate after an idle period, floors that follow PMTUD). CUBIC stays
+the default. BBR is paced even when the smoothed RTT is below 1 ms (its pacing rate is its main control); window-based
+controllers keep the sub-millisecond exemption. On a simulated 50 Mbit/s, 40 ms link with 1 % random loss BBR moved
+37-40 Mbit/s where CUBIC moved 2.7-2.9; with 1 % of packets reordered by 8 ms 43 against 3.0; in an 8 BDP buffer it
+kept a 2.3 ms mean queue where CUBIC queued 274 ms (<code>docs/guide/quic.md</code>). Loss detection now reports a packet declared
+lost and acknowledged later (RFC 9002 section 6.1).</p>
+</li>
+<li>
+<p>Observability, experimental (docs/guide/quic.md &quot;Observability&quot;): <code>QuicEndpoint.stats</code> sums <code>EndpointStats</code> over every
+loop and gains connection (active, accepted, refused by accept queue, admission, limits or shutdown), handshake
+(completed, failed by timeout, TLS alert or other), 0-RTT (offered, accepted, rejected), datagram (in, out, dropped at
+the socket, a queue, undecryptable, unanswered), path validation and internal failure counters (<code>uncaughtFailures</code>,
+<code>sendFailures</code>, <code>listenerFailures</code>), all plain loop fields with no cost per packet; <code>KuicksilverLogger</code>
+(<code>QuicEndpointConfig.logger</code>, default <code>KuicksilverLogger.Stderr</code>, which keeps the old warning on standard error) with
+<code>Debug</code> connection lifecycle lines that never carry keys, secrets, tickets or tokens; <code>ConnectionListener</code>
+(<code>QuicEndpointConfig.listener</code>: opened, handshake complete, 0-RTT outcome, path changed, closed with its
+<code>ConnectionLost</code> reason); <code>AsyncQlogSink</code>, which runs any <code>QlogSink</code> on its own writer with a bounded queue (drops
+counted) and 1-in-N sampling so a slow disk never stalls the endpoint loop; <code>QuicConfig.toBuilder()</code>.</p>
+</li>
+<li>
+<p>Graceful shutdown, experimental: <code>QuicEndpoint.shutdown(grace, code, reason)</code> refuses new clients at their first
+Initial with a stateless CONNECTION_REFUSED (the accept-queue refusal), lets live connections finish within <code>grace</code>,
+then closes the rest with an application CONNECTION_CLOSE and the endpoint.</p>
+</li>
+<li>
+<p>iOS and macOS network following (experimental, <code>appleMain</code>): <code>nwPathUpdates()</code> reports the default path of one shared
+<code>NWPathMonitor</code> as <code>NwPathKey</code> (preferred interface index and kind, null while unsatisfied), <code>DatagramIo.open(local, interfaceIndex)</code> binds the accelerated socket to an interface with <code>IP_BOUND_IF</code>/<code>IPV6_BOUND_IF</code>, and
+<code>QuicConnection.followDefaultNetwork(scope)</code> returns a started <code>NetworkMigrator</code> over both, as
+<code>followDefaultNetwork(connectivity, scope)</code> does on Android.</p>
+</li>
+<li>
+<p>Lost sockets (experimental): a socket error that means the socket is gone (<code>ENOTCONN</code>, <code>EBADF</code>, <code>EPIPE</code>, <code>ENOTSOCK</code> as
+iOS reports for a suspended app's sockets, and <code>ENETDOWN</code>, <code>ENETUNREACH</code>, <code>EHOSTUNREACH</code> on receive) is
+<code>SocketDefunctException</code> on the accelerated and the portable transports; the loop stops using that socket and reports
+<code>PathEvent.SocketLost</code> instead of failing the connection (a migrated path's socket) or the client endpoint (its own
+socket), and <code>QuicConnection.rebind()</code> moves the connection to a fresh socket. A <code>NetworkMigrator</code> rebinds on its own
+when the active path's socket is lost. A client endpoint whose socket is lost refuses <code>connect</code> at once; a server
+endpoint's socket loss still ends the endpoint.</p>
+</li>
+</ul>
+<p>HTTP/3 (<code>kuicksilver-http3</code>):</p>
+<ul>
+<li><code>Http3Endpoint.stats</code> (the endpoint's <code>EndpointStats</code>) and <code>Http3Endpoint.shutdown</code>, which shuts the QUIC endpoint
+down gracefully and closes what is left with H3_NO_ERROR (experimental).</li>
+</ul>
+<p>Ktor client (<code>kuicksilver-ktor-client</code>):</p>
+<ul>
+<li>Observability, experimental (docs/guide/ktor.md &quot;Observability&quot;): <code>KuicksilverEventListener</code> (call start/end/failure,
+protocol chosen and why, race outcome, Alt-Svc used and marked broken, fallback, retry, pool acquire/release),
+<code>logger</code>, <code>http3.qlog</code>, <code>http3.connectionListener</code>.</li>
+<li>Connection limits and idle cleanup (<code>@ExperimentalKuicksilverApi</code>): <code>maxConnectionsCount</code> (1000) and
+<code>maxConnectionsPerRoute</code> (100) bound the HTTP/1.1 connections of an engine and of one route, as in Ktor CIO; requests
+beyond them wait in FIFO order within the connect timeout (<code>ConnectTimeoutException</code>), cancellation-safe.
+<code>idleTimeout</code> (5 minutes, as OkHttp) closes idle keep-alive connections and HTTP/3 connections without requests, and
+<code>maxConnectionLifetime</code> (infinite) retires connections by age; a background reaper does both and drops the bookkeeping
+of origins without connections. HTTP/3 keeps one connection per origin and queues requests for the peer's MAX_STREAMS
+credit (bounded by the request timeout) instead of failing or opening more connections.</li>
+</ul>
+<p>Both Ktor engines (<code>kuicksilver-ktor-network</code>, <code>kuicksilver-ktor-client</code>, <code>kuicksilver-ktor-server</code>):</p>
+<ul>
+<li>Ktor version policy: the engines support Ktor 3.6.x. Creating a client engine and starting a server engine on the JVM
+or Android read the Ktor jars' manifest versions and fail with an <code>IllegalStateException</code> that says what to do when
+the major.minor differs; <code>-Dkuicksilver.ktor.versionCheck=false</code> turns the check off. Kotlin/Native fails at link time
+instead.</li>
+</ul>
+<p>Ktor server (<code>kuicksilver-ktor-server</code>):</p>
+<ul>
+<li>Observability, experimental: <code>KuicksilverServerEventListener</code> (connections and requests over HTTP/1.1 and HTTP/3,
+failed TLS handshakes), <code>logger</code>, <code>qlog</code>, <code>connectionListener</code>. The server's <code>stop(gracePeriod, timeout)</code> now shuts
+each HTTP/3 endpoint down with <code>QuicEndpoint.shutdown</code> next to its GOAWAY, so a client arriving during the grace
+period is refused within a round trip instead of timing out.</li>
+</ul>
+<p>Testing (<code>kuicksilver-testing</code>, not published) and tooling:</p>
+<ul>
+<li>The ABI dumps leave out the companion objects and nested classes of <code>@InternalKuicksilverApi</code> classes (the JVM and
+Android dumps listed <code>KslUdpSocket.Companion</code> and <code>KslUdpSocket.Stats</code>); <code>checkInternalAbi</code>, part of <code>check</code> and run
+after <code>checkKotlinAbi</code>, fails when a JVM or Android dump lists a class that is, or is nested in, an internal class.</li>
+<li><code>MemoryNetwork(receiveBuffer, assignEphemeralPorts)</code> (<code>@ExperimentalKuicksilverApi</code>): sockets of the in-memory network
+hold at most <code>receiveBuffer</code> unread datagrams (256 by default) and count what a full buffer drops, <code>open</code> on port 0
+binds an ephemeral port, oversized datagrams are dropped instead of truncated, and <code>trySend</code> counts only addressed
+datagrams.</li>
+<li>Windows Native platform trust tests against the Internet (<code>www.google.com</code>, badssl.com's broken certificates), run
+only with <code>KUICKSILVER_NETWORK_TESTS=1</code>; the TLS guide gains a per-platform table of what <code>TrustConfig.Platform</code>
+verifies with and checks for revocation.</li>
+<li>The Ktor server's HTTP/3 tests and the vendored Ktor 3.6.0 engine contract suites run from <code>commonTest</code> on every
+target (HTTP/3 where a QUIC server can bind); the two multipart-upload contract tests run over HTTP/3 as well (they
+were marked HTTP/1.1-only and pass unchanged).</li>
+<li>Coverage of the JVM tests with Kover: <code>-Pkuicksilver.coverage :koverHtmlReportJvmTests</code> (or <code>:koverXmlReportJvmTests</code>)
+merges the published modules; no threshold, by decision, and ordinary test runs are not instrumented.</li>
+<li>Throughput floors for the QUIC Interop Runner measurements: <code>tools/interop/perf-thresholds.json</code> (goodput and
+crosstraffic per peer and role, from the recorded runs minus 25 % / 40 %), <code>tools/interop/check-perf.sh</code> (measured vs
+floor, exit 1 on a regression or a missing cell, <code>--update</code> proposes new floors), <code>tools/interop/run-local.sh --perf</code>
+and the weekly <code>.github/workflows/perf.yml</code> (JVM image vs ngtcp2 and quinn, results kept 7 days, runner logs only of
+failed runs; disabled like the other workflows, the measurements run locally). The floors warn instead of failing
+(<code>&quot;blocking&quot;: false</code>) until they are measured on more hosts.</li>
+<li>Reproducible builds: base images pinned by digest, the Gradle wrapper by checksum, <code>-ffile-prefix-map</code> in the native
+builds, and <code>tools/check/double-build.sh</code> (builds the native libraries from two checkout paths and compares them) and
+<code>tools/check/pins.sh</code>; the CI scripts and OpenSSL tasks are written to run on fresh GitHub runners (not yet exercised:
+the gate runs locally through <code>tools/ci/local-matrix.sh</code>).</li>
+<li>Releases from a maintainer's Mac, no GitHub runner (<code>docs/release.md</code>): <code>tools/release/local-release.sh &lt;version&gt;</code>
+builds the mingw-w64 OpenSSL and the five JVM JNI libraries (manylinux2014 <code>.so</code> for x86_64 and aarch64 in Docker,
+<code>.dylib</code> for arm64 and x86_64, the mingw-w64 <code>.dll</code>), checks each as CI does (exports, imports, glibc floor, the
+pinned OpenSSL inside, <code>manifest.sha256</code>), checks that the jar carries all five, counts the deployment against the
+Central limits and runs <code>publishToMavenCentral</code> once; <code>--dry-run</code> stops before the upload and publishes into
+<code>build/release/m2</code>. It refuses a version, branch, tree or toolchain that does not fit, and a commit without a
+passing gate record: <code>tools/ci/local-matrix.sh</code> now writes <code>build/ci/gate/&lt;commit&gt;.stamp</code> and gains <code>--with-windows</code>
+(the JVM suites in a Windows 11 VM). <code>tools/check/consumer-smoke.sh</code> reads another local repository from
+<code>KSL_MAVEN_REPO</code>. The <code>release</code> workflow stays as an alternative and is not used for 0.2.0.</li>
+<li>Soak and churn harness <code>kuicksilver-soak</code> (not published): a Ktor server (HTTP/1.1 + HTTP/3) and raw QUIC servers on
+real UDP under a weighted mix of client scenarios, with RSS, heap, descriptor, <code>ksl</code> live-object and library-table
+sampling, a Theil–Sen flatness verdict and a return-to-baseline check (CONTRIBUTING.md, &quot;Soak and churn&quot;).
+<code>ksl_live_objects</code> (additive in <code>ksl</code> ABI 6) counts live native contexts, sessions, keys, key and session handles, UDP
+sockets and wake descriptors.</li>
+<li>Interop endpoint: the runner's <code>resumption</code> and <code>zerortt</code> cases (session tickets and opt-in 0-RTT, ADR-0015), green
+against quic-go, ngtcp2, quiche, picoquic, quinn and msquic in both roles with the JVM and native images; the 0.2.0
+matrix and its analysis are in <code>docs/spec/rfc-compliance.md</code> (&quot;Interop matrix (0.2.0, QUIC Interop Runner 740c05a,
+2026-10-13)&quot;), including BBR vs CUBIC
+measurements against quic-go and ngtcp2.</li>
+<li><code>LinkParams.queueLimitBytes</code> (tail drop) and a shared bottleneck for several simulated connections; BBR property
+tests, a Jazzer target (<code>bbrInvariants</code>) and harsh BBR-versus-CUBIC simulator scenarios. The interop endpoint takes
+<code>KSL_CC=bbr</code> (or <code>newreno</code>, <code>cubic</code>) to select its congestion controller.</li>
+<li><code>:kuicksilver-ktor-client:iosHostInteropTest</code>: the iOS simulator against a host peer (JVM) that the task starts and
+stops, its control port passed as <code>SIMCTL_CHILD_KSL_PEER_PORT</code>; Ktor HTTP/3 and HTTP/1.1 to the host, raw QUIC echo to
+the host and from a host JVM client to a server on iOS, over 127.0.0.1 and ::1. Without the variable the tests pass
+without running.</li>
+<li>iOS sample (<code>samples/ios</code>, not published): a SwiftUI app over a Kotlin Multiplatform <code>shared</code> module (HTTP/3 GET,
+a QUIC echo session with path events, a QUIC/HTTP/3 server advertised over Bonjour, trust choices), the
+<code>kuicksilver-swift</code> umbrella that builds <code>Kuicksilver.xcframework</code> with its privacy manifest
+(<code>kuicksilver-native/apple/PrivacyInfo.xcprivacy</code>), and the checks <code>tools/check/ios-sample-smoke.sh</code> (simulator build,
+<code>-smoke</code> launch, XCTest), <code>ios-symbols.sh</code> (no clash with an unprefixed OpenSSL in the same app), <code>ios-size.sh</code> and
+<code>ios-private-api.py</code>. Guides: <code>docs/guide/ios.md</code> (consumption, privacy manifest, export compliance, size, device
+checklist) and <code>docs/guide/app-store.md</code> (App Store and Mac App Store publishing, with templates).</li>
+</ul>
+<p>Documentation:</p>
+<ul>
+<li><code>docs/stability.md</code>: what 0.2.0 promises per stability level (stable, <code>@ExperimentalKuicksilverApi</code>,
+<code>@DelicateKuicksilverApi</code>, <code>@InternalKuicksilverApi</code>, unpublished modules) across patch and minor releases, the
+deprecation cycle, how <code>checkKotlinAbi</code> and the ABI dumps guard it, the <code>ksl</code> ABI (6) and its loader check, the Ktor
+3.6.x version check, the OpenSSL 3.5 policy, the platforms and how each was verified, and the experimental API of
+every published module.</li>
+<li><code>docs/guide/configuration.md</code>: every option of <code>QuicConfig</code>, <code>QuicClientConfig</code>, <code>QuicServerConfig</code>,
+<code>QuicEndpointConfig</code>, <code>TlsConfig</code>, <code>TrustConfig</code>, <code>Http3Settings</code> and both Ktor engines with its type, default and
+range, the system properties and environment variables, and the limits that are not configurable.</li>
+<li><code>docs/guide/troubleshooting.md</code>: symptom, cause and fix for handshake timeouts, refusals, certificate errors,
+idle timeouts, migration failures, MTU black holes, the portable-socket fallback, Windows and Apple specifics,
+native loader errors, the Ktor version check and HTTP/3 discovery, with the logger, counters and qlog for diagnosis.</li>
+<li>Stale statements corrected: Windows (Kotlin/Native and the JVM) was verified in a Windows 11 VM, binds <code>0.0.0.0</code>
+dual-stack and has <code>TrustConfig.Platform</code> (README, roadmap, QUIC and Ktor guides); the iOS guide's size and import
+figures are re-measured (stripped app 5955 KiB, 647 imports) and it names <code>followDefaultNetwork</code>; ADR-0006 says how
+Windows 11 treats a CE mark.</li>
+</ul>
+<h3 id="changed-2">Changed <a class="anchor" href="#changed-2" aria-label="Link to this section">#</a></h3>
+<p>API shape before the first release (pre-release review, 2026-10-14; nothing was published, so no deprecation cycle):</p>
+<ul>
+<li><strong>Breaking:</strong> <code>Http3Request</code> is built with <code>http3Request(method, authority, path) { ... }</code> or <code>Http3Request.Builder</code>
+(plus <code>toBuilder()</code>) instead of an 11-parameter constructor, so request options can be added later without breaking
+binaries; <code>allowEarlyData</code> is set in the builder under the experimental opt-in.</li>
+<li><strong>Breaking:</strong> implementing <code>QuicCrypto</code>, <code>QuicTlsSession</code>, <code>PacketProtector</code>, <code>TokenKey</code> or <code>ResetKey</code> needs
+<code>@OptIn(ExperimentalKuicksilverApi::class)</code> (<code>@SubclassOptInRequired</code>), as do the constructors of the <code>TlsEvent</code> and
+<code>DriveResult</code> classes and of <code>IoCapabilities</code> that an implementation returns; using them is unchanged.</li>
+<li>The Ktor server engine's experimental <code>logger</code> is a <code>KuicksilverLogger?</code> defaulting to null (the QUIC endpoint's
+default, <code>Stderr</code>), like the client engine's.</li>
+<li><code>QuicEndpoint.stats</code> and <code>Http3Endpoint.stats</code> are stable: the stable counters (<code>initialsDropped</code> to
+<code>connectionsCreated</code>) could only be read through these experimental accessors.</li>
+<li><code>Certificate.der</code>, <code>SpkiSha256.bytes</code> and <code>QuicException.ConnectionLost.TransportClosed.reasonBytes</code> return a fresh
+copy on every read instead of the instance's own array, which a caller could change under <code>equals</code>, <code>hashCode</code> and
+the pin checks; a <code>ByteString</code> view can be added later without breaking these. <code>Datagram.data</code> stays the receiver's
+own array (one per datagram, never shared).</li>
+<li><code>docs/stability.md</code> now states the minimum Kotlin of consumers (2.3 on the JVM and Android, 2.4 for klibs), that the
+QUIC, TLS and HTTP/3 modules expose Ktor 3.6 types and so require Ktor 3.6.x too, that sealed hierarchies and enums
+may gain members in a minor release, and the crypto SPI's opt-in.</li>
+<li><strong>Breaking:</strong> library-produced values have internal constructors: <code>ConnectionAttempt</code>, the <code>PathEvent</code>,
+<code>ConnectionEvent</code> and <code>MigrationEvent</code> classes, <code>ClientHelloInfo</code>, <code>Http3PeerSettings</code>.</li>
+</ul>
+<p>QUIC (<code>kuicksilver-quic</code>):</p>
+<ul>
+<li>Configuration validation: <code>QuicConfig.handshakeTimeout</code> must be positive, <code>maxSendBuffer</code> 1..2^62, <code>maxIdleTimeout</code>
+zero or positive and finite, <code>keepAlive</code> positive and finite; <code>TlsConfig.handshakeTimeout</code> must be positive,
+<code>SessionTicketConfig.rotateEvery</code> positive and <code>ticketLifetime</code> at least 1 s. Zero, negative or infinite values were
+accepted and misbehaved later (a zero <code>keepAlive</code> sent a PING in every packet). <code>QuicEndpointConfig</code> names
+<code>maxConnections</code> and <code>acceptQueue</code> in its refusals instead of &quot;Failed requirement.&quot;, as does
+<code>ConnectionAdmission.default</code>.</li>
+<li><code>keepAlive</code> is allowed with <code>maxIdleTimeout = ZERO</code> (only the peer's idle timeout applies then, and keep-alive is what
+holds the connection), and PINGs go out at least every half of the effective idle timeout, so a peer whose timeout is
+shorter than the interval no longer closes the connection (quic-go's <code>KeepAlivePeriod</code> semantics).</li>
+<li><code>NetworkMigrator</code> also migrates when the active path's socket is lost (<code>PathEvent.SocketLost</code>), to a fresh socket on
+the current network.</li>
+<li><code>QuicConnection.pathEvents</code> may report the new <code>PathEvent.SocketLost</code>; an exhaustive <code>when</code> over <code>PathEvent</code> needs a
+branch for it.</li>
+<li><code>QuicEndpointConfig.acceptQueue</code> defaults to 128 (was 32), and a client Initial that arrives while the accept queue is
+full is refused at once with a stateless Initial CONNECTION_CLOSE carrying CONNECTION_REFUSED (0x02), under the
+stateless rate limits, instead of being dropped: the client's <code>connect</code> fails with
+<code>ConnectionLost.TransportClosed(code = 0x02)</code> within a round trip rather than at its handshake timeout, and the server
+spends no TLS handshake on it (RFC 9000 section 5.2.2, as quic-go does). Handshakes in flight still do not count
+against the queue; one admitted earlier that completes into a full queue is still closed with CONNECTION_REFUSED.</li>
+<li>The JVM on macOS uses the accelerated <code>ksl</code> socket (<code>KslDatagramIo</code>) by default instead of NIO, as Linux already did:
+DF is set (PMTUD can grow past 1200 bytes, up to 1452 on loopback), ECN marks are read per datagram so paths can
+validate ECN, receives run as 100 ms blocking slices on <code>Dispatchers.IO</code>, and a wildcard bind is dual-stack as with
+NIO. A refused socket falls back to NIO; <code>DatagramIo.open(local, IoPreference.Portable)</code> (or an endpoint built on it)
+keeps NIO.</li>
+<li>A STREAM frame that would open more than the internal reassembly limit (256 gaps per stream, 4096 per connection) gaps in a stream is dropped unacknowledged (the peer
+retransmits it) instead of closing the connection with FLOW_CONTROL_ERROR: a burst that lost every other packet within
+one RTT (e.g. a full receive buffer) closed connections whose peer stayed within flow control. The memory bound is
+unchanged (RFC 9000 §21.7).</li>
+<li><code>QuicConfig.initialRtt</code> is validated (positive, at most 10 s) and documented: it sets the first PTO (3 x <code>initialRtt</code>,
+doubling) and the floor of a path validation; a lower value shortens a handshake under loss at the price of spurious
+retransmissions (<code>docs/guide/quic.md</code>, &quot;Configuration&quot;).</li>
+<li>QUIC API (breaking, before 1.0): <code>QuicException.ConnectionLost.TransportClosed.frameType</code> is a non-null <code>Long</code> (0 when
+no frame triggered the error; it was never null); <code>TimeoutKind.Disconnect</code>, never produced, is removed;
+<code>QuicStream.priority</code> reports the priority the stream was opened with instead of <code>StreamPriority.Default</code>;
+<code>ConnectionCore.pathState</code> answers <code>PathState.Closed</code> for a path the connection closed or evicted (<code>Unknown</code> stays for
+ids it never issued), so <code>QuicPath.state</code> of a path evicted by migration reads <code>Closed</code>.</li>
+<li><code>loops &gt; 1</code> needs <code>SO_REUSEPORT</code> granted on the first socket, so it stays Linux/Android-only; elsewhere (Darwin has no
+<code>SO_REUSEPORT</code> flow hashing, Windows binds exclusively) <code>bind</code> throws the documented <code>UnsupportedOperationException</code>
+instead of failing the second bind with <code>KslException.Internal</code>.</li>
+</ul>
+<p>Native layer and TLS (<code>kuicksilver-native</code>, <code>kuicksilver-tls</code>):</p>
+<ul>
+<li>KDoc corrections: <code>SessionTicketConfig</code> and <code>TlsConfig.sessionTickets</code> also apply to a QUIC server with <code>earlyData</code>
+(they said QUIC ignores them); <code>KeylogSink</code>, <code>keylogFile</code> and <code>TlsConfig.keylog</code> say that <code>keylogFromEnvironment()</code>
+reads <code>SSLKEYLOGFILE</code> when called and that a system-OpenSSL Linux build refuses to load while it is set (they said it
+is never read).</li>
+<li><code>EarlyDataState</code> is <code>@ExperimentalKuicksilverApi</code>, like every other part of the 0-RTT API it belongs to.</li>
+<li>Apple platform trust (<code>TrustConfig.Platform</code>, also under <code>Pinned</code> and <code>ExpectedName</code>) evaluates with
+<code>SecTrustEvaluateAsyncWithError</code> on a global dispatch queue and suspends the caller: an evaluation waiting on OCSP or
+AIA fetches no longer holds a <code>Dispatchers.Default</code> thread, so slow servers cannot stall other connections' handshakes.</li>
+<li><code>Ksl.version()</code> (<code>ksl_version()</code>) reads <code>ksl abi 6 / OpenSSL 3.5.9 …</code> instead of <code>ksl 0.1.0 / …</code>: the shim is
+named by its ABI, as its library files are, so one native build serves every release of that ABI unchanged.</li>
+<li><code>ksl</code> ABI 4 → 5 → 6; a library of an older ABI is refused (<code>AbiMismatch</code>).
+ABI 5: identity private keys stay in OpenSSL. <code>TlsIdentity.fromDer</code>/<code>fromPem</code> parse the key once into a native
+<code>ksl_pkey</code> (<code>ksl_pkey_new</code>, <code>ksl_pkey_free</code>, <code>ksl_ctx_set_identity_pkey</code>) and keep only its handle, so a heap dump no
+longer holds the key; <code>TlsIdentity.InMemory.close()</code> frees it once the contexts built from it are gone.
+ABI 6: early-data controls for 0-RTT (<code>KSL_OPT_EARLY_DATA</code>, <code>KSL_SET_EARLY_CONTEXT</code>, <code>KSL_SET_EARLY_DATA</code>,
+<code>KSL_GET_EARLY_DATA</code>); <code>EarlyDataState</code> gains <code>Allowed</code> and <code>Required</code>, and <code>QuicTlsSession.earlyData</code> becomes
+<code>earlyDataAccepted</code>.</li>
+</ul>
+<p>Ktor client (<code>kuicksilver-ktor-client</code>):</p>
+<ul>
+<li><code>maxConnectionsPerHost</code> is renamed <code>maxIdleConnectionsPerRoute</code> (<strong>breaking</strong>, before the first release), the name of
+what it always was: the number of idle HTTP/1.1 connections kept per route, not a connection limit (that is the
+experimental <code>maxConnectionsPerRoute</code>); a Ktor or OkHttp user setting <code>maxConnectionsPerHost = 10</code> expected a cap. The idle map of the HTTP/1.1 pool, which grew by one entry per origin
+and was never pruned, is gone: a route is dropped with its last connection.</li>
+</ul>
+<h3 id="removed">Removed <a class="anchor" href="#removed" aria-label="Link to this section">#</a></h3>
+<p>API that was never published (0.1.0 was not released), removed before 0.2.0 binds the API
+(<a href="stability.html">stability</a>):</p>
+<ul>
+<li>The deprecated type aliases <code>io.kuicksilver.quic.PathChanged</code> (use <code>PathEvent.Changed</code>) and
+<code>io.kuicksilver.quic.wire.VersionProfile</code> (use <code>io.kuicksilver.quic.VersionProfile</code>).</li>
+<li><code>TimeoutKind.PathValidation</code>, which was never produced (a failed path validation ends in
+<code>ConnectionLost.NoViablePath</code>).</li>
+<li>Ktor client <code>http3 { softDelay }</code>, which was accepted but never acted on (the race uses <code>hardDelay</code> or the RTT-based
+head start).</li>
+<li><code>TlsIdentity.Signer</code>, whose constructor always threw, and <code>PrivateKeySigner</code>: external signers are not implemented.</li>
+<li><code>kuicksilver-native</code>: <code>JvmLoader</code> and <code>JvmNativeNames</code>, the loader's pieces made public for its tests, and the
+constant <code>KSL_ABI_VERSION</code> are internal; a mismatch still reports both versions in <code>KslException.AbiMismatch</code>.</li>
+</ul>
+<h3 id="fixed-2">Fixed <a class="anchor" href="#fixed-2" aria-label="Link to this section">#</a></h3>
+<p>Found by the 0.2.0 release gate (QUIC Interop Runner):</p>
+<ul>
+<li>QUIC: a PTO probe could repeat the same two oldest packets for the life of a connection. It took the oldest
+unacknowledged packets whatever they held, so when those were a PING and NEW_CONNECTION_ID frames and every
+acknowledgement from the peer was lost, each probe was ACK + PING and the data behind them (HANDSHAKE_DONE, a response)
+was never resent until the idle timeout (<code>kuicksilver-&gt;ngtcp2:handshakeloss</code>, one connection of 50). A probe now takes
+the oldest packets that hold something to resend and that no earlier probe took (RFC 9002 section 6.2.4).</li>
+<li>Interop tooling: the runner's simulator container exited right after forwarding SIGTERM to its two <code>dumpcap</code>
+processes, so Docker could tear it down while one was still writing: a pcap missing its last packets, and a runner
+check judged on it (<code>kuicksilver-&gt;ngtcp2:amplificationlimit</code> went red on a server-side trace holding 49 of 71 packets,
+about 1 in 70 cells of a gate lacked a flushed capture). <code>tools/interop/run-local.sh</code> now runs the simulator through
+<code>tools/interop/sim-entrypoint.sh</code> (a compose override), which waits for the captures to finish, and reports a cell
+whose simulator output still lacks a <code>dumpcap</code> summary as <code>ENVIRONMENT</code>, rerunning it once.</li>
+<li>QUIC: a server whose client's NAT mapping changed during the handshake answered the new address late and short. When the
+ClientHello completed from the new address inside a PTO of the client's last packet from the old one, the Initial
+anti-spoofing rule kept the whole ServerHello flight going to the dead old mapping until the client's next PTO (2 s in
+the gate's <code>kuicksilver-&gt;quiche:rebind-addr</code>); a repeat of the first half of a two-datagram ClientHello could move the
+path before the server had keys and send its Initial ACK there first; and the new address's 3x budget counted only the
+datagram that moved the path, so a 1200-byte probe the client could not read yet and the flight waited for ACKs. The
+datagram that completes the ClientHello now moves the path at once (an Initial that completes nothing still waits for
+a quiet PTO), the budget counts every datagram decrypted from the new address, and no PATH_CHALLENGE leads when the
+move comes with the ClientHello's completion (the client's Handshake packet validates the address, RFC 9000 section
+8.1).</li>
+<li>Interop tooling: in the rebind cases the client starts, polling the simulator once a second, within milliseconds of the
+simulator's first rebind at 1 s; when it starts first the handshake runs across the rebind and no server can pass the
+runner's check, because the PATH_CHALLENGE it wants first on the new path goes out before anyone can decrypt it
+(<code>kuicksilver-&gt;quiche:rebind-addr</code> red in the gate on a841e079 and in 16 of 23 runs on the same host that day, every
+green run one where the client started after the rebind). <code>sim-entrypoint.sh</code> now holds the simulator's ready port
+closed until the first rebind is over (the scenario is unchanged), and a cell failed that way anyway is reported as
+<code>ENVIRONMENT</code> (<code>tools/interop/handshake-challenge.py</code> proves it from both captures) and rerun, as is an unflushed
+capture, up to five times while the rerun hits the environment again.
+The rebind cells therefore no longer exercise a rebind in the middle of the handshake; <code>core.PathTest</code>'s
+rebind-during-handshake tests cover that case.</li>
+<li>QUIC: resent stream data no longer carries a FIN that is still in flight; a lost FIN goes again as an empty STREAM
+frame. quiche's receiver loses a FIN that arrives on a frame whose bytes it already read, and a request timed out
+(<code>kuicksilver-&gt;quiche:handshakeloss</code>, once probes carried data).</li>
+<li>QUIC: a peer that repeats <code>DATA_BLOCKED</code> in almost every packet, as quiche's server does during a download, no longer
+gets the connection closed with <code>PROTOCOL_VIOLATION</code> &quot;excessive peer activity&quot; after about a thousand repeats; a repeat
+within an RTT is still not answered (<code>quiche-&gt;kuicksilver:transfer</code>, <code>chacha20</code>, <code>keyupdate</code>, <code>blackhole</code>, and the
+native image's <code>transfer</code>).</li>
+<li>QUIC and HTTP/3: a stream that ended without the peer's FIN (a <code>RESET_STREAM</code>, a connection closed by either side, an
+idle timeout, a stateless reset) looked like a complete one: <code>QuicStream.input</code> and the HTTP/3 body channels kept the
+cause in <code>closedCause</code> but answered -1 from ktor-io's <code>readAvailable</code>, as after a FIN, and the interop client wrote a
+truncated download and exited 0. Only a FIN with all its data read is the end of a stream now; every other end fails
+the read (<code>readAvailable</code>, <code>readByte</code>, <code>readRemaining</code>, <code>copyTo</code>, …) with the <code>QuicException</code> or <code>Http3Exception</code>, and
+such a channel is not <code>isClosedForRead</code>. The Ktor engines inherit this for <code>rawContent</code> and the request body;
+<code>bodyAsChannel()</code> goes through Ktor's own copy, whose <code>readAvailable</code> keeps ktor-io's contract (-1 with the cause in
+<code>closedCause</code>) while <code>bodyAsText</code>, <code>readRemaining</code> and the other whole-body reads throw. The interop client checks
+<code>closedCause</code> as well.</li>
+</ul>
+<p>Found by the fuzzing campaigns (threat model section 3.10):</p>
+<ul>
+<li><code>QuicTlsSession.earlyDataAccepted</code> (and <code>ConnectionCore.earlyDataAccepted</code>) of a session whose handshake failed
+threw the native <code>KslException.Internal</code>; it now reports the last verdict (found by the <code>zeroRttHello</code> fuzz target).</li>
+<li>QUIC client: a <code>QuicSessionTicket.remembered</code> blob whose ALPN length runs past its end (the property is public) threw
+out of the ticket's use; it now gives no 0-RTT (found by the <code>rememberedTicket</code> fuzz target).</li>
+<li>QUIC: a flow-control error no longer leaves the connection's received-bytes total above the advertised limit (the
+total is checked before it is updated).</li>
+<li>QUIC: transport parameters listing more than about 250 versions in version_information could not be encoded (the
+encoder's buffer was a fixed 1024 bytes); the buffer now grows with the list (found by the <code>rememberedTicket</code> fuzz
+target; only our own parameters are encoded, so a peer could not trigger it).</li>
+</ul>
+<p>QUIC migration right after the handshake (0.2.0 bug 1, iOS library report):</p>
+<ul>
+<li>A network change in the first moments of a connection no longer fails with &quot;path validation failed&quot; and leaves the
+connection on a dead path. A client that received the server's 0.5-RTT flight (its NEW_CONNECTION_ID frames) before
+it held both directions of the 1-RTT keys kept those packets buffered until the server's loss recovery resent them;
+it now replays them once the keys are complete, so the spare IDs arrive with the handshake (RFC 9000 §5.1.1). A
+probe that still finds no unused server connection ID waits up to max(3 x PTO, 6 x initial RTT) for one and probes
+when it arrives, never reusing the active path's ID (§9.5), and otherwise fails with the new, experimental
+<code>PathFailureReason.NoSpareConnectionId</code> (<code>ConnectionEvent.PathFailed.reason</code>, <code>PathEvent.Failed.reason</code>;
+<code>QuicConnection.migrate</code> throws <code>PathValidationException</code>, an <code>IllegalStateException</code>). <code>NetworkMigrator</code> reports
+that failure and migrates to the same network again as soon as a spare ID arrives.</li>
+</ul>
+<p>QUIC core (review of 2026-10-08, deferred items):</p>
+<ul>
+<li>An unanswered <code>PATH_CHALLENGE</code> is repeated with an exponentially growing gap (1, 1, 2, 4 ... x PTO, so three
+challenges fit in the 3 x PTO validation timeout) instead of once per PTO (RFC 9000 §8.2.1, §8.2.4, RFC 9002 §6.2.1).</li>
+<li>Server: a client that migrates several times before its new addresses can answer no longer loses its newest address:
+with all four path slots taken, a migration abandons the oldest validation of a path the client has left (RFC 9000
+§8.2.4); a probe takes the slot of a validating path only after max(3 x PTO, 5 s) of silence.</li>
+<li>A handshaking server that follows a new address on an Initial no longer re-runs its timers continuously once that
+path's validation deadline passed without a Handshake packet (one forged Initial was enough).</li>
+<li>A packet buffered until its keys arrive is processed with the ECN mark, socket, source and length of its own datagram,
+not of the datagram that delivered the keys (RFC 9000 §13.4.1).</li>
+<li>A lost <code>NEW_CONNECTION_ID</code> whose sequence is below our own <code>retire_prior_to</code> is no longer retransmitted, and that
+connection ID stops routing 3 x PTO after the loss instead of staying registered (RFC 9000 §5.1.2, §19.15).</li>
+<li>Server: a Retry token is bound to the Retry's Source Connection ID; an Initial presenting it under another DCID is
+refused with a stateless <code>INVALID_TOKEN</code> close instead of becoming a connection (RFC 9000 §8.1.2–§8.1.4). Tokens minted
+before this change are not accepted (they live 10 s).</li>
+<li>ECN validation looks only at ACKs that raise the largest acknowledged packet, keeps the peer's counts per packet number
+space instead of per path, and counts newly acknowledged marked packets per path; a reordered ACK no longer fails ECN
+on the path, and a new path no longer takes the first counts it sees for a CE signal (RFC 9000 §13.4.2.1).</li>
+<li>Work a peer can trigger no longer grows with what it controls (RFC 9000 §21.6): an ACK costs a binary search per range
+instead of a walk over every packet in flight, a <code>MAX_DATA</code> that raises nothing touches no stream, and choosing or
+scheduling a stream is logarithmic in the number of streams instead of linear.</li>
+<li><code>ConnectionEvent.StreamWritable</code> and <code>StreamsAvailable</code> are raised (their KDoc said &quot;not raised in this version&quot;): after
+a refused write once acknowledgements free buffer room or new flow-control credit reaches waiting data, and after
+<code>MAX_STREAMS</code> raises a limit that refused an open; the coroutine API wakes the waiting writer or <code>openBidi</code>/<code>openUni</code>
+directly. The KDoc of <code>StreamFinished</code>, which was always raised, now says so (RFC 9000 §4.1, §4.6).</li>
+<li>DPLPMTUD no longer drops to 1200 bytes because the peer merely stalled. Two PTOs in a row above the base size count
+as a black hole only while a packet above 1200 bytes is among the unanswered ones (a receiver's small ACK and
+flow-control packets cannot be lost to the MTU), and a black-hole verdict is undone — MTU and search state back, no
+60 s pause — when a full-size packet sent after the packets it rested on is acknowledged afterwards. On a loaded host a
+50 MiB loopback upload ended at 1200 bytes on the client or the server in 12 of 33 runs, each time with no packet lost
+(RFC 8899 §4.1, §4.3).</li>
+</ul>
+<p>Flow control (<code>kuicksilver-quic</code>; found with the BBR simulations, 2026-10-13):</p>
+<ul>
+<li>An upload no longer stalls for 10+ s when the window update that would let it continue is lost: the sender had nothing
+in flight and the receiver's only copy of its <code>MAX_DATA</code> / <code>MAX_STREAM_DATA</code> waited behind its PTO backoff (64 x PTO,
+about 11 s, with 75 % loss on the return path). A PTO probe now carries the stream control frames of the packet it
+stands in for (it was a bare PING when that packet held only <code>MAX_DATA</code> / <code>MAX_STREAM_DATA</code>); a blocked sender repeats
+<code>DATA_BLOCKED</code> / <code>STREAM_DATA_BLOCKED</code> / <code>STREAMS_BLOCKED</code> when the report is lost and, while it stays blocked,
+repeats <code>DATA_BLOCKED</code> / <code>STREAM_DATA_BLOCKED</code> one PTO later, then at gaps of 2, 4 and 8 PTOs through the 32nd repeat,
+then at doubling gaps up to a third of the idle timeout (the smaller of both sides' <code>max_idle_timeout</code>; 10 s when
+neither has one), so a receiver that stops reading costs about 95 reports in 10 minutes (30 s idle timeout, 36 ms PTO)
+instead of about 2 000 (a report every 1–3 s on a WAN path), and the reports still keep a blocked connection from
+idling out (with a short idle timeout the old 8 PTO gap let it idle out); a report at a new limit goes out at once and
+starts the fast gaps again. A receiver that already granted more answers a stale <code>DATA_BLOCKED</code> /
+<code>STREAM_DATA_BLOCKED</code> with its current limit at once (RFC 9000 §4.1, §13.3, §19.12–§19.14). One answer per smoothed
+RTT per connection or stream; a faster repeat is not answered and spends no glitch token (a repeat of the same limit
+used to spend one: quiche reports <code>DATA_BLOCKED</code> in almost every packet of a download, about 750 times per 10 MB
+interop transfer). Simulated 50 Mbit/s, 40 ms upload with 75 % ACK-path loss, 20 seeds: mean goodput 7.2 → 18.5 Mbit/s
+(CUBIC) and 7.3 → 21.0 Mbit/s (BBR), longest stall after the handshake at most 7.5 s instead of 13.6 s. quic-go,
+quiche, ngtcp2 and msquic send each report once per limit and at most retransmit it on loss (msquic also re-sends
+<code>STREAM_DATA_BLOCKED</code> on every acknowledgement); <code>docs/spec/rfc-compliance.md</code> compares them.</li>
+<li>Receive-window auto-tuning works: the stream manager's clock was never set, so every window update looked
+instantaneous and doubled the window, and every connection that moved more than a few MB grew to the ceilings
+(6 MiB per stream, 15 MiB per connection) whatever its application read. The core now hands its clock and smoothed RTT
+to the stream manager with each datagram and timer, and the rule is quic-go's (<code>maybeAdjustWindowSize</code>): a window
+doubles only while the application reads a whole window in under four RTTs (it doubled when a quarter took under two,
+which settled at 8–16 x the bandwidth-delay product). A slow reader keeps its initial window. Defaults unchanged
+(quic-go's: 512 KiB → 6 MiB per stream, 768 KiB → 15 MiB per connection). Simulated 50 Mbit/s, 40 ms upload,
+greedy reader, seeds 31–35: goodput unchanged (clean: CUBIC 48.2, BBR 46.7 Mbit/s; 1 % loss: CUBIC 2.8, BBR 38.3
+Mbit/s), final receive windows 6 / 15 MiB before, now 2–4 / 3–6 MiB on the clean link and 0.5–2 / 0.75–3 MiB at 1 %
+loss. Lost <code>MAX_DATA</code> / <code>MAX_STREAM_DATA</code> / <code>RESET_STREAM</code> / <code>STOP_SENDING</code> are queued once per stream instead of
+once per loss report.</li>
+</ul>
+<p>QUIC transport conformance (<code>kuicksilver-quic</code>; RFC 9000 review of 2026-10-14):</p>
+<ul>
+<li>Connection IDs: a retransmitted NEW_CONNECTION_ID for an ID we had retired ourselves came back as a fresh ID (one the
+peer's stateless reset could then match) or closed the connection with CONNECTION_ID_LIMIT_ERROR; retired sequence
+numbers are now remembered (bounded) and copies of a frame below retire_prior_to queue one RETIRE_CONNECTION_ID, not
+one each (§19.15). NEW_CONNECTION_ID from a peer using zero-length IDs and RETIRE_CONNECTION_ID for an ID whose
+NEW_CONNECTION_ID was never sent are PROTOCOL_VIOLATION (§19.15, §19.16). <code>preferred_address</code> is validated (no
+zero-length ID, a length that matches, not from a zero-length-ID server; §18.2), and its ID is kept as the server's
+sequence 1 and retired rather than forgotten (§5.1).</li>
+<li>Version Negotiation after a processed Retry is discarded (§6.2); a Stateless Reset is recognised in a long-header
+datagram too (§10.3), and the reset for a trigger of at most 43 bytes is one byte shorter than it (longer triggers
+get at least 43 bytes). A coalesced packet whose DCID differs from the first packet's is skipped (§12.2).</li>
+<li>Streams: STREAM, RESET_STREAM and STREAM_DATA_BLOCKED on a send-only stream and MAX_STREAM_DATA and STOP_SENDING on
+a receive-only one are STREAM_STATE_ERROR also once the stream was retired (§19.4-§19.13); no MAX_STREAM_DATA once
+the final size is known and no STOP_SENDING after RESET_STREAM or all data (§13.3, §3.2); CONNECTION_CLOSE carries
+the type of the frame that caused a stream or flow-control error instead of 0 or STREAM (§19.19).</li>
+<li>Paths: every PATH_CHALLENGE carries new data (§8.2.1, §13.3); a challenge the amplification limit kept below 1200
+bytes is followed by a second, full-size validation (§8.2.1); the validation timeout and new paths' RTT estimators
+use the configured initial RTT, not the RTT a client endpoint remembered for the first path, so a migration from a
+fast network to a slow one no longer times out (§8.2.4); a server never sends its current connection ID to a
+client address whose packets carry another of its IDs (it waits for a spare ID, as ngtcp2) and keeps the ID it
+answered a probe with for the switch that follows (§9.5); paths the client moves the server to run DPLPMTUD with
+black-hole detection, from the MTU a NAT rebinding inherited or from 1200 (RFC 8899 §4.3); the handshake-time
+rebinding follows only the highest packet number of its space (§9.3); <code>QuicConnection.addPath</code>/<code>migrate</code> refuse a
+server that uses zero-length connection IDs with IllegalStateException (§9.5).</li>
+</ul>
+<p>QUIC TLS, key update and versions (<code>kuicksilver-quic</code>, <code>kuicksilver-native</code>; conformance review of 2026-10-14):</p>
+<ul>
+<li>Key update (RFC 9001 §6.1): after our own update the previous read key now stays until a packet of the new phase
+authenticated, then 3 x PTO; it used to go 3 x PTO after the update, so on an idle connection the peer's later
+old-phase packets failed authentication. A further update waits 3 x PTO after the ACK that confirmed the previous
+one (§6.5), and <code>QuicConnection.keyUpdate()</code> is woken when that wait ends.</li>
+<li>A peer without the quic_transport_parameters extension is closed with 0x016d (RFC 9001 §8.2); the handshake used to
+complete without the RFC 9000 §7.3 connection ID checks. A ClientHello with a legacy_session_id is a
+PROTOCOL_VIOLATION (§8.4), and so is a NewSessionTicket with a max_early_data_size other than 0xffffffff (§4.6.1;
+OpenSSL's illegal_parameter is mapped). No packet is processed after closing at the AEAD integrity limit (§6.6).</li>
+<li>0-RTT and QUIC v2 (RFC 9369 §4.1, §5): across a compatible v1 -&gt; v2 upgrade the client keeps 0-RTT in its original
+version and the server takes it with original-version keys (it never decrypted before); tickets carry the
+negotiated version of their connection and are not resumed for a connection started in another version, by the
+client nor by <code>ksl</code>. A Retry in another version than the client's Initial is ignored.</li>
+<li>0-RTT packets use only the remembered transport parameters until 1-RTT (RFC 9000 §7.4.1); a smaller
+max_datagram_frame_size on acceptance is a PROTOCOL_VIOLATION (RFC 9221 §3).</li>
+<li>version_information (RFC 9368 §4): an Available Version of zero and a client Chosen Version missing from its
+Available Versions are parsing failures; an empty server list after Version Negotiation is VERSION_NEGOTIATION_ERROR.</li>
+</ul>
+<p>QUIC congestion control and loss recovery (conformance review of 2026-10-14):</p>
+<ul>
+<li>Persistent congestion (RFC 9002 §7.6.2) needs two lost ack-eliciting packets sent after the first RTT sample, with no
+packet between them acknowledged, and is judged per path. A lost first Initial and two lost PTO probes used to drop
+every such handshake to the 2-datagram window; ACK-only and skipped packet numbers no longer break the period, and
+padding-only packets no longer end it. After persistent congestion min_rtt restarts from the newest sample (§5.2).</li>
+<li>The window grows only when the sender used it before the ACK frame (RFC 9002 §7.8): an ACK of a whole window in slow
+start counted half of it as application-limited, and in congestion avoidance a sender using 55 % of its window
+still grew it. The margins are quic-go's: at most 3 datagrams unused, or more than half in flight in slow start.</li>
+<li>CUBIC: the time since the epoch no longer includes application-limited ACKs or time with nothing in flight (RFC 9438
+§4.2; after 30 s idle the window grew 1.5x per RTT past W_max); the Reno-friendly alpha becomes 1 once W_est reaches
+the window before the last reduction (§4.3). HyStart++ takes every RTT sample of a round, checks on each ACK from the
+8th sample, and uses the minimum of the round that entered Conservative Slow Start as baseline (RFC 9406 §4.2).</li>
+<li>NewReno (not the default) kept the remainder of max_datagram_size x acked / cwnd: congestion avoidance stalled above
+a 1.44 MB window.</li>
+<li>BBR: CE reports count toward the Startup exit like lost ranges (draft-ietf-ccwg-bbr-06 §3.7); a larger datagram size
+from PMTUD no longer raises the window (RFC 8899 §3), the 4-datagram floor applies when the window is next set.</li>
+<li>ECN: after the ten test packets nothing is marked until an ACK validates the path (RFC 9000 appendix A.4), so a path
+that drops marked datagrams costs those ten packets instead of everything sent until a PTO; only packets loss
+detection tracks count as test packets. CE-marked ack-eliciting packets are acknowledged at once (§13.2.1).</li>
+</ul>
+<p>QUIC runtime and sockets:</p>
+<ul>
+<li>A client whose only socket was lost between handshake completion and confirmation ends at once with
+<code>ConnectionLost.NoViablePath</code>: it may not migrate yet (RFC 9000 §9) and can neither send its Finished nor receive
+HANDSHAKE_DONE, so <code>migrate()</code> used to wait for the 30 s idle timeout.</li>
+<li>The <code>UnsupportedOperationException</code> of a Kotlin/Native QUIC server without the accelerated socket named Linux and
+Apple only; Windows has the socket too. <code>ConnectionLost.Timeout</code>'s KDoc no longer lists the removed path-validation
+and disconnect timers, and the Ktor server's <code>udpSocketCount</code> KDoc says Linux and Android (it said Linux).</li>
+<li>The fallback to the portable socket when the accelerated socket's one-time loopback probe fails (a sandbox that
+refuses every bind) was silent; it is now logged once per process at <code>Warn</code>, like a refused bind: &quot;accelerated UDP
+socket unavailable (<reason>); using the portable socket&quot;.</li>
+<li>Windows: a datagram sent with the CE codepoint no longer turns ECN off for its socket. Windows 11 refuses CE in the
+<code>IP_ECN</code> / <code>IPV6_ECN</code> control message (<code>WSAEINVAL</code>); <code>ksl</code> took that for a refusal of ECN itself, so every later
+ECT(0) datagram of the socket left unmarked. CE is now sent unmarked and ECT stays on. The QUIC core never sends CE
+(RFC 9000 section 13.4.1), so connections were not affected; a <code>DatagramIo</code> user sending CE was, and so was the JVM
+test that does (<code>KslDatagramIoTest.ecnSurvivesLoopback</code>, which failed on Windows).</li>
+<li>A lost path socket (<code>PathEvent.SocketLost</code>) is forgotten when its connection ends: the loop's list of lost sockets,
+which keeps them from being written again, dropped an entry only when the path itself was closed, so every connection
+that ended on a lost migrated socket left one behind for the life of the endpoint.</li>
+<li>Windows: <code>0.0.0.0:P</code> binds port P again. The dual-stack socket that <code>0.0.0.0</code> opens since the Windows fixes was bound to
+<code>::</code> on port 0, so an explicit port was silently replaced by a random one (a server on <code>0.0.0.0:4433</code> listened elsewhere,
+and a port an IPv4 socket held was not refused). Found by the port guard tests in the Windows 11 VM
+(<code>udp_win_wildcard_explicit_port_kept</code>, ADR-0006).</li>
+<li>macOS and iOS: a socket bound to a wildcard address (the Ktor client's endpoint, <code>0.0.0.0:0</code>) no longer gets a port an IPv4
+socket of another process or endpoint already holds. Darwin picks a dual-stack socket's port among the IPv6 ports only and
+bound an explicit <code>::</code> port beside <code>0.0.0.0</code> on it; that IPv4 socket then kept every IPv4 datagram for the port, so a client's
+handshake replies went elsewhere and the connection timed out (about one connect in five with 4000 IPv4 ports in use on the
+host; the rare 10 s <code>ConnectTimeoutException</code> of the contract suite on busy hosts). <code>ksl_udp</code> now takes a port free on the
+IPv4 side for a dual-stack socket and refuses an explicit one an IPv4 socket holds (ADR-0006).</li>
+<li>The endpoint's receive loop yields after 16 rounds or 2 ms of continuous traffic, so a socket that never runs dry (a
+flood) no longer starves the connection timers and queued application commands.</li>
+<li>No resolver call on the endpoint loop: on Kotlin/Native the address bytes of a datagram's source are parsed from its IP
+literal instead of <code>getaddrinfo</code>, and Stateless Reset candidates are keyed by address bytes and port, so a reset from
+<code>0:0:0:0:0:0:0:1</code> matches a connection to <code>::1</code>.</li>
+<li>A server whose peer keeps moving no longer keeps a path object per address it ever saw: paths the connection evicts (at
+most four) leave <code>QuicConnection.paths</code> and their sockets are closed.</li>
+<li>Datagrams the socket did not take (a failed send, or a full buffer that took part of a batch) are counted in the new
+<code>ConnectionStats.datagramsDroppedSocket</code> (<code>@ExperimentalKuicksilverApi</code>); the portable JVM socket waits once, briefly,
+for room instead of treating a refused datagram as sent.</li>
+<li>A socket whose <code>capabilities</code> lose ECN marking or DF (for example the portable socket clearing IP_TOS after a failed
+ECN validation) downgrades the connections already on it, the endpoint's socket and a migrating client's extra sockets
+alike, instead of only the connections that start afterwards.</li>
+<li>The accept queue never holds more than <code>acceptQueue</code> connections: a handshake that completes while the queue is full is
+closed with CONNECTION_REFUSED. Admission counts only the connections waiting for <code>accept()</code>, so half-open handshakes
+from spoofed sources cannot lock real clients out.</li>
+<li>An <code>accept()</code> cancelled just as the queue handed it a connection no longer keeps that queue slot and leaves the
+connection open: the connection is closed and the slot released.</li>
+<li><code>KslUdpSocket.supported</code> answers false when its loopback probe fails for any reason (for example <code>bind</code> refused by the
+App Sandbox) instead of throwing, and <code>DatagramIo.open</code> falls back to the portable socket when the accelerated one is
+refused at bind time, with one line on standard error.</li>
+<li>The accelerated UDP socket (Linux, Apple) opens a dual-stack IPv6 socket for a wildcard address (<code>0.0.0.0</code> or <code>::</code>), as
+NIO did: the Ktor client (whose endpoint binds <code>0.0.0.0:0</code>) reaches IPv6 HTTP/3 servers, and a Ktor server on the
+default host serves HTTP/3 to IPv6 clients. Before, <code>0.0.0.0</code> gave an IPv4-only socket, so datagrams to IPv6 peers were
+dropped and the handshake timed out. ECN and DF cover both address families; IPv4 peers are reported as IPv4.</li>
+<li>Windows: the accelerated UDP socket opens a dual-stack IPv6 socket for <code>0.0.0.0</code> too, as on Linux and Apple, so the
+Ktor client (which binds <code>0.0.0.0:0</code>) reaches IPv6 HTTP/3 servers on Windows; without IPv6 it falls back to IPv4. DF
+stays on where Windows refuses <code>IP_MTU_DISCOVER = PROBE</code> (some Windows 11 builds), as msquic runs.</li>
+<li>Windows (JVM and Native): HTTP/3 and QUIC no longer stall up to 100 ms per flight. <code>ksl_udp_win.c</code> created its
+sockets without <code>WSA_FLAG_OVERLAPPED</code>, so Windows serialised a send behind the receiving thread's <code>WSAPoll</code> on the
+same socket; a small request took ~500 ms, an 8 MiB upload timed out after 60 s, and Ktor's redirect test with a 1 s
+budget failed. Sockets are now overlapped, as <code>socket()</code> and msquic create them.</li>
+<li>QUIC: a stateless Initial CONNECTION_CLOSE (INVALID_TOKEN, or CONNECTION_REFUSED at a full accept queue) leaked one
+native packet key per answer — a peer could grow the server's native memory without bound within the stateless rate
+limits; both Initial keys are freed now (found by the soak harness).</li>
+<li>QUIC: a client that closed after a migration closed its new socket before the CONNECTION_CLOSE was sent on it, so the
+server kept the connection (its streams, CIDs and memory) until its idle timeout; a closing connection now keeps its
+path sockets until it reaches the closed state (found by the soak harness).</li>
+<li>QUIC: a sender could stop for good once pacing switched on. The pacer refilled its bucket with rate x elapsed time,
+which overflowed after a long gap (about 80 s at 115 MB/s): a connection whose smoothed RTT stayed below 1 ms
+(unpaced) for minutes and then reached it got a negative refill, which was dropped without moving the refill time, so
+the pacer answered &quot;a moment later&quot; forever and the connection sent nothing until its idle timeout. On Linux loopback,
+where the RTT hovers around 1 ms, the Ktor client's pooled HTTP/3 connection hit it about twice per 30 min soak (every
+request in flight failed with &quot;Idle timeout after 30s&quot;). The same overflow stalled any controller after a short idle
+gap on a fast path (10 Gbit/s for 7.4 s, 1 Gbit/s for 74 s). A bucket whose fill time has passed is now simply full
+(found by the soak harness and by the review of BBR).</li>
+<li>A client endpoint starts a new connection to a server address it already measured from that address's last smoothed
+RTT (RFC 9002 section 6.2.2) instead of <code>QuicConfig.initialRtt</code>, so a lost first flight is probed after about three
+RTTs rather than after 1 s, 2 s, 4 s. Under heavy loss the old schedule left quic-go servers more than their 5 s
+handshake idle timeout without a packet, and they restarted the half-open connection (interop <code>handshakecorruption</code>).
+At most 256 addresses are kept (the least recently stored is dropped), only from connections that ended on the
+endpoint's own socket, and only on client endpoints.</li>
+<li><code>QuicStream.output.flushAndClose()</code> hands the data still buffered in the channel to the core together with the FIN, so
+they leave in one STREAM frame when they fit a packet; before, it flushed the data first and sent the FIN in a packet
+of its own. Found by the interop case <code>zerortt</code> against quiche, whose hq server left 0-RTT requests whose FIN came
+alone unanswered; the interop client now writes its request into the channel's buffer and closes it in one step.
+<code>flushAndClose</code> also yields to the closes already queued on the endpoint loop before the packet is built, so requests
+closed concurrently share packets instead of taking one each (the interop <code>zerortt</code> client spent its initial window on
+one 303-byte packet per request and sent the last 0-RTT requests in 1-RTT).</li>
+</ul>
+<p>TLS and native layer (<code>kuicksilver-tls</code>, <code>kuicksilver-native</code>):</p>
+<ul>
+<li>A client resuming under the OpenSSL verifier (<code>AnchoredCa</code>, <code>Platform</code> on Linux, and <code>Pinned</code>/<code>ExpectedName</code> over them)
+re-checked only the pins, so a chain that expired after the full handshake kept resuming, and sending 0-RTT, for the
+ticket's lifetime (ADR-0011). The cached chain is now verified again (<code>ksl_ctx_verify_chain</code>: trust store, time, name,
+purpose) before the ticket is offered; a chain that no longer passes runs a full handshake
+(<code>negative_resumptionRechecksCachedChainOnOpenSslPath</code>, <code>negative_resumeRechecksCachedChain</code>, C <code>verify_cached_chain_again</code>).</li>
+<li><code>TrustConfig.AnchoredCa</code> with an intermediate CA among its roots rejected the chains through it with <code>UnknownIssuer</code>,
+although each listed certificate is documented as trusted as a root: OpenSSL accepted only chains up to a self-signed
+certificate. Every anchor now ends a chain (<code>X509_V_FLAG_PARTIAL_CHAIN</code>) (<code>anchoredAtIntermediateAccepts</code>, C
+<code>verify_openssl_verifier</code>).</li>
+<li>QUIC handshakes without ALPN completed: a server accepted a ClientHello without the extension and a client a server
+that negotiated none. Both now close with <code>no_application_protocol</code> (CRYPTO_ERROR 0x0178, RFC 9001 section 8.1), and
+<code>Http3Endpoint.connect</code>/<code>connectEarly</code> fail with H3_GENERAL_PROTOCOL_ERROR when a client that offered more than <code>h3</code>
+ends on another protocol (C <code>quic_no_alpn_is_no_application_protocol</code>,
+<code>Http3EndpointAlpnTest.negative_clientRefusesServerThatChoseAnotherProtocol</code>).</li>
+<li>A server with <code>ClientAuth.Optional</code> and <code>TrustConfig.Pinned</code> rejected every client that sent no certificate (TCP and
+QUIC); such a client is now accepted, as documented, and a presented certificate must still match a pin
+(<code>clientAuthOptionalPinnedAcceptsClientWithoutCertificate</code>, <code>quicServerOptionalPinnedAcceptsClientWithoutCertificate</code>).</li>
+<li><code>TlsException.Verify</code> printed <code>VerifyReason.Expired</code> and the other object reasons as <code>ClassName@hash</code>; they are
+<code>data object</code>s now, so the message reads &quot;certificate verification failed: Expired&quot;.</li>
+<li><code>TrustConfig.Platform</code> works on Windows Native (mingwX64): it rejected every peer, so the default
+<code>HttpClient(Kuicksilver)</code> could not open any public HTTPS site. It now verifies with CryptoAPI
+(<code>CertGetCertificateChain</code> with the presented intermediates and AIA, <code>CertVerifyCertificateChainPolicy</code> with the SSL
+policy and the host name) and maps Windows errors to <code>VerifyReason</code> (<code>UnknownIssuer</code>, <code>Expired</code>, <code>NotYetValid</code>,
+<code>HostnameMismatch</code>, <code>Revoked</code>, <code>InvalidPurpose</code>, <code>BadSignature</code>); pins and <code>ExpectedName</code> apply as on the other
+platforms. Revocation of the leaf is checked, soft fail; verification runs on <code>Dispatchers.IO</code>.</li>
+<li>Linux Native: a host without a CA store (distroless, <code>scratch</code>) fails when a <code>TrustConfig.Platform</code> client
+configuration is built, with a <code>TlsException.Config</code> that names every path searched and <code>SSL_CERT_FILE</code>/
+<code>SSL_CERT_DIR</code>; before, a missing <code>/etc/ssl/certs</code> was accepted and every handshake failed with <code>UnknownIssuer</code>. When
+<code>SSL_CERT_FILE</code> or <code>SSL_CERT_DIR</code> is set, only they are used (as in Go), instead of falling back to the distribution
+paths. The search order is documented in the TLS guide.</li>
+<li>Platform trust reports <code>VerifyReason.UnknownRevocationStatus</code> when the JVM PKIX validator
+(<code>UNDETERMINED_REVOCATION_STATUS</code>) or Apple (<code>errSecIncompleteCertRevocationCheck</code>) could not determine revocation, and
+<code>VerifyReason.CertificateTransparency</code> when Android's CT policy rejects a chain, instead of <code>UnknownIssuer</code>.</li>
+<li><code>QuicTlsSession</code> (<code>setTransportParameters</code>, <code>provide</code>, <code>resumeVerify</code>, <code>exportKeyingMaterial</code>) and
+<code>TlsConnection.exportKeyingMaterial</code> no longer leak the native <code>KslException.Internal</code>: a call in the wrong state throws
+<code>IllegalStateException</code>, other TLS errors <code>TlsException.Protocol</code>.</li>
+<li><code>TlsConfig</code> counts ALPN names in UTF-8 bytes (a 200-character <code>é</code> name passed as 200) and refuses a list longer than 255
+bytes on the wire; a server's <code>ServerTlsOverride</code> passes the same ALPN and client-certificate trust checks as <code>build()</code>
+instead of none. Both copy the ALPN list before validating it, so the stored list is the one that was checked.</li>
+<li>The TCP client session cache holds at most 256 sessions (the least recently stored one is evicted and its native
+session freed) and each Ktor client engine owns its own cache, which it clears when it closes; before, one process-wide
+cache grew without bound and outlived every engine.</li>
+<li>A session cache (TCP and QUIC tickets) owns what is put into it: a store cancelled while it waited for the cache lock,
+or made after the engine or endpoint had cleared the cache on close, lost the native session and never freed it (one
+per such race in a 40-minute Linux arm64 soak). Such an entry is now freed, and a closed cache refuses new entries
+(<code>SessionCacheTest.putCancelledWhileWaitingReleasesEntry</code>, <code>.putAfterCloseReleasesEntry</code>).</li>
+<li>A TCP session ticket is cached before the application data that followed it is delivered, so a client that reads one
+response and closes keeps the ticket for its next connection.</li>
+<li><code>ksl</code>: setting the verify name a second time with the other identifier type (host after IP literal or the reverse)
+clears the previous one instead of checking both.</li>
+<li><code>keylogFile</code> (and <code>keylogFile(context)</code>) on Android below API 26 throws <code>IllegalArgumentException</code> (the file cannot be
+checked without <code>java.nio.file</code>) instead of <code>NoClassDefFoundError</code>.</li>
+<li>TLS over TCP: the reader and the writer pump could drain ciphertext to the transport at the same time, reordering
+records (the peer failed with bad_record_mac) or failing the transport with &quot;Concurrent write attempts&quot; under
+full-duplex traffic; drains are serialized now (found by the soak harness).</li>
+<li>TLS over TCP: with both peers writing at once over full transports, a connection could stop for good. The reader pump
+drained ciphertext too, including the application data the writer pump had just encrypted, and while it waited for
+room on the transport it read nothing; when both peers' reader pumps did, neither transport emptied again. Only the
+writer pump and a separate drainer write to the transport now, and the reader pump never waits on it (found while
+chasing a hang of <code>AbandonedBodyTest</code>; <code>TlsConnectionTest.fullDuplexOverFullTransportsNeverStalls</code>).</li>
+<li>A TLS connection whose transport failed while the application was writing (a peer gone mid-response) left the
+application's writer waiting forever on a full output buffer; the output channel is now cancelled with the failure, so
+a Ktor server handler writing a long body to a client that left ends and releases its connection.</li>
+</ul>
+<p>HTTP/3 (<code>kuicksilver-http3</code>):</p>
+<ul>
+<li><code>Http3Settings</code> KDoc gave the defaults of <code>encoderMaxTableCapacity</code>, <code>maxFieldSectionSize</code>,
+<code>maxInformationalResponses</code> and <code>maxEarlyPriorityUpdates</code> in a form that read as ceilings (&quot;32 at most&quot;); it now
+states default and range, and a negative <code>maxInformationalResponses</code> or <code>maxEarlyPriorityUpdates</code> is refused with a
+message naming it.</li>
+<li>A QPACK encoder-stream instruction cut into many fragments by the transport was re-copied and re-parsed per fragment
+(quadratic in its length); it is now appended to once and parsed when its known length has arrived (RFC 9204 section
+7.4).</li>
+<li>Request-stream frame hygiene: a flood of unknown frames on a request stream (reserved GREASE types excepted) spends
+glitch tokens and closes the connection with <code>H3_EXCESSIVE_LOAD</code> like one on the control stream (RFC 9114 section
+7.2.8); DATA on a response to HEAD or with status 204 or 304 is a malformed message (<code>Http3Exception.MessageError</code>)
+instead of a body; <code>te</code> is accepted in requests only — a response or trailers carrying it are malformed, the server
+engine drops it from application responses (RFC 9110 section 10.1.4).</li>
+<li>Server: a request whose HEADERS were still arriving when the final GOAWAY went out counted as idle, so the connection
+could close under it; a request stream now counts as in flight from its first byte (RFC 9114 section 5.2), and is
+rejected with <code>H3_REQUEST_REJECTED</code> if its HEADERS are still incomplete 10 seconds after the final GOAWAY.</li>
+<li>Server: a body the application wrote to a response to HEAD, or with status 204 or 304, went out as DATA (Ktor's
+<code>respondText</code> on a HEAD route did that), which a conforming client treats as a malformed message; it is now dropped and
+<code>content-length</code> is kept (RFC 9110 sections 9.3.2, 15.3.5, 15.4.5).</li>
+<li>Client: the <code>Http3Request.onInformational</code> and <code>trailers</code> callbacks ran on the connection's single-threaded dispatcher,
+so a slow callback stalled every stream of the connection; they now run on the caller's dispatcher.</li>
+<li>The peer's <code>SETTINGS_MAX_FIELD_SECTION_SIZE</code> is honoured when sending (RFC 9114 section 4.2.2): a request above it fails
+with <code>Http3Exception.FieldSectionTooLarge</code> before a stream is opened, response headers and trailers above it fail
+<code>respond</code>/<code>finish</code> (refused trailers reset the stream with <code>H3_INTERNAL_ERROR</code> rather than leaving it without FIN),
+request trailers reset the stream and fail the request or its response body with <code>FieldSectionTooLarge</code> — instead of
+being sent for the peer to refuse.</li>
+<li>QPACK: a prefixed integer whose 10th continuation byte carried bits above bit 62 lost them silently (an even byte
+read 2^64 + n as n); such an encoding is now a decoding error (RFC 7541 section 5.1, RFC 9204 section 4.1.1).</li>
+<li>QPACK: one field longer than 64 KiB closed the whole connection with <code>QPACK_DECOMPRESSION_FAILED</code> (the decoder's
+string ceiling was fixed), even below a raised <code>maxFieldSectionSize</code>; the ceiling in field sections is now
+<code>maxFieldSectionSize</code>, and a longer string makes the section too large — the server answers 431 with
+<code>STOP_SENDING H3_EXCESSIVE_LOAD</code>, the client fails that request with <code>FieldSectionTooLarge</code>, other requests on the
+connection go on (RFC 9204 section 7.4). Encoder-stream strings keep the 64 KiB ceiling and the connection error.</li>
+<li>QPACK with the dynamic table on: a request or response stream that the peer reset, or whose body the reader
+abandoned, after its first HEADERS sent no Stream Cancellation, so the peer's encoder kept references to entries
+that trailers still in flight might use (they could never be evicted); one is now sent (RFC 9204 section 2.2.2.2).</li>
+<li>QPACK with the dynamic table on: a request stream that the client reset before the server read its HEADERS, and a
+response stream that the server reset before the client read its HEADERS, sent no Stream Cancellation either, so the
+peer's encoder kept references to the entries those HEADERS used; both sides now send one
+(<code>QpackDynamicTest.resetBeforeHeadersSendsCancellation</code>, <code>QpackStreamCancellationTest.responseResetBeforeHeadersSendsCancellation</code>).</li>
+<li>QUIC: a connection kept the id of every stream its peer opened until it closed (a list only a test drained), one boxed
+<code>Long</code> per peer stream — about 36,000 on the soak's long-lived HTTP/3 connection. The list is removed
+(<code>StreamManagerRetentionJvmTest</code>).</li>
+<li>Request pseudo-headers are validated like quic-go does (RFC 9114 section 4.3.1): a <code>:method</code> that is not a token
+(<code>GET /admin X</code>), a <code>:path</code> that does not start with <code>/</code> (or is <code>*</code> for OPTIONS) or holds whitespace, userinfo in
+<code>:authority</code> (or in the <code>host</code> standing in for it) and a second <code>host</code> field make the request malformed
+(<code>H3_MESSAGE_ERROR</code>); before, such values reached the application, and a proxy could copy them into an HTTP/1.1
+request line.</li>
+<li>What we send is checked the same way: <code>Http3Connection.request</code> throws <code>IllegalArgumentException</code> for a request the
+peer would reject (<code>te</code> other than <code>trailers</code>, a bad method, path or authority, a <code>host</code> differing from the
+authority) before it opens a stream, and request trailers or response trailers (<code>finish</code>) with a pseudo-header, a
+connection-specific field or <code>te</code> throw it too and reset the stream — instead of being sent for the peer to reset.</li>
+<li>A HEADERS frame on an established CONNECT tunnel (a 2xx was sent or received, Extended CONNECT and WebSockets
+included) was taken as trailers and silently ended the tunnel's input; it is now a connection error
+<code>H3_FRAME_UNEXPECTED</code>, on the server and on the client (RFC 9114 section 4.4).</li>
+<li>HTTP datagrams follow the stream's state (RFC 9297 section 2.1): datagrams that arrived after the stream's receive
+side closed were still delivered (the registration lasted until both directions ended) and are now dropped, the
+<code>Http3Stream.datagrams</code> flow ending with the receive side; after our send side closed (<code>output</code> closed or <code>reset</code>)
+<code>trySendDatagram</code> still sent, and now answers <code>DatagramSendResult.Closed</code> (<code>sendDatagram</code> throws
+<code>IllegalStateException</code>).</li>
+</ul>
+<p>Ktor client (<code>kuicksilver-ktor-client</code>):</p>
+<ul>
+<li>An <code>engine { tls { } }</code> block that set <code>alpn</code> or <code>serverName</code> replaced the request's: every HTTP/3 handshake failed on
+ALPN, or the certificate was verified against another name. Both are now set from the request after the block.</li>
+<li>Setting <code>quic = quicConfig { connectionIdLength = … }</code> alone made every HTTP/3 connect fail: the engine's endpoint
+kept its default length of 8. The endpoint and the connections now share one length (the one left at the default
+follows the other); two different explicit values fail the engine's creation with <code>IllegalArgumentException</code>.</li>
+<li>A non-idempotent request that failed on a pooled HTTP/1.1 connection the server had closed is no longer sent again
+(RFC 9112 section 9.3.1); only idempotent requests get the transparent retry, and connections already closed for
+reading are dropped when taken from the pool.</li>
+<li>The h3/h1 connection race makes one HTTP/1.1 attempt (a second TCP connection was opened when both setups failed),
+closes an HTTP/1.1 connection that lost the race instead of leaking it (also when the caller is cancelled), and marks
+the alternative broken when a request fell back to HTTP/1.1 after its HTTP/3 connection failed — not for a single
+stream error (RFC 7838 section 2.4, RFC 8305 section 5).</li>
+<li>The Alt-Svc stores, broken-alternative marks and per-origin RTTs are bounded — 8 alternatives per origin (the first
+ones of the header), 1000 origins with the least recently used dropped — so a server, or many origins, can no longer
+grow them without limit. <code>FileAltSvcStore</code> reads at most that many records, skips the rewrite when a repeated header
+only moves the expiry later by less than half its lifetime (a shorter <code>ma</code> always replaces the cached expiry), writes
+through a uniquely named temporary file, and, when used by the engine, writes after the engine's lock is released
+instead of blocking every request on disk I/O (a write is not lost when its request is cancelled, and a pending one is
+flushed when the engine closes). <code>AltSvcEntry</code> equality compares the alternative, not its expiry (RFC 7838 sections
+2.2, 3, 9.4).</li>
+<li><code>FileAltSvcStore</code> persists on Android API 24-25: kotlinx-io's <code>atomicMove</code> needs <code>java.nio.file</code> (API 26), so every
+write failed and the store silently kept alternatives in memory only; it now falls back to <code>java.io.File.renameTo</code>,
+and a store that cannot be written logs one warning.</li>
+<li>IPv6 literal URLs (<code>https://[::1]:8443/</code>) connect on Kotlin/Native (the brackets reached <code>getaddrinfo</code>) and over
+HTTP/1.1 (the JVM connected to the reverse-resolved host name); <code>Alt-Used</code> brackets an IPv6 alternative (RFC 7838
+section 5).</li>
+<li><code>HttpClient()</code> without an explicit engine finds the Kuicksilver engine on Android: the engine container and its
+<code>META-INF/services</code> entry were missing from the AAR.</li>
+<li>An HTTP/3 WebSocket on Kotlin/Native ends once Close frames were exchanged, as on the JVM, instead of waiting for the
+peer's FIN: Ktor's common WebSocket reader reads to the end of the stream, so a peer whose FIN trailed its Close frame
+delayed <code>webSocket {}</code> and one that never sent it kept the session open until the caller gave up. The engine now ends
+the input it hands to that reader after the peer's Close frame and abandons the rest of the stream with STOP_SENDING
+(RFC 6455 §7.1.1, RFC 9220).</li>
+<li>HTTP/1.1: a response body left halfway returned its connection to the idle pool with the rest of the body still on the
+wire (the server's handler blocked for the life of the client, and a later request on that connection would have read
+the old body); the connection is reused only after the whole body was read (found by the soak harness).</li>
+<li><code>HttpStatement.execute {}</code> could hang forever when the block left a <code>bodyAsChannel()</code> body unread: Ktor's default
+transformer copies the raw body into the application's channel, and once a megabyte waited there unread its copier
+suspended on that channel; <code>execute</code> cancels the raw body (which does not wake a copier waiting on its destination)
+and joins the call, which waits for the copier. A body cancelled while still open now cancels its call, over HTTP/1.1
+and HTTP/3, so <code>execute</code> returns. The suspended copier itself belongs to Ktor's client scope and is released only when
+the <code>HttpClient</code> closes (found as a 60 s hang of <code>AbandonedBodyTest</code> under load).</li>
+<li>Over HTTP/3 a URL with a query but no path (<code>https://host?a=1</code>) went out as <code>:path ?a=1</code>, which RFC 9114 section 4.3.1
+makes malformed (strict servers such as quic-go reset it, and the HTTP/3 layer now refuses it); it is sent as <code>/?a=1</code>.</li>
+<li>HTTP/1.1 connection pool: a request waiting for a connection is resumed after the pool's lock is released. With
+<code>engine { dispatcher = Dispatchers.Unconfined }</code> the waiter resumed inside the lock, and one whose connection failed at
+once (or whose connect failed before suspending) spun forever on the lock its own thread held. A waiter cancelled
+while the engine closes now ends with <code>CancellationException</code>, not <code>IllegalStateException</code>.</li>
+<li>HTTPS through an HTTP proxy failed on every platform with <code>ClassCastException</code>: the proxy's address was cast to
+<code>ktor-network</code>'s <code>InetSocketAddress</code>, which <code>ProxyConfig.resolveAddress()</code> never returns. A <code>2xx</code> answer to the CONNECT
+that carried <code>Content-Length</code> made the client wait for that many bytes before its ClientHello, until the connect
+timeout; Content-Length and Transfer-Encoding of a successful CONNECT response are now ignored (RFC 9110 §9.3.6).</li>
+<li>HTTP/1.1 responses are framed as RFC 9112 §6.3 says, where the vendored Ktor CIO code did not: a response without
+Content-Length or Transfer-Encoding is read until the server closes the connection (it failed with &quot;Failed to parse
+request body&quot;); a chunked body with a trailer section is accepted (the trailer fields, at most 16 KiB, are discarded;
+it failed with &quot;Expected CR&quot;), and one cut before its last chunk fails instead of arriving short; a transfer coding
+other than a final <code>chunked</code> is read until close. A request that sends <code>Connection: close</code> is the last one on its
+connection even when the server does not echo the option (§9.6).</li>
+<li>An idle pooled HTTP/1.1 connection that won the h3/h1 race was treated as a new one, so an idempotent request on it
+failed when the server had closed it, without the one transparent retry the plain HTTP/1.1 path gives (RFC 9112 §9.3.1).</li>
+<li>Client 0-RTT (<code>http3 { earlyData = true }</code>) no longer defeats the h3/h1 race and the fallback: a connection that
+merely had 0-RTT keys won every race, confirmed QUIC on the network, marked the alternative working and stored its
+initial RTT estimate as the origin's; on a path that dropped UDP a GET waited for the 10 s handshake timeout instead
+of the connect timeout, and a POST (which waits for the handshake) failed without falling back although it was never
+sent. Now a 0-RTT connection wins before its handshake only where QUIC was confirmed, the bookkeeping waits for the
+handshake, the connect timeout bounds the handshake, and a request that waited for a failed handshake falls back to
+HTTP/1.1.</li>
+<li><code>Alt-Svc</code> on HTTP/3 responses is processed (RFC 7838 §3): a <code>clear</code>, or a new list, sent over the alternative in use
+replaced nothing, so clients already on HTTP/3 kept a retired alternative until its <code>ma</code> ran out (24 h by default).
+The <code>Alt-Svc</code> parser resolves quoted-pairs (<code>\&quot;</code> no longer ends a quoted string or lets a comma inside it split the
+list).</li>
+</ul>
+<p>Ktor server (<code>kuicksilver-ktor-server</code>):</p>
+<ul>
+<li><code>quicMaxIdleTimeout</code> applied whenever <code>quic</code> was the <code>QuicConfig.Default</code> instance, so <code>quic = QuicConfig.Default</code>
+counted as unset; it now applies only while <code>quic</code> was never assigned, whatever the value assigned.</li>
+<li>With <code>port = 0</code> the HTTP/3 endpoint bound the UDP twin of the port the OS gave TCP, and the start failed with
+<code>BindException</code> when that UDP port was taken; the TCP + UDP pair is now retried on a new port up to 16 times, then
+HTTP/3 is skipped with a warning and HTTP/1.1 is served alone.</li>
+<li>A <code>tlsConnector</code> with a <code>sniSelector</code> and HTTP/3 on failed to start with <code>TlsException.Config</code>; it now serves HTTP/1.1
+and skips HTTP/3 with a warning (no <code>Alt-Svc</code>), as on a platform without a QUIC server.</li>
+<li>A failed HTTP/3 request (for example a client resetting a WebSocket CONNECT stream) no longer cancels the
+connection's handler and aborts the Kotlin/Native process; each request contains its own failure.</li>
+<li>HTTP/1.1 request framing follows RFC 9112 §6: a request without Content-Length or Transfer-Encoding has no body, also
+a POST with <code>Connection: close</code> (Ktor CIO's pipeline read the connection to its end, so <code>receiveText()</code> waited for a
+half-close the client never sends); a chunked body with a trailer section is accepted (it failed with &quot;Expected CR&quot;),
+the trailer fields discarded. The connection pipeline is now a copy of Ktor CIO's in <code>h1/ServerPipeline.kt</code>, and
+<code>ktor-server-cio</code> is no longer a dependency.</li>
+<li>A request a gateway forwarded from early data, marked <code>Early-Data: 1</code> (RFC 8470 §5.1), was processed as an ordinary
+request: <code>receivedEarly</code> was false and an unsafe method ran although it may be a replay. Over HTTP/1.1 and HTTP/3,
+such a request now has <code>receivedEarly</code> true, and one the early-data policy does not declare replayable gets
+<code>425 Too Early</code> without reaching the application.</li>
+<li>The startup Ktor version check also covers <code>ktor-network</code>, <code>ktor-io</code> and (client) <code>ktor-websockets</code>, whose internals
+the engines use: a build that pinned one of them to another minor passed the check and failed later with
+<code>NoSuchMethodError</code>.</li>
+</ul>
+<p>Both Ktor engines on Kotlin/Native (<code>kuicksilver-ktor-network</code>, <code>kuicksilver-ktor-client</code>, <code>kuicksilver-ktor-server</code>):</p>
+<ul>
+<li>HTTP/1.1 over IPv6 binds and connects the address it is given on Linux, Apple and Windows Native. On Kotlin/Native
+the engines now use <code>kuicksilver-ktor-network</code>'s own TCP bind and connect (<code>bindTcp</code>, <code>connectTcp</code>) instead of
+<code>ktor-network</code>'s (<code>ktor-network</code> as before on the JVM and Android), because of a Ktor issue reported as KTOR-10017
+(security, under coordinated disclosure). The portable Native UDP socket, which still uses <code>ktor-network</code>, refuses a
+specific IPv6 bind address and IPv6 destinations.</li>
+</ul>
+<p>Samples and testing:</p>
+<ul>
+<li><code>samples/realtime-telemetry</code> reads control lines with a 1024-byte limit; a longer line closes the connection (code 2)
+instead of growing the server's buffer.</li>
+<li>The <code>NullCryptoProvider</code> test protection binds the packet number into its tag, so a misdecoded packet number fails to
+open as with real keys instead of being acknowledged.</li>
+</ul>
+<p>Pre-release API and operations review (2026-10-14):</p>
+<ul>
+<li>QUIC: an application callback that throws a <code>CancellationException</code> (a <code>ConnectionListener</code>, a <code>KuicksilverLogger</code>,
+a <code>ConnectionAdmission</code> policy, a custom certificate verifier) no longer ends the endpoint loop's coroutine silently or
+leaves <code>closed</code>, the handshake and <code>accept()</code> waiting: it counts as that callback's failure like any other exception
+(<code>listenerFailures</code>, <code>admissionContractViolations</code>, a rejected peer). The listener's <code>onClosed</code> runs after <code>closed</code> has
+completed. Exceptions out of the logger are now counted in <code>listenerFailures</code>, and a failing qlog sink is logged at
+<code>Warn</code>, as their KDoc said.</li>
+<li>Ktor engines: a <code>KuicksilverEventListener</code> or <code>KuicksilverServerEventListener</code> callback that throws a
+<code>CancellationException</code> no longer fails the call (client) or ends HTTP/3 accepting and the connection's handler
+(server); it is logged like any other listener failure.</li>
+<li>HTTP/3: <code>Http3Connection.goAway()</code> runs on the connection's session dispatcher whatever thread calls it (the Ktor
+server calls it from <code>Dispatchers.IO</code>); it read and wrote the GOAWAY state unsynchronised, so a request racing the
+final GOAWAY could be processed above the announced id while the client retried it elsewhere.</li>
+<li>Ktor client: when the call setting up a shared HTTP/3 connection was cancelled, every other call waiting for that
+connection failed with a <code>CancellationException</code> (no retry, no HTTP/1.1 fallback); they now set up a connection of
+their own.</li>
+<li>HTTP/3 close paths send H3_NO_ERROR (RFC 9114 section 5.2) instead of QUIC application code 0, which HTTP/3 does not
+define: <code>Http3Endpoint.close()</code>, the Ktor client's <code>close()</code> and the Ktor server's stop at its grace deadline (which
+could close with code 0 when the endpoint's close overtook the connections' own).</li>
+<li>Ktor server stop: HTTP/3 accepting goes on until the endpoint closes, so a connection whose handshake completes after
+the stop began is served and gets GOAWAY at once instead of waiting in the accept queue, and the stop returns as soon
+as the connections are idle rather than always lasting the whole grace period. <code>docs/guide/ktor.md</code> describes the
+stop as it runs.</li>
+<li>QUIC counters: <code>datagramsDroppedQueue</code> now counts datagrams a loop could not forward to the loop that owns their
+connection (its queue full or closed), as its KDoc said; <code>connectionsCreated</code> no longer counts server connections
+for Initials that did not decrypt (forged or corrupted; they count in <code>datagramsDroppedUndecryptable</code>).</li>
+<li>Linux and macOS UDP: <code>ENOBUFS</code> from a full interface queue (Darwin) or qdisc (Linux) is backpressure like <code>EAGAIN</code>;
+the rest of the batch was counted as lost and thrown into the same full queue (f6d40586).</li>
+<li>Ktor client, HTTP/3 WebSockets on the JVM and Android: a session closed before the server's FIN arrived reset its
+stream and could discard its own Close reply on the way to the server; each direction now ends on its own (07b105a9).</li>
+<li>Kotlin/Native IP literals take ASCII digits only and no octets with leading zeros: <code>fe80::١</code> and <code>010.0.0.1</code> (which
+<code>inet_aton</code> reads as 8.0.0.1) could name different addresses for the loop and the socket (b3332a90).</li>
+<li>HTTP/3 client: a caller cancelled just as <code>request</code> (or <code>connect</code>) returned dropped the finished response without
+STOP_SENDING or RESET_STREAM, so the stream held flow-control credit until the connection ended; it is abandoned with
+H3_REQUEST_CANCELLED now.</li>
+<li>HTTP/3 graceful shutdown no longer cuts responses short: the server's idle close after GOAWAY waited a fixed
+max(4 RTT, 200 ms) after the last response was handed to QUIC, so a response still in flight or held back by flow
+control (a large body, a slow or loaded client) was lost to the CONNECTION_CLOSE (seen once as
+<code>ServerH3Test.stopSendsGoAwayToAllConnectionsAtOnce</code> failing under load). The server now waits until every answered
+request stream is finished at the QUIC level, and then for the client to close, which a client idle after GOAWAY does
+with H3_NO_ERROR once its responses are read (RFC 9114 section 5.2, as quic-go's server expects); a client that does
+not is closed three seconds later.</li>
+<li>Ktor client: <code>connectionReleased</code> follows every <code>connectionAcquired</code>, also for an exchange that failed before its
+response and for an HTTP/3 WebSocket; such calls reported no release.</li>
+<li>TLS: a <code>TlsConnection</code> that failed while being built (a client configuration without a reference identifier, a
+native error setting SNI) leaked its <code>SSL*</code> and its <code>SSL_CTX</code>; both are freed now.</li>
+<li>Linux Native trust store: a certificate directory without <code>c_rehash</code> links (<code>SSL_CERT_DIR</code>, <code>/etc/ssl/certs</code>) was
+accepted and then found no issuer at every handshake (<code>UnknownIssuer</code>); such a directory is now read file by file as Go
+does, and one without certificates fails with <code>TlsException.Config</code> naming the paths. The RHEL 7+ bundle
+<code>/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem</code> joins the searched files (Go's list).</li>
+<li>Windows Native TCP sockets (<code>kuicksilver-ktor-network</code>, used by both engines): every socket is created without
+handle inheritance (<code>WSA_FLAG_NO_HANDLE_INHERIT</code>; accepted ones are cleared too), so a child process no longer keeps
+a listener's port or a connection open, and listeners bind with <code>SO_EXCLUSIVEADDRUSE</code>, so no <code>SO_REUSEADDR</code> socket
+of another process can bind over them, as the UDP sockets, msquic and Go already did.</li>
+<li>Ktor client on Android: <code>http://</code> and <code>ws://</code> requests honour the app's Network Security Configuration
+(<code>NetworkSecurityPolicy.isCleartextTrafficPermitted(host)</code>, false by default from targetSdk 28) and are refused with an
+<code>IOException</code> before any connection, as OkHttp, <code>HttpURLConnection</code> and Cronet do; they were sent in cleartext.</li>
+<li>Ktor engines on Android: the Ktor version check read the version Android gives every package (&quot;0.0&quot;) and refused to
+create a client or start a server (&quot;ktor-server-core 0.0 is on the classpath&quot;); on Android only a jar manifest counts
+now, so the check passes as documented.</li>
+</ul>
+<h3 id="security-2">Security <a class="anchor" href="#security-2" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>CRYPTO data at an encryption level TLS has left was buffered without bound (RFC 9001 §4.1.3): after one valid
+ClientHello, in-order Initial CRYPTO went to a <code>ksl</code> buffer OpenSSL never reads again, so a client could grow a
+server's memory at its own bandwidth until the handshake timeout, uncounted by admission. Such data is now a
+PROTOCOL_VIOLATION (the Initial stream is sealed when TLS reads Handshake, the Handshake stream at completion), the
+Initial stream ends at 64 KiB and the Handshake stream at 256 KiB (CRYPTO_BUFFER_EXCEEDED, as ngtcp2), <code>ksl</code> refuses
+data below its read level and holds at most 256 KiB unread per level, and that data counts toward admission's
+handshake buffer bytes.</li>
+<li>Findings of the local fuzzing campaigns (<code>tools/fuzz/campaign.sh</code>, threat model §3.10), each with a regression input
+and a test: a server endpoint answering a short-header datagram over 1500 bytes to an unknown connection ID with a
+stateless reset overflowed its answer buffer and threw out of <code>EndpointCore.handleDatagram</code>; a client that received a
+Retry with a token too large for its next Initial (Retry integrity keys are public, so an on-path attacker can forge
+one) threw out of <code>poll</code> — such a Retry is now dropped (tokens up to 1024 bytes are taken); a peer's RESET_STREAM final
+size was checked against the connection window only, so it could exceed the stream window without FLOW_CONTROL_ERROR
+(RFC 9000 §4.1, §4.5, §19.10); every PATH_CHALLENGE a connection sent was appended to a test-only record that was never
+trimmed (as was every MTU update), so an attacker who forged copies of a peer's packets from ever new addresses grew the
+connection's memory without bound — the records now keep their latest 64 entries; a connection ID the peer retired
+keeps routing for 3 × PTO and is replaced at once, so a peer that retired every new ID grew the retired set and the
+endpoint's routing table without a fixed bound — at most 32 retired IDs route at once, the oldest stops early.</li>
+<li>Kotlin/Native: a Ktor server connector bound to a specific IPv6 address (for example a loopback-only <code>::1</code> endpoint)
+listens on that address only, and a client request to an IPv6 address connects to exactly that address: the engines
+use their own TCP bind and connect instead of <code>ktor-network</code>'s, because of a Ktor issue reported as KTOR-10017
+(security, under coordinated disclosure; threat model section 3.19, <code>negative_ipv6ConnectorListensOnItsAddressOnly</code>,
+<code>negative_h1ToIpv6LiteralReachesThatAddressOnly</code>).</li>
+<li><code>ksl</code>: <code>KSL_OPT_CLIENT_CERT</code> is refused on a client context (it rewrote <code>SSL_CTX_set_verify</code> and switched server
+verification off); <code>KSL_OPT_VERIFY_MODE</code> and <code>KSL_OPT_CLIENT_CERT</code> reject values outside 0..2.</li>
+<li><code>TrustConfig.Pinned</code> refuses a <code>Custom</code> base wrapped in <code>ExpectedName</code> as it already refused a bare <code>Custom</code> (the spec:
+pins are checked against a chain the library validated, a custom verifier decides alone).</li>
+<li><code>keylogFile(path)</code> refuses a symlink, a non-regular file, a file with more than one hard link, a file of another user or
+a file system without POSIX permissions, tightens an existing file to 0600 and reopens it without following links for
+every line (threat model section 3.7). On the JVM the sink keeps the one descriptor it checked for its lifetime (it is
+<code>java.io.Closeable</code>) instead of reopening the path for every line without re-checking the owner, so a file recreated
+at the path by another local user receives no secrets.</li>
+<li><code>KslLoader</code> (JVM) refuses a work directory that is a symbolic link, not a directory, owned by another user or not
+private to it (<code>IntegrityMismatch</code>), and no longer deletes the extracted, verified library on exit, so a second JVM that
+shares the directory is not pulled from under its own <code>System.load</code>. It creates the work directory owner-only in one
+call (not under the umask), reuses an extracted library only when this user owns it (otherwise it reinstalls it
+atomically) and refuses to load when the user of the process cannot be determined on a POSIX file system.</li>
+<li><code>TlsIdentity.fromPem</code> decodes the key straight from its <code>CharArray</code> instead of turning it into <code>String</code>s (which stayed
+on the heap) and wipes every decoded key block, also when the import fails.</li>
+<li>0-RTT replay protection, hardened before its first release (threat model section 3.8): one replay register per process,
+shared by every endpoint, loop and configuration that can decrypt the process's tickets; forged ClientHellos no longer
+fill it; a wall clock stepped back cannot reopen a replay; an idle register stripe keeps a full half of history.</li>
+<li>TLS server with an <code>sniSelector</code>: the override's settings are now fully in effect. OpenSSL copies per-connection
+settings out of the base context when the session is created and an SNI context switch moved only the certificate, so
+an override that pins client certificates over a base that does not still sent a TLS 1.3 ticket before its pin verdict,
+and the client resumed with it past the pin (ADR-0011 rule 2). <code>ksl</code> now applies the override's ticket count, version
+range, options, verify mode and parameters, suites, groups, session context and early-data settings; a ticket is issued
+under such a configuration only after the pin verdict, and only such tickets resume there (<code>ksl</code> stamps each ticket)
+(<code>negative_sniOverridePinnedClientsNoTicketBeforeVerdict</code>, C <code>tcp_sni_override_settings_effective</code>).</li>
+<li>Ktor client: <code>Proxy-Authorization</code> (and <code>Proxy-Connection</code>) set on a request went to the proxy on the CONNECT and then,
+inside the TLS tunnel, to the origin server as well, which received the proxy credentials; they now stay on the
+CONNECT (RFC 9110 §11.7.2, threat model section 3.20, <code>negative_proxyCredentialsStayOnTheConnect</code>).</li>
+<li>Ktor client: a response with conflicting or invalid Content-Length values (<code>5</code> and <code>42</code>, <code>+5</code>) was framed by the first
+one and its connection returned to the pool, so the rest of its bytes became the response to the next request on it
+(response splitting); it now fails and the connection is closed (RFC 9112 §6.3 item 5). A response with both
+Content-Length and Transfer-Encoding is framed by the coding and its connection is not reused (item 3)
+(<code>negative_conflictingContentLengthFailsAndClosesConnection</code>, <code>negative_contentLengthWithTransferEncodingIsNotReused</code>).</li>
+<li>Ktor server: a request with both Content-Length and Transfer-Encoding was framed by the chunked coding and the
+connection kept open, so behind a front proxy that frames by Content-Length the rest of the bytes became a second,
+smuggled request; such a request is now refused with 400 and the connection closed (RFC 9112 §6.1, threat model
+section 3.20, <code>negative_contentLengthWithTransferEncodingIsRejectedAndClosed</code>).</li>
+<li>Session ticket keys no longer live on the Kotlin heap (security review 2026-10-14, threat model sections 1 and 3.7): the
+process-wide keys are generated and rotated inside <code>ksl</code>, and explicit <code>SessionTicketConfig(keys = …)</code> are copied into
+native memory when the configuration is built. <strong>Breaking:</strong> the arrays passed as <code>keys</code> are zeroed by the constructor
+(also when it throws), and the <code>SessionTicketConfig.keys</code> property is removed (the keys cannot be read back).</li>
+<li><code>DirectoryQlogSink</code> no longer trusts the client-chosen connection ID it names files after (security review 2026-10-14,
+threat model section 3.2): files are created exclusively and never through a symbolic link (a planted link, FIFO or
+file is never followed, truncated or blocked on), named <code>&lt;odcid&gt;_&lt;role&gt;_&lt;random&gt;.sqlog</code>; the directory is created
+owner-only and refused when it is a link, another user's, or writable by others without the sticky bit; at most 256
+traces are open at once and 1 GiB is written over the sink's lifetime (experimental constructor
+<code>DirectoryQlogSink(directory, maxOpenTraces, maxTotalBytes)</code>).</li>
+<li><code>keylogFile(path)</code> refuses a FIFO at the path instead of blocking until a reader appears (on Native that stalled the
+endpoint loop at the first secret line): Native opens with <code>O_NONBLOCK</code> and checks the descriptor, the JVM checks the
+path before opening it, Windows refuses anything but a regular file (security review 2026-10-14, threat model 3.7).</li>
+<li>Ktor client: an <code>Alt-Svc</code> alternative on a loopback, link-local or private address (or a <code>localhost</code> name) is ignored
+unless the origin itself is on such an address, and one on an unspecified, multicast or broadcast address always, so a
+verified origin cannot aim clients' QUIC Initials at their own network (RFC 9000 section 21.5, threat model 3.14).</li>
+<li>Kotlin/Native Linux clients with <code>TrustConfig.Platform</code> parse the system CA bundle once per process instead of once per
+connection (3.6 ms each, seven handshakes' worth); the shared store is reloaded when the bundle or <code>SSL_CERT_FILE</code> /
+<code>SSL_CERT_DIR</code> change (threat model 3.2, <code>tools/bench/ksl-ctx-bench.sh</code>).</li>
+<li>Supply chain (threat model 3.11): every Gradle dependency and plugin is verified by signature or SHA-256
+(<code>gradle/verification-metadata.xml</code>); a release rebuilds all twelve OpenSSL targets from the verified tarball instead of
+reusing <code>build/openssl</code>, and checks the Android <code>.so</code> files and the Kotlin/Native archives, as it did the JVM libraries,
+for the pinned OpenSSL, sanitizer or debug builds and the export whitelist or symbol prefix.</li>
+</ul>
+
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="changelog-0-2-1.html"><span>Previous</span>Changes: 0.2.1 (2026-11-04)</a><a rel="next" href="changelog-0-1-0.html"><span>Next</span>Changes: 0.1.0 candidate (never published)</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h3"><a href="#added-2">Added</a></li><li class="h3"><a href="#changed-2">Changed</a></li><li class="h3"><a href="#removed">Removed</a></li><li class="h3"><a href="#fixed-2">Fixed</a></li><li class="h3"><a href="#security-2">Security</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
+  if (navigator.clipboard) each("main pre", function (pre) {
+    if (pre.querySelector(".language-text")) return;   // what a command prints
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+    if (pre.scrollWidth <= pre.clientWidth) wrap.classList.add("fits");   // no long line it could cover
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.documentElement.classList.add("ready");
+  // the sidebar scrolls by itself: the current page's entry into view, when it is below or above what is visible
+  var nav = d.querySelector("nav.pages"), here = nav && nav.querySelector("[aria-current]");
+  if (here && nav.scrollHeight > nav.clientHeight) {
+    var at = here.getBoundingClientRect(), top = nav.getBoundingClientRect().top;
+    if (at.top < top || at.bottom > window.innerHeight) nav.scrollTop += at.top - top - window.innerHeight / 3;
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function message(text) {
+    var p = d.createElement("p"); p.textContent = text; out.textContent = ""; out.appendChild(p); show(true);
+  }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () {   // not "No results": nothing was searched; the next key tries again
+      loading = false; s.remove();
+      if (input.value.trim()) message(say("searchfailed", "The search did not load."));
+    };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      // p.a: the line of nav.toml that says what the page is about ("What changed in each release.")
+      var about = (p.a || "").toLowerCase();
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all,
+        function (w) { return about.indexOf(w) >= 0 || hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; }
+      });
+      // the page itself when its title has every term, before any section ("android": the Android page), or when no
+      // section matched (a section hit leads into the page already)
+      if (s && (!sections || every(t))) hits.push({ s: s + (every(t) ? 10.5 : 0.5), u: p.u, t: p.t, sub: "" });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) return message(say("noresults", "No results"));
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>

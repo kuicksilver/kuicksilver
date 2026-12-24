@@ -1,0 +1,985 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API stability and support - Kuicksilver 0.3.0-rc1</title>
+<link rel="alternate" type="text/markdown" href="stability.md">
+<script>document.documentElement.className = "js" + (navigator.clipboard ? " clip" : "");</script>
+<style>
+:root { --bg: #ffffff; --fg: #1b1f23; --muted: #59626b; --line: #d6dbe0; --code: #f4f6f7; --link: #005c87; --hi: #e9eef1;
+  --k: #1b1f23; --s: #005c87; --c: #59626b; --n: #005c87; --a: #59626b; --p: #1b1f23; --v: #005c87; --t: #1b1f23; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #14171a; --fg: #e3e7ea; --muted: #9aa4ad; --line: #353c43; --code: #1d2226; --link: #72bfe4; --hi: #283037;
+    --k: #e3e7ea; --s: #72bfe4; --c: #9aa4ad; --n: #72bfe4; --a: #9aa4ad; --p: #e3e7ea; --v: #72bfe4; --t: #e3e7ea; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI",
+  "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
+.skip:focus { left: 16px; }
+/* one grid for every page: the header, the sidebar (on the landing page the section headings) and the text start at the same
+   x, also in a window wider than the page */
+header { border-bottom: 1px solid var(--line); padding: 10px max(24px, calc((100% - 1440px) / 2 + 24px)); display: flex;
+  gap: 8px 20px; flex-wrap: wrap; align-items: center; }
+header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; }
+header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header nav.site a { color: var(--fg); text-decoration: none; }
+header nav.site a:hover { color: var(--link); text-decoration: underline; }
+header nav.site a[aria-current] { font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+details.versions { position: relative; }
+details.versions summary { cursor: pointer; }
+details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
+  overflow: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
+details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 13px; padding: 6px 12px 2px; }
+details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
+  border-radius: 0; box-shadow: none; }
+details.versions summary .badge { display: none; }
+details.versions summary .devof { margin-left: 4px; }
+header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
+details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.badge { font-size: 14px; color: var(--muted); white-space: nowrap; }
+.badge:has(+ .badge)::after { content: ","; } td .badge { font-size: inherit; color: inherit; }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--muted); border-radius: 4px; }
+.results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
+  overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.results ul { list-style: none; margin: 0; padding: 4px 0; }
+.results a { display: block; padding: 6px 12px; color: var(--fg); text-decoration: none; }
+.results a:hover, .results a:focus { background: var(--hi); }
+.results .sub { display: block; color: var(--muted); font-size: 90%; }
+.results p { margin: 0; padding: 8px 12px; color: var(--muted); }
+.layout { display: flex; max-width: 1440px; margin: 0 auto; }
+nav.pages { flex: 0 0 250px; padding: 16px 16px 120px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+  max-height: 100vh; overflow: auto; font-size: 15px; }
+nav.pages summary { display: none; }
+nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+/* closed in the page: a phone without the script gets the button, not the whole list above the text. A wide window shows the
+   list all the same (without ::details-content in the browser: the button, or the script opens it) */
+@supports selector(::details-content) { @media (min-width: 761px) {
+  nav.pages details:not([open]) > summary { display: none; }
+  nav.pages details::details-content { content-visibility: visible; } } }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
+.part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
+p.first a { font-weight: 600; }
+nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
+nav.pages li { margin: 2px 0; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a:hover { color: var(--link); }
+nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
+nav.pages .group { display: block; margin: 20px 0 4px; padding: 0 8px; font-size: 14px; font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; container-type: inline-size; }
+/* a line of text stays readable whatever the window: tables alone take the whole column */
+main > :is(h1, h2, h3, h4, p, ul, ol, dl, pre, blockquote, .codeblock, .pager) { max-width: 760px; }
+/* the landing page: a row per section, its heading where the guide has its sidebar */
+main.landing { max-width: 1440px; margin: 0 auto; padding: 0 24px 64px; }
+main.landing > section { display: grid; grid-template-columns: 226px minmax(0, 760px); gap: 0 32px; max-width: none;
+  padding: 32px 0; border-top: 1px solid var(--line); }
+main.landing > section:first-child { border-top: 0; padding-top: 48px; }
+main.landing > section > div { grid-column: 2; }
+main.landing > section > div > :first-child { margin-top: 0; } main.landing > section > div > :last-child { margin-bottom: 0; }
+main.landing h1 { font-size: 30px; line-height: 1.3; letter-spacing: -.01em; }
+main.landing h2 { font-size: 18px; line-height: 26px; margin: 0; }
+main.landing table { display: table; width: 100%; } main.landing th, main.landing td { border: 0; border-bottom: 1px solid var(--line); padding: 8px 16px 8px 0; }
+main.landing tr > :last-child { padding-right: 0; } main.landing tbody tr:last-child > * { border-bottom: 0; }
+main.landing thead th { color: var(--muted); font-size: 14px; font-weight: 400; padding-top: 0; }
+main.landing dd code { background: none; padding: 0; }
+p.note { color: var(--muted); }
+dl.links { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px 16px; margin: 16px 0 0; }
+dl.links.wide { grid-template-columns: 260px minmax(0, 1fr); } dl.links dt { font-weight: 600; } dl.links dd { margin: 0; }
+nav.lang { display: flex; gap: 12px; font-size: 14px; }
+nav.lang a[aria-current] { color: var(--fg); text-decoration: none; }
+aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
+  overflow: auto; font-size: 14px; }
+aside.toc .title { font-weight: 600; margin: 0 0 8px; }
+aside.toc ul { list-style: none; padding: 0; margin: 0; }
+aside.toc li.h3 { padding-left: 12px; }
+aside.toc a { display: block; padding: 2px 0; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+aside.toc a:hover { color: var(--link); }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; }
+pre { background: var(--code); padding: 12px 16px; overflow-x: auto; border-radius: 6px; }
+pre code { font-size: inherit; }
+:not(pre) > code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; }
+.codeblock { position: relative; }
+.copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
+.codeblock:hover .copy, .copy:focus, .fits .copy { opacity: 1; }
+/* always visible on a touch screen or a narrow page: in a strip of its own above the code (.clip: HEAD_SCRIPT, so the
+   strip is there from the first paint) */
+@media (hover: none), (max-width: 760px) { .copy { opacity: 1; } .clip main pre:not(:has(> .language-text)) { padding-top: 38px; } }
+/* what a command or program prints: framed, not filled, and nothing to copy */
+pre:has(> .language-text) { background: none; border: 1px solid var(--line); }
+.tok-k { color: var(--k); font-weight: 600; } .tok-s { color: var(--s); } .tok-c { color: var(--c); } .tok-n { color: var(--n); }
+.tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
+th { text-align: left; }
+/* a table of options (label_cells): the description on a line of its own, across the table, under the option's other columns */
+table.options, table.options :is(thead, tbody) { display: block; }
+table.options tr { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 5fr) 64px 116px 36px; border-bottom: 1px solid var(--line); padding: 8px 0; }
+table.options :is(th, td) { border: 0; padding: 0 12px 0 0; overflow-wrap: anywhere; }
+table.options :is(th, td):last-child { grid-column: 1 / -1; padding: 4px 0 0; }
+table.options td:first-child { font-weight: 600; }
+.lock svg { width: 14px; height: 14px; fill: currentColor; vertical-align: -2px; }
+/* a guide table of three columns or more where the text column is narrow (a phone, a window with the sidebar): a card per
+   row, each cell under the last with its column's name, instead of a table that scrolls sideways */
+@container (max-width: 720px) {
+  table.cards, table.cards tbody, table.cards tr, table.cards td { display: block; }
+  table.cards { overflow: visible; }
+  table.cards thead { display: none; }
+  table.cards tr { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 12px; padding: 8px 12px; }
+  table.cards td { border: 0; padding: 2px 0; overflow-wrap: anywhere; }
+  table.cards td:empty { display: none; }
+  table.cards td[data-label]::before { content: attr(data-label) " "; color: var(--muted); }
+  table.cards td:first-child { font-weight: 600; }
+  table.cards td:first-child::before { content: none; }
+  table.cards td .lock .sr { position: static; width: auto; height: auto; clip: auto; margin-left: 4px; }
+}
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+th button.sort::after { content: ""; display: inline-block; width: 8px; height: 12px; margin-left: 6px; vertical-align: -1px; background: var(--muted);
+  clip-path: polygon(50% 0, 100% 42%, 0 42%, 0 58%, 100% 58%, 50% 100%, 0 58%, 0 42%); }   /* up and down: the order a click gives */
+th[aria-sort=ascending] button.sort::after { background: currentColor; clip-path: polygon(50% 0, 100% 42%, 0 42%); }
+th[aria-sort=descending] button.sort::after { background: currentColor; clip-path: polygon(0 58%, 100% 58%, 50% 100%); }
+p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
+blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
+li.task { list-style: none; }
+h1, h2, h3 { line-height: 1.25; }
+h1 { font-size: 32px; letter-spacing: -.01em; } h2 { font-size: 22px; margin: 44px 0 12px; } h3 { font-size: 18px; margin: 32px 0 8px; }
+.anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
+nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
+nav.pager a { flex: 1 1 0; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
+nav.pager a[rel=next] { text-align: right; margin-left: auto; }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px max(24px, calc((100% - 1440px) / 2 + 24px)); }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } .snapshot a { color: #79c0ff; } }
+@media (max-width: 1100px) { aside.toc { display: none; } }
+@media (max-width: 760px) { .layout { display: block; }
+  nav.pages { position: static; max-height: none; padding-bottom: 16px; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
+  header, .snapshot { padding-left: 16px; padding-right: 16px; } main { padding: 16px; } h1, main.landing h1 { font-size: 26px; }
+  main.landing { padding: 0 16px 48px; } main.landing > section, main.landing > section:first-child { display: block; padding: 24px 0; }
+  main.landing h2 { font-size: 20px; margin-bottom: 12px; }
+  :lang(en) main.landing pre { white-space: pre-wrap; overflow-wrap: anywhere; }   /* the version is in the first line: in view */
+  main.landing :is(table, tbody, tr, tbody th, td) { display: block; } main.landing thead { display: none; }
+  main.landing tr { padding: 10px 0; border-bottom: 1px solid var(--line); } main.landing tr:last-child { border: 0; padding-bottom: 0; }
+  main.landing tbody :is(th, td) { border: 0; padding: 0; }
+  dl.links { display: block; } dl.links dd { margin-bottom: 12px; } dl.links dd:last-child { margin-bottom: 0; }
+  .search { margin-left: 0; width: 100%; } .search input { width: 100%; }
+  .js:not(.ready) nav.pages details > :not(summary) { display: none; } }   /* as the script leaves it: nothing jumps */
+.js .search[hidden] { display: block !important; visibility: hidden; }   /* its place, until the script shows it */
+details.versions .missing { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-searchfailed="The search did not load. Reload the page, or type again to retry." data-anchor="Link to this section">
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>0.3.0-rc1 <span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/stability.html"><span>dev</span><span class="devof">main at <code>d12cd62</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/guide/stability.html" aria-current="true"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><!--ksl:start--><a href="../guide/quickstart.html">Get started</a><!--/ksl:start--><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API</a><!--ksl:verify--><a href="../verify/index.html">Verification</a><!--/ksl:verify--><!--ksl:changelog--><a href="../guide/changelog.html">Changelog</a><!--/ksl:changelog--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar"><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Get started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="install.html">Install</a></li><li><a href="modules.html">Which module</a></li><li><a href="stability.html" aria-current="page">API stability and support</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li></ul><span class="group" id="navgroup-4">Platforms</span><ul aria-labelledby="navgroup-4"><li><a href="platforms.html">Platforms</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li></ul><span class="group" id="navgroup-5">Protocols</span><ul aria-labelledby="navgroup-5"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-6">Operations</span><ul aria-labelledby="navgroup-6"><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="observability.html">Observability and diagnostics</a></li></ul><span class="group" id="navgroup-7">Migrating</span><ul aria-labelledby="navgroup-7"><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-8">Reference</span><ul aria-labelledby="navgroup-8"><li><a href="configuration.html">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li></ul></li><li><a href="glossary.html">Glossary</a></li><li><a href="building.html">Building from source</a></li><li><a href="changelog.html">Changelog</a></li></ul></details></nav><main id="content">
+<h1 id="api-stability-and-support">API stability and support</h1>
+<p>What Kuicksilver 0.3.x promises: which API you can build on, what may still change, how the promise is checked, and
+which platforms, Ktor versions and OpenSSL releases are covered. Kuicksilver is pre-1.0 (<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/README.md">README</a>,
+<a href="changelog.html">CHANGELOG</a>: Semantic Versioning, &quot;before 1.0, any 0.x release may contain breaking changes&quot;); this
+page says how far below that ceiling each part of the API stays. From 1.0, Semantic Versioning holds in full: no
+breaking change of the public API within 1.x. Which release carries what is the
+<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/roadmap.md#version-policy">version policy</a>.</p>
+<p>0.2.0 and 0.2.1 were removed from Maven Central, because their Kotlin/Native artifacts contained a local build path. Use
+0.3.0-rc1 or newer; what this page says of 0.2.x describes those releases as they were published.</p>
+<h2 id="stability-levels">Stability levels <a class="anchor" href="#stability-levels" aria-label="Link to this section">#</a></h2>
+<p>Every public declaration of a published module is at exactly one of these levels. The level is visible in the code:
+the opt-in annotations live in <code>io.kuicksilver.annotations</code> (module <code>kuicksilver-native</code>, available to every module
+above it).</p>
+<table class="cards">
+<thead>
+<tr>
+<th>Level</th>
+<th>How you recognise it</th>
+<th>Patch release (0.3.x)</th>
+<th>Minor release (0.4.0, …)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td data-label="Level:"><strong>Stable</strong></td>
+<td data-label="How you recognise it:">public, no opt-in annotation</td>
+<td data-label="Patch release (0.3.x):">binary and source compatible; behaviour changes only as bug fixes</td>
+<td data-label="Minor release (0.4.0, …):">may change before 1.0, but a removal goes through the deprecation cycle below where the change allows it, and every incompatible change is listed in the CHANGELOG</td>
+</tr>
+<tr>
+<td data-label="Level:"><strong>Experimental</strong></td>
+<td data-label="How you recognise it:"><code>@ExperimentalKuicksilverApi</code> (opt-in, warning: &quot;This API is experimental and may change.&quot;)</td>
+<td data-label="Patch release (0.3.x):">kept compatible unless a defect needs a change, which the CHANGELOG then lists</td>
+<td data-label="Minor release (0.4.0, …):">may change or be removed without a deprecation cycle</td>
+</tr>
+<tr>
+<td data-label="Level:"><strong>Delicate</strong></td>
+<td data-label="How you recognise it:"><code>@DelicateKuicksilverApi</code> (opt-in, warning: &quot;This API is delicate; read its documentation before use.&quot;)</td>
+<td data-label="Patch release (0.3.x):">as its stability level</td>
+<td data-label="Minor release (0.4.0, …):">as its stability level</td>
+</tr>
+<tr>
+<td data-label="Level:"><strong>Internal</strong></td>
+<td data-label="How you recognise it:"><code>@InternalKuicksilverApi</code> (opt-in, <strong>error</strong>: &quot;This API is internal to Kuicksilver.&quot;)</td>
+<td data-label="Patch release (0.3.x):">no promise</td>
+<td data-label="Minor release (0.4.0, …):">no promise</td>
+</tr>
+<tr>
+<td data-label="Level:"><strong>Unpublished</strong></td>
+<td data-label="How you recognise it:">modules <code>kuicksilver-testing</code>, <code>kuicksilver-interop</code>, <code>kuicksilver-bench</code>, <code>kuicksilver-soak</code>, <code>kuicksilver-engine-interop</code>, <code>kuicksilver-dokka</code>; <code>samples/</code></td>
+<td data-label="Patch release (0.3.x):">not released</td>
+<td data-label="Minor release (0.4.0, …):">not released</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>
+<p><strong>Stable</strong> is the default for public API. <code>explicitApi()</code> is on in every module, so nothing becomes public by
+accident, and every public declaration carries KDoc that states its contract.</p>
+</li>
+<li>
+<p><strong>Experimental</strong> is where new API starts (<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/CONTRIBUTING.md">CONTRIBUTING</a>: &quot;it becomes stable after it has been
+used, in a later minor release&quot;). Opt in per use site with <code>@OptIn(ExperimentalKuicksilverApi::class)</code> or for a
+module with <code>languageSettings.optIn(&quot;io.kuicksilver.annotations.ExperimentalKuicksilverApi&quot;)</code>. Some interfaces are
+stable to <em>use</em> but experimental to <em>implement</em> (<code>@SubclassOptInRequired</code>): <code>DatagramIo</code>, <code>CongestionController</code>,
+<code>DatagramSender</code>, and the crypto provider interfaces <code>QuicCrypto</code>, <code>QuicTlsSession</code>, <code>PacketProtector</code>, <code>TokenKey</code>,
+<code>ResetKey</code> and <code>LoadBalancerKey</code>; the values an implementation returns (the <code>TlsEvent</code> and <code>DriveResult</code> classes, <code>IoCapabilities</code>) have
+experimental constructors for the same reason.</p>
+</li>
+<li>
+<p><strong>Delicate</strong> is not a stability level of its own: it marks API that can weaken security when misused (a custom
+verifier, key logging, a live internal array). It combines with the others: <code>keylogFile</code> and <code>TrustConfig.Custom</code> are
+stable and delicate, <code>ConnectionCore.glitchByFrameType</code> is experimental and delicate.</p>
+</li>
+<li>
+<p><strong>Security-sensitive</strong> is not a level either: <code>@SecuritySensitive</code> (<code>io.kuicksilver.annotations</code>, no opt-in, in the
+API documentation) marks every configuration option whose wrong value weakens security, opens a denial of service or
+leaks data (the threat model's reasoning); the <a href="configuration.html">configuration reference</a> shows it as <span class="lock"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 7V5a4 4 0 0 1 8 0v2h1v8H3V7zm2 0h4V5a2 2 0 0 0-4 0z"/></svg><span class="sr">security-sensitive</span></span>.
+Such an option that can only weaken its default (<code>allowBareLf</code>, <code>allowMisdirectedHosts</code>, <code>pacFullWebSocketUrl</code>,
+<code>glitchProtection</code>, <code>allowToLoopback</code>, <code>rejectInitialFromReflectivePorts</code>, <code>refuseOwnAddresses</code>, <code>keylog</code>) is
+delicate as well.</p>
+</li>
+<li>
+<p><strong>Internal</strong> declarations are public only because another Kuicksilver module needs them (the <code>Ksl</code> FFI facade,
+<code>KslUdpSocket</code>, the TCP session cache, <code>KtorVersionPolicy</code>, the soak probes). The opt-in is an error, they are left
+out of the ABI dumps, and they can change in any release.</p>
+</li>
+<li>
+<p><strong>Interfaces the library implements</strong> (<code>QuicConnection</code>, <code>QuicStream</code>, <code>Http3Connection</code>, <code>Http3Stream</code>, …) are
+meant to be called, not implemented; a minor release may add members to them. Implement them only in test fakes.</p>
+</li>
+<li>
+<p><strong>Sealed hierarchies and enums grow.</strong> A minor release may add a member to a sealed type or an enum the library
+produces (<code>PathEvent</code>, <code>QuicException.ConnectionLost</code>, <code>Http3Exception</code>, <code>DatagramSendResult</code>, <code>VerifyReason</code>,
+<code>TrustConfig</code>, <code>ProtocolReason</code>, <code>Http3Discovery</code>, …), listed in the CHANGELOG. Give a <code>when</code> over them an <code>else</code>
+branch rather than relying on exhaustiveness. Classes whose instances only the library creates (events, attempts,
+peer settings) have internal constructors, so new fields can be added.</p>
+</li>
+</ul>
+<p><strong>Deprecation cycle</strong> (from <a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/CONTRIBUTING.md">CONTRIBUTING</a>): a stable declaration that goes away is first
+<code>@Deprecated</code> at level <code>WARNING</code> with a <code>ReplaceWith</code>, then <code>ERROR</code>, then removed, with at least one minor release
+between the steps. A change that cannot be expressed that way (a type that changes, a sealed hierarchy that gains a
+member) is made in a minor release and listed under <strong>Changed</strong> in the CHANGELOG with &quot;breaking&quot;. 0.2.0 has such
+changes; see the CHANGELOG's &quot;QUIC API (breaking, before 1.0)&quot; entry and the new <code>PathEvent.SocketLost</code>, which an
+exhaustive <code>when</code> over <code>PathEvent</code> must now handle.</p>
+<p>Nothing is deprecated in 0.2.0. The two type aliases deprecated before 0.1.0, which was never published,
+<code>io.kuicksilver.quic.PathChanged</code> (use <code>PathEvent.Changed</code>) and <code>io.kuicksilver.quic.wire.VersionProfile</code> (use
+<code>io.kuicksilver.quic.VersionProfile</code>), are removed; 0.2.0 is the first release whose API this page binds.</p>
+<p><strong>Security fixes</strong> go to the latest 0.x release only (<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/SECURITY.md">SECURITY</a>, &quot;Supported versions&quot;).</p>
+<h2 id="how-the-promise-is-checked">How the promise is checked <a class="anchor" href="#how-the-promise-is-checked" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>Kotlin ABI dumps.</strong> The Kotlin Gradle plugin's ABI validation (<code>abiValidation</code> in
+<code>build-logic/src/main/kotlin/kuicksilver.kmp.gradle.kts</code>) keeps a dump of the public ABI of every library module in
+<code>&lt;module&gt;/api/</code>: <code>api/jvm/&lt;module&gt;.api</code> (JVM), <code>api/android/&lt;module&gt;.api</code> (Android) and <code>api/&lt;module&gt;.klib.api</code> (the
+Kotlin/Native klibs of <code>iosArm64</code>, <code>iosSimulatorArm64</code>, <code>linuxArm64</code>, <code>linuxX64</code>, <code>macosArm64</code> and <code>mingwX64</code>,
+with Apple-only declarations in their own sections). The one filter excludes declarations annotated
+<code>@InternalKuicksilverApi</code> together with everything nested in an annotated top-level class (its companion object and
+nested types); experimental and delicate API is in the dumps, so its changes are reviewed too.
+<code>checkKotlinAbi</code> compares the build against the dumps and is part of each module's <code>check</code>, as is <code>checkInternalAbi</code>,
+which reads the compiled classes and fails when a JVM or Android dump lists a class that is, or is nested in, an
+<code>@InternalKuicksilverApi</code> class; the local gate (<code>tools/ci/local-matrix.sh</code>, with the module lists of
+<code>tools/ci/matrix.sh</code>; the hosted CI's <code>apple</code> job runs it too) runs it over every
+module, which needs the Apple, Android and Kotlin/Native toolchains together. An intended API change regenerates the dumps with
+<code>updateKotlinAbi</code> in the same commit, and reviewers read the <code>api/</code> diff. Before a release, <code>./gradlew checkKotlinAbi</code> must be green: the dumps are the contract of the version (<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/release.md">release.md</a>).</li>
+<li><strong>What the dumps do not catch</strong>: behaviour, defaults and KDoc contracts. Those are covered by the module tests, the
+guides' code samples (<code>GuideSamplesTest</code>, kept in step by <code>tools/check/guide-sync.sh</code>) and the CHANGELOG entry every
+user-visible change needs.</li>
+<li><strong>What the last gate measured</strong>: <a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/reliability.md">reliability.md</a> is generated from the gate's artifacts (interop
+cells, fuzzing hours, soak trends, <code>negative_*</code> test counts). It reports observations, not promises.</li>
+</ul>
+<h2 id="the-native-library-abi-ksl">The native library ABI (<code>ksl</code>) <a class="anchor" href="#the-native-library-abi-ksl" aria-label="Link to this section">#</a></h2>
+<p>The C shim <code>ksl</code> (<code>kuicksilver-native/src/c/ksl.h</code>) has its own version, <code>KSL_ABI_VERSION</code>, <strong>6 in 0.2.0, 7 in 0.3.0</strong> (ABI 5 kept
+identity keys in OpenSSL, ABI 6 added the early-data controls for 0-RTT and the live-object counters, ABI 7 the ICMP
+hints for PMTUD: <code>ksl_udp_take_ptb</code>, <code>ksl_udp_emsgsize</code>, and a receive that no longer fails on a queued ICMP error; under 7 too,
+additive, <code>ksl_icmp_ptb_build</code>, <code>ksl_icmp_open</code>, <code>ksl_icmp_send</code> and <code>ksl_icmp_close</code> for a CONNECT-UDP proxy's ICMP Packet Too
+Big (RFC 9298 section 6.1, through a raw socket where the process may open one), <code>ksl_udp_take_unreachable</code> for a proxy's notice of an ICMP unreachable (section 3.1), <code>ksl_udp_send_src</code> and <code>ksl_udp_recv_dst</code> for the local address of a wildcard socket, <code>ksl_udp_sender</code> for
+several sender threads on one socket, <code>ksl_dns_query</code> for one record type from the system resolver, <code>ksl_resolve</code>,
+<code>ksl_addr_info</code> and <code>ksl_nat64_synthesize</code> for Happy Eyeballs (one address family per lookup, the state of a local
+address, the platform's NAT64 synthesis), <code>ksl_chain_level</code> with
+<code>KSL_OPT_LEVEL_AFTER_PAUSE</code> for the security level on the path a platform verifier built, <code>ksl_ctx_verify_chain_path</code>
+for the path a chain re-verification built, <code>ksl_ctx_set_crls</code>, <code>ksl_ocsp_check</code>, <code>KSL_OPT_REVOCATION</code>,
+<code>KSL_SET_OCSP_RESPONSE</code> and <code>KSL_GET_OCSP_STATUS</code> for certificate revocation, <code>KSL_OPT_ALPN_POLICY</code> for a TLS-over-TCP
+server's ALPN requirements, <code>ksl_ctx_set_groups</code> with <code>KSL_GET_GROUP</code> for the key-exchange groups, and
+<code>KSL_OPT_CERT_COMPRESSION</code> and <code>KSL_GET_CERT_COMPRESSION</code> for TLS certificate compression). It is bumped on
+any incompatible change of the C interface. The Kotlin side expects one exact value (an internal constant of
+<code>kuicksilver-native</code>), and the loader refuses any other: <code>KslException.AbiMismatch(native, kotlin)</code> with the message
+&quot;ksl ABI <n> in the native library, <m> expected&quot;, older or newer alike. On the JVM the check runs right after the
+library is loaded and before <code>ksl_init</code>; on Android after <code>System.loadLibrary(&quot;ksl&quot;)</code>; on Kotlin/Native <code>ksl</code> is
+linked statically, so a mismatch cannot normally happen. The outcome is cached for the process:
+<code>KslLoader.ensureLoaded()</code> throws the same exception again and <code>KslLoader.availability()</code> reports
+<code>NativeAvailability.Unavailable(NativeUnavailableReason.AbiMismatch, …)</code>.</p>
+<p>The JVM library carries the ABI in its file name (<code>libksl_&lt;abi&gt;_&lt;os&gt;_&lt;arch&gt;</code>), and the jar manifest records it as
+<code>Ksl-ABI</code>, so libraries of different releases never overwrite each other in the extraction directory. A mismatch in
+practice means a library supplied from outside the jar (<code>-Dkuicksilver.native.path</code>, <code>-Dkuicksilver.native.system=true</code>)
+that belongs to another release. <code>ksl</code> is not an API for applications: always take the native library from the
+<code>kuicksilver-native</code> artifact of the same version.</p>
+<h2 id="kotlin-version">Kotlin version <a class="anchor" href="#kotlin-version" aria-label="Link to this section">#</a></h2>
+<p>The modules are compiled with <strong>Kotlin 2.4.20</strong> (no lower <code>apiVersion</code> or <code>languageVersion</code>) and depend on
+<code>kotlin-stdlib</code> 2.4.20. An application on the JVM or Android needs a Kotlin compiler that reads 2.4 metadata: Kotlin
+2.3 or newer (a compiler reads metadata one minor version ahead); Kotlin/Native and the klibs need Kotlin 2.4.x. A
+minor release may raise this with the Kotlin it is built with, and says so in the CHANGELOG.</p>
+<h2 id="ktor-versions">Ktor versions <a class="anchor" href="#ktor-versions" aria-label="Link to this section">#</a></h2>
+<p>Kuicksilver 0.3.x supports <strong>Ktor 3.6.x</strong> (built and tested against 3.6.1). This holds for every module, not only the
+engines: <code>kuicksilver-quic</code>, <code>kuicksilver-tls</code>, <code>kuicksilver-http3</code> and <code>kuicksilver-ktor-network</code> expose Ktor types in
+their public API (<code>io.ktor.network.sockets.InetSocketAddress</code>, the <code>ByteReadChannel</code> / <code>ByteWriteChannel</code> of ktor-io;
+the address type by design, ADR-0004) and depend on <code>ktor-network</code> and <code>ktor-io</code> 3.6 as <code>api</code>. Only the engines check the version at
+runtime (below); a QUIC-only application that moves to another Ktor minor gets no check, and an incompatible change
+surfaces as a link error (<code>NoSuchMethodError</code>). The engines use some Ktor internals and
+vendor parts of Ktor CIO (<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/ktor-internal-api.md">ktor-internal-api.md</a>), so another major.minor is unsupported even
+when it links. The check (in <code>kuicksilver-ktor-network</code>):</p>
+<ul>
+<li><strong>When.</strong> Creating a client engine (<code>HttpClient(Kuicksilver)</code>, also when found through <code>ServiceLoader</code>) checks
+<code>ktor-client-core</code>, <code>ktor-http-cio</code>, <code>ktor-network</code>, <code>ktor-io</code> and <code>ktor-websockets</code>; starting a server engine
+(<code>start()</code>, not its construction) checks <code>ktor-server-core</code>, <code>ktor-http-cio</code>, <code>ktor-network</code> and <code>ktor-io</code>.</li>
+<li><strong>How, on the JVM and Android.</strong> For a class of each artifact it reads <code>Implementation-Version</code> from the manifest
+of the jar that holds the class (falling back to the package's implementation version) and compares the first two
+components with <code>3.6</code>; patch and qualifier are ignored. A version that cannot be read (Android after dexing, shaded
+or repackaged jars, classes from a directory) passes silently.</li>
+<li><strong>On a mismatch</strong> the engine fails with an <code>IllegalStateException</code>: &quot;Kuicksilver's Ktor engines support Ktor 3.6.x,
+but <artifact> <version> is on the classpath. Align every io.ktor artifact to 3.6.x (for example with
+<code>platform(&quot;io.ktor:ktor-bom:3.6.&lt;patch&gt;&quot;)</code>), or, at your own risk, start the JVM with
+-Dkuicksilver.ktor.versionCheck=false (docs/guide/ktor.md, &quot;Supported Ktor versions&quot;).&quot;</li>
+<li><strong>Opting out.</strong> The system property <code>kuicksilver.ktor.versionCheck=false</code> (case-insensitive; set it on the command
+line or with <code>System.setProperty</code> before the engine is created) skips the check. A real mismatch then fails later,
+if at all, with <code>NoSuchMethodError</code> or <code>AbstractMethodError</code>.</li>
+<li><strong>Kotlin/Native</strong> has no runtime check: klibs are resolved at link time, and a Ktor with another ABI fails the link.</li>
+<li><strong>Upgrades.</strong> A new Ktor minor is adopted in a Kuicksilver minor release; Ktor patch releases are accepted at once
+(<a href="ktor.html#supported-ktor-versions">ktor.md, Supported Ktor versions</a>).</li>
+</ul>
+<h2 id="openssl">OpenSSL <a class="anchor" href="#openssl" aria-label="Link to this section">#</a></h2>
+<p>Every artifact links OpenSSL statically; applications get OpenSSL fixes from Kuicksilver releases, not from their
+operating system.</p>
+<ul>
+<li><strong>Branch.</strong> OpenSSL 4.1.x from 0.3.0, and the 4.2 LTS branch once it is released (planned by OpenSSL for April 2027;
+<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/adr/0019-openssl-4-and-ech.md">ADR-0019</a>): Encrypted Client Hello needs OpenSSL 4, and 3.5 LTS has none. The pin,
+<strong>4.1.1</strong> today, is in <code>gradle/openssl.toml</code> together with the tarball's SHA-256 and the fingerprint of the OpenSSL
+release signing key; the build verifies both before compiling (<code>tools/openssl/fetch.sh</code>). Its libcrypto contains zlib and brotli for TLS
+certificate compression, pinned in <code>gradle/compression-libs.toml</code> and verified the same way (brotli, which signs no
+release, by its SHA-256, the tag and tree checked against the repository when the pin changes; <a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/adr/0025-zlib-and-brotli-in-libcrypto.md">ADR-0025</a>).
+4.1 is supported by OpenSSL
+until 2027-11-23; the move to 4.2 LTS is made in a minor release
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/roadmap.md#version-policy">version policy</a>). The CI job <code>openssl-next</code> (weekly, or
+<code>only=openssl-next</code> by hand; never required, never a source of release artifacts) builds the release named in
+<code>gradle/openssl-next.toml</code> on linux-x64 and macos-arm64 and runs the C tests and a JVM smoke test against it (the build
+scripts take that pin from <code>KSL_OPENSSL_PIN</code>, Gradle from <code>-Pkuicksilver.openssl.pin=gradle/openssl-next.toml</code>); it
+tracks the next 4.x release before the pin moves. One C test assertion depends on the major version: the 4.x GCM and
+ChaCha20-Poly1305 providers raise an error on a rejected AEAD tag, which allocates the error record's file and function
+names (freed by <code>ksl_open</code>), so &quot;a rejected packet allocates nothing&quot; holds on 3.5 and &quot;at most two allocations&quot; on 4.x.</li>
+<li><strong>System OpenSSL (Linux, <code>KSL_SYSTEM_OPENSSL</code> builds).</strong> The accepted range is OpenSSL 3.5 up to the major version
+<code>KSL_SYSTEM_OPENSSL_MAX_MAJOR</code> (<code>kuicksilver-native/src/c/ksl_internal.h</code>), <strong>3</strong> by default: a <code>libssl.so.4</code> is
+refused with <code>KslException.Version</code> (<code>KSL_INIT_VERSION</code>), and the C test <code>negative_system4_0RefusedByDefault</code> keeps it
+so. OpenSSL 4.x is prepared but <strong>not supported in 0.3.0</strong>: building with <code>-DKSL_SYSTEM_OPENSSL_MAX_MAJOR=4</code> is the
+single switch that would open the range, and <code>tools/ci/system-openssl.sh</code> follows it (<code>KSL_SYSTEM_OPENSSL_MAX_MAJOR=4</code>
+selects the <code>libssl4</code> runtime package and soname <code>libssl.so.4</code>). Published artifacts never use a system OpenSSL. A
+system OpenSSL carries none of the patches of the bundled one (ADR-0019), so what they bring is absent: ECH, and RFC 9325
+section 7.2.1's sequence-number nonce for TLS 1.2 AES-GCM, which is met only with the bundled OpenSSL (the distribution's
+libssl starts the nonce at random, unique per key as RFC 5288 asks; <a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/spec/rfc/9325.md#s7-2-1-gcm-nonce">RFC 9325 §7.2.1</a>).</li>
+<li><strong>Updates</strong> follow the commitments in <a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/SECURITY.md#openssl">SECURITY.md, OpenSSL</a>: a Kuicksilver release with the
+fixed OpenSSL within 72 hours of an OpenSSL advisory for a Critical or High issue reachable through Kuicksilver,
+within 7 days for a reachable Moderate or Low one, and in the next minor release for issues that are not reachable
+and for a non-security 4.1.x patch release, with a GitHub Security Advisory for each reachable issue. The releases for reachable issues are patch releases (0.X.Y) of the latest line
+(<a href="https://github.com/kuicksilver/kuicksilver/blob/v0.3.0-rc1/docs/roadmap.md#version-policy">version policy</a>).</li>
+<li><strong>Visibility.</strong> The version stays visible in the native libraries; the JVM jar's manifest names it as
+<code>OpenSSL-Version</code> and <code>OpenSSL-SHA256</code>.</li>
+<li><strong>Symbols.</strong> On Kotlin/Native and in the JNI libraries the OpenSSL inside cannot clash with another OpenSSL or
+BoringSSL in the same process (prefixed symbols on Kotlin/Native, a version script for JNI; ADR-0007).</li>
+<li><strong>FIPS.</strong> Kuicksilver is <strong>not FIPS-certified</strong>: neither the library nor any artifact has a FIPS 140-2 or 140-3
+validation, and none is planned for 0.x. The bundled OpenSSL is built <strong>without the FIPS provider</strong>:
+<code>tools/openssl/configure-flags.txt</code> does not pass <code>enable-fips</code> (OpenSSL 3 leaves the provider disabled by default),
+<code>no-module</code> rules out any loadable provider, and the build makes only <code>libcrypto.a</code> and <code>libssl.a</code> (<code>make build_libs</code>). Each release build checks this from OpenSSL's own <code>configdata.pm</code> (<code>tools/check/openssl-no-fips.sh</code>), and
+the SBOM states it (<code>kuicksilver:openssl:fips-provider</code>). OpenSSL's FIPS validations cover only its FIPS provider,
+built and installed as the security policy of a validated release prescribes; nothing of that is in our artifacts.
+An application that needs FIPS-validated cryptography cannot get it from Kuicksilver.</li>
+</ul>
+<h2 id="platforms">Platforms <a class="anchor" href="#platforms" aria-label="Link to this section">#</a></h2>
+<p>This has a page of its own: <a href="platforms.html">Platforms</a>.</p>
+<h2 id="what-is-experimental">What is experimental <a class="anchor" href="#what-is-experimental" aria-label="Link to this section">#</a></h2>
+<p>Everything not listed here (and not internal) is stable. The list follows the annotations in the code; where a whole
+type is experimental, so are its members.</p>
+<h3 id="configuration-options">Configuration options <a class="anchor" href="#configuration-options" aria-label="Link to this section">#</a></h3>
+<p>The configuration (the builders of every module and the blocks of the two Ktor engines, ADR-0026) is marked per
+block: a block's class and the function or property that opens it carry the annotation, and every option inside an
+experimental block is experimental. <code>expert { }</code> is experimental by definition, wherever it is. An experimental option
+inside a stable block is allowed for two reasons only: its type is experimental (<code>network { dns }</code>, <code>tls { keyExchangeGroups }</code>, <code>http3 { migration }</code>, ...), or it is a feature turned on separately that has an ADR of its own
+(<code>http2 { priorKnowledge }</code> and <code>plainConnector { h2c }</code>, ADR-0018; <code>pool { coalescing }</code>, ADR-0018; <code>http3 { connectUdp }</code>, ADR-0024; <code>http2 { repeatOffenderPenalty }</code>, ADR-0017). Each such exception is listed in
+<code>tools/check/config-table.spec</code>, and the <a href="configuration.html">configuration reference</a> gives every option a
+<em>Status</em> column (<code>stable</code>, <code>experimental</code>, <code>delicate</code> or both) that <code>tools/check/config-table.sh</code> checks against the
+annotations; its <a href="configuration.html#first-screen">first screen</a>, the options most applications set, is stable
+throughout.</p>
+<p>HTTP/2 is on by default since 0.3.0; its tuning API is experimental: <code>http2 { enabled }</code> is stable on both engines and
+the client's <code>pingInterval</code> too; <code>http2 { settings { } }</code> (<code>Http2Settings</code>) and the server's <code>repeatOffenderPenalty</code> are
+experimental.</p>
+<p>Stabilized in 0.3.0 with the configuration: <code>KuicksilverLogger</code> (<code>Default</code>, the platform's logger; <code>None</code>, <code>Stderr</code>,
+<code>platform(level)</code>, <code>stderr(level)</code>) and <code>LogLevel</code>, <code>Http3Discovery</code>, <code>ProxyProtocolConfig</code> and its builder,
+<code>KuicksilverPlainConnector</code>, <code>FileAltSvcStore(file)</code> on the JVM and Android, <code>QuicConfig.toBuilder()</code>,
+<code>QuicEndpointConfig.toBuilder()</code>, <code>QuicClientConfig.toBuilder()</code> and <code>QuicServerConfig.toBuilder()</code>. The readers of
+<code>QuicConfig</code>, <code>QuicEndpointConfig</code>, <code>QuicClientConfig</code>, <code>QuicServerConfig</code>, <code>Http3Settings</code> and <code>Http2Settings</code> (their
+properties) are internal: build a configuration with its DSL and change a copy with <code>toBuilder()</code>. <code>TlsConfig</code>
+keeps public readers, which <code>TrustConfig.Custom</code> implementations use. <code>RateLimit</code>, <code>RaceHeadStart</code>, <code>KnownServers</code> and
+<code>WebTransportProxyPolicy</code> are only used in experimental blocks and are experimental, and so are the types of experimental
+options: <code>KeyExchangeGroups</code>, <code>CertificateCompression</code>, <code>RevocationPolicy</code>, <code>CertificateRevocationList</code>, <code>OcspStapling</code>,
+<code>QuicLbConfig</code>, <code>QuicLbNonceReservation</code>, <code>FamilyDns</code>, <code>HttpsRecordSource</code> (and, on Android,
+<code>HttpsRecordSource.followingPrivateDns</code>), <code>ProxyResolvers</code>, <code>ResolvedProxy</code>, <code>ProxyCredentials</code>, <code>ConnectUdpProxy</code> and
+<code>H2cMode</code>.</p>
+<h3 id="kuicksilver-native"><code>kuicksilver-native</code> <a class="anchor" href="#kuicksilver-native" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>API</th>
+<th>Feature</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>KslLoader.availability()</code>, <code>KslLoader.isAvailable()</code>, <code>NativeAvailability</code>, <code>NativeUnavailableReason</code></td>
+<td>checking for the native library without catching exceptions</td>
+</tr>
+<tr>
+<td><code>ConnectionEndedException</code> (<code>PeerClosed</code>, <code>PeerUnresponsive</code>, <code>LocalClose</code>)</td>
+<td>who ended a TCP connection under an HTTP/1.1 or HTTP/2 exchange</td>
+</tr>
+</tbody>
+</table>
+<h3 id="kuicksilver-tls"><code>kuicksilver-tls</code> <a class="anchor" href="#kuicksilver-tls" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>API</th>
+<th>Feature</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TlsIdentity.Reloadable</code>, <code>TlsIdentity.reloadable</code>, <code>TrustConfig.ReloadableCa</code>, <code>TrustConfig.reloadable</code></td>
+<td>rotating the server certificate and the client CA bundle without a restart</td>
+</tr>
+<tr>
+<td><code>EarlyDataState</code>, <code>QuicSessionTicket</code>, <code>EarlyDataAdmission</code>, <code>TlsEvent.SessionTicket</code>, <code>QuicTlsSession.earlyDataAccepted</code>, <code>resume</code>, <code>enableEarlyData</code>, <code>QuicCrypto.newSession(config, earlyData)</code></td>
+<td>0-RTT: the client's mode and the plumbing between TLS and QUIC (ADR-0015)</td>
+</tr>
+<tr>
+<td><code>EchConfigList</code>, <code>EchKey</code>, <code>EchServerKeys</code> (<code>AutoCloseable</code>), <code>EchStatus</code>, <code>TlsException.EchRejected</code>, <code>TlsConfig.echConfigList</code>, <code>echGrease</code>, <code>echKeys</code> (the builder's <code>ech { configList, grease, keys }</code>), <code>TlsConnection.echStatus</code>, <code>QuicTlsSession.echStatus</code></td>
+<td>Encrypted Client Hello (RFC 9849)</td>
+</tr>
+<tr>
+<td><code>CertificateVerifier.verify(chain, serverName, role, context)</code>, <code>VerificationContext</code> (<code>hiddenName</code>, <code>echPublicName</code>)</td>
+<td>what a custom verifier is told about the name it checks (RFC 9849 sections 6.1.7 and 10.7)</td>
+</tr>
+<tr>
+<td><code>VerifyReason.InvalidStatusResponse</code>, <code>WeakKey</code>, <code>WeakSignature</code>, <code>TlsConfig.revocation</code>, <code>ocspStapling</code></td>
+<td>revocation checks and OCSP stapling, and why a chain was refused</td>
+</tr>
+<tr>
+<td><code>TlsConnection.localCertificates</code>, <code>peerCertificateCompression</code>, <code>QuicTlsSession.localCertificates</code>, <code>peerCertificateCompression</code>, <code>Certificate.matchesHost</code></td>
+<td>the chain this side presented, the peer's certificate compression (RFC 8879), and host matching as the verifier does it</td>
+</tr>
+<tr>
+<td><code>QuicTlsSession.trustCommitPending</code>, <code>commitTrust</code>, <code>pendingCryptoBytes</code>, <code>SessionCache.takeQuic</code> / <code>putQuic</code> / <code>dropQuic</code>, <code>TlsConfig.alpnFallback</code></td>
+<td>driving a session from a transport of your own (<code>TrustConfig.Tofu</code> commits, CRYPTO data held, QUIC tickets in the cache)</td>
+</tr>
+<tr>
+<td><code>LoadBalancerKey</code> (to implement), <code>QuicCrypto.newLoadBalancerKey</code></td>
+<td>the block key of QUIC-LB connection IDs (draft-ietf-quic-load-balancers)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="kuicksilver-quic"><code>kuicksilver-quic</code> <a class="anchor" href="#kuicksilver-quic" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>API</th>
+<th>Feature</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>QuicClientConfig.earlyData</code>, <code>QuicServerConfig.acceptEarlyData</code>, <code>earlyDataContext</code>, <code>QuicEndpoint.connectEarly</code>, <code>QuicConnection.awaitHandshake</code>, <code>earlyDataAccepted</code>, <code>isHandshakeComplete</code>, <code>QuicStream.receivedEarly</code>, <code>ConnectionEvent.EarlyDataAccepted</code> / <code>EarlyDataRejected</code> / <code>SessionTicket</code>, <code>ConnectionCore.earlyDataAccepted</code> / <code>streamReceivedEarly</code>, <code>QuicException.ConnectionLost.ZeroRttRejected</code>, <code>QuicException.StreamError.EarlyDataRejected</code>, <code>ZeroRttOutcome</code></td>
+<td>0-RTT</td>
+</tr>
+<tr>
+<td><code>QuicServerConfig.newTokenLifetime</code>, <code>newTokenReplayCapacity</code>, <code>QuicClientConfig.tokenStore</code>, <code>QuicTokenStore</code> (to implement), <code>MemoryTokenStore</code>, <code>EndpointStats.newTokensIssued</code> / <code>newTokensAccepted</code> / <code>newTokensRejected</code></td>
+<td>NEW_TOKEN address-validation tokens (RFC 9000 section 8.1.3)</td>
+</tr>
+<tr>
+<td><code>PreferredAddress</code>, <code>QuicServerConfig.preferredAddress</code>, <code>PathChangeReason.PreferredAddress</code> (<code>quicConfig { migration { followPreferredAddress } }</code> is stable)</td>
+<td>the server's preferred address (RFC 9000 section 9.6)</td>
+</tr>
+<tr>
+<td><code>EndpointStats.ptbAccepted</code> / <code>ptbIgnored</code> (<code>quicConfig { pathMtu { icmpHints } }</code> is stable)</td>
+<td>ICMP Packet Too Big and EMSGSIZE as DPLPMTUD hints (RFC 8899 section 4.6)</td>
+</tr>
+<tr>
+<td><code>CongestionController</code> (to implement), <code>Bbr</code></td>
+<td>pluggable congestion control and BBRv3 (<code>Cubic</code> and <code>NewReno</code> are stable)</td>
+</tr>
+<tr>
+<td><code>ConnectionCore</code>, <code>EndpointCore</code>, <code>QuicConnection.core</code></td>
+<td>the sans-IO core used directly</td>
+</tr>
+<tr>
+<td><code>NetworkMigrator</code>, <code>MigrationEvent</code>, <code>QuicConnection.rebind</code></td>
+<td>automatic migration (<code>QuicConnection.migrate</code>, <code>addPath</code>, <code>probe</code>, <code>switchTo</code> are stable)</td>
+</tr>
+<tr>
+<td>Android: <code>QuicConnection.followDefaultNetwork(connectivityManager, scope)</code>, <code>ConnectivityManager.defaultNetworks()</code>, <code>DatagramIo.open(local, network, prefer)</code></td>
+<td>following the default network on Android</td>
+</tr>
+<tr>
+<td>Android: <code>qlogDirectory(context, name)</code></td>
+<td>a qlog directory in the app's cache directory</td>
+</tr>
+<tr>
+<td>Apple: <code>QuicConnection.followDefaultNetwork(scope)</code>, <code>nwPathUpdates()</code>, <code>NwPathKey</code>, <code>NwInterfaceType</code>, <code>DatagramIo.open(local, interfaceIndex, prefer)</code></td>
+<td>following the default network on iOS and macOS</td>
+</tr>
+<tr>
+<td><code>PathFailureReason</code>, <code>PathValidationException</code>, the <code>reason</code> of <code>PathEvent.Failed</code> and <code>ConnectionEvent.PathFailed</code>, <code>MigrationRefusal</code>, <code>MigrationRefusedException</code></td>
+<td>why a path failed (<code>NoSpareConnectionId</code>, …) or was refused before anything was sent on it</td>
+</tr>
+<tr>
+<td><code>PathEvent.SocketLost</code>, <code>SocketDefunctException</code></td>
+<td>sockets the system took away (suspended iOS apps)</td>
+</tr>
+<tr>
+<td><code>DatagramIo</code> (to implement), <code>DatagramSender</code>, <code>DatagramPacketWriter</code>, <code>ConnectionStats.datagramsDroppedSocket</code></td>
+<td>custom socket and datagram plumbing</td>
+</tr>
+<tr>
+<td><code>QuicConnection.peerSupportsDatagrams</code></td>
+<td>whether the peer advertised <code>max_datagram_frame_size</code> above 0 (RFC 9221 section 3)</td>
+</tr>
+<tr>
+<td><code>QuicConnection.sendDatagram(data, policy, priority)</code>, <code>trySendDatagram(data, policy, priority)</code></td>
+<td>datagrams scheduled by RFC 9218 urgency</td>
+</tr>
+<tr>
+<td><code>QuicConnection.version</code>, <code>QuicConnection.ping()</code></td>
+<td>the QUIC version the connection negotiated (RFC 9368, RFC 9369), a PING that tests the path for liveness (RFC 9000 section 10.1.2)</td>
+</tr>
+<tr>
+<td><code>QuicStream.resetAt</code>, <code>QuicConnection.resetStreamAtEnabled</code></td>
+<td>RESET_STREAM_AT (draft-ietf-quic-reliable-stream-reset)</td>
+</tr>
+<tr>
+<td><code>QuicConnection.localCertificates</code>, <code>peerCertificateCompression</code></td>
+<td>the chain this side presented, the peer's certificate compression (RFC 8879)</td>
+</tr>
+<tr>
+<td><code>QuicException.ConnectionLost.ServerConnectionIdChanged</code></td>
+<td>a server that changed its Source Connection ID during the handshake (msquic's provisional one)</td>
+</tr>
+<tr>
+<td><code>QuicException.DontFragmentUnavailable</code>, <code>IpFamily</code>, <code>QuicEndpoint.noDontFragmentFamily</code>, <code>PacketBatch.localAddress</code> / <code>setLocalAddress</code></td>
+<td>sockets without the Don't Fragment bit (RFC 9000 section 14) and the local address of each datagram</td>
+</tr>
+<tr>
+<td><code>QuicEndpoint.updateLoadBalancer</code>, <code>quicEndpointConfig { loadBalancer }</code> (<code>QuicLbConfig</code>)</td>
+<td>QUIC-LB connection IDs (draft-ietf-quic-load-balancers)</td>
+</tr>
+<tr>
+<td>24 <code>EndpointStats</code> counters from <code>connectionsActive</code> to <code>listenerFailures</code> and every counter after them (<code>newTokensIssued</code> to <code>datagramsSkippedNoDf</code>), <code>ConnectionListener</code> (with <code>onPathsUpdated</code>), <code>ConnectionInfo</code>, <code>PathInfo</code>, <code>ConnectionStats.idleTimeout</code>, <code>quicEndpointConfig { observability { connectionListener } }</code>, <code>AsyncQlogSink</code>, <code>QlogSink.logHeaderValues</code></td>
+<td>observability (<code>KuicksilverLogger</code>, <code>LogLevel</code>, <code>QlogSink</code>, <code>DirectoryQlogSink</code>, <code>observability { logger; qlog }</code>, <code>QuicConnection.stats</code>, <code>QuicEndpoint.stats</code> and the first <code>EndpointStats</code> counters, <code>initialsDropped</code> to <code>connectionsCreated</code>, are stable)</td>
+</tr>
+<tr>
+<td><code>QuicEndpoint.shutdown(grace, code, reason)</code></td>
+<td>graceful shutdown</td>
+</tr>
+<tr>
+<td><code>ConnectionCore.glitchByFrameType</code> (delicate)</td>
+<td>glitch accounting per frame type</td>
+</tr>
+<tr>
+<td><code>QuicStream.sentFinalSize</code> / <code>receivedFinalSize</code>, <code>ConnectionEvent.StreamFinalSize</code>, <code>QuicStream.receivedOffset</code>, <code>QuicStream.sendReleased</code>, <code>ConnectionCore.maxSendBuffer</code></td>
+<td>the final size of each stream half, the highest offset received and the bytes the send buffer released (RFC 9000 sections 4.1, 4.5)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="kuicksilver-http3"><code>kuicksilver-http3</code> <a class="anchor" href="#kuicksilver-http3" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>API</th>
+<th>Feature</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Http3Endpoint.connectEarly</code>, <code>Http3Request.allowEarlyData</code>, <code>http3Settings { earlyData }</code>, <code>Http3EarlyDataPolicy</code>, <code>Http3ServerRequest.receivedEarly</code></td>
+<td>0-RTT</td>
+</tr>
+<tr>
+<td><code>Http3Endpoint.shutdown</code></td>
+<td>graceful shutdown (<code>Http3Endpoint.stats</code> is stable, its counters as in <code>kuicksilver-quic</code>)</td>
+</tr>
+<tr>
+<td><code>WebTransportSession</code>, <code>WebTransportBidiStream</code>, <code>WebTransportSendStream</code>, <code>WebTransportReceiveStream</code>, <code>WebTransportCloseInfo</code>, <code>WebTransportException</code>, <code>Http3ServerRequest.acceptWebTransport</code>, <code>isWebTransport</code>, <code>availableProtocols</code></td>
+<td>WebTransport over HTTP/3 (draft-ietf-webtrans-http3)</td>
+</tr>
+<tr>
+<td><code>ConnectUdp</code>, <code>Http3Connection.connectUdp</code>, <code>UdpTunnel</code>, <code>UdpProxy</code>, <code>UdpProxyConfig</code>, <code>UdpProxyTemplate</code>, <code>UdpTargetFilter</code>, <code>UdpProxyResolver</code>, <code>UdpProxyStats</code>, <code>PacketTooBigStatus</code></td>
+<td>CONNECT-UDP, proxying UDP in HTTP (RFC 9298)</td>
+</tr>
+<tr>
+<td><code>Capsule</code>, <code>CapsuleProtocol</code>, <code>CapsuleConfig</code>, <code>capsuleConfig { }</code>, <code>CapsuleStream</code>, <code>Http3Stream.useCapsuleProtocol</code></td>
+<td>the Capsule Protocol (RFC 9297)</td>
+</tr>
+<tr>
+<td><code>Http3Response.bodyReceived</code></td>
+<td>when the whole response body has arrived</td>
+</tr>
+<tr>
+<td><code>Http3Headers.neverIndexed</code>, <code>neverIndexNames</code>, <code>withNeverIndexed</code></td>
+<td>QPACK never-indexed field lines (RFC 9204 section 7.1.3)</td>
+</tr>
+<tr>
+<td><code>Http3Exception.RequestNotProcessed.neverSent</code></td>
+<td>whether a refused request can be sent again whatever its body</td>
+</tr>
+<tr>
+<td><code>Http3Endpoint.closeAndJoin</code>, <code>noDontFragmentFamily</code>, <code>updateLoadBalancer</code></td>
+<td>closing until the port is free, sockets without Don't Fragment, QUIC-LB keys at run time</td>
+</tr>
+</tbody>
+</table>
+<h3 id="kuicksilver-http2"><code>kuicksilver-http2</code> <a class="anchor" href="#kuicksilver-http2" aria-label="Link to this section">#</a></h3>
+<p>The whole module is experimental in 0.3.0 (ADR-0017): <code>Http2Settings</code> (<code>http2Settings { }</code>), <code>RateLimit</code>, <code>Http2ErrorCode</code> and <code>Http2Exception</code> (what a
+call over HTTP/2 fails with) are <code>@ExperimentalKuicksilverApi</code>; the coroutine runtime (<code>io.kuicksilver.http2.runtime</code>
+connections and streams) is <code>@InternalKuicksilverApi</code>, for the engines only; the frame codec, HPACK, the message rules and
+the connection core are internal.</p>
+<h3 id="kuicksilver-ktor-client"><code>kuicksilver-ktor-client</code> <a class="anchor" href="#kuicksilver-ktor-client" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>API</th>
+<th>Feature</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>the blocks <code>http3 { earlyData { } stall { } webTransport { } expert { } }</code>, <code>http1 { }</code>, <code>proxies { }</code>, <code>tls { ech { } }</code> and the exceptions of the stable blocks (Status column of the <a href="configuration-ktor.html#ktor-client">configuration reference</a>)</td>
+<td>0-RTT, stall detection, WebTransport, HTTP/1.1 known servers, proxies, Encrypted Client Hello</td>
+</tr>
+<tr>
+<td><code>HttpClient.clearAlternativeServices</code>, <code>AltSvcStore.clear</code>, <code>AltSvcStore.networkId</code>, <code>AltSvcStore.originOf</code>, <code>Http3ConnectionMigration.networks</code></td>
+<td>removing Alt-Svc information with origin data (RFC 7838 section 9.4) and the network it was learned on (section 2.2)</td>
+</tr>
+<tr>
+<td><code>KuicksilverEventListener</code>, <code>ProtocolReason</code>, <code>observability { eventListener; connectionListener }</code></td>
+<td>observability (<code>observability { logger; qlog; protocolChoiceLogLevel }</code> is stable)</td>
+</tr>
+<tr>
+<td><code>http2 { priorKnowledge; settings { } }</code>, <code>FallbackReason.H2Refused</code></td>
+<td>h2c and HTTP/2 tuning (<code>http2 { enabled; pingInterval }</code> is stable)</td>
+</tr>
+<tr>
+<td><code>ProtocolDiagnostics</code>, <code>HttpResponse.kuicksilverDiagnostics</code>, <code>Throwable.kuicksilverDiagnostics</code>, <code>KuicksilverDiagnosticsKey</code>, <code>AlternativeSource</code>, <code>ConnectionSnapshot</code>, <code>QuicConnectionSnapshot</code>, <code>TcpConnectionSnapshot</code>, <code>QuicHandshakeProgress</code>, <code>ConnectFailure</code>, <code>ConnectStage</code></td>
+<td>which protocol and connection served a call and why, and where a connection setup failed</td>
+</tr>
+<tr>
+<td><code>HttpRequestBuilder.priority(urgency, incremental)</code>, <code>HttpRequestBuilder.priority</code>, <code>HttpResponse.updatePriority</code></td>
+<td>request priorities (RFC 9218)</td>
+</tr>
+<tr>
+<td><code>HttpRequestBuilder.neverIndex</code>, <code>HttpResponse.neverIndexedHeaders</code></td>
+<td>never-indexed field lines (RFC 7541 and RFC 9204 section 7.1.3)</td>
+</tr>
+<tr>
+<td><code>HttpClient.webTransport</code></td>
+<td>WebTransport sessions from the client</td>
+</tr>
+<tr>
+<td><code>HttpClient.closeHttp3Connections()</code></td>
+<td>taking every HTTP/3 connection of a client out of use at once</td>
+</tr>
+<tr>
+<td><code>ProxyException</code>, <code>ProxyTlsException</code></td>
+<td>what a call through a proxy fails with</td>
+</tr>
+</tbody>
+</table>
+<h3 id="kuicksilver-ktor-server"><code>kuicksilver-ktor-server</code> <a class="anchor" href="#kuicksilver-ktor-server" aria-label="Link to this section">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>API</th>
+<th>Feature</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>the blocks <code>http3 { earlyData { } webTransport { } endpoint { expert { } } }</code> and the exceptions of the stable blocks (Status column of the <a href="configuration-ktor.html#ktor-server">configuration reference</a>)</td>
+<td>0-RTT, WebTransport, QUIC admission internals</td>
+</tr>
+<tr>
+<td><code>ApplicationRequest.receivedEarly</code></td>
+<td>0-RTT</td>
+</tr>
+<tr>
+<td><code>KuicksilverServerEventListener</code>, <code>observability { connectionListener; eventListener }</code></td>
+<td>observability (<code>observability { logger; qlog }</code> is stable)</td>
+</tr>
+<tr>
+<td><code>http2 { settings { }; repeatOffenderPenalty }</code></td>
+<td>HTTP/2 tuning (HTTP/2 itself, <code>http2 { enabled }</code>, is stable and on by default)</td>
+</tr>
+<tr>
+<td><code>tls { echKeys }</code>; <code>EngineMain</code>'s <code>kuicksilver.tls.echKeys</code></td>
+<td>Encrypted Client Hello keys of a server (RFC 9849)</td>
+</tr>
+<tr>
+<td><code>engine.http3Advertising</code>, <code>http3Stats</code>, <code>http3Status</code> (<code>Http3Status</code>), <code>updateLoadBalancer</code></td>
+<td>run-time control of HTTP/3</td>
+</tr>
+<tr>
+<td><code>Route.webTransport</code>, <code>sameHostOrigin</code>, <code>WEB_TRANSPORT_HANDLER_FAILED</code></td>
+<td>WebTransport sessions in routing</td>
+</tr>
+<tr>
+<td><code>ApplicationRequest.priority</code>, <code>priorityUpdates</code>, <code>ApplicationResponse.priority</code></td>
+<td>response priorities (RFC 9218)</td>
+</tr>
+<tr>
+<td><code>ApplicationRequest.neverIndexedHeaders</code>, <code>ApplicationResponse.neverIndex</code></td>
+<td>never-indexed field lines (RFC 7541 and RFC 9204 section 7.1.3)</td>
+</tr>
+<tr>
+<td><code>ApplicationRequest.proxyHeader</code>, <code>ProxyHeader</code>, <code>ProxyCommand</code>, <code>ProxyFamily</code>, <code>ProxyTransport</code>, <code>ProxyTlv</code>, <code>ProxySsl</code></td>
+<td>the PROXY protocol header of a connection (its TLVs, a LOCAL command)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="kuicksilver-ktor-network"><code>kuicksilver-ktor-network</code> <a class="anchor" href="#kuicksilver-ktor-network" aria-label="Link to this section">#</a></h3>
+<p><code>TlsSocket.localCertificates</code> (the chain this side presented) is experimental. <code>TlsSocket</code>, <code>Socket.tls()</code> and
+<code>Socket.tlsServer()</code> are stable; <code>bindTcp</code>, <code>connectTcp</code> and
+<code>KtorVersionPolicy</code> are internal.</p>
+<h3 id="stable-api-with-a-stated-limit">Stable API with a stated limit <a class="anchor" href="#stable-api-with-a-stated-limit" aria-label="Link to this section">#</a></h3>
+<p>These are stable, but read their KDoc before relying on them:</p>
+<ul>
+<li><code>quicEndpointConfig { loops }</code> above 1 throws <code>UnsupportedOperationException</code> without the accelerated socket (and no
+<code>runtime { io }</code>),
+and a QUIC server on Kotlin/Native needs the accelerated socket.</li>
+</ul>
+
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="modules.html"><span>Previous</span>Which module</a><a rel="next" href="ktor.html"><span>Next</span>Ktor engines</a></nav>
+</main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#stability-levels">Stability levels</a></li><li class="h2"><a href="#how-the-promise-is-checked">How the promise is checked</a></li><li class="h2"><a href="#the-native-library-abi-ksl">The native library ABI (ksl)</a></li><li class="h2"><a href="#kotlin-version">Kotlin version</a></li><li class="h2"><a href="#ktor-versions">Ktor versions</a></li><li class="h2"><a href="#openssl">OpenSSL</a></li><li class="h2"><a href="#platforms">Platforms</a></li><li class="h2"><a href="#what-is-experimental">What is experimental</a></li><li class="h3"><a href="#configuration-options">Configuration options</a></li><li class="h3"><a href="#kuicksilver-native">kuicksilver-native</a></li><li class="h3"><a href="#kuicksilver-tls">kuicksilver-tls</a></li><li class="h3"><a href="#kuicksilver-quic">kuicksilver-quic</a></li><li class="h3"><a href="#kuicksilver-http3">kuicksilver-http3</a></li><li class="h3"><a href="#kuicksilver-http2">kuicksilver-http2</a></li><li class="h3"><a href="#kuicksilver-ktor-client">kuicksilver-ktor-client</a></li><li class="h3"><a href="#kuicksilver-ktor-server">kuicksilver-ktor-server</a></li><li class="h3"><a href="#kuicksilver-ktor-network">kuicksilver-ktor-network</a></li><li class="h3"><a href="#stable-api-with-a-stated-limit">Stable API with a stated limit</a></li></ul></nav></aside></div>
+<script>
+(function () {
+  "use strict";
+  var d = document, b = d.body, each = function (s, f) { Array.prototype.forEach.call(d.querySelectorAll(s), f); };
+  var say = function (k, f) { return b.getAttribute("data-" + k) || f; };
+  // a split page's overview: a link to a section that moved goes on to its part (the overview keeps the id, so
+  // without the script the reader lands on that part's entry)
+  var moved = d.querySelector("ul.parts[data-anchors]");
+  if (moved && location.hash.length > 1) {
+    try {   // a malformed hash (%E0%A4) throws here, not in the rest of the script; only the map's own keys count
+      var hash = decodeURIComponent(location.hash.slice(1)), map = JSON.parse(moved.getAttribute("data-anchors"));
+      if (Object.prototype.hasOwnProperty.call(map, hash) && typeof map[hash] === "string") location.replace(map[hash] + "#" + encodeURIComponent(hash));
+    } catch (e) {}
+  }
+  if (navigator.clipboard) each("main pre", function (pre) {
+    if (pre.querySelector(".language-text")) return;   // what a command prints
+    var wrap = d.createElement("div"), btn = d.createElement("button");
+    wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+    btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent.replace(/\n$/, "")).then(function () {
+        btn.textContent = say("copied", "Copied");
+        setTimeout(function () { btn.textContent = say("copy", "Copy"); }, 1500);
+      });
+    });
+    wrap.appendChild(btn);
+    if (pre.scrollWidth <= pre.clientWidth) wrap.classList.add("fits");   // no long line it could cover
+  });
+  each("main h2[id], main h3[id]", function (h) {
+    if (h.querySelector(".anchor")) return;
+    var a = d.createElement("a");
+    a.className = "anchor"; a.href = "#" + h.id; a.setAttribute("aria-label", say("anchor", "Link to this section")); a.textContent = "#";
+    h.appendChild(d.createTextNode(" ")); h.appendChild(a);
+  });
+  var side = d.querySelector("details.sidebar");
+  if (side && window.matchMedia) {
+    // closed on a phone; opened again when the window grows past it (its summary is hidden there)
+    var narrow = window.matchMedia("(max-width: 760px)");
+    side.open = !narrow.matches;
+    var follow = function (e) { side.open = !e.matches; };
+    if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.documentElement.classList.add("ready");
+  // the sidebar scrolls by itself: the current page's entry into view, when it is below or above what is visible
+  var nav = d.querySelector("nav.pages"), here = nav && nav.querySelector("[aria-current]");
+  if (here && nav.scrollHeight > nav.clientHeight) {
+    var at = here.getBoundingClientRect(), top = nav.getBoundingClientRect().top;
+    if (at.top < top || at.bottom > window.innerHeight) nav.scrollTop += at.top - top - window.innerHeight / 3;
+  }
+  d.addEventListener("click", function (e) {
+    each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
+  });
+  d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") each("details.versions[open]", function (v) { v.open = false; v.querySelector("summary").focus(); });
+  });
+  // tables of class "sortable": a button in each column head sorts by that column (a cell's data-sort, else its text;
+  // numbers as numbers), again for the other direction; aria-sort tells which. An input[data-filter=X] keeps the rows of
+  // the tables[data-filtered=X] whose text holds what was typed.
+  each("table.sortable", function (t) {
+    var heads = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1].cells : [];
+    Array.prototype.forEach.call(heads, function (th, col) {
+      var btn = d.createElement("button");
+      btn.type = "button"; btn.className = "sort";
+      while (th.firstChild) btn.appendChild(th.firstChild);
+      th.appendChild(btn);
+      btn.addEventListener("click", function () {
+        var up = th.getAttribute("aria-sort") !== "ascending";
+        Array.prototype.forEach.call(heads, function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", up ? "ascending" : "descending");
+        var key = function (row) {
+          var c = row.cells[col]; if (!c) return "";
+          var v = c.hasAttribute("data-sort") ? c.getAttribute("data-sort") : c.textContent.trim();
+          var n = parseFloat(v.replace(/[, ]/g, ""));
+          return isNaN(n) || !/^[-+]?[\d.,\s]+(?:\/\d+)?%?$/.test(v) ? v.toLowerCase() : n;
+        };
+        Array.prototype.forEach.call(t.tBodies, function (tb) {
+          var rows = Array.prototype.slice.call(tb.rows);
+          rows.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (typeof x !== typeof y) { x = String(x); y = String(y); }
+            return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1);
+          });
+          rows.forEach(function (r) { tb.appendChild(r); });
+        });
+      });
+    });
+  });
+  // "Expand all" / "Collapse all" (p.expand, hidden without the script): every <details> of the table after them
+  each("p.expand", function (p) {
+    p.hidden = false;
+    each("p.expand button[data-details]", function (btn) {
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("data-details") === "open";
+        each("main table details", function (x) { x.open = open; });
+      });
+    });
+  });
+  each("input[data-filter]", function (inp) {
+    var name = inp.getAttribute("data-filter");
+    inp.addEventListener("input", function () {
+      var q = inp.value.toLowerCase().trim();
+      each('table[data-filtered="' + name + '"] tbody tr', function (r) {
+        r.hidden = q !== "" && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
+  var box = d.getElementById("ksl-search");
+  if (!box) return;
+  var input = d.getElementById("ksl-q"), out = d.getElementById("ksl-results"), root = box.getAttribute("data-root");
+  var index = null, loading = false;
+  box.hidden = false;
+  function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function message(text) {
+    var p = d.createElement("p"); p.textContent = text; out.textContent = ""; out.appendChild(p); show(true);
+  }
+  function load() {
+    if (index || loading) return;
+    loading = true;
+    var s = d.createElement("script");
+    s.src = box.getAttribute("data-index");
+    s.onload = function () { index = window.kslSearchIndex || []; run(); };
+    s.onerror = function () {   // not "No results": nothing was searched; the next key tries again
+      loading = false; s.remove();
+      if (input.value.trim()) message(say("searchfailed", "The search did not load."));
+    };
+    d.head.appendChild(s);
+  }
+  function score(terms, strong, weak, extra) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var w = terms[i];
+      if (strong.indexOf(w) >= 0) s += 10; else if (extra && extra(w)) s += 3; else if (weak.indexOf(w) >= 0) s += 1; else return 0;
+    }
+    return s;
+  }
+  function run() {
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
+    out.textContent = "";
+    if (!terms.length) return show(false);
+    index.forEach(function (p) {
+      var t = p.t.toLowerCase(), hs = p.h.map(function (h) { return h[1].toLowerCase(); });
+      // the inline code of each section (exception names, messages, options): found in its section, weakly
+      var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
+      var all = Object.keys(k).map(code).join(" ");
+      // p.a: the line of nav.toml that says what the page is about ("What changed in each release.")
+      var about = (p.a || "").toLowerCase();
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all,
+        function (w) { return about.indexOf(w) >= 0 || hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
+      p.h.forEach(function (h, j) {
+        var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; }
+      });
+      // the page itself when its title has every term, before any section ("android": the Android page), or when no
+      // section matched (a section hit leads into the page already)
+      if (s && (!sections || every(t))) hits.push({ s: s + (every(t) ? 10.5 : 0.5), u: p.u, t: p.t, sub: "" });
+    });
+    hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
+    if (!hits.length) return message(say("noresults", "No results"));
+    var ul = d.createElement("ul");
+    hits.slice(0, 12).forEach(function (h) {
+      var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");
+      a.href = root + h.u; st.textContent = h.t; a.appendChild(st);
+      if (h.sub) { var sub = d.createElement("span"); sub.className = "sub"; sub.textContent = h.sub; a.appendChild(sub); }
+      li.appendChild(a); ul.appendChild(li);
+    });
+    out.appendChild(ul); show(true);
+  }
+  input.addEventListener("focus", load);
+  input.addEventListener("input", function () { if (index) run(); else load(); });
+  input.addEventListener("keydown", function (e) {
+    var first = out.hidden ? null : out.querySelector("a");
+    if (e.key === "ArrowDown" && first) { e.preventDefault(); first.focus(); }
+    else if (e.key === "Enter" && first) { e.preventDefault(); location.href = first.href; }
+    else if (e.key === "Escape") { input.value = ""; show(false); }
+  });
+  out.addEventListener("keydown", function (e) {
+    var links = Array.prototype.slice.call(out.querySelectorAll("a")), i = links.indexOf(d.activeElement);
+    if (e.key === "ArrowDown" && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+    else if (e.key === "Escape") { show(false); input.focus(); }
+  });
+  d.addEventListener("click", function (e) { if (!box.contains(e.target)) show(false); });
+  d.addEventListener("keydown", function (e) {
+    var t = e.target.tagName;
+    if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && !e.target.isContentEditable) { e.preventDefault(); input.focus(); }
+  });
+})();
+</script>
+</body>
+</html>
