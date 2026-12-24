@@ -3247,7 +3247,9 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.bodyTakenSteadilyNeverTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.callerCancellationIsNotATimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.negative_aBodyTheTransportStillMovesDoesNotTimeOut
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.negative_aHoldWhileTheTransportIsAskedIsNoTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.negative_aStalledBodyTimesOutAndAHoldDefersIt
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.negative_aTickWhileTheTransportIsAskedIsNoTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.negative_silenceAfterTheBodyTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.negative_stalledApplicationTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.negative_stalledSenderTimesOut

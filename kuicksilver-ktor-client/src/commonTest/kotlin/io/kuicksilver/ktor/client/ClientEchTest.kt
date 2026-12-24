@@ -687,7 +687,11 @@ class ClientEchTest {
                 answer.complete(Unit)
                 val r = client.get(url)
                 assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
-                assertEquals("server.test", names.all().last())
+                assertEquals(
+                    listOf<String?>("server.test", EchTestKeys.PUBLIC_NAME, "server.test"),
+                    names.all(),
+                    "no connection of the cancelled call's after the rejected one",
+                )
                 assertEquals(2, hits.load(), "the first request and the last")
             }
         }

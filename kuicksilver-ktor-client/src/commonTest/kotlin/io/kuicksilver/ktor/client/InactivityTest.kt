@@ -207,6 +207,51 @@ class InactivityTest {
             assertEquals(2_200L + 1_000L, currentTime)
         }
 
+    /** A transport that says nothing new, and does [whileAsked] each time it is asked in the course of the wait. */
+    private class Asked(
+        private val now: () -> Long,
+        private val whileAsked: suspend (times: Int) -> Unit,
+    ) : TransportProgress {
+        private var times = -1 // the first question comes as the wait starts
+
+        override suspend fun movedAt(): Long {
+            if (++times > 0) whileAsked(times)
+            return Long.MIN_VALUE
+        }
+
+        override fun millisSince(at: Long): Long = now() - at
+    }
+
+    /** Data that moves while the transport is asked, the time being up, is progress: the timer starts over. */
+    @Test fun negative_aTickWhileTheTransportIsAskedIsNoTimeout() =
+        runTest(timeout = 20.seconds) {
+            val activity = Activity()
+            val asked =
+                Asked({ currentTime }) { times ->
+                    delay(50)
+                    if (times <= 2) activity.tick()
+                }
+            assertFailsWith<Timeout> { activity.within(1_000, { Timeout() }, transport = asked) { awaitCancellation() } }
+            assertEquals(3 * 1_050L, currentTime)
+        }
+
+    /** So is a hold that comes while the transport is asked: the timer stands still, and starts over once it falls. */
+    @Test fun negative_aHoldWhileTheTransportIsAskedIsNoTimeout() =
+        runTest(timeout = 20.seconds) {
+            val hold = MutableStateFlow(false)
+            val asked =
+                Asked({ currentTime }) { times ->
+                    delay(50)
+                    if (times == 1) hold.value = true
+                }
+            backgroundScope.launch {
+                delay(3_000)
+                hold.value = false
+            }
+            assertFailsWith<Timeout> { Activity().within(1_000, { Timeout() }, hold = hold, transport = asked) { awaitCancellation() } }
+            assertEquals(3_000L + 1_050L, currentTime)
+        }
+
     /** A response body that keeps arriving every 900 ms under a 1 s socket timeout reads to its end (virtual time). */
     @Test fun aBodyThatKeepsMovingNeverTimesOut() =
         runTest(timeout = 20.seconds) {
