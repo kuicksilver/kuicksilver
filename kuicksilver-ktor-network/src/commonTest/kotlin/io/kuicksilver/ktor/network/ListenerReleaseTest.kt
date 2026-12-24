@@ -20,12 +20,14 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The descriptor of a listener is closed when its [closeAndJoin] returns ([listenerReleased]), so nothing of it holds the
- * port. Each platform's own test holds the selector to show that the wait is for its close.
+ * port. Each platform's own test holds the selector to show that the wait is for its close. The selector is the engines'
+ * ([engineSelector]): ktor-network's own on Kotlin/Native never closes a descriptor when its scope is cancelled before its
+ * loop first ran.
  */
 class ListenerReleaseTest {
     @Test fun aListenerThatNeverAcceptedIsReleased(): Unit =
         runBlocking {
-            val selector = SelectorManager(Dispatchers.IO)
+            val selector = engineSelector(Dispatchers.IO)
             try {
                 repeat(20) {
                     val listener = bindTcp(selector, "127.0.0.1", 0)
@@ -40,7 +42,7 @@ class ListenerReleaseTest {
     /** Its accept waits in the selector, was given up, or took a connection that stays open: none keeps the listener. */
     @Test fun aListenerThatAcceptedIsReleasedWhileTheConnectionStaysOpen(): Unit =
         runBlocking {
-            val selector = SelectorManager(Dispatchers.IO)
+            val selector = engineSelector(Dispatchers.IO)
             try {
                 repeat(20) { round ->
                     val listener = bindTcp(selector, "127.0.0.1", 0)
@@ -69,7 +71,7 @@ class ListenerReleaseTest {
         runBlocking {
             for (end in listOf<(SelectorManager, Job) -> Unit>({ s, _ -> s.close() }, { _, job -> job.cancel() }, { _, _ -> })) {
                 val job = Job()
-                val selector = SelectorManager(Dispatchers.IO + job)
+                val selector = engineSelector(Dispatchers.IO + job)
                 val listener = bindTcp(selector, "127.0.0.1", 0)
                 val accepting = async(start = CoroutineStart.UNDISPATCHED) { runCatching { listener.accept() } }
                 end(selector, job)
