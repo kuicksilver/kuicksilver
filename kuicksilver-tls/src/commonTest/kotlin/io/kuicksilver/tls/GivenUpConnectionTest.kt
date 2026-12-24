@@ -217,7 +217,7 @@ class GivenUpConnectionTest {
         }
     }
 
-    /** A client's pins are judged with the server's certificate: an alert under both versions, before either Finished. */
+    /** A client's pins are judged with the server's certificate: an alert under both versions, before either handshake completed. */
     @Test fun negative_aServerThatMissesThePinsReadsAnAlertUnderBothVersions() {
         bothVersions(BAD_CERTIFICATE + DURING_THE_HANDSHAKE, BAD_CERTIFICATE + DURING_THE_HANDSHAKE, { client(otherPins) }) {
             assertIs<VerifyReason.PinMismatch>(assertIs<TlsException.Verify>(it).reason)

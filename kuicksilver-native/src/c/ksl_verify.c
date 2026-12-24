@@ -251,7 +251,8 @@ static int pins_match(const ksl_ctx *c, STACK_OF(X509) * chain) {
     }
     return 0;
 }
-/* bad_certificate (42), before this side's Finished: the peer reads a refusal and never a completed handshake */
+/* bad_certificate (42), while OpenSSL can still send it: this side's handshake is not complete (the peer's is, when it is a TLS 1.3
+   client, which has the server's Finished before it sends its certificate) */
 static int fail_pins(ksl_ssl *s, X509_STORE_CTX *xctx) {
     s->pin_refused = 1;
     return fail_with(s, xctx, X509_V_ERR_CERT_REJECTED);

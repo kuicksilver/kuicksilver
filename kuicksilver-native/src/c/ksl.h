@@ -473,7 +473,8 @@ int ksl_ctx_set_crls(ksl_ctx *, const uint8_t *crls, size_t crls_len);
    digests of a SubjectPublicKeyInfo (ksl_spki_sha256), of which the leaf's (KSL_PINS_LEAF) or any certificate's of the validated
    path (KSL_PINS_CHAIN) must be one. They are judged where OpenSSL verifies the certificate (KSL_VERIFY_OPENSSL, a server's
    client certificates), after trust, name and purpose, so the peer gets bad_certificate (42; handshake_failure with
-   KSL_OPT_GENERIC_ALERTS) before this side's Finished, and ksl_drive fails with KSL_E_PIN_MISMATCH. Not judged: under
+   KSL_OPT_GENERIC_ALERTS) before this side's handshake completes, and ksl_drive fails with KSL_E_PIN_MISMATCH. A TLS 1.3 client's
+   own handshake is complete by then, since the server's Finished precedes the client's certificate. Not judged: under
    KSL_VERIFY_PAUSE (the caller's verdict includes its pins); on a resumption, which carries no certificate (a client checks the
    chain it kept before it offers the session; a server resumes a ticket only under the trust it was issued under, see
    KSL_OPT_NUM_TICKETS); for the certificate of a server that rejected Encrypted Client Hello, which is the public_name's (the

@@ -102,9 +102,11 @@ internal suspend fun connectServerFirst(
 /**
  * A peer whose certificate is refused learns that it was: RFC 9846 section 6.2, "it SHOULD send an appropriate fatal alert",
  * the alert of [VerifyReason] ([VerifyReason.alertCode]). Pins, and a client CA reloaded before the certificate came, are
- * judged with the certificate, so the refusal leaves before this side's Finished on every version and role. What only
- * shows once the handshake completed is an alert where OpenSSL can send one; elsewhere the transport fails. The peer never
- * reads a refusal as the clean end of a stream, nor the end of a side that gave up once its handshake had completed.
+ * judged with the certificate, so the refusal leaves before this side's handshake completes, on every version and role; the
+ * peer's is not complete either, except a TLS 1.3 client's, which had the server's Finished before it sent its certificate
+ * and reads the alert afterwards. What only shows once this side's handshake completed is an alert where OpenSSL can send
+ * one; elsewhere the transport fails. The peer never reads a refusal as the clean end of a stream, nor the end of a side
+ * that gave up once its handshake had completed.
  */
 class TlsRefusalAlertTest {
     private val caches = TestCaches()

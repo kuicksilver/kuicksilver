@@ -474,8 +474,8 @@ internal class KslContext private constructor(
                     )
                 }
             }
-            // judged with the certificate wherever OpenSSL verifies it, so that a refusal is an alert before this side's Finished
-            // (RFC 9846 section 6.2); on the pause path they are part of the verdict the handshake waits for (Verification.verify)
+            // judged with the certificate wherever OpenSSL verifies it, so that a refusal is an alert before this side's handshake
+            // completes (RFC 9846 section 6.2); on the pause path they are part of the verdict the handshake waits for (Verification.verify)
             if (trust is TrustConfig.Pinned && verifyModeFor(config) == KslConst.VERIFY_OPENSSL) setPins(h, trust)
             if (config.keylog != null) Ksl.ctxSetOption(h, KslConst.OPT_KEYLOG, 1)
             if (!config.certificateCompression) Ksl.ctxSetOption(h, KslConst.OPT_CERT_COMPRESSION, 0)

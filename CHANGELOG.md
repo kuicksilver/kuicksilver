@@ -556,8 +556,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   reported as `TlsException.Verify(BadSignature)`, though no certificate had been read and no signature checked; a server
   certificate that does not parse was too, and is `VerifyReason.BadEncoding` now, as documented.
 - TLS over TCP: a certificate that misses the pins is refused while it is verified, under every trust, version and role: the
-  peer reads `bad_certificate` (42), or `handshake_failure` with `genericAlerts`, and its handshake does not complete (RFC
-  9846 section 6.2, RFC 5246 section 7.2.2). A client certificate is held to a client CA reloaded before it came in the
+  peer reads `bad_certificate` (42), or `handshake_failure` with `genericAlerts` (RFC 9846 section 6.2, RFC 5246 section
+  7.2.2), and its handshake fails, except a TLS 1.3 client's: that one is complete before the server sees the client's
+  certificate (RFC 9846 section 2), so the client learns of the refusal from its next read. A client certificate is held to a client CA reloaded before it came in the
   same step. Over a CA OpenSSL verifies, and on Linux Native's `Platform`, both were checked once the handshake had
   completed. What is accepted has not changed.
 - TLS over TCP: a cached session is offered only after the server's chain passed `trust` again with the platform's verifiers

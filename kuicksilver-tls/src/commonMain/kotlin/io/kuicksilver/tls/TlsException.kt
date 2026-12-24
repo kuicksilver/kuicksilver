@@ -68,8 +68,10 @@ public expect sealed class TlsException(
 
 /**
  * The TLS alert code that [TlsException.Verify] produces (RFC 9846 section 6.2) when the reason comes from a verifier that
- * chooses the alert (a [CertificateVerifier], the platform, pins). It leaves before this side's Finished, whoever decides.
- * What can be refused only once the handshake completed is a key another connection stored for the name meanwhile
+ * chooses the alert (a [CertificateVerifier], the platform, pins). It leaves before this side's handshake completes, whoever
+ * decides, and the peer's handshake fails with it, except a TLS 1.3 client's: the server judges the client's certificate
+ * after its own Finished (RFC 9846 section 2), so the client's handshake has succeeded by then, and it learns of the refusal
+ * from a later read. What can be refused only once the handshake completed is a key another connection stored for the name meanwhile
  * ([TrustConfig.Tofu]) and a client CA reloaded after the certificate was judged ([TrustConfig.ReloadableCa]): over TCP a
  * TLS 1.3 server and a TLS 1.2 client send the alert then; a TLS 1.3 client and a TLS 1.2 server cannot, and fail the
  * transport instead. Where `ksl` decides, the alert sent follows OpenSSL: a failed
