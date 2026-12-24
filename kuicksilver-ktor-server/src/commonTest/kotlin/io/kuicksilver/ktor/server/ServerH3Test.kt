@@ -27,6 +27,7 @@ import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CompletableDeferred
@@ -95,6 +96,20 @@ internal fun rawFieldSection(fields: List<Pair<String, String>>): ByteArray {
 internal fun rawHeadersFrame(block: ByteArray): ByteArray {
     check(block.size < 16384)
     return byteArrayOf(0x01, (0x40 or (block.size shr 8)).toByte(), block.size.toByte()) + block
+}
+
+/**
+ * Sends a request without content on this stream: HEADERS with [block], then the FIN. The server may be done with it before
+ * the FIN leaves and stop reading (STOP_SENDING, RFC 9114: H3_NO_ERROR after a whole answer, section 4.1,
+ * H3_REQUEST_CANCELLED after one it cut, section 4.1.1): what it answered is read from [QuicStream.input] all the same.
+ */
+internal suspend fun QuicStream.sendRawRequest(block: ByteArray) {
+    try {
+        output.writeFully(rawHeadersFrame(block))
+        output.flushAndClose()
+    } catch (e: Throwable) {
+        if (generateSequence(e) { it.cause }.none { it is QuicException.StreamError.Stopped }) throw e
+    }
 }
 
 /** The frames of an HTTP/3 request stream's bytes, as (type, payload) pairs. */
@@ -515,15 +530,7 @@ class ServerH3Test {
     ): List<Long> {
         val block = rawFieldSection(listOf(":method" to method, ":scheme" to "https", ":authority" to "server.test", ":path" to path))
         val st = quic.openBidi()
-        // the server may answer and stop reading (STOP_SENDING with H3_NO_ERROR, RFC 9114 section 4.1) before our FIN leaves
-        try {
-            st.output.writeFully(rawHeadersFrame(block))
-            st.output.flushAndClose()
-        } catch (e: Throwable) {
-            var c: Throwable? = e
-            while (c != null && c !is io.kuicksilver.quic.QuicException.StreamError.Stopped) c = c.cause
-            if (c?.code != 0x100L) throw e
-        }
+        st.sendRawRequest(block)
         return rawFrames(st.input.readFullBody()).map { it.first }
     }
 
