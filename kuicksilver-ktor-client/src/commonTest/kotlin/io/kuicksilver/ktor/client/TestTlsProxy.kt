@@ -121,6 +121,18 @@ internal suspend fun tlsProxy(
     }
 }
 
+/**
+ * The same TLS server as an `https` origin (`server.test`) that answers "ok" and says the connection ends: every request
+ * takes a new one, and [ProxySeen.resumed] says how each began.
+ */
+internal suspend fun oneRequestTlsOrigin(block: suspend (port: Int, seen: ProxySeen) -> Unit) =
+    tlsProxy(
+        cert = TestCerts.server,
+        key = TestCerts.serverKey,
+        absolute = { _, out -> out.writeStringUtf8("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok") },
+        block = block,
+    )
+
 private suspend fun serveProxyConnection(
     raw: Socket,
     config: io.kuicksilver.tls.TlsConfig,

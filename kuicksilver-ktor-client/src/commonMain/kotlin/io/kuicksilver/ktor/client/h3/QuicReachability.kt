@@ -4,11 +4,13 @@
 
 package io.kuicksilver.ktor.client.h3
 
+import io.kuicksilver.ktor.client.ExpiryClock
 import io.kuicksilver.ktor.network.AddressResolution
 import io.kuicksilver.ktor.network.DestinationSort
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.network.interleaveFamilies
 import io.kuicksilver.native.SharedMap
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -21,26 +23,37 @@ internal data class QuicPath(
 )
 
 /**
+ * How long what a completed handshake said of a path is used: 1 hour. RFC 8305 section 4 has the history flushed "whenever a
+ * device changes the network to which it is attached", and an engine without a source of networks is not told; the source
+ * address of a [QuicPath] does not show every change either (two home networks often hand out the same one). The limit
+ * ends what neither shows. The RFC names no value. An address that no longer answers costs its first setup a failure and a
+ * fallback, a forgotten one costs one handshake without 0-RTT, and each new connection to it starts the hour again: long
+ * beside the pauses of a client in use, short beside the 7 days a session ticket may live.
+ */
+internal val PATH_HISTORY_MILLIS: Long = 1.hours.inWholeMilliseconds
+
+/**
  * What the pool's QUIC setups learned about the addresses they went to. RFC 8305 section 4: "This historical data MUST NOT
  * be used across different network interfaces and SHOULD be flushed whenever a device changes the network to which it is
  * attached". It is kept by [QuicPath], so an address reached from another source is a new one whether or not the engine is
  * told of networks; and a new network, when it is told, gets a new instance: a setup writes to the one it started with, so
  * an attempt that outlives the change says nothing about the new network, and reads nothing of the old one any more
- * ([end]). Kept for clients with 0-RTT only ([H3Pool]).
+ * ([end]). Nothing is kept without end either, told of networks or not. Kept for clients with 0-RTT only ([H3Pool]).
  *
- * - [answers]: a QUIC handshake with the address completed. Only there may a resumed connection be handed out before its
- *   handshake completed: it ends the address race at once, and an address that never answers would hold every request on it.
+ * - [answers]: a QUIC handshake with the address completed, within [PATH_HISTORY_MILLIS]. Only there may a resumed
+ *   connection be handed out before its handshake completed: it ends the address race at once, and an address that never
+ *   answers would hold every request on it.
  * - [silent]: an attempt got no packet from the address for a whole connection attempt delay while another address
  *   answered. RFC 6724 section 6, Rule 1 ("If DB is known to be unreachable ... prefer DA") puts it after the others for
  *   [SILENT_MILLIS]; it is still tried when they fail.
  */
 internal class QuicReachability(
-    private val clock: () -> Long,
+    private val clock: ExpiryClock,
 ) {
-    /** A path: [answered] when its handshake completed, else until when it counts as silent. */
+    /** A path: [answered] when its handshake completed, else it was silent; [at]: when that was seen last. */
     private class Seen(
         val answered: Boolean,
-        val silentUntil: Long = 0,
+        val at: ExpiryClock.Mark,
         /** The connections handed out early whose handshakes are not known to be over. */
         val early: List<Early> = emptyList(),
     )
@@ -52,8 +65,20 @@ internal class QuicReachability(
 
     private val seen = SharedMap<QuicPath, Seen>()
 
-    /** Where the last handshake with each origin (its host, as the session tickets are kept) completed. */
-    private val last = SharedMap<String, QuicPath>()
+    /** Where, and when, the last handshake with an origin completed. */
+    private class Last(
+        val path: QuicPath,
+        val at: ExpiryClock.Mark,
+    )
+
+    /** The last handshake with each origin (its host, as the session tickets are kept). */
+    private val last = SharedMap<String, Last>()
+
+    /** Whether what was seen at [at] still counts, for [millis] at most. */
+    private fun within(
+        at: ExpiryClock.Mark,
+        millis: Long,
+    ): Boolean = clock.elapsedMillis(at) < millis
 
     /** Set when the network is gone: a setup that began before that must not take the old network's word for the new one. */
     @kotlin.concurrent.Volatile
@@ -82,18 +107,21 @@ internal class QuicReachability(
         of: Early? = null,
     ) {
         answered(a, of)
+        val now = clock.mark()
         last.update { m ->
-            if (m[origin] == a) return@update m
             val next = LinkedHashMap(m)
             next.remove(origin)
-            next[origin] = a
+            next[origin] = Last(a, now)
             while (next.size > MAX_ADDRESSES) next.remove(next.keys.first())
             next
         }
     }
 
     /** The path the last handshake of [origin] completed on, while it counts as one that answers. */
-    fun lastAnswered(origin: String): QuicPath? = last.load()[origin]?.takeIf(::answers)
+    fun lastAnswered(origin: String): QuicPath? {
+        val known = last.load()[origin] ?: return null
+        return known.path.takeIf { within(known.at, PATH_HISTORY_MILLIS) && answers(it) }
+    }
 
     /**
      * A QUIC handshake with [a] completed, that of the connection [of] when it was handed out early. It outweighs the
@@ -102,7 +130,7 @@ internal class QuicReachability(
     fun answered(
         a: QuicPath,
         of: Early? = null,
-    ) = put(a) { old -> Seen(answered = true, early = old?.early.orEmpty().filter { it !== of && !it.failed() }) }
+    ) = put(a) { old -> Seen(answered = true, at = clock.mark(), early = old?.early.orEmpty().filter { it !== of && !it.failed() }) }
 
     /**
      * A connection to [a] was handed out before its handshake completed. [failed] is asked by every later setup: a request
@@ -117,7 +145,7 @@ internal class QuicReachability(
         // an address that lost its trust since this attempt began does not get it back from an attempt that proved nothing
         seen.update { m ->
             val s = m[a]
-            if (s?.answered == true) m + (a to Seen(answered = true, early = s.early + e)) else m
+            if (s?.answered == true) m + (a to Seen(answered = true, at = s.at, early = s.early + e)) else m
         }
         return e
     }
@@ -129,13 +157,14 @@ internal class QuicReachability(
     ) = seen.update { if (it[a]?.early?.contains(of) == true) it - a else it }
 
     /** An attempt at [a] got no packet while another address answered. */
-    fun wasSilent(a: QuicPath) = put(a) { Seen(answered = false, silentUntil = clock() + SILENT_MILLIS) }
+    fun wasSilent(a: QuicPath) = put(a) { Seen(answered = false, at = clock.mark()) }
 
-    /** Whether a handshake with [a] completed, and no later one failed. */
-    fun answers(a: QuicPath): Boolean = !over && seen.load()[a]?.let { s -> s.answered && s.early.none { it.failed() } } == true
+    /** Whether a handshake with [a] completed within [PATH_HISTORY_MILLIS], and no later one failed. */
+    fun answers(a: QuicPath): Boolean =
+        !over && seen.load()[a]?.let { s -> s.answered && within(s.at, PATH_HISTORY_MILLIS) && s.early.none { it.failed() } } == true
 
     /** Whether [a] counts as unreachable now. */
-    fun silent(a: QuicPath): Boolean = !over && seen.load()[a]?.let { !it.answered && it.silentUntil > clock() } == true
+    fun silent(a: QuicPath): Boolean = !over && seen.load()[a]?.let { !it.answered && within(it.at, SILENT_MILLIS) } == true
 
     /** Tests: the connections to [a] whose handshakes are not known to be over, which this keeps. */
     internal fun earlyForTest(a: QuicPath): Int =

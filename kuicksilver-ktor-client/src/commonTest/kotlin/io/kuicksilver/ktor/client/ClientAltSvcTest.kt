@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+@file:OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
 
 package io.kuicksilver.ktor.client
 
@@ -15,6 +15,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.kuicksilver.ktor.client.h3.QuicPath
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -28,6 +29,12 @@ import kotlin.time.Duration.Companion.seconds
 
 class ClientAltSvcTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    /** Where the RTTs these tests remember were measured. */
+    private val loopbackPath =
+        io.kuicksilver.ktor.network
+            .TcpAddress(byteArrayOf(127, 0, 0, 1), 443)
+            .let { QuicPath(it, it.withPort(0)) }
 
     @Test fun autoUpgradesToH3AfterAltSvc() =
         h3Test {
@@ -144,8 +151,8 @@ class ClientAltSvcTest {
         clientTest {
             testClient(Http3Discovery.Auto).use { c ->
                 val engine = c.engine as KuicksilverEngine
-                repeat(AltSvcCache.MAX_ORIGINS + 50) { engine.rememberSrtt("https://o$it.test:443", 10.milliseconds) }
-                assertEquals(AltSvcCache.MAX_ORIGINS, engine.srttOrigins)
+                repeat(AltSvcCache.MAX_ORIGINS + 50) { engine.rtts.remember("https://o$it.test:443", 10.milliseconds, loopbackPath) }
+                assertEquals(AltSvcCache.MAX_ORIGINS, engine.rtts.size)
             }
         }
 
@@ -323,8 +330,8 @@ class ClientAltSvcTest {
                     assertEquals(listOf(port), engine.altSvcSnapshot(io.ktor.http.Url("$origin/")).map { it.port })
                     engine.brokenAltSvc.markBroken(origin, "127.0.0.1:$port")
                     engine.brokenAltSvc.markBroken(other, "other.example:443")
-                    engine.rememberSrtt(origin, 10.milliseconds)
-                    engine.rememberSrtt(other, 10.milliseconds)
+                    engine.rtts.remember(origin, 10.milliseconds, loopbackPath)
+                    engine.rtts.remember(other, 10.milliseconds, loopbackPath)
 
                     assertTrue(c.clearAlternativeServices(io.ktor.http.Url("$origin/")))
                     assertTrue(engine.altSvcSnapshot(io.ktor.http.Url("$origin/")).isEmpty())
@@ -332,13 +339,13 @@ class ClientAltSvcTest {
                     assertEquals(1, FileAltSvcStore(path).get(other).size, "another origin is kept")
                     assertEquals(null, engine.brokenAltSvc.brokenReason(origin, "127.0.0.1:$port"))
                     assertTrue(engine.brokenAltSvc.brokenReason(other, "other.example:443") != null)
-                    assertEquals(1, engine.srttOrigins)
+                    assertEquals(1, engine.rtts.size)
 
                     assertTrue(c.clearAlternativeServices(), "complete with a FileAltSvcStore")
                     assertTrue(FileAltSvcStore(path).get(other).isEmpty(), "everything removed on disk")
                     assertTrue(store.get(other).isEmpty())
                     assertEquals(0, engine.brokenAltSvc.size)
-                    assertEquals(0, engine.srttOrigins)
+                    assertEquals(0, engine.rtts.size)
                 }
             } finally {
                 server.stop(100, 500)

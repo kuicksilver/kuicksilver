@@ -56,7 +56,9 @@ import io.kuicksilver.ktor.client.PriorityUpdaterKey
 import io.kuicksilver.ktor.client.QuicStalledException
 import io.kuicksilver.ktor.client.RequestBodyConsumedException
 import io.kuicksilver.ktor.client.RequestDns
+import io.kuicksilver.ktor.client.RouteTickets
 import io.kuicksilver.ktor.client.StatusRepeat
+import io.kuicksilver.ktor.client.TicketRoute
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
 import io.kuicksilver.ktor.client.WebSocketLifetime
 import io.kuicksilver.ktor.client.WebSocketLifetimeKey
@@ -860,7 +862,7 @@ internal class H3Pool(
     internal val noResumption = ResumptionBackoff() // on the boot clock: no wall clock step ends it, sleep counts
 
     /** Which addresses answered QUIC on the current network ([QuicReachability]); a new network starts a new one. */
-    private val reachability = kotlin.concurrent.atomics.AtomicReference(QuicReachability(::bootTimeMillis))
+    private val reachability = kotlin.concurrent.atomics.AtomicReference(QuicReachability(config.historyClock()))
 
     /** Tests: what is known of the addresses now. */
     internal val reachabilityForTest: QuicReachability get() = reachability.load()
@@ -1769,18 +1771,17 @@ internal class H3Pool(
     suspend fun closeSessions() {
         tickets.close()
         proxyTickets.close()
-        lock.withLock { tunnelTickets.values.toList().also { tunnelTickets.clear() } }.forEach { it.close() }
+        tunnelTickets.close()
     }
 
     /**
-     * The session tickets of tunnelled connections, one cache per CONNECT-UDP proxy route (`ConnectUdpProxy.routeKey`),
-     * never shared with direct connections: a ticket a direct connection got would let the origin link the proxied
-     * connection that resumes it to the client's own address (RFC 8446 section C.4; RFC 9298 section 7 hides it).
+     * The session tickets of tunnelled connections, one cache per CONNECT-UDP proxy route (`ConnectUdpProxy.ticketRoute`),
+     * never shared with direct connections ([RouteTickets]; RFC 9298 section 7 hides the client's address from the origin).
      */
-    private val tunnelTickets = HashMap<String, io.kuicksilver.tls.SessionCache>()
+    private val tunnelTickets = RouteTickets()
 
     /** Tests: the cache of a proxy route, null before its first tunnel; and the direct connections'. */
-    internal suspend fun tunnelTicketsForTest(route: String): io.kuicksilver.tls.SessionCache? = lock.withLock { tunnelTickets[route] }
+    internal suspend fun tunnelTicketsForTest(route: TicketRoute): io.kuicksilver.tls.SessionCache? = tunnelTickets.peekForTest(route)
 
     internal val directTicketsForTest: io.kuicksilver.tls.SessionCache get() = tickets
 
@@ -2980,7 +2981,7 @@ internal class H3Pool(
                             ?: e
                     }
                 }
-            val cache = lock.withLock { tunnelTickets.getOrPut(p.routeKey) { io.kuicksilver.tls.SessionCache() } }
+            val cache = tunnelTickets.of(p.ticketRoute)
             val tunnelConfig =
                 endpointConfig
                     .toBuilder()
@@ -3232,7 +3233,7 @@ internal class H3Pool(
                 io.kuicksilver.ktor.client
                     .asciiLowercase(it)
             } // as an [H3Target] names it
-        if (named == null) reachability.exchange(QuicReachability(::bootTimeMillis)).end()
+        if (named == null) reachability.exchange(QuicReachability(config.historyClock())).end()
         val hosts = if (named == null) noResumption.onNetworkChanged() else listOfNotNull(named.takeIf { noResumption.clear(it) })
         if (hosts.isNotEmpty()) settleLock.withLock { for (h in hosts) runCatching { tickets.dropQuic(h) } }
     }

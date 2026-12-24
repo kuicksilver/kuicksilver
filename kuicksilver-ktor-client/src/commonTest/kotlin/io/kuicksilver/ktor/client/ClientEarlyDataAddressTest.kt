@@ -15,6 +15,7 @@ import io.ktor.server.routing.routing
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http3.Http3Endpoint
+import io.kuicksilver.ktor.client.h3.PATH_HISTORY_MILLIS
 import io.kuicksilver.ktor.client.h3.QuicPath
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.server.KuicksilverApplicationEngine
@@ -400,6 +401,7 @@ class ClientEarlyDataAddressTest {
     private fun resumedWithANewAddressInFront(
         source: (TcpAddress) -> TcpAddress? = { it },
         offered: List<TcpAddress> = listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), 0), loopback4),
+        history: (() -> Long)? = null,
         block: suspend (HttpClient, String, tried: MutableList<String>) -> Unit,
     ) = h3Test {
         val (server, port) =
@@ -412,6 +414,7 @@ class ClientEarlyDataAddressTest {
                 http3 { earlyData { enabled = true } }
                 familyResolverForTest = { _, v6 -> if (v6) emptyList() else answer }
                 sourceForTest = source
+                historyMillisForTest = history
             }).use { c ->
                 val pool = c.pool
                 pool.endpointChosenForTest = { remote, _ -> tried += remote.ipLiteral() }
@@ -438,6 +441,29 @@ class ClientEarlyDataAddressTest {
             assertEquals("ok", c.get(url).bodyAsText())
             assertEquals(listOf("127.0.0.1 resume=true early=false"), attempts)
         }
+
+    /**
+     * RFC 8305 section 4: the history "SHOULD be flushed whenever a device changes the network to which it is attached".
+     * This engine is told of no network, so what it knows of an address lasts an hour: after it the address wins with a
+     * completed handshake only, and that handshake starts the next hour.
+     */
+    @Test fun negative_anAddressIsTrustedForAnHourAfterItsHandshake() {
+        var now = 0L
+        resumedWithANewAddressInFront(offered = listOf(loopback4), history = { now }) { c, url, _ ->
+            val attempts = ArrayList<String>()
+            c.pool.resumptionForTest = { _, resume, early -> attempts += "resume=$resume early=$early" }
+            val known = c.pool.reachabilityForTest
+            val here = path(loopback4, url)
+            for (passed in listOf(PATH_HISTORY_MILLIS - 1, PATH_HISTORY_MILLIS, 1L)) {
+                now += passed
+                c.pool.dropConnectionsForTest().forEach { it.close() }
+                assertEquals("ok", c.get(url).bodyAsText())
+                // told once the handshake of a connection handed out early is over
+                until { known.answers(here) && known.earlyForTest(here) == 0 }
+            }
+            assertEquals(listOf(true, false, true), attempts.map { it.endsWith("early=true") }, "$attempts")
+        }
+    }
 
     /** RFC 8305 section 4: "prefers used addresses over unused ones". */
     @Test fun aUsedAddressGoesBeforeANewOne() =

@@ -4,6 +4,7 @@
 
 package io.kuicksilver.ktor.client.h3
 
+import io.kuicksilver.ktor.client.ExpiryClock
 import io.kuicksilver.ktor.client.QuicHandshakeProgress
 import io.kuicksilver.ktor.client.RequestDns
 import io.kuicksilver.ktor.network.AddressResolution
@@ -19,7 +20,7 @@ import kotlin.time.Duration.Companion.seconds
 
 class QuicReachabilityTest {
     private var now = 0L
-    private val r = QuicReachability { now }
+    private val r = QuicReachability(ExpiryClock { now })
 
     private val source = TcpAddress(byteArrayOf(10, 0, 0, 9), 0)
 
@@ -105,6 +106,55 @@ class QuicReachabilityTest {
         assertFalse(r.answers(address(1)))
         assertFalse(r.silent(address(2)))
         assertFalse(r.answers(address(3)))
+    }
+
+    /** Without a source of networks nothing tells of a change: what a handshake said ends on its own, and a later one renews it. */
+    @Test fun negative_anAnswerCountsForAnHour() {
+        r.answered(address(1), "a.test")
+        now += PATH_HISTORY_MILLIS - 1
+        assertTrue(r.answers(address(1)))
+        assertEquals(address(1), r.lastAnswered("a.test"))
+        r.answered(address(1), "a.test") // the same address again
+        now += PATH_HISTORY_MILLIS - 1
+        assertTrue(r.answers(address(1)))
+        assertEquals(address(1), r.lastAnswered("a.test"))
+        now += 1
+        assertFalse(r.answers(address(1)))
+        assertEquals(null, r.lastAnswered("a.test"))
+        assertFalse(r.silent(address(1)), "forgotten, not avoided")
+    }
+
+    /** Another origin's handshake with the address says nothing about where the first origin's next one goes. */
+    @Test fun negative_anotherOriginsAnswerRenewsTheAddressAlone() {
+        r.answered(address(1), "a.test")
+        now += PATH_HISTORY_MILLIS / 2
+        r.answered(address(1), "b.test")
+        now += PATH_HISTORY_MILLIS / 2
+        assertTrue(r.answers(address(1)))
+        assertEquals(address(1), r.lastAnswered("b.test"))
+        assertEquals(null, r.lastAnswered("a.test"))
+    }
+
+    /** A connection handed out early proves nothing before its handshake completes, so it does not make the trust last longer. */
+    @Test fun negative_anEarlyConnectionRenewsNothingUntilItsHandshake() {
+        r.answered(address(1))
+        now += PATH_HISTORY_MILLIS - 1
+        val early = r.handedOutEarly(address(1)) { false }
+        now += 1
+        assertFalse(r.answers(address(1)))
+        r.answered(address(1), early)
+        assertTrue(r.answers(address(1)))
+        assertEquals(0, r.earlyForTest(address(1)))
+    }
+
+    /** The handshake of a connection handed out early fails after the hour: nothing comes back, nothing stays. */
+    @Test fun negative_anEarlyConnectionThatFailsAfterTheHourLeavesNothing() {
+        r.answered(address(1))
+        val early = r.handedOutEarly(address(1)) { true }
+        now += PATH_HISTORY_MILLIS
+        r.failed(address(1), early)
+        assertFalse(r.answers(address(1)))
+        assertEquals(0, r.earlyForTest(address(1)))
     }
 
     private val ip6 = TcpAddress(ByteArray(16).also { it[0] = 0x20 }, 443)

@@ -57,6 +57,9 @@ public class ConnectUdpProxy(
     /** Part of a pooled connection's key: another proxy or another credentials instance is another route. */
     internal val routeKey: String get() = "udp:${template.template}#${credentials?.id ?: 0}"
 
+    /** The route whose TLS tickets a tunnelled connection uses ([RouteTickets]): by the template's and credentials' values. */
+    internal val ticketRoute: TicketRoute get() = TicketRoute("udp:${template.template}", credentials)
+
     /** For logs: the template, never the credentials. */
     override fun toString(): String = "ConnectUdpProxy(${template.template})"
 }

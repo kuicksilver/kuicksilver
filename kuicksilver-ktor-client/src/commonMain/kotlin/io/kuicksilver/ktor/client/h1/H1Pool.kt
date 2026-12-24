@@ -37,6 +37,7 @@ import io.kuicksilver.ktor.client.PriorityUpdaterKey
 import io.kuicksilver.ktor.client.RequestBodySource
 import io.kuicksilver.ktor.client.RequestDns
 import io.kuicksilver.ktor.client.ResolvedProxy
+import io.kuicksilver.ktor.client.RouteTickets
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
 import io.kuicksilver.ktor.client.asciiLowercase
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
@@ -854,8 +855,14 @@ internal class H1Pool(
         if (pool.hasWaiters && h2.hasIdle(route)) pool.serveWaiters()
     }
 
-    /** This engine's TLS session tickets (resumption secrets stay native); closed by [closeAll], so closing the engine drops them. */
+    /**
+     * The TLS session tickets that direct connections got (resumption secrets stay native); closed by [closeAll], so closing
+     * the engine drops them.
+     */
     internal val sessions = SessionCache()
+
+    /** The tickets origins gave connections through a proxy, per proxy route, apart from [sessions]; closed with it. */
+    internal val tunnelSessions = RouteTickets()
 
     /**
      * The TLS session tickets of `https://` proxies, apart from [sessions]: a proxy's ticket never goes to an origin nor an
@@ -910,6 +917,7 @@ internal class H1Pool(
                 withTimeoutOrNull(PENDING_ALERT_TIMEOUT * 3) { ends.children.toList().forEach { it.join() } }
                 ends.cancelAndJoin()
                 sessions.close() // a connection still finishing stores its ticket into a closed cache, which releases it
+                tunnelSessions.close()
                 proxySessions.close()
             }
         }
@@ -2672,7 +2680,7 @@ internal class H1Pool(
                                 rawOut,
                                 config.tlsConfigFor(url.host, alpn, quic = false, ech = ech),
                                 callContextOrEmpty(),
-                                sessions,
+                                if (proxy == null) sessions else tunnelSessions.of(proxy.ticketRoute),
                             )
                         } catch (e: Throwable) {
                             tlsFailed(data, tcp, viaProxy, e)

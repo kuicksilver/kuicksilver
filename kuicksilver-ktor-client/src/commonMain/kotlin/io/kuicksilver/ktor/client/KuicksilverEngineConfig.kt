@@ -729,11 +729,12 @@ public class ClientNetworkConfig {
     public var happyEyeballsDelay: Duration? = 250.milliseconds
 
     /**
-     * Identifies the current network; a change resets "broken" marks, QUIC confirmation and the HTTPS record cache, drops
-     * alternatives without `persist=1` (`http3 { expert { clearAltSvcOnNetworkChange } }`), and moves new requests to new TCP
-     * connections: idle HTTP/1.1 and HTTP/2 connections are closed, and those in use finish their calls and are not reused. Null (the default): not set; the
-     * networks `http3 { migration }` follows ([Http3ConnectionMigration.networks]) are the network then, when it has them;
-     * without either, the engine sees no network change and keeps no HTTPS records of its own (RFC 9460 section 12).
+     * Identifies the current network; a change resets "broken" marks, QUIC confirmation, the origins' RTTs, the addresses
+     * that answered QUIC (RFC 8305 section 4) and the HTTPS record cache, drops alternatives without `persist=1`
+     * (`http3 { expert { clearAltSvcOnNetworkChange } }`), and moves new requests to new TCP connections: idle HTTP/1.1 and
+     * HTTP/2 connections are closed, and those in use finish their calls and are not reused. Null (the default): not set;
+     * the networks `http3 { migration }` follows ([Http3ConnectionMigration.networks]) are the network then, when it has
+     * them; without either, the engine sees no network change and keeps no HTTPS records of its own (RFC 9460 section 12).
      * Called at the start of every request and WebTransport session, one check at a time: it must return quickly and must
      * not make a request with this client (that request would wait for the check that is calling it, so neither ends).
      */
@@ -1010,6 +1011,12 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
 
     /** With [familyResolverForTest]: the source address the system has for a destination (tests); by default itself. */
     internal var sourceForTest: (io.kuicksilver.ktor.network.TcpAddress) -> io.kuicksilver.ktor.network.TcpAddress? = { it }
+
+    /** The clock of what the engine remembers of paths (tests: virtual time); null: the platform's ([historyClock]). */
+    internal var historyMillisForTest: (() -> Long)? = null
+
+    /** Times what the engine remembers of paths (`h3.QuicReachability`, `h3.OriginRtts`). */
+    internal fun historyClock(): ExpiryClock = historyMillisForTest?.let { ExpiryClock(it) } ?: ExpiryClock()
 
     /**
      * Whether the platform's resolver can be asked for HTTPS records, instead of [platformAsksHttpsRecords] (tests: a

@@ -263,6 +263,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: the time a device sleeps counts toward `pool { idleTimeout }` and `maxConnectionLifetime` on the JVM too, and
   toward the 10 s of quiet after which an HTTP/2 connection is checked with a PING before it takes a request, on every
   platform. A laptop that woke up used connections its servers had closed hours before.
+- Ktor client: the TLS session tickets an `https` origin gives over TCP stay on their route, as over HTTP/3: direct
+  connections and the tunnels of each HTTP, `https://` or SOCKS5 proxy keep their own, so a connection through a proxy
+  resumes no session of a direct one or of another proxy's (RFC 9846 appendix C.4). The first connection of each route makes
+  a full handshake; equal credentials are one route, also when a resolver builds them anew for every answer. The
+  tickets of the 16 proxy routes used last are kept, for CONNECT-UDP proxies too.
+- Ktor client: what the engine remembers of the paths to its servers ends with the network and in time (RFC 8305 section 4).
+  The RTT that sets HTTP/3's head start in the race with TCP (1.5 x it) is forgotten when the network changes and not
+  used through another interface; it was kept until the origin's next connection. It and, with `http3 { earlyData { enabled } }`,
+  the addresses that answered QUIC count for an hour after the last completed handshake, so a client that sets neither
+  `network { networkId }` nor `http3 { migration }` does not go by an earlier network either: after that hour an address wins
+  with a completed handshake again before requests go early.
 - Ktor client: with `http3 { earlyData { enabled } }` a resumed HTTP/3 connection no longer goes to an address that never
   answered. The first address of the name (IPv6 as a rule) could send 0-RTT and won the address race before the server had
   said anything, so on a host whose IPv6 leads nowhere every request after a reconnect waited for the connect timeout and
