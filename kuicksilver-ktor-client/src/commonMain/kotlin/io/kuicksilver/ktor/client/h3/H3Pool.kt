@@ -3662,13 +3662,17 @@ internal class H3Pool(
         udpProxy: io.kuicksilver.ktor.client.ConnectUdpProxy? = null,
         webTransport: Boolean = false,
     ): H3Target? =
-        lock.withLock {
-            connections.values
-                .filter { e -> e.originKey == originKey && (!webTransport || e.webTransport) && e.takesRequests() != null }
-                .mapNotNull { e -> e.target?.takeIf { connections[it.key] === e } }
-                .filter { it.udpProxy?.routeKey == udpProxy?.routeKey && (it.altUsed == null || it.altUsed == altUsed) }
-                .maxByOrNull { it.isAlternative }
-        }
+        lock
+            .withLock {
+                connections.values
+                    .filter { e -> e.originKey == originKey && (!webTransport || e.webTransport) && e.takesRequests() != null }
+                    .mapNotNull { e -> e.target?.takeIf { connections[it.key] === e } }
+                    .filter { it.udpProxy?.routeKey == udpProxy?.routeKey && (it.altUsed == null || it.altUsed == altUsed) }
+                    .maxByOrNull { it.isAlternative }
+            }?.also { openTargetForTest?.invoke(it) }
+
+    /** Test hook: runs once [openTarget] found a connection, before the request goes on it (a test ends it there). */
+    internal var openTargetForTest: (suspend (H3Target) -> Unit)? = null
 
     /**
      * Whether an open connection to [t] exists that may still carry a new request (no GOAWAY from its peer, after which

@@ -14,6 +14,7 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
+import io.ktor.server.request.httpVersion
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -26,6 +27,7 @@ import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.BeforeTest
@@ -234,13 +236,152 @@ class ClientOpenConnectionRecordsTest {
             }
         }
 
+    /**
+     * The open connection ends after the request, or the session, was sent its way: nothing is set up in its place before the
+     * records are in. They never come from this protected source, so the call is abandoned, with no further ClientHello.
+     */
+    @Test fun negative_aConnectionThatEndsUnderTheRequestIsReplacedOnlyWithTheRecords() =
+        h3Test {
+            for (records in listOf(true, false)) {
+                for (session in listOf(false, true)) {
+                    val hellos = Names()
+                    val (server, port) = echServer(null, hellos, webTransport = true)
+                    try {
+                        val s = Source(secure = true, if (records) h3Record(port) else { _ -> emptyList() }) { awaitCancellation() }
+                        client(s.source, Http3Discovery.H3Only, connectTimeout = 2.seconds).use { c ->
+                            val h3 = (c.engine as KuicksilverEngine).h3
+                            val call: suspend () -> Unit =
+                                if (session) {
+                                    { c.webTransport("https://server.test:$port/wt") }
+                                } else {
+                                    { c.get("https://server.test:$port/") }
+                                }
+                            call()
+                            val open = h3.connectionsForTest().single()
+                            val ended = AtomicInt(0)
+                            h3.openTargetForTest = {
+                                open.close()
+                                open.quic.closed.await()
+                                ended.incrementAndFetch()
+                            }
+                            val case = "records=$records session=$session"
+                            val e = assertFailsWith<kotlinx.io.IOException>(case) { call() }
+                            assertTrue("abandoned" in e.message.orEmpty(), "$case: $e")
+                            assertEquals(1, ended.load(), "$case: it was the way until then")
+                        }
+                        assertEquals(1, hellos.all().size, "ClientHellos, records=$records session=$session")
+                    } finally {
+                        server.stopSuspend(0, 0)
+                    }
+                }
+            }
+        }
+
+    /** A session the open connection has no room for needs an extra connection, which waits for the records as any new one. */
+    @Test fun negative_aSessionBesideAFullConnectionWaitsForTheRecords() =
+        h3Test {
+            for (records in listOf(true, false)) {
+                val hellos = Names()
+                val (server, port) = echServer(null, hellos, webTransport = true)
+                try {
+                    val s = Source(secure = true, if (records) h3Record(port) else { _ -> emptyList() }) { awaitCancellation() }
+                    client(s.source, Http3Discovery.H3Only, connectTimeout = 2.seconds, more = {
+                        http3 { webTransport { maxSessionsPerConnection = 1 } }
+                    }).use { c ->
+                        val first = c.webTransport("https://server.test:$port/wt")
+                        val ways = AtomicInt(0)
+                        (c.engine as KuicksilverEngine).h3.openTargetForTest = { ways.incrementAndFetch() }
+                        val e = assertFailsWith<kotlinx.io.IOException> { c.webTransport("https://server.test:$port/wt") }
+                        assertTrue("abandoned" in e.message.orEmpty(), "records=$records: $e")
+                        assertEquals(1, ways.load(), "the full connection was tried")
+                        first.close()
+                    }
+                    assertEquals(1, hellos.all().size, "ClientHellos, records=$records")
+                } finally {
+                    server.stopSuspend(0, 0)
+                }
+            }
+        }
+
+    /**
+     * RFC 7838: an open connection to an alternative serves only while the origin names that alternative. Once a response
+     * cleared it, or named another one, the next request goes where the origin says now.
+     */
+    @Test fun negative_anOpenConnectionToAnAlternativeTheOriginNoLongerNamesIsNotUsed() =
+        h3Test {
+            for (clears in listOf(true, false)) {
+                val other = CompletableDeferred<Int>()
+
+                suspend fun alternative(name: String) =
+                    testServer(configure = { http3 { altSvc = false } }) {
+                        routing {
+                            get("/") { call.respondText("$name ${call.request.httpVersion}") }
+                            get("/moved") {
+                                call.response.headers.append("Alt-Svc", if (clears) "clear" else "h3=\":${other.await()}\"; ma=3600")
+                                call.respondText(name)
+                            }
+                        }
+                    }
+                val (second, secondPort) = alternative("second")
+                other.complete(secondPort)
+                val (first, port) = alternative("first")
+                try {
+                    client(
+                        Source { emptyList() }.source,
+                        Http3Discovery.Auto,
+                        more = { http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+                    ).use { c ->
+                        val engine = c.engine as KuicksilverEngine
+                        val url = "https://server.test:$port"
+                        engine.onAltSvcFrame(io.ktor.http.Url("$url/"), "h3=\":$port\"; ma=3600")
+                        withTimeout(10.seconds) { while (engine.altSvcSnapshot(io.ktor.http.Url("$url/")).isEmpty()) yield() }
+                        assertEquals("first HTTP/3", c.soon("$url/").bodyAsText())
+                        val open = engine.h3.connectionsForTest().single()
+                        val again = c.soon("$url/")
+                        assertEquals(ProtocolReason.ExistingConnection, again.kuicksilverDiagnostics?.reason, "in use while it is named")
+                        assertEquals("first", c.soon("$url/moved").bodyAsText())
+                        assertTrue(!open.closed.isCompleted, "still open")
+                        assertEquals(if (clears) "first HTTP/1.1" else "second HTTP/3", c.soon("$url/").bodyAsText(), "clears=$clears")
+                    }
+                } finally {
+                    first.stopSuspend(0, 0)
+                    second.stopSuspend(0, 0)
+                }
+            }
+        }
+
+    /** A direct connection is no way for a request that goes through a CONNECT-UDP proxy, however open it is. */
+    @Test fun negative_aDirectConnectionIsNoWayForAProxiedRequest() =
+        h3Test {
+            val (server, port) = echServer(null, Names())
+            try {
+                client(Source(first = h3Record(port)) { awaitCancellation() }.source, Http3Discovery.H3Only).use { c ->
+                    val url = "https://server.test:$port/"
+                    c.soon(url)
+                    val h3 = (c.engine as KuicksilverEngine).h3
+                    val key = originKeyOf(io.ktor.http.Url(url))
+                    assertEquals(port, h3.openTarget(key)?.port)
+                    val proxy =
+                        ConnectUdpProxy(
+                            io.kuicksilver.http3.UdpProxyTemplate
+                                .wellKnown("proxy.test:443"),
+                        )
+                    assertEquals(null, h3.openTarget(key, udpProxy = proxy))
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
     /** Records that are in still move the origin to HTTP/3, beside an open TCP connection. */
     @Test fun recordsThatAreInStillOfferHttp3() =
         h3Test {
             val (server, port) = testServer(configure = { http3 { altSvc = false } }) { routing { get("/") { call.respondText("ok") } } }
             try {
                 val s = Source(later = h3Record(port).let { f -> { n -> f(n) } })
-                client(s.source, Http3Discovery.Auto, more = { http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } }).use { c ->
+                client(s.source, Http3Discovery.Auto, more = {
+                    http3 { expert { raceHeadStart = RaceHeadStart.NoRace } }
+                }).use { c ->
                     val url = "https://server.test:$port/"
                     assertEquals(HttpProtocolVersion.HTTP_1_1, c.soon(url).version)
                     assertEquals(HttpProtocolVersion.HTTP_3_0, c.soon(url).version)
