@@ -37,6 +37,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -84,6 +86,7 @@ class ServerWebSocketStopTest {
         try {
             coroutineScope {
                 val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                currentCoroutineContext().job.invokeOnCompletion { socket.close() } // also when [block] fails
                 val tls =
                     TlsConnection.client(
                         socket.openReadChannel(),
@@ -227,15 +230,20 @@ class ServerWebSocketStopTest {
 
     private val goingAway = 0x88 to listOf(0x03, 0xE9)
 
-    /** [block] on an open WebSocket on [path] over each protocol while its server stops with [grace] and [timeout]. */
+    /**
+     * [block] on an open WebSocket on [path] over each protocol while its server stops with [grace] and [timeout]. The Close
+     * goes 200 ms into the stop and the input ends halfway through the rest, so seconds are left for an end in order before
+     * the cut; [theCloseIsTimedFromTheStop] has the engine's own moments.
+     */
     private fun atStop(
         path: String,
-        grace: Long = 2_000,
-        timeout: Long = 4_000,
+        grace: Long = 8_000,
+        timeout: Long = 10_000,
         block: suspend (String, Peer) -> Unit,
     ) = h3ServerTest {
         for (protocol in listOf("HTTP/1.1", "HTTP/2", "HTTP/3")) {
             val (server, port) = tlsServer { routes() }
+            server.engine.webSocketGoodbyeForTest = grace.milliseconds - 200.milliseconds
             var stopped = false
             val session: suspend (Peer) -> Unit = { peer ->
                 // the session runs before the stop: the client's Ping is answered
@@ -278,8 +286,8 @@ class ServerWebSocketStopTest {
         }
 
     /**
-     * `ApplicationEngine.stop()`'s defaults leave no time after the grace period: 500 ms both. Longer here, which leaves the
-     * Close a second to arrive in before the cut, not 125 ms; [theCloseGoesOutWithinTheGracePeriod] has the defaults.
+     * `ApplicationEngine.stop()`'s defaults leave no time after the grace period: 500 ms both. Longer here, so that the
+     * Close has time to arrive before the cut; [theCloseGoesOutWithinTheGracePeriod] has the defaults.
      */
     @Test fun aStopWithoutTimeAfterItsGracePeriodClosesTheSessionToo() =
         atStop("/ws", grace = 4_000, timeout = 4_000) { protocol, peer -> assertEquals(goingAway, frame(peer.input), protocol) }
@@ -298,7 +306,7 @@ class ServerWebSocketStopTest {
 
     /** A handler that takes no notice of its session's end is cut with its call; its client has the Close by then. */
     @Test fun negative_aHandlerThatNeverEndsDoesNotKeepTheStop() =
-        atStop("/deaf") { protocol, peer -> assertEquals(goingAway, frame(peer.input), protocol) }
+        atStop("/deaf", grace = 3_000, timeout = 5_000) { protocol, peer -> assertEquals(goingAway, frame(peer.input), protocol) }
 
     /** When the Close goes out and the input ends, in virtual time, for a session that opens [after] the stop was asked for. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

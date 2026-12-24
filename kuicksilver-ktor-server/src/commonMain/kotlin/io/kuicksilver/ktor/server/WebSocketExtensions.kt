@@ -288,7 +288,7 @@ internal fun releaseHeldEndOnStop(
         // the engine failed instead of being stopped: its calls are cancelled already
         val stop = runCatching { stopping.await() }.getOrNull() ?: return@launch
         launch {
-            val goodbye = webSocketGoodbye(stop.grace)
+            val goodbye = stop.goodbye
             kotlinx.coroutines.delay(stop.left() - goodbye) // at once for a session that opened after that
             out.closeWebSocketGoingAway()
             kotlinx.coroutines.delay(goodbye / 2)
@@ -301,10 +301,11 @@ internal fun releaseHeldEndOnStop(
     }
 }
 
-/** A stop of the server that was asked for now, with its [grace] period. */
+/** A stop of the server that was asked for now, with its [grace] period, [goodbye] before whose end an open WebSocket is closed. */
 internal class StopRequest(
     val grace: kotlin.time.Duration,
     time: kotlin.time.TimeSource = kotlin.time.TimeSource.Monotonic,
+    val goodbye: kotlin.time.Duration = webSocketGoodbye(grace),
 ) {
     private val since = time.markNow()
 
