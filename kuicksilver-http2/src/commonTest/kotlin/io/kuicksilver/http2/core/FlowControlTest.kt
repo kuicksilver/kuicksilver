@@ -102,30 +102,42 @@ class FlowControlTest {
 
     @Test
     fun autotuneDoublesUpToMax() {
+        // the application reads each frame at once, far faster than a window per 4 RTT: the window doubles to its maximum
+        assertEquals(6_291_456L, largestCredit(nanosPerFrame = 10_000, total = 64L * 1024 * 1024)) // maxStreamWindow, not beyond
+        // a window takes this reader 320 ms, longer than 4 RTT (200 ms): the window it has is enough and stays
+        assertEquals(524_288L, largestCredit(nanosPerFrame = 10 * MS, total = 8L * 1024 * 1024))
+    }
+
+    /** The largest stream credit a server had at an RTT of 50 ms, with an application that takes [nanosPerFrame] for a frame. */
+    private fun largestCredit(
+        nanosPerFrame: Long,
+        total: Long,
+    ): Long {
         val c = RawH2Peer(Role.CLIENT)
         c.send(settings())
+        c.read() // our SETTINGS leave now
         c.now = 50 * MS
-        c.send(FrameEncoder.settingsAck()) // the acknowledgement of our SETTINGS gives the RTT: 50 ms
+        c.send(FrameEncoder.settingsAck())
+        assertEquals(50 * MS, c.core.rttNanos, "the acknowledgement of our SETTINGS gives the RTT")
         val id = c.core.openStream(GET, endStream = true)
         c.read()
         c.send(c.headers(id, OK, endStream = false))
         var credit = 524_288L // what the server may still send
         var maxCredit = credit
         var sent = 0L
-        // the application reads each frame at once, far faster than 4 RTT per window: the window doubles to its maximum
-        while (sent < 64L * 1024 * 1024) {
+        while (sent < total) {
             val n = minOf(16_384L, credit).toInt()
             assertTrue(n > 0, "the sender is stalled at $sent bytes")
             c.send(c.data(id, n))
             sent += n
             credit -= n
-            c.now += 10_000
+            c.now += nanosPerFrame
             c.core.consumed(id, n.toLong(), c.now)
             for (u in c.read().filterIsInstance<Frame.WindowUpdate>()) if (u.streamId == id) credit += u.increment
             maxCredit = maxOf(maxCredit, credit)
             c.events()
         }
-        assertEquals(6_291_456L, maxCredit) // grew to maxStreamWindow and not beyond
+        return maxCredit
     }
 
     @Test

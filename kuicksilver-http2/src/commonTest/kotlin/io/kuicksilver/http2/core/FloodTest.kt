@@ -9,8 +9,10 @@ import io.kuicksilver.http2.frame.Frame
 import io.kuicksilver.http2.frame.FrameEncoder
 import io.kuicksilver.http2.http2Settings
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** The per-connection flood limits of threat model 3.23, each against the attack it names. */
@@ -178,11 +180,14 @@ class FloodTest {
 
     @Test
     fun nothingIsReportedAfterClosed() {
-        val s = server()
+        // the queue's bound ends the connection inside the handling of a SETTINGS frame, which then goes on to its own report
+        // (SettingsChanged); the glitch budget would end it before that point
+        val s = server(http2Settings { floodLimits { maxControlFramesQueued = 50 } })
         val settings = FrameEncoder.settings(intArrayOf(0x3), longArrayOf(100))
-        repeat(11_000) { if (!s.core.isClosed) s.send(settings) }
-        s.events()
-        assertTrue(s.allEvents.last() is H2Event.Closed) // the frame that tripped the limit reported nothing after it
+        repeat(51) { s.send(settings) }
+        s.assertConnectionError(Http2ErrorCode.ENHANCE_YOUR_CALM)
+        assertContains(s.goAway()!!.debug.decodeToString(), "50 control frames queued")
+        assertIs<H2Event.Closed>(s.allEvents.last(), "the frame that tripped the limit reported nothing after it")
     }
 
     @Test

@@ -232,8 +232,15 @@ class GoAwayTest {
         // section 6.8: a stream above the last one is discarded, but its field block still feeds HPACK
         s.send(s.headers(3, GET + ("x-new" to "1"), endStream = true))
         assertEquals(emptyList(), s.events().filterIsInstance<H2Event.HeadersReceived>())
-        s.send(s.data(1, 1, endStream = true)) // stream 1 still works, and HPACK is in step for later blocks
+        s.send(s.data(1, 1)) // stream 1 still works
         assertEquals(1, s.events().only<H2Event.Data>().streamId)
+        // and HPACK is in step: its trailers are one index, of the entry the discarded block put into the table
+        val trailers = s.hpackOut.encode(listOf("x-new" to "1"))
+        assertEquals(1, trailers.size)
+        s.send(FrameEncoder.headers(1, trailers, endStream = true, endHeaders = true))
+        val ended = s.events().only<H2Event.HeadersReceived>()
+        assertEquals(1, ended.streamId)
+        assertEquals(listOf("x-new" to "1"), ended.fields)
         s.send(s.data(3, 5)) // DATA of the discarded stream: dropped without a reset
         s.read()
         assertEquals(emptyList(), s.resets())
