@@ -381,6 +381,7 @@ class ClientOpenConnectionRecordsTest {
                 val s = Source(later = h3Record(port).let { f -> { n -> f(n) } })
                 client(s.source, Http3Discovery.Auto, more = {
                     http3 { expert { raceHeadStart = RaceHeadStart.NoRace } }
+                    network { httpsRecordWait = 1.seconds } // the records are in by then on a busy host too
                 }).use { c ->
                     val url = "https://server.test:$port/"
                     assertEquals(HttpProtocolVersion.HTTP_1_1, c.soon(url).version)

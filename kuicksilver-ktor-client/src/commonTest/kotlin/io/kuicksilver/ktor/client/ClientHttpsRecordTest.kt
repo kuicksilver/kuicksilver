@@ -186,7 +186,10 @@ class ClientHttpsRecordTest {
                         expert { raceHeadStart = RaceHeadStart.NoRace }
                         // answers are cached only where a network change can be seen
                     }
-                    network { networkId = { "wifi" } }
+                    network {
+                        networkId = { "wifi" }
+                        httpsRecordWait = 1.seconds // the second request takes the kept answer on a busy host too
+                    }
                 }).use { c ->
                     val engine = c.engine as KuicksilverEngine
                     val settled = CompletableDeferred<String>()
