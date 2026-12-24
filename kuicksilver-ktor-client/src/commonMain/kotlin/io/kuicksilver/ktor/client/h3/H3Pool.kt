@@ -182,6 +182,8 @@ internal class H3Target(
     val source: io.kuicksilver.ktor.client.AlternativeSource? = null,
     /** The `Alt-Used` value of the alternative service it belongs to (RFC 7838 section 5); null: to none. */
     val altUsed: String? = null,
+    /** The TCP endpoint (TargetName and port) of the HTTPS records a request leaves it for; null: the origin itself. Not in [key]. */
+    val tcp: Pair<String, Int>? = null,
 ) {
     /** Whether the origin's HTTPS records or an alternative service led here, not the origin's own name alone. */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
@@ -2842,14 +2844,19 @@ internal class H3Pool(
         } else {
             setupWaitersForTest.addAndFetch(1)
             // set up already: nothing to wait for, whatever the connect timeout has left
-            d.getCompletedOrNull()?.let { return e to it }
-            return e to
+            d.getCompletedOrNull()?.let {
+                attempt.tag = e.network
+                return e to it
+            }
+            val c =
                 joinSetup(
                     d,
                     data,
                     kotlin.time.TimeSource.Monotonic
                         .markNow() + data.connectTimeoutMillis(config).milliseconds,
                 )
+            attempt.tag = e.network // a kept connection's, as for the call that set it up
+            return e to c
         }
         return e to d.await()
     }

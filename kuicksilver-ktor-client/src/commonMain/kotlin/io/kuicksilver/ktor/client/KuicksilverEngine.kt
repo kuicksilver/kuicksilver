@@ -646,7 +646,13 @@ internal class KuicksilverEngine(
             }
         diagnostics.protocol = r.version
         diagnostics.transport = if (r.version == HttpProtocolVersion.HTTP_3_0) Transport.Quic else Transport.Tcp
-        if (r.version == HttpProtocolVersion.HTTP_3_0) diagnostics.fallback = null
+        if (r.version == HttpProtocolVersion.HTTP_3_0) {
+            diagnostics.fallback = null
+        } else if (diagnostics.fallback == FallbackReason.BrokenAlternative && diagnostics.h3Failure is QuicStalledException) {
+            // avoided because this very call's connection stalled ([overOpenHttp3])
+            diagnostics.fallback = FallbackReason.QuicStalled
+            diagnostics.brokenSince = null
+        }
         events.emit("callEnd") { callEnd(data, r.version, r.statusCode.value) }
         logDiagnostics(data, diagnostics)
         return r
@@ -2233,6 +2239,7 @@ internal class KuicksilverEngine(
                             udpProxy = udpProxy,
                             source = if (a.altSvc) AlternativeSource.AltSvc else AlternativeSource.HttpsRecord,
                             altUsed = if (a.altSvc) altUsedValue(altAuthority!!.first, altAuthority.second) else null,
+                            tcp = (a.tcp ?: originEndpoints.firstOrNull { e -> e.tcp })?.let { e -> e.host to e.port },
                         )
                     }
                     // a WebSocket takes HTTP/3 only where SETTINGS allow Extended CONNECT (RFC 9220): with a TCP side it
@@ -2601,7 +2608,8 @@ internal class KuicksilverEngine(
         return try {
             onOpenConnection(data) {
                 try {
-                    val reaches: (suspend () -> Boolean)? = if (stallWatch) ({ tcpReaches(data, dns) }) else null
+                    val tcpDns = t.tcp?.let { (host, port) -> dns.connectTo(host, port) } ?: dns
+                    val reaches: (suspend () -> Boolean)? = if (stallWatch) ({ tcpReaches(data, tcpDns) }) else null
                     h3.execute(t, data, callContext, altUsedHeader(t.altUsed), dns, tcpReaches = reaches)
                 } catch (e: H3NotSent) {
                     throw if (e.cause is NoOpenConnection) e.cause!! else e
@@ -2615,6 +2623,8 @@ internal class KuicksilverEngine(
             val again = e is QuicException || e is Http3Exception || e is QuicStalledException
             if (e !is H3NotSent && !(again && data.claimSentRepeat(data.body.isReplayable()))) throw e
             h3.onResumedServerCidChange(data.url.host, cause)
+            // over TCP next (the alternative is avoided from here on): this call's own failure, not an earlier one's
+            if (cause is QuicStalledException) d.h3Failure = cause
             if (e !is H3NotSent || e.tried || cause is Http3Exception.RequestNotProcessed) {
                 val number = data.countRepeat(d.attempts + 1)
                 events.emit("retry") { retry(data, number, cause) }

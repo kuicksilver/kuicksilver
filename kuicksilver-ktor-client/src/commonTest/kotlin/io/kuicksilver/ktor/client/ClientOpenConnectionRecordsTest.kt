@@ -11,12 +11,15 @@ package io.kuicksilver.ktor.client
 import io.ktor.client.HttpClient
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.get
+import io.ktor.client.request.post
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.request.httpVersion
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeStringUtf8
@@ -26,6 +29,7 @@ import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlin.concurrent.atomics.AtomicInt
@@ -36,6 +40,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -425,6 +430,186 @@ class ClientOpenConnectionRecordsTest {
                         assertEquals(if (records) 1 else 2, s.asked.load())
                         first.close()
                         second.close()
+                    }
+                } finally {
+                    server.stopSuspend(0, 0)
+                }
+            }
+        }
+
+    /** RFC 7838 section 6: a 421 on the open connection to the alternative removes it, and the origin serves the request. */
+    @Test fun negative_a421OnAnOpenConnectionToTheAlternativeGoesToTheOrigin() =
+        h3Test {
+            val overHttp3 = AtomicInt(0)
+            val (server, port) =
+                testServer(configure = { http3 { altSvc = false } }) {
+                    routing {
+                        get("/") {
+                            val misdirected = call.request.httpVersion == "HTTP/3" && overHttp3.incrementAndFetch() > 1
+                            call.respondText(
+                                "a",
+                                status = if (misdirected) HttpStatusCode(421, "Misdirected Request") else HttpStatusCode.OK,
+                            )
+                        }
+                    }
+                }
+            try {
+                client(Source { emptyList() }.source, Http3Discovery.Auto, more = {
+                    http3 { expert { raceHeadStart = RaceHeadStart.NoRace } }
+                }).use { c ->
+                    val engine = c.engine as KuicksilverEngine
+                    val url = io.ktor.http.Url("https://server.test:$port/")
+                    engine.onAltSvcFrame(url, "h3=\":$port\"; ma=3600")
+                    withTimeout(10.seconds) { while (engine.altSvcSnapshot(url).isEmpty()) yield() }
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, c.soon("$url").version)
+                    val r = c.soon("$url")
+                    assertEquals(2, overHttp3.load(), "the open connection was the way")
+                    assertEquals(HttpStatusCode.OK, r.status)
+                    assertEquals(HttpProtocolVersion.HTTP_1_1, r.version)
+                    assertEquals(FallbackReason.MisdirectedRequest, r.kuicksilverDiagnostics?.fallback)
+                    assertTrue(engine.altSvcSnapshot(url).isEmpty(), "the alternative is removed")
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    private class Marks : KuicksilverEventListener() {
+        val marked = Channel<String>(Channel.UNLIMITED)
+        val retries = AtomicInt(0)
+
+        override fun altSvcMarkedBroken(
+            origin: String,
+            alternative: String,
+        ) {
+            marked.trySend("$origin $alternative")
+        }
+
+        override fun retry(
+            request: HttpRequestData,
+            attempt: Int,
+            cause: Throwable,
+        ) {
+            if (cause is QuicStalledException) retries.incrementAndFetch()
+        }
+    }
+
+    /**
+     * The open connection, to an endpoint of the records or to the `Alt-Svc` alternative, stalls under a request sent on it
+     * before the records were asked for: the stall is watched and judged as on every other way to HTTP/3. A GET goes over
+     * TCP, once, a POST fails (RFC 9110 section 9.2.2), and the alternative, where TCP works, is marked broken once.
+     */
+    @Test fun aStallOnAnOpenConnectionGoesOverTcpAndMarksBroken() =
+        h3Test {
+            for (records in listOf(true, false)) {
+                for (post in listOf(false, true)) {
+                    val case = "records=$records post=$post"
+                    val posts = AtomicInt(0)
+                    val (server, port) =
+                        testServer(configure = { http3 { altSvc = false } }) {
+                            routing {
+                                get("/") { call.respondText("ok") }
+                                post("/") {
+                                    posts.incrementAndFetch()
+                                    call.respondText("posted")
+                                }
+                            }
+                        }
+                    val ios = FaultyIos()
+                    val marks = Marks()
+                    try {
+                        val answer: (String) -> List<SvcbRecord> = if (records) h3Record(port) else { _ -> emptyList() }
+                        client(Source(first = answer, later = { answer(it) }).source, Http3Discovery.Auto, more = {
+                            observability { eventListener = marks }
+                            http3 {
+                                // without the watch the call would wait for this
+                                quic { maxIdleTimeout = 60.seconds }
+                                expert { raceHeadStart = RaceHeadStart.NoRace }
+                                stall { minSilence = 500.milliseconds }
+                                stall { abandonAfter = 2.seconds }
+                                endpointIoForTest = { local -> ios.open(local) }
+                            }
+                        }).use { c ->
+                            val engine = c.engine as KuicksilverEngine
+                            val url = "https://server.test:$port/"
+                            if (!records) {
+                                engine.onAltSvcFrame(io.ktor.http.Url(url), "h3=\":$port\"; ma=3600")
+                                withTimeout(10.seconds) { while (engine.altSvcSnapshot(io.ktor.http.Url(url)).isEmpty()) yield() }
+                            }
+                            assertEquals(HttpProtocolVersion.HTTP_3_0, c.soon(url).version, case)
+                            val ways = AtomicInt(0)
+                            engine.h3.openTargetForTest = { ways.incrementAndFetch() }
+                            ios.cut()
+                            if (post) {
+                                val e = assertFailsWith<Throwable>(case) { withTimeout(30.seconds) { c.post(url) } }
+                                assertTrue(generateSequence(e) { it.cause }.any { it is QuicStalledException }, "$case: $e")
+                                assertEquals(0, posts.load(), "$case: not repeated")
+                            } else {
+                                val r = c.soon(url)
+                                assertEquals(HttpProtocolVersion.HTTP_1_1, r.version, case)
+                                assertEquals(2, r.kuicksilverDiagnostics?.attempts, case)
+                                assertEquals(FallbackReason.QuicStalled, r.kuicksilverDiagnostics?.fallback, case)
+                                assertTrue(r.kuicksilverDiagnostics?.h3Failure is QuicStalledException, case)
+                            }
+                            assertEquals(if (post) 0 else 1, marks.retries.load(), case)
+                            assertEquals(1, ways.load(), "$case: the open connection was the way")
+                            val origin = "https://server.test:$port"
+                            assertEquals("$origin server.test:$port", withTimeout(10.seconds) { marks.marked.receive() }, case)
+                            assertEquals(FallbackReason.QuicStalled, engine.brokenAltSvc.brokenReason(origin, "server.test:$port"), case)
+                            assertEquals(0, engine.altSvcLevelForTest(origin, "server.test:$port"), "$case: one mark")
+                            assertTrue(marks.marked.tryReceive().isFailure, "$case: reported once")
+                        }
+                    } finally {
+                        server.stopSuspend(0, 0)
+                    }
+                }
+            }
+        }
+
+    /**
+     * The origin's own port serves nothing, the TCP endpoint of its records does (RFC 9460 section 3): a stall on an open
+     * connection to the record's endpoint, or to the `Alt-Svc` alternative, is judged by the TCP the request goes to.
+     */
+    @Test fun aStallOnAnOpenConnectionIsJudgedByTheRecordsTcpEndpoint() =
+        h3Test {
+            for (alternative in listOf(false, true)) {
+                val case = "alternative=$alternative"
+                val (server, port) =
+                    testServer(
+                        configure = { http3 { altSvc = false } },
+                    ) { routing { get("/") { call.respondText("ok") } } }
+                val ios = FaultyIos()
+                val marks = Marks()
+                try {
+                    val alpn = if (alternative) emptyList() else listOf("h3")
+                    val answer: (String) -> List<SvcbRecord> =
+                        { n ->
+                            if (alternative && n.startsWith("_$port.")) {
+                                emptyList() // the alternative's own name has none
+                            } else {
+                                listOf(SvcbRecord(1, "server.test", alpn, false, port, emptyList(), emptyList(), 300, n))
+                            }
+                        }
+                    client(Source(first = answer, later = { answer(it) }).source, Http3Discovery.Auto, more = {
+                        observability { eventListener = marks }
+                        http3 {
+                            expert { raceHeadStart = RaceHeadStart.NoRace }
+                            stall { minSilence = 500.milliseconds }
+                            stall { abandonAfter = 2.seconds }
+                            endpointIoForTest = { local -> ios.open(local) }
+                        }
+                    }).use { c ->
+                        val engine = c.engine as KuicksilverEngine
+                        val url = "https://server.test:1025/"
+                        if (alternative) {
+                            engine.onAltSvcFrame(io.ktor.http.Url(url), "h3=\":$port\"; ma=3600")
+                            withTimeout(10.seconds) { while (engine.altSvcSnapshot(io.ktor.http.Url(url)).isEmpty()) yield() }
+                        }
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, c.soon(url).version, case)
+                        ios.cut()
+                        assertEquals(HttpProtocolVersion.HTTP_1_1, c.soon(url).version, case)
+                        val marked = withTimeout(10.seconds) { marks.marked.receive() }
+                        assertEquals("https://server.test:1025 server.test:$port", marked, case)
                     }
                 } finally {
                     server.stopSuspend(0, 0)
