@@ -5,12 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Configuration reference - Kuicksilver 0.3.0-SNAPSHOT</title>
 <meta name="robots" content="noindex">
+<link rel="alternate" type="text/markdown" href="configuration.md">
+<script>document.documentElement.className = "js" + (navigator.clipboard ? " clip" : "");</script>
 <style>
-:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
-  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+:root { --bg: #ffffff; --fg: #1b1f23; --muted: #59626b; --line: #d6dbe0; --code: #f4f6f7; --link: #005c87; --hi: #e9eef1;
+  --k: #1b1f23; --s: #005c87; --c: #59626b; --n: #005c87; --a: #59626b; --p: #1b1f23; --v: #005c87; --t: #1b1f23; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
-    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+  :root { --bg: #14171a; --fg: #e3e7ea; --muted: #9aa4ad; --line: #353c43; --code: #1d2226; --link: #72bfe4; --hi: #283037;
+    --k: #e3e7ea; --s: #72bfe4; --c: #9aa4ad; --n: #72bfe4; --a: #9aa4ad; --p: #e3e7ea; --v: #72bfe4; --t: #e3e7ea; }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -21,13 +23,16 @@ a { color: var(--link); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
 .skip:focus { left: 16px; }
-header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+/* one grid for every page: the header, the sidebar (on the landing page the section headings) and the text start at the same
+   x, also in a window wider than the page */
+header { border-bottom: 1px solid var(--line); padding: 10px max(24px, calc((100% - 1440px) / 2 + 24px)); display: flex;
+  gap: 8px 20px; flex-wrap: wrap; align-items: center; }
 header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
-header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
-  border-radius: 6px; padding: 1px 8px; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; }
 header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-header nav.site a { text-decoration: none; }
-header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+header nav.site a { color: var(--fg); text-decoration: none; }
+header nav.site a:hover { color: var(--link); text-decoration: underline; }
+header nav.site a[aria-current] { font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
 details.versions { position: relative; }
 details.versions summary { cursor: pointer; }
 details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
@@ -35,20 +40,18 @@ details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); le
   border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
 details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
-details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
-  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 13px; padding: 6px 12px 2px; }
 details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
   border-radius: 0; box-shadow: none; }
-details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+details.versions summary .badge { display: none; }
+details.versions summary .devof { margin-left: 4px; }
 header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
 details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
-.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
-.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
-.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
-@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.badge { font-size: 14px; color: var(--muted); white-space: nowrap; }
+.badge:has(+ .badge)::after { content: ","; } td .badge { font-size: inherit; color: inherit; }
 .search { position: relative; margin-left: auto; }
 .search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
-  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  background: var(--bg); border: 1px solid var(--muted); border-radius: 4px; }
 .results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
   overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 .results ul { list-style: none; margin: 0; padding: 4px 0; }
@@ -57,10 +60,15 @@ details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; pa
 .results .sub { display: block; color: var(--muted); font-size: 90%; }
 .results p { margin: 0; padding: 8px 12px; color: var(--muted); }
 .layout { display: flex; max-width: 1440px; margin: 0 auto; }
-nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+nav.pages { flex: 0 0 250px; padding: 16px 16px 120px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
   max-height: 100vh; overflow: auto; font-size: 15px; }
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+/* closed in the page: a phone without the script gets the button, not the whole list above the text. A wide window shows the
+   list all the same (without ::details-content in the browser: the button, or the script opens it) */
+@supports selector(::details-content) { @media (min-width: 761px) {
+  nav.pages details:not([open]) > summary { display: none; }
+  nav.pages details::details-content { content-visibility: visible; } } }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
 nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
 .part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
@@ -68,12 +76,31 @@ p.first a { font-weight: 600; }
 nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
 ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
-nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a:hover { color: var(--link); }
 nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
-nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
-  text-transform: uppercase; color: var(--muted); }
-main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
-main.landing { max-width: 960px; margin: 0 auto; }
+nav.pages .group { display: block; margin: 20px 0 4px; padding: 0 8px; font-size: 14px; font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; container-type: inline-size; }
+/* a line of text stays readable whatever the window: tables alone take the whole column */
+main > :is(h1, h2, h3, h4, p, ul, ol, dl, pre, blockquote, .codeblock, .pager) { max-width: 760px; }
+/* the landing page: a row per section, its heading where the guide has its sidebar */
+main.landing { max-width: 1440px; margin: 0 auto; padding: 0 24px 64px; }
+main.landing > section { display: grid; grid-template-columns: 226px minmax(0, 760px); gap: 0 32px; max-width: none;
+  padding: 32px 0; border-top: 1px solid var(--line); }
+main.landing > section:first-child { border-top: 0; padding-top: 48px; }
+main.landing > section > div { grid-column: 2; }
+main.landing > section > div > :first-child { margin-top: 0; } main.landing > section > div > :last-child { margin-bottom: 0; }
+main.landing h1 { font-size: 30px; line-height: 1.3; letter-spacing: -.01em; }
+main.landing h2 { font-size: 18px; line-height: 26px; margin: 0; }
+main.landing table { display: table; width: 100%; } main.landing th, main.landing td { border: 0; border-bottom: 1px solid var(--line); padding: 8px 16px 8px 0; }
+main.landing tr > :last-child { padding-right: 0; } main.landing tbody tr:last-child > * { border-bottom: 0; }
+main.landing thead th { color: var(--muted); font-size: 14px; font-weight: 400; padding-top: 0; }
+main.landing dd code { background: none; padding: 0; }
+p.note { color: var(--muted); }
+dl.links { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px 16px; margin: 16px 0 0; }
+dl.links.wide { grid-template-columns: 260px minmax(0, 1fr); } dl.links dt { font-weight: 600; } dl.links dd { margin: 0; }
+nav.lang { display: flex; gap: 12px; font-size: 14px; }
+nav.lang a[aria-current] { color: var(--fg); text-decoration: none; }
 aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
   overflow: auto; font-size: 14px; }
 aside.toc .title { font-weight: 600; margin: 0 0 8px; }
@@ -88,49 +115,80 @@ pre code { font-size: inherit; }
 .codeblock { position: relative; }
 .copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
   border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
-.codeblock:hover .copy, .copy:focus { opacity: 1; }
-@media (hover: none) { .copy { opacity: 1; } }
-.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.codeblock:hover .copy, .copy:focus, .fits .copy { opacity: 1; }
+/* always visible on a touch screen or a narrow page: in a strip of its own above the code (.clip: HEAD_SCRIPT, so the
+   strip is there from the first paint) */
+@media (hover: none), (max-width: 760px) { .copy { opacity: 1; } .clip main pre:not(:has(> .language-text)) { padding-top: 38px; } }
+/* what a command or program prints: framed, not filled, and nothing to copy */
+pre:has(> .language-text) { background: none; border: 1px solid var(--line); }
+.tok-k { color: var(--k); font-weight: 600; } .tok-s { color: var(--s); } .tok-c { color: var(--c); } .tok-n { color: var(--n); }
 .tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
 th { text-align: left; }
+/* a table of options (label_cells): the description on a line of its own, across the table, under the option's other columns */
+table.options, table.options :is(thead, tbody) { display: block; }
+table.options tr { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 5fr) 64px 116px 36px; border-bottom: 1px solid var(--line); padding: 8px 0; }
+table.options :is(th, td) { border: 0; padding: 0 12px 0 0; overflow-wrap: anywhere; }
+table.options :is(th, td):last-child { grid-column: 1 / -1; padding: 4px 0 0; }
+table.options td:first-child { font-weight: 600; }
+.lock svg { width: 14px; height: 14px; fill: currentColor; vertical-align: -2px; }
+/* a guide table of three columns or more where the text column is narrow (a phone, a window with the sidebar): a card per
+   row, each cell under the last with its column's name, instead of a table that scrolls sideways */
+@container (max-width: 720px) {
+  table.cards, table.cards tbody, table.cards tr, table.cards td { display: block; }
+  table.cards { overflow: visible; }
+  table.cards thead { display: none; }
+  table.cards tr { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 12px; padding: 8px 12px; }
+  table.cards td { border: 0; padding: 2px 0; overflow-wrap: anywhere; }
+  table.cards td:empty { display: none; }
+  table.cards td[data-label]::before { content: attr(data-label) " "; color: var(--muted); }
+  table.cards td:first-child { font-weight: 600; }
+  table.cards td:first-child::before { content: none; }
+  table.cards td .lock .sr { position: static; width: auto; height: auto; clip: auto; margin-left: 4px; }
+}
 th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
-th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
-th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+th button.sort::after { content: ""; display: inline-block; width: 8px; height: 12px; margin-left: 6px; vertical-align: -1px; background: var(--muted);
+  clip-path: polygon(50% 0, 100% 42%, 0 42%, 0 58%, 100% 58%, 50% 100%, 0 58%, 0 42%); }   /* up and down: the order a click gives */
+th[aria-sort=ascending] button.sort::after { background: currentColor; clip-path: polygon(50% 0, 100% 42%, 0 42%); }
+th[aria-sort=descending] button.sort::after { background: currentColor; clip-path: polygon(0 58%, 100% 58%, 50% 100%); }
 p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
-h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+h1 { font-size: 32px; letter-spacing: -.01em; } h2 { font-size: 22px; margin: 44px 0 12px; } h3 { font-size: 18px; margin: 32px 0 8px; }
 .anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
 h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
 nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
-nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a { flex: 1 1 0; text-decoration: none; overflow-wrap: anywhere; }
 nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
 nav.pager a[rel=next] { text-align: right; margin-left: auto; }
-.pitch { font-size: 20px; color: var(--muted); }
-.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
-.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
-.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
-header nav.lang { display: flex; gap: 12px; font-size: 14px; }
-header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
-p.note { color: var(--muted); }
-.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
-@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px max(24px, calc((100% - 1440px) / 2 + 24px)); }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } .snapshot a { color: #79c0ff; } }
 @media (max-width: 1100px) { aside.toc { display: none; } }
 @media (max-width: 760px) { .layout { display: block; }
-  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages { position: static; max-height: none; padding-bottom: 16px; border-right: 0; border-bottom: 1px solid var(--line); }
   nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
-  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+  header, .snapshot { padding-left: 16px; padding-right: 16px; } main { padding: 16px; } h1, main.landing h1 { font-size: 26px; }
+  main.landing { padding: 0 16px 48px; } main.landing > section, main.landing > section:first-child { display: block; padding: 24px 0; }
+  main.landing h2 { font-size: 20px; margin-bottom: 12px; }
+  :lang(en) main.landing pre { white-space: pre-wrap; overflow-wrap: anywhere; }   /* the version is in the first line: in view */
+  main.landing :is(table, tbody, tr, tbody th, td) { display: block; } main.landing thead { display: none; }
+  main.landing tr { padding: 10px 0; border-bottom: 1px solid var(--line); } main.landing tr:last-child { border: 0; padding-bottom: 0; }
+  main.landing tbody :is(th, td) { border: 0; padding: 0; }
+  dl.links { display: block; } dl.links dd { margin-bottom: 12px; } dl.links dd:last-child { margin-bottom: 0; }
+  .search { margin-left: 0; width: 100%; } .search input { width: 100%; }
+  .js:not(.ready) nav.pages details > :not(summary) { display: none; } }   /* as the script leaves it: nothing jumps */
+.js .search[hidden] { display: block !important; visibility: hidden; }   /* its place, until the script shows it */
+details.versions .missing { color: var(--muted); font-size: 12px; }
 </style>
 </head>
-<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-searchfailed="The search did not load. Reload the page, or type again to retry." data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
-<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>c156397</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/configuration.html" aria-current="true"><span>dev</span><span class="devof">main at <code>c156397</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/guide/configuration.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/c156397a0b1720b0bef800a74d8e9862b5d0dc5c" title="c156397a0b1720b0bef800a74d8e9862b5d0dc5c"><code>c156397a0b17</code></a> (2026-12-21T07:57:40Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li><li><a href="troubleshooting-reference.html">Exceptions, Ktor engines and key logging</a></li></ul></li><li><a href="platforms.html">Platforms</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html" aria-current="page">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>d12cd62</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/configuration.html" aria-current="true"><span>dev</span><span class="devof">main at <code>d12cd62</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/guide/configuration.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><!--ksl:start--><a href="../guide/quickstart.html">Get started</a><!--/ksl:start--><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API</a><!--ksl:verify--><a href="../verify/index.html">Verification</a><!--/ksl:verify--><!--ksl:changelog--><a href="../guide/changelog.html">Changelog</a><!--/ksl:changelog--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/d12cd624947b494e5098fbbab9dae5378a954622" title="d12cd624947b494e5098fbbab9dae5378a954622"><code>d12cd624947b</code></a> (2026-12-23T19:19:32Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar"><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Get started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="install.html">Install</a></li><li><a href="modules.html">Which module</a></li><li><a href="samples.html">Samples</a></li><li><a href="stability.html">Status and stability</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li></ul><span class="group" id="navgroup-4">Platforms</span><ul aria-labelledby="navgroup-4"><li><a href="platforms.html">Platforms</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li></ul><span class="group" id="navgroup-5">Protocols</span><ul aria-labelledby="navgroup-5"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html">0-RTT</a></li></ul><span class="group" id="navgroup-6">Operations</span><ul aria-labelledby="navgroup-6"><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="observability.html">Observability and diagnostics</a></li></ul><span class="group" id="navgroup-7">Migrating</span><ul aria-labelledby="navgroup-7"><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-8">Reference</span><ul aria-labelledby="navgroup-8"><li><a href="configuration.html" aria-current="page">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li><li><a href="troubleshooting-reference.html">Exceptions, Ktor engines and key logging</a></li></ul></li><li><a href="glossary.html">Glossary</a></li><li><a href="building.html">Building from source</a></li><li><a href="changelog.html">Changelog</a></li><li><a href="../rfc/index.html">RFC compliance</a></li></ul></details></nav><main id="content">
 <h1 id="configuration-reference">Configuration reference</h1>
 <p><strong>What this page is for.</strong> It is the reference for every Kuicksilver option: where it is set, its type, default, the
 release that introduced it, its stability and whether a wrong value weakens security. Use it to look up one option; the
@@ -142,7 +200,7 @@ guides explain how options work together.</p>
 <code>-ktor-server</code> (version <code>0.3.0-rc1</code> or newer; <code>io.kuicksilver:kuicksilver-bom</code> pins the modules to one version). A module
 brings along the modules it is built on, so you add the highest one you use.</li>
 <li>Built with Kotlin 2.4.20: JVM and Android need Kotlin 2.3 or newer, Kotlin/Native 2.4.x
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/c156397a0b1720b0bef800a74d8e9862b5d0dc5c/docs/stability.md#kotlin-version">Kotlin version</a>). The engine options need Ktor 3.6.x
+(<a href="stability.html#kotlin-version">Kotlin version</a>). The engine options need Ktor 3.6.x
 (<a href="ktor.html#supported-ktor-versions">Ktor: Supported Ktor versions</a>).</li>
 <li>Coming from 0.2.x or a 0.3.0 snapshot: <a href="configuration-migrating.html#migrating-from-02x">Migrating from 0.2.x</a> maps every old name to its new place.</li>
 </ul>
@@ -154,19 +212,19 @@ and <code>settings { }</code> blocks also take. A minimal working setup is in <a
 <a href="client.html">Client</a>.</p>
 <p><strong>The columns.</strong> <em>Since</em> names the release that introduced the option under this name and in this block (<code>0.3.0</code>: first
 published in 0.3.0-rc1; an option that moved to a block in 0.3.0 is <code>0.3.0</code>). <em>Status</em> is the option's stability
-(<a href="https://github.com/kuicksilver/kuicksilver/blob/c156397a0b1720b0bef800a74d8e9862b5d0dc5c/docs/stability.md">stability</a>): <code>experimental</code> needs <code>@OptIn(ExperimentalKuicksilverApi::class)</code>, <code>delicate</code>
+(<a href="stability.html">stability</a>): <code>experimental</code> needs <code>@OptIn(ExperimentalKuicksilverApi::class)</code>, <code>delicate</code>
 <code>@OptIn(DelicateKuicksilverApi::class)</code> (an option that can only weaken a default). Experimental status goes by block: an
 experimental block makes everything in it experimental, <code>expert { }</code> is always experimental, and an experimental option
 inside a stable block is one whose type is experimental or a feature with an ADR of its own (each such exception is listed in
-<code>tools/check/config-table.spec</code>). 🔒 marks an option whose wrong value weakens security, opens a denial of service or leaks
-data (<code>@SecuritySensitive</code>, <a href="https://github.com/kuicksilver/kuicksilver/blob/c156397a0b1720b0bef800a74d8e9862b5d0dc5c/docs/spec/threat-model.md">threat model</a>): read its description before you change it.</p>
+<code>tools/check/config-table.spec</code>). <span class="lock"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 7V5a4 4 0 0 1 8 0v2h1v8H3V7zm2 0h4V5a2 2 0 0 0-4 0z"/></svg><span class="sr">security-sensitive</span></span> marks an option whose wrong value weakens security, opens a denial of service or leaks
+data (<code>@SecuritySensitive</code>, <a href="https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/threat-model.md">threat model</a>): read its description before you change it.</p>
 <p>All configuration objects are immutable and validated when built: a builder's <code>build()</code> (or the DSL function around it),
 the creation of the client engine or the start of the server throws <code>IllegalArgumentException</code> naming the first value out
 of range by its block path, or <code>TlsException.Config</code> for a TLS setting. What an engine derives from other options
 (ALPN, the connection ID length, the HTTP/3 stream minimum, Extended CONNECT...) cannot be set in its blocks: an
 assignment fails with <code>... is derived by the engine (&lt;why&gt;); remove it</code>. Problems that only show at run time are in
 <a href="troubleshooting.html">troubleshooting</a>. <code>tools/check/config-table.sh</code> checks every public option of the configuration
-classes against these tables: defaults, releases, status and 🔒 included.</p>
+classes against these tables: defaults, releases, status and <span class="lock"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 7V5a4 4 0 0 1 8 0v2h1v8H3V7zm2 0h4V5a2 2 0 0 0-4 0z"/></svg><span class="sr">security-sensitive</span></span> included.</p>
 <p>Contents: <a href="#first-screen">first screen</a> · <a href="#where-each-option-is-set">where options are set</a> · <a href="configuration-ktor.html#ktor-client">Ktor client</a> ·
 <a href="configuration-ktor.html#ktor-server">Ktor server</a> · <a href="configuration-ktor.html#hocon-keys">HOCON keys</a> · <a href="configuration-low-level.html#low-level">low level</a> (QUIC, TLS, HTTP/3, HTTP/2) ·
 <a href="configuration-low-level.html#system-properties-and-environment-variables">system properties and environment variables</a> · <a href="configuration-low-level.html#fixed-limits">fixed limits</a> ·
@@ -177,7 +235,12 @@ keeps a sound default.</p>
 <h3 id="first-screen-ktor-client">First screen: Ktor client <a class="anchor" href="#first-screen-ktor-client" aria-label="Link to this section">#</a></h3>
 <p><code>HttpClient(Kuicksilver) { engine { … } }</code>; with no options at all the first request to a host goes over TCP (HTTP/2 or
 HTTP/1.1) and HTTP/3 follows once the server announced it with <code>Alt-Svc</code>.</p>
-<table>
+<p>Without configuring anything, the client falls back to TCP when HTTP/3 fails, speaks HTTP/2 or HTTP/1.1 over TCP, offers
+TLS 1.2 and 1.3 with the platform's trust store (TLS 1.2 with ECDHE key exchange and AEAD ciphers only; TLS 1.3 only is
+<code>tls { versions = TlsVersions.Tls13 }</code>), tries IPv6 and IPv4 addresses (Happy Eyeballs), logs warnings and up through the
+platform's logger (SLF4J on the JVM, standard error when no SLF4J binding is on the class path; Logcat on Android; <code>NSLog</code>
+on Apple platforms), and keeps 0-RTT and connection migration off.</p>
+<table class="cards">
 <thead>
 <tr>
 <th>Option</th>
@@ -189,74 +252,74 @@ HTTP/1.1) and HTTP/3 follows once the server announced it with <code>Alt-Svc</co
 </thead>
 <tbody>
 <tr>
-<td><code>engine { connectTimeout }</code></td>
-<td><code>Duration</code></td>
-<td>10 s</td>
-<td>stable</td>
-<td>the connect timeout (TCP + TLS, or the QUIC handshake) when <code>HttpTimeout</code> sets none</td>
+<td data-label="Option:"><code>engine { connectTimeout }</code></td>
+<td data-label="Type:"><code>Duration</code></td>
+<td data-label="Default:">10 s</td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">the connect timeout (TCP + TLS, or the QUIC handshake) when <code>HttpTimeout</code> sets none</td>
 </tr>
 <tr>
-<td><code>engine { socketTimeout }</code></td>
-<td><code>Duration?</code></td>
-<td>10 s</td>
-<td>stable</td>
-<td>the time without progress on a call, in either direction, when <code>HttpTimeout</code> sets none (OkHttp's read and write timeouts); <code>null</code> for none; leaves WebSocket and SSE sessions alone, while <code>HttpTimeout</code>'s value, even a client-wide one, cuts a quiet SSE session (<a href="client.html#timeouts">Timeouts</a>)</td>
+<td data-label="Option:"><code>engine { socketTimeout }</code></td>
+<td data-label="Type:"><code>Duration?</code></td>
+<td data-label="Default:">10 s</td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">the time without progress on a call, in either direction, when <code>HttpTimeout</code> sets none (OkHttp's read and write timeouts); <code>null</code> for none; leaves WebSocket and SSE sessions alone, while <code>HttpTimeout</code>'s value, even a client-wide one, cuts a quiet SSE session (<a href="client.html#timeouts">Timeouts</a>)</td>
 </tr>
 <tr>
-<td><code>engine { http3 { hints } }</code></td>
-<td><code>Set&lt;HostPort&gt;</code></td>
-<td>empty</td>
-<td>stable</td>
-<td>your own API's origins: HTTP/3 from their first request</td>
+<td data-label="Option:"><code>engine { http3 { hints } }</code></td>
+<td data-label="Type:"><code>Set&lt;HostPort&gt;</code></td>
+<td data-label="Default:">empty</td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">your own API's origins: HTTP/3 from their first request</td>
 </tr>
 <tr>
-<td><code>engine { http3 { altSvcStore } }</code></td>
-<td><code>AltSvcStore</code></td>
-<td>in memory</td>
-<td>stable</td>
-<td><code>FileAltSvcStore(File(context.filesDir, &quot;altsvc.tsv&quot;))</code> remembers HTTP/3 across restarts</td>
+<td data-label="Option:"><code>engine { http3 { altSvcStore } }</code></td>
+<td data-label="Type:"><code>AltSvcStore</code></td>
+<td data-label="Default:">in memory</td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:"><code>FileAltSvcStore(File(context.filesDir, &quot;altsvc.tsv&quot;))</code> remembers HTTP/3 across restarts</td>
 </tr>
 <tr>
-<td><code>engine { http3 { allowed } }</code></td>
-<td><code>() -&gt; Boolean</code></td>
-<td><code>{ true }</code></td>
-<td>stable</td>
-<td>a remote kill switch for HTTP/3</td>
+<td data-label="Option:"><code>engine { http3 { allowed } }</code></td>
+<td data-label="Type:"><code>() -&gt; Boolean</code></td>
+<td data-label="Default:"><code>{ true }</code></td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">a remote kill switch for HTTP/3</td>
 </tr>
 <tr>
-<td><code>engine { http3 { enabled } }</code></td>
-<td><code>Boolean</code></td>
-<td><code>true</code></td>
-<td>stable</td>
-<td><code>false</code>: TCP only</td>
+<td data-label="Option:"><code>engine { http3 { enabled } }</code></td>
+<td data-label="Type:"><code>Boolean</code></td>
+<td data-label="Default:"><code>true</code></td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:"><code>false</code>: TCP only</td>
 </tr>
 <tr>
-<td><code>engine { http3 { discovery } }</code></td>
-<td><code>Http3Discovery</code></td>
-<td><code>Auto</code></td>
-<td>stable</td>
-<td><code>Preferred</code> tries HTTP/3 first for every origin, <code>H3Only</code> never uses TCP</td>
+<td data-label="Option:"><code>engine { http3 { discovery } }</code></td>
+<td data-label="Type:"><code>Http3Discovery</code></td>
+<td data-label="Default:"><code>Auto</code></td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:"><code>Preferred</code> tries HTTP/3 first for every origin, <code>H3Only</code> never uses TCP</td>
 </tr>
 <tr>
-<td><code>engine { tls { trust } }</code></td>
-<td><code>TrustConfig</code></td>
-<td><code>Platform</code></td>
-<td>stable</td>
-<td>your own CA (<code>TrustConfig.fromPemFile(path)</code>); pins per host go in <code>tls { pins { } }</code></td>
+<td data-label="Option:"><code>engine { tls { trust } }</code></td>
+<td data-label="Type:"><code>TrustConfig</code></td>
+<td data-label="Default:"><code>Platform</code></td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">your own CA (<code>TrustConfig.fromPemFile(path)</code>); pins per host go in <code>tls { pins { } }</code></td>
 </tr>
 <tr>
-<td><code>engine { tls { identity } }</code></td>
-<td><code>TlsIdentity?</code></td>
-<td><code>null</code></td>
-<td>stable</td>
-<td>a client certificate (mTLS)</td>
+<td data-label="Option:"><code>engine { tls { identity } }</code></td>
+<td data-label="Type:"><code>TlsIdentity?</code></td>
+<td data-label="Default:"><code>null</code></td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">a client certificate (mTLS)</td>
 </tr>
 <tr>
-<td><code>engine { observability { logger } }</code></td>
-<td><code>KuicksilverLogger</code></td>
-<td><code>KuicksilverLogger.Default</code> (the platform's, warnings and up)</td>
-<td>stable</td>
-<td><code>KuicksilverLogger.platform(LogLevel.Info)</code> while you debug &quot;why not HTTP/3&quot;</td>
+<td data-label="Option:"><code>engine { observability { logger } }</code></td>
+<td data-label="Type:"><code>KuicksilverLogger</code></td>
+<td data-label="Default:"><code>KuicksilverLogger.Default</code> (the platform's, warnings and up)</td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:"><code>KuicksilverLogger.platform(LogLevel.Info)</code> while you debug &quot;why not HTTP/3&quot;</td>
 </tr>
 </tbody>
 </table>
@@ -268,7 +331,11 @@ Certificate pins per host are <code>tls { pins { add(&quot;api.example.com&quot;
 <h3 id="first-screen-ktor-server">First screen: Ktor server <a class="anchor" href="#first-screen-ktor-server" aria-label="Link to this section">#</a></h3>
 <p><code>embeddedServer(Kuicksilver, configure = { … })</code>; one <code>tlsConnector { }</code> serves HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on
 UDP on the same port.</p>
-<table>
+<p>Without configuring anything but the certificate, the server speaks HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on UDP of the
+same port, announces HTTP/3 with <code>Alt-Svc</code>, allows TLS 1.3 only (TLS 1.2 for old clients: <code>tls { versions }</code>), logs through
+Ktor's application log, and keeps 0-RTT and WebTransport off. A <code>tlsConnector</code> without a <code>host</code> listens on every
+interface, IPv6 and IPv4; Ktor's own <code>embeddedServer(..., port = ...)</code> connector listens on IPv4 <code>0.0.0.0</code> only.</p>
+<table class="cards">
 <thead>
 <tr>
 <th>Option</th>
@@ -280,74 +347,74 @@ UDP on the same port.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>configure { tls { pemFiles(certificateChain, privateKey) } }</code></td>
-<td>function</td>
-<td></td>
-<td>stable</td>
-<td>the certificate chain and the unencrypted PKCS#8 key, from files (certbot)</td>
+<td data-label="Option:"><code>configure { tls { pemFiles(certificateChain, privateKey) } }</code></td>
+<td data-label="Type:">function</td>
+<td data-label="Default:"></td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">the certificate chain and the unencrypted PKCS#8 key, from files (certbot)</td>
 </tr>
 <tr>
-<td><code>configure { tls { reloadInterval } }</code></td>
-<td><code>Duration?</code></td>
-<td><code>null</code></td>
-<td>stable</td>
-<td>picks up a renewed certificate (<code>1.hours</code>)</td>
+<td data-label="Option:"><code>configure { tls { reloadInterval } }</code></td>
+<td data-label="Type:"><code>Duration?</code></td>
+<td data-label="Default:"><code>null</code></td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">picks up a renewed certificate (<code>1.hours</code>)</td>
 </tr>
 <tr>
-<td><code>configure { tls { identity } }</code></td>
-<td><code>TlsIdentity?</code></td>
-<td><code>null</code></td>
-<td>stable</td>
-<td>the certificate from code instead of files</td>
+<td data-label="Option:"><code>configure { tls { identity } }</code></td>
+<td data-label="Type:"><code>TlsIdentity?</code></td>
+<td data-label="Default:"><code>null</code></td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">the certificate from code instead of files</td>
 </tr>
 <tr>
-<td><code>configure { tls { versions } }</code></td>
-<td><code>TlsVersions</code></td>
-<td><code>Tls13</code></td>
-<td>stable</td>
-<td><code>Tls12And13</code> for old clients without TLS 1.3</td>
+<td data-label="Option:"><code>configure { tls { versions } }</code></td>
+<td data-label="Type:"><code>TlsVersions</code></td>
+<td data-label="Default:"><code>Tls13</code></td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:"><code>Tls12And13</code> for old clients without TLS 1.3</td>
 </tr>
 <tr>
-<td><code>configure { tlsConnector { port } }</code></td>
-<td><code>Int</code></td>
-<td>443</td>
-<td>stable</td>
-<td>TCP and UDP port; open both in the firewall</td>
+<td data-label="Option:"><code>configure { tlsConnector { port } }</code></td>
+<td data-label="Type:"><code>Int</code></td>
+<td data-label="Default:">443</td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">TCP and UDP port; open both in the firewall</td>
 </tr>
 <tr>
-<td><code>configure { tlsConnector { host } }</code></td>
-<td><code>String?</code></td>
-<td><code>null</code> (every interface, IPv6 and IPv4: <code>::</code>, logged by Ktor as <code>https://:::443</code>)</td>
-<td>stable</td>
-<td>one address only</td>
+<td data-label="Option:"><code>configure { tlsConnector { host } }</code></td>
+<td data-label="Type:"><code>String?</code></td>
+<td data-label="Default:"><code>null</code> (every interface, IPv6 and IPv4: <code>::</code>, logged by Ktor as <code>https://:::443</code>)</td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">one address only</td>
 </tr>
 <tr>
-<td><code>configure { http2 { enabled } }</code></td>
-<td><code>Boolean</code></td>
-<td><code>true</code></td>
-<td>stable</td>
-<td><code>false</code> for a middlebox that breaks HTTP/2</td>
+<td data-label="Option:"><code>configure { http2 { enabled } }</code></td>
+<td data-label="Type:"><code>Boolean</code></td>
+<td data-label="Default:"><code>true</code></td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:"><code>false</code> for a middlebox that breaks HTTP/2</td>
 </tr>
 <tr>
-<td><code>configure { http3 { endpoint { maxConnectionsPerIp } } }</code></td>
-<td><code>Int?</code></td>
-<td>256</td>
-<td>stable</td>
-<td><code>null</code> behind a NAT or kube-proxy, where clients share one address</td>
+<td data-label="Option:"><code>configure { http3 { endpoint { maxConnectionsPerIp } } }</code></td>
+<td data-label="Type:"><code>Int?</code></td>
+<td data-label="Default:">256</td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:"><code>null</code> behind a NAT or kube-proxy, where clients share one address</td>
 </tr>
 <tr>
-<td><code>configure { tcp { maxConnectionsPerIp } }</code></td>
-<td><code>Int?</code></td>
-<td><code>null</code></td>
-<td>stable</td>
-<td>256 for a server that faces its clients directly</td>
+<td data-label="Option:"><code>configure { tcp { maxConnectionsPerIp } }</code></td>
+<td data-label="Type:"><code>Int?</code></td>
+<td data-label="Default:"><code>null</code></td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">256 for a server that faces its clients directly</td>
 </tr>
 <tr>
-<td><code>configure { observability { logger } }</code></td>
-<td><code>KuicksilverLogger</code></td>
-<td><code>ServerObservability.ApplicationLog</code> (Ktor's <code>environment.log</code>)</td>
-<td>stable</td>
-<td>the engine's diagnostics elsewhere</td>
+<td data-label="Option:"><code>configure { observability { logger } }</code></td>
+<td data-label="Type:"><code>KuicksilverLogger</code></td>
+<td data-label="Default:"><code>ServerObservability.ApplicationLog</code> (Ktor's <code>environment.log</code>)</td>
+<td data-label="Status:">stable</td>
+<td data-label="What it is for:">the engine's diagnostics elsewhere</td>
 </tr>
 </tbody>
 </table>
@@ -355,7 +422,7 @@ UDP on the same port.</p>
 same server from <code>application.conf</code>: <a href="configuration-ktor.html#hocon-keys">HOCON keys</a>.</p>
 <h2 id="which-setting-controls-what">Which setting controls what <a class="anchor" href="#which-setting-controls-what" aria-label="Link to this section">#</a></h2>
 <p>Some goals have several settings that look alike. Each does one thing:</p>
-<table>
+<table class="cards">
 <thead>
 <tr>
 <th>Goal</th>
@@ -365,121 +432,121 @@ same server from <code>application.conf</code>: <a href="configuration-ktor.html
 </thead>
 <tbody>
 <tr>
-<td>HTTP/3 off on the client</td>
-<td><code>engine { http3 { enabled = false } }</code></td>
-<td>TCP only, fixed when the client is created</td>
+<td data-label="Goal:">HTTP/3 off on the client</td>
+<td data-label="Setting:"><code>engine { http3 { enabled = false } }</code></td>
+<td data-label="What it does:">TCP only, fixed when the client is created</td>
 </tr>
 <tr>
-<td></td>
-<td><code>engine { http3 { allowed } }</code></td>
-<td>asked before each request: a remote kill switch; <code>client.closeHttp3Connections()</code> (experimental) drops the open ones (<a href="client-http3.html#turning-http3-off-remotely">Turning HTTP/3 off remotely</a>)</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:"><code>engine { http3 { allowed } }</code></td>
+<td data-label="What it does:">asked before each request: a remote kill switch; <code>client.closeHttp3Connections()</code> (experimental) drops the open ones (<a href="client-http3.html#turning-http3-off-remotely">Turning HTTP/3 off remotely</a>)</td>
 </tr>
 <tr>
-<td></td>
-<td><code>engine { http3 { discovery } }</code></td>
-<td>when HTTP/3 is tried: after <code>Alt-Svc</code> (<code>Auto</code>), first (<code>Preferred</code>), only (<code>H3Only</code>)</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:"><code>engine { http3 { discovery } }</code></td>
+<td data-label="What it does:">when HTTP/3 is tried: after <code>Alt-Svc</code> (<code>Auto</code>), first (<code>Preferred</code>), only (<code>H3Only</code>)</td>
 </tr>
 <tr>
-<td>HTTP/3 off on the server</td>
-<td><code>http3 { enabled = false }</code></td>
-<td>no UDP listener at all</td>
+<td data-label="Goal:">HTTP/3 off on the server</td>
+<td data-label="Setting:"><code>http3 { enabled = false }</code></td>
+<td data-label="What it does:">no UDP listener at all</td>
 </tr>
 <tr>
-<td></td>
-<td><code>http3 { altSvc = false }</code></td>
-<td>HTTP/3 is served but not announced (a load balancer announces it, or nobody)</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:"><code>http3 { altSvc = false }</code></td>
+<td data-label="What it does:">HTTP/3 is served but not announced (a load balancer announces it, or nobody)</td>
 </tr>
 <tr>
-<td></td>
-<td><code>engine.http3Advertising</code></td>
-<td>at run time: announce, clear the announcement, drain (<a href="server.html#turning-http3-off-on-the-server">Turning HTTP/3 off on the server</a>)</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:"><code>engine.http3Advertising</code></td>
+<td data-label="What it does:">at run time: announce, clear the announcement, drain (<a href="server.html#turning-http3-off-on-the-server">Turning HTTP/3 off on the server</a>)</td>
 </tr>
 <tr>
-<td>Connections per client address</td>
-<td><code>http3 { endpoint { maxConnectionsPerIp } }</code> (256)</td>
-<td>QUIC connections; <code>null</code> behind a NAT or kube-proxy, where clients share one address</td>
+<td data-label="Goal:">Connections per client address</td>
+<td data-label="Setting:"><code>http3 { endpoint { maxConnectionsPerIp } }</code> (256)</td>
+<td data-label="What it does:">QUIC connections; <code>null</code> behind a NAT or kube-proxy, where clients share one address</td>
 </tr>
 <tr>
-<td></td>
-<td><code>tcp { maxConnectionsPerIp }</code> (<code>null</code>)</td>
-<td>TCP connections; 256 for a server that faces its clients directly (<a href="server.html#connection-limits">Connection limits</a>)</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:"><code>tcp { maxConnectionsPerIp }</code> (<code>null</code>)</td>
+<td data-label="What it does:">TCP connections; 256 for a server that faces its clients directly (<a href="server.html#connection-limits">Connection limits</a>)</td>
 </tr>
 <tr>
-<td>Connect timeout</td>
-<td><code>HttpTimeout</code>'s <code>connectTimeoutMillis</code></td>
-<td>wins when set</td>
+<td data-label="Goal:">Connect timeout</td>
+<td data-label="Setting:"><code>HttpTimeout</code>'s <code>connectTimeoutMillis</code></td>
+<td data-label="What it does:">wins when set</td>
 </tr>
 <tr>
-<td></td>
-<td><code>engine { connectTimeout }</code> (10 s)</td>
-<td>used when <code>HttpTimeout</code> sets none; also the QUIC and TLS handshake deadline</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:"><code>engine { connectTimeout }</code> (10 s)</td>
+<td data-label="What it does:">used when <code>HttpTimeout</code> sets none; also the QUIC and TLS handshake deadline</td>
 </tr>
 <tr>
-<td>Time without progress on a call</td>
-<td><code>HttpTimeout</code>'s <code>socketTimeoutMillis</code></td>
-<td>wins when set (<code>INFINITE_TIMEOUT_MS</code>: none for that request)</td>
+<td data-label="Goal:">Time without progress on a call</td>
+<td data-label="Setting:"><code>HttpTimeout</code>'s <code>socketTimeoutMillis</code></td>
+<td data-label="What it does:">wins when set (<code>INFINITE_TIMEOUT_MS</code>: none for that request)</td>
 </tr>
 <tr>
-<td></td>
-<td><code>engine { socketTimeout }</code> (10 s)</td>
-<td>used when <code>HttpTimeout</code> sets none; not on WebSocket sessions, SSE and WebTransport (<a href="client.html#timeouts">Timeouts</a>)</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:"><code>engine { socketTimeout }</code> (10 s)</td>
+<td data-label="What it does:">used when <code>HttpTimeout</code> sets none; not on WebSocket sessions, SSE and WebTransport (<a href="client.html#timeouts">Timeouts</a>)</td>
 </tr>
 <tr>
-<td></td>
-<td><code>http3 { quic { maxIdleTimeout } }</code>, <code>http2 { pingInterval }</code></td>
-<td>watch the connection, not a call: a dead connection fails every call on it with its own error</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:"><code>http3 { quic { maxIdleTimeout } }</code>, <code>http2 { pingInterval }</code></td>
+<td data-label="What it does:">watch the connection, not a call: a dead connection fails every call on it with its own error</td>
 </tr>
 <tr>
-<td>Certificate pins</td>
-<td><code>engine { tls { pins { } } }</code></td>
-<td>per host, OkHttp's patterns</td>
+<td data-label="Goal:">Certificate pins</td>
+<td data-label="Setting:"><code>engine { tls { pins { } } }</code></td>
+<td data-label="What it does:">per host, OkHttp's patterns</td>
 </tr>
 <tr>
-<td></td>
-<td><code>engine { tls { trust = TrustConfig.Pinned(…) } }</code></td>
-<td>every host of the client; not together with <code>pins { }</code></td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:"><code>engine { tls { trust = TrustConfig.Pinned(…) } }</code></td>
+<td data-label="What it does:">every host of the client; not together with <code>pins { }</code></td>
 </tr>
 <tr>
-<td>Idle connections</td>
-<td>client <code>pool { idleTimeout }</code> (5 min)</td>
-<td>pooled connections without requests are closed after this</td>
+<td data-label="Goal:">Idle connections</td>
+<td data-label="Setting:">client <code>pool { idleTimeout }</code> (5 min)</td>
+<td data-label="What it does:">pooled connections without requests are closed after this</td>
 </tr>
 <tr>
-<td></td>
-<td><code>http3 { quic { maxIdleTimeout } }</code> (30 s)</td>
-<td>QUIC's own idle timeout, negotiated with the peer: an HTTP/3 connection closes after the smaller of this and <code>pool { idleTimeout }</code> unless <code>quic { keepAlive }</code> is set</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:"><code>http3 { quic { maxIdleTimeout } }</code> (30 s)</td>
+<td data-label="What it does:">QUIC's own idle timeout, negotiated with the peer: an HTTP/3 connection closes after the smaller of this and <code>pool { idleTimeout }</code> unless <code>quic { keepAlive }</code> is set</td>
 </tr>
 <tr>
-<td></td>
-<td>server <code>tcp { idleTimeout }</code> (45 s)</td>
-<td>TCP connections without requests (<code>ktor.deployment.connectionIdleTimeoutSeconds</code> in <code>EngineMain</code>)</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:">server <code>tcp { idleTimeout }</code> (45 s)</td>
+<td data-label="What it does:">TCP connections without requests (<code>ktor.deployment.connectionIdleTimeoutSeconds</code> in <code>EngineMain</code>)</td>
 </tr>
 <tr>
-<td></td>
-<td>server <code>requestHeaderTimeout</code> (30 s)</td>
-<td>the time for a complete request head, on every protocol</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:">server <code>requestHeaderTimeout</code> (30 s)</td>
+<td data-label="What it does:">the time for a complete request head, on every protocol</td>
 </tr>
 <tr>
-<td>Keeping a quiet connection alive</td>
-<td><code>http3 { quic { keepAlive } }</code></td>
-<td>QUIC PINGs</td>
+<td data-label="Goal:">Keeping a quiet connection alive</td>
+<td data-label="Setting:"><code>http3 { quic { keepAlive } }</code></td>
+<td data-label="What it does:">QUIC PINGs</td>
 </tr>
 <tr>
-<td></td>
-<td><code>engine { http2 { pingInterval } }</code></td>
-<td>HTTP/2 PINGs, which also detect a dead connection</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:"><code>engine { http2 { pingInterval } }</code></td>
+<td data-label="What it does:">HTTP/2 PINGs, which also detect a dead connection</td>
 </tr>
 <tr>
-<td></td>
-<td>Ktor's <code>WebSockets { pingIntervalMillis }</code></td>
-<td>WebSocket pings</td>
+<td data-label="Goal:"></td>
+<td data-label="Setting:">Ktor's <code>WebSockets { pingIntervalMillis }</code></td>
+<td data-label="What it does:">WebSocket pings</td>
 </tr>
 </tbody>
 </table>
 <h2 id="where-each-option-is-set">Where each option is set <a class="anchor" href="#where-each-option-is-set" aria-label="Link to this section">#</a></h2>
 <p>The DSL path of an option and its configuration-file key are the same (<code>http3 { endpoint { maxConnections } }</code> is
 <code>kuicksilver.http3.endpoint.maxConnections</code>); the low-level builders are the same in both engines.</p>
-<table>
+<table class="cards">
 <thead>
 <tr>
 <th>Object</th>
@@ -491,46 +558,46 @@ same server from <code>application.conf</code>: <a href="configuration-ktor.html
 </thead>
 <tbody>
 <tr>
-<td><a href="configuration-low-level.html#low-level"><code>QuicConfig</code></a></td>
-<td><code>quicConfig { }</code></td>
-<td><code>engine { http3 { quic { } } }</code></td>
-<td><code>http3 { quic { } }</code></td>
-<td><code>kuicksilver.http3.quic.*</code> (some options)</td>
+<td data-label="Object:"><a href="configuration-low-level.html#low-level"><code>QuicConfig</code></a></td>
+<td data-label="Kotlin API:"><code>quicConfig { }</code></td>
+<td data-label="Ktor client:"><code>engine { http3 { quic { } } }</code></td>
+<td data-label="Ktor server:"><code>http3 { quic { } }</code></td>
+<td data-label="EngineMain keys:"><code>kuicksilver.http3.quic.*</code> (some options)</td>
 </tr>
 <tr>
-<td><a href="configuration-low-level.html#low-level"><code>QuicEndpointConfig</code></a></td>
-<td><code>quicEndpointConfig { }</code></td>
-<td><code>http3 { expert { connectionIdLength; dispatcher } }</code>, <code>observability { }</code></td>
-<td><code>http3 { endpoint { } }</code> (with <code>expert { connectionIdLength; … }</code>), <code>observability { }</code></td>
-<td><code>kuicksilver.http3.endpoint.*</code></td>
+<td data-label="Object:"><a href="configuration-low-level.html#low-level"><code>QuicEndpointConfig</code></a></td>
+<td data-label="Kotlin API:"><code>quicEndpointConfig { }</code></td>
+<td data-label="Ktor client:"><code>http3 { expert { connectionIdLength; dispatcher } }</code>, <code>observability { }</code></td>
+<td data-label="Ktor server:"><code>http3 { endpoint { } }</code> (with <code>expert { connectionIdLength; … }</code>), <code>observability { }</code></td>
+<td data-label="EngineMain keys:"><code>kuicksilver.http3.endpoint.*</code></td>
 </tr>
 <tr>
-<td><a href="configuration-low-level.html#low-level"><code>TlsConfig</code></a></td>
-<td><code>tlsConfig(role) { }</code></td>
-<td><code>engine { tls { } }</code>, <code>proxies { tls { } }</code></td>
-<td><code>tls { }</code>, <code>tlsConnector { tls { } }</code></td>
-<td><code>kuicksilver.tls.*</code></td>
+<td data-label="Object:"><a href="configuration-low-level.html#low-level"><code>TlsConfig</code></a></td>
+<td data-label="Kotlin API:"><code>tlsConfig(role) { }</code></td>
+<td data-label="Ktor client:"><code>engine { tls { } }</code>, <code>proxies { tls { } }</code></td>
+<td data-label="Ktor server:"><code>tls { }</code>, <code>tlsConnector { tls { } }</code></td>
+<td data-label="EngineMain keys:"><code>kuicksilver.tls.*</code></td>
 </tr>
 <tr>
-<td><a href="configuration-low-level.html#low-level"><code>Http3Settings</code></a></td>
-<td><code>http3Settings { }</code></td>
-<td><code>engine { http3 { settings { } } }</code></td>
-<td><code>http3 { settings { } }</code></td>
-<td></td>
+<td data-label="Object:"><a href="configuration-low-level.html#low-level"><code>Http3Settings</code></a></td>
+<td data-label="Kotlin API:"><code>http3Settings { }</code></td>
+<td data-label="Ktor client:"><code>engine { http3 { settings { } } }</code></td>
+<td data-label="Ktor server:"><code>http3 { settings { } }</code></td>
+<td data-label="EngineMain keys:"></td>
 </tr>
 <tr>
-<td><a href="configuration-low-level.html#low-level"><code>Http2Settings</code></a></td>
-<td><code>http2Settings { }</code></td>
-<td><code>engine { http2 { settings { } } }</code></td>
-<td><code>http2 { settings { } }</code></td>
-<td></td>
+<td data-label="Object:"><a href="configuration-low-level.html#low-level"><code>Http2Settings</code></a></td>
+<td data-label="Kotlin API:"><code>http2Settings { }</code></td>
+<td data-label="Ktor client:"><code>engine { http2 { settings { } } }</code></td>
+<td data-label="Ktor server:"><code>http2 { settings { } }</code></td>
+<td data-label="EngineMain keys:"></td>
 </tr>
 </tbody>
 </table>
 <h2 id="parts-of-this-page">The parts of this page</h2>
 <ul class="parts" data-anchors="{&quot;applicationconf-keys&quot;:&quot;configuration-migrating.html&quot;,&quot;capsuleconfig--&quot;:&quot;configuration-low-level.html&quot;,&quot;configure--&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--http1---&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--http2---&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--http3---&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--http3--earlydata----&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--http3--endpoint----&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--http3--endpoint--expert-----&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--http3--webtransport----&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--observability---&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--plainconnector---&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--tcp---&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--tls---&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--tlsconnector---&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--tlsconnector--proxyprotocol----&quot;:&quot;configuration-ktor.html&quot;,&quot;configure--websockets---&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--http1---&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--http2---&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--http3---&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--http3--earlydata----&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--http3--expert----&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--http3--stall----&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--http3--webtransport----&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--network---&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--observability---&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--pool---&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--proxies---&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--tls---&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--tls--ech----&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--tls--pins----&quot;:&quot;configuration-ktor.html&quot;,&quot;engine--websockets---&quot;:&quot;configuration-ktor.html&quot;,&quot;fixed-limits&quot;:&quot;configuration-low-level.html&quot;,&quot;hocon-keys&quot;:&quot;configuration-ktor.html&quot;,&quot;http2settings--&quot;:&quot;configuration-low-level.html&quot;,&quot;http2settings--floodlimits---&quot;:&quot;configuration-low-level.html&quot;,&quot;http3settings--&quot;:&quot;configuration-low-level.html&quot;,&quot;http3settings--expert---&quot;:&quot;configuration-low-level.html&quot;,&quot;http3settings--qpack---&quot;:&quot;configuration-low-level.html&quot;,&quot;http3settings--webtransport---&quot;:&quot;configuration-low-level.html&quot;,&quot;identities-and-key-logging&quot;:&quot;configuration-low-level.html&quot;,&quot;kotlin-ktor-client&quot;:&quot;configuration-migrating.html&quot;,&quot;kotlin-ktor-server&quot;:&quot;configuration-migrating.html&quot;,&quot;kotlin-low-level&quot;:&quot;configuration-migrating.html&quot;,&quot;ktor-client&quot;:&quot;configuration-ktor.html&quot;,&quot;ktor-network&quot;:&quot;configuration-low-level.html&quot;,&quot;ktor-server&quot;:&quot;configuration-ktor.html&quot;,&quot;low-level&quot;:&quot;configuration-low-level.html&quot;,&quot;migrating-from-02x&quot;:&quot;configuration-migrating.html&quot;,&quot;other-quic-options&quot;:&quot;configuration-low-level.html&quot;,&quot;quicclientconfigtls---and-quicserverconfigtls--&quot;:&quot;configuration-low-level.html&quot;,&quot;quicconfig--&quot;:&quot;configuration-low-level.html&quot;,&quot;quicconfig--datagrams---&quot;:&quot;configuration-low-level.html&quot;,&quot;quicconfig--expert---&quot;:&quot;configuration-low-level.html&quot;,&quot;quicconfig--flowcontrol---&quot;:&quot;configuration-low-level.html&quot;,&quot;quicconfig--migration---&quot;:&quot;configuration-low-level.html&quot;,&quot;quicconfig--pathmtu---&quot;:&quot;configuration-low-level.html&quot;,&quot;quicendpointconfig--&quot;:&quot;configuration-low-level.html&quot;,&quot;quicendpointconfig--expert---&quot;:&quot;configuration-low-level.html&quot;,&quot;quicendpointconfig--observability---&quot;:&quot;configuration-low-level.html&quot;,&quot;quicendpointconfig--runtime---&quot;:&quot;configuration-low-level.html&quot;,&quot;sessionticketconfig&quot;:&quot;configuration-low-level.html&quot;,&quot;system-properties-and-environment-variables&quot;:&quot;configuration-low-level.html&quot;,&quot;tlsconfigrole--&quot;:&quot;configuration-low-level.html&quot;,&quot;tlsconfigrole--ech---&quot;:&quot;configuration-low-level.html&quot;,&quot;tlsconfigrole--expert---&quot;:&quot;configuration-low-level.html&quot;,&quot;trustconfig&quot;:&quot;configuration-low-level.html&quot;,&quot;udpproxyconfig&quot;:&quot;configuration-low-level.html&quot;}"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a><span id="configure--"></span><span id="configure--http1---"></span><span id="configure--http2---"></span><span id="configure--http3---"></span><span id="configure--http3--earlydata----"></span><span id="configure--http3--endpoint----"></span><span id="configure--http3--endpoint--expert-----"></span><span id="configure--http3--webtransport----"></span><span id="configure--observability---"></span><span id="configure--plainconnector---"></span><span id="configure--tcp---"></span><span id="configure--tls---"></span><span id="configure--tlsconnector---"></span><span id="configure--tlsconnector--proxyprotocol----"></span><span id="configure--websockets---"></span><span id="engine--"></span><span id="engine--http1---"></span><span id="engine--http2---"></span><span id="engine--http3---"></span><span id="engine--http3--earlydata----"></span><span id="engine--http3--expert----"></span><span id="engine--http3--stall----"></span><span id="engine--http3--webtransport----"></span><span id="engine--network---"></span><span id="engine--observability---"></span><span id="engine--pool---"></span><span id="engine--proxies---"></span><span id="engine--tls---"></span><span id="engine--tls--ech----"></span><span id="engine--tls--pins----"></span><span id="engine--websockets---"></span><ul><li id="ktor-client"><a href="configuration-ktor.html#ktor-client">Ktor client</a></li><li id="ktor-server"><a href="configuration-ktor.html#ktor-server">Ktor server</a></li><li id="hocon-keys"><a href="configuration-ktor.html#hocon-keys">HOCON keys</a></li></ul></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a><span id="capsuleconfig--"></span><span id="http2settings--"></span><span id="http2settings--floodlimits---"></span><span id="http3settings--"></span><span id="http3settings--expert---"></span><span id="http3settings--qpack---"></span><span id="http3settings--webtransport---"></span><span id="identities-and-key-logging"></span><span id="ktor-network"></span><span id="other-quic-options"></span><span id="quicclientconfigtls---and-quicserverconfigtls--"></span><span id="quicconfig--"></span><span id="quicconfig--datagrams---"></span><span id="quicconfig--expert---"></span><span id="quicconfig--flowcontrol---"></span><span id="quicconfig--migration---"></span><span id="quicconfig--pathmtu---"></span><span id="quicendpointconfig--"></span><span id="quicendpointconfig--expert---"></span><span id="quicendpointconfig--observability---"></span><span id="quicendpointconfig--runtime---"></span><span id="sessionticketconfig"></span><span id="tlsconfigrole--"></span><span id="tlsconfigrole--ech---"></span><span id="tlsconfigrole--expert---"></span><span id="trustconfig"></span><span id="udpproxyconfig"></span><ul><li id="low-level"><a href="configuration-low-level.html#low-level">Low level</a></li><li id="system-properties-and-environment-variables"><a href="configuration-low-level.html#system-properties-and-environment-variables">System properties and environment variables</a></li><li id="fixed-limits"><a href="configuration-low-level.html#fixed-limits">Fixed limits</a></li></ul></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a><span id="applicationconf-keys"></span><span id="kotlin-ktor-client"></span><span id="kotlin-ktor-server"></span><span id="kotlin-low-level"></span><ul><li id="migrating-from-02x"><a href="configuration-migrating.html#migrating-from-02x">Migrating from 0.2.x</a></li></ul></li></ul>
 
-<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="building.html"><span>Previous</span>Building from source</a><a rel="next" href="configuration-ktor.html"><span>Next</span>Configuring the Ktor client and server</a></nav>
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="migrating-from-okhttp.html"><span>Previous</span>Migrating from OkHttp and Retrofit</a><a rel="next" href="configuration-ktor.html"><span>Next</span>Configuring the Ktor client and server</a></nav>
 </main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#first-screen">First screen</a></li><li class="h3"><a href="#first-screen-ktor-client">First screen: Ktor client</a></li><li class="h3"><a href="#first-screen-ktor-server">First screen: Ktor server</a></li><li class="h2"><a href="#which-setting-controls-what">Which setting controls what</a></li><li class="h2"><a href="#where-each-option-is-set">Where each option is set</a></li><li class="h2"><a href="#parts-of-this-page">The parts of this page</a></li></ul></nav></aside></div>
 <script>
 (function () {
@@ -547,6 +614,7 @@ same server from <code>application.conf</code>: <a href="configuration-ktor.html
     } catch (e) {}
   }
   if (navigator.clipboard) each("main pre", function (pre) {
+    if (pre.querySelector(".language-text")) return;   // what a command prints
     var wrap = d.createElement("div"), btn = d.createElement("button");
     wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
     btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
@@ -557,6 +625,7 @@ same server from <code>application.conf</code>: <a href="configuration-ktor.html
       });
     });
     wrap.appendChild(btn);
+    if (pre.scrollWidth <= pre.clientWidth) wrap.classList.add("fits");   // no long line it could cover
   });
   each("main h2[id], main h3[id]", function (h) {
     if (h.querySelector(".anchor")) return;
@@ -571,6 +640,13 @@ same server from <code>application.conf</code>: <a href="configuration-ktor.html
     side.open = !narrow.matches;
     var follow = function (e) { side.open = !e.matches; };
     if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.documentElement.classList.add("ready");
+  // the sidebar scrolls by itself: the current page's entry into view, when it is below or above what is visible
+  var nav = d.querySelector("nav.pages"), here = nav && nav.querySelector("[aria-current]");
+  if (here && nav.scrollHeight > nav.clientHeight) {
+    var at = here.getBoundingClientRect(), top = nav.getBoundingClientRect().top;
+    if (at.top < top || at.bottom > window.innerHeight) nav.scrollTop += at.top - top - window.innerHeight / 3;
   }
   d.addEventListener("click", function (e) {
     each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
@@ -635,13 +711,19 @@ same server from <code>application.conf</code>: <a href="configuration-ktor.html
   var index = null, loading = false;
   box.hidden = false;
   function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function message(text) {
+    var p = d.createElement("p"); p.textContent = text; out.textContent = ""; out.appendChild(p); show(true);
+  }
   function load() {
     if (index || loading) return;
     loading = true;
     var s = d.createElement("script");
     s.src = box.getAttribute("data-index");
     s.onload = function () { index = window.kslSearchIndex || []; run(); };
-    s.onerror = function () { index = []; run(); };
+    s.onerror = function () {   // not "No results": nothing was searched; the next key tries again
+      loading = false; s.remove();
+      if (input.value.trim()) message(say("searchfailed", "The search did not load."));
+    };
     d.head.appendChild(s);
   }
   function score(terms, strong, weak, extra) {
@@ -661,20 +743,21 @@ same server from <code>application.conf</code>: <a href="configuration-ktor.html
       // the inline code of each section (exception names, messages, options): found in its section, weakly
       var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
       var all = Object.keys(k).map(code).join(" ");
-      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
-      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
+      // p.a: the line of nav.toml that says what the page is about ("What changed in each release.")
+      var about = (p.a || "").toLowerCase();
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all,
+        function (w) { return about.indexOf(w) >= 0 || hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
       p.h.forEach(function (h, j) {
         var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
-        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; }
       });
-      // the page itself only when its title has every term and no section heading has them all, or no section
-      // matched: one page is listed once (a section hit leads into it already)
-      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      // the page itself when its title has every term, before any section ("android": the Android page), or when no
+      // section matched (a section hit leads into the page already)
+      if (s && (!sections || every(t))) hits.push({ s: s + (every(t) ? 10.5 : 0.5), u: p.u, t: p.t, sub: "" });
     });
     hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
-    if (!hits.length) {
-      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
-    }
+    if (!hits.length) return message(say("noresults", "No results"));
     var ul = d.createElement("ul");
     hits.slice(0, 12).forEach(function (h) {
       var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");

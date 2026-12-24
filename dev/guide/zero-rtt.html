@@ -5,12 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>0-RTT - Kuicksilver 0.3.0-SNAPSHOT</title>
 <meta name="robots" content="noindex">
+<link rel="alternate" type="text/markdown" href="zero-rtt.md">
+<script>document.documentElement.className = "js" + (navigator.clipboard ? " clip" : "");</script>
 <style>
-:root { --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa; --link: #0969da; --hi: #ddf4ff;
-  --k: #cf222e; --s: #0a3069; --c: #6e7781; --n: #0550ae; --a: #8250df; --p: #953800; --v: #116329; --t: #116329; }
+:root { --bg: #ffffff; --fg: #1b1f23; --muted: #59626b; --line: #d6dbe0; --code: #f4f6f7; --link: #005c87; --hi: #e9eef1;
+  --k: #1b1f23; --s: #005c87; --c: #59626b; --n: #005c87; --a: #59626b; --p: #1b1f23; --v: #005c87; --t: #1b1f23; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --link: #4493f8; --hi: #12263f;
-    --k: #ff7b72; --s: #a5d6ff; --c: #9198a1; --n: #79c0ff; --a: #d2a8ff; --p: #ffa657; --v: #7ee787; --t: #7ee787; }
+  :root { --bg: #14171a; --fg: #e3e7ea; --muted: #9aa4ad; --line: #353c43; --code: #1d2226; --link: #72bfe4; --hi: #283037;
+    --k: #e3e7ea; --s: #72bfe4; --c: #9aa4ad; --n: #72bfe4; --a: #9aa4ad; --p: #e3e7ea; --v: #72bfe4; --t: #e3e7ea; }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -21,13 +23,16 @@ a { color: var(--link); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .skip { position: absolute; left: -9999px; top: 8px; z-index: 30; background: var(--bg); padding: 8px 12px; border: 2px solid var(--link); }
 .skip:focus { left: 16px; }
-header { border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; }
+/* one grid for every page: the header, the sidebar (on the landing page the section headings) and the text start at the same
+   x, also in a window wider than the page */
+header { border-bottom: 1px solid var(--line); padding: 10px max(24px, calc((100% - 1440px) / 2 + 24px)); display: flex;
+  gap: 8px 20px; flex-wrap: wrap; align-items: center; }
 header .name { font-weight: 600; font-size: 18px; color: var(--fg); text-decoration: none; }
-header .version, details.versions summary { color: var(--muted); font-size: 14px; border: 1px solid var(--line);
-  border-radius: 6px; padding: 1px 8px; }
+header .version, details.versions summary { color: var(--muted); font-size: 14px; }
 header nav.site { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-header nav.site a { text-decoration: none; }
-header nav.site a[aria-current] { color: var(--fg); font-weight: 600; }
+header nav.site a { color: var(--fg); text-decoration: none; }
+header nav.site a:hover { color: var(--link); text-decoration: underline; }
+header nav.site a[aria-current] { font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
 details.versions { position: relative; }
 details.versions summary { cursor: pointer; }
 details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 70vh;
@@ -35,20 +40,18 @@ details.versions ul { position: absolute; z-index: 20; top: calc(100% + 4px); le
   border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 details.versions li a { display: flex; gap: 8px; align-items: center; padding: 4px 12px; text-decoration: none; }
 details.versions li a[aria-current] { background: var(--hi); font-weight: 600; }
-details.versions li.group .group-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase;
-  letter-spacing: .04em; padding: 6px 12px 2px; }
+details.versions li.group .group-label { display: block; color: var(--muted); font-size: 13px; padding: 6px 12px 2px; }
 details.versions ul ul { position: static; min-width: 0; max-height: none; overflow: visible; padding: 0; border: 0;
   border-radius: 0; box-shadow: none; }
-details.versions summary .badge, details.versions summary .devof { font-size: 12px; margin-left: 4px; }
+details.versions summary .badge { display: none; }
+details.versions summary .devof { margin-left: 4px; }
 header a.newer { font-size: 13px; border: 1px solid #d4a72c; border-radius: 6px; padding: 1px 8px; text-decoration: none; }
 details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
-.badge { font-size: 12px; line-height: 1.5; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; white-space: nowrap; }
-.badge.final { color: #1a7f37; } .badge.prerelease { color: #9a6700; } .badge.dev { color: #8250df; }
-.badge.snapshot { color: var(--muted); } .badge.latest { color: var(--link); }
-@media (prefers-color-scheme: dark) { .badge.final { color: #3fb950; } .badge.prerelease { color: #d29922; } .badge.dev { color: #bc8cff; } }
+.badge { font-size: 14px; color: var(--muted); white-space: nowrap; }
+.badge:has(+ .badge)::after { content: ","; } td .badge { font-size: inherit; color: inherit; }
 .search { position: relative; margin-left: auto; }
 .search input { font: inherit; font-size: 14px; width: 240px; max-width: 100%; padding: 4px 8px; color: var(--fg);
-  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  background: var(--bg); border: 1px solid var(--muted); border-radius: 4px; }
 .results { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); width: min(480px, 92vw); max-height: 70vh;
   overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 .results ul { list-style: none; margin: 0; padding: 4px 0; }
@@ -57,10 +60,15 @@ details.versions li.all { border-top: 1px solid var(--line); margin-top: 4px; pa
 .results .sub { display: block; color: var(--muted); font-size: 90%; }
 .results p { margin: 0; padding: 8px 12px; color: var(--muted); }
 .layout { display: flex; max-width: 1440px; margin: 0 auto; }
-nav.pages { flex: 0 0 250px; padding: 16px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
+nav.pages { flex: 0 0 250px; padding: 16px 16px 120px; border-right: 1px solid var(--line); position: sticky; top: 0; align-self: flex-start;
   max-height: 100vh; overflow: auto; font-size: 15px; }
 nav.pages summary { display: none; }
 nav.pages details:not([open]) > summary { display: list-item; cursor: pointer; font-weight: 600; }
+/* closed in the page: a phone without the script gets the button, not the whole list above the text. A wide window shows the
+   list all the same (without ::details-content in the browser: the button, or the script opens it) */
+@supports selector(::details-content) { @media (min-width: 761px) {
+  nav.pages details:not([open]) > summary { display: none; }
+  nav.pages details::details-content { content-visibility: visible; } } }
 nav.pages ul { list-style: none; padding: 0; margin: 0; }
 nav.pages ul.sub { margin-left: 12px; border-left: 1px solid var(--line); font-size: 0.95em; }
 .part-of { color: var(--muted); font-size: 0.9em; margin-bottom: -8px; }
@@ -68,12 +76,31 @@ p.first a { font-weight: 600; }
 nav.parts-short p { background: var(--code); border-left: 3px solid var(--link); padding: 6px 10px; border-radius: 0 6px 6px 0; }
 ul.parts > li { margin-bottom: 8px; } ul.parts > li > a { font-weight: 600; } ul.parts ul { margin-top: 2px; }
 nav.pages li { margin: 2px 0; }
-nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a { display: block; padding: 2px 8px; border-radius: 4px; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+nav.pages a:hover { color: var(--link); }
 nav.pages a[aria-current], nav.pages .current a { background: var(--hi); color: var(--fg); font-weight: 600; }
-nav.pages .group { display: block; margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em;
-  text-transform: uppercase; color: var(--muted); }
-main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; }
-main.landing { max-width: 960px; margin: 0 auto; }
+nav.pages .group { display: block; margin: 20px 0 4px; padding: 0 8px; font-size: 14px; font-weight: 600; }
+main { flex: 1 1 auto; min-width: 0; padding: 16px 32px 48px; overflow-wrap: break-word; container-type: inline-size; }
+/* a line of text stays readable whatever the window: tables alone take the whole column */
+main > :is(h1, h2, h3, h4, p, ul, ol, dl, pre, blockquote, .codeblock, .pager) { max-width: 760px; }
+/* the landing page: a row per section, its heading where the guide has its sidebar */
+main.landing { max-width: 1440px; margin: 0 auto; padding: 0 24px 64px; }
+main.landing > section { display: grid; grid-template-columns: 226px minmax(0, 760px); gap: 0 32px; max-width: none;
+  padding: 32px 0; border-top: 1px solid var(--line); }
+main.landing > section:first-child { border-top: 0; padding-top: 48px; }
+main.landing > section > div { grid-column: 2; }
+main.landing > section > div > :first-child { margin-top: 0; } main.landing > section > div > :last-child { margin-bottom: 0; }
+main.landing h1 { font-size: 30px; line-height: 1.3; letter-spacing: -.01em; }
+main.landing h2 { font-size: 18px; line-height: 26px; margin: 0; }
+main.landing table { display: table; width: 100%; } main.landing th, main.landing td { border: 0; border-bottom: 1px solid var(--line); padding: 8px 16px 8px 0; }
+main.landing tr > :last-child { padding-right: 0; } main.landing tbody tr:last-child > * { border-bottom: 0; }
+main.landing thead th { color: var(--muted); font-size: 14px; font-weight: 400; padding-top: 0; }
+main.landing dd code { background: none; padding: 0; }
+p.note { color: var(--muted); }
+dl.links { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px 16px; margin: 16px 0 0; }
+dl.links.wide { grid-template-columns: 260px minmax(0, 1fr); } dl.links dt { font-weight: 600; } dl.links dd { margin: 0; }
+nav.lang { display: flex; gap: 12px; font-size: 14px; }
+nav.lang a[aria-current] { color: var(--fg); text-decoration: none; }
 aside.toc { flex: 0 0 230px; padding: 24px 16px; position: sticky; top: 0; align-self: flex-start; max-height: 100vh;
   overflow: auto; font-size: 14px; }
 aside.toc .title { font-weight: 600; margin: 0 0 8px; }
@@ -88,49 +115,80 @@ pre code { font-size: inherit; }
 .codeblock { position: relative; }
 .copy { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 12px; line-height: 1.5; padding: 2px 8px; color: var(--muted); background: var(--bg);
   border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
-.codeblock:hover .copy, .copy:focus { opacity: 1; }
-@media (hover: none) { .copy { opacity: 1; } }
-.tok-k { color: var(--k); } .tok-s { color: var(--s); } .tok-c { color: var(--c); font-style: italic; } .tok-n { color: var(--n); }
+.codeblock:hover .copy, .copy:focus, .fits .copy { opacity: 1; }
+/* always visible on a touch screen or a narrow page: in a strip of its own above the code (.clip: HEAD_SCRIPT, so the
+   strip is there from the first paint) */
+@media (hover: none), (max-width: 760px) { .copy { opacity: 1; } .clip main pre:not(:has(> .language-text)) { padding-top: 38px; } }
+/* what a command or program prints: framed, not filled, and nothing to copy */
+pre:has(> .language-text) { background: none; border: 1px solid var(--line); }
+.tok-k { color: var(--k); font-weight: 600; } .tok-s { color: var(--s); } .tok-c { color: var(--c); } .tok-n { color: var(--n); }
 .tok-a { color: var(--a); } .tok-p { color: var(--p); } .tok-v { color: var(--v); } .tok-t { color: var(--t); }
 table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--line); padding: 6px 12px; vertical-align: top; }
 th { text-align: left; }
+/* a table of options (label_cells): the description on a line of its own, across the table, under the option's other columns */
+table.options, table.options :is(thead, tbody) { display: block; }
+table.options tr { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 5fr) 64px 116px 36px; border-bottom: 1px solid var(--line); padding: 8px 0; }
+table.options :is(th, td) { border: 0; padding: 0 12px 0 0; overflow-wrap: anywhere; }
+table.options :is(th, td):last-child { grid-column: 1 / -1; padding: 4px 0 0; }
+table.options td:first-child { font-weight: 600; }
+.lock svg { width: 14px; height: 14px; fill: currentColor; vertical-align: -2px; }
+/* a guide table of three columns or more where the text column is narrow (a phone, a window with the sidebar): a card per
+   row, each cell under the last with its column's name, instead of a table that scrolls sideways */
+@container (max-width: 720px) {
+  table.cards, table.cards tbody, table.cards tr, table.cards td { display: block; }
+  table.cards { overflow: visible; }
+  table.cards thead { display: none; }
+  table.cards tr { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 12px; padding: 8px 12px; }
+  table.cards td { border: 0; padding: 2px 0; overflow-wrap: anywhere; }
+  table.cards td:empty { display: none; }
+  table.cards td[data-label]::before { content: attr(data-label) " "; color: var(--muted); }
+  table.cards td:first-child { font-weight: 600; }
+  table.cards td:first-child::before { content: none; }
+  table.cards td .lock .sr { position: static; width: auto; height: auto; clip: auto; margin-left: 4px; }
+}
 th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
-th button.sort::after { content: " ↕"; color: var(--muted); font-weight: 400; }
-th[aria-sort=ascending] button.sort::after { content: " ↑"; } th[aria-sort=descending] button.sort::after { content: " ↓"; }
+th button.sort::after { content: ""; display: inline-block; width: 8px; height: 12px; margin-left: 6px; vertical-align: -1px; background: var(--muted);
+  clip-path: polygon(50% 0, 100% 42%, 0 42%, 0 58%, 100% 58%, 50% 100%, 0 58%, 0 42%); }   /* up and down: the order a click gives */
+th[aria-sort=ascending] button.sort::after { background: currentColor; clip-path: polygon(50% 0, 100% 42%, 0 42%); }
+th[aria-sort=descending] button.sort::after { background: currentColor; clip-path: polygon(0 58%, 100% 58%, 50% 100%); }
 p.filter input { font: inherit; font-size: 14px; padding: 2px 8px; color: var(--fg); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
 blockquote { margin: 0; padding: 0 16px; color: var(--muted); border-left: 4px solid var(--line); }
 li.task { list-style: none; }
 h1, h2, h3 { line-height: 1.25; }
-h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+h1 { font-size: 32px; letter-spacing: -.01em; } h2 { font-size: 22px; margin: 44px 0 12px; } h3 { font-size: 18px; margin: 32px 0 8px; }
 .anchor { margin-left: 6px; color: var(--muted); text-decoration: none; opacity: 0; }
 h2:hover .anchor, h3:hover .anchor, h4:hover .anchor, .anchor:focus { opacity: 1; }
 nav.pager { display: flex; gap: 16px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); }
-nav.pager a { flex: 1 1 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+nav.pager a { flex: 1 1 0; text-decoration: none; overflow-wrap: anywhere; }
 nav.pager a span { display: block; font-size: 12px; color: var(--muted); }
 nav.pager a[rel=next] { text-align: right; margin-left: auto; }
-.pitch { font-size: 20px; color: var(--muted); }
-.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
-.button { display: inline-block; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
-.button.primary { background: var(--link); border-color: var(--link); color: var(--bg); }
-header nav.lang { display: flex; gap: 12px; font-size: 14px; }
-header nav.lang a[aria-current] { font-weight: 600; color: var(--fg); text-decoration: none; }
-p.note { color: var(--muted); }
-.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px 16px; }
-@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } }
+.snapshot { background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c; padding: 8px max(24px, calc((100% - 1440px) / 2 + 24px)); }
+@media (prefers-color-scheme: dark) { .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } .snapshot a { color: #79c0ff; } }
 @media (max-width: 1100px) { aside.toc { display: none; } }
 @media (max-width: 760px) { .layout { display: block; }
-  nav.pages { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.pages { position: static; max-height: none; padding-bottom: 16px; border-right: 0; border-bottom: 1px solid var(--line); }
   nav.pages summary { display: list-item; cursor: pointer; font-weight: 600; }
-  main { padding: 16px; } .search { margin-left: 0; width: 100%; } .search input { width: 100%; } }
+  header, .snapshot { padding-left: 16px; padding-right: 16px; } main { padding: 16px; } h1, main.landing h1 { font-size: 26px; }
+  main.landing { padding: 0 16px 48px; } main.landing > section, main.landing > section:first-child { display: block; padding: 24px 0; }
+  main.landing h2 { font-size: 20px; margin-bottom: 12px; }
+  :lang(en) main.landing pre { white-space: pre-wrap; overflow-wrap: anywhere; }   /* the version is in the first line: in view */
+  main.landing :is(table, tbody, tr, tbody th, td) { display: block; } main.landing thead { display: none; }
+  main.landing tr { padding: 10px 0; border-bottom: 1px solid var(--line); } main.landing tr:last-child { border: 0; padding-bottom: 0; }
+  main.landing tbody :is(th, td) { border: 0; padding: 0; }
+  dl.links { display: block; } dl.links dd { margin-bottom: 12px; } dl.links dd:last-child { margin-bottom: 0; }
+  .search { margin-left: 0; width: 100%; } .search input { width: 100%; }
+  .js:not(.ready) nav.pages details > :not(summary) { display: none; } }   /* as the script leaves it: nothing jumps */
+.js .search[hidden] { display: block !important; visibility: hidden; }   /* its place, until the script shows it */
+details.versions .missing { color: var(--muted); font-size: 12px; }
 </style>
 </head>
-<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-anchor="Link to this section">
+<body data-copy="Copy" data-copied="Copied" data-noresults="No results" data-searchfailed="The search did not load. Reload the page, or type again to retry." data-anchor="Link to this section">
 <a class="skip" href="#content">Skip to content</a>
-<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>c156397</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/zero-rtt.html" aria-current="true"><span>dev</span><span class="devof">main at <code>c156397</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/guide/zero-rtt.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API reference</a><!--ksl:verify--><a href="../verify/index.html">How we verify</a><!--/ksl:verify--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
-<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/c156397a0b1720b0bef800a74d8e9862b5d0dc5c" title="c156397a0b1720b0bef800a74d8e9862b5d0dc5c"><code>c156397a0b17</code></a> (2026-12-21T07:57:40Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
-<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar" open><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Getting started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="ktor.html">Ktor engines</a></li><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li><li><a href="deployment.html">Deploying the HTTP/3 server</a></li></ul><span class="group" id="navgroup-4">Protocols</span><ul aria-labelledby="navgroup-4"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html" aria-current="page">0-RTT</a></li></ul><span class="group" id="navgroup-5">Operations and platforms</span><ul aria-labelledby="navgroup-5"><li><a href="observability.html">Observability and diagnostics</a></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li><li><a href="troubleshooting-reference.html">Exceptions, Ktor engines and key logging</a></li></ul></li><li><a href="platforms.html">Platforms</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li><li><a href="building.html">Building from source</a></li></ul><span class="group" id="navgroup-6">Reference</span><ul aria-labelledby="navgroup-6"><li><a href="configuration.html">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="glossary.html">Glossary</a></li></ul></details></nav><main id="content">
+<header><a class="name" href="../../index.html">Kuicksilver</a><!--ksl:versions--><details class="versions"><summary><span class="sr">Version </span>dev <span class="devof">main at <code>d12cd62</code></span></summary><ul><li class="group"><span class="group-label" aria-hidden="true">Development builds</span><ul role="group" aria-label="Development builds"><li><a href="../../dev/guide/zero-rtt.html" aria-current="true"><span>dev</span><span class="devof">main at <code>d12cd62</code></span></a></li></ul></li><li class="group"><span class="group-label" aria-hidden="true">Newest prerelease</span><ul role="group" aria-label="Newest prerelease"><li><a href="../../0.3.0-rc1/guide/zero-rtt.html"><span>0.3.0-rc1</span><span class="badge prerelease">prerelease</span> <span class="badge latest">latest</span></a></li></ul></li><li class="all"><a href="../../index.html">All versions</a></li></ul></details><!--/ksl:versions--><nav class="site" aria-label="Site"><!--ksl:start--><a href="../guide/quickstart.html">Get started</a><!--/ksl:start--><a href="../guide/index.html" aria-current="true">Guide</a><a href="../api/index.html">API</a><!--ksl:verify--><a href="../verify/index.html">Verification</a><!--/ksl:verify--><!--ksl:changelog--><a href="../guide/changelog.html">Changelog</a><!--/ksl:changelog--><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav><div class="search" id="ksl-search" role="search" data-index="../search-index.js" data-root="../" hidden><label class="sr" for="ksl-q">Search the guide</label><input id="ksl-q" type="search" placeholder="Search the guide" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="ksl-results" aria-expanded="false"><div id="ksl-results" class="results" hidden></div></div></header>
+<div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/d12cd624947b494e5098fbbab9dae5378a954622" title="d12cd624947b494e5098fbbab9dae5378a954622"><code>d12cd624947b</code></a> (2026-12-23T19:19:32Z), not a release. Releases: <a href="../../index.html">all versions</a>.</div>
+<div class="layout"><nav class="pages" aria-label="Guide pages"><details class="sidebar"><summary>Guide pages</summary><ul><li><a href="index.html">Overview</a></li></ul><span class="group" id="navgroup-1">Get started</span><ul aria-labelledby="navgroup-1"><li><a href="quickstart.html">Quickstart</a></li><li><a href="install.html">Install</a></li><li><a href="modules.html">Which module</a></li><li><a href="samples.html">Samples</a></li><li><a href="stability.html">Status and stability</a></li></ul><span class="group" id="navgroup-2">Ktor client</span><ul aria-labelledby="navgroup-2"><li><a href="ktor.html">Ktor engines</a></li><li><a href="client.html">Ktor client engine</a></li><li><a href="client-http3.html">HTTP/3 in the Ktor client</a></li><li><a href="client-proxies.html">Proxies in the Ktor client</a></li></ul><span class="group" id="navgroup-3">Ktor server</span><ul aria-labelledby="navgroup-3"><li><a href="server.html">Ktor server engine</a></li><li><a href="server-config-file.html">Configuration file (EngineMain)</a></li><li><a href="server-proxies.html">Behind a proxy or load balancer</a></li></ul><span class="group" id="navgroup-4">Platforms</span><ul aria-labelledby="navgroup-4"><li><a href="platforms.html">Platforms</a></li><li><a href="android.html">Kuicksilver on Android</a></li><li><a href="ios.html">Kuicksilver on iOS</a></li><li><a href="app-store.html">Publishing an app that uses Kuicksilver (App Store, Mac App Store, notarized macOS)</a></li></ul><span class="group" id="navgroup-5">Protocols</span><ul aria-labelledby="navgroup-5"><li><a href="realtime.html">WebSockets, server-sent events, WebTransport and priorities</a></li><li><a href="http3.html">HTTP/3 with Kuicksilver</a></li><li><a href="quic.html">QUIC with Kuicksilver</a><ul class="sub"><li><a href="quic-connections.html">QUIC connections and streams</a></li><li><a href="quic-transport.html">QUIC transport: congestion, paths and resets</a></li><li><a href="quic-servers.html">QUIC servers: ports, load balancers and limits</a></li><li><a href="quic-extensions.html">QUIC reliable reset and datagrams</a></li><li><a href="quic-operations.html">QUIC testing, errors, shutdown and qlog</a></li></ul></li><li><a href="tls.html">TLS with Kuicksilver</a></li><li><a href="engine-tls.html">TLS in the Ktor engines</a></li><li><a href="zero-rtt.html" aria-current="page">0-RTT</a></li></ul><span class="group" id="navgroup-6">Operations</span><ul aria-labelledby="navgroup-6"><li><a href="deployment.html">Deploying the HTTP/3 server</a></li><li><a href="observability.html">Observability and diagnostics</a></li></ul><span class="group" id="navgroup-7">Migrating</span><ul aria-labelledby="navgroup-7"><li><a href="migrating-ktor-engines.html">Migrating from another Ktor engine</a></li><li><a href="migrating-from-okhttp.html">Migrating from OkHttp and Retrofit</a></li></ul><span class="group" id="navgroup-8">Reference</span><ul aria-labelledby="navgroup-8"><li><a href="configuration.html">Configuration reference</a><ul class="sub"><li><a href="configuration-ktor.html">Configuring the Ktor client and server</a></li><li><a href="configuration-low-level.html">Low-level options, properties and fixed limits</a></li><li><a href="configuration-migrating.html">Migrating the configuration from 0.2.x</a></li></ul></li><li><a href="troubleshooting.html">Troubleshooting</a><ul class="sub"><li><a href="troubleshooting-connections.html">Troubleshooting connections</a></li><li><a href="troubleshooting-platforms.html">Troubleshooting platforms and the native library</a></li><li><a href="troubleshooting-reference.html">Exceptions, Ktor engines and key logging</a></li></ul></li><li><a href="glossary.html">Glossary</a></li><li><a href="building.html">Building from source</a></li><li><a href="changelog.html">Changelog</a></li><li><a href="../rfc/index.html">RFC compliance</a></li></ul></details></nav><main id="content">
 <h1 id="0-rtt">0-RTT</h1>
 <p><strong>What this page is for.</strong> Everything an application needs to decide whether to turn on 0-RTT, turn it on in the Ktor
 client and server engines, and check that it works. It is the one page about 0-RTT; the QUIC and HTTP/3 guides only
@@ -139,8 +197,8 @@ name their own switches (<a href="#without-ktor">Without Ktor</a>).</p>
 <ul>
 <li>Words such as origin, alternative, route or race: the <a href="glossary.html">glossary</a>.</li>
 <li>0-RTT is experimental (<code>@ExperimentalKuicksilverApi</code>): the code on this page needs
-<code>@file:OptIn(ExperimentalKuicksilverApi::class)</code> (<a href="https://github.com/kuicksilver/kuicksilver/blob/c156397a0b1720b0bef800a74d8e9862b5d0dc5c/docs/stability.md#stability-levels">stability</a>). The design is in
-<a href="https://github.com/kuicksilver/kuicksilver/blob/c156397a0b1720b0bef800a74d8e9862b5d0dc5c/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>.</li>
+<code>@file:OptIn(ExperimentalKuicksilverApi::class)</code> (<a href="stability.html#stability-levels">stability</a>). The design is in
+<a href="https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/adr/0015-0rtt-implementation.md">ADR-0015</a>.</li>
 <li>It exists only over HTTP/3 (QUIC). HTTP/2 and HTTP/1.1 over TCP never send or accept early data.</li>
 </ul>
 <h2 id="what-it-buys-and-what-it-costs">What it buys and what it costs <a class="anchor" href="#what-it-buys-and-what-it-costs" aria-label="Link to this section">#</a></h2>
@@ -244,9 +302,10 @@ policy instead of turning 0-RTT off, and check <code>receivedEarly</code> in han
 <h3 id="behind-a-gateway">Behind a gateway <a class="anchor" href="#behind-a-gateway" aria-label="Link to this section">#</a></h3>
 <p>A CDN or reverse proxy that forwards a request it received in early data marks it <code>Early-Data: 1</code> (RFC 8470 section
 5.1), and such a request may be a replay whatever the state of the connection it arrives on. This holds with or
-without <code>earlyData { enabled }</code>: over HTTP/1.1 and HTTP/3 the engine sets <code>call.request.receivedEarly</code> for it and
-answers <code>425 Too Early</code> to any such request the policy does not call replayable (over HTTP/1.1: anything but GET, HEAD
-and OPTIONS), without running the handler; the gateway forwards the 425 and its client retries after its handshake.
+without <code>earlyData { enabled }</code>: over HTTP/1.1, HTTP/2 and HTTP/3 the engine sets <code>call.request.receivedEarly</code> for it and
+answers <code>425 Too Early</code> to any such request your <code>earlyData { policy }</code> does not call replayable (GET, HEAD and OPTIONS
+are by default), without running the handler; the gateway forwards the 425 and its client retries after its handshake.
+The policy sees the same request over every protocol: method, scheme, authority, path and fields.
 Gate side effects on <code>receivedEarly</code>, not on the TLS state of your own connection.</p>
 <h3 id="how-the-server-limits-replays">How the server limits replays <a class="anchor" href="#how-the-server-limits-replays" aria-label="Link to this section">#</a></h3>
 <p>A replay can only repeat requests the policy runs early, and the server also limits how often and where:</p>
@@ -271,7 +330,7 @@ sent to another instance gets no 0-RTT. With ticket keys shared between processe
 <code>tls { sessionTickets }</code> of the Ktor server engine or in a <code>TlsConfig</code> of the QUIC API), or a server restarted
 within the 10-second window with the same keys, a replayed flight can be accepted once per process: a replayable
 request may then run once more on each. Keep that in mind before calling a request replayable on a multi-instance
-deployment (<a href="https://github.com/kuicksilver/kuicksilver/blob/c156397a0b1720b0bef800a74d8e9862b5d0dc5c/docs/spec/threat-model.md#38-0-rtt-and-replay">threat model 3.8</a>).</p>
+deployment (<a href="https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/threat-model.md#38-0-rtt-and-replay">threat model 3.8</a>).</p>
 <h2 id="check-that-it-works">Check that it works <a class="anchor" href="#check-that-it-works" aria-label="Link to this section">#</a></h2>
 <p>On the client, a connection listener hears the outcome of every connection that tried 0-RTT:</p>
 <pre><code class="language-kotlin"><span class="tok-a">@file:OptIn</span>(ExperimentalKuicksilverApi::<span class="tok-k">class</span>)   <span class="tok-c">// experimental API (at the top of the file)</span>
@@ -290,7 +349,7 @@ When it never happens, or is rejected: <a href="troubleshooting-connections.html
 <h2 id="without-ktor">Without Ktor <a class="anchor" href="#without-ktor" aria-label="Link to this section">#</a></h2>
 <p>The same feature under the names of the lower layers; the rules above (replay, what must not run early, the server's
 limits) are the same:</p>
-<table>
+<table class="cards">
 <thead>
 <tr>
 <th>Layer</th>
@@ -301,27 +360,27 @@ limits) are the same:</p>
 </thead>
 <tbody>
 <tr>
-<td>Ktor engines</td>
-<td><code>engine { http3 { earlyData { enabled = true } } }</code></td>
-<td><code>http3 { earlyData { enabled = true; policy } }</code></td>
-<td>this page</td>
+<td data-label="Layer:">Ktor engines</td>
+<td data-label="Client:"><code>engine { http3 { earlyData { enabled = true } } }</code></td>
+<td data-label="Server:"><code>http3 { earlyData { enabled = true; policy } }</code></td>
+<td data-label="Guide:">this page</td>
 </tr>
 <tr>
-<td>HTTP/3 API</td>
-<td><code>Http3Endpoint.connectEarly</code>, a request with <code>allowEarlyData = true</code></td>
-<td><code>quicServerConfig(tls) { acceptEarlyData = true }</code>, <code>Http3Settings.earlyData</code> (the policy)</td>
-<td><a href="http3.html#0-rtt-opt-in-experimental">HTTP/3: 0-RTT</a></td>
+<td data-label="Layer:">HTTP/3 API</td>
+<td data-label="Client:"><code>Http3Endpoint.connectEarly</code>, a request with <code>allowEarlyData = true</code></td>
+<td data-label="Server:"><code>quicServerConfig(tls) { acceptEarlyData = true }</code>, <code>Http3Settings.earlyData</code> (the policy)</td>
+<td data-label="Guide:"><a href="http3.html#0-rtt-opt-in-experimental">HTTP/3: 0-RTT</a></td>
 </tr>
 <tr>
-<td>QUIC API</td>
-<td><code>quicClientConfig(tls) { earlyData = EarlyDataState.Allowed }</code>, <code>QuicEndpoint.connectEarly</code></td>
-<td><code>quicServerConfig(tls) { acceptEarlyData = true }</code></td>
-<td><a href="quic-connections.html#0-rtt-opt-in-experimental">QUIC: 0-RTT</a></td>
+<td data-label="Layer:">QUIC API</td>
+<td data-label="Client:"><code>quicClientConfig(tls) { earlyData = EarlyDataState.Allowed }</code>, <code>QuicEndpoint.connectEarly</code></td>
+<td data-label="Server:"><code>quicServerConfig(tls) { acceptEarlyData = true }</code></td>
+<td data-label="Guide:"><a href="quic-connections.html#0-rtt-opt-in-experimental">QUIC: 0-RTT</a></td>
 </tr>
 </tbody>
 </table>
 
-<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="engine-tls.html"><span>Previous</span>TLS in the Ktor engines</a><a rel="next" href="observability.html"><span>Next</span>Observability and diagnostics</a></nav>
+<nav class="pager" aria-label="Previous and next page"><a rel="prev" href="engine-tls.html"><span>Previous</span>TLS in the Ktor engines</a><a rel="next" href="deployment.html"><span>Next</span>Deploying the HTTP/3 server</a></nav>
 </main><aside class="toc"><nav aria-labelledby="toc-title"><p class="title" id="toc-title">On this page</p><ul><li class="h2"><a href="#what-it-buys-and-what-it-costs">What it buys and what it costs</a></li><li class="h2"><a href="#the-client">The client</a></li><li class="h2"><a href="#the-server">The server</a></li><li class="h3"><a href="#what-must-not-run-early">What must not run early</a></li><li class="h3"><a href="#behind-a-gateway">Behind a gateway</a></li><li class="h3"><a href="#how-the-server-limits-replays">How the server limits replays</a></li><li class="h2"><a href="#check-that-it-works">Check that it works</a></li><li class="h2"><a href="#without-ktor">Without Ktor</a></li></ul></nav></aside></div>
 <script>
 (function () {
@@ -338,6 +397,7 @@ limits) are the same:</p>
     } catch (e) {}
   }
   if (navigator.clipboard) each("main pre", function (pre) {
+    if (pre.querySelector(".language-text")) return;   // what a command prints
     var wrap = d.createElement("div"), btn = d.createElement("button");
     wrap.className = "codeblock"; pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
     btn.type = "button"; btn.className = "copy"; btn.setAttribute("aria-live", "polite"); btn.textContent = say("copy", "Copy");
@@ -348,6 +408,7 @@ limits) are the same:</p>
       });
     });
     wrap.appendChild(btn);
+    if (pre.scrollWidth <= pre.clientWidth) wrap.classList.add("fits");   // no long line it could cover
   });
   each("main h2[id], main h3[id]", function (h) {
     if (h.querySelector(".anchor")) return;
@@ -362,6 +423,13 @@ limits) are the same:</p>
     side.open = !narrow.matches;
     var follow = function (e) { side.open = !e.matches; };
     if (narrow.addEventListener) narrow.addEventListener("change", follow); else if (narrow.addListener) narrow.addListener(follow);
+  }
+  d.documentElement.classList.add("ready");
+  // the sidebar scrolls by itself: the current page's entry into view, when it is below or above what is visible
+  var nav = d.querySelector("nav.pages"), here = nav && nav.querySelector("[aria-current]");
+  if (here && nav.scrollHeight > nav.clientHeight) {
+    var at = here.getBoundingClientRect(), top = nav.getBoundingClientRect().top;
+    if (at.top < top || at.bottom > window.innerHeight) nav.scrollTop += at.top - top - window.innerHeight / 3;
   }
   d.addEventListener("click", function (e) {
     each("details.versions[open]", function (v) { if (!v.contains(e.target)) v.open = false; });
@@ -426,13 +494,19 @@ limits) are the same:</p>
   var index = null, loading = false;
   box.hidden = false;
   function show(on) { out.hidden = !on; input.setAttribute("aria-expanded", on ? "true" : "false"); }
+  function message(text) {
+    var p = d.createElement("p"); p.textContent = text; out.textContent = ""; out.appendChild(p); show(true);
+  }
   function load() {
     if (index || loading) return;
     loading = true;
     var s = d.createElement("script");
     s.src = box.getAttribute("data-index");
     s.onload = function () { index = window.kslSearchIndex || []; run(); };
-    s.onerror = function () { index = []; run(); };
+    s.onerror = function () {   // not "No results": nothing was searched; the next key tries again
+      loading = false; s.remove();
+      if (input.value.trim()) message(say("searchfailed", "The search did not load."));
+    };
     d.head.appendChild(s);
   }
   function score(terms, strong, weak, extra) {
@@ -452,20 +526,21 @@ limits) are the same:</p>
       // the inline code of each section (exception names, messages, options): found in its section, weakly
       var k = p.k || {}, code = function (id) { return (k[id] || "").toLowerCase(); };
       var all = Object.keys(k).map(code).join(" ");
-      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all, function (w) { return hs.some(function (h) { return h.indexOf(w) >= 0; }); });
-      var sections = 0, named = false, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
+      // p.a: the line of nav.toml that says what the page is about ("What changed in each release.")
+      var about = (p.a || "").toLowerCase();
+      var s = score(terms, t, (p.x || "").toLowerCase() + " " + all,
+        function (w) { return about.indexOf(w) >= 0 || hs.some(function (h) { return h.indexOf(w) >= 0; }); });
+      var sections = 0, every = function (x) { return terms.every(function (w) { return x.indexOf(w) >= 0; }); };
       p.h.forEach(function (h, j) {
         var hsc = score(terms, hs[j], t, function (w) { return code(h[0]).indexOf(w) >= 0; });
-        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; named = named || every(hs[j]); }
+        if (hsc > terms.length) { hits.push({ s: hsc, u: p.u + "#" + h[0], t: p.t, sub: h[1] }); sections++; }
       });
-      // the page itself only when its title has every term and no section heading has them all, or no section
-      // matched: one page is listed once (a section hit leads into it already)
-      if (s && (!sections || (every(t) && !named))) hits.push({ s: s + 0.5, u: p.u, t: p.t, sub: "" });
+      // the page itself when its title has every term, before any section ("android": the Android page), or when no
+      // section matched (a section hit leads into the page already)
+      if (s && (!sections || every(t))) hits.push({ s: s + (every(t) ? 10.5 : 0.5), u: p.u, t: p.t, sub: "" });
     });
     hits.sort(function (a, c) { return c.s - a.s || (a.t + a.sub < c.t + c.sub ? -1 : a.t + a.sub > c.t + c.sub ? 1 : 0); });
-    if (!hits.length) {
-      var none = d.createElement("p"); none.textContent = say("noresults", "No results"); out.appendChild(none); return show(true);
-    }
+    if (!hits.length) return message(say("noresults", "No results"));
     var ul = d.createElement("ul");
     hits.slice(0, 12).forEach(function (h) {
       var li = d.createElement("li"), a = d.createElement("a"), st = d.createElement("strong");

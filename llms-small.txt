@@ -6,14 +6,14 @@ This file is the short version, for a small context window: what to depend on, a
 
 ## Requirements
 
-Kotlin 2.3 or newer (Kotlin/Native: 2.4.x), JVM 17 or newer, Android `minSdk` 24, iOS 15, macOS 12, and Ktor 3.6.x (another Ktor version fails when the engine is created). 0.3.0 is in preparation: until it is on Maven Central, use `0.3.0-rc1` as the BOM version.
+Kotlin 2.3 or newer (Kotlin/Native: 2.4.x), JVM 17 or newer, Android `minSdk` 24, iOS 15, macOS 12, and Ktor 3.6.x (another Ktor version fails when the engine is created).
 
 ## Dependencies
 
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
+    implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
     implementation(platform("io.ktor:ktor-bom:3.6.1"))
     implementation("io.kuicksilver:kuicksilver-ktor-client") // the client engine
     implementation("io.kuicksilver:kuicksilver-ktor-server") // the server engine

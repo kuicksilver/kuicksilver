@@ -29,8 +29,31 @@
 <script type="text/javascript" src="../../../scripts/platform-content-handler.js" async></script>
 <script type="text/javascript" src="../../../scripts/main.js" defer></script>
 <script type="text/javascript" src="../../../scripts/prism.js" async></script>
-<script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer></script></head>
-<body>
+<script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer></script><style class="ksl-api">
+:root { --ksl-bg: #ffffff; --ksl-fg: #1b1f23; --ksl-muted: #59626b; --ksl-line: #d6dbe0; --ksl-link: #005c87;
+  --color-background-nav: #353c43; --color-background-nav-dt: #1d2226; --color-key-blue: #0b6e9e; --color-key-blue-hover: #005c87; }
+.theme-dark { --ksl-bg: #14171a; --ksl-fg: #e3e7ea; --ksl-muted: #9aa4ad; --ksl-line: #353c43; --ksl-link: #72bfe4; }
+body { display: flex; flex-direction: column; } body > .root { flex: 1 1 auto; height: auto; min-height: 0; }
+body > .ksl-head, body > .snapshot { flex: none; }
+.ksl-head { background: var(--ksl-bg); color: var(--ksl-fg); border-bottom: 1px solid var(--ksl-line); padding: 10px 24px;
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+.ksl-head header, .ksl-head nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; } 
+.ksl-head header { gap: 8px 20px; padding: 0; margin: 0; width: auto; position: static; } .ksl-head nav { flex: 1 1 auto; }
+.ksl-head a { color: var(--ksl-fg); text-decoration: none; } .ksl-head a:hover { color: var(--ksl-link); text-decoration: underline; }
+.ksl-head .name { font-weight: 600; font-size: 18px; }
+.ksl-head a[aria-current] { font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.ksl-head .version, .ksl-head select { color: var(--ksl-muted); font: inherit; font-size: 14px; }
+.ksl-head select { background: var(--ksl-bg); border: 1px solid var(--ksl-line); border-radius: 4px; padding: 2px 4px; }
+.ksl-head :focus-visible { outline: 2px solid var(--ksl-link); outline-offset: 2px; }
+.navigation .library-name--link, .navigation #library-version, .navigation .navigation-controls--break { display: none; }
+.snapshot { background: #fff8c5; color: #3b2300; padding: 8px 24px; font: 14px/1.5 sans-serif; border-bottom: 1px solid #d4a72c; }
+.snapshot a { color: #0969da; } .snapshot code { color: inherit; background: none; }
+.theme-dark .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } .theme-dark .snapshot a { color: #79c0ff; }
+@media (max-width: 760px) { .ksl-head { padding: 10px 16px; } .ksl-head nav { flex-basis: 100%; } .snapshot { padding: 8px 16px; }
+  .navigation .navigation-controls { background: none; } .navigation .navigation-controls--btn_toc { margin-left: 0; } }
+</style>
+</head>
+<body><div class="ksl-head"><header><a class="name" href="../../../../../index.html">Kuicksilver</a><span class="version"><span>0.3.0-rc1</span><script defer src="../../../../../versions.js" data-root="../../../../../" data-version="0.3.0-rc1" data-page="api/kuicksilver-quic/io.kuicksilver.quic/-quic-lb-config/key.html"></script></span><nav class="site" aria-label="Site"><a href="../../../../guide/quickstart.html">Get started</a><a href="../../../../guide/index.html">Guide</a><a href="../../../../api/index.html" aria-current="true">API</a><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav></header></div>
 <div class="root">
     <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
 <a class="library-name--link" href="../../../index.html" tabindex="1">
