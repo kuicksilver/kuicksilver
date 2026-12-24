@@ -253,16 +253,57 @@ class SendTurnTest {
         behind.assertWhole(2 * STREAM.toInt())
     }
 
-    /** The same when it waits for room in the server's send buffer, which the earlier response fills. */
-    @Test fun negative_aResponseWaitingForTheSendBufferIsNotStalled() {
-        open(sendBuffer = 32_768)
-        val ahead = respond(LONG)
-        val behind = respond(100_000)
-        ahead.readAll()
-        behind.readAll()
-        ahead.assertWhole(LONG)
-        assertTrue(time > 2 * BOUND, "the wait was longer than the bound: $time ms")
-        behind.assertWhole(100_000)
+    /**
+     * The same when a more urgent stream takes all the room each acknowledgment makes in the server's send buffer. On the
+     * transport's streams, and the later write is one byte: until it ends the transport took nothing of it.
+     */
+    @Test fun negative_aStreamWaitingForTheSendBufferInUseIsNotStalled() {
+        open(stream = 1L shl 20, connection = 1L shl 21, sendBuffer = BUFFER, http3 = false)
+        val ahead = upload(LONG, urgency = 0)
+        val behind = upload(1, urgency = 3)
+        val waits = time
+        val streams =
+            scope.async {
+                val first = client.acceptStream()
+                var got = 0
+                while (got < LONG) got += first.input.readAvailable(ByteArray(CREDIT), 0, CREDIT)
+                client.acceptStream().input.readAvailable(ByteArray(CREDIT), 0, CREDIT)
+            }
+        passUntil("room for the later stream") { behind.isCompleted }
+        val (taken, failure) = behind.getCompleted()
+        assertEquals(null, failure)
+        assertTrue(taken - waits > 2 * BOUND, "the wait was longer than the bound: ${taken - waits} ms")
+        passUntil("both read") { streams.isCompleted }
+        assertEquals(null, ahead.getCompleted().second)
+        assertEquals(1, streams.getCompleted())
+    }
+
+    /**
+     * A client that is gone makes no room in the send buffer: a stream that waits for it ends at the bound from what the
+     * client last took. The stream that holds the buffer has no bound, so its own end cannot make the room.
+     */
+    @Test fun negative_aStreamWaitingForTheSendBufferIsStalledOnceTheClientIsGone() {
+        open(stream = 1L shl 20, connection = 1L shl 21, sendBuffer = BUFFER, http3 = false)
+        val ahead = upload(LONG, urgency = 0, bounded = false)
+        val behind = upload(1, urgency = 3)
+        scope.launch {
+            // until the connection ends with the test
+            runCatching {
+                val first = client.acceptStream()
+                do {
+                    val n = first.input.readAvailable(ByteArray(CREDIT), 0, CREDIT)
+                } while (n >= 0)
+            }
+        }
+        pass(BOUND + BOUND / 2)
+        assertFalse(behind.isCompleted)
+        dead = true
+        val gone = time
+        passUntil("cut") { behind.isCompleted }
+        val (at, failure) = behind.getCompleted()
+        assertNotNull(failure)
+        assertTrue(at in gone + BOUND - 5 * PASS..gone + BOUND + 5 * PASS, "gone at $gone, cut at $at")
+        assertFalse(ahead.isCompleted, "the buffer was full all along")
     }
 
     /**
@@ -315,16 +356,17 @@ class SendTurnTest {
         }
     }
 
-    /** The server's write of [size] bytes on a stream of its own, held to the bound: when it ended, and how. */
+    /** The server's write of [size] bytes on a stream of its own, held to the bound if [bounded]: when it ended, and how. */
     private fun upload(
         size: Int,
         urgency: Int,
+        bounded: Boolean = true,
     ): Deferred<Pair<Long, Throwable?>> =
         scope
             .async {
                 val st = transport.openUni()
                 st.priority = StreamPriority(urgency, incremental = false)
-                st.boundSendStall(BOUND.milliseconds, Http3ErrorCode.REQUEST_CANCELLED)
+                if (bounded) st.boundSendStall(BOUND.milliseconds, Http3ErrorCode.REQUEST_CANCELLED)
                 val failure = runCatching { st.output.writeFully(ByteArray(size)) }.exceptionOrNull()
                 time to failure
             }.also { scheduler.runCurrent() }
@@ -403,6 +445,9 @@ class SendTurnTest {
 
         /** The connection's credit where the streams wait for it: it goes out at once, within the congestion window. */
         const val CREDIT = 8_192
+
+        /** The server's send buffer where the streams wait for room in it: more than the link and its queue hold. */
+        const val BUFFER = 32_768L
 
         /** About 70 s of the link. */
         const val LONG = 800_000

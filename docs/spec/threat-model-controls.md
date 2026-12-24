@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>162 controls in 57 test classes</summary>
+<details><summary>163 controls in 57 test classes</summary>
 
 - `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`, `negative_limitRefusalsAreRateLimited`, `negative_theHardLimitsRefuseStatelessly`, `negative_theLastPlacesKeepThePolicysRefusal`, `negative_unvalidatedHandshakesGiveTheirPlacesBack`, `negative_unvalidatedHandshakesNeverFillALimit`
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
@@ -72,7 +72,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `RetiredFinalSizesTest`: `negative_keepsNoMoreThanItsBoundAndForgetsTheOldestFirst`, `negative_removedStreamsAreForgottenAndTheRestKeepTheirAge`, `negative_removingEverythingLeavesAnEmptyRecordThatStillWorks`
 - `SendReleasedTest`: `negative_anUnreadStreamHoldsNothingPastItsCredit`
 - `SendStallTest`: `negative_aCancelledWriteIsNotTimedAnyMore`, `negative_aResponseHeadTheClientTakesNothingOfEndsAtTheBound`, `negative_aTunnelTheClientTakesNothingOfEndsAtTheBound`, `negative_anAnswerOfThisLayerEndsAtTheBound`, `negative_anInterimResponseTheClientTakesNothingOfEndsAtTheBound`, `negative_contentTheClientTakesNothingOfEndsAtTheBound`, `negative_trailersTheClientTakesNothingOfEndAtTheBound`
-- `SendTurnTest`: `negative_aClientThatIsGoneStallsEveryResponse`, `negative_aResponseTheClientDoesNotReadIsStalledWhileOthersMove`, `negative_cancelledRequestsDoNotKeepAStalledResponseWaiting`, `negative_streamsWithoutConnectionCreditAreStalled`
+- `SendTurnTest`: `negative_aClientThatIsGoneStallsEveryResponse`, `negative_aResponseTheClientDoesNotReadIsStalledWhileOthersMove`, `negative_aStreamWaitingForTheSendBufferIsStalledOnceTheClientIsGone`, `negative_cancelledRequestsDoNotKeepAStalledResponseWaiting`, `negative_streamsWithoutConnectionCreditAreStalled`
 - `SentPacketsTest`: `negative_appendingIsAmortizedConstantWork`
 - `ServerH3CallLifecycleTest`: `negative_clientThatOnlyPingsGetsGoAwayWhenIdle`
 - `ServerH3ContentTest`: `negative_aWriterDoesNotRunForAResponseWithoutContent`
