@@ -51,8 +51,8 @@ internal fun webSocketUpgradeHeaders(
 }
 
 /**
- * The list fields of a WebSocket opening handshake, which "MAY appear multiple times in an HTTP request (which is
- * logically the same as a single [one] that contains all values)" (RFC 6455 sections 11.3.2 and 11.3.4).
+ * The list fields of a WebSocket opening handshake, which "MAY appear multiple times in an HTTP request" with the
+ * meaning of a single one that contains all values (RFC 6455 sections 11.3.2 and 11.3.4).
  */
 private val WEBSOCKET_LIST_FIELDS = listOf(HttpHeaders.SecWebSocketExtensions, HttpHeaders.SecWebSocketProtocol)
 
