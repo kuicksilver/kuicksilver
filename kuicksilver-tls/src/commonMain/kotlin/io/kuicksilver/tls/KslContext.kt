@@ -144,9 +144,9 @@ internal class KslContext private constructor(
      */
     fun recheckClientChain(
         presented: List<Certificate>,
-        judgedUnder: TrustConfig.AnchoredCa? = trustSnapshot,
+        judgedUnder: TrustConfig.AnchoredCa? = null,
     ): VerifyReason? {
-        var verifiedUnder = judgedUnder ?: return null
+        var verifiedUnder = judgedUnder ?: trustSnapshot ?: return null
         if (presented.isEmpty()) return null
         while (true) {
             val now = clientCaSnapshot(config) ?: return null
