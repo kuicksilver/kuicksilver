@@ -12,7 +12,8 @@ import kotlin.time.Duration
 @InternalKuicksilverApi
 public class Http3ServerHost(
     /**
-     * How long a write on a request stream waits for a client that takes nothing: an interim or final response head, the
+     * How long a write on a request stream waits for a client that takes nothing, the time its data waits for its turn behind
+     * other responses the client takes not counted (RFC 9218 section 10): an interim or final response head, the
      * content, trailers, the FIN, what a tunnel sends, and the answers this layer makes itself. Then the stream is
      * reset with H3_REQUEST_CANCELLED (RFC 9114 section 4.1.1: "When a server abandons a response after partial
      * processing") and the write fails. Positive; null for no bound.

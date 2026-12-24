@@ -1,9 +1,10 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-package io.kuicksilver.ktor.client
+package io.kuicksilver.ktor.network
 
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.discard
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -13,7 +14,8 @@ import kotlinx.coroutines.ensureActive
  * reset, a TLS truncation), which ends it too. A cancellation is the caller's own only while the caller is cancelled: an
  * input that fails with somebody else's (its former reader's, its socket's) has failed like any other.
  */
-internal suspend fun discardToEnd(input: ByteReadChannel): Boolean =
+@InternalKuicksilverApi
+public suspend fun discardToEnd(input: ByteReadChannel): Boolean =
     try {
         input.discard()
         input.closedCause == null

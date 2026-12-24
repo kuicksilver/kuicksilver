@@ -215,7 +215,10 @@ internal class StreamManager(
     /** When the peer last acknowledged a packet with stream data or a datagram; 0 before the first. */
     private var connMovedAt = TimeMark(0)
 
-    /** [connMovedAt] when the last of the connection's credit was used: later acknowledgments are of data sent before that. */
+    /**
+     * [connMovedAt] when the last of the connection's credit was used: later acknowledgments are of data sent before that. The
+     * next movement of a writer refused for that credit is the MAX_DATA that raises it ([onMaxData]).
+     */
     private var movedAtCreditEnd = TimeMark(0)
 
     /** The peer acknowledged a packet with application data. */
@@ -227,10 +230,15 @@ internal class StreamManager(
      * When the data of [id]'s sending half last moved, for a bound on its sender's wait: the peer acknowledged some of it, or
      * acknowledged other data of the connection while [id] had data waiting for its turn behind it (RFC 9218 section 10),
      * for room in the shared send buffer or for credit of the connection that other streams were using. That wait is no
-     * stall of the peer's: the peer takes what it is sent. A stream the peer gives no credit (MAX_STREAM_DATA) moves only
-     * by its own data, and no stream moves on a connection whose peer acknowledges nothing or, with every stream out of
-     * credit, raises no MAX_DATA. Sending alone moves nothing: a packet into a dead path is sent too. 0 before any did, and
-     * for a stream without a sending half.
+     * stall of the peer's: the peer takes what it is sent. Nor is one for spent credit that the peer then raises: a
+     * MAX_STREAM_DATA for [id], or a MAX_DATA for whatever stream takes the new credit first, moves a writer refused for
+     * it. A stream the peer gives no credit moves only by its own data, and no stream moves on a connection whose peer
+     * acknowledges nothing or, with the connection's credit spent, raises no MAX_DATA. A peer that only raises MAX_DATA
+     * moves the writers for a time the congestion window bounds: one that comes while streams still have credited data to
+     * send moves nobody, and what each one lets out stays in flight. By small steps of credit that can take many rounds:
+     * there is no minimum rate here, as for a peer that acknowledges little at a time (docs/spec/rfc/9000.md, section
+     * 21.6). Sending alone moves nothing: a packet into a dead path is sent too. 0 before any did, and for a stream
+     * without a sending half.
      */
     fun sendMovedAt(id: Long): TimeMark = streams[id]?.send?.let(::movedAt) ?: TimeMark(0)
 
@@ -1060,8 +1068,11 @@ internal class StreamManager(
     private val connBlocked = ArrayList<SendStream>()
 
     fun onMaxData(max: Long): Boolean {
+        val spent = connSend.available <= 0
         val grew = connSend.onMaxUpdate(max)
         if (!grew) return false // RFC 9000 section 21.6: a frame that raises nothing must not cost a pass over the streams
+        // the credit a refused writer waited for came, whoever takes it now ([sendMovedAt])
+        if (spent) connRefused?.forEach { if (!it.creditRefused) it.movedAt = now }
         // writers refused for the connection's credit may take the new credit
         wakeAll(buffer = false)
         for (i in connBlocked.indices) {
@@ -1927,6 +1938,7 @@ internal class StreamManager(
     /** The peer raised [s]'s own credit: its writer, if one was refused for it, learns it. */
     private fun wakeCreditRefused(s: SendStream) {
         if (!s.creditRefused) return
+        s.movedAt = now // the credit it waited for came ([sendMovedAt])
         s.creditRefused = false
         wake(s)
     }

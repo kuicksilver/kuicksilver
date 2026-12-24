@@ -4,10 +4,17 @@
 
 package io.kuicksilver.quic.stream
 
+import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
+import io.kuicksilver.quic.ConnectionState
+import io.kuicksilver.quic.CoreFixtures
+import io.kuicksilver.quic.CorePair
+import io.kuicksilver.quic.DatagramPacketWriter
+import io.kuicksilver.quic.DatagramSender
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TimeMark
+import io.kuicksilver.quic.core.sendsSettled
 import io.kuicksilver.quic.flow.RecvFlowController
 import io.kuicksilver.quic.flow.SendFlowController
 import io.kuicksilver.quic.flow.StreamLimits
@@ -19,11 +26,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * [StreamManager.sendMovedAt]: when a stream's data last moved, for a bound on its sender's wait. Waiting for its turn, for
- * the shared buffer or for connection credit others use counts what the connection moves; waiting for credit the peer
- * does not give, or on a connection that moves nothing, does not.
+ * the shared buffer or for connection credit others use counts what the connection moves, and credit counts when it comes;
+ * waiting for credit the peer does not give, or on a connection that moves nothing, does not.
  */
 class SendMovedAtTest {
     private val buffer = PacketBuffer.of(ByteArray(FRAME + 64))
@@ -194,14 +202,123 @@ class SendMovedAtTest {
         assertEquals(120, m.moved(waiting))
     }
 
-    /** Acknowledged datagrams, which go before streams, are the connection moving too. */
-    @Test fun datagramsAheadMoveAWaitingStream() {
-        val m = manager()
+    /**
+     * A writer refused for connection credit that is spent moves with the MAX_DATA that raises it, also when another stream
+     * takes all of the new credit. A stream without credit of its own does not: that credit is not what it waits for.
+     */
+    @Test fun negative_connectionCreditThatComesMovesTheWritersThatWaitedForIt() {
+        val m = manager(maxData = 3L * FRAME, streamWindow = 1_000)
+        val first = m.stream()
+        val waiting = m.stream()
+        val held = m.stream()
+        m.onMaxStreamData(first, 1L shl 30)
+        assertEquals(1_000, m.give(held, 5_000))
+        m.onFramesAcked(assertNotNull(m.packet()))
+        assertEquals(3 * FRAME - 1_000, m.give(first, 10 * FRAME))
+        assertEquals(0, m.give(waiting, 100))
+        assertEquals(0, m.give(held, 100), "neither credit")
+        for (round in 1..3) {
+            // all the credit goes out at once, so its acknowledgments come after the last of it was sent
+            val sent = generateSequence { m.packet() }.toList()
+            m.at(100L * round)
+            sent.forEach(m::onFramesAcked)
+            assertEquals(if (round == 1) 0 else 100L * round - 50, m.moved(waiting))
+            m.at(100L * round + 50)
+            m.onMaxData((3L + round) * FRAME)
+            assertEquals(FRAME, m.give(first, 10 * FRAME))
+            assertEquals(0, m.give(waiting, 100), "another took it")
+            assertEquals(100L * round + 50, m.moved(waiting), "the peer gave credit")
+        }
+        assertEquals(0, m.moved(held), "it waits for MAX_STREAM_DATA")
+    }
+
+    /** MAX_DATA from a peer that acknowledges nothing moves nobody while credit it gave before is unused. */
+    @Test fun negative_creditOnTopOfUnusedCreditMovesNobody() {
+        val m = manager(maxData = 3L * FRAME)
+        val first = m.stream()
+        val waiting = m.stream()
+        assertEquals(3 * FRAME, m.give(first, 10 * FRAME))
+        assertEquals(0, m.give(waiting, 100))
+        assertNotNull(m.packet()) // the congestion window has no room for more
+        for (round in 1..3) {
+            m.at(100L * round)
+            m.onMaxData((3L + round) * FRAME)
+            assertEquals(FRAME, m.give(first, 10 * FRAME))
+            assertEquals(0, m.give(waiting, 100))
+            assertEquals(0, m.moved(waiting))
+        }
+    }
+
+    /** MAX_STREAM_DATA moves the writer refused at that credit, also when the connection's credit then holds it back. */
+    @Test fun creditOfItsOwnMovesAStream() {
+        val m = manager(maxData = 2_000, streamWindow = 1_000)
         val s = m.stream()
-        m.give(s, 100)
-        m.at(70)
-        m.noteMoved()
-        assertEquals(70, m.moved(s))
+        val other = m.stream()
+        assertEquals(1_000, m.give(s, 5_000))
+        assertEquals(1_000, m.give(other, 1_000))
+        generateSequence { m.packet() }.toList().forEach(m::onFramesAcked)
+        m.at(60)
+        m.onMaxStreamData(s, 3_000)
+        assertEquals(0, m.give(s, 1_000), "no connection credit")
+        assertEquals(60, m.moved(s))
+        m.at(90)
+        m.onMaxStreamData(s, 4_000)
+        assertEquals(60, m.moved(s), "it waits for the connection's credit now")
+    }
+
+    /** What moved while a writer waited its turn stays counted when that writer gives up, without room having come for it. */
+    @Test fun negative_aWriterThatGivesUpKeepsWhatMovedWhileItWaited() {
+        val m = manager(maxData = 3L * FRAME)
+        val first = m.stream()
+        val waiting = m.stream()
+        assertEquals(3 * FRAME, m.give(first, 10 * FRAME))
+        assertEquals(0, m.give(waiting, 100), "all the credit is the first's")
+        m.at(20)
+        m.onFramesAcked(assertNotNull(m.packet()))
+        m.writerGone(waiting)
+        assertEquals(20, m.moved(waiting))
+        m.at(40)
+        m.onFramesAcked(assertNotNull(m.packet()))
+        assertEquals(20, m.moved(waiting), "it waits for nothing any more")
+    }
+
+    /** One datagram of [size] bytes. */
+    private class OneDatagram(
+        private val size: Int,
+    ) : DatagramSender {
+        private var due = true
+
+        override fun hasPending(): Boolean = due
+
+        override fun onTransmit(packet: DatagramPacketWriter) {
+            if (due && packet.write(ByteArray(size), 0, size, 1L)) due = false
+        }
+    }
+
+    /** Acknowledged datagrams, which go before streams, are the connection moving too: a packet that carries nothing else. */
+    @Test fun negative_acknowledgedDatagramsMoveAWaitingStream() {
+        KslLoader.ensureLoaded()
+        CorePair().use { p ->
+            assertTrue(p.handshake())
+            assertTrue(p.runUntil { p.client.state == ConnectionState.Confirmed && p.client.sendsSettled() })
+            val s = p.client.openStream(bidi = true)
+            p.client.datagramSender = OneDatagram(100)
+            p.poll(p.client, p.toServer, CoreFixtures.clientAddr, toServer = true)
+            // written once the datagram left, and not sent: only the datagram's acknowledgment can move it
+            p.client.writeStream(s, ByteArray(100), 0, 100, false)
+            assertEquals(TimeMark(0), p.client.streamSendMovedAt(s))
+            val server = assertNotNull(p.server)
+            p.advance(40.milliseconds)
+            p.deliver(server, p.toServer)
+            p.poll(server, p.toClient, CoreFixtures.serverAddr, toServer = false)
+            while (p.toClient.isEmpty()) {
+                p.advance(5.milliseconds) // the server's delayed acknowledgment
+                server.onTimeout(p.now)
+                p.poll(server, p.toClient, CoreFixtures.serverAddr, toServer = false)
+            }
+            p.deliver(p.client, p.toClient)
+            assertEquals(p.now, p.client.streamSendMovedAt(s))
+        }
     }
 
     private companion object {

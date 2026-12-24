@@ -660,7 +660,7 @@ internal class StreamRuntime(
     internal var sendStall: SendStall? = null
 
     /**
-     * On the loop: the peer let nothing of our half move for [stall], the bound that ran. Both directions end with its code, as in
+     * On the loop: our half has not moved for [stall], the bound that ran. Both directions end with its code, as in
      * [stopSendingAndReset], and the output's writes fail with the returned cause: no QuicException, since neither the
      * peer nor the connection ended the stream.
      */

@@ -52,7 +52,6 @@ import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.connectTimeoutMillis
 import io.kuicksilver.ktor.client.connectTimeoutWhat
 import io.kuicksilver.ktor.client.countRepeat
-import io.kuicksilver.ktor.client.discardToEnd
 import io.kuicksilver.ktor.client.evictEldest
 import io.kuicksilver.ktor.client.h2.H2Conn
 import io.kuicksilver.ktor.client.h2.H2Http11Required
@@ -81,6 +80,7 @@ import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.network.TlsSocket
 import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.bytesSent
+import io.kuicksilver.ktor.network.discardToEnd
 import io.kuicksilver.ktor.network.isAtWebSocketFrameBoundary
 import io.kuicksilver.ktor.network.openDeliveringReadChannel
 import io.kuicksilver.ktor.network.tls

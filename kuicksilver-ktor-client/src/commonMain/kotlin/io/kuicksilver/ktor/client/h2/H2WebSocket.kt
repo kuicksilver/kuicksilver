@@ -25,7 +25,6 @@ import io.kuicksilver.ktor.client.EngineEvents
 import io.kuicksilver.ktor.client.HeldTransportEnd
 import io.kuicksilver.ktor.client.WEBSOCKET_CLOSE_WAIT_MILLIS
 import io.kuicksilver.ktor.client.WebSocketLifetime
-import io.kuicksilver.ktor.client.discardToEnd
 import io.kuicksilver.ktor.client.explicitSocketTimeoutMillis
 import io.kuicksilver.ktor.client.h3.H3Pool
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.authority
@@ -38,6 +37,7 @@ import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.webSocketResponseHeaders
 import io.kuicksilver.ktor.client.withSocketTimeout
 import io.kuicksilver.ktor.network.WebSocketPongs
+import io.kuicksilver.ktor.network.discardToEnd
 import io.kuicksilver.ktor.network.guardWebSocketInput
 import io.kuicksilver.ktor.network.guardWebSocketOutput
 import io.kuicksilver.ktor.network.isAtWebSocketFrameBoundary

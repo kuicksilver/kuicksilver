@@ -44,7 +44,11 @@ private class FailureIsNoEnd(
 
     override val readBuffer: Source get() {
         inner.closedCause?.let { throw contentFailure(it) }
-        return inner.readBuffer
+        return try {
+            inner.readBuffer
+        } catch (e: CancellationException) {
+            throw contentFailure(e) // cancelled since the look above, by somebody else than the reader, as below
+        }
     }
 
     override suspend fun awaitContent(min: Int): Boolean =
@@ -97,7 +101,7 @@ internal suspend fun ByteWriteChannel.copyContentFrom(
         try {
             content.discard(max = 1) > 0
         } catch (e: CancellationException) {
-            throw e
+            throw e // the call's own: the content's is an IOException here ([failureIsNoEnd])
         } catch (_: Throwable) {
             false // failed after the whole declared content: nothing of the response is missing
         }

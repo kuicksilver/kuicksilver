@@ -70,7 +70,6 @@ import io.kuicksilver.ktor.client.coalescingRetired
 import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.connectTimeoutMillis
 import io.kuicksilver.ktor.client.countRepeat
-import io.kuicksilver.ktor.client.discardToEnd
 import io.kuicksilver.ktor.client.echRejectionIn
 import io.kuicksilver.ktor.client.h1.ExpectationFailedKey
 import io.kuicksilver.ktor.client.h1.ORDERLY_CLOSE_TIMEOUT
@@ -106,6 +105,7 @@ import io.kuicksilver.ktor.client.withSocketTimeout
 import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.network.WebSocketPongs
+import io.kuicksilver.ktor.network.discardToEnd
 import io.kuicksilver.ktor.network.guardWebSocketInput
 import io.kuicksilver.ktor.network.guardWebSocketOutput
 import io.kuicksilver.ktor.network.isAtWebSocketFrameBoundary

@@ -15,6 +15,7 @@ kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/QpackDynami
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/QpackStreamCancellationTest.kt	5
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RemoteAddressTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RequestTest.kt	5
+kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/SendTurnTest.kt	5
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WebTransportSessionTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtAcceptLostConnectionTest.kt	7
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtStreamRoutingTest.kt	13
@@ -43,7 +44,7 @@ kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientW
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientWebTransportTest.kt	1
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ConnectionPlanTest.kt	7
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/FaultyIo.kt	1
-kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/InactivityTest.kt	14
+kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/InactivityTest.kt	17
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ProtocolRaceTest.kt	7
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/RequestDnsTest.kt	1
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/contract/ContentTest.kt	1

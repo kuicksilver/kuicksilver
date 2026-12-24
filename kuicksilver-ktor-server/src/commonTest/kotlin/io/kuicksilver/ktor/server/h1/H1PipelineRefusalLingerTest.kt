@@ -9,11 +9,14 @@ import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.readString
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -55,6 +58,29 @@ class H1PipelineRefusalLingerTest {
                 assertTrue(job.isCompleted, "${head.take(60)}: the connection is still open")
                 val response = fromServer.readBuffer().readString()
                 assertTrue(response.startsWith("HTTP/1.1 $status "), "${head.take(60)}: $response")
+            }
+        }
+
+    /** An input somebody else cancels while the rest is read away has ended: the connection closes in order, not cancelled. */
+    @Test
+    fun negative_anInputCancelledMeanwhileEndsTheConnectionInOrder() =
+        runTest {
+            for (draining in listOf(null, Job())) {
+                val toServer = ByteChannel()
+                val fromServer = ByteChannel()
+                val connection = H1Connection(toServer, fromServer, null, null)
+                val job =
+                    backgroundScope.startH1Pipeline(connection, 45.seconds, 30.seconds, draining = draining) {
+                        it.release()
+                    }
+                toServer.writeStringUtf8("POST / HTTP/1.1\r\nHost: s\r\nContent-Length: 1, 2\r\n\r\n")
+                toServer.flush()
+                testScheduler.runCurrent()
+                assertFalse(job.isCompleted, "the rest is waited for")
+                toServer.cancel(CancellationException("the reader was cancelled"))
+                testScheduler.runCurrent()
+                assertTrue(job.isCompleted, "the connection is still open")
+                assertFalse(job.isCancelled, "it ended as if its own coroutine were cancelled")
             }
         }
 }
