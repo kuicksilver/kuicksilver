@@ -103,8 +103,8 @@ internal fun EnginePipeline.installH1CallHandling() {
 }
 
 /**
- * What failed the HTTP/1.1 response of this call before [cause], a cancellation for a client that is gone ([ClientGone]); null
- * for any other [cause], and when the client went first. The engine cuts the connection for a response that failed, and the
+ * What failed the HTTP/1.1 response of this call before [cause], a failure that came of the cancellation for a client that is
+ * gone ([ClientGone] among its causes); null for any other [cause], and when the client went first. The engine cuts the connection for a response that failed, and the
  * pipeline, which sees the connection end, cancels the call, maybe before the failure has got here (or while the application
  * cleans up after it): the call then ended with "the client is gone" instead of what failed its response.
  */
@@ -126,7 +126,7 @@ private fun routingCallOf(call: ApplicationCall): ApplicationCall? {
 
 /**
  * What [installH1CallHandling] logged and kept as the call's failure: what the application threw once its call's
- * coroutine was cancelled, the connection's own failure (a `ChannelIOException`), or a failure after the response was
+ * coroutine was cancelled, or what had failed the response before that ([ownFailureBefore]), the connection's own failure (a `ChannelIOException`), or a failure after the response was
  * committed.
  */
 private val KeptCallFailureKey = AttributeKey<Throwable>("KuicksilverKeptCallFailure")
