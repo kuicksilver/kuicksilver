@@ -410,7 +410,7 @@
      "heading": "§2.4; RFC 9000 §10.1, §10.1.2; RFC 9002 §6.2; RFC 9110 §9.2.2; RFC 9114 §5.1 — stalled HTTP/3 connections",
      "status": "✅",
      "since": "0.3.0",
-     "summary": "An HTTP/3 connection whose probe timeouts go unanswered with no packet from the server is drained and its alternative marked broken within seconds; only a request that may be repeated goes over TCP, other work waits a bounded time for the path."
+     "summary": "An HTTP/3 connection whose probe timeouts go unanswered with no packet from the server is drained, and its alternative marked broken within seconds where TCP works; only a request that may be repeated goes over TCP, other work waits a bounded time for the path."
     }
    ],
    "requirements": [
@@ -457,6 +457,18 @@
        "name": "AltSvcTest.status421LeavesEntries",
        "files": [
         "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/AltSvcTest.kt"
+       ]
+      },
+      {
+       "name": "AltSvcTest.negative_removeAlternativeRemovesEveryEntryOfIt",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/AltSvcTest.kt"
+       ]
+      },
+      {
+       "name": "ConnectionPlanTest.everyRowOfThePlan",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ConnectionPlanTest.kt"
        ]
       },
       {
@@ -770,6 +782,24 @@
        ]
       },
       {
+       "name": "ClientRaceTest.negative_aSetupOfTheNetworkBeforeMarksNothingOnTheNewOne",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientRaceTest.kt"
+       ]
+      },
+      {
+       "name": "ClientFallbackTest.negative_aFallbackThatEndsOnAnotherNetworkMarksNothing",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientFallbackTest.kt"
+       ]
+      },
+      {
+       "name": "ClientH3StallTest.negative_aStallOfTheNetworkBeforeMarksNothingOnTheNewOne",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientH3StallTest.kt"
+       ]
+      },
+      {
        "name": "NwPathIdentityTest.negative_sameInterfaceAnotherNetworkIsAnotherIdentity",
        "files": [
         "kuicksilver-quic/src/appleTest/kotlin/io/kuicksilver/quic/NwPathIdentityTest.kt"
@@ -1061,6 +1091,30 @@
        "files": [
         "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientAltSvcTest.kt"
        ]
+      },
+      {
+       "name": "ClientAltSvcTest.negative_clearAlternativeServicesSaysWhenTheFileKeptThem",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientAltSvcTest.kt"
+       ]
+      },
+      {
+       "name": "FileAltSvcStoreTest.negative_clearRemovesTheRecordsTheLoadLeftOut",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/FileAltSvcStoreTest.kt"
+       ]
+      },
+      {
+       "name": "FileAltSvcStoreTest.negative_removeRemovesTheRecordsTheLoadLeftOut",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/FileAltSvcStoreTest.kt"
+       ]
+      },
+      {
+       "name": "FileAltSvcStoreTest.negative_aRemovalWhoseWriteFailedIsWrittenByTheNextOne",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/FileAltSvcStoreTest.kt"
+       ]
       }
      ],
      "verify": [],
@@ -1330,7 +1384,7 @@
      "section": "s2-4-stalled-connection",
      "clause": "§2.4; RFC 9000 §10.1, §10.1.2; RFC 9002 §6.2; RFC 9110 §9.2.2; RFC 9114 §5.1",
      "level": "MAY",
-     "req": "A stalled HTTP/3 connection is drained and its alternative marked broken within seconds, and only a request that may be repeated goes over TCP.",
+     "req": "A stalled HTTP/3 connection is drained and, where TCP reaches the origin, its alternative marked broken within seconds, and only a request that may be repeated goes over TCP.",
      "status": "done",
      "since": "0.3.0",
      "code": [
@@ -1345,6 +1399,10 @@
       {
        "path": "kuicksilver-ktor-client/src/commonMain/kotlin/io/kuicksilver/ktor/client/BrokenAltSvc.kt",
        "symbol": "BrokenAltSvc.decayStall"
+      },
+      {
+       "path": "kuicksilver-ktor-client/src/commonMain/kotlin/io/kuicksilver/ktor/client/KuicksilverEngine.kt",
+       "symbol": "KuicksilverEngine.judgeStall"
       }
      ],
      "tests": [
@@ -1352,6 +1410,54 @@
        "name": "ClientH3StallTest.stalledGetRetriesOverTcpAndMarksBroken",
        "files": [
         "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientH3StallTest.kt"
+       ]
+      },
+      {
+       "name": "ClientH3StallTest.negative_anOutageThatEndedMarksNothing",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientH3StallTest.kt"
+       ]
+      },
+      {
+       "name": "ClientH3StallTest.anOutageThatEndedForTcpAloneMarksBroken",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientH3StallTest.kt"
+       ]
+      },
+      {
+       "name": "ClientH3StallTest.negative_aStallMarksNothingWhenTcpTimesOut",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientH3StallTest.kt"
+       ]
+      },
+      {
+       "name": "ClientH3StallTest.negative_aStallJudgedAfterTheMarksWereClearedMarksNothing",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientH3StallTest.kt"
+       ]
+      },
+      {
+       "name": "ClientH3StallTest.negative_closeEndsTheJudgementOfAStall",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientH3StallTest.kt"
+       ]
+      },
+      {
+       "name": "ClientH3StallTest.aStallAbandonedAtOnceMarksBroken",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientH3StallTest.kt"
+       ]
+      },
+      {
+       "name": "ClientFallbackTest.negative_aStallWithoutTcpEitherMarksNothing",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientFallbackTest.kt"
+       ]
+      },
+      {
+       "name": "BrokenAltSvcTest.negative_aStallUnderJudgementIsNoMark",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ProtocolRaceTest.kt"
        ]
       },
       {

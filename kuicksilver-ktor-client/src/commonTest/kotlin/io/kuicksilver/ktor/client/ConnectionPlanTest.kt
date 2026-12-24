@@ -21,6 +21,7 @@ import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.ktor.websocket.readText
+import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.ktor.client.dns.SvcbRecord
 import io.kuicksilver.ktor.client.dns.SvcbTestEncoder
 import io.kuicksilver.ktor.network.TcpAddress
@@ -43,6 +44,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.AtomicInt
@@ -138,6 +140,9 @@ class ConnectionPlanTest {
          */
         ServesThenGoAway,
 
+        /** An HTTP/3 server alone (nothing listens over TCP) that answers a request with 200 "ok" and an Extended CONNECT with 421. */
+        MisdirectsConnects,
+
         /** [Crashes] for the first request it takes, then a server that answers "ok". */
         CrashesOnce,
 
@@ -228,10 +233,15 @@ class ConnectionPlanTest {
 
     /** What a call ended with. */
     sealed class Outcome {
-        /** Served over [protocol]; through an endpoint of the records when [viaRecord] (null: either). */
+        /**
+         * Served over [protocol]; through an endpoint of the records when [viaRecord], for [reason], with [fallback] as the
+         * diagnostics' (null: any).
+         */
         data class Served(
             val protocol: HttpProtocolVersion?,
             val viaRecord: Boolean? = null,
+            val reason: ProtocolReason? = null,
+            val fallback: FallbackReason? = null,
         ) : Outcome()
 
         /**
@@ -330,6 +340,18 @@ class ConnectionPlanTest {
          * Request (RFC 7838 section 6), after this long (null: no such alternative).
          */
         val misdirectingAltSvc: Duration? = null,
+        /** [misdirectingAltSvc] answers a request with 200 "ok" and an Extended CONNECT with 421. */
+        val misdirectsConnectsOnly: Boolean = false,
+        /** The cached alternative is `h3=alt.test:port`, the origin's own server under that name: it works. */
+        val workingAltSvc: Boolean = false,
+        /** The cached alternative is marked broken before the call [altSvcMarkedAt]. */
+        val altSvcMarked: Boolean = false,
+        val altSvcMarkedAt: Int = 0,
+        /**
+         * Whether the alternative is still cached after the calls (null: not checked). When set, the origin announces no
+         * alternative of its own: its list would replace the cached one (RFC 7838 section 3), whatever the 421 did.
+         */
+        val altSvcKept: Boolean? = null,
         /** A cached Alt-Svc alternative `h3=alt.test:Q` whose HTTP/3 server takes each request and crashes ([Ep.Crashes]). */
         val crashingAltSvc: Boolean = false,
         /** The origin's server and the client have 0-RTT on: the client offers its session tickets (a resumed handshake). */
@@ -373,6 +395,17 @@ class ConnectionPlanTest {
                 .joinToString(""),
         )
     }
+
+    /** [store] for reading; every change throws, as an application's store on a full disk may. */
+    private fun unchangeable(store: AltSvcStore): AltSvcStore =
+        object : AltSvcStore by store {
+            override fun put(
+                origin: String,
+                entries: List<AltSvcEntry>,
+            ) = throw IllegalStateException("disk full")
+
+            override fun remove(origin: String) = throw IllegalStateException("disk full")
+        }
 
     private val plan: List<Row> =
         listOf(
@@ -1432,6 +1465,216 @@ class ConnectionPlanTest {
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
             Row(
+                "A7 Auto, no records, a cached Alt-Svc alternative that answers 421 and a store that cannot be changed: the origin over TCP serves",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                records = Records.Off,
+                misdirectingAltSvc = Duration.ZERO,
+                sends = 2,
+                engine = { _ ->
+                    http3 {
+                        expert { raceHeadStart = RaceHeadStart.NoRace }
+                        altSvcStore = unchangeable(altSvcStore)
+                    }
+                },
+            ),
+            Row(
+                "A7 Auto, records with no endpoint, a cached Alt-Svc alternative that answers 421 and a store that cannot be changed: the origin over TCP serves",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                misdirectingAltSvc = Duration.ZERO,
+                sends = 2,
+                engine = { _ ->
+                    http3 {
+                        expert { raceHeadStart = RaceHeadStart.NoRace }
+                        altSvcStore = unchangeable(altSvcStore)
+                    }
+                },
+            ),
+            Row(
+                "A3 Auto, reliant, a cached Alt-Svc alternative that answers 421 with a record's TCP endpoint as its TCP side: that endpoint serves",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, listOf("h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = true)),
+                misdirectingAltSvc = Duration.ZERO,
+                altSvcKept = false,
+                sends = 2,
+                ech = true,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A7 Auto, a cached Alt-Svc alternative that answers 421 with a record's TCP endpoint as its TCP side: that endpoint serves",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, listOf("h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = true)),
+                misdirectingAltSvc = Duration.ZERO,
+                altSvcKept = false,
+                sends = 2,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A7 Auto, a cached Alt-Svc alternative marked broken and a dual endpoint that works: the endpoint serves over HTTP/3",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                misdirectingAltSvc = Duration.ZERO,
+                altSvcMarked = true,
+                altSvcKept = true,
+                sends = 1,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A7 Auto, a cached Alt-Svc alternative marked broken and a QUIC-only endpoint that works: the endpoint serves over HTTP/3",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, quicOnly = true)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                misdirectingAltSvc = Duration.ZERO,
+                altSvcMarked = true,
+                altSvcKept = true,
+                sends = 1,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A3 Auto, reliant, a cached Alt-Svc alternative marked broken and a dual endpoint that works: the endpoint serves over HTTP/3",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                misdirectingAltSvc = Duration.ZERO,
+                altSvcMarked = true,
+                ech = true,
+                sends = 1,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A7 Auto, a cached Alt-Svc alternative marked broken and an endpoint that cannot be reached: the origin serves, and the reason is the mark",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.UnresolvedOnce, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false, reason = ProtocolReason.BrokenAlternative)),
+                misdirectingAltSvc = Duration.ZERO,
+                altSvcMarked = true,
+                sends = 1,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            // RFC 7838 section 6 holds for the answer to an Extended CONNECT too: a WebSocket's 421 from the alternative removes it
+            Row(
+                "A5 WebSocket, no records, a cached Alt-Svc alternative that answers the CONNECT with 421: the origin over TCP serves, the alternative goes",
+                Http3Discovery.Auto,
+                emptyList(),
+                listOf(
+                    Outcome.Served(HttpProtocolVersion.HTTP_3_0),
+                    Outcome.Served(null, viaRecord = false, fallback = FallbackReason.MisdirectedRequest),
+                ),
+                sequence = listOf(Call.Get, Call.WebSocket),
+                records = Records.Off,
+                misdirectingAltSvc = Duration.ZERO,
+                misdirectsConnectsOnly = true,
+                altSvcKept = false,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A5 WebSocket, records with a TCP endpoint, a cached Alt-Svc alternative that answers the CONNECT with 421: the alternative goes",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live, listOf("h2"), quicOnly = false)),
+                listOf(
+                    Outcome.Served(HttpProtocolVersion.HTTP_3_0),
+                    Outcome.Served(null, viaRecord = false, fallback = FallbackReason.MisdirectedRequest),
+                ),
+                sequence = listOf(Call.Get, Call.WebSocket),
+                misdirectingAltSvc = Duration.ZERO,
+                misdirectsConnectsOnly = true,
+                altSvcKept = false,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A5 WebSocket, reliant, a cached Alt-Svc alternative over QUIC alone that answers the CONNECT with 421: the endpoint serves, the alternative goes",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Live)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
+                call = Call.WebSocket,
+                ech = true,
+                misdirectingAltSvc = Duration.ZERO,
+                misdirectsConnectsOnly = true,
+                altSvcKept = false,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            // the 421 of another server of the call is not the alternative's
+            Row(
+                "A5 WebSocket, reliant, pooled connections to an endpoint that answers the CONNECT with 421 and to a marked Alt-Svc alternative that works: that serves and stays",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.MisdirectsConnects, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
+                sequence = listOf(Call.Get, Call.Get, Call.WebSocket),
+                ech = true,
+                workingAltSvc = true,
+                altSvcMarked = true,
+                altSvcMarkedAt = 1,
+                altSvcKept = true,
+                // a GET at the alternative, then one and the CONNECT at the endpoint (the alternative's CONNECT is not counted)
+                sends = 3,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            Row(
+                "A5 WebSocket, reliant, pooled connections to an endpoint and to a marked Alt-Svc alternative that both answer the CONNECT with 421: the alternative goes",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.MisdirectsConnects, listOf("h3", "h2"), quicOnly = false)),
+                listOf(
+                    Outcome.Served(HttpProtocolVersion.HTTP_3_0),
+                    Outcome.Served(HttpProtocolVersion.HTTP_3_0),
+                    Outcome.Fails(Http3Exception.ConnectRejected::class),
+                ),
+                sequence = listOf(Call.Get, Call.Get, Call.WebSocket),
+                ech = true,
+                misdirectingAltSvc = Duration.ZERO,
+                misdirectsConnectsOnly = true,
+                altSvcMarked = true,
+                altSvcMarkedAt = 1,
+                altSvcKept = false,
+                sends = 4,
+                engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+            ),
+            // a mark says HTTP/3 failed where another path worked: an endpoint whose two setups failed is marked once a later
+            // attempt or the origin served the call, not when nothing did (this device's network may be down), and not for a
+            // name that gave no address
+            Row(
+                "A2 Auto, a dead dual endpoint and a dead origin: no mark",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Dead, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Fails(Throwable::class)),
+                originDead = true,
+                connectTimeout = 500.milliseconds,
+                unmarked = listOf("ep.test"),
+            ),
+            Row(
+                "A2 Auto, a dual endpoint whose TargetName does not resolve: the origin serves, no mark",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.UnresolvedOnce, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                unmarked = listOf("ep.test"),
+            ),
+            Row(
+                "A2 Auto, a dead dual endpoint: the origin serves, one mark for both calls",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep.test", Ep.Dead, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
+                connectTimeout = 1500.milliseconds,
+                calls = 2,
+                marked = mapOf("ep.test" to 0),
+            ),
+            Row(
+                "A2 Auto, a dead dual endpoint and one that works: the second serves, the first is marked",
+                Http3Discovery.Auto,
+                listOf(
+                    Endpoint("ep1.test", Ep.Dead, listOf("h3", "h2"), quicOnly = false),
+                    Endpoint("ep2.test", Ep.Live, listOf("h3", "h2"), quicOnly = false),
+                ),
+                listOf(Outcome.Served(null)),
+                connectTimeout = 1500.milliseconds,
+                marked = mapOf("ep1.test" to 0),
+                unmarked = listOf("ep2.test"),
+            ),
+            Row(
                 "A3 Auto, reliant, a cached Alt-Svc alternative whose 421 comes after the records phase: no endpoint is tried, and the phase's timeout is the cause (rv-plat12 o_lastfail)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Live)),
@@ -2114,6 +2357,7 @@ class ConnectionPlanTest {
                 overHttp3 = row.originExtendedConnect,
                 webTransport = Call.WebTransport in kindsOfCalls,
                 earlyData = row.earlyData,
+                altSvc = row.altSvcKept == null,
             )
         val serving = CoroutineScope(Dispatchers.Default + SupervisorJob())
         val extras = ArrayList<suspend () -> Unit>()
@@ -2216,6 +2460,13 @@ class ConnectionPlanTest {
                                     }
                                 }
                             }
+                            extras += { h.close() }
+                            h.localAddress.port
+                        }
+
+                        Ep.MisdirectsConnects -> {
+                            val h = goAwayServer(keys, extendedConnect = true)
+                            serving.launch { misdirectEvery(h, sends, connectsOnly = true) }
                             extras += { h.close() }
                             h.localAddress.port
                         }
@@ -2374,10 +2625,14 @@ class ConnectionPlanTest {
                         }
                     }
             }
-            val misdirectPort =
+            val altPort =
                 row.misdirectingAltSvc?.let { wait ->
-                    val h = goAwayServer(keys)
-                    serving.launch { misdirectEvery(h, wait, sends) }
+                    val h = goAwayServer(keys, extendedConnect = row.misdirectsConnectsOnly)
+                    serving.launch {
+                        misdirectEvery(h, sends, connectsOnly = row.misdirectsConnectsOnly) {
+                            if (wait.isPositive()) kotlinx.coroutines.delay(wait)
+                        }
+                    }
                     extras += { h.close() }
                     h.localAddress.port
                 } ?: if (row.crashingAltSvc) {
@@ -2386,7 +2641,7 @@ class ConnectionPlanTest {
                     extras += { h.close() }
                     h.localAddress.port
                 } else {
-                    null
+                    port.takeIf { row.workingAltSvc }
                 }
             val setup = Setup(port, ports)
             val owner = "_$port._https.server.test"
@@ -2498,8 +2753,8 @@ class ConnectionPlanTest {
                                                     recs
                                                 }
 
-                                                // the misdirecting alternative's own records: its ECH (RFC 9460 section 9.3)
-                                                n.endsWith("alt.test") && misdirectPort != null && row.ech -> {
+                                                // the cached alternative's own records: its ECH (RFC 9460 section 9.3)
+                                                n.endsWith("alt.test") && altPort != null && row.ech -> {
                                                     listOf(
                                                         SvcbRecord(
                                                             1,
@@ -2545,7 +2800,7 @@ class ConnectionPlanTest {
                                 }
                             }
                     }
-                    if (misdirectPort != null) {
+                    if (altPort != null) {
                         http3 {
                             altSvcStore =
                                 InMemoryAltSvcStore().apply {
@@ -2553,7 +2808,7 @@ class ConnectionPlanTest {
                                         kotlin.time.Clock.System
                                             .now()
                                             .toEpochMilliseconds() + 3_600_000
-                                    put("https://server.test:$port", listOf(AltSvcEntry("h3", "alt.test", misdirectPort, expires, false)))
+                                    put("https://server.test:$port", listOf(AltSvcEntry("h3", "alt.test", altPort, expires, false)))
                                 }
                         }
                     }
@@ -2615,6 +2870,15 @@ class ConnectionPlanTest {
                             }
                         }
                     }
+
+                    suspend fun markAlternative(engine: KuicksilverEngine) {
+                        // its own name, and with `ech` the TargetName its records give (".", the name they were asked for)
+                        for (name in listOf("alt.test", "_$altPort._https.alt.test")) {
+                            engine.altSvcLock.withLock {
+                                engine.brokenAltSvc.markBroken("https://server.test:$port", "$name:$altPort")
+                            }
+                        }
+                    }
                     val results =
                         if (row.parallel) {
                             coroutineScope {
@@ -2629,6 +2893,7 @@ class ConnectionPlanTest {
                             }
                         } else {
                             (0 until row.calls).map { i ->
+                                if (row.altSvcMarked && i == row.altSvcMarkedAt) markAlternative(c.engine as KuicksilverEngine)
                                 row.before?.invoke(c.engine as KuicksilverEngine, i)
                                 timed(c, row, port, i, held)
                             }
@@ -2649,6 +2914,10 @@ class ConnectionPlanTest {
                         )
                     }
                     row.after?.invoke(engine)
+                    row.altSvcKept?.let {
+                        val cached = engine.altSvcSnapshot(Url("https://server.test:$port/")).any { e -> e.host == "alt.test" }
+                        assertEquals(it, cached, "the alternative is cached")
+                    }
                     for (name in row.unmarked) {
                         val level = engine.altSvcLevelForTest("https://server.test:$port", "$name:${setup.ports.getValue(name)}")
                         assertEquals(-1, level, "$name is marked broken")
@@ -2721,6 +2990,7 @@ class ConnectionPlanTest {
         val failure: Throwable?,
         val took: Duration,
         val attempts: Int? = null,
+        val fallback: FallbackReason? = null,
     )
 
     private suspend fun timed(
@@ -2736,15 +3006,18 @@ class ConnectionPlanTest {
                 Call.Get -> {
                     val r = c.get(row.target?.invoke(port) ?: "https://server.test:$port/")
                     assertEquals("ok", r.bodyAsText())
-                    Result(r.version, r.kuicksilverDiagnostics?.reason, null, m.elapsedNow(), r.kuicksilverDiagnostics?.attempts)
+                    val d = r.kuicksilverDiagnostics
+                    Result(r.version, d?.reason, null, m.elapsedNow(), d?.attempts, d?.fallback)
                 }
 
                 Call.WebSocket -> {
                     var protocol: HttpProtocolVersion? = null
                     var reason: ProtocolReason? = null
+                    var fallback: FallbackReason? = null
                     c.webSocket("wss://server.test:$port/ws") {
                         protocol = call.response.kuicksilverDiagnostics?.protocol
                         reason = call.response.kuicksilverDiagnostics?.reason
+                        fallback = call.response.kuicksilverDiagnostics?.fallback
                         send(
                             io.ktor.websocket.Frame
                                 .Text("x"),
@@ -2752,7 +3025,7 @@ class ConnectionPlanTest {
                         val back = withTimeout(10.seconds) { incoming.receive() } as io.ktor.websocket.Frame.Text
                         assertEquals("x", back.readText())
                     }
-                    Result(protocol, reason, null, m.elapsedNow())
+                    Result(protocol, reason, null, m.elapsedNow(), fallback = fallback)
                 }
 
                 Call.WebTransport -> {
@@ -2848,6 +3121,8 @@ class ConnectionPlanTest {
             is Outcome.Served -> {
                 if (r.failure != null) throw AssertionError("$at failed: ${r.failure}", r.failure)
                 want.protocol?.let { assertEquals(it, r.protocol, "$at (${r.reason}, after ${r.took})") }
+                want.reason?.let { assertEquals(it, r.reason, at) }
+                want.fallback?.let { assertEquals(it, r.fallback, "$at: the fallback's reason") }
                 when (want.viaRecord) {
                     true -> {
                         assertTrue(
@@ -2901,6 +3176,7 @@ class ConnectionPlanTest {
     private suspend fun goAwayServer(
         echKeys: EchServerKeys? = null,
         port: Int = 0,
+        extendedConnect: Boolean = false,
     ): io.kuicksilver.http3.Http3Endpoint =
         io.kuicksilver.http3.Http3Endpoint.bind(
             io.ktor.network.sockets
@@ -2918,13 +3194,18 @@ class ConnectionPlanTest {
                                 },
                             ).build()
                 }.build(),
+            io.kuicksilver.http3.http3Settings { enableConnectProtocol = extendedConnect },
         )
 
-    /** Answers each request on [h]'s connections with 421 Misdirected Request after [wait]; counts them in [took]. */
+    /**
+     * Answers each request on [h]'s connections (with [connectsOnly] each CONNECT, the others with 200 "ok") with 421
+     * Misdirected Request once [wait] returns; counts them in [took].
+     */
     private suspend fun misdirectEvery(
         h: io.kuicksilver.http3.Http3Endpoint,
-        wait: Duration,
         took: AtomicInt,
+        connectsOnly: Boolean = false,
+        wait: suspend () -> Unit = {},
     ) = coroutineScope {
         while (true) {
             val conn = h.accept()
@@ -2933,9 +3214,10 @@ class ConnectionPlanTest {
                     while (true) {
                         val r = conn.acceptRequest()
                         took.incrementAndFetch()
-                        if (wait.isPositive()) kotlinx.coroutines.delay(wait)
-                        r.respond(421).apply {
-                            output.writeFully("misdirected".encodeToByteArray())
+                        wait()
+                        val served = connectsOnly && r.method != "CONNECT"
+                        r.respond(if (served) 200 else 421).apply {
+                            output.writeFully((if (served) "ok" else "misdirected").encodeToByteArray())
                             finish()
                         }
                     }

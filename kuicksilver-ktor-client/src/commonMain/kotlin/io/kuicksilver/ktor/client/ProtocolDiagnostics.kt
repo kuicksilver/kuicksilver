@@ -353,7 +353,7 @@ private fun Char.isLogSafe(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || 
  * |---|---|---|
  * | [NotSecure] | an `http://` or `ws://` URL | HTTP/3 needs `https` (RFC 9114 section 3.1) |
  * | [Proxy] | a proxy applies to the request (HTTP/1.1 or HTTP/2 through it) | `proxy`, `proxies { resolver }`; `ProxyResolvers.None` connects directly |
- * | [Configuration] | `http3 { enabled = false }`, or the application's `AltSvcStore` threw while the network was recorded ([ProtocolReason.AltSvcStoreFailed]) | the configuration; the store |
+ * | [Configuration] | `http3 { enabled = false }`, or the application's `AltSvcStore` threw as it was read or as the network was recorded ([ProtocolReason.AltSvcStoreFailed]) | the configuration; the store |
  * | [Http3Disabled] | `http3 { allowed }` said false | your remote configuration |
  * | [NoAlternative] | `Auto` and the origin announced no `Alt-Svc` (yet) | the server's `Alt-Svc` header |
  * | [MisdirectedRequest] | the alternative answered 421 and was dropped; the origin served the request over HTTP/1.1 | the alternative's certificate and virtual hosts |
@@ -370,7 +370,7 @@ private fun Char.isLogSafe(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || 
  * | [GoAway] | the server kept refusing the request with GOAWAY | the server is shutting down |
  * | [StreamFailed] | one request stream failed and the request was repeated over HTTP/1.1 | `h3Failure` |
  * | [Other] | any other HTTP/3 failure | `h3Failure` |
- * | [QuicStalled] | the HTTP/3 connection stopped carrying packets under the request (stall detection); the request went over TCP and the alternative is marked broken | a network that cuts UDP flows: a firewall, NAT or VPN; `http3 { stall { enabled } }` |
+ * | [QuicStalled] | the HTTP/3 connection stopped carrying packets under the request (stall detection); the request went over TCP and the alternative is marked broken when TCP reaches the origin meanwhile | a network that cuts UDP flows: a firewall, NAT or VPN; `http3 { stall { enabled } }` |
  * | [H2Refused] | over HTTP/1.1: the server answered HTTP/2 with HTTP_1_1_REQUIRED (now or lately) | the server's HTTP/2 configuration; `http2 { enabled = false }` |
  * | [ServerConnectionIdChanged] | the server switched its Source Connection ID during the QUIC handshake (msquic with a ClientHello of 3+ datagrams, a resumption's) | nothing on the client: the server's QUIC stack (msquic#4905); this call went over TCP, the next ones use HTTP/3 without resumption for a while |
  *
@@ -385,8 +385,8 @@ public enum class FallbackReason {
     Proxy,
 
     /**
-     * `http3 { enabled = false }`, or the application's `AltSvcStore` threw while the network was recorded and Alt-Svc is
-     * not used until it works ([ProtocolReason.AltSvcStoreFailed] tells the two apart).
+     * `http3 { enabled = false }`, or the application's `AltSvcStore` threw as the request read it, or while the network was
+     * recorded and Alt-Svc is not used until it works ([ProtocolReason.AltSvcStoreFailed] tells the two apart).
      */
     Configuration,
 
@@ -459,7 +459,7 @@ public enum class FallbackReason {
     /**
      * The HTTP/3 connection stalled under the request (`http3 { stall { enabled } }`): probe timeouts in a row went unanswered
      * and nothing came back from the server (or, on a 0-RTT connection, nothing at all), as on a network that cuts UDP
-     * flows. The connection was drained, the alternative marked broken (the engine's mark rule, docs/spec/endpoint-selection.md), and the request, which could
+     * flows. The connection was drained, the alternative marked broken unless TCP failed too (the engine's mark rule, docs/spec/endpoint-selection.md), and the request, which could
      * be repeated (RFC 9110 section 9.2.2), went over TCP; one that could not failed with `QuicStalledException`. Since 0.3.0.
      */
     QuicStalled,
@@ -605,6 +605,11 @@ private fun classifyH3FailureByType(e: Throwable?): FallbackReason? =
 
         is Http3Exception.RequestNotProcessed -> {
             FallbackReason.GoAway
+        }
+
+        // a WebSocket's Extended CONNECT; a request's 421 is a response
+        is Http3Exception.ConnectRejected -> {
+            if (e.status == 421) FallbackReason.MisdirectedRequest else FallbackReason.Other
         }
 
         is Http3Exception.Protocol -> {

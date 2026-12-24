@@ -40,7 +40,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -462,6 +464,116 @@ class ClientFallbackTest {
                         assertEquals(HttpProtocolVersion.HTTP_1_1, r.version, "$d")
                         assertTrue(d.markedBroken, "$d")
                         assertTrue(engine.brokenAltSvc.isBroken(origin, "127.0.0.1:$port"))
+                    }
+                } finally {
+                    ep.close()
+                    server.stop(100, 500)
+                    coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
+                }
+            }
+        }
+
+    /**
+     * A mark says HTTP/3 failed on the network in use: a call whose HTTP/3 connection failed on one network and which TCP
+     * served on the next one marks nothing there. The same call within one network does ([negative_closeWithoutGoAwayMarksBroken]).
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun negative_aFallbackThatEndsOnAnotherNetworkMarksNothing() =
+        h3Test {
+            kotlinx.coroutines.coroutineScope {
+                val refuseWith = kotlin.concurrent.atomics.AtomicReference<Long?>(null)
+                val asked = CompletableDeferred<Unit>()
+                val answer = CompletableDeferred<Unit>()
+                val (server, ep, port) =
+                    h1AndH3({
+                        routing {
+                            get("/{path?}") {
+                                call.response.header("Alt-Svc", "h3=\":${call.request.local.localPort}\"")
+                                if (call.parameters["path"] == "close-no-error") {
+                                    asked.complete(Unit)
+                                    answer.await()
+                                }
+                                call.respondText("h1")
+                            }
+                        }
+                    }) { p -> refusingH3(refuseWith, null, p) }
+                val origin = "https://127.0.0.1:$port"
+                val network = kotlin.concurrent.atomics.AtomicReference("wifi")
+                try {
+                    testClient(Http3Discovery.Auto, engine = {
+                        http3 { expert { raceHeadStart = RaceHeadStart.NoRace } }
+                        network { networkId = { network.load() } }
+                    }).use { c ->
+                        val engine = c.engine as KuicksilverEngine
+                        c.get("$origin/") // learns h3
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, c.get("$origin/").version)
+                        val call = async { c.get("$origin/close-no-error") }
+                        kotlinx.coroutines.withTimeout(30.seconds) { asked.await() } // HTTP/3 failed, TCP has the request
+                        network.store("cellular")
+                        engine.checkNetwork()
+                        answer.complete(Unit)
+                        val r = call.await()
+                        val d = assertNotNull(r.kuicksilverDiagnostics)
+                        assertEquals(HttpProtocolVersion.HTTP_1_1, r.version, "$d")
+                        assertNotNull(d.h3Failure, "$d")
+                        assertFalse(d.markedBroken, "$d")
+                        assertFalse(engine.brokenAltSvc.isBroken(origin, "127.0.0.1:$port"), "marked by the network before")
+                    }
+                } finally {
+                    answer.complete(Unit)
+                    ep.close()
+                    server.stop(100, 500)
+                    coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
+                }
+            }
+        }
+
+    /**
+     * A mark says HTTP/3 failed where TCP worked: a connection that stalls while the origin cannot be reached over TCP
+     * either marks nothing, and once the network is back the next call goes over HTTP/3.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun negative_aStallWithoutTcpEitherMarksNothing() =
+        h3Test {
+            kotlinx.coroutines.coroutineScope {
+                val refuseWith = kotlin.concurrent.atomics.AtomicReference<Long?>(null)
+                val (server, ep, port) = originWithRefusingH3(refuseWith)
+                val origin = "https://127.0.0.1:$port"
+                val ios = FaultyIos()
+                val marked = MutableStateFlow(0)
+                try {
+                    testClient(Http3Discovery.Auto, engine = {
+                        http3 {
+                            expert { raceHeadStart = RaceHeadStart.NoRace }
+                            stall {
+                                enabled = true
+                                minSilence = 500.milliseconds
+                            }
+                            endpointIoForTest = { local -> ios.open(local) }
+                        }
+                        observability {
+                            eventListener =
+                                object : KuicksilverEventListener() {
+                                    override fun altSvcMarkedBroken(
+                                        origin: String,
+                                        alternative: String,
+                                    ) = marked.update { it + 1 }
+                                }
+                        }
+                    }).use { c ->
+                        val engine = c.engine as KuicksilverEngine
+                        c.get("$origin/") // learns h3
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, c.get("$origin/").version)
+                        server.stop(0, 0)
+                        ios.cut() // now neither UDP nor TCP reaches the origin
+                        assertFailsWith<Throwable> { c.get("$origin/") }
+                        kotlinx.coroutines.withTimeout(30.seconds) { engine.h3.stallMonitorsForTest.first { it == 0 } }
+                        assertEquals(-1, engine.altSvcLevelForTest(origin, "127.0.0.1:$port"), "marked though TCP failed too")
+                        assertEquals(0, marked.value, "altSvcMarkedBroken")
+                        ios.heal()
+                        assertEquals(HttpProtocolVersion.HTTP_3_0, c.get("$origin/").version, "HTTP/3 once the network is back")
                     }
                 } finally {
                     ep.close()

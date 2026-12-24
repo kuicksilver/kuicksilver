@@ -962,7 +962,7 @@ listener tells the same story as it happens; check `KuicksilverEventListener.pro
 | `WebSocket` | a WebSocket goes over TCP until the origin has an HTTP/3 connection that allows Extended CONNECT (RFC 9220): over an HTTP/2 connection of the origin that is open already and whose server allows Extended CONNECT (RFC 8441; `response.version` is `HTTP_2_0`), else over HTTP/1.1 |
 | `Fallback` | HTTP/3 failed for this request and it is repeated over TCP; `fallback` says why ([the `FallbackReason` table](#the-ktor-client-never-uses-http3-or-stops-using-it)) |
 | `HttpsRecord` | an endpoint of the origin's HTTPS record (`network { httpsRecords }`) that offers one transport only: TCP (its ALPN set has no `h3`), or HTTP/3 without TCP (`no-default-alpn`), so nothing raced |
-| `AltSvcStoreFailed` | your `AltSvcStore` threw while the engine recorded the network (the log has one Warn, "the Alt-Svc store threw while it was recorded"): `Auto` calls go on without Alt-Svc until the store works (over TCP; with `network { httpsRecords }` to the endpoints of the origin's HTTPS records first; `FallbackReason` is `Configuration`); `H3Only`, `Preferred` and hinted calls and WebTransport sessions, which read no Alt-Svc, go on as usual. Fix the store |
+| `AltSvcStoreFailed` | your `AltSvcStore` threw as the call read the origin's alternatives (the log has one Warn, "the Alt-Svc store threw while a request read or changed its alternatives"), or while the engine recorded the network (the log has one Warn, "the Alt-Svc store threw while it was recorded"): `Auto` calls go on without Alt-Svc until the store works (over TCP; with `network { httpsRecords }` to the endpoints of the origin's HTTPS records first; `FallbackReason` is `Configuration`); `H3Only`, `Preferred` and hinted calls and WebTransport sessions, which read no Alt-Svc, go on as usual. Fix the store |
 
 `response.kuicksilverDiagnostics?.fallback` (`FallbackReason`, also `fallback=` in the engine's log line) names the cause
 when a call that could have used HTTP/3 went over TCP; `null` when it went over HTTP/3. Every value:
@@ -971,7 +971,7 @@ when a call that could have used HTTP/3 went over TCP; `null` when it went over 
 |---|---|
 | `NotSecure` | an `http://` or `ws://` URL; HTTP/3 needs TLS |
 | `Proxy` | a proxy applies; exempt the host for HTTP/3 |
-| `Configuration` | `http3 { enabled = false }`; or your `AltSvcStore` threw while the network was recorded (`ProtocolReason.AltSvcStoreFailed`, see the reasons above): fix the store |
+| `Configuration` | `http3 { enabled = false }`; or your `AltSvcStore` threw as it was read or while the network was recorded (`ProtocolReason.AltSvcStoreFailed`, see the reasons above): fix the store |
 | `Http3Disabled` | `http3 { allowed }` returned false |
 | `NoAlternative` | `Auto` mode without `Alt-Svc` for the origin yet: the first call to an origin always goes over TCP; or the server sends none, a proxy strips it, or it names an unprivileged port for a privileged origin. See `http3 { hints }`, `Preferred`, `FileAltSvcStore` |
 | `MisdirectedRequest` | the HTTP/3 alternative answered 421; it was dropped from the origin's alternatives (RFC 7838 section 6) and the call went over TCP. The server's virtual host does not cover this authority on that port |
@@ -988,7 +988,7 @@ when a call that could have used HTTP/3 went over TCP; `null` when it went over 
 | `GoAway` | the server did not process the request (GOAWAY, `H3_REQUEST_REJECTED`) on any attempt |
 | `StreamFailed` | one request stream failed (reset, malformed response) and the idempotent request was repeated over TCP |
 | `Other` | any other HTTP/3 failure; `h3Failure` has the exception |
-| `QuicStalled` | the HTTP/3 connection stopped carrying packets under the request (a network that cuts UDP flows): the connection was closed, the alternative marked broken, and the request went over TCP: [stalled HTTP/3 connections](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
+| `QuicStalled` | the HTTP/3 connection stopped carrying packets under the request (a network that cuts UDP flows): the connection was closed, the request went over TCP, and the alternative was marked broken if TCP worked meanwhile: [stalled HTTP/3 connections](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
 | `H2Refused` | the server answered HTTP/2 with `HTTP_1_1_REQUIRED`: [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |
 | `ServerConnectionIdChanged` | the server switched its Source Connection ID during the QUIC handshake (an msquic server given a ClientHello of 3 or more datagrams): this call went over TCP at once; after a resumed handshake the next ones use HTTP/3 without resumption (no 0-RTT) for a while, after a full one the alternative is marked broken: [msquic servers](#msquic-servers-and-a-large-clienthello) |
 
@@ -1010,7 +1010,8 @@ The HTTP/3 connection under the call stopped carrying packets in both directions
 nothing came back from the server for `http3 { stall { minSilence } }` (2 s), or a 0-RTT request got no answer at all ([Stalled
 HTTP/3 connections](client-http3.md#stalled-http3-connections)). Networks that cut UDP flows do this: a firewall or NAT that
 drops a UDP flow after its first packets or after a few seconds, a VPN, a captive portal. The engine drained the
-connection and marked the alternative broken (5 minutes, doubling at each new stall on this network). An idempotent
+connection and, when TCP reached the origin while it stayed silent, marked the alternative broken (5 minutes, doubling at
+each new stall on this network; a network that was gone altogether marks nothing). An idempotent
 request without a response yet went over TCP at once (`fallback = QuicStalled`); a POST, a streamed body, or a response
 body under way waited `stall { abandonAfter }` (10 s) for the path to come back and then failed with `QuicStalledException`,
 which the application may retry (the next call goes over TCP).

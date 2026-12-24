@@ -26,7 +26,9 @@ import kotlin.random.Random
  * engine also checks each entry it uses as it checks a header's. The file is rewritten after every change
  * through a uniquely named temporary file and an atomic move, so a crash leaves either the old or the new content
  * (on Android API 24-25, which lacks `java.nio.file`, the move is a `java.io.File.renameTo`, atomic on one filesystem).
- * A store that cannot be written keeps working in memory; the first failed write is logged as a warning.
+ * A store that cannot be written keeps working in memory; the first failed write is logged as a warning. The next change
+ * writes the whole content again, and so does a [remove] or [clear] of what is no longer in memory while the file may still
+ * hold it: after a failed write, or when the file had records the store did not take (RFC 7838 section 9.4).
  * A repeated header always replaces the alternatives in memory (RFC 7838 section 3); it is not
  * written when it only moves the expiry later by less than half the new lifetime. The store keeps at
  * most 1000 origins, dropping the least recently used (threat-model 3.18). Used by the engine, the file is written
@@ -46,12 +48,32 @@ public class FileAltSvcStore(
     /** Set by [AltSvcCache]: changes leave a [takePendingWrite] for the engine to run after its lock. */
     internal var deferWrites = false
 
-    private var pending: (() -> Unit)? = null
+    private var pending: (() -> Boolean)? = null
 
     /** The content of the last snapshot: what is (or is about to be) on disk. */
     private var persisted: Map<String, List<AltSvcEntry>> = emptyMap()
+
+    /** The number of the last snapshot; 0 is what [load] took from the file. */
     private var snapshots = 0L
-    private var written = -1L
+
+    /** The last snapshot [write] tried: an older one is not written after it. */
+    private var written = 0L
+
+    /**
+     * The snapshot the file is known to hold, set once its write succeeded; -1 while it may hold what the store does not:
+     * records [load] left out (expired, not valid, over a limit) or a file it could not read.
+     */
+    @kotlin.concurrent.Volatile
+    private var onDisk = 0L
+
+    /**
+     * The file may hold other alternatives than the last snapshot: what was to be removed is still there (RFC 7838 section
+     * 9.4), or a write failed or has not run yet. A removal is written then even when it changes nothing in memory.
+     */
+    private val behind: Boolean get() = onDisk != snapshots
+
+    /** When the last snapshot was taken ([clock]), or null: see [triedLately]. */
+    private var snapshotAt: Long? = null
     private var warned = false
 
     /** The atomic replace of the store file; a test seam for the platforms where kotlinx-io cannot do it. */
@@ -66,7 +88,7 @@ public class FileAltSvcStore(
     /** Reads the file before the store's first use: every member that reads or changes the content calls it first. */
     private fun ensureLoaded() {
         if (loaded) return
-        loaded = true // first: the load sets [networkId], which comes back here
+        loaded = true
         load()
     }
 
@@ -86,37 +108,53 @@ public class FileAltSvcStore(
         val disk = persisted[origin]
         // a new header replaces the cached alternatives (RFC 7838 section 3); only the disk write may be skipped
         map[origin] = kept
-        if (disk != null && disk == kept && kept.indices.all { fresh(disk[it], kept[it]) }) return
+        val unchanged = disk != null && disk == kept && kept.indices.all { fresh(disk[it], kept[it]) }
+        if (unchanged && (!behind || triedLately())) return
         map.evictEldest(AltSvcCache.MAX_ORIGINS)
         changed()
     }
 
     override fun remove(origin: String) {
         ensureLoaded()
-        if (map.remove(origin) != null) changed()
+        if (map.remove(origin) != null || behind) changed()
     }
+
+    /**
+     * [remove] for a response that withdrew the origin's alternatives. Every response may do so: one that changes nothing in
+     * memory tries a file that is [behind] at most once a minute, as an unchanged [put] does.
+     */
+    internal fun withdraw(origin: String) {
+        ensureLoaded()
+        if (origin in map || !triedLately()) remove(origin)
+    }
+
+    /** A snapshot was taken within [RETRY_MILLIS]: its write is about to run, or failed on a file that will hardly take the next. */
+    private fun triedLately(): Boolean = snapshotAt?.let { clock() - it in 0 until RETRY_MILLIS } ?: false
+
+    /** The value of [networkId]; [load] sets it here, as reading the file is no change to write. */
+    private var network: String? = null
 
     /**
      * Kept in the file as its first line (`network`, a tab, the id's UTF-8 bytes in hex), when the id has at most 255 bytes; a
      * file without that line, or with a damaged one, has none (and the network counts as unknown after a restart).
      */
     @ExperimentalKuicksilverApi
-    override var networkId: String? = null
+    override var networkId: String?
         get() {
             ensureLoaded()
-            return field
+            return network
         }
         set(value) {
             ensureLoaded()
-            if (field == value) return
-            field = value
-            if (map.isNotEmpty() || persisted.isNotEmpty()) changed()
+            if (network == value) return
+            network = value
+            if (map.isNotEmpty() || persisted.isNotEmpty() || behind) changed()
         }
 
     @ExperimentalKuicksilverApi
     override fun clear() {
         ensureLoaded()
-        if (map.isEmpty() && persisted.isEmpty()) return
+        if (map.isEmpty() && persisted.isEmpty() && !behind) return
         map.clear()
         changed()
     }
@@ -147,16 +185,18 @@ public class FileAltSvcStore(
         return delta >= 0 && delta < (new.expiresAtEpochMillis - clock()) / 2
     }
 
-    internal fun takePendingWrite(): (() -> Unit)? = pending.also { pending = null }
+    /** The write the last change left ([deferWrites]); it returns whether the file holds that change, or a newer one. */
+    internal fun takePendingWrite(): (() -> Boolean)? = pending.also { pending = null }
 
     /** Snapshots the content now (under the caller's lock); the write itself runs now or, behind the engine, later. */
     private fun changed() {
-        val seq = snapshots++
+        val seq = ++snapshots
+        snapshotAt = clock()
         persisted = LinkedHashMap(map)
         val text =
             buildString {
                 // an id too long for its line's bound is not kept on disk: after a restart the network counts as unknown
-                networkId?.encodeToByteArray()?.takeIf { it.size <= MAX_FIELD }?.let { append("$NETWORK_RECORD\t${it.toHexString()}\n") }
+                network?.encodeToByteArray()?.takeIf { it.size <= MAX_FIELD }?.let { append("$NETWORK_RECORD\t${it.toHexString()}\n") }
                 for ((origin, entries) in map) {
                     for (e in entries) {
                         append(
@@ -183,15 +223,17 @@ public class FileAltSvcStore(
                         // reading
                     }
                     val cut = b.size == MAX_FILE_BYTES.toLong() && !src.exhausted()
+                    if (cut) onDisk = -1
                     val all = b.readString().split('\n').map { it.removeSuffix("\r") }
                     if (cut) all.dropLast(1) else all
                 }
             } catch (_: Exception) {
+                onDisk = -1
                 return
             } // an unreadable file is an empty store
         val records =
             lines.firstOrNull()?.split('\t')?.takeIf { it.size == 2 && it[0] == NETWORK_RECORD }?.let { f ->
-                networkId = networkOf(f[1])
+                network = networkOf(f[1])
                 lines.drop(1) // the network line is no record: it does not cost the last one
             } ?: lines
         for (line in records.take(maxLines)) {
@@ -223,14 +265,19 @@ public class FileAltSvcStore(
         }
         map.evictEldest(AltSvcCache.MAX_ORIGINS)
         persisted = LinkedHashMap(map)
+        // a record left out above is still in the file
+        if (records.count { it.isNotEmpty() } != map.values.sumOf { it.size }) onDisk = -1
     }
 
-    /** Writes snapshot [seq] unless a newer one is already on disk; the engine runs these one at a time. */
+    /**
+     * Writes snapshot [seq] unless a newer one was tried already; the engine runs these one at a time. Returns whether the
+     * file holds [seq] or a newer snapshot.
+     */
     private fun write(
         seq: Long,
         text: String,
-    ) {
-        if (seq <= written) return
+    ): Boolean {
+        if (seq <= written) return onDisk >= seq
         written = seq
         val tmp = Path(path.parent ?: Path("."), "${path.name}.${Random.nextLong().toULong()}.tmp")
         try {
@@ -240,6 +287,7 @@ public class FileAltSvcStore(
             } catch (_: UnsupportedOperationException) {
                 renameReplacing(tmp, path) // kotlinx-io's JVM atomicMove needs java.nio.file: Android API 26+
             }
+            onDisk = seq
         } catch (e: Exception) {
             runCatching { SystemFileSystem.delete(tmp, mustExist = false) }
             // a store that cannot be written keeps working in memory, but says so once
@@ -248,6 +296,7 @@ public class FileAltSvcStore(
                 warn("Alt-Svc store $path cannot be written, alternatives are kept in memory only: $e")
             }
         }
+        return onDisk >= seq
     }
 
     internal companion object {
@@ -317,6 +366,9 @@ public class FileAltSvcStore(
          * bytes, plus a network line of at most 519.
          */
         internal const val MAX_FILE_BYTES: Int = 8 shl 20
+
+        /** How long a response that changes nothing in memory leaves a file that could not be written alone. */
+        private const val RETRY_MILLIS = 60_000L
     }
 }
 

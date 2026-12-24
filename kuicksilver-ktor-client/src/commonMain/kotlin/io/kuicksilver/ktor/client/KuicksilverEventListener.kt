@@ -111,7 +111,8 @@ public abstract class KuicksilverEventListener {
 
     /**
      * The engine marked [alternative] of [origin] broken (the engine's mark rule, docs/spec/endpoint-selection.md): HTTP/3 failed there while HTTP/1.1 worked,
-     * or an HTTP/3 connection to it stalled (`FallbackReason.QuicStalled`, once per stalled connection). Sent after the
+     * or an HTTP/3 connection to it stalled while TCP reached the origin (`FallbackReason.QuicStalled`, once per stalled
+     * connection, a moment after the calls on it went over TCP). Sent after the
      * engine's Alt-Svc lock is released: when the network changed (or every mark was cleared) between the mark and this
      * event, the mark is gone and the event is dropped, never sent late; a change that lands in the instant between that
      * check and the call is not caught, so this event may still arrive just after a network change that already cleared
@@ -256,8 +257,8 @@ public enum class ProtocolReason {
     HttpsRecord,
 
     /**
-     * The application's `AltSvcStore` threw while the engine recorded the network: Alt-Svc is neither used nor learned until
-     * the store takes the network (RFC 7838 section 2.2), so an `Auto` request goes to the origin over TCP (HTTP/1.1 or
+     * The application's `AltSvcStore` threw as this request read the origin's alternatives, or while the engine recorded the
+     * network: Alt-Svc is then neither used nor learned until the store takes the network (RFC 7838 section 2.2). An `Auto` request goes to the origin over TCP (HTTP/1.1 or
      * HTTP/2), or, with HTTPS records, to their endpoints first. `H3Only`, `Preferred` and hinted requests read no
      * Alt-Svc and go on as usual.
      */

@@ -36,6 +36,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.readByteArray
@@ -298,6 +299,8 @@ class ClientH3StallTest {
                             assertNotNull(e.stall(), "n=$n: the failure names the stall: $e")
                             assertEquals(before + 1, s.gets.load(), "n=$n: a response had begun, so no repeat over TCP")
                         }
+                        // the mark comes once TCP was found to work where the connection stays silent
+                        withTimeout(5.seconds) { heard.markedEvents.receive() }
                         assertEquals(1, heard.marked.load(), "n=$n")
                     }
                 } finally {
@@ -459,7 +462,180 @@ class ClientH3StallTest {
                     ios.cut()
                     val versions = coroutineScope { (1..4).map { async { c.get(url).version } }.awaitAll() }
                     assertTrue(versions.none { it == HttpProtocolVersion.HTTP_3_0 }, "$versions")
+                    withTimeout(10.seconds) { engineOf(c).h3.stallMonitorsForTest.first { it == 0 } } // the stall was judged
                     assertEquals(1, heard.marked.load())
+                }
+            } finally {
+                s.stop()
+            }
+        }
+
+    /**
+     * A pooled connection of the network before that stalls once the device moved says nothing of the new network: no
+     * mark there, and the next call sets up HTTP/3 on it. A connection that served a call on the new network is one of
+     * its own from then on: its stall marks the alternative.
+     */
+    @Test fun negative_aStallOfTheNetworkBeforeMarksNothingOnTheNewOne() =
+        h3Test {
+            val s = server()
+            val ios = FaultyIos()
+            val heard = Heard()
+            val network = MutableStateFlow("wifi")
+            try {
+                client(ios, heard, block = {
+                    engine {
+                        network { networkId = { network.value } }
+                        http3 { expert { clearAltSvcOnNetworkChange = false } } // the next call tries HTTP/3 at once
+                    }
+                }).use { c ->
+                    val url = "https://127.0.0.1:${s.port}/"
+                    val origin = "https://127.0.0.1:${s.port}"
+                    val alt = "127.0.0.1:${s.port}"
+                    val engine = engineOf(c)
+                    warm(c, url)
+                    ios.cut()
+                    network.value = "cellular"
+                    assertNotEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version, "the connection of the network before stalled")
+                    withTimeout(10.seconds) { engine.h3.stallMonitorsForTest.first { it == 0 } }
+                    assertEquals(-1, engine.altSvcLevelForTest(origin, alt), "marked by the network before")
+                    ios.heal()
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version, "HTTP/3 on the new network")
+                    network.value = "wifi"
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version, "the connection works on this network too")
+                    assertEquals(0, heard.marked.load())
+                    ios.cut()
+                    assertNotEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version)
+                    withTimeout(5.seconds) { heard.markedEvents.receive() }
+                    assertEquals(0, engine.altSvcLevelForTest(origin, alt), "a stall on this network")
+                }
+            } finally {
+                s.stop()
+            }
+        }
+
+    /** [client] on a stalled connection whose look at TCP waits for [tcp], and what each stall came to ([judged]). */
+    private class Outage(
+        val s: Server,
+        val c: HttpClient,
+        val ios: FaultyIos,
+        val heard: Heard,
+        val tcp: CompletableDeferred<Unit>,
+        val judged: Channel<Boolean>,
+    ) {
+        val url = "https://127.0.0.1:${s.port}/"
+        val engine = c.engine as KuicksilverEngine
+
+        suspend fun level() = engine.altSvcLevelForTest("https://127.0.0.1:${s.port}", "127.0.0.1:${s.port}")
+    }
+
+    /** The network goes away under a warm connection: UDP is cut, and TCP reaches nothing until [Outage.tcp] completes. */
+    private fun outage(
+        engine: KuicksilverEngineConfig.() -> Unit = {},
+        block: suspend Outage.() -> Unit,
+    ) = h3Test {
+        val s = server()
+        val ios = FaultyIos()
+        val heard = Heard()
+        try {
+            client(ios, heard, block = { engine(engine) }).use { c ->
+                val o = Outage(s, c, ios, heard, CompletableDeferred(), Channel(Channel.UNLIMITED))
+                warm(c, o.url)
+                o.engine.stallTcpForTest = { o.tcp.await() }
+                o.engine.h3.stallJudgedForTest = { o.judged.trySend(it) }
+                ios.cut()
+                o.block()
+            }
+        } finally {
+            s.stop()
+        }
+    }
+
+    /**
+     * A mark says HTTP/3 failed where TCP worked: a network that was gone altogether for a while (no coverage) and came
+     * back marks nothing. While that is found out the calls go over TCP, and after it over HTTP/3 again.
+     */
+    @Test fun negative_anOutageThatEndedMarksNothing() =
+        outage {
+            assertEquals(FallbackReason.QuicStalled, c.get(url).kuicksilverDiagnostics?.fallback)
+            val meanwhile = assertNotNull(c.get(url).kuicksilverDiagnostics)
+            assertEquals(ProtocolReason.BrokenAlternative, meanwhile.reason, "not into the silent path meanwhile: $meanwhile")
+            assertEquals(-1, level(), "nothing is marked before TCP worked")
+            ios.heal()
+            tcp.complete(Unit)
+            assertFalse(withTimeout(20.seconds) { judged.receive() })
+            assertEquals(-1, level())
+            assertEquals(0, heard.marked.load())
+            assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version, "HTTP/3 once the network is back")
+        }
+
+    /** The counterpart: the network is back for TCP, and UDP stays cut. */
+    @Test fun anOutageThatEndedForTcpAloneMarksBroken() =
+        outage {
+            assertEquals(FallbackReason.QuicStalled, c.get(url).kuicksilverDiagnostics?.fallback)
+            tcp.complete(Unit)
+            assertTrue(withTimeout(20.seconds) { judged.receive() })
+            assertEquals(0, level())
+            assertEquals(1, heard.marked.load())
+        }
+
+    /** TCP that connects to nothing within the connect timeout is no path that works. */
+    @Test fun negative_aStallMarksNothingWhenTcpTimesOut() =
+        outage(engine = { connectTimeout = 3.seconds }) {
+            assertEquals(FallbackReason.QuicStalled, c.get(url).kuicksilverDiagnostics?.fallback)
+            assertFalse(withTimeout(20.seconds) { judged.receive() })
+            assertEquals(-1, level())
+            assertEquals(0, heard.marked.load())
+        }
+
+    /** What a stall is judged for is forgotten with the marks: by a network change, and by the application's clear. */
+    @Test fun negative_aStallJudgedAfterTheMarksWereClearedMarksNothing() {
+        val network = MutableStateFlow("wifi")
+        val clears: List<suspend Outage.() -> Unit> =
+            listOf(
+                {
+                    network.value = "cellular"
+                    engine.checkNetwork()
+                },
+                { engine.clearAlternativeServices(null) },
+                { engine.clearAlternativeServices(io.ktor.http.Url(url)) },
+            )
+        for (clear in clears) {
+            outage(engine = { network { networkId = { network.value } } }) {
+                assertEquals(FallbackReason.QuicStalled, c.get(url).kuicksilverDiagnostics?.fallback)
+                clear()
+                assertFalse(engine.brokenAltSvc.isBroken("https://127.0.0.1:${s.port}", "127.0.0.1:${s.port}"))
+                tcp.complete(Unit)
+                assertFalse(withTimeout(20.seconds) { judged.receive() })
+                assertEquals(-1, level())
+                assertEquals(0, heard.marked.load())
+            }
+        }
+    }
+
+    /** Attack: the client closes while a stall is judged. The judgement ends with it, and the client's cleanup does. */
+    @Test fun negative_closeEndsTheJudgementOfAStall() =
+        outage {
+            assertEquals(FallbackReason.QuicStalled, c.get(url).kuicksilverDiagnostics?.fallback)
+            c.close()
+            assertFalse(withTimeout(20.seconds) { judged.receive() })
+            withTimeout(20.seconds) { engine.cleanup.join() }
+            assertEquals(0, heard.marked.load())
+        }
+
+    /** A connection abandoned before its last PING could be answered (a very short `abandonAfter`) still marks: TCP was there at once. */
+    @Test fun aStallAbandonedAtOnceMarksBroken() =
+        h3Test {
+            val s = server()
+            val ios = FaultyIos()
+            val heard = Heard()
+            try {
+                client(ios, heard, abandonAfter = 100.milliseconds).use { c ->
+                    val url = "https://127.0.0.1:${s.port}/"
+                    warm(c, url)
+                    ios.cut()
+                    assertNotNull(assertFailsWith<Throwable> { c.post(url) { setBody("x") } }.stall())
+                    withTimeout(5.seconds) { heard.markedEvents.receive() }
+                    assertEquals(0, engineOf(c).altSvcLevelForTest("https://127.0.0.1:${s.port}", "127.0.0.1:${s.port}"))
                 }
             } finally {
                 s.stop()

@@ -49,7 +49,8 @@ with an `Alt-Used` header; SNI and certificate verification still use the origin
   3: "including those specified in the same response"); this applies to every response, over HTTP/1.1, HTTP/2 and
   HTTP/3, including the ones served while a cached alternative is broken or lost the race. A 421 from the origin
   changes nothing (it is not authoritative for the origin, RFC 9110 section 15.5.20, so its `Alt-Svc` is ignored too);
-  a 421 over HTTP/3 from an alternative removes that alternative and keeps the others (RFC 7838 section 6);
+  a 421 over HTTP/3 from an alternative, to a request or to a WebSocket's CONNECT, removes that alternative and keeps
+  the others (RFC 7838 section 6);
 - `ma` defaults to 86400 seconds and counts from the response's generation (section 3.1): the response's `Age` and the
   time from sending the request to the response are subtracted, so a copy a CDN kept for a day does not get a fresh
   day; expired entries are ignored;
@@ -73,7 +74,7 @@ Entries live in `http3 { altSvcStore = ... }` — `InMemoryAltSvcStore` by defau
 after every start: the mobile [first screen](client.md) keeps them in a `FileAltSvcStore`). `FileAltSvcStore(path)` keeps them
 in one tab-separated text file (loaded once, rewritten atomically after every change, expired records dropped on load)
 so the first request after a cold start can already use HTTP/3; implement `AltSvcStore` for any other backing store
-(one engine per file: two engines sharing a file overwrite each other). A store is keyed by origin in one canonical form:
+(a store that throws fails no call: it goes on without alternatives, with a warning in the log; one engine per file: two engines sharing a file overwrite each other). A store is keyed by origin in one canonical form:
 `scheme://host:port`, the host with its ASCII letters in lowercase and nothing else changed (`example.com.` is another
 origin than `example.com`, RFC 6454 section 4; an internationalised name is keyed as the URL spells it, so use its
 A-label), an IPv6 address in brackets in RFC 5952 text, the port always written (`https://example.com:443`,
@@ -105,7 +106,8 @@ the cached alternatives (persistent ones too, and from the store file before it 
 open HTTP/3 connections stay (`closeHttp3Connections()` closes them). It returns whether everything asked for went. A
 store of your own overrides `AltSvcStore.clear()`; for one that does not (written before 0.3.0) a full clear removes
 the origins seen since the client started one by one, logs a warning that others it kept from earlier may remain, and
-returns false, so the application can clear the store's own data.
+returns false, so the application can clear the store's own data. It also logs a warning and returns false when the file
+of a `FileAltSvcStore` could not be written: call it again later, or delete the file.
 
 `FileAltSvcStore(path)` takes a `kotlinx.io.files.Path`; on the JVM and Android `FileAltSvcStore(file)` (stable, 0.3.0)
 takes a `java.io.File`. On Android keep the file in the app's private files directory. Do not write
@@ -250,7 +252,8 @@ failure is reported — the race was the one TCP attempt, there is no second one
 An alternative is marked broken only when HTTP/3 failed while TCP worked (a lost race, or a request that fell
 back to TCP after the HTTP/3 connection failed as a whole: setup, QUIC transport, an HTTP/3 connection error; a
 single stream reset or a malformed response falls back for that request only) — per origin and alternative, never "UDP is blocked" for everything: 5 minutes, doubling up to 2 days, and forgotten when the network changes
-(`network { networkId }`, or the networks `http3 { migration }` follows). Broken alternatives are skipped (straight to TCP).
+(`network { networkId }`, or the networks `http3 { migration }` follows). A setup begun on the network before the change,
+or a connection that has served no call since, marks nothing when it fails. Broken alternatives are skipped (straight to TCP).
 The first alternative marked broken on a network is one Warn line of the engine's logger: `HTTP/3 to <origin> failed
 (<reason>); using TCP for <backoff>. See response.kuicksilverDiagnostics`; a network change arms it again. A server that refuses the QUIC setup with
 `CONNECTION_REFUSED` (it is in `Drain`, stopping, or its accept queue is full: RFC 9000 section 5.2.2) has not shown the
@@ -296,15 +299,20 @@ that the transport keep connections open while there are responses outstanding")
 mobile device: a client that holds long-lived responses open on a mobile network for minutes (a long poll, server-sent
 events) may prefer `stall { enabled = false }` for them, or for the whole client.
 
-On a stall the engine drains the connection: it takes no new request, the alternative is marked broken for its origin
+On a stall the engine drains the connection: it takes no new request, and the engine finds out whether only HTTP/3 is
+affected. It opens one TCP connection to the origin (closed at once, nothing is sent on it) and then sends a PING on the
+silent connection; meanwhile the next calls go over TCP. When TCP connects and the PING stays unanswered, the
+alternative is marked broken for its origin
 (the engine's mark rule, after Chromium's broken alternative services, not RFC 7838's: 5 minutes, doubling; the backoff of a stall carries over the handshakes that work in between,
 since such a network lets handshakes through, and walks one level back down for each later connection that carried a
 whole exchange and that the client closed in order without it ever stalling; one that stalls after its first exchanges,
-or dies by an idle timeout, never lowers it), and then, per request:
+or dies by an idle timeout, never lowers it). When TCP does not connect either, or the silent connection answers again, the
+whole network was gone (no coverage, a device whose traffic the system holds back): nothing is marked, and the next
+calls use HTTP/3 again. Per request:
 
 - a request that may be repeated — an idempotent method (RFC 9110 section 9.2.2: GET, HEAD, OPTIONS, PUT, DELETE,
   TRACE), a body that can be sent again (bytes, a writer, none), and no response yet — goes over TCP at once
-  (`fallback = QuicStalled`, the `fallback` event with a `QuicStalledException`, one `altSvcMarkedBroken` per stalled connection);
+  (`fallback = QuicStalled`, the `fallback` event with a `QuicStalledException`, at most one `altSvcMarkedBroken` per stalled connection);
   a request that waited for the handshake, or was handed the connection as it stalled, was never sent and goes over
   TCP whatever its method;
 - any other (a POST, a streamed body) and a response body under way wait on: a short outage (a handover between radio

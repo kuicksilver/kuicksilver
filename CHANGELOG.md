@@ -212,6 +212,39 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client, WebSockets over HTTP/1.1, HTTP/2 and HTTP/3: a connection whose input is cancelled while the close waits for
   the server's end counts as ended, so the close goes on in order (over TLS with close_notify). The cancellation was taken
   for the close's own, and the connection was reset.
+- Ktor client: a stalled HTTP/3 connection (`http3 { stall { } }`) marks its alternative broken only when TCP reaches the
+  origin while the connection stays silent. A network that was gone altogether for a few seconds (no coverage, a device
+  whose traffic the system holds back) no longer turns HTTP/3 off for 5 minutes, doubling at each such outage. The engine
+  opens one TCP connection to the origin after a stall, closed at once, to find that out; until then the calls go over TCP.
+- Ktor client: after a network change (`network { networkId }`, or the networks `http3 { migration }` follows) an HTTP/3
+  setup or connection of the network before marks no alternative broken any more: the mark stood against the new network,
+  where HTTP/3 had not been tried, for 5 minutes or more. A connection that served a call since the change counts for the
+  new network.
+- Ktor client: a 421 from an HTTP/3 alternative to a WebSocket's Extended CONNECT removes the alternative (RFC 7838 section
+  6), as one to a request does, and `http3Fallback` says `MisdirectedRequest`. The alternative stayed, and each later
+  WebSocket asked it again.
+- Ktor client, HTTPS records: an endpoint whose HTTP/3 and TCP connections both failed is marked broken only once another
+  endpoint or the origin served the call, as an endpoint with HTTP/3 alone, and not when its name did not resolve. A call
+  made while the device had no network marked it, and HTTP/3 stayed off for 5 minutes and more after the network was back.
+- Ktor client, HTTPS records: while a cached HTTP/3 alternative is marked broken, a call goes to the records' endpoints in
+  their order (RFC 9460 section 3) and over HTTP/3 where they offer it. It went over TCP to the first endpoint with TCP, or
+  to the origin, past endpoints whose HTTP/3 worked.
+- Ktor client, HTTPS records: when a cached HTTP/3 alternative answers 421, the call goes on to the records' endpoints in
+  their order (RFC 9460 section 3), the one that would have been the alternative's TCP side included. It was left out, and
+  with ECH in every record the call could fail for want of an endpoint.
+- Ktor client: an application's `AltSvcStore` that throws while a call reads, learns or removes alternatives no longer fails
+  the call, whose response had already come: the call goes on as without a stored alternative, with a warning in the log at
+  most once per 5 minutes. When the store could not be read the call's `ProtocolReason` is `AltSvcStoreFailed`.
+- Ktor client: a 421 from an HTTP/3 alternative removes every entry of the origin that names it (RFC 7838 section 6). A
+  header that listed it twice, with another `persist` or with the origin's own host written out, kept the second one.
+- Ktor client, `FileAltSvcStore`: `clear()`, `remove()` and `clearAlternativeServices` remove from the file all it holds
+  (RFC 7838 section 9.4), also records the store did not take when it read the file (expired ones, for example) and what a
+  failed write had left. They wrote nothing when the store had nothing in memory. `clearAlternativeServices` now returns
+  false, with a warning in the log, when the file could not be written, and an alternative whose write failed is written
+  again when the origin repeats it.
+- Ktor client: the backoff of a broken alternative doubles once per failed trial, however many calls shared the failed
+  connection: 5 minutes the first time, also when many requests were waiting for it, and `altSvcMarkedBroken` is emitted
+  once. Each of those calls raised it one level, so a page's requests together could keep an origin off HTTP/3 for days.
 - TLS, JVM with ECH: the offline check of a server whose name ECH hid finds a valid chain whatever the order of the
   certificates the server sent and whichever of them are extra (an old and a new certificate of one intermediate,
   cross-certificates; RFC 9846 section 4.5.1), within a fixed bound on its work. It followed the first issuer that fitted

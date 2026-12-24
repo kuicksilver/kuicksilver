@@ -39,7 +39,8 @@ public class AltSvcEntry(
 
 /**
  * Storage of Alt-Svc records by origin; implement it to keep them across restarts. The engine calls it under its own lock,
- * so an implementation used by one engine needs no locking of its own.
+ * so an implementation used by one engine needs no locking of its own. An exception it throws while a call reads or learns
+ * alternatives fails no call: the call goes on without them, with a warning in the log (at most once per 5 minutes).
  *
  * Every `origin` the engine passes has one canonical form, the one [originOf] gives for a URL: `scheme://host:port` with
  * the scheme in lowercase (`https`; a `wss` URL is its `https` origin, a `ws` URL its `http` one), the host with its
@@ -417,14 +418,17 @@ internal class AltSvcCache(
         for (v in values) {
             val parsed =
                 AltSvcParser.parse(v, generatedAt) ?: run {
-                    store.remove(origin)
+                    withdraw(origin)
                     return
                 }
             entries += parsed
         }
         val usable = entries.filter { admissible(url, it) }.take(MAX_ENTRIES_PER_ORIGIN)
-        if (usable.isEmpty()) store.remove(origin) else store.put(origin, usable)
+        if (usable.isEmpty()) withdraw(origin) else store.put(origin, usable)
     }
+
+    /** A response left [origin] no alternative. */
+    private fun withdraw(origin: String) = if (store is FileAltSvcStore) store.withdraw(origin) else store.remove(origin)
 
     /**
      * The `h3` alternative of the origin of [url] to use, or null: the first fresh one (in the server's order of
@@ -472,14 +476,21 @@ internal class AltSvcCache(
         value: String,
     ) = onResponse(url, 200, listOf(value), verifiedTls = true)
 
-    /** Forgets [entry] of the origin of [url] and keeps its other alternatives: a 421 from [entry] (RFC 7838 section 6). */
+    /**
+     * Forgets the alternative [entry] of the origin of [url] and keeps its other ones: a 421 from [entry] (RFC 7838 section
+     * 6). A header may name one alternative more than once: every entry with its protocol, host and port goes, whatever its
+     * expiry and `persist`, an absent host being the origin's (section 3) and hosts compared as [canonicalOrigin] does.
+     */
     fun removeAlternative(
         url: Url,
         entry: AltSvcEntry,
     ) {
         val origin = originOf(url)
         val entries = store.get(origin)
-        if (entry in entries) store.put(origin, entries - entry)
+
+        fun keyOf(e: AltSvcEntry) = e.protocol to canonicalOrigin("https", e.host ?: url.host, e.port)
+        val kept = entries.filter { keyOf(it) != keyOf(entry) }
+        if (kept.size != entries.size) store.put(origin, kept)
     }
 
     fun onNetworkChanged(clearNonPersistent: Boolean) {
@@ -530,9 +541,10 @@ internal class AltSvcCache(
 
     /**
      * The file write left by the last change of a [FileAltSvcStore] (null for other stores or when nothing changed).
-     * Taken under the engine's lock and run after it, so a slow disk never stalls requests (threat-model 3.18).
+     * Taken under the engine's lock and run after it, so a slow disk never stalls requests (threat-model 3.18). It returns
+     * whether the file holds the change.
      */
-    fun takePendingWrite(): (() -> Unit)? = (store as? FileAltSvcStore)?.takePendingWrite()
+    fun takePendingWrite(): (() -> Boolean)? = (store as? FileAltSvcStore)?.takePendingWrite()
 
     companion object {
         /** Alternatives kept per origin; the first ones of the header win (RFC 7838 section 3: listed by preference). */
@@ -552,8 +564,9 @@ internal class AltSvcCache(
  * "In a user agent, any alternative service information MUST be removed when origin-specific data is cleared (typically,
  * when cookies (RFC 6265) are cleared)": call it wherever the application clears cookies or other site data. Open HTTP/3
  * connections are not closed (`closeHttp3Connections()` does that); the next `Alt-Svc` the origin sends is learned again.
- * Returns true when everything asked for was removed; false when the client's engine is not Kuicksilver (nothing was done),
- * or when, without an origin, the [AltSvcStore] does not implement [AltSvcStore.clear]: then only the origins seen since the
+ * Returns true when everything asked for was removed; false when the client's engine is not Kuicksilver (nothing was done);
+ * when the file of a [FileAltSvcStore] could not be written and may still hold it (a warning is logged): call it again once
+ * the file can be written, or delete the file; or when, without an origin, the [AltSvcStore] does not implement [AltSvcStore.clear]: then only the origins seen since the
  * client started were removed from it (a warning is logged) and the application should clear the store's own backing data,
  * or remove the origins it knows with [origin], to meet section 9.4.
  */
