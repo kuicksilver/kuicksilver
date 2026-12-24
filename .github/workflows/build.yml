@@ -1104,10 +1104,12 @@ jobs:
           # (API 24, ServerH2FloodTest): ART's abort dump for "Tried to mark 0xebadde09" was cut by logd's pruning of the
           # chattiest uid ("chatty ... expire 750 lines") on the default 256 KiB buffers, and with it the "Found invalid
           # root ... vreg=" line that names the frame; 16 MiB per buffer keeps a whole dump.
+          # The tests take about 40 minutes. Run 51663971468 (API 24) hung in ktor-network's until the job's own limit, which
+          # ends the step without its logs: android-device-tests.sh stops at 80 minutes and saves them.
           script: |
             adb logcat -G 16M || true
             adb shell df /data || true
-            bash tools/ci/android-connected-check.sh || { mkdir -p build/reports && adb shell df /data > build/reports/df.txt; adb logcat -d -b crash -b main -b system > build/reports/logcat.txt; exit 1; }
+            bash tools/ci/android-device-tests.sh
       - name: 'verify: results for the documentation site (tools/docs/verify.py)'
         if: '!cancelled()'
         env: { API: '${{ matrix.api }}' }
