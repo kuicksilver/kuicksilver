@@ -20,10 +20,12 @@ import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3Endpoint
+import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.DatagramIo
+import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicException
@@ -108,7 +110,9 @@ internal suspend fun QuicStream.sendRawRequest(block: ByteArray) {
         output.writeFully(rawHeadersFrame(block))
         output.flushAndClose()
     } catch (e: Throwable) {
-        if (generateSequence(e) { it.cause }.none { it is QuicException.StreamError.Stopped }) throw e
+        val stop = generateSequence(e) { it.cause }.filterIsInstance<QuicException.StreamError.Stopped>().firstOrNull()
+        val done = stop?.code == Http3ErrorCode.NO_ERROR || stop?.code == Http3ErrorCode.REQUEST_CANCELLED
+        if (!done || stop.initiator != Initiator.Peer) throw e
     }
 }
 

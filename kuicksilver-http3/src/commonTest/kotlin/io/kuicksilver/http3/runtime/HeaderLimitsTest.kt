@@ -134,7 +134,7 @@ class HeaderLimitsTest {
                 }
                 val st = c.openBidi()
                 st.output.writeFully(raw.headers(st.id, GET))
-                st.output.flushAndClose()
+                st.finishRequest()
                 assertTrue(st.input.readAllBytes().isNotEmpty(), "the connection still serves requests")
             }
         }

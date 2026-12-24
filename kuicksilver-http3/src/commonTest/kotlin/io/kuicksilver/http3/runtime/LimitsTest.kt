@@ -414,7 +414,7 @@ class LimitsTest {
                     }
                 val st2 = c.openBidi()
                 st2.output.writeFully(raw.headers(st2.id, GET))
-                st2.output.flushAndClose()
+                st2.finishRequest()
                 assertEquals("204", statusOf(st2.id, st2.input.readAllBytes()))
                 served.joinWithin("the server's answer to the second request")
                 assertTrue(!server.closed.isCompleted)

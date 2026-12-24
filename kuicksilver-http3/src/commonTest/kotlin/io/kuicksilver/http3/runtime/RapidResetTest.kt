@@ -190,7 +190,7 @@ class RapidResetTest {
                 repeat(700) { raw.rapidReset {} }
                 val st = c.openBidi()
                 st.output.writeFully(raw.headers(st.id, GET))
-                st.output.flushAndClose()
+                st.finishRequest()
                 val answer = runCatching { withTimeout(10.seconds) { st.input.readAllBytes() } }
                 assertTrue(answer.isSuccess && answer.getOrThrow().isNotEmpty(), "the request after the resets: $answer")
                 assertTrue(!server.closed.isCompleted)
@@ -275,7 +275,7 @@ class RapidResetTest {
                 repeat(200) { raw.rapidReset {} }
                 val st = c.openBidi()
                 st.output.writeFully(raw.headers(st.id, GET))
-                st.output.flushAndClose()
+                st.finishRequest()
                 val answer = runCatching { withTimeout(10.seconds) { st.input.readAllBytes() } }
                 assertTrue(answer.isSuccess && answer.getOrThrow().isNotEmpty(), "the request after 200 resets: $answer")
                 assertTrue(!server.closed.isCompleted)

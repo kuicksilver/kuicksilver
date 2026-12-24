@@ -17,6 +17,7 @@ import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.runtime.DatagramDemux
 import io.kuicksilver.http3.runtime.GET
 import io.kuicksilver.http3.runtime.RawPeer
+import io.kuicksilver.http3.runtime.finishRequest
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
 import io.kuicksilver.http3.runtime.peerSawClose
@@ -487,7 +488,7 @@ class WtStreamRoutingTest {
                 }
                 val get = c.openBidi()
                 get.output.writeFully(raw.headers(get.id, GET))
-                get.output.flushAndClose()
+                get.finishRequest()
                 val response = ByteArray(64)
                 val n = withTimeout(5.seconds) { get.input.readAvailable(response, 0, response.size) }
                 assertTrue(n > 0, "the GET got no response")
