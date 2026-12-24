@@ -37,6 +37,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -382,8 +383,6 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
     r.invokeOnFailure { job.cancel(CancellationException("HTTP/2 stream ${r.id} ended: ${it.message}", it)) }
     var answered = false
     var cancelled: CancellationException? = null
-    // the end of a call without an answer, for the plugins and the listener: run once its stream is reset
-    var endUnanswered: (suspend () -> Unit)? = null
     try {
         // RFC 9113 section 10.5.1, RFC 9110 section 5.4: a header section with more fields than the server processes gets
         // 431 before anything looks at it, as an HTTP/1.1 head over `http1 { maxFieldLines }` does; the stream ends, the
@@ -461,12 +460,15 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
                 runCatching { call.finish() }
                 answered = call.response.answered
                 val gone = callIsGone(failure)
-                val end: suspend () -> Unit = {
-                    call.endForPlugins(gone, pluginEndWait)
-                    events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_2_0, call, failure) }
+                // the reset of a call without an answer comes first, as over HTTP/3: neither a plugin nor what the
+                // application launched in the call (which the reset cancels) holds it up
+                if (!answered && !r.failed) {
+                    runCatching {
+                        r.reset(if (currentCoroutineContext().isActive) Http2ErrorCode.INTERNAL_ERROR else Http2ErrorCode.CANCEL)
+                    }
                 }
-                // the reset of a call without an answer comes first, below: no plugin holds it up, as over HTTP/3
-                if (answered) end() else endUnanswered = end
+                call.endForPlugins(gone, pluginEndWait)
+                events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_2_0, call, failure) }
             }
         }
     } catch (e: CancellationException) {
@@ -476,23 +478,18 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
         // the call's set-up (the application provider, the call itself) or its error handling failed: this stream only
         log.debug("HTTP/2 stream ${r.id} failed: $e")
     } finally {
-        // a call that failed after its response was committed cannot get the 500 any more: the stream is reset, unless it
-        // already ended (section 5.4.2). INTERNAL_ERROR for a failure; CANCEL for a call that was cancelled (the server
+        // a call that failed after its response was committed cannot get the 500 any more: the stream is reset, above, or here
+        // when the call never ran, unless it already ended (section 5.4.2). INTERNAL_ERROR for a failure; CANCEL for a call that was cancelled (the server
         // stopping past its grace period, a call the application cancelled): the request is abandoned on purpose, "the
         // stream is no longer needed" (section 7), as HTTP/3 resets such a request with H3_REQUEST_CANCELLED, which CANCEL
         // maps to (RFC 9114 appendix A.4.1)
         if (!answered && !r.failed) {
             runCatching { r.reset(if (cancelled != null) Http2ErrorCode.CANCEL else Http2ErrorCode.INTERNAL_ERROR) }
         }
-        try {
-            // the reset cancelled the call (invokeOnFailure above), if nothing did before
-            endUnanswered?.let { withContext(NonCancellable + userDispatcher) { it() } }
-        } finally {
-            // only once the plugins are done: a stream counts toward the client's limit for as long as the server works for
-            // its call, also one the client reset (RFC 9113 section 10.5), as HTTP/3 counts it (holdStreamUntilHandled)
-            val release = configuration.h2ReleaseForTest
-            releaseH2Stream(r.id, log, cancelled) { if (release == null) r.release() else release(r, cancelled) }
-        }
+        // only once the plugins are done: a stream counts toward the client's limit for as long as the server works for its
+        // call, also one the client reset (RFC 9113 section 10.5), as HTTP/3 counts it (holdStreamUntilHandled)
+        val release = configuration.h2ReleaseForTest
+        releaseH2Stream(r.id, log, cancelled) { if (release == null) r.release() else release(r, cancelled) }
     }
 }
 

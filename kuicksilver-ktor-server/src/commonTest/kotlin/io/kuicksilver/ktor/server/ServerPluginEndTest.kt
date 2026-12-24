@@ -69,6 +69,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
@@ -640,7 +641,8 @@ class ServerPluginEndTest {
      * A call that ends without a response over HTTP/2 or HTTP/3 has its stream reset at once, whatever its plugins take to end
      * it: here they wait until the client has read the reset. Until they are done the stream counts as one the server works
      * for. The status is the one the call had when it ended, not of the cancellation the reset itself makes: 499 for the call
-     * that was cancelled, 500 for the one its handler left unanswered.
+     * that was cancelled, 500 for the one its handler left unanswered. Nor does the reset wait for what the application
+     * launched in the call: it cancels that.
      */
     @Test fun negative_theResetOfAnUnansweredCallDoesNotWaitForItsPlugins() =
         eachProtocol { protocol ->
@@ -660,6 +662,7 @@ class ServerPluginEndTest {
                             call.coroutineContext.cancel(CancellationException("the call is no longer needed"))
                             awaitCancellation()
                         }
+                        if (call.request.local.uri == "/launched") call.launch { awaitCancellation() }
                         finish()
                     }
                 }
@@ -668,29 +671,30 @@ class ServerPluginEndTest {
                 if (protocol == Protocol.H2) {
                     RawH2Client.connect(port).use { raw ->
                         raw.preface()
-                        for ((id, path, code) in listOf(Triple(1, "/none", 0x2L), Triple(3, "/cancelled", 0x8L))) {
+                        val calls = listOf(Triple(1, "/none", 0x2L), Triple(3, "/cancelled", 0x8L), Triple(5, "/launched", 0x2L))
+                        for ((id, path, code) in calls) {
                             raw.headers(id, RawH2Client.get(path))
                             val f = assertNotNull(raw.await { it.stream == id && it.type != RawFrame.WINDOW_UPDATE })
                             assertEquals(RawFrame.RST_STREAM, f.type, "$path: $f")
                             assertEquals(code, f.errorCode, path)
                         }
-                        withTimeout(10.seconds) { inEnd.first { it == 2 } }
+                        withTimeout(10.seconds) { inEnd.first { it == 3 } }
                         assertEquals(emptyList(), heard.ended.value)
                         val open =
                             server.engine.h2Live
                                 .live()
                                 .single()
                                 .openRequests
-                        assertEquals(2, open.value, "the streams count while the plugins run")
+                        assertEquals(3, open.value, "the streams count while the plugins run")
                         resetRead.complete(Unit)
                         withTimeout(10.seconds) { open.first { it == 0 } }
-                        heard.awaitEnded(2)
+                        heard.awaitEnded(3)
                     }
                 } else {
                     val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
                     try {
                         val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
-                        for (path in listOf("/none", "/cancelled")) {
+                        for (path in listOf("/none", "/cancelled", "/launched")) {
                             val get = listOf(":method" to "GET", ":scheme" to "https", ":authority" to "server.test", ":path" to path)
                             val st = c.quic.openBidi()
                             st.output.writeFully(rawHeadersFrame(rawFieldSection(get)))
@@ -704,10 +708,10 @@ class ServerPluginEndTest {
                                 generateSequence(e) { it.cause }.filterIsInstance<QuicException.StreamError.Reset>().firstOrNull()
                             assertEquals(Http3ErrorCode.REQUEST_CANCELLED, assertNotNull(reset, "$path: $e").code, path)
                         }
-                        withTimeout(10.seconds) { inEnd.first { it == 2 } }
+                        withTimeout(10.seconds) { inEnd.first { it == 3 } }
                         assertEquals(emptyList(), heard.ended.value)
                         resetRead.complete(Unit)
-                        heard.awaitEnded(2)
+                        heard.awaitEnded(3)
                         c.close()
                     } finally {
                         ep.close()
@@ -720,7 +724,7 @@ class ServerPluginEndTest {
             assertEquals(0, heard.active.value, "$protocol")
             assertEquals(setOf<Int?>(499, 500), heard.logged.value.toSet(), "$protocol: ${heard.logged.value}")
             assertEquals(setOf<Int?>(499, 500), heard.ended.value.toSet(), "$protocol: ${heard.ended.value}")
-            assertEquals(2, heard.wrapped.value, "$protocol: once each")
+            assertEquals(3, heard.wrapped.value, "$protocol: once each")
         }
 
     /** An upgrade whose session runs until its call is cancelled, or that [fails] at once. */
