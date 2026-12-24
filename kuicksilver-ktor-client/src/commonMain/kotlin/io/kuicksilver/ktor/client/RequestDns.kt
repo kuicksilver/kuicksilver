@@ -456,8 +456,7 @@ internal class RequestDns private constructor(
                                     familyEvents.observing(name, ipv6) { resolveFamily(name, ipv6).filter(::usableAsDestination) },
                                 )
                             } catch (e: Throwable) {
-                                if (e is CancellationException) lookup.ensureActive()
-                                Result.failure(e) // a cancellation of the resolver's own too: its lookup failed
+                                Result.failure(if (e is CancellationException) cancelledByResolver(name, e) else e)
                             } finally {
                                 seeded.dispose()
                             }

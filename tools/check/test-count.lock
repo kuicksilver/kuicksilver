@@ -2231,6 +2231,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.dnsEventsBracketEveryLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aCancellationTheDnsThrowsFailsTheCall
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aDnsThatThrowsFailsTheCall
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aFamilysOwnCancellationLeavesTheOtherFamilysAnswer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aHugeAnswerIsBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aLiteralIsNeverAskedFor
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientDnsTest.negative_aNetworkChangeForgetsTheNameLookupsBeforeTheProxyScripts
@@ -3402,6 +3403,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aCancelledLookerUpDoesNotTakeTheCarriedAddressesAway
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aNameWithAaaaNeverWaitsForTheNat64Prefix
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aResolversOwnCancellationEndsTheLookup
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aResolversOwnCancellationLeavesTheOtherFamilyToAnswer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aRoutedPrivateIpv4AnswerStaysIpv4
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_aStalledFamilyDoesNotHoldUpTheAddresses
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_anAnswerAtTheEndOfTheResolutionDelayIsUsed

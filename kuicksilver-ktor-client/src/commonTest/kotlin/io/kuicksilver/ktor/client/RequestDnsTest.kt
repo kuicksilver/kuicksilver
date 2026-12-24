@@ -392,6 +392,50 @@ class RequestDnsTest {
             assertEquals(0L, testScheduler.currentTime)
         }
 
+    /**
+     * The same with the other family still out: it goes on, its address serves the prefetch and both lookups, and a family
+     * without one ends the wait at once. The failure is an IOException, not a cancellation of the caller's.
+     */
+    @Test fun negative_aResolversOwnCancellationLeavesTheOtherFamilyToAnswer() =
+        runTest {
+            for (cancelled in listOf(true, false)) {
+                for (answers in listOf(true, false)) {
+                    val gate = CompletableDeferred<Unit>()
+                    val address = if (cancelled) addr(1) else v6(1)
+                    val dns =
+                        dns { _, v6 ->
+                            if (v6 == cancelled) throw kotlinx.coroutines.CancellationException("the resolver's scope")
+                            gate.await()
+                            listOfNotNull(address.takeIf { answers })
+                        }
+                    var known = false
+                    val prefetch = async { runCatching { dns.prefetch("a.example") { known = true } } }
+                    val lookup = async { runCatching { dns.lookup("a.example", 443) } }
+                    val answered = async { runCatching { dns.answered("a.example", 443) } }
+                    testScheduler.runCurrent()
+                    val case = "cancelled=$cancelled answers=$answers"
+                    assertTrue(prefetch.isActive && lookup.isActive && answered.isActive, "$case: each waits for the other family")
+                    assertEquals(false, known, case)
+                    val from = testScheduler.currentTime
+                    gate.complete(Unit)
+                    prefetch.await().getOrThrow()
+                    assertTrue(known, case)
+                    for (r in listOf(lookup.await(), answered.await())) {
+                        if (answers) {
+                            assertEquals(listOf(address.withPort(443)), r.getOrThrow(), case)
+                        } else {
+                            val e = kotlin.test.assertIs<kotlinx.io.IOException>(r.exceptionOrNull(), case)
+                            assertTrue(
+                                generateSequence<Throwable>(e) { it.cause }.any { "the resolver's scope" in it.message.orEmpty() },
+                                "$e",
+                            )
+                        }
+                    }
+                    assertTrue(testScheduler.currentTime - from <= 50, "$case: waited past the last answer")
+                }
+            }
+        }
+
     /** RFC 8305 section 3: the addresses are known with one family's, 50 ms after them at the latest; the other lookup goes on. */
     @Test fun negative_aStalledFamilyDoesNotHoldUpTheAddresses() =
         runTest {

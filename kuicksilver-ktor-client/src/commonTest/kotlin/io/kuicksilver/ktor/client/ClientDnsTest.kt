@@ -503,6 +503,29 @@ class ClientDnsTest {
             }
         }
 
+    /** A family whose lookup ends by a cancellation of its own (a timeout inside it) failed: the other one's answer stands. */
+    @Test fun negative_aFamilysOwnCancellationLeavesTheOtherFamilysAnswer() =
+        clientTest {
+            for (cancelled in listOf<(Boolean) -> Boolean>({ it }, { !it }, { true })) {
+                val dns =
+                    object : FamilyDns {
+                        override suspend fun lookup(
+                            host: String,
+                            ipv6: Boolean,
+                        ): List<IpAddress> {
+                            if (cancelled(ipv6)) throw CancellationException("its own timeout")
+                            return listOf(IpAddress.of(if (ipv6) ByteArray(16).also { it[15] = 1 } else byteArrayOf(127, 0, 0, 1)))
+                        }
+                    }
+                if (cancelled(true) && cancelled(false)) {
+                    val e = assertFailsWith<IOException> { dns.lookup("server.test") }
+                    assertTrue(generateSequence<Throwable>(e) { it.cause }.any { "its own timeout" in it.message.orEmpty() }, "$e")
+                } else {
+                    assertEquals(1, dns.lookup("server.test").size)
+                }
+            }
+        }
+
     /** A numeric host is no lookup, for a [FamilyDns] too: no DNS events. */
     @Test fun aNumericHostHasNoDnsEvents() =
         clientTest {

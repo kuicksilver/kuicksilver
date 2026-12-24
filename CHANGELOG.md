@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: `FamilyDns.lookup(host)` returns the addresses of one family when the other family's lookup ends with a
+  `CancellationException` of its own (a timeout inside it), and fails with an `IOException` when both do. It failed with that
+  cancellation.
 - Ktor client: a new HTTP/3 connection no longer waits `happyEyeballsDelay` (250 ms) for an address the host has no route to,
   as an IPv6 address on a host without IPv6 whose answer came first; the next address is tried at once.
 - Ktor client: `Http3ConnectionMigration.networks` that ends with a `CancellationException` of its own (a `callbackFlow` that
