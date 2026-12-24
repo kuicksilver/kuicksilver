@@ -110,6 +110,10 @@ server.start(wait = true)
   closes in order looks like one that only finished sending (RFC 9112 §9.6), so its handler runs on, unless the
   application installs Ktor's `HttpRequestLifecycle { cancelCallOnClose = true }`. The other Ktor engines cancel
   less by default ([migrating](migrating-ktor-engines.md)).
+- A response that fails halfway is cut, and the client can tell: HTTP/2 and HTTP/3 reset its stream, and over HTTP/1.1 it
+  lacks its last chunk or bytes of its Content-Length. A response that only the end of the connection delimits (one without
+  a length to an HTTP/1.0 client, or a protocol of your own after an upgrade) has no such mark, and over TLS 1.2 its
+  connection ends with `close_notify` as a whole one does: give such a protocol its own end mark, or the response a length.
 - Slow and silent clients (slowloris): a client has `requestHeaderTimeout` (30 s) to send a
   complete request head, counted from the accepted TCP connection for the first request (the TLS handshake included)
   and from the end of the previous response on a keep-alive connection; header bytes trickling in do not extend it. One
