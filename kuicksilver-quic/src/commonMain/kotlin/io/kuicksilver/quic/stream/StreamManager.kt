@@ -233,10 +233,12 @@ internal class StreamManager(
      * stall of the peer's: the peer takes what it is sent. Nor is one for spent credit that the peer then raises: a
      * MAX_STREAM_DATA for [id], or a MAX_DATA for whatever stream takes the new credit first, moves a writer refused for
      * it. A stream the peer gives no credit moves only by its own data, and no stream moves on a connection whose peer
-     * acknowledges nothing or, with the connection's credit spent, raises no MAX_DATA. That holds for a peer that only
-     * raises MAX_DATA too: one that comes while streams still have credited data to send moves nobody, and unacknowledged
-     * data soon fills the congestion window. Sending alone moves nothing: a packet into a dead path is sent too. 0 before
-     * any did, and for a stream without a sending half.
+     * acknowledges nothing or, with the connection's credit spent, raises no MAX_DATA. A peer that only raises MAX_DATA
+     * moves the writers for a time the congestion window bounds: one that comes while streams still have credited data to
+     * send moves nobody, and what each one lets out stays in flight. By small steps of credit that can take many rounds:
+     * there is no minimum rate here, as for a peer that acknowledges little at a time (docs/spec/rfc/9000.md, section
+     * 21.6). Sending alone moves nothing: a packet into a dead path is sent too. 0 before any did, and for a stream
+     * without a sending half.
      */
     fun sendMovedAt(id: Long): TimeMark = streams[id]?.send?.let(::movedAt) ?: TimeMark(0)
 
