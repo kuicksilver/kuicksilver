@@ -2450,7 +2450,7 @@ internal class H3Pool(
         data: HttpRequestData,
         dns: RequestDns,
         /** Learns the network of the connection or setup it took last, also when that fails. */
-        network: AttemptNetwork = newAttempt(),
+        network: AttemptNetwork,
     ): Http3Connection {
         val by =
             kotlin.time.TimeSource.Monotonic
@@ -2736,6 +2736,7 @@ internal class H3Pool(
                 if (kept != null) {
                     sharedForTest.addAndFetch(1)
                     goAwayAndClose(c)
+                    attempt.tag = e.network // the kept connection's, not the setup's
                     return e to kept
                 }
                 // a tunnel has one target and no network of its own: no preferred address to follow, no migration

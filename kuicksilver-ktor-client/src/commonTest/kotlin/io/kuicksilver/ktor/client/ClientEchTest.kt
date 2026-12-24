@@ -654,6 +654,8 @@ class ClientEchTest {
                         "tcp too: $tcpToo",
                     )
                     assertEquals(2, hits.load(), "each request processed once")
+                    // the engine's own wait saw the rejection, not a request sent early on the connection
+                    assertEquals(0, (client.engine as KuicksilverEngine).h3.echEarlyRetriesForTest.load(), "tcp too: $tcpToo")
                 }
             }
         }
