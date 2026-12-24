@@ -256,7 +256,7 @@ internal class StreamManager(
 
                 else -> return s.movedAt
             }
-        return maxOf(s.movedAt, others)
+        return if (s.movedAt > others) s.movedAt else others // no maxOf: it boxes a value class, here once per packet
     }
 
     /** Before [s] stops waiting for its turn or for room: what moved while it waited stays counted. */
