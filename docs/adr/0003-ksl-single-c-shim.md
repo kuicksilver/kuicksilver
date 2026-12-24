@@ -235,3 +235,14 @@ limit), and a TLS 1.3 session only once its KeyUpdates are used up. The session 
 getter tells its owner in time to move to a new connection (RFC 9325 section 4.4). Kotlin:
 `KslConst.GET_RECORD_LIMIT_NEAR`, read by `TlsConnection` once per filled write buffer of a TLS 1.2 connection and told as
 `recordLimitNear`. No function is added.
+
+Pins and a replaced client CA judged with the certificate, additive under 7 (RFC 9846 section 6.2): `ksl_ctx_set_pins(ctx, pins,
+len, scope)` gives a context the SHA-256 pins that a certificate OpenSSL verifies must match on the path it built
+(`KSL_PINS_LEAF`, `KSL_PINS_CHAIN`), and `ksl_ssl_set_client_ca(ssl, ctx)` a server's session the context of the client CA that
+replaced its own since the ClientHello: the certificate must pass under both. Both are judged in the verify callback, so the
+refusal is an alert before this side's handshake completes, on every version and role (a TLS 1.3 client's own is complete by
+then: the server's Finished precedes the client's certificate); after the handshake OpenSSL can send one from a TLS 1.3 server
+and a TLS 1.2 client only. A pin's refusal is `KSL_E_PIN_MISMATCH` (0xff000e) from `ksl_drive`, and
+`KSL_CHAIN_VALIDATED` holds the path it was judged on. The digest is the one `ksl_spki_sha256` gives Kotlin (one function), and
+Kotlin compares the pins again once the handshake completed. JNI `KslNative.ctxSetPins` / `sslSetClientCa`, Kotlin
+`Ksl.ctxSetPins` / `Ksl.sslSetClientCa`. 108 functions (`ksl_boot_nanos`, above, counted too).

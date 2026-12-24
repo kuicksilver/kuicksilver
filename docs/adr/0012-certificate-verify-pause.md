@@ -24,3 +24,5 @@ Spike (2026-10-02): the pause works on the client with the contract "return 1 + 
 ## Implementation (2026-10-02)
 
 The pause is implemented in `ksl_verify.c` (the callback returns 1 and sets `SSL_set_retry_verify`; `ksl_ssl_verify_resume` is accepted only in the paused state); on the server, pause mode is rejected by the context (`KSL_E_SERVER_PAUSE_FORBIDDEN`). The same "pause + resume" scheme is applied to ClientHello (`KSL_WANT_SNI` → `sniSelector`). Platform verifiers: JDK `TrustManager`, Android `X509TrustManagerExtensions` with the host, Apple `SecTrust` with `SecPolicyCreateSSL(host)`; Linux Native uses the OpenSSL system store without a pause. Windows (0.2.0): CryptoAPI (`CertGetCertificateChain`), run on `Dispatchers.IO` (`PlatformVerifier.mingw.kt`, see docs/guide/tls.md).
+
+Since 2026-12-24 the pins of `Pinned` over client certificates are judged by `ksl` with the certificate (`ksl_ctx_set_pins`), not in Kotlin after the handshake: a TLS 1.2 server has no message left to send an alert with by then. `num_tickets=0` and the explicit ticket after the verdict stay.

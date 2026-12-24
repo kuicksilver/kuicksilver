@@ -1303,7 +1303,7 @@ class TlsServerTest {
     /**
      * Threat model 5, item 2: a server pinning client certificates issues no ticket before its pin verdict. TLS 1.3: the
      * ticket is explicit, after the verdict, so a rejected client caches nothing. TLS 1.2 (a raw ksl client, TlsConfig cannot cap a peer
-     * at 1.2): the in-handshake ticket is suppressed, so the client holds no resumable session although its handshake completed.
+     * at 1.2): the pins are judged with the certificate, before any ticket, so the client's handshake fails and leaves no session.
      */
     @Test fun negative_serverTicketBeforePinVerdict(): Unit =
         runBlocking {
@@ -1339,9 +1339,6 @@ class TlsServerTest {
             assertEquals(0, SessionCache.Default.size(), "TLS 1.3: no ticket reached the rejected client")
 
             val pair = ChannelPair()
-            // the verdict waits for the client's handshake: a refusal cancels the transport, and with it what the client did not read
-            val clientDone = CompletableDeferred<Unit>()
-            TlsConnection.handshakeLoopEndedForTest = { c -> if (c.transportInForTest === pair.serverIn) clientDone.await() }
             val sd2 = testScope.async { TlsConnection.server(pair.serverIn, pair.serverOut, server) }
             val ctx = Ksl.ctxNew(KslConst.CLIENT)
             try {
@@ -1353,15 +1350,11 @@ class TlsServerTest {
                 Ksl.ctxFreeze(ctx)
                 val ssl = Ksl.sslNew(ctx, KslConst.MODE_TCP)
                 try {
-                    assertEquals(
-                        KslConst.OK,
-                        withTimeout(10.seconds) {
-                            rawHandshake(ssl, pair.clientIn, pair.clientOut)
-                        },
-                        "the TLS 1.2 client finishes before the server's verdict",
-                    )
-                    assertEquals(byteArrayOf(0x03, 0x03).toList(), Ksl.sslGet(ssl, KslConst.GET_VERSION).toList())
-                    clientDone.complete(Unit)
+                    val refused =
+                        assertFailsWith<KslException.Internal> {
+                            withTimeout(10.seconds) { rawHandshake(ssl, pair.clientIn, pair.clientOut) }
+                        }
+                    assertEquals(0x100 or 42, refused.alert, "the server's bad_certificate")
                     assertIs<VerifyReason.PinMismatch>(
                         assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { sd2.await() } }.reason,
                     )
@@ -1370,8 +1363,6 @@ class TlsServerTest {
                     Ksl.sslFree(ssl)
                 }
             } finally {
-                TlsConnection.handshakeLoopEndedForTest = null
-                clientDone.complete(Unit)
                 Ksl.ctxFree(ctx)
             }
         }

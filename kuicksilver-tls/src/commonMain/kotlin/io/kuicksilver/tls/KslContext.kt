@@ -15,6 +15,7 @@ import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslException
 import io.kuicksilver.native.KslLoader
+import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -131,7 +132,8 @@ internal class KslContext private constructor(
 
     /**
      * The client certificate check at the end of a server handshake under a `TrustConfig.ReloadableCa`: OpenSSL verified
-     * [presented] (leaf first) against [trustSnapshot], the bundle current when the ClientHello arrived; when a reload has
+     * [presented] (leaf first) against [judgedUnder], the bundle current when the ClientHello arrived ([trustSnapshot]) or,
+     * over TCP, the one that had replaced it when the certificate came ([ClientCaFollower.finish]); when a reload has
      * replaced that bundle with other certificates since, the chain is verified again (at the context's security level)
      * against the bundle current now, and the pins of a `TrustConfig.Pinned` around it are checked on the path built under it,
      * until the bundle it passed is still the current one. So after `reload` returns no handshake completes with a
@@ -140,8 +142,11 @@ internal class KslContext private constructor(
      * session (no Certificate message: [presented] holds only the leaf its session kept) whose bundle changed during its
      * handshake passes only if that leaf chains to the new bundle without intermediates.
      */
-    fun recheckClientChain(presented: List<Certificate>): VerifyReason? {
-        var verifiedUnder = trustSnapshot ?: return null
+    fun recheckClientChain(
+        presented: List<Certificate>,
+        judgedUnder: TrustConfig.AnchoredCa? = trustSnapshot,
+    ): VerifyReason? {
+        var verifiedUnder = judgedUnder ?: return null
         if (presented.isEmpty()) return null
         while (true) {
             val now = clientCaSnapshot(config) ?: return null
@@ -153,12 +158,13 @@ internal class KslContext private constructor(
                 } catch (e: IllegalStateException) {
                     return VerifyReason.Custom("the client CA bundle changed and cannot be checked again: ${e.message}")
                 }
+            recheckedForTest?.invoke()
             try {
                 val under = lease.ctx.trustSnapshot ?: return null
                 val path = ArrayList<ByteArray>()
                 val err = Ksl.ctxVerifyChainPath(lease.ctx.handle, presented.map { it.encoded }, null, 0, path)
                 if (err != 0) {
-                    return verifyReasonOf(if (err > 0) err else 0, 0, presented)
+                    return verifyReasonOf(if (err > 0) err else 0, presented)
                         ?: VerifyReason.Custom("the client certificate does not pass the reloaded CA bundle")
                 }
                 // pins (CA scope too) hold on the path built under the new bundle, not on the one of the handshake
@@ -182,6 +188,9 @@ internal class KslContext private constructor(
     ): Boolean = this.config === config && this.quic == quic && this.quicTickets == quicTickets && this.earlyData == earlyData
 
     companion object {
+        /** Tests: [recheckClientChain] built a context to verify a chain again. */
+        @Volatile internal var recheckedForTest: (() -> Unit)? = null
+
         fun verifyModeFor(config: TlsConfig): Int {
             if (config.role ==
                 TlsRole.Server
@@ -465,10 +474,22 @@ internal class KslContext private constructor(
                     )
                 }
             }
+            // judged with the certificate wherever OpenSSL verifies it, so that a refusal is an alert before this side's handshake
+            // completes (RFC 9846 section 6.2); on the pause path they are part of the verdict the handshake waits for (Verification.verify)
+            if (trust is TrustConfig.Pinned && verifyModeFor(config) == KslConst.VERIFY_OPENSSL) setPins(h, trust)
             if (config.keylog != null) Ksl.ctxSetOption(h, KslConst.OPT_KEYLOG, 1)
             if (!config.certificateCompression) Ksl.ctxSetOption(h, KslConst.OPT_CERT_COMPRESSION, 0)
             if (config.genericAlerts) Ksl.ctxSetOption(h, KslConst.OPT_GENERIC_ALERTS, 1)
             return chain
+        }
+
+        private fun setPins(
+            h: Long,
+            pinned: TrustConfig.Pinned,
+        ) {
+            val digests = ByteArray(pinned.pins.size * 32)
+            pinned.pins.forEachIndexed { i, pin -> pin.digest.copyInto(digests, i * 32) }
+            Ksl.ctxSetPins(h, digests, if (pinned.scope == PinScope.Leaf) KslConst.PINS_LEAF else KslConst.PINS_CHAIN)
         }
 
         private fun quicServerTickets(
@@ -662,15 +683,16 @@ internal fun useTicketKeys(
     }
 }
 
-/** Maps a `ksl` failure to the TLS exception model and the alert to send (RFC 9846 section 6.2). */
-
-/** The [VerifyReason] of an X509_V_ERR_* code (null for 0), or, without one, of the TLS alert [code] the failure carries. */
+/** The [VerifyReason] of an X509_V_ERR_* code; null for 0, no verdict on a certificate. */
 internal fun verifyReasonOf(
     x509: Int,
-    code: Int,
     presented: List<Certificate>,
 ): VerifyReason? =
     when (x509) {
+        0 -> {
+            null
+        }
+
         62, 64 -> {
             VerifyReason.HostnameMismatch(
                 "",
@@ -732,20 +754,34 @@ internal fun verifyReasonOf(
         }
 
         else -> {
-            when {
-                x509 != 0 -> VerifyReason.Custom("X509 verification error $x509")
-                code == 42 -> VerifyReason.BadSignature
-                code == 43 -> VerifyReason.InvalidPurpose
-                code == 44 -> VerifyReason.Revoked
-                code == 45 -> VerifyReason.Expired
-                code == 48 -> VerifyReason.UnknownIssuer
-                else -> null
-            }
+            VerifyReason.Custom("X509 verification error $x509")
         }
     }
 
+/**
+ * The refusal of a certificate that passed trust, name and purpose and that no pin of [config] matches
+ * (`KSL_E_PIN_MISMATCH`), with the alert `ksl` sent; null for any other failure. The pins reported are those of the path that
+ * was judged, read from [ssl].
+ */
+internal fun KslException.Internal.pinRefusal(
+    ssl: Long,
+    config: TlsConfig,
+    presented: List<Certificate>,
+): Pair<TlsException.Verify, Int>? {
+    if (packed != KslConst.E_PIN_MISMATCH) return null
+    val judged = Ksl.sslPeerChain(ssl, KslConst.CHAIN_VALIDATED).map { Certificate(it).spkiSha256 }
+    val reason = VerifyReason.PinMismatch(judged, Verification(config).pinnedHost())
+    return TlsException.Verify(reason, presented) to (alert and 0xff)
+}
+
 /** OpenSSL's library number of the SSL routines (`ERR_LIB_SSL`), the high half of a packed code. */
 internal const val ERR_LIB_SSL = 20
+
+/**
+ * The code libssl fails a client's handshake with when a certificate of the server's message does not parse (statem_clnt.c
+ * `tls_process_server_certificate`): `ERR_LIB_SSL` with `ERR_R_ASN1_LIB`. A server answers such a message with decode_error.
+ */
+private const val CERTIFICATE_UNPARSABLE = (ERR_LIB_SSL shl 16) or 13
 
 /**
  * What an OpenSSL failure of the record layer usually means, said in the message after OpenSSL's own text, or null: these
@@ -771,12 +807,20 @@ internal fun tlsFailureHint(packed: Int?): String? {
     }
 }
 
+/**
+ * Maps a `ksl` failure to the TLS exception model and the alert to send (RFC 9846 section 6.2). A [TlsException.Verify] only
+ * for a verdict on a certificate: an X509 error, or a certificate that does not parse. The alert alone says nothing about
+ * one: a CompressedCertificate that does not decompress is answered with bad_certificate too (RFC 8879 section 4), before any
+ * certificate was read, and stays the protocol error OpenSSL named.
+ */
 internal fun KslException.Internal.toTlsFailure(presented: List<Certificate>): Pair<TlsException, Int?> {
     val received = alert and 0x100 != 0
     val code = alert and 0xff
     val x509 = alert ushr 16 // X509_V_ERR_* of a local verification failure
     if (received && code != 0) return TlsException.AlertReceived(code, alertName(code)) to null
-    val reason: VerifyReason? = verifyReasonOf(x509, code, presented)
+    val reason: VerifyReason? =
+        verifyReasonOf(x509, presented)
+            ?: if (code == 42 && !isKsl && packed == CERTIFICATE_UNPARSABLE) VerifyReason.BadEncoding else null
     return if (reason != null &&
         !received
     ) {

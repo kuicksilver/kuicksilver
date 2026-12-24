@@ -105,11 +105,15 @@ class CertificateCompressionTest {
      * handshake with the alert RFC 8879 sections 4 and 5 give (RFC 8446 section 6.2's illegal_parameter where it names none).
      */
     private fun tampered(change: (ByteArray) -> ByteArray): DriveResult.Failed =
-        rewritten(change) ?: throw AssertionError("the client completed the handshake")
+        rewritten(change = change) ?: throw AssertionError("the client completed the handshake")
 
     /** The client's failure under [change], null when it completed the handshake. */
-    private fun rewritten(change: (ByteArray) -> ByteArray): DriveResult.Failed? {
-        val c = KslQuicCrypto.newSession(Fixtures.client())
+    private fun rewritten(
+        type: Int = COMPRESSED_CERTIFICATE,
+        client: TlsConfig = Fixtures.client(),
+        change: (ByteArray) -> ByteArray,
+    ): DriveResult.Failed? {
+        val c = KslQuicCrypto.newSession(client)
         val s = KslQuicCrypto.newSession(Fixtures.server(chain, TestCerts.serverViaIntermediateKey))
         c.setTransportParameters(Fixtures.tp)
         s.setTransportParameters(Fixtures.tp)
@@ -149,7 +153,7 @@ class CertificateCompressionTest {
                     if (handshake.isNotEmpty()) {
                         var bytes = handshake.toByteArray()
                         if (me === s) {
-                            bytes = rewriteCompressed(bytes, change)
+                            bytes = rewriteMessage(bytes, type, change)
                             rewritten = true
                         }
                         peer.provide(EncryptionLevel.Handshake, bytes)
@@ -166,9 +170,10 @@ class CertificateCompressionTest {
         }
     }
 
-    /** Replaces the CompressedCertificate (type 25) among whole handshake messages with [change] of it (header included). */
-    private fun rewriteCompressed(
+    /** Replaces the message of [type] among whole handshake messages with [change] of it (header included). */
+    private fun rewriteMessage(
         flight: ByteArray,
+        type: Int,
         change: (ByteArray) -> ByteArray,
     ): ByteArray {
         val out = ArrayList<Byte>()
@@ -176,7 +181,7 @@ class CertificateCompressionTest {
         while (p + 4 <= flight.size) {
             val len = (flight[p + 1].toInt() and 0xff shl 16) or (flight[p + 2].toInt() and 0xff shl 8) or (flight[p + 3].toInt() and 0xff)
             val msg = flight.copyOfRange(p, p + 4 + len)
-            out += (if (msg[0].toInt() == 25) change(msg) else msg).toList()
+            out += (if (msg[0].toInt() == type) change(msg) else msg).toList()
             p += 4 + len
         }
         out += flight.copyOfRange(p, flight.size).toList()
@@ -230,7 +235,7 @@ class CertificateCompressionTest {
                     else -> {}
                 }
             }
-            val changed = rewriteCompressed(flight, change)
+            val changed = rewriteMessage(flight, COMPRESSED_CERTIFICATE, change)
             Ksl.quicProvide(ssl, EncryptionLevel.Handshake.ksl, changed, 0, changed.size)
             return assertFailsWith<KslException.Internal> { repeat(4) { Ksl.drive(ssl) } }
         } finally {
@@ -242,16 +247,28 @@ class CertificateCompressionTest {
 
     private fun alertSent(f: DriveResult.Failed): Int? = f.alert
 
+    /** [f] says what happened: no certificate was read, so none was refused, and OpenSSL's [code] for it is kept. */
+    private fun assertNotDecompressed(
+        f: DriveResult.Failed,
+        code: Int,
+        message: String,
+    ) {
+        assertEquals(42, alertSent(f), "$message: bad_certificate")
+        assertEquals(code, assertIs<TlsException.Protocol>(f.exception, message).openSslCode, "$message: ${f.exception.message}")
+    }
+
+    private val uncompressed = Fixtures.client { certificateCompression = false }
+
     @Test fun negative_wrongUncompressedLengthIsBadCertificate() {
         for (delta in listOf(1, -1)) {
             val f = tampered { m -> m.copyOf().also { put24(it, 6, get24(m, 6) + delta) } }
-            assertEquals(42, alertSent(f), "uncompressed_length off by $delta: bad_certificate")
+            assertNotDecompressed(f, BAD_DECOMPRESSION, "uncompressed_length off by $delta")
         }
     }
 
     @Test fun negative_uncompressedLengthAboveTheCertificateListBoundIsBadCertificate() {
         val change = { m: ByteArray -> m.copyOf().also { put24(it, 6, 0xffffff) } }
-        assertEquals(42, alertSent(tampered(change)), "2^24-1 announced")
+        assertNotDecompressed(tampered(change), EXCESSIVE_MESSAGE_SIZE, "2^24-1 announced")
         // a message decompressed first fails with the same alert, for its length: OpenSSL's reason tells the two apart
         val e = nativeFailure(change)
         assertEquals(EXCESSIVE_MESSAGE_SIZE, e.packed, "refused before decompressing: ${e.message}")
@@ -269,7 +286,21 @@ class CertificateCompressionTest {
                 put24(head, 9, bomb.size)
                 head + bomb
             }
-        assertEquals(42, alertSent(f))
+        assertNotDecompressed(f, BAD_DECOMPRESSION, "more output than announced")
+    }
+
+    /**
+     * A leaf that is no certificate at all is refused as one (RFC 9846 section 6.2: bad_certificate, "A certificate was
+     * corrupt"): the reason says that it could not be parsed, not that a signature failed.
+     */
+    @Test fun negative_aLeafThatDoesNotParseIsBadEncoding() {
+        val f =
+            rewritten(CERTIFICATE, uncompressed) { m ->
+                // msg_type, length (3), certificate_request_context<0..255> (empty), certificate_list length (3), cert_data length (3)
+                m.copyOf().also { it[11] = 0x31 } // the outer SEQUENCE becomes a SET
+            }
+        assertEquals(42, alertSent(checkNotNull(f) { "the client completed the handshake" }))
+        assertEquals(VerifyReason.BadEncoding, assertIs<TlsException.Verify>(f.exception).reason)
     }
 
     /** RFC 8879 section 4: "The algorithm MUST be one of the algorithms listed in the peer's compress_certificate extension". */
@@ -290,6 +321,7 @@ class CertificateCompressionTest {
     /** The control of the cases above: the message passed through the same rewrite unchanged completes the handshake. */
     @Test fun anUnchangedCompressedCertificateIsAccepted() {
         assertNull(rewritten { it.copyOf() })
+        assertNull(rewritten(CERTIFICATE, uncompressed) { it.copyOf() }, "and a plain Certificate")
     }
 
     /**
@@ -438,6 +470,13 @@ class CertificateCompressionTest {
     }
 
     private companion object {
+        /** HandshakeType (RFC 9846 section 4, RFC 8879 section 7.2). */
+        const val CERTIFICATE = 11
+        const val COMPRESSED_CERTIFICATE = 25
+
+        /** `(ERR_LIB_SSL shl 16) or SSL_R_BAD_DECOMPRESSION`. */
+        const val BAD_DECOMPRESSION = (20 shl 16) or 107
+
         /** `(ERR_LIB_SSL shl 16) or SSL_R_EXCESSIVE_MESSAGE_SIZE` ([KslException.Internal.packed]). */
         const val EXCESSIVE_MESSAGE_SIZE = (20 shl 16) or 152
     }

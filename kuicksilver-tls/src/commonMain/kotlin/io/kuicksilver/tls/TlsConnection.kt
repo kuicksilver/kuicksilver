@@ -360,41 +360,54 @@ public class TlsConnection private constructor(
     // ---- handshake ----
     private var cached: SessionCache.Entry? = null // the entry consumed for this connection (single-use ticket)
 
-    private suspend fun handshake(timeout: Duration) {
-        cacheKey?.let { key ->
-            sessionCache.take(key)?.let { e ->
-                // ADR-0011: the OpenSSL verifier's verdict is not taken from the cache: an expired leaf or a withdrawn anchor runs a full handshake
-                if (ctx.verifyMode == KslConst.VERIFY_OPENSSL && !ctx.cachedChainStillTrusted(e.chain, reference!!)) {
-                    e.close()
-                    return@let
-                }
-                if (!ctx.cachedStapleStillFresh(e)) {
-                    e.close()
-                    return@let
-                }
-                // a client identity reloaded since the ticket was issued: that session speaks for the old certificate
-                if (e.identityTag != ctx.identityTag) {
-                    e.close()
-                    return@let
-                }
-                cached = e
-                try {
-                    lock.withLock { Ksl.sslSetSession(s(), e.session) }
-                } catch (_: KslException.Internal) {
-                    cached =
-                        null
-                    e.close()
-                }
+    /** Server: the client CA as reloads replace it during the handshake; used under [lock]. */
+    private val clientCa = ClientCaFollower()
+
+    /** Server: the client CA bundle the client's certificate was judged under, once the handshake completed. */
+    private var clientCaJudged: TrustConfig.AnchoredCa? = null
+
+    /** Client: takes a cached session out of the cache and offers it, if its server would still be trusted ([stillTrusted]). */
+    private suspend fun offerSession() {
+        val entry = cacheKey?.let { sessionCache.take(it) } ?: return
+        try {
+            if (stillTrusted(entry)) {
+                lock.withLock { Ksl.sslSetSession(s(), entry.session) }
+                cached = entry
             }
+        } catch (_: KslException.Internal) {
+            // not a session this one can resume: a full handshake
+        } finally {
+            if (cached !== entry) entry.close()
         }
+    }
+
+    /**
+     * ADR-0011: resumption never bypasses verification. A resumed handshake carries no certificate, so the chain kept with
+     * the session is verified again, by whoever decides trust and pins included, before the session is offered: a server no
+     * longer trusted then gets a full handshake, whose refusal is an alert, and not one that could only be cut off once it
+     * completed (RFC 9846 section 6.2).
+     */
+    private suspend fun stillTrusted(entry: SessionCache.Entry): Boolean {
+        if (!ctx.cachedStapleStillFresh(entry)) return false
+        // a client identity reloaded since the ticket was issued: that session speaks for the old certificate
+        if (entry.identityTag != ctx.identityTag) return false
+        val name = reference!!
+        if (ctx.verifyMode == KslConst.VERIFY_OPENSSL) return ctx.cachedChainStillTrusted(entry, name)
+        // a ticket of the ECH partition resumes only under ECH: its name is hidden
+        return verification.verify(entry.chain, name, hiddenName = echOffered) is VerifyResult.Accepted
+    }
+
+    private suspend fun handshake(timeout: Duration) {
         // our own deadline becomes a TlsException, an outer cancellation stays a CancellationException; completedWithin: a
         // handshake that completed as the deadline fired is a connection, not a timeout
-        // What follows the last flight is under the same deadline: the re-verification of a resumed session and a Tofu
-        // first contact's store run the platform's or the application's code, which may wait on the network, and a
-        // server's tickets wait for room on the transport. A refusal decided there stays the failure when the deadline
-        // passes while its alert is being written ([refuse]).
+        // What precedes the first flight and follows the last one is under the same deadline: the verification of a cached
+        // session's chain and a Tofu first contact's store run the platform's or the application's code, which may wait on
+        // the network, and a server's tickets wait for room on the transport. A refusal stays the failure when the
+        // deadline passes while its alert is being written ([refusal]).
         completedWithin(timeout) {
+            offerSession()
             handshakeLoop()
+            clientCaJudged = lock.withLock { clientCa.finish(s()) }
             handshakeLoopEndedForTest?.invoke(this)
             handshakeCompletedForTest?.invoke(this)
             afterHandshake()
@@ -421,15 +434,21 @@ public class TlsConnection private constructor(
         while (true) {
             val rc =
                 try {
-                    lock.withLock { Ksl.drive(s()).also { deliverKeylog() } }
+                    lock.withLock {
+                        clientCa.follow(s(), overrideCtx?.ctx ?: ctx)
+                        Ksl.drive(s()).also { deliverKeylog() }
+                    }
                 } catch (e: KslException.Internal) {
                     presented =
                         chain()
                     // a fatal alert of the peer ends the session with nothing owed to it, also when the drain below is cut short
                     if (e.alert and 0xff != 0 && e.alert and 0x100 != 0) peerAlerted = true
+                    val failure = handshakeFailure(e)
+                    val alerts = e.alert and 0xff != 0 && e.alert and 0x100 == 0
+                    if (alerts) refusal = failure
                     drainToTransport() // the alert leaves before we give up
-                    if (e.alert and 0xff != 0 && e.alert and 0x100 == 0) alertSent = true
-                    failWith(e)
+                    if (alerts) alertSent = true
+                    throw failure
                 }
             // before the drain, which may wait for room past the deadline: a server's tickets go out with this last drive
             if (rc == KslConst.OK) handshakeDone = true
@@ -490,13 +509,12 @@ public class TlsConnection private constructor(
     }
 
     @OptIn(ExperimentalKuicksilverApi::class)
-    private fun failWith(e: KslException.Internal): Nothing {
-        rejection?.let { throw TlsException.Verify(it, presented) }
+    private fun handshakeFailure(e: KslException.Internal): TlsException {
+        rejection?.let { return TlsException.Verify(it, presented) }
         // the message is all a log shows of it: the application's text stays in the cause
-        sniFailure?.let { throw TlsException.Protocol(null, "sniSelector failed", it) }
-        if (echOffered) echRejection(s(), e)?.let { throw it }
-        val (ex, _) = e.toTlsFailure(presented)
-        throw ex
+        sniFailure?.let { return TlsException.Protocol(null, "sniSelector failed", it) }
+        if (echOffered) echRejection(s(), e)?.let { return it }
+        return (e.pinRefusal(s(), overrideCtx?.ctx?.config ?: config, presented) ?: e.toTlsFailure(presented)).first
     }
 
     private fun resume(r: VerifyResult) {
@@ -527,7 +545,7 @@ public class TlsConnection private constructor(
 
     /**
      * The application's selector failed, or the context of its answer could not be built: the handshake ends with
-     * `internal_error` and a [TlsException.Protocol] that has this as its cause ([failWith]).
+     * `internal_error` and a [TlsException.Protocol] that has this as its cause ([handshakeFailure]).
      */
     private var sniFailure: Throwable? = null
 
@@ -596,21 +614,10 @@ public class TlsConnection private constructor(
         val effective = overrideCtx?.ctx?.config ?: config
         if (effective.role == TlsRole.Client) {
             if (reused) {
-                // no Certificate on a resumed handshake: trust is re-established from the cached chain (ADR-0011: resumption never bypasses
-                // verification); on the OpenSSL path the chain itself was verified again before the ticket was offered (handshake())
-                val cached = cached ?: throw TlsException.Protocol(null, "resumed session without a cached chain", null)
-                presented = cached.chain
-                val r =
-                    if (ctx.verifyMode ==
-                        KslConst.VERIFY_OPENSSL
-                    ) {
-                        verification.pinCheck(cached.validated)
-                    } else {
-                        // a ticket of the ECH partition resumes only under ECH: its name is hidden
-                        verification.verify(cached.chain, reference!!, hiddenName = echOffered)
-                    }
-                if (r is VerifyResult.Rejected) refuse(r.reason)
+                // no Certificate on a resumed handshake: the cached chain, which passed before the session was offered ([stillTrusted])
+                presented = (cached ?: throw TlsException.Protocol(null, "resumed session without a cached chain", null)).chain
             } else if (ctx.verifyMode == KslConst.VERIFY_OPENSSL) {
+                // the last line: ksl judged the pins with the certificate ([handshakeFailure])
                 val r = verification.pinCheck(validated())
                 if (r is VerifyResult.Rejected) refuse(r.reason)
             }
@@ -628,10 +635,10 @@ public class TlsConnection private constructor(
                 val r = Verification(effective).pinCheck(validated())
                 if (r is VerifyResult.Rejected) refuse(r.reason)
             }
-            // a ReloadableCa reloaded since the ClientHello: the certificate must pass the bundle current now. Tickets OpenSSL
+            // a ReloadableCa reloaded since the certificate was judged: it must pass the bundle current now. Tickets OpenSSL
             // already sent in the handshake (not with pinned clients) are bound to the old bundle's session context, so they
             // resume nothing once it is replaced
-            if (!anonymous) (overrideCtx?.ctx ?: ctx).recheckClientChain(presented)?.let { refuse(it) }
+            if (!anonymous) (overrideCtx?.ctx ?: ctx).recheckClientChain(presented, clientCaJudged)?.let { refuse(it) }
             // explicit tickets: after the pin verdict (never before), six after a full handshake as KslContext's count for the other
             // servers (RFC 9846 appendix C.4), and one after a resumption (client tickets are single-use). TLS 1.3 only: OpenSSL
             // refuses the request on TLS 1.2, whose ticket travels in the handshake (renewed there on a resumption)
@@ -648,7 +655,10 @@ public class TlsConnection private constructor(
      */
     private var handshakeDone = false
 
-    /** What [refuse] refused the completed handshake with, kept for a deadline that passes while its alert leaves. */
+    /**
+     * What this side failed the handshake with, or [refuse]d the completed one: kept for a deadline that passes while its
+     * alert leaves.
+     */
     private var refusal: TlsException? = null
 
     /**
@@ -1627,6 +1637,7 @@ public class TlsConnection private constructor(
             Ksl.sslFree(ssl)
             ssl = 0L
         }
+        clientCa.close() // after the session that refers to it
         cached?.close()
         cached = null
         overrideCtx?.close()
@@ -1746,8 +1757,8 @@ public class TlsConnection private constructor(
          * [TlsException] instead: reset the transport then, so that the server does not take the end for a complete stream.
          * That is so where OpenSSL can send neither: under TLS 1.3 from the ServerHello to the end of the handshake, a
          * certificate under verification excepted, and under TLS 1.2 from this side's ChangeCipherSpec to there. It is so too
-         * under TLS 1.3 once the handshake had completed (a server refused for its pins over a trust OpenSSL verifies, a
-         * [TofuStore] that fails): OpenSSL can send close_notify there and no alert, and close_notify alone would tell the
+         * under TLS 1.3 once the handshake had completed (a [TofuStore] that fails, or that got another key for the name
+         * meanwhile): OpenSSL can send close_notify there and no alert, and close_notify alone would tell the
          * server of a complete, empty stream. The wait for room on `transportOut` is bounded: a server that reads nothing gets
          * the failed transport. A configuration for the other role is refused before the transport is touched.
          */
@@ -1776,8 +1787,8 @@ public class TlsConnection private constructor(
          * (through [TlsConfig.sniSelector] when set) and a client certificate, when requested, passed [TlsConfig.trust]
          * and the pins. Same [context], errors and failure handling as [client], from the call on: a server that still waits
          * for the ClientHello ends `transportOut` behind user_canceled and close_notify too. Here an alert after a completed
-         * handshake (a client certificate that misses the pins) goes out under TLS 1.3, and `transportOut` is cancelled
-         * instead under TLS 1.2, and under TLS 1.3 between the ServerHello and the client's Finished.
+         * handshake (a client CA reloaded once the certificate was judged) goes out under TLS 1.3, and `transportOut` is
+         * cancelled instead under TLS 1.2, and under TLS 1.3 between the ServerHello and the client's Finished.
          */
         public suspend fun server(
             transportIn: ByteReadChannel,
@@ -2354,16 +2365,18 @@ internal expect fun sleepMillis(millis: Int)
 internal var resumptionClockSkewForTest: Long = 0L
 
 /**
- * Verifies a chain cached from a full handshake again with this context's OpenSSL verifier (AnchoredCa, Platform on Linux, Pinned or
- * ExpectedName over them): validity at the current time, the anchors, the name and the purpose, as the handshake did (ADR-0011:
- * resumption never bypasses verification). The platform and custom verifiers re-run through [Verification.verify] instead.
+ * Verifies the chain kept with a session from a full handshake again, before the session is offered, with this context's OpenSSL
+ * verifier (AnchoredCa, Platform on Linux, Pinned or ExpectedName over them): validity at the current time, the anchors, the name
+ * and the purpose, as the handshake did, and the pins on the path it validated (ADR-0011: resumption never bypasses
+ * verification). The platform and custom verifiers re-run through [Verification.verify] instead.
  */
 internal fun KslContext.cachedChainStillTrusted(
-    chain: List<Certificate>,
+    entry: SessionCache.Entry,
     reference: HostName,
 ): Boolean =
-    chain.isNotEmpty() &&
-        Ksl.ctxVerifyChain(handle, chain.map { it.encoded }, reference.value, nowSeconds() + resumptionClockSkewForTest) == 0
+    entry.chain.isNotEmpty() &&
+        Ksl.ctxVerifyChain(handle, entry.chain.map { it.encoded }, reference.value, nowSeconds() + resumptionClockSkewForTest) == 0 &&
+        Verification(config).pinCheck(entry.validated) is VerifyResult.Accepted
 
 /**
  * A session whose full handshake checked a stapled OCSP response resumes only while that response is fresh (its nextUpdate,
@@ -2514,7 +2527,8 @@ internal class RecordFraming {
 
 /**
  * The cause of the [TlsException.Protocol] a handshake fails with at its own deadline ([TlsConfig.handshakeTimeout]);
- * [silentPeer]: it was the peer's turn, not a verdict's, a selector's or, once the handshake had completed, a store's.
+ * [silentPeer]: it was the peer's turn, or the peer had been asked nothing yet; not a verdict's on what it sent, a
+ * selector's or, once the handshake had completed, a store's.
  */
 private class HandshakeTimedOut(
     val silentPeer: Boolean,

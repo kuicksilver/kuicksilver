@@ -12,6 +12,7 @@ import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
@@ -29,6 +30,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -39,8 +41,8 @@ import kotlin.time.Duration.Companion.seconds
  * The code that decides trust and is not the library's (the platform's verifier, an application's [CertificateVerifier],
  * [TofuStore] and `sniSelector`) sits behind one boundary: whatever it throws ends the handshake with an alert (RFC 9846
  * section 4.5.2.4, section 6.2) and a [TlsException], never with the foreign exception, and a [CancellationException] of
- * its own (a timeout inside it) is no cancellation of the caller. What it does after the last flight (the re-verification
- * of a resumed session, the store of a first contact) is under the handshake's deadline like the rest.
+ * its own (a timeout inside it) is no cancellation of the caller. What it does before the first flight (the verification
+ * of a cached session's chain) and after the last one (the store of a first contact) is under the handshake's deadline too.
  */
 class VerificationBoundaryTest {
     private val caches = TestCaches()
@@ -152,23 +154,93 @@ class VerificationBoundaryTest {
         s.close()
     }
 
-    /** A resumed session is verified again after the last flight: a verifier that throws there is a refusal too. */
-    @Test fun negative_aVerifierThatThrowsOnAResumptionIsARefusal() =
+    /** The alert the server's handshake with a refusing client ended with. */
+    private suspend fun Deferred<TlsConnection>.alert(): Int =
+        assertFailsWith<TlsException.AlertReceived> { withTimeout(10.seconds) { await() } }.code
+
+    /**
+     * A cached session is offered only once its server's chain passed the verifier again: before it, while the server can
+     * still be told. A verifier that throws there leaves the session unused, and refuses the full handshake with its alert.
+     */
+    @Test fun negative_aVerifierThatThrowsOnAResumptionIsARefusalWithItsAlert(): Unit =
         runBlocking {
             var fail = false
-            val client = TcpFixtures.client { trust = verifier { if (fail) throw Down() else VerifyResult.Accepted(it) } }
+            var asked = 0
+            val client =
+                TcpFixtures.client {
+                    trust =
+                        verifier {
+                            asked++
+                            if (fail) throw Down() else VerifyResult.Accepted(it)
+                        }
+                }
             val cache = caches.new()
             fullHandshake(client, cache)
             fail = true
-            val (cd, server) = connectServerFirst(client, TcpFixtures.server(), cache)
+            asked = 0
+            val before = cache.size()
+            val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = cache)
             val e = assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { cd.await() } }
             assertIs<VerifyReason.Custom>(e.reason)
-            server.assertNoCleanEnd() // a TLS 1.3 client can send no alert there
-            server.close()
+            assertEquals(46, sd.alert())
+            assertEquals(2, asked, "the cached chain, then the server's own")
+            assertEquals(before - 1, cache.size(), "the refused session is gone")
         }
 
-    /** And one that waits (a responder that never answers) ends at the handshake's deadline. */
-    @Test fun negative_aVerifierThatHangsOnAResumptionEndsAtTheHandshakeDeadline() =
+    /** A chain the verifier no longer accepts is not resumed; the server's own certificate then decides. */
+    @Test fun negative_aSessionWhoseChainIsNoLongerTrustedIsNotOffered(): Unit =
+        runBlocking {
+            var refuseNext = false
+            val client =
+                TcpFixtures.client {
+                    trust =
+                        verifier {
+                            if (refuseNext) {
+                                refuseNext = false
+                                VerifyResult.Rejected(VerifyReason.Revoked)
+                            } else {
+                                VerifyResult.Accepted(it)
+                            }
+                        }
+                }
+            val cache = caches.new()
+            fullHandshake(client, cache)
+            refuseNext = true
+            val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = cache)
+            val c = withTimeout(10.seconds) { cd.await() }
+            val s = withTimeout(10.seconds) { sd.await() }
+            assertFalse(c.sessionReused || s.sessionReused, "a full handshake")
+            c.close()
+            s.close()
+        }
+
+    /** One that is accepted is offered, and its chain is asked about once. */
+    @Test fun aSessionWhoseChainIsStillTrustedIsResumed(): Unit =
+        runBlocking {
+            var asked = 0
+            val client =
+                TcpFixtures.client {
+                    trust =
+                        verifier {
+                            asked++
+                            VerifyResult.Accepted(it)
+                        }
+                }
+            val cache = caches.new()
+            fullHandshake(client, cache)
+            asked = 0
+            val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = cache)
+            val c = withTimeout(10.seconds) { cd.await() }
+            val s = withTimeout(10.seconds) { sd.await() }
+            assertTrue(c.sessionReused && s.sessionReused)
+            assertEquals(1, asked)
+            assertEquals(Certificate(TestCerts.server), c.peerCertificates[0])
+            c.close()
+            s.close()
+        }
+
+    /** One that waits (a responder that never answers) ends at the handshake's deadline. */
+    @Test fun negative_aVerifierThatHangsOnAResumptionEndsAtTheHandshakeDeadline(): Unit =
         runBlocking {
             var hang = false
             val client =
@@ -179,11 +251,88 @@ class VerificationBoundaryTest {
             val cache = caches.new()
             fullHandshake(client, cache)
             hang = true
-            val (cd, server) = connectServerFirst(client, TcpFixtures.server(), cache)
+            val session = assertNotNull(cache.take(cache.keyOf(client)))
+            cache.put(cache.keyOf(client), session)
+            val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = cache)
             val e = assertFailsWith<TlsException.Protocol> { withTimeout(20.seconds) { cd.await() } }
             assertTrue(e.isHandshakeTimeout, "$e")
-            server.assertNoCleanEnd() // a TLS 1.3 client can send no alert there
-            server.close()
+            assertTrue(e.isSilentPeerTimeout, "the server was asked nothing: nothing of it is on its way")
+            assertTrue(session.closed, "the session that was not offered is released")
+            assertIs<TlsException>(runCatching { withTimeout(10.seconds) { sd.await() } }.exceptionOrNull())
+        }
+
+    /** A caller cancelled while its verifier looks at a cached chain is cancelled, and the session is released. */
+    @Test fun aCallerCancelledWhileACachedChainIsVerifiedIsCancelled(): Unit =
+        runBlocking {
+            val entered = CompletableDeferred<Unit>()
+            var hang = false
+            val client =
+                TcpFixtures.client {
+                    trust =
+                        verifier {
+                            if (hang) {
+                                entered.complete(Unit)
+                                awaitCancellation()
+                            }
+                            VerifyResult.Accepted(it)
+                        }
+                }
+            val cache = caches.new()
+            fullHandshake(client, cache)
+            hang = true
+            val session = assertNotNull(cache.take(cache.keyOf(client)))
+            cache.put(cache.keyOf(client), session)
+            val pair = ChannelPair()
+            var seen: Throwable? = null
+            val call =
+                scope.launch {
+                    try {
+                        TlsConnection.client(pair.clientIn, pair.clientOut, client, EmptyCoroutineContext, cache)
+                    } catch (t: Throwable) {
+                        seen = t
+                        throw t
+                    }
+                }
+            withTimeout(10.seconds) { entered.await() }
+            withTimeout(10.seconds) { call.cancelAndJoin() }
+            assertIs<CancellationException>(seen)
+            assertTrue(session.closed, "the session that was not offered is released")
+            assertTrue(pair.clientOut.isClosedForWrite)
+        }
+
+    private fun SessionCache.keyOf(client: TlsConfig) = SessionCache.key(client.serverName, "server.test", client.trust, client.identity)
+
+    /**
+     * A Tofu key taken from a cached chain is not remembered once the server's own certificate was verified: that verdict
+     * replaces the first one, whatever the store knew at either time.
+     */
+    @Test fun negative_aKeyOfAChainThatWasNotUsedIsNotRemembered(): Unit =
+        runBlocking {
+            val old = Certificate(TestCerts.server)
+            val current = Certificate(TestCerts.serverOtherKey)
+            var known: SpkiSha256? = null
+            val config =
+                TcpFixtures.client {
+                    trust =
+                        TrustConfig.Tofu(
+                            object : TofuStore {
+                                override suspend fun get(name: String): SpkiSha256? = known
+
+                                override suspend fun put(
+                                    name: String,
+                                    pin: SpkiSha256,
+                                ) = error("a key was stored")
+                            },
+                        )
+                }
+            val v = Verification(config)
+            val host = HostName.normalize("server.test")
+            assertIs<VerifyResult.Accepted>(v.verify(listOf(old), host))
+            assertTrue(v.trustPending, "a first contact")
+            known = current.spkiSha256 // another connection's
+            assertIs<VerifyResult.Accepted>(v.verify(listOf(current), host))
+            assertFalse(v.trustPending)
+            v.commitTrust()
         }
 
     private class Store(

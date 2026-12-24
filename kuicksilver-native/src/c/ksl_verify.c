@@ -227,8 +227,58 @@ int ksl_chain_level(const uint8_t *chain, size_t chain_len, int built) {
 }
 static int fail_with(ksl_ssl *s, X509_STORE_CTX *xctx, int x509_err) {
     s->verify_err = x509_err;
+    if (x509_err == X509_V_ERR_CERT_NOT_YET_VALID)
+        x509_err = X509_V_ERR_CERT_HAS_EXPIRED; /* both map to certificate_expired (45), RFC 9846 section 6.2 */
     X509_STORE_CTX_set_error(xctx, s->owner->generic_alerts ? X509_V_ERR_APPLICATION_VERIFICATION : x509_err);
     return 0;
+}
+/* The pins of c (ksl_ctx_set_pins) against a chain a verification built, leaf first: 1 without pins, or when the SHA-256 of the
+   SubjectPublicKeyInfo of the leaf, or under KSL_PINS_CHAIN of any certificate, is one of them. A certificate that cannot be
+   digested matches nothing, and neither does no chain at all. */
+static int pins_match(const ksl_ctx *c, STACK_OF(X509) * chain) {
+    if (c->pins == NULL)
+        return 1;
+    int n = sk_X509_num(chain);
+    if (n > 1 && c->pins_scope == KSL_PINS_LEAF)
+        n = 1;
+    for (int i = 0; i < n; i++) {
+        uint8_t h[32];
+        if (ksl_x509_spki_sha256(sk_X509_value(chain, i), h) != KSL_OK)
+            continue;
+        for (size_t k = 0; k < c->pins_count; k++)
+            if (memcmp(h, c->pins + 32 * k, 32) == 0)
+                return 1;
+    }
+    return 0;
+}
+/* bad_certificate (42), while OpenSSL can still send it: this side's handshake is not complete (the peer's is, when it is a TLS 1.3
+   client, which has the server's Finished before it sends its certificate) */
+static int fail_pins(ksl_ssl *s, X509_STORE_CTX *xctx) {
+    s->pin_refused = 1;
+    return fail_with(s, xctx, X509_V_ERR_CERT_REJECTED);
+}
+/* The certificate of a server that rejected this session's ECH is the public_name's, and the pins are the origin's: the handshake
+   ends with ech_required whatever it is (RFC 9849 section 6.1.7), and the retry is held to them */
+static int is_ech_rejection(ksl_ssl *s) {
+    return s->ech_set && ksl_ech_status(s) != KSL_ECH_ACCEPTED;
+}
+static int verify_stack(ksl_ctx *c, STACK_OF(X509) * sk, const char *name, int64_t at, int *x509_err,
+                        STACK_OF(X509) * *built);
+/* ksl_ssl_set_client_ca: the chain passed under the session's context; it must pass under the current one too, pins included */
+static int passes_client_ca(ksl_ssl *s, X509_STORE_CTX *xctx) {
+    STACK_OF(X509) *built = NULL;
+    int err = X509_V_OK;
+    if (!verify_stack(s->client_ca, s->presented_chain, NULL, 0, &err, &built)) {
+        sk_X509_pop_free(built, X509_free);
+        return fail_with(s, xctx, err != X509_V_OK ? err : X509_V_ERR_UNSPECIFIED);
+    }
+    if (!pins_match(s->client_ca, built)) {
+        sk_X509_pop_free(s->validated_chain, X509_free);
+        s->validated_chain = built; /* the path no pin matched */
+        return fail_pins(s, xctx);
+    }
+    sk_X509_pop_free(built, X509_free);
+    return 1;
 }
 int ksl_cert_verify_cb(X509_STORE_CTX *xctx, void *arg) {
     (void)arg;
@@ -286,19 +336,16 @@ int ksl_cert_verify_cb(X509_STORE_CTX *xctx, void *arg) {
     }
     /* OpenSSL verifier: trust store + purpose + name (the SSL object carries the verify params) */
     if (X509_verify_cert(xctx) != 1) {
-        int e = X509_STORE_CTX_get_error(xctx);
-        s->verify_err = e;
-        if (e == X509_V_ERR_CERT_NOT_YET_VALID)
-            e = X509_V_ERR_CERT_HAS_EXPIRED; /* both map to certificate_expired (45), RFC 9846 section 6.2 */
-        X509_STORE_CTX_set_error(xctx, s->owner->generic_alerts ? X509_V_ERR_APPLICATION_VERIFICATION : e);
-        return 0;
+        return fail_with(s, xctx, X509_STORE_CTX_get_error(xctx));
     }
     int e = ksl_match_leaf(s, X509_STORE_CTX_get0_cert(xctx), peer_is_server);
     if (e != X509_V_OK)
         return fail_with(s, xctx, e);
     sk_X509_pop_free(s->validated_chain, X509_free);
     s->validated_chain = X509_STORE_CTX_get1_chain(xctx);
-    return 1;
+    if (!is_ech_rejection(s) && !pins_match(s->owner, s->validated_chain))
+        return fail_pins(s, xctx);
+    return s->client_ca == NULL || passes_client_ca(s, xctx);
 }
 /* Every server's ClientHello: QUIC needs ALPN (RFC 9001 section 8.1: "endpoints MUST immediately close a connection ... with a
    no_application_protocol TLS alert (QUIC error code 0x0178)"); OpenSSL calls the ALPN select callback only when the extension is
@@ -461,21 +508,11 @@ int ksl_client_hello_cb(SSL *ssl, int *al, void *arg) {
     }
     return alpn_policy_refuses(ssl, s, al) ? SSL_CLIENT_HELLO_ERROR : SSL_CLIENT_HELLO_SUCCESS;
 }
-/* Resumption (ADR-0011): a resumed handshake carries no Certificate, so the chain cached from the full handshake is verified again with
-   the current trust store, time, name, purpose and security level; X509_STORE is safe to share between threads for verification. With
-   `built`, the path X509_verify_cert built is handed out on success (the caller frees it). */
-static int verify_chain(ksl_ctx *c, const uint8_t *chain, size_t chain_len, const char *name, int64_t at, int *x509_err,
+/* A chain (leaf first) checked again outside its handshake, with c's trust store, time, name, purpose, security level and CRLs: 1
+   when it passes. X509_STORE is safe to share between threads for verification. With `built`, the path X509_verify_cert built is
+   handed out on success (the caller frees it). *x509_err is 0 for a failure that is no verdict (memory, an unusable name). */
+static int verify_stack(ksl_ctx *c, STACK_OF(X509) * sk, const char *name, int64_t at, int *x509_err,
                         STACK_OF(X509) * *built) {
-    ERR_clear_error();
-    if (x509_err)
-        *x509_err = 0;
-    if (c->role == KSL_CLIENT && (!name || !*name))
-        return KSL_ERROR; /* no error is written into the shared context: *x509_err says it all */
-    STACK_OF(X509) *sk = NULL;
-    if (!ksl_parse_chain(chain, chain_len, &sk) || sk_X509_num(sk) == 0) {
-        sk_X509_pop_free(sk, X509_free);
-        return KSL_ERROR;
-    }
     X509_STORE_CTX *x = X509_STORE_CTX_new();
     int ok = 0, err = 0;
     if (x && X509_STORE_CTX_init(x, SSL_CTX_get_cert_store(c->ctx), sk_X509_value(sk, 0), sk) == 1 &&
@@ -506,8 +543,26 @@ static int verify_chain(ksl_ctx *c, const uint8_t *chain, size_t chain_len, cons
         }
     }
     X509_STORE_CTX_free(x);
-    sk_X509_pop_free(sk, X509_free);
     ERR_clear_error();
+    *x509_err = ok ? X509_V_OK : err;
+    return ok;
+}
+/* Resumption (ADR-0011): a resumed handshake carries no Certificate, so the chain cached from the full handshake is verified again
+   with the current trust. */
+static int verify_chain(ksl_ctx *c, const uint8_t *chain, size_t chain_len, const char *name, int64_t at, int *x509_err,
+                        STACK_OF(X509) * *built) {
+    ERR_clear_error();
+    if (x509_err)
+        *x509_err = 0;
+    if (c->role == KSL_CLIENT && (!name || !*name))
+        return KSL_ERROR; /* no error is written into the shared context: *x509_err says it all */
+    STACK_OF(X509) *sk = NULL;
+    if (!ksl_parse_chain(chain, chain_len, &sk) || sk_X509_num(sk) == 0) {
+        sk_X509_pop_free(sk, X509_free);
+        return KSL_ERROR;
+    }
+    int err = 0, ok = verify_stack(c, sk, name, at, &err, built);
+    sk_X509_pop_free(sk, X509_free);
     if (ok)
         return KSL_OK;
     if (x509_err)

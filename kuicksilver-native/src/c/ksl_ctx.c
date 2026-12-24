@@ -338,6 +338,12 @@ static SSL_TICKET_RETURN ticket_dec_cb(SSL *ssl, SSL_SESSION *sess, const unsign
             l = 0;
         }
         p = d;
+        /* the client CA was replaced since this handshake took its context (ksl_ssl_set_client_ca): the session was authenticated
+           under the one before, and holds only the client's leaf to check again, so a full handshake runs under both */
+        if (s && s->client_ca != NULL) {
+            s->early_ctx_match = 0;
+            return SSL_TICKET_RETURN_IGNORE_RENEW;
+        }
         /* a context that issues tickets only after the pin verdict (NUM_TICKETS 0) resumes only such tickets: a ticket from anywhere else
            (another configuration sharing keys and session context, an in-handshake ticket) proves no verdict, so a full handshake runs */
         if (s && s->owner->num_tickets == 0 && !(p && (p[0] & KSL_TICKET_AFTER_VERDICT)))
@@ -886,6 +892,7 @@ void ksl_ctx_free(ksl_ctx *c) {
         OPENSSL_cleanse(c->ticket_keys, c->ticket_key_count * 80);
         free(c->ticket_keys);
     }
+    free(c->pins);
     free(c);
 }
 int ksl_ctx_register_abort_ext(ksl_ctx *c) {
@@ -902,6 +909,26 @@ static int frozen(ksl_ctx *c) {
         return 1;
     }
     return 0;
+}
+
+int ksl_ctx_set_pins(ksl_ctx *c, const uint8_t *pins, size_t len, int scope) {
+    if (frozen(c))
+        return KSL_ERROR;
+    if (!pins || len == 0 || len % 32 != 0 || (scope != KSL_PINS_LEAF && scope != KSL_PINS_CHAIN)) {
+        ksl_ctx_set_error(c, KSL_E_BAD_ARG, "ksl: pins are one or more SHA-256 digests, for the leaf or the chain");
+        return KSL_ERROR;
+    }
+    uint8_t *copy = malloc(len);
+    if (!copy) {
+        ksl_ctx_set_error(c, KSL_E_NO_MEMORY, "ksl: out of memory");
+        return KSL_ERROR;
+    }
+    memcpy(copy, pins, len);
+    free(c->pins);
+    c->pins = copy;
+    c->pins_count = len / 32;
+    c->pins_scope = scope;
+    return KSL_OK;
 }
 
 int ksl_ctx_set_alpn(ksl_ctx *c, const uint8_t *wire, size_t len) {

@@ -363,6 +363,15 @@ public object KslConst {
     /** `ksl_udp_open`, `ksl_udp_sender`: an allocation failed (additive in ABI 7; `ksl_udp_open` answered [E_BAD_ARG] before). */
     public const val E_NO_MEMORY: Int = 0xff000d
 
+    /** `drive`: no pin of `ctxSetPins` matches the chain of a certificate that passed otherwise (additive in ABI 7). */
+    public const val E_PIN_MISMATCH: Int = 0xff000e
+
+    /** `ctxSetPins`: the leaf's key must be pinned (`KSL_PINS_LEAF`, ABI 7, additive). */
+    public const val PINS_LEAF: Int = 1
+
+    /** `ctxSetPins`: any key of the validated chain may be the pinned one (`KSL_PINS_CHAIN`, ABI 7, additive). */
+    public const val PINS_CHAIN: Int = 2
+
     /** Event wire layout produced by the bindings: 6 x int32 header then the payload. */
     public const val EVENT_HEADER_BYTES: Int = 24
 }

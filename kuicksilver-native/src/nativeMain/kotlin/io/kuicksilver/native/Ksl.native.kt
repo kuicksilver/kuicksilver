@@ -263,6 +263,12 @@ public actual object Ksl {
         crlsDer: List<ByteArray>,
     ): Unit = frameDerList(crlsDer).pin { p, n -> ctxCheck(ctx, ksl_ctx_set_crls(ctx(ctx), p, n)) }
 
+    public actual fun ctxSetPins(
+        ctx: Long,
+        pins: ByteArray,
+        scope: Int,
+    ): Unit = pins.pin { p, n -> ctxCheck(ctx, ksl_ctx_set_pins(ctx(ctx), p, n, scope)) }
+
     public actual fun ocspCheck(
         response: ByteArray,
         chainDer: List<ByteArray>,
@@ -385,6 +391,13 @@ public actual object Ksl {
         alert: Int,
     ) {
         sslCheck(ssl, ksl_ssl_sni_resume(ssl(ssl), ctx(overrideCtx), alert))
+    }
+
+    public actual fun sslSetClientCa(
+        ssl: Long,
+        now: Long,
+    ) {
+        sslCheck(ssl, ksl_ssl_set_client_ca(ssl(ssl), ctx(now)))
     }
 
     public actual fun sslExportKeyingMaterial(

@@ -168,6 +168,18 @@ public expect object Ksl {
     )
 
     /**
+     * The pins of the peer's certificate, before [ctxFreeze] (`ksl_ctx_set_pins`, ABI 7 additive): [pins] is one or more
+     * SHA-256 digests of a SubjectPublicKeyInfo ([spkiSha256]) end to end, [scope] a [KslConst.PINS_LEAF] or
+     * [KslConst.PINS_CHAIN]. Judged where OpenSSL verifies the certificate, so that the peer gets the alert; [drive] then
+     * fails with [KslConst.E_PIN_MISMATCH]. Never under [KslConst.VERIFY_PAUSE], nor on a resumption.
+     */
+    public fun ctxSetPins(
+        ctx: Long,
+        pins: ByteArray,
+        scope: Int,
+    )
+
+    /**
      * Checks the DER OCSP response [response] for `chainDer[0]` issued by `chainDer[1]` at [atEpochSeconds] (0 = now) by RFC
      * 6960 section 3.2 (`ksl_ocsp_check`): [KslOcspVerdict.status] is a `KslConst.OCSP_*`, or -1 when the chain is unusable or
      * the library has no OCSP support.
@@ -243,6 +255,16 @@ public expect object Ksl {
         ssl: Long,
         overrideCtx: Long,
         alert: Int,
+    )
+
+    /**
+     * Server, between two calls of [drive] during the handshake: its client CA was replaced, and the client's certificate must
+     * pass under the context [now] as well (`ksl_ssl_set_client_ca`, ABI 7 additive). [now] must outlive the handshake, or be
+     * taken away with 0 first.
+     */
+    public fun sslSetClientCa(
+        ssl: Long,
+        now: Long,
     )
 
     public fun sslExportKeyingMaterial(

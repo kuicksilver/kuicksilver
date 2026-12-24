@@ -49,6 +49,7 @@ import io.kuicksilver.native.cinterop.KSL_E_NOT_PAUSED
 import io.kuicksilver.native.cinterop.KSL_E_NOT_SUPPORTED
 import io.kuicksilver.native.cinterop.KSL_E_NO_MEMORY
 import io.kuicksilver.native.cinterop.KSL_E_NO_VERIFY_NAME
+import io.kuicksilver.native.cinterop.KSL_E_PIN_MISMATCH
 import io.kuicksilver.native.cinterop.KSL_E_SERVER_PAUSE_FORBIDDEN
 import io.kuicksilver.native.cinterop.KSL_E_TOO_LATE
 import io.kuicksilver.native.cinterop.KSL_E_TRUNCATED
@@ -112,6 +113,8 @@ import io.kuicksilver.native.cinterop.KSL_OPT_REVOCATION
 import io.kuicksilver.native.cinterop.KSL_OPT_SNI_PAUSE
 import io.kuicksilver.native.cinterop.KSL_OPT_TICKET_LIFETIME
 import io.kuicksilver.native.cinterop.KSL_OPT_VERIFY_MODE
+import io.kuicksilver.native.cinterop.KSL_PINS_CHAIN
+import io.kuicksilver.native.cinterop.KSL_PINS_LEAF
 import io.kuicksilver.native.cinterop.KSL_RESOLVE_ENTRY_LEN
 import io.kuicksilver.native.cinterop.KSL_REVOCATION_OFF
 import io.kuicksilver.native.cinterop.KSL_REVOCATION_REQUIRE_STAPLED
@@ -345,6 +348,9 @@ class KslConstNativeTest {
         pin("E_CRYPTO_LEVEL", KslConst.E_CRYPTO_LEVEL, KSL_E_CRYPTO_LEVEL)
         pin("E_BIND", KslConst.E_BIND, KSL_E_BIND)
         pin("E_NO_MEMORY", KslConst.E_NO_MEMORY, KSL_E_NO_MEMORY)
+        pin("E_PIN_MISMATCH", KslConst.E_PIN_MISMATCH, KSL_E_PIN_MISMATCH)
+        pin("PINS_LEAF", KslConst.PINS_LEAF, KSL_PINS_LEAF)
+        pin("PINS_CHAIN", KslConst.PINS_CHAIN, KSL_PINS_CHAIN)
         pin("ABI_VERSION", KSL_ABI_VERSION, io.kuicksilver.native.cinterop.KSL_ABI_VERSION)
         assertTrue(mismatches.isEmpty(), mismatches.joinToString("\n"))
     }

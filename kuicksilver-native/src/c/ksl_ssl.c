@@ -706,6 +706,15 @@ int ksl_ssl_client_hello(ksl_ssl *s, ksl_client_hello *out) {
     }
     return KSL_OK;
 }
+int ksl_ssl_set_client_ca(ksl_ssl *s, ksl_ctx *now) {
+    if (now && (s->owner->role != KSL_SERVER || now->role != KSL_SERVER)) {
+        ERR_clear_error();
+        ksl_ssl_set_error(s, KSL_E_BAD_ARG, "ksl: a client CA is a server context's, for a server session");
+        return KSL_ERROR;
+    }
+    s->client_ca = now;
+    return KSL_OK;
+}
 int ksl_ssl_sni_resume(ksl_ssl *s, ksl_ctx *override, int alert) {
     if (!s->sni_pending) {
         ksl_ssl_set_error(s, KSL_E_NOT_PAUSED, "ksl: not paused at ClientHello");
@@ -820,6 +829,8 @@ int ksl_drive(ksl_ssl *s) {
     default:
         if (s->ems_refused)
             return ksl_ssl_fail(s, KSL_E_EMS_REQUIRED, "ksl: TLS 1.2 without extended master secret rejected");
+        if (s->pin_refused)
+            return ksl_ssl_fail(s, KSL_E_PIN_MISMATCH, "ksl: no pin matches the certificate chain");
         s->fatal = 1;
         ksl_ssl_set_error(s, KSL_E_NOT_SUPPORTED, "ksl: handshake failed");
         ksl_ech_check_failed(

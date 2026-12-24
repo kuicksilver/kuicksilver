@@ -7491,6 +7491,16 @@
    "title": "RFC 9846 — The Transport Layer Security (TLS) Protocol Version 1.3 (obsoletes RFC 8446)"
   },
   {
+   "file": "docs/spec/rfc/9846.md",
+   "rfc": "RFC 9846",
+   "title": "RFC 9846 — The Transport Layer Security (TLS) Protocol Version 1.3 (obsoletes RFC 8446)"
+  },
+  {
+   "file": "docs/spec/rfc/9846.md",
+   "rfc": "RFC 9846",
+   "title": "RFC 9846 — The Transport Layer Security (TLS) Protocol Version 1.3 (obsoletes RFC 8446)"
+  },
+  {
    "file": "docs/spec/rfc/9848.md",
    "rfc": "RFC 9848",
    "title": "RFC 9848 — Bootstrapping TLS Encrypted ClientHello with DNS Service Bindings"

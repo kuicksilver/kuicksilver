@@ -3884,6 +3884,281 @@ static void test_tls12_client_requires_renegotiation_info(void) {
     END();
 }
 
+/* The pins of [names]' certificates (NULL: a digest of no certificate) as ksl_ctx_set_pins takes them */
+static size_t pins_of(uint8_t *out, int n, const char *const *names) {
+    for (int i = 0; i < n; i++) {
+        memset(out + 32 * i, 0xa5, 32);
+        if (names[i]) {
+            blob b = chain_of(1, names[i]);
+            CHECK(ksl_spki_sha256(b.buf + 4, b.len - 4, out + 32 * i) == KSL_OK, "the pin of a test certificate");
+            free(b.buf);
+        }
+    }
+    return 32u * (size_t)n;
+}
+static void identity_of(ksl_ctx *c, const char *leaf, const char *above) {
+    blob ch = above ? chain_of(2, leaf, above) : chain_of(1, leaf);
+    size_t kl;
+    uint8_t *k = key_of(leaf, &kl);
+    CHECK(ksl_ctx_set_identity(c, ch.buf, ch.len, k, kl) == KSL_OK, "a test identity");
+    free(ch.buf);
+    free(k);
+}
+static void versions(ksl_ctx *cc, ksl_ctx *sc, int tls12) {
+    ksl_ctx_set_option(cc, KSL_OPT_MIN_VERSION, tls12 ? KSL_TLS1_2 : KSL_TLS1_3);
+    if (tls12)
+        ksl_ctx_set_option(cc, KSL_OPT_MAX_VERSION, KSL_TLS1_2);
+    ksl_ctx_set_option(sc, KSL_OPT_MIN_VERSION, tls12 ? KSL_TLS1_2 : KSL_TLS1_3);
+}
+static int verify_error_of(ksl_ssl *s) {
+    uint32_t code;
+    int a;
+    char m[256];
+    ksl_ssl_last_error(s, &code, &a, m, sizeof m);
+    return a >> 16;
+}
+/* The path a client builds below: server-via-intermediate, intermediate, test-ca; a server: client, test-ca */
+#define PINNED_LEAF "" /* the leaf judged */
+typedef struct {
+    const char *what;
+    int n;
+    const char *names[2];
+    int leaf, chain; /* passes under KSL_PINS_LEAF, under KSL_PINS_CHAIN */
+} pin_case;
+static const pin_case pin_cases[] = {
+    {"the leaf's pin", 1, {PINNED_LEAF}, 1, 1},
+    {"a backup pin and the leaf's", 2, {NULL, PINNED_LEAF}, 1, 1},
+    {"the intermediate's pin", 1, {"intermediate"}, 0, 1},
+    {"the root's pin, which the peer does not send", 1, {"test-ca"}, 0, 1},
+    {"another certificate's pin", 1, {"server"}, 0, 0},
+    {"no certificate's pins", 2, {NULL, NULL}, 0, 0},
+};
+/* RFC 9846 section 6.2, RFC 5246 section 7.2.2: a peer refused for its pins reads bad_certificate and completes no handshake,
+   whichever side judges and under both versions; the same cases say which chains pass, as TrustConfig.Pinned's Kotlin check does */
+static void test_pins_judged_with_the_certificate(void) {
+    SECTION("tcp_pins_judged_with_the_certificate");
+    for (int tls12 = 0; tls12 < 2; tls12++)
+        for (int server_judges = 0; server_judges < 2; server_judges++)
+            for (size_t i = 0; i < sizeof pin_cases / sizeof pin_cases[0]; i++)
+                for (int scope = KSL_PINS_LEAF; scope <= KSL_PINS_CHAIN; scope++)
+                    for (int generic = 0; generic < 2; generic++) {
+                        const pin_case *x = &pin_cases[i];
+                        const char *leaf = server_judges ? "client" : "server-via-intermediate", *names[2];
+                        int above = 0; /* the intermediate is on the client's path only */
+                        for (int k = 0; k < x->n; k++) {
+                            names[k] = x->names[k] && !*x->names[k] ? leaf : x->names[k];
+                            above |= names[k] && !strcmp(names[k], "intermediate");
+                        }
+                        ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = ksl_ctx_new(KSL_SERVER);
+                        ksl_ctx_set_alpn(sc, ALPN_H3, sizeof ALPN_H3);
+                        versions(cc, sc, tls12);
+                        identity_of(sc, server_judges ? "server" : leaf, server_judges ? NULL : "intermediate");
+                        if (server_judges) {
+                            identity_of(cc, leaf, NULL);
+                            blob r = chain_of(1, "test-ca");
+                            ksl_ctx_set_roots(sc, r.buf, r.len);
+                            free(r.buf);
+                            ksl_ctx_set_option(sc, KSL_OPT_CLIENT_CERT, KSL_CLIENT_CERT_REQUIRED);
+                        }
+                        uint8_t pins[64];
+                        size_t len = pins_of(pins, x->n, names);
+                        ksl_ctx *judge = server_judges ? sc : cc;
+                        CHECK(ksl_ctx_set_pins(judge, pins, len, scope) == KSL_OK, "pins taken");
+                        if (generic)
+                            ksl_ctx_set_option(judge, KSL_OPT_GENERIC_ALERTS, 1);
+                        ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+                        ksl_ssl *who = server_judges ? s : c, *peer = server_judges ? c : s;
+                        int r = tcp_pump(c, s, NULL, NULL), sent = 0, got = 0,
+                            passes = scope == KSL_PINS_LEAF ? x->leaf : x->chain && !(above && server_judges);
+                        uint32_t code = last_code(who, &sent);
+                        last_code(peer, &got);
+                        char what[200];
+                        snprintf(what, sizeof what, "TLS 1.%d, %s judges, %s, %s%s", tls12 ? 2 : 3,
+                                 server_judges ? "the server" : "the client", x->what,
+                                 scope == KSL_PINS_LEAF ? "leaf" : "chain", generic ? ", generic alerts" : "");
+                        int ok = passes ? r == KSL_OK && c->done && s->done
+                                        : r == KSL_ERROR && code == KSL_E_PIN_MISMATCH && !who->done &&
+                                              (tls12 || !server_judges ? !peer->done : 1) &&
+                                              sent == (generic ? SSL_AD_HANDSHAKE_FAILURE : SSL_AD_BAD_CERTIFICATE) &&
+                                              got == (sent | 0x100) && verify_error_of(who) == X509_V_ERR_CERT_REJECTED;
+                        CHECK(ok, what);
+                        if (!ok)
+                            printf("  %s: r=%d code=%x sent=%d got=%d done=%d/%d\n", what, r, code, sent, got, c->done,
+                                   s->done);
+                        CHECK(ksl_ssl_get_peer_chain(who, KSL_CHAIN_VALIDATED, -1, NULL, 0, NULL) ==
+                                  (server_judges ? 2 : 3),
+                              "the chain judged stays readable, refused or not");
+                        ksl_ssl_free(c);
+                        ksl_ssl_free(s);
+                        ksl_ctx_free(cc);
+                        ksl_ctx_free(sc);
+                    }
+    /* a pin never stands in for trust or for the name (AND, ADR-0011) */
+    for (int name = 0; name < 2; name++) {
+        ksl_ctx *cc = client_ctx(name ? "test-ca" : "other-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+        uint8_t pins[32];
+        const char *const leaf[] = {"server"};
+        ksl_ctx_set_pins(cc, pins, pins_of(pins, 1, leaf), KSL_PINS_CHAIN);
+        ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+        if (name)
+            ksl_ssl_set(c, KSL_SET_VERIFY_NAME, (const uint8_t *)"other.test", sizeof "other.test" - 1);
+        int r = tcp_pump(c, s, NULL, NULL), sent = 0;
+        uint32_t code = last_code(c, &sent);
+        CHECK(r == KSL_ERROR && !c->done && code != KSL_E_PIN_MISMATCH &&
+                  verify_error_of(c) ==
+                      (name ? X509_V_ERR_HOSTNAME_MISMATCH : X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY),
+              name ? "negative: a pinned leaf for another name is refused for its name"
+                   : "negative: a pinned leaf of an untrusted CA is refused for its issuer");
+        ksl_ssl_free(c);
+        ksl_ssl_free(s);
+        ksl_ctx_free(cc);
+        ksl_ctx_free(sc);
+    }
+    /* what the setter refuses */
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL);
+    uint8_t pins[64] = {0};
+    CHECK(ksl_ctx_set_pins(cc, NULL, 32, KSL_PINS_LEAF) == KSL_ERROR &&
+              ksl_ctx_set_pins(cc, pins, 0, KSL_PINS_LEAF) == KSL_ERROR &&
+              ksl_ctx_set_pins(cc, pins, 33, KSL_PINS_LEAF) == KSL_ERROR &&
+              ksl_ctx_set_pins(cc, pins, 32, 0) == KSL_ERROR && ksl_ctx_set_pins(cc, pins, 32, 3) == KSL_ERROR,
+          "negative: no pins, a cut digest, an unknown scope");
+    CHECK(ksl_ctx_set_pins(cc, pins, 64, KSL_PINS_CHAIN) == KSL_OK && ksl_ctx_freeze(cc) == KSL_OK &&
+              ksl_ctx_set_pins(cc, pins, 32, KSL_PINS_LEAF) == KSL_ERROR,
+          "negative: a frozen context keeps its pins");
+    ksl_ctx_free(cc);
+    END();
+}
+
+/* A server that verifies its clients against [root], with [pin]'s leaf pinned when given */
+static ksl_ctx *client_auth_ctx(const char *root, const char *pin) {
+    ksl_ctx *c = server_ctx("server");
+    blob r = chain_of(1, root);
+    ksl_ctx_set_roots(c, r.buf, r.len);
+    free(r.buf);
+    ksl_ctx_set_option(c, KSL_OPT_CLIENT_CERT, KSL_CLIENT_CERT_REQUIRED);
+    if (pin) {
+        uint8_t p[32];
+        ksl_ctx_set_pins(c, p, pins_of(p, 1, &pin), KSL_PINS_LEAF);
+    }
+    return c;
+}
+/* Runs a handshake up to the server's first flight, tells the server that its client CA is [now], and goes on */
+static int replaced_midway(ksl_ssl *c, ksl_ssl *s, ksl_ctx *now) {
+    ksl_drive(c);
+    shuttle(c, s);
+    ksl_drive(s);
+    if (ksl_ssl_set_client_ca(s, now) != KSL_OK)
+        return KSL_WANT_READ;
+    shuttle(s, c);
+    return tcp_pump(c, s, NULL, NULL);
+}
+/* RFC 9846 section 6.2, RFC 5246 section 7.2.2: a client CA replaced while the client's flight was on its way decides with the
+   certificate, so the client reads why it was refused, a TLS 1.2 one too */
+static void test_client_ca_replaced_during_the_handshake(void) {
+    SECTION("tcp_client_ca_replaced_during_the_handshake");
+    static const struct {
+        const char *what, *from, *root, *pin;
+        int alert, x509; /* 0: passes; the client sends its root too */
+        uint32_t code;
+    } cases[] = {
+        {"the same CA", "test-ca", "test-ca", NULL, 0, 0, 0},
+        {"another CA", "test-ca", "other-ca", NULL, SSL_AD_UNKNOWN_CA, X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN, 0},
+        {"the CA before it did not have the client's", "other-ca", "test-ca", NULL, SSL_AD_UNKNOWN_CA,
+         X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN, 0},
+        {"the same CA, the client's pin", "test-ca", "test-ca", "client", 0, 0, 0},
+        {"the same CA, another pin", "test-ca", "test-ca", "server", SSL_AD_BAD_CERTIFICATE, X509_V_ERR_CERT_REJECTED,
+         KSL_E_PIN_MISMATCH},
+    };
+    for (int tls12 = 0; tls12 < 2; tls12++)
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = client_auth_ctx(cases[i].from, NULL),
+                    *now = client_auth_ctx(cases[i].root, cases[i].pin);
+            identity_of(cc, "client", NULL);
+            versions(cc, sc, tls12);
+            ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+            int r = replaced_midway(c, s, now), sent = 0, got = 0;
+            uint32_t code = last_code(s, &sent);
+            last_code(c, &got);
+            char what[200];
+            snprintf(what, sizeof what, "%sTLS 1.%d: %s", cases[i].alert ? "negative: " : "", tls12 ? 2 : 3,
+                     cases[i].what);
+            int ok = !cases[i].alert ? r == KSL_OK && c->done && s->done
+                                     : r == KSL_ERROR && !s->done && sent == cases[i].alert && got == (sent | 0x100) &&
+                                           verify_error_of(s) == cases[i].x509 &&
+                                           (cases[i].code == 0 || code == cases[i].code) && !(tls12 && c->done);
+            CHECK(ok, what);
+            if (!ok)
+                printf("  %s: r=%d code=%x sent=%d got=%d done=%d/%d\n", what, r, code, sent, got, c->done, s->done);
+            ksl_ssl_free(c);
+            ksl_ssl_free(s);
+            ksl_ctx_free(cc);
+            ksl_ctx_free(sc);
+            ksl_ctx_free(now);
+        }
+    /* replaced again: the last one decides; taken away: the session's own alone */
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = client_auth_ctx("test-ca", NULL),
+            *other = client_auth_ctx("other-ca", NULL), *same = client_auth_ctx("test-ca", NULL);
+    identity_of(cc, "client", NULL);
+    for (int i = 0; i < 2; i++) {
+        ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+        CHECK(ksl_ssl_set_client_ca(s, other) == KSL_OK, "a first replacement");
+        CHECK(replaced_midway(c, s, i ? same : NULL) == KSL_OK,
+              i ? "the last replacement decides" : "NULL takes it away");
+        ksl_ssl_free(c);
+        ksl_ssl_free(s);
+    }
+    /* a ticket from before runs a full handshake, whose certificate passes both. Every ticket here is offered once: one that was
+       used resumes nothing whatever the CA, so the refusal and its control each take a fresh one */
+    uint8_t keys[80], buf[16], reused = 9;
+    for (int i = 0; i < 80; i++)
+        keys[i] = (uint8_t)(i * 7 + 3);
+    size_t n;
+    for (int k = 0; k < 4; k++) {
+        int tls12 = k / 2, replaced = k % 2 == 0;
+        ksl_ctx *tc = client_auth_ctx("test-ca", NULL), *rc = client_ctx("test-ca", KSL_VERIFY_OPENSSL);
+        identity_of(rc, "client", NULL);
+        versions(rc, tc, tls12);
+        ksl_ctx_set_option(tc, KSL_OPT_NUM_TICKETS, 1);
+        ksl_ctx_set_ticket_keys(tc, keys, 1);
+        ksl_session *sess = NULL;
+        for (int offered = 0; offered < 2; offered++) {
+            ksl_ssl *c = tcp_client(rc, "server.test"), *s = ksl_ssl_new(tc, KSL_MODE_TCP);
+            if (offered)
+                CHECK(ksl_ssl_set_session(c, sess) == KSL_OK, "a ticket never used is offered");
+            if (offered && replaced)
+                CHECK(ksl_ssl_set_client_ca(s, same) == KSL_OK, "the CA replaced");
+            CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK &&
+                      ksl_ssl_get(s, KSL_GET_SESSION_REUSED, &reused, 1, &n) == KSL_OK &&
+                      reused == (offered && !replaced),
+                  !offered   ? "a full handshake for the ticket"
+                  : replaced ? "negative: a ticket under a replaced CA resumes nothing"
+                             : "control: the ticket resumes under the CA it was issued under");
+            if (!offered) {
+                ksl_tcp_read(c, buf, sizeof buf, &n);
+                sess = ksl_ssl_get1_session(c);
+                CHECK(sess != NULL, "a ticket");
+            }
+            ksl_ssl_free(c);
+            ksl_ssl_free(s);
+        }
+        ksl_session_free(sess);
+        ksl_ctx_free(tc);
+        ksl_ctx_free(rc);
+    }
+    /* a server's business only */
+    ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+    CHECK(ksl_ssl_set_client_ca(c, same) == KSL_ERROR && last_code(c, NULL) == KSL_E_BAD_ARG &&
+              ksl_ssl_set_client_ca(s, cc) == KSL_ERROR && last_code(s, NULL) == KSL_E_BAD_ARG,
+          "negative: a client session, a client context");
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
+    ksl_ctx_free(cc);
+    ksl_ctx_free(sc);
+    ksl_ctx_free(other);
+    ksl_ctx_free(same);
+    END();
+}
+
 void run_tcp(void) {
     test_weak_chain_refused_before_pause();
     test_echo();
@@ -3892,6 +4167,8 @@ void run_tcp(void) {
     test_renegotiation_attempt_reported();
     test_client_verification_still_refuses();
     test_client_alert_after_server_hello_is_encrypted();
+    test_pins_judged_with_the_certificate();
+    test_client_ca_replaced_during_the_handshake();
     test_resumption();
     test_session_of_server_without_sni_ack();
     test_no_early_data_over_tcp();

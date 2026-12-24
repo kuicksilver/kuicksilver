@@ -126,6 +126,12 @@ internal object KslNative {
         crls: ByteArray,
     ): Int
 
+    @JvmStatic external fun ctxSetPins(
+        ctx: Long,
+        pins: ByteArray,
+        scope: Int,
+    ): Int
+
     /** KSL_OCSP_* or -1; until[0] = the epoch second the response is fresh until (0 unless it passed) */
     @JvmStatic external fun ocspCheck(
         response: ByteArray,
@@ -189,6 +195,11 @@ internal object KslNative {
         ssl: Long,
         overrideCtx: Long,
         alert: Int,
+    ): Int
+
+    @JvmStatic external fun sslSetClientCa(
+        ssl: Long,
+        now: Long,
     ): Int
 
     @JvmStatic external fun sslExportKeyingMaterial(

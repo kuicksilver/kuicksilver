@@ -161,14 +161,16 @@ internal class Verification(
         // [reference] is hidden by ECH (accepted, or a ticket that resumes only under ECH): the platform fetches nothing
         // over the network for it (RFC 9849 section 10.7, [PlatformVerifier.evaluate])
         hiddenName: Boolean = false,
-    ): VerifyResult =
-        try {
+    ): VerifyResult {
+        pendingTofu = null // the verdict replaces an earlier one's: a cached chain's, which this handshake did not resume
+        return try {
             decide(presented, reference, echPublicName, hiddenName)
         } catch (t: Throwable) {
             if (t is CancellationException) currentCoroutineContext().ensureActive()
             pendingTofu = null // nothing is remembered from a verification that did not end
             VerifyResult.Rejected(VerifyReason.Custom("verifier failed: ${t.message ?: t::class.simpleName}"))
         }
+    }
 
     private suspend fun decide(
         presented: List<Certificate>,
@@ -293,7 +295,11 @@ internal class Verification(
         return runCatching { HostName.normalize(name).value }.getOrDefault(name)
     }
 
-    /** Pin check against a chain the verifier (or `ksl`) built; also used after an AnchoredCa handshake. */
+    /**
+     * Pin check against a chain the verifier (or `ksl`) built, and against a cached one before its session is offered. Where
+     * OpenSSL verifies, `ksl` judges the same pins with the certificate (`ksl_ctx_set_pins`); this one follows once the
+     * handshake completed, the last line.
+     */
     fun pinCheck(validated: List<Certificate>): VerifyResult {
         val pinned = trust as? TrustConfig.Pinned ?: return VerifyResult.Accepted(validated)
         val candidates = if (pinned.scope == PinScope.Leaf) validated.take(1) else validated
