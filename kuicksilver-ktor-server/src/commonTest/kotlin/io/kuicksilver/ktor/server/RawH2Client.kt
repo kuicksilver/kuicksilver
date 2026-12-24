@@ -13,9 +13,11 @@ import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.ktor.network.TlsSocket
 import io.kuicksilver.ktor.network.connectTcp
+import io.kuicksilver.ktor.network.engineSelector
 import io.kuicksilver.ktor.network.tls
 import io.kuicksilver.tls.TlsConnection
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -204,7 +206,7 @@ internal class RawH2Client private constructor(
             host: String = "127.0.0.1",
             proxyPrefix: ByteArray = ByteArray(0),
         ): RawH2Client {
-            val selector = SelectorManager(Dispatchers.Default)
+            val selector: SelectorManager = engineSelector(Dispatchers.IO)
             try {
                 val tcp = connectTcp(selector, InetSocketAddress(host, port))
                 if (proxyPrefix.isNotEmpty()) {
@@ -226,7 +228,7 @@ internal class RawH2Client private constructor(
 
         /** Connects to 127.0.0.1:[port] over cleartext TCP, for h2c with prior knowledge (RFC 9113 section 3.3). */
         suspend fun connectPlain(port: Int): RawH2Client {
-            val selector = SelectorManager(Dispatchers.Default)
+            val selector: SelectorManager = engineSelector(Dispatchers.IO)
             try {
                 val tcp = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
                 return RawH2Client(selector, tcp, tcp.openReadChannel(), tcp.openWriteChannel(), null)
