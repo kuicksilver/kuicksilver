@@ -399,6 +399,7 @@ class PathMtuRefusedTest {
                         while (!w.refused) kotlinx.coroutines.yield()
                         ping(c, s) // the server's connection sends on the same socket
                         assertFalse(s.closed.isCompleted, "the stateless send's refusal was not charged to the connection")
+                        assertFalse(w.leftToALaterSend, "the refusal was taken with the send it belongs to")
                         assertTrue(w.takes > 0, "the loop asked the socket for refusals: ${w.takes}")
                     }
                 }
@@ -417,9 +418,14 @@ private class EmsgsizeIo(
     var refused = false
     private var pending = 0
 
+    /** A send began while the refusal of an earlier one had not been taken: it would count as this one's. */
+    @kotlin.concurrent.Volatile
+    var leftToALaterSend = false
+
     override suspend fun send(batch: PacketBatch): Int = trySend(batch)
 
     override fun trySend(batch: PacketBatch): Int {
+        if (pending != 0) leftToALaterSend = true
         val n = inner.trySend(batch)
         val r = refuseTo
         if (r != null) {

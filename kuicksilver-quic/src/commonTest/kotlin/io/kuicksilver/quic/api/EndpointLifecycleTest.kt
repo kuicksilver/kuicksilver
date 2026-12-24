@@ -5,7 +5,9 @@ package io.kuicksilver.quic.api
 import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.ConnectionCreated
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.MemoryDatagramIo
@@ -27,6 +29,7 @@ import io.kuicksilver.tls.VerifyResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -43,10 +46,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** Endpoint-level lifecycle of the runtime. */
-@OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
+@OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class, InternalKuicksilverApi::class)
 class EndpointLifecycleTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -90,14 +94,21 @@ class EndpointLifecycleTest {
                 withTimeout(30.seconds) {
                     // cancellation at the withContext exit (after the loop adopted the connection) must not lose it either
                     val loop = p.client as EndpointLoop
+                    val quick = quicConfig { expert { initialRtt = 20.milliseconds } } // a short closing period (3 PTO)
+                    val config = QuicClientConfig.Builder(CoreFixtures.client()).apply { quic = quick }.build()
+                    var adopted = 0 // counted on the loop
                     repeat(5) {
-                        val job =
-                            launch(start = CoroutineStart.UNDISPATCHED) {
-                                p.client.connect(p.server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build())
+                        lateinit var job: Job
+                        // on the loop, inside the block that adopts the connection: the caller is cancelled before that block returns
+                        val cancelNow =
+                            ConnectionCreated {
+                                adopted++
+                                job.cancel()
                             }
-                        job.cancel()
+                        job = launch(cancelNow, CoroutineStart.LAZY) { p.client.connect(p.server.localAddress, config) }
                         job.join()
                     }
+                    assertEquals(5, withContext(loop.dispatcher) { adopted }, "each connect was cancelled with its connection adopted")
                     withTimeoutOrNull(5.seconds) { while (loop.core.connectionCount > 0) delay(20) }
                     assertEquals(0, loop.core.connectionCount, "no cancelled connection was kept")
                 }
