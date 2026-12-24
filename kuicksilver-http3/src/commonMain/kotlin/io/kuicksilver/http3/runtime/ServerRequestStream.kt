@@ -1318,7 +1318,7 @@ internal class ResponseWriterImpl(
     /** Why the pump abandoned the response (set before it ends): [finish] reports it, also once the channel was closed. */
     @Volatile private var abandoned: Throwable? = null
 
-    /** The content did not match [declaredLength]: set before the response is abandoned for it ([contentLengthFailure]). */
+    /** The content did not match [declaredLength]: set before the response is abandoned for it (`contentLengthFailure`). */
     @Volatile
     internal var mismatch: ContentLengthMismatch? = null
         private set
