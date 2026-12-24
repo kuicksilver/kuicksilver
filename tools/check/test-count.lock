@@ -2458,6 +2458,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.n
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aBodyOfAnotherLengthThatFailsBeforeItsHeadersAreWrittenSendsNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aCappedCallLeavesTheConnectionItsWholePrefaceWait
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aCappedCallPingsWithTheConnectionsBound
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aConnectionQuietThroughASleepIsCheckedBeforeItsNextRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aNotProcessedHttp11RequiredSpendsNoRepeat
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aPrefaceMissUnderACappedBudgetNamesTheBudgetItWasGiven
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Test.negative_aProtocolUpgradeBodyFailsBeforeAnyConnection
@@ -2861,6 +2862,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_theEnginesRefusedRoutesAndExpiriesRunOnTheBootClock
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_theEnginesResumptionBackoffRunsOnTheBootClock
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_theHttp3PoolAgesOnTheBootClock
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_thePoolsCountASleepTheBootClockMissed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.negative_theResumptionBackoffOfAHostIgnoresItsCase
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.perRouteLimitHoldsAndEveryRequestCompletes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientPoolTest.theBackoffScheduleDoublesToTwoDays

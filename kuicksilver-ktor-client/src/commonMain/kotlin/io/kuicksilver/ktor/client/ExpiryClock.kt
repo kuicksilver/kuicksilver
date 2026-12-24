@@ -94,6 +94,9 @@ internal class AgeClock(
     private var ahead = if (wall != null) wall() - start else 0L
     private var slept = 0L
 
+    /** Whether the wall clock is read too (tests: the pools' ages on the JVM). */
+    internal val readsWallForTest: Boolean get() = wall != null
+
     fun millis(): Long {
         val w = wall ?: return boot() - start
         return lock.withLock {

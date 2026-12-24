@@ -574,6 +574,29 @@ class ClientPoolTest {
             }
         }
 
+    /**
+     * Pins the wiring: the clocks both pools age their connections on count a sleep the boot clock missed (the JVM), and
+     * the class they are made of adds it.
+     */
+    @Test
+    fun negative_thePoolsCountASleepTheBootClockMissed() =
+        clientTest {
+            testClient().use { c ->
+                val engine = c.engine as KuicksilverEngine
+                for (clock in listOf(engine.h1.ageClock, engine.h3.clock)) {
+                    assertEquals(!bootClockCountsSleep, clock.countsMissedSleepForTest)
+                }
+            }
+            var boot = 5_000L
+            var wall = 1_000_000L
+            val clock =
+                io.kuicksilver.ktor.client.h3
+                    .MonotonicMillis(AgeClock({ boot }, { wall }))
+            boot += 1_000
+            wall += 1_000 + 3_600_000 // an hour asleep
+            assertEquals(3_601_000, clock())
+        }
+
     /** Pins the wiring: the HTTP/3 pool's idle and lifetime expiry read the boot clock, so a connection ages in sleep too. */
     @Test
     fun negative_theHttp3PoolAgesOnTheBootClock() =

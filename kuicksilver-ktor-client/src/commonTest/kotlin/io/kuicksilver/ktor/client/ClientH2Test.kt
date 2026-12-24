@@ -42,6 +42,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -243,6 +244,30 @@ class ClientH2Test {
                     assertEquals(200, c.get("https://127.0.0.1:$port/").status.value)
                     // connection 0 now answers nothing: the health PING fails, connection 1 serves the request
                     assertEquals(200, c.get("https://127.0.0.1:$port/").status.value)
+                }
+            }
+        }
+
+    /**
+     * The same after a sleep, by the pool's own clock: the 10 s of quiet passed on it, though no timer of the connection saw
+     * them. Without a quiet spell the reuse is not checked.
+     */
+    @Test fun negative_aConnectionQuietThroughASleepIsCheckedBeforeItsNextRequest() =
+        clientTest {
+            tlsWithSilentUdp(listOf("h2"), silentUdp = false, handler = { index, _, input, output ->
+                rawH2Server(input, output, answerOnce = index == 0)
+            }) { port ->
+                testClient(engine = { connectTimeout = 2.seconds }).use { c ->
+                    val e = engine(c)
+                    val checks = AtomicInt(0)
+                    e.h1.healthCheckForTest = { checks.incrementAndFetch() }
+                    assertEquals(200, c.get("https://127.0.0.1:$port/").status.value)
+                    e.h1.ageClock.aheadForTest = 15_000
+                    // connection 0 now answers nothing, neither the PING nor a request: connection 1 serves this one
+                    assertEquals(200, withTimeout(30.seconds) { c.get("https://127.0.0.1:$port/") }.status.value)
+                    assertEquals(1, checks.load())
+                    assertEquals(200, c.get("https://127.0.0.1:$port/").status.value, "at once on connection 1")
+                    assertEquals(1, checks.load())
                 }
             }
         }

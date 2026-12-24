@@ -728,13 +728,23 @@ internal class H3Entry(
 }
 
 /**
- * Milliseconds on the boot clock ([io.kuicksilver.ktor.client.bootTimeMillis]) since it was made, as
- * [io.kuicksilver.ktor.client.h1.monotonicMillis]. A class of its own, not a
+ * Milliseconds since it was made, for the idle and lifetime expiry of the pools' connections: a connection ages while the
+ * device sleeps, as it does at the peer, so where the boot clock ([io.kuicksilver.ktor.client.bootTimeMillis]) stops in
+ * sleep the time slept is added ([io.kuicksilver.ktor.client.AgeClock]). A class of its own, not a
  * `() -> Long`: [H3Pool.execute]'s retry loop reads it (`entry.release(clock())`), and a call through `Function0`, a type
  * every lambda implements, with its boxed result, is a guarded call ART 7.x may deoptimize the loop at
  * (docs/spec/art7-deopt-loops.md); this one is bound (a class nothing extends) and returns a `long`.
  */
-internal class MonotonicMillis {
+internal class MonotonicMillis(
+    /** Where the boot clock stops in sleep (the JVM); null elsewhere, where one direct call does. */
+    private val age: io.kuicksilver.ktor.client.AgeClock? =
+        if (io.kuicksilver.ktor.client.bootClockCountsSleep) {
+            null
+        } else {
+            io.kuicksilver.ktor.client
+                .AgeClock()
+        },
+) {
     /** The boot clock's reading this one counts from. */
     internal val origin: Long =
         io.kuicksilver.ktor.client
@@ -744,14 +754,8 @@ internal class MonotonicMillis {
     @kotlin.concurrent.Volatile
     internal var aheadForTest: Long = 0
 
-    /** Where the boot clock stops in sleep (the JVM); null elsewhere, where one direct call does. */
-    private val age =
-        if (io.kuicksilver.ktor.client.bootClockCountsSleep) {
-            null
-        } else {
-            io.kuicksilver.ktor.client
-                .AgeClock()
-        }
+    /** Whether the time the boot clock misses in sleep is counted (tests: the pools' clocks on the JVM). */
+    internal val countsMissedSleepForTest: Boolean get() = age?.readsWallForTest == true
 
     operator fun invoke(): Long =
         (

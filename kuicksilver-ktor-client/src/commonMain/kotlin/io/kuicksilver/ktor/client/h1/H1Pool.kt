@@ -574,13 +574,18 @@ internal class H1Pool(
     private val config: KuicksilverEngineConfig,
     private val selector: SelectorManager,
     private val events: EngineEvents = EngineEvents(null, io.kuicksilver.quic.KuicksilverLogger.None),
-    private val clock: () -> Long = monotonicMillis(),
     /**
      * An ALTSVC frame (RFC 7838 section 4) for the origin of the URL, from an HTTP/2 connection to it that goes through no
      * proxy (no `Alt-Svc` is learned through one); it must not block.
      */
     private val altSvcFrame: (Url, String) -> Unit = { _, _ -> },
 ) {
+    /** The clock the ages of the pool's connections run on, as the HTTP/3 pool's (tests move it past a timeout). */
+    internal val ageClock =
+        io.kuicksilver.ktor.client.h3
+            .MonotonicMillis()
+    private val clock: () -> Long = { ageClock() }
+
     /** The HTTP/2 settings of the engine's connections (`http2 { settings { } }`). */
     private val h2Settings: io.kuicksilver.http2.Http2Settings = config.resolveHttp2Settings()
 
@@ -2997,8 +3002,7 @@ internal fun ResolvedProxy.tunnels(data: HttpRequestData): Boolean =
         data.attributes.contains(io.ktor.client.plugins.websocket.WEBSOCKETS_KEY)
 
 /**
- * Milliseconds since this call on [io.kuicksilver.ktor.client.AgeClock], for idle and lifetime expiry: a connection ages
- * while the device sleeps, as it does at the peer.
+ * Milliseconds since this call on [io.kuicksilver.ktor.client.AgeClock], which counts the time the device sleeps too.
  */
 internal fun monotonicMillis(): () -> Long {
     val clock =
