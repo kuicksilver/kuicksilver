@@ -419,12 +419,54 @@ class ReloadableCaTest {
         }
 
     /**
+     * Runs a handshake whose ClientHello reaches the server in two parts, [between] between them: the server has taken its
+     * context, and the bundle of that moment, at the first. [block] gets what each side made of it.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun CoroutineScope.helloInTwo(
+        scope: CoroutineScope,
+        client: TlsConfig,
+        server: TlsConfig,
+        cache: SessionCache = caches.new(),
+        between: () -> Unit,
+    ): Pair<Result<TlsConnection>, Result<TlsConnection>> {
+        val pair = ChannelPair()
+        val held = ByteChannel(autoFlush = true)
+        val clock = TestCoroutineScheduler()
+        val sd = scope.async(StandardTestDispatcher(clock)) { TlsConnection.server(held, pair.serverOut, server) }
+        val cd = scope.async { TlsConnection.client(pair.clientIn, pair.clientOut, client, EmptyCoroutineContext, cache) }
+        val hello = withTimeout(20.seconds) { pair.serverIn.readExactly(5) }
+        held.writeFully(hello)
+        held.flush()
+        clock.runCurrent() // the server has its context and waits for the rest
+        between()
+        val forward =
+            scope.launch {
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val n = pair.serverIn.readAvailable(buf, 0, buf.size)
+                    if (n < 0) break
+                    held.writeFully(buf, 0, n)
+                    held.flush()
+                }
+            }
+        withTimeout(20.seconds) {
+            while (!sd.isCompleted) {
+                clock.runCurrent()
+                yield()
+            }
+        }
+        val s = runCatching { sd.await() }
+        val c = withTimeout(20.seconds) { runCatching { cd.await() } }
+        forward.cancel()
+        return c to s
+    }
+
+    /**
      * The bundles a handshake follows are those of the context it runs under. The server's own is replaced while the
      * ClientHello arrives, and the answer to it is an override with a trust of its own: its client is held to that alone.
      */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    @Test
-    fun aReloadOfTheServersBundleLeavesTheClientsOfAnOverrideAlone(): Unit =
+    @Test fun aReloadOfTheServersBundleLeavesTheClientsOfAnOverrideAlone(): Unit =
         withForwarders { scope ->
             for (overriding in listOf(false, true)) {
                 val r = TrustConfig.reloadable(testCa)
@@ -437,36 +479,7 @@ class ReloadableCaTest {
                             sniSelector = { ServerTlsOverride(identity, clientAuth = ClientAuth.Required, trust = testCa) }
                         }
                     }
-                val pair = ChannelPair()
-                val held = ByteChannel(autoFlush = true)
-                val clock = TestCoroutineScheduler()
-                val sd = scope.async(StandardTestDispatcher(clock)) { TlsConnection.server(held, pair.serverOut, server) }
-                val cd =
-                    scope.async {
-                        TlsConnection.client(pair.clientIn, pair.clientOut, clientA(), EmptyCoroutineContext, caches.new())
-                    }
-                val hello = withTimeout(20.seconds) { pair.serverIn.readExactly(5) }
-                held.writeFully(hello)
-                held.flush()
-                clock.runCurrent() // the server has its context and waits for the rest
-                r.reload(otherCa)
-                val forward =
-                    scope.launch {
-                        val buf = ByteArray(16 * 1024)
-                        while (true) {
-                            val n = pair.serverIn.readAvailable(buf, 0, buf.size)
-                            if (n < 0) break
-                            held.writeFully(buf, 0, n)
-                            held.flush()
-                        }
-                    }
-                withTimeout(20.seconds) {
-                    while (!sd.isCompleted) {
-                        clock.runCurrent()
-                        yield()
-                    }
-                }
-                val s = runCatching { sd.await() }
+                val (c, s) = helloInTwo(scope, clientA(), server) { r.reload(otherCa) }
                 if (overriding) {
                     assertEquals(Certificate(TestCerts.client), s.getOrThrow().peerCertificates[0], "the override's CA")
                     s.getOrThrow().close()
@@ -474,9 +487,31 @@ class ReloadableCaTest {
                     val e = assertIs<TlsException.Verify>(s.exceptionOrNull(), "control: the server's own bundle was replaced")
                     assertIs<VerifyReason.UnknownIssuer>(e.reason)
                 }
-                withTimeout(20.seconds) { runCatching { cd.await() } }.getOrNull()?.close()
-                forward.cancel()
+                c.getOrNull()?.close()
                 identity.close()
+            }
+        }
+
+    /**
+     * A ticket holds only the client's leaf, so a bundle that replaced its own while the ClientHello came cannot judge the
+     * client by it: the ticket is not resumed, and the full handshake's certificate passes both bundles.
+     */
+    @Test fun negative_aTicketOfferedWhileItsBundleIsReplacedIsNotResumed(): Unit =
+        withForwarders { scope ->
+            for (replaced in listOf(true, false)) {
+                val r = TrustConfig.reloadable(testCa)
+                val server = server(r)
+                val cache = caches.new()
+                val (c0, s0) = open(clientA(), server, cache)
+                exchange(c0, s0) // the client has its tickets
+                c0.close()
+                s0.close()
+                val (c, s) = helloInTwo(scope, clientA(), server, cache) { if (replaced) r.reload(both) }
+                assertEquals(!replaced, s.getOrThrow().sessionReused, if (replaced) "a full handshake" else "control: resumed")
+                assertEquals(!replaced, c.getOrThrow().sessionReused)
+                assertEquals(Certificate(TestCerts.client), s.getOrThrow().peerCertificates[0])
+                c.getOrThrow().close()
+                s.getOrThrow().close()
             }
         }
 

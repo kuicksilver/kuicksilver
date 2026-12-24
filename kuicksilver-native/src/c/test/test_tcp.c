@@ -4107,33 +4107,44 @@ static void test_client_ca_replaced_during_the_handshake(void) {
         ksl_ssl_free(c);
         ksl_ssl_free(s);
     }
-    /* a ticket from before runs a full handshake, whose certificate passes both */
+    /* a ticket from before runs a full handshake, whose certificate passes both. Every ticket here is offered once: one that was
+       used resumes nothing whatever the CA, so the refusal and its control each take a fresh one */
     uint8_t keys[80], buf[16], reused = 9;
     for (int i = 0; i < 80; i++)
         keys[i] = (uint8_t)(i * 7 + 3);
-    ksl_ctx *tc = client_auth_ctx("test-ca", NULL);
-    ksl_ctx_set_option(tc, KSL_OPT_NUM_TICKETS, 1);
-    ksl_ctx_set_ticket_keys(tc, keys, 1);
     size_t n;
-    ksl_session *sess = NULL;
-    for (int i = 0; i < 3; i++) { /* a full handshake for the ticket; resumed; the CA replaced before the ClientHello */
-        ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(tc, KSL_MODE_TCP);
-        if (sess)
-            CHECK(ksl_ssl_set_session(c, sess) == KSL_OK, "the ticket offered");
-        if (i == 2)
-            CHECK(ksl_ssl_set_client_ca(s, same) == KSL_OK, "the CA replaced");
-        CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK &&
-                  ksl_ssl_get(s, KSL_GET_SESSION_REUSED, &reused, 1, &n) == KSL_OK && reused == (i == 1),
-              i == 1 ? "control: the ticket resumes" : "a full handshake, also with a ticket under a replaced CA");
-        if (i == 0) {
-            ksl_tcp_read(c, buf, sizeof buf, &n);
-            sess = ksl_ssl_get1_session(c);
-            CHECK(sess != NULL, "a ticket");
+    for (int k = 0; k < 4; k++) {
+        int tls12 = k / 2, replaced = k % 2 == 0;
+        ksl_ctx *tc = client_auth_ctx("test-ca", NULL), *rc = client_ctx("test-ca", KSL_VERIFY_OPENSSL);
+        identity_of(rc, "client", NULL);
+        versions(rc, tc, tls12);
+        ksl_ctx_set_option(tc, KSL_OPT_NUM_TICKETS, 1);
+        ksl_ctx_set_ticket_keys(tc, keys, 1);
+        ksl_session *sess = NULL;
+        for (int offered = 0; offered < 2; offered++) {
+            ksl_ssl *c = tcp_client(rc, "server.test"), *s = ksl_ssl_new(tc, KSL_MODE_TCP);
+            if (offered)
+                CHECK(ksl_ssl_set_session(c, sess) == KSL_OK, "a ticket never used is offered");
+            if (offered && replaced)
+                CHECK(ksl_ssl_set_client_ca(s, same) == KSL_OK, "the CA replaced");
+            CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK &&
+                      ksl_ssl_get(s, KSL_GET_SESSION_REUSED, &reused, 1, &n) == KSL_OK &&
+                      reused == (offered && !replaced),
+                  !offered   ? "a full handshake for the ticket"
+                  : replaced ? "negative: a ticket under a replaced CA resumes nothing"
+                             : "control: the ticket resumes under the CA it was issued under");
+            if (!offered) {
+                ksl_tcp_read(c, buf, sizeof buf, &n);
+                sess = ksl_ssl_get1_session(c);
+                CHECK(sess != NULL, "a ticket");
+            }
+            ksl_ssl_free(c);
+            ksl_ssl_free(s);
         }
-        ksl_ssl_free(c);
-        ksl_ssl_free(s);
+        ksl_session_free(sess);
+        ksl_ctx_free(tc);
+        ksl_ctx_free(rc);
     }
-    ksl_session_free(sess);
     /* a server's business only */
     ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
     CHECK(ksl_ssl_set_client_ca(c, same) == KSL_ERROR && last_code(c, NULL) == KSL_E_BAD_ARG &&
@@ -4141,7 +4152,6 @@ static void test_client_ca_replaced_during_the_handshake(void) {
           "negative: a client session, a client context");
     ksl_ssl_free(c);
     ksl_ssl_free(s);
-    ksl_ctx_free(tc);
     ksl_ctx_free(cc);
     ksl_ctx_free(sc);
     ksl_ctx_free(other);

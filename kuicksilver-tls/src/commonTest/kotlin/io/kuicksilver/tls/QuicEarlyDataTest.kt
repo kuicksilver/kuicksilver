@@ -124,17 +124,30 @@ class QuicEarlyDataTest {
         }
     }
 
-    /** A QUIC server that misses the client's pins never sees its Finished, and the reason is the pins'. */
+    /**
+     * A QUIC server that misses the client's pins never sees its Finished, and the reason is the pins'. They are judged with
+     * the certificate: the client's side of the handshake does not complete either, so it has none of the values a session
+     * takes over at its end, as it would if the pins were compared only then.
+     */
     @Test fun negative_aServerThatMissesThePinsNeverCompletesTheHandshake() {
         val ca = TrustConfig.AnchoredCa(listOf(Fixtures.testCa))
-        val pinned = TrustConfig.Pinned(setOf(Certificate(TestCerts.proxy).spkiSha256), PinScope.AnyInValidatedChain, ca)
-        val r = handshake(KslQuicCrypto.newSession(Fixtures.client(trust = pinned)), KslQuicCrypto.newSession(Fixtures.server()))
-        val failed = assertIs<DriveResult.Failed>(r.pump.cs.last)
-        assertEquals(42, failed.alert)
-        val reason = assertIs<VerifyReason.PinMismatch>(assertIs<TlsException.Verify>(failed.exception).reason)
-        assertEquals(listOf(Certificate(TestCerts.server).spkiSha256, Fixtures.testCa.spkiSha256), reason.chainPins)
-        assertTrue(!r.pump.ss.done, "the server's handshake never completed")
-        r.pump.close()
+        for ((pin, matches) in listOf(TestCerts.proxy to false, TestCerts.testCa to true)) {
+            val pinned = TrustConfig.Pinned(setOf(Certificate(pin).spkiSha256), PinScope.AnyInValidatedChain, ca)
+            val client = KslQuicCrypto.newSession(Fixtures.client(trust = pinned))
+            val r = handshake(client, KslQuicCrypto.newSession(Fixtures.server()))
+            try {
+                assertEquals(matches, r.pump.ss.done, "whether the server's handshake completed")
+                assertEquals(matches, client.negotiatedAlpn != null, "whether the client's did, whatever it said of it")
+                assertEquals(matches, client.keyExchangeGroup != null)
+                if (matches) continue
+                val failed = assertIs<DriveResult.Failed>(r.pump.cs.last)
+                assertEquals(42, failed.alert)
+                val reason = assertIs<VerifyReason.PinMismatch>(assertIs<TlsException.Verify>(failed.exception).reason)
+                assertEquals(listOf(Certificate(TestCerts.server).spkiSha256, Fixtures.testCa.spkiSha256), reason.chainPins)
+            } finally {
+                r.pump.close()
+            }
+        }
     }
 
     /**
