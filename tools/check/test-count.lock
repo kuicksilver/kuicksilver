@@ -2762,6 +2762,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientLeavingT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientLeavingTunnelTest.negative_theNextRequestToARecordsEndpointLeavesATunnelWhoseProxyIsGoing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.aLostSocketIsReplacedUnderTheConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.aMigrationDuringADownloadShowsInItsDiagnostics
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.aSocketLostAsTheFirstNetworkComesIsReplaced
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.downloadSurvivesNetworkSwitch
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.hookNotCalledWithoutHttp3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.migratorClosedByCloseHttp3Connections

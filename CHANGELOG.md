@@ -196,6 +196,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   cancellation.
 - Ktor client: a new HTTP/3 connection no longer waits `happyEyeballsDelay` (250 ms) for an address the host has no route to,
   as an IPv6 address on a host without IPv6 whose answer came first; the next address is tried at once.
+- Ktor client with `http3 { migration }`: an HTTP/3 connection whose socket goes just as the first network becomes known is
+  moved to a new socket with the calls it carries. The pool could end it while the migrator was replacing the socket.
 - Ktor client: `Http3ConnectionMigration.networks` that ends with a `CancellationException` of its own (a `callbackFlow` that
   calls `cancel(...)`) counts as a source that failed: it is logged, and the client keeps no HTTPS records any more. A hook
   whose `start` throws one is logged too.

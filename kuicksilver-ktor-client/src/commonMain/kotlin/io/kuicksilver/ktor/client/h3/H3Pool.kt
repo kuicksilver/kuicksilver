@@ -148,7 +148,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -1925,9 +1924,16 @@ internal class H3Pool(
         !ended() && goAwayReceived.value == null && stalledConnections.load()[this] == null && !withoutSocket()
 
     /** How a connection's migrator (`http3 { migration }`) stands, for a loss of the connection's socket. */
-    private class Following {
-        /** The migrator knows the network the connection is on, so it replaces a socket lost from now on. */
-        @kotlin.concurrent.Volatile var network = false
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private class Following(
+        private val migrator: io.kuicksilver.quic.NetworkMigrator<*>,
+    ) {
+        /**
+         * The migrator knows the network the connection is on, so it replaces the connection's socket: one lost from now on,
+         * and one that went before (it asks as a network comes). Read from the migrator, not from a copy of what it told: a
+         * loss right after it learned the network would find the copy behind, and end a connection it is moving.
+         */
+        val network: Boolean get() = migrator.network.value != null
 
         /** An attempt failed, or the network went: the connection stays where it is until another network comes. */
         @kotlin.concurrent.Volatile var waiting = false
@@ -3392,7 +3398,7 @@ internal class H3Pool(
                         logMigration("connection migration for $origin not started: the hook failed", e)
                         return@launch
                     }
-                val f = Following()
+                val f = Following(m)
                 following.update { it + (c to f) }
                 try {
                     launch(start = CoroutineStart.UNDISPATCHED) {
@@ -3400,12 +3406,6 @@ internal class H3Pool(
                             noteMove(c, f, it, "connection to $origin")
                             reportMigration(origin, it)
                         }
-                    }
-                    launch {
-                        m.network.first { it != null }
-                        f.network = true
-                        // a socket lost before that is one the migrator does not replace; a later loss reaches it
-                        endLost(c, "connection to $origin")
                     }
                     val run =
                         try {
