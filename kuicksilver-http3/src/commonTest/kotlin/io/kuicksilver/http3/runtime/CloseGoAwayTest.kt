@@ -169,7 +169,8 @@ class CloseGoAwayTest {
                 while (control.readControlFrame().first != FrameType.GOAWAY) continue // the first, for any request
                 server.session.controlLock.withLock {
                     awaitCondition("the final id chosen") { server.session.goAwaySentId != null }
-                    request(raw, c) // rejected: from the id on, so the id told stays below it
+                    // rejected: from the id on, so the id told stays below it; the STOP_SENDING may pass the request's end
+                    peerStopped(Http3ErrorCode.REQUEST_REJECTED) { request(raw, c) }
                     awaitCondition("the later request seen") { server.session.maxRequestId == 4L }
                     server.close(Http3ErrorCode.NO_ERROR, "")
                 }
