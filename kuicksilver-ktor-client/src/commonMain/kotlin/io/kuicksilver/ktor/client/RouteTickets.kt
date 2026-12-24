@@ -69,8 +69,15 @@ internal class RouteTickets {
 
     /** Not cancellable: nothing else knows these caches any more, and the tickets in them are native memory. */
     private suspend fun release(caches: List<SessionCache>) {
-        if (caches.isNotEmpty()) withContext(NonCancellable) { caches.forEach { it.close() } }
+        if (caches.isEmpty()) return
+        withContext(NonCancellable) {
+            releasingForTest?.invoke()
+            caches.forEach { it.close() }
+        }
     }
+
+    /** Test hook: runs before dropped caches are closed, in place of a wait for one that a connection is using. */
+    internal var releasingForTest: (suspend () -> Unit)? = null
 
     /** Tests: the cache of [route], null when it has none. */
     internal suspend fun peekForTest(route: TicketRoute): SessionCache? = lock.withLock { routes[route] }

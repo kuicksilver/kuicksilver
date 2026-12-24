@@ -10,7 +10,7 @@ import io.ktor.client.statement.bodyAsText
 import io.kuicksilver.http3.UdpProxyTemplate
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.tls.SessionCache
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.test.BeforeTest
@@ -136,18 +136,27 @@ class RouteTicketsTest {
             }
         }
 
-    /** A setup whose call is cancelled as it drops the oldest route still releases that route's tickets. */
+    /** A setup whose call is cancelled while it waits to release the oldest route's tickets still releases them. */
     @Test fun negative_aCancelledSetupReleasesTheRouteItDrops() =
         clientTest {
             withATunnelledTicket { _, _, tickets, cache, _ ->
                 repeat(RouteTickets.MAX_ROUTES - 1) { tickets.of(route("r$it")) }
                 assertTrue(cache.size() > 0)
-                coroutineScope {
-                    launch {
-                        cancel()
-                        tickets.of(route("one more"))
-                    }
+                val releasing = CompletableDeferred<Unit>()
+                val goOn = CompletableDeferred<Unit>()
+                tickets.releasingForTest = {
+                    releasing.complete(Unit)
+                    goOn.await()
                 }
+                coroutineScope {
+                    val setup = launch { tickets.of(route("one more")) }
+                    releasing.await()
+                    setup.cancel()
+                    val held = cache.size()
+                    goOn.complete(Unit) // before the assertion: a failed one must not leave the setup waiting
+                    assertTrue(held > 0, "released before the wait ended")
+                }
+                tickets.releasingForTest = null
                 assertEquals(0, cache.size(), "tickets nothing releases any more")
             }
         }
