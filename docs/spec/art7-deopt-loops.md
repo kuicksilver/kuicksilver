@@ -147,8 +147,8 @@ published.
 | D8 `--debug`, before | 190 | 917 | 85 | | 832 to judge |
 | D8 `--debug`, after (2026-12-01) | 191 | 886 | 84 | 15 | 787 |
 
-The "after" rows are as of 2026-12-01. As of 2026-12-23 R8's output has 3 sites in 2 methods, 2 automatic and 1 judged
-`one-class`, D8's release output has none, and `tools/check/art7-loops.debug.lock` lists 917 sites in 197 methods (1663
+The "after" rows are as of 2026-12-01. As of 2026-12-24 R8's output has 3 sites in 2 methods, 2 automatic and 1 judged
+`one-class`, D8's release output has none, and `tools/check/art7-loops.debug.lock` lists 925 sites in 199 methods (1718
 call instructions).
 
 "Before" is the tree this audit started from (`4214a86e1`), scanned by the final check without the app stub; with the
@@ -194,7 +194,7 @@ inlining them back (R8 9.3 does without them).
 
 ### The debug dex
 
-The 849 listed sites (787 on 2026-12-01) are what an application's debug build on API 24/25 runs, and what the device tests run. By call, as of 2026-12-01:
+The listed sites (787 on 2026-12-01) are what an application's debug build on API 24/25 runs, and what the device tests run. By call, as of 2026-12-01:
 `java.util` collections and iterators (310), coroutines (`Channel`, `Job`, `Deferred`, `CoroutineContext`, selects,
 flows: 170), the channels of Ktor and kotlinx.io (81), unboxing (`Number`: 62, one class each), Kuicksilver's own types
 (50), lambdas (`Function0` to `Function3`: 54) and 60 others (field updaters, pools, sockets). A debug build does not run
