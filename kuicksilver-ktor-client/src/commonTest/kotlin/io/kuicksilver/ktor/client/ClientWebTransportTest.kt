@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readString
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -50,6 +51,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
 
 /** `HttpClient.webTransport`: WebTransport sessions on the engine's pooled HTTP/3 connections (RFC 9114 section 3.3). */
@@ -848,7 +850,7 @@ class ClientWebTransportTest {
             }
         }
 
-    /** A call cancelled while the server has not answered the CONNECT frees its place. */
+    /** A call cancelled while the server has not answered the CONNECT frees its place, and its connection falls idle. */
     @Test fun cancellationDuringConnectReleasesTheConnection() =
         h3Test {
             val ep =
@@ -883,8 +885,11 @@ class ClientWebTransportTest {
                         val engine = client.engine as KuicksilverEngine
                         val call = async { client.webTransport("https://127.0.0.1:${ep.localAddress.port}/wt") }
                         withTimeout(10.seconds) { got.await() }
+                        assertEquals(listOf(true to 1), engine.h3.activeForTest(), "the call uses the connection")
                         call.cancel()
                         withTimeout(10.seconds) { engine.sessions().first { it == 0 } }
+                        withTimeoutOrNull(10.seconds) { engine.h3.releasesForTest.first { engine.h3.activeForTest() == listOf(true to 0) } }
+                            ?: fail("the connection is still in use: ${engine.h3.activeForTest()}")
                     }
                 }
             } finally {

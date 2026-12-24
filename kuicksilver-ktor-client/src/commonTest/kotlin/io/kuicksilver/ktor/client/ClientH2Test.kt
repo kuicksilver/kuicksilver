@@ -436,7 +436,10 @@ class ClientH2Test {
                         val first = async { c.get("https://127.0.0.1:$port/").bodyAsText() }
                         withTimeout(10.seconds) { arrived.receive() }
                         // the only connection is full and the route has no room for another: the second waits for the stream
+                        val pool = engine(c).h1.pool
+                        val before = pool.queuedForTest.value
                         val second = async { c.get("https://127.0.0.1:$port/").bodyAsText() }
+                        withTimeout(10.seconds) { pool.queuedForTest.first { it > before } }
                         gate.complete(Unit)
                         assertEquals("h2", first.await())
                         assertEquals("h2", second.await())

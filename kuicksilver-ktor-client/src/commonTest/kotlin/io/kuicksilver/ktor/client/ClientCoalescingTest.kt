@@ -1201,9 +1201,52 @@ class ClientCoalescingTest {
      * checks it for itself. Here every connection belongs to one origin each (the server answers 421 to any name but its
      * SNI, so c ended on a connection of its own); b's first attempt goes on the re-checked filing (and gets its 421), so
      * the call takes two attempts. Had b skipped the filing, it would have connected on its own at once.
+     *
+     * Then with a filing that fails b's check: c's connection goes to another server, where b's name does not lead. b leaves
+     * it, sends nothing there, and goes on the connection it chose.
      */
     @Test fun negative_h3AFilingMadeBeforeTheChosenOneIsFiledIsCheckedAgain() =
         h3Test {
+            val elsewhere = AtomicInt(0)
+            val (one, onePort) = h3Server()
+            val (other, otherPort) =
+                testServer {
+                    routing {
+                        get("/") {
+                            if (call.request.host() == "b.wild.test") elsewhere.addAndFetch(1)
+                            call.respondText("${call.request.host()}|${call.request.local.version}")
+                        }
+                    }
+                }
+            try {
+                client(discovery = Http3Discovery.H3Only).use { c ->
+                    val pool = engine(c).h3
+                    c.h3("https://a.wild.test:$onePort/")
+                    c.h3("https://c.wild.test:$otherPort/")
+                    val both = pool.connectionsForTest().toSet()
+                    assertEquals(2, both.size)
+                    val chosen = ArrayList<String>()
+                    pool.beforeFilingForTest = { t, origin ->
+                        if (t.originHost == "b.wild.test") {
+                            chosen += origin
+                            if (chosen.size == 1) {
+                                pool.fileUnderForTest(
+                                    io.kuicksilver.ktor.client.h3
+                                        .H3Target("c.wild.test", "c.wild.test", otherPort),
+                                    t,
+                                )
+                            }
+                        }
+                    }
+                    assertEquals("b.wild.test|HTTP/3", c.h3("https://b.wild.test:$onePort/"))
+                    assertEquals(0, elsewhere.load(), "b went on a connection it had not checked")
+                    assertEquals(listOf("a.wild.test", "a.wild.test"), chosen, "b chose again once the filing had failed its check")
+                    assertEquals(both, pool.connectionsForTest().toSet(), "b went on a's connection")
+                }
+            } finally {
+                one.stop(100, 500)
+                other.stop(100, 500)
+            }
             val (server, port) = h3Server(sni = true)
             try {
                 client(discovery = Http3Discovery.H3Only).use { c ->
@@ -1225,6 +1268,7 @@ class ClientCoalescingTest {
                     }
                     val r = c.get("https://b.wild.test:$port/")
                     assertEquals(HttpStatusCode.OK, r.status)
+                    assertFalse(once.load(), "the other origin's connection was filed under b meanwhile")
                     assertEquals(2, r.kuicksilverDiagnostics!!.attempts, "b's first attempt went on the filing it checked again")
                 }
             } finally {

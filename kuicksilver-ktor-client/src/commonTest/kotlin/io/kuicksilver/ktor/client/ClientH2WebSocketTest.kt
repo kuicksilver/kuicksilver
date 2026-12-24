@@ -33,6 +33,7 @@ import io.kuicksilver.http2.http2Settings
 import io.kuicksilver.http2.runtime.H2ServerStream
 import io.kuicksilver.http2.runtime.H2StreamOutput
 import io.kuicksilver.http2.runtime.Http2Exception
+import io.kuicksilver.ktor.client.h1.routeKeyOf
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -259,26 +260,33 @@ class ClientH2WebSocketTest {
      * RFC 8441 section 3: a client MUST NOT send `:protocol` before it received SETTINGS_ENABLE_CONNECT_PROTOCOL, and
      * whether it may is known only from the server's SETTINGS: on a connection whose SETTINGS have not arrived yet, the
      * WebSocket waits for them (within the connect timeout) and then takes the connection, instead of deciding on the
-     * initial value (0) and opening another connection.
+     * initial value (0) and opening another connection. They are released once it waits; its wait has no end here.
      */
     @Test fun webSocketWaitsForTheServersSettings() =
         clientTest {
             val release = CompletableDeferred<Unit>()
             val getArrived = CompletableDeferred<Unit>()
-            val connected = CompletableDeferred<Unit>()
+            // whether the SETTINGS were released when the CONNECT came
+            val connected = CompletableDeferred<Boolean>()
             tlsH2WithSilentUdp(enableConnectProtocol = true, holdOutputUntil = release, onRequest = { _, r ->
                 if (r.method != "CONNECT") {
                     getArrived.complete(Unit)
                     return@tlsH2WithSilentUdp ok(r)
                 }
-                connected.complete(Unit)
+                connected.complete(release.isCompleted)
                 echo(r)
             }) { port, log ->
                 client().use { c ->
+                    val pool = engine(c).h1
+                    pool.h2WebSocketSettingsWaitMillis = 60_000
                     coroutineScopeOf { scope ->
                         val get = scope.async { c.get("https://127.0.0.1:$port/").bodyAsText() }
                         // the GET's HEADERS reached the server: its connection is in the client's pool, SETTINGS still held
                         withTimeout(10.seconds) { getArrived.await() }
+                        // the route's change signal, which only a WebSocket waiting for SETTINGS collects here
+                        val route = routeKeyOf(io.ktor.http.Url("https://127.0.0.1:$port/"), null)
+                        val signal = pool.h2.watch(route) as kotlinx.coroutines.flow.MutableStateFlow<Long>
+                        assertEquals(0, signal.subscriptionCount.value)
                         val ws =
                             scope.async {
                                 c.webSocket("wss://127.0.0.1:$port/ws") {
@@ -286,11 +294,15 @@ class ClientH2WebSocketTest {
                                     assertEquals("echo:a", (incoming.receive() as Frame.Text).readText())
                                 }
                             }
+                        withTimeoutOrNull(10.seconds) { signal.subscriptionCount.first { it == 1 } }
+                            ?: fail("the WebSocket does not wait for the server's SETTINGS")
+                        pool.h2.unwatch(route)
+                        assertFalse(connected.isCompleted, "a CONNECT before the server's SETTINGS")
                         release.complete(Unit)
                         assertEquals("h2", get.await())
                         withTimeout(10.seconds) { ws.await() }
                     }
-                    assertTrue(connected.isCompleted)
+                    assertTrue(connected.await(), "a CONNECT before the server's SETTINGS")
                     assertEquals(listOf<String?>("h2"), log.protocols)
                 }
             }
