@@ -18,6 +18,7 @@ import io.kuicksilver.quic.incomingStreams
 import io.kuicksilver.quic.isClientInitiated
 import io.kuicksilver.quic.isUnidirectional
 import io.kuicksilver.quic.quicClientConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -120,10 +121,23 @@ class ConveniencesTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
-                    val job = launch(start = CoroutineStart.UNDISPATCHED) { s.incomingStreams().collect { } }
+                    var ended: Throwable? = null
+                    var wentOn = false
+                    val job =
+                        launch(start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                s.incomingStreams().collect { }
+                                wentOn = true
+                            } catch (e: Throwable) {
+                                ended = e
+                                throw e
+                            }
+                        }
                     job.cancel()
                     job.join()
                     assertTrue(job.isCancelled)
+                    assertFalse(wentOn, "a cancelled flow does not complete as one whose connection ended")
+                    assertIs<CancellationException>(ended, "the collector sees its cancellation")
                     assertFalse(s.closed.isCompleted, "cancelling the collector leaves the connection alone")
                     c.close()
                     s.close()

@@ -6,6 +6,8 @@ package io.kuicksilver.quic
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,11 +25,13 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.IOException
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -87,6 +91,17 @@ class NetworkMigrationAndroidTest {
                     assertTrue(io.localAddress.port != 0, "$prefer bound")
                 } finally {
                     io.close()
+                }
+                // the socket really asks for the network: one that does not exist is refused, whatever the socket could do without it
+                if (Build.VERSION.SDK_INT >= 28) { // Network.fromNetworkHandle
+                    // a handle as Network.getNetworkHandle makes them (the netId above a magic number), of a netId no network has:
+                    // 0xFC00 and up are kept for IPsec tunnel interfaces
+                    val absent = Network.fromNetworkHandle((65_000L shl 32) or 0xcafed00dL)
+                    assertFailsWith<IOException>("$prefer on a network that does not exist") {
+                        DatagramIo.open(InetSocketAddress("0.0.0.0", 0), absent, prefer).close()
+                    }
+                } else {
+                    println("bindingToTheActiveNetworkSucceeds: no handle of an absent network before API 28, its refusal is not checked")
                 }
             }
         }

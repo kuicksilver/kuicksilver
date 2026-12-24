@@ -788,6 +788,7 @@ class LoopGroupTest {
                 try {
                     val loop = group.loopForTest(0)
                     val before = loop.afterReceiveCount
+                    var handledFirst = -1L
                     kotlinx.coroutines.withContext(loop.dispatcher) {
                         repeat(1000) {
                             loop.forward(
@@ -801,7 +802,13 @@ class LoopGroupTest {
                                 ),
                             )
                         }
+                        // behind them in the loop's queue: other work, as a timer or an application's call
+                        launch { handledFirst = loop.forwardedCount.load() }
                     } // queued while the loop is busy: all 1000 wait at once
+                    assertTrue(
+                        handledFirst in 0..2L * EndpointLoop.FORWARD_BATCH,
+                        "the loop's other work ran after $handledFirst of 1000 forwarded datagrams",
+                    )
                     withTimeout(10.seconds) { while (loop.forwardedCount.load() < 1000) delay(10) }
                     val rounds = loop.afterReceiveCount - before
                     assertTrue(

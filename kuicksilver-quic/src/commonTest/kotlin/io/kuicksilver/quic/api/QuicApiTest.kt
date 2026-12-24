@@ -17,6 +17,7 @@ import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.StreamPriority
+import io.kuicksilver.quic.TestCerts
 import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.core.silentClose
 import io.kuicksilver.quic.quicConfig
@@ -24,6 +25,7 @@ import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.quic.runtime.KslRandom
 import io.kuicksilver.quic.runtime.flush
+import io.kuicksilver.tls.Certificate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -494,18 +496,34 @@ class QuicApiTest {
 
     @Test fun exporterMatchesOnBothSides() =
         runBlocking {
-            ApiPair.open().use { p ->
+            ApiPair.open(crypto = io.kuicksilver.tls.KslQuicCrypto).use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
-                    assertContentEquals(
-                        c.exportKeyingMaterial("EXPORTER-test", byteArrayOf(1), 32),
-                        s.exportKeyingMaterial("EXPORTER-test", byteArrayOf(1), 32),
-                    )
-                    c.peerCertificates
-                    // cached on the loop at handshake completion: no native call off the loop (the Null provider presents no chain)
-                    s.peerCertificates
-                    c.close()
-                    s.close()
+
+                    /** The same bytes on both sides of the connection. */
+                    suspend fun exported(
+                        label: String,
+                        context: ByteArray?,
+                    ): List<Byte> {
+                        val ours = c.exportKeyingMaterial(label, context, 32)
+                        assertContentEquals(ours, s.exportKeyingMaterial(label, context, 32), "$label ${context?.toList()}")
+                        return ours.toList()
+                    }
+                    val (c2, s2) = p.connect()
+                    val all =
+                        listOf(
+                            exported("EXPORTER-test", byteArrayOf(1)),
+                            exported("EXPORTER-test", byteArrayOf(2)),
+                            exported("EXPORTER-test", null),
+                            exported("EXPORTER-other", byteArrayOf(1)),
+                            c2.exportKeyingMaterial("EXPORTER-test", byteArrayOf(1), 32).toList(),
+                        )
+                    // RFC 9846 section 7.5: the label, the context and the connection's secret each go into the value
+                    assertEquals(all.size, all.toSet().size, "another label, context or connection gives other bytes: $all")
+                    // cached on the loop at handshake completion: no native call off the loop
+                    assertEquals(listOf(Certificate(TestCerts.server)), c.peerCertificates)
+                    assertEquals(emptyList(), s.peerCertificates, "the client presented no chain")
+                    for (each in listOf(c, s, c2, s2)) each.close()
                 }
             }
         }

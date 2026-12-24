@@ -149,7 +149,11 @@ class TransportParametersTest {
     @Test fun serverOnlyParametersFromClientRejected() {
         expect(0x08, raw(0x00L to ByteArray(8)), TlsRole.Client)
         expect(0x08, raw(0x02L to ByteArray(16)), TlsRole.Client)
-        expect(0x08, raw(0x0dL to ByteArray(41)), TlsRole.Client)
+        // a preferred_address nothing is wrong with (section 18.2): 10.0.0.3:4433, no IPv6 address, an 8-byte ID, its token
+        val preferred = byteArrayOf(10, 0, 0, 3, 0x11, 0x51) + ByteArray(18) + byteArrayOf(8) + ByteArray(8) { 5 } + ByteArray(16) { 6 }
+        val sent = raw(0x0dL to preferred)
+        assertEquals(4433, TransportParametersCodec.decode(sent, TlsRole.Server).preferredIpv4?.port, "from a server it is taken")
+        expect(0x08, sent, TlsRole.Client)
         expect(0x08, raw(0x10L to ByteArray(4)), TlsRole.Client)
     }
 

@@ -19,8 +19,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.nio.channels.ClosedSelectorException
+import java.nio.channels.Selector
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -65,14 +68,22 @@ class QueuedReceiveTest {
         }
     }
 
-    private fun queuedAreTakenWithoutWaiting(accelerated: Boolean): Unit =
+    /**
+     * [b], the socket read, comes from the caller, who knows how a wait of it shows: [noWaitSeen] looks after the read of the
+     * empty socket and at the end.
+     */
+    private fun queuedAreTakenWithoutWaiting(
+        accelerated: Boolean,
+        b: DatagramIo,
+        noWaitSeen: () -> Unit,
+    ): Unit =
         runBlocking {
             val a = open(accelerated)
-            val b = open(accelerated)
             val inb = PacketBatch(16)
             try {
                 val q = assertIs<QueuedReceive>(b)
                 assertEquals(0, q.receiveQueued(inb), "an empty socket answers at once")
+                noWaitSeen()
                 send(a, b, 3)
                 withTimeout(5.seconds) {
                     // loopback delivery is not instant on every system: looked at again until all three are there, never waited on
@@ -85,6 +96,7 @@ class QueuedReceiveTest {
                 assertEquals(listOf(40, 41, 42), (0 until 3).map { inb.length(it) })
                 assertEquals(a.localAddress.port, inb.address(0)!!.port)
                 assertEquals(3, inb.count, "no more than was sent")
+                noWaitSeen()
             } finally {
                 inb.close()
                 a.close()
@@ -115,10 +127,37 @@ class QueuedReceiveTest {
 
     @Test fun acceleratedQueuedDatagramsAreTakenWithoutWaiting() {
         assumeTrue(accelerated(), "needs the accelerated socket (Linux, macOS, Windows)")
-        queuedAreTakenWithoutWaiting(true)
+        val raw = KslUdpSocket.open(KslUdpSocket.encodeAddress(byteArrayOf(127, 0, 0, 1), 0), KslUdpSocket.DF)
+        val b = KslDatagramIo.wrapForTest(raw, raw.grantedFlags)
+        val probe = PacketBatch(1)
+        assertEquals(0, b.receiveNow(probe, waitMs = 1))
+        probe.close()
+        val before = waitsOf(raw)
+        assertTrue(before > 0, "a receive that may wait is counted")
+        queuedAreTakenWithoutWaiting(true, b) { assertEquals(before, waitsOf(raw), "receiveQueued waited for a datagram") }
     }
 
-    @Test fun portableQueuedDatagramsAreTakenWithoutWaiting() = queuedAreTakenWithoutWaiting(false)
+    /** The waits for a datagram the receives of [socket] began (`ksl` counts each before it blocks), however short. */
+    private fun waitsOf(socket: KslUdpSocket): Long =
+        KslUdpSocket::class.java.methods
+            .single { it.name.startsWith("getWaitsForTest") }
+            .invoke(socket) as Long
+
+    /** The portable socket waits on its selector only: closed under it, a wait of any length throws. */
+    @Test fun portableQueuedDatagramsAreTakenWithoutWaiting() {
+        var selector: Selector? = null
+        NioDatagramIo.registeredForTest = { _, s -> selector = s }
+        val b =
+            try {
+                runBlocking { open(false) }
+            } finally {
+                NioDatagramIo.registeredForTest = null
+            }
+        val s = checkNotNull(selector)
+        s.close()
+        assertFailsWith<ClosedSelectorException> { s.selectNow() }
+        queuedAreTakenWithoutWaiting(false, b) {}
+    }
 
     @Test fun acceleratedInterruptEndsAReceiveInFlight() {
         assumeTrue(accelerated(), "needs the accelerated socket (Linux, macOS, Windows)")

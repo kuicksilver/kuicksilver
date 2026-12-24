@@ -21,9 +21,13 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import platform.posix.AF_INET
 import platform.posix.EBADF
 import platform.posix.ENOTCONN
@@ -159,13 +163,27 @@ class AppleNetworksTest {
             try {
                 withTimeout(60.seconds) {
                     val (connection, _) = l.connect()
-                    val scope = this
+                    val jobs = Job(coroutineContext.job)
+                    val scope = CoroutineScope(coroutineContext + jobs)
+                    // started by the call itself: the process's path monitor runs, until close() ends the migrator's job
+                    val before = pathMonitorsStarted.load()
+                    val following = connection.followDefaultNetwork(scope)
+                    withTimeoutOrNull(10.seconds) { while (pathMonitorsStarted.load() == before) yield() }
+                    assertEquals(before + 1, pathMonitorsStarted.load(), "following starts at once")
+                    assertTrue(jobs.children.any { it.isActive }, "and goes on")
+                    following.close()
+                    withTimeoutOrNull(10.seconds) { jobs.children.toList().joinAll() }
+                    assertTrue(jobs.children.none(), "close() ends it")
+                    nwPathUpdates().first()
+                    assertEquals(before + 2, pathMonitorsStarted.load(), "the closed migrator had left the shared monitor")
                     // guide:quic:apple-follow
                     val migrator = connection.followDefaultNetwork(scope) // started; migrator.close() stops it
                     val log = scope.launch { migrator.events.collect { println("quic: $it") } }
                     migrator.close()
                     log.cancel()
                     connection.close()
+                    jobs.children.toList().joinAll()
+                    jobs.complete()
                 }
             } finally {
                 l.close()

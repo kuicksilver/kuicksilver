@@ -384,10 +384,11 @@ class DatagramCoreTest {
                 p.runUntil(3.seconds) {
                     readAll(p.server!!).any {
                         it.size == size
-                    } || s.lost.isNotEmpty()
+                    }
                 },
-                "the full-size datagram was delivered (writes ${s.writes}, transmits ${s.transmits})",
+                "the full-size datagram was delivered (writes ${s.writes}, transmits ${s.transmits}, lost ${s.lost})",
             )
+            assertEquals(emptyList(), s.lost, "it arrived at the first try")
             assertEquals(1, s.writes)
             assertTrue(
                 p.client.stats.packetsSent - sentBefore < 200,

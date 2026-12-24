@@ -4,6 +4,8 @@
 package io.kuicksilver.quic
 
 import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -23,9 +25,21 @@ class DefaultLoggerTest {
         val l = KuicksilverLogger.platform(LogLevel.Info)
         assertFalse(l.isEnabled(LogLevel.Debug))
         assertTrue(l.isEnabled(LogLevel.Info))
-        // a line below the level is dropped without a call into the platform; one at it does not throw
-        l.log(LogLevel.Debug, "not written")
-        l.log(LogLevel.Info, "kuicksilver logger test: 100% of a line with a % sign", IllegalStateException("cause"))
+        // a line below the level is dropped; one at it comes out whole, its % signs too (NSLog and Log take format strings)
+        val line = "kuicksilver logger test: 100% of a line with a %s sign"
+        val written =
+            platformLogOf {
+                l.log(LogLevel.Debug, "kuicksilver logger test: not wanted")
+                l.log(LogLevel.Info, line, IllegalStateException("its cause"))
+            }
+        if (written == null) {
+            println("platformTakesItsLevelAndAbove: the platform's log cannot be read here")
+            return
+        }
+        val ours = written.lines().filter { "kuicksilver logger test" in it }
+        assertEquals(1, ours.size, "one line, the one at the level: $written")
+        assertContains(ours.single(), "kuicksilver: INFO $line")
+        assertContains(ours.single(), "its cause")
     }
 
     @Test fun anEndpointLogsToTheDefaultLogger() {

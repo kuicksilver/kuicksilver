@@ -181,22 +181,46 @@ class HandshakeLimitsTest {
         p.use { _ ->
             p.step()
             val s = p.server!!
-            val before = s.stats.bytesReceived
-            val first = p.toServer.firstOrNull()
-            // replay what the server already saw: the datagram bytes count once per arrival, and buffered packets never count twice
-            val bytes = p.lastClientInitial!!
-            val b = PacketBuffer.of(bytes)
-            try {
-                s.handleDatagram(b, bytes.size, CoreFixtures.clientAddr, Ecn.NotEct, p.now)
-            } finally {
-                b.close()
+            val credit = s.paths.active.amplification
+
+            fun arrive(bytes: ByteArray) {
+                val b = PacketBuffer.of(bytes)
+                try {
+                    s.handleDatagram(b, bytes.size, CoreFixtures.clientAddr, Ecn.NotEct, p.now)
+                } finally {
+                    b.close()
+                }
             }
-            assertEquals(before + bytes.size, s.stats.bytesReceived)
-            assertEquals(
-                s.stats.bytesReceived,
-                s.stats.bytesReceived,
-                "no double counting from the undecryptable buffer: ${first?.bytes?.size}",
-            )
+            val initial = p.toServer.first().bytes
+            p.step()
+            assertTrue(s.hasHandshakeKeys, "the server processed the Initials")
+            // RFC 9000 section 8.1 counts the bytes received from the address: a duplicate arrived once more, and counts once more
+            val before = s.stats.bytesReceived
+            val budget = credit.budget()
+            arrive(initial)
+            assertEquals(before + initial.size, s.stats.bytesReceived, "the duplicate's bytes, once")
+            assertEquals(budget + 3L * initial.size, credit.budget(), "three times the duplicate's bytes, once")
+            // a packet kept for its keys counts as it arrives, not again when the keys let it be processed
+            val sent = ArrayList<ByteArray>()
+            p.filterToServer = { _, b ->
+                sent += b
+                false
+            }
+            assertTrue(p.runUntil { p.client.state != ConnectionState.Handshaking })
+            p.client.writeStream(p.client.openStream(true), ByteArray(3000), 0, 3000, false)
+            p.step()
+            val early = sent.first { it[0].toInt() and 0x80 == 0 }
+            val rest = sent.filter { it !== early }
+            val received = s.stats.bytesReceived
+            val credited = credit.received
+            arrive(early)
+            assertEquals(1, s.receiver.bufferedCount, "a 1-RTT packet ahead of the client's Finished waits for its keys")
+            assertEquals(received + early.size, s.stats.bytesReceived)
+            rest.forEach(::arrive)
+            p.step()
+            assertEquals(0, s.receiver.bufferedCount, "the keys came")
+            assertEquals(received + early.size + rest.sumOf { it.size }, s.stats.bytesReceived, "the kept packet counted once")
+            assertEquals(credited + early.size + rest.sumOf { it.size }, credit.received, "and was credited once")
         }
     }
 
