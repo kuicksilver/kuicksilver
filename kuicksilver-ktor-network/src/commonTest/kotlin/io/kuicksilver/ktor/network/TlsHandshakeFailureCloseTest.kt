@@ -184,15 +184,26 @@ class TlsHandshakeFailureCloseTest {
             }
         }
 
-    /** When a client whose own work holds the handshake past its 1 s deadline closed its socket, the server's end never coming. */
-    private suspend fun TestScope.closedAfterOwnWork(trust: TrustConfig): Long {
+    /**
+     * How long after its deadline a client whose own work, [trust]'s call of `hold`, outlasts the handshake closed its
+     * socket, the server's end never coming. From the deadline's own moment: it counts the time the machine took, too.
+     */
+    private suspend fun TestScope.closedAfterOwnWork(trust: (hold: suspend () -> Nothing) -> TrustConfig): Long {
+        var deadline = -1L
         val peer = PeerSocket(coroutineContext[ContinuationInterceptor]!!)
         val handshake =
             async {
                 runCatching {
                     peer.tls(
                         clientConfig {
-                            this.trust = trust
+                            this.trust =
+                                trust {
+                                    try {
+                                        awaitCancellation()
+                                    } finally {
+                                        deadline = currentTime
+                                    }
+                                }
                             handshakeTimeout = 1.seconds
                         },
                     )
@@ -206,7 +217,8 @@ class TlsHandshakeFailureCloseTest {
         assertIs<TlsException.Protocol>(handshake.await())
         server.cancel()
         wire.cancel()
-        return at
+        assertTrue(deadline in 1L..1_000L, "the work held the handshake until its deadline: $deadline")
+        return at - deadline
     }
 
     /**
@@ -215,23 +227,27 @@ class TlsHandshakeFailureCloseTest {
      */
     @Test fun negative_aDeadlineOverThisSidesOwnWorkProtectsItsAlert() =
         runTest {
-            val at = closedAfterOwnWork(TrustConfig.Custom { _, _, _ -> awaitCancellation() })
-            assertEquals(1_000L + TlsSocket.CLIENT_ALERT_LINGER.inWholeMilliseconds, at)
+            val at = closedAfterOwnWork { hold -> TrustConfig.Custom { _, _, _ -> hold() } }
+            assertEquals(TlsSocket.CLIENT_ALERT_LINGER.inWholeMilliseconds, at)
         }
 
     /** A TLS 1.3 client whose handshake completed can send no alert: its output failed, and nothing is left to wait for. */
     @Test fun aDeadlineAfterWhichNothingCanBeSentClosesAtOnce() =
         runTest {
-            val store =
-                object : TofuStore {
-                    override suspend fun get(name: String): SpkiSha256? = null
+            val after =
+                closedAfterOwnWork { hold ->
+                    TrustConfig.Tofu(
+                        object : TofuStore {
+                            override suspend fun get(name: String): SpkiSha256? = null
 
-                    override suspend fun put(
-                        name: String,
-                        pin: SpkiSha256,
-                    ) = awaitCancellation()
+                            override suspend fun put(
+                                name: String,
+                                pin: SpkiSha256,
+                            ) = hold()
+                        },
+                    )
                 }
-            assertEquals(1_000L, closedAfterOwnWork(TrustConfig.Tofu(store)))
+            assertEquals(0L, after)
         }
 
     /** A caller's deadline that passes during the wait for the peer leaves the handshake's own failure the one thrown. */
