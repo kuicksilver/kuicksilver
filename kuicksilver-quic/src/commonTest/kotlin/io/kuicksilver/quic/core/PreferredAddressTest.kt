@@ -19,9 +19,11 @@ import io.kuicksilver.quic.PathId
 import io.kuicksilver.quic.PathState
 import io.kuicksilver.quic.PreferredAddress
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.TestFrame
 import io.kuicksilver.quic.endpoint.EndpointPair
 import io.kuicksilver.quic.ipBytesNoDns
 import io.kuicksilver.quic.ipLiteral
+import io.kuicksilver.quic.nullOneRttFrames
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlin.test.BeforeTest
@@ -29,6 +31,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -474,21 +477,38 @@ class PreferredAddressTest {
     @Test fun negative_noNonProbingToPreferredBeforeValidation() {
         // RFC 9000 sections 9.6.2 and 21.5.3: until the preferred path is validated only probing packets go there, so an
         // unvalidated preferred address (one the server's attacker chose) gets nothing an application sent
-        val p = EndpointPair(crypto = KslQuicCrypto, serverPreferred = PreferredAddress(v4, null))
+        val p = EndpointPair(serverPreferred = PreferredAddress(v4, null)) // the null crypto: the frames can be read
         p.use { _ ->
             val c = p.connect()
+            var probes = 0
+            val nonProbing = ArrayList<TestFrame>()
+            p.filterToServer = { _, b ->
+                if (p.toServerDest == v4 && pathTo(c, v4)?.state != PathState.Validated) {
+                    val frames = assertNotNull(nullOneRttFrames(b), "a long-header packet to the preferred address")
+                    if (frames.any { it is TestFrame.PathChallenge }) probes++
+                    // the probing frames of section 9.1
+                    nonProbing +=
+                        frames.filterNot {
+                            it is TestFrame.PathChallenge || it is TestFrame.PathResponse || it is TestFrame.NewConnectionId ||
+                                it is TestFrame.Padding
+                        }
+                }
+                true
+            }
             assertTrue(p.confirmed(c))
             val id = c.openStream(true)
             var w = 0
             var violated = false
-            assertTrue(
+            val moved =
                 p.runUntil(10.seconds) {
                     if (w < 100_000) w += c.writeStream(id, ByteArray(4096), 0, 4096, false)
                     val pp = pathTo(c, v4)
                     if (c.path.isRemote(v4) && pp?.state != PathState.Validated) violated = true
                     p.changes(c).isNotEmpty()
-                },
-            )
+                }
+            assertTrue(probes > 0, "the preferred address was probed")
+            assertEquals(emptyList(), nonProbing.map { it::class.simpleName }, "only probing frames before the validation")
+            assertTrue(moved, "the client moved there")
             assertTrue(!violated)
         }
     }

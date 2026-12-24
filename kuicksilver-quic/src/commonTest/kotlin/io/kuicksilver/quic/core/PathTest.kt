@@ -520,20 +520,16 @@ class PathTest {
         val (p, c) = connected()
         p.use { _ ->
             p.clientListensOnSource = false
-            send(c, 60_000)
+            send(p.server(), 200_000) // far more to send than the limit lets out
+            send(c, 5_000)
             p.clientSource = other
             var fromOther = 0L
             p.filterToServer = { _, b ->
-                if (p.clientSource == other && fromOther < 3000) {
-                    fromOther += b.size
-                    true
-                } else {
-                    false
-                }
-            } // a couple of datagrams from the new address, then silence
+                (fromOther == 0L && b.size >= 1200).also { if (it) fromOther = b.size.toLong() }
+            } // one full datagram from the new address, then silence
             p.runUntil(3.seconds) { false }
             val toOther = bytesTo(p, other)
-            assertTrue(toOther > 0, "the server did answer the new address")
+            assertTrue(toOther > 2 * fromOther, "the server had more for the new address: only the limit held it at $toOther bytes")
             assertTrue(toOther <= 3 * fromOther, "sent $toOther to the unvalidated address after receiving $fromOther")
         }
     }
