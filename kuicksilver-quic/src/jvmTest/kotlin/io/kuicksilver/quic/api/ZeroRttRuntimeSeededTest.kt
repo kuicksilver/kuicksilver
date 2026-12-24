@@ -9,11 +9,13 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.CoreFixtures
+import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
@@ -30,6 +32,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -91,6 +95,20 @@ class ZeroRttRuntimeSeededTest {
     ) {
         val streams = ArrayList<StreamRuntime>()
         val jobs = ArrayList<Pair<String, Job>>()
+
+        // a half of a stream is one channel with an unsynchronized buffer: one coroutine at a time may use it (two would give a
+        // buffer segment back twice, and the process's pool then hands it to two streams of any connection)
+        private val outputs = HashMap<StreamRuntime, Mutex>()
+        private val inputs = HashMap<StreamRuntime, Mutex>()
+
+        private fun useOutput(
+            name: String,
+            s: StreamRuntime,
+            block: suspend () -> Unit,
+        ) {
+            val turn = outputs.getOrPut(s) { Mutex() }
+            job("$name ${s.id}") { turn.withLock { block() } }
+        }
 
         fun job(
             name: String,
@@ -158,7 +176,7 @@ class ZeroRttRuntimeSeededTest {
                 }
 
                 4 -> {
-                    pick()?.let { s -> job("finish ${s.id}") { s.output.flushAndClose() } }
+                    pick()?.let { s -> useOutput("finish", s) { s.output.flushAndClose() } }
                 }
 
                 5 -> {
@@ -176,9 +194,12 @@ class ZeroRttRuntimeSeededTest {
                 8 -> {
                     pick()?.let { s ->
                         if (s.id and 2L == 0L) {
+                            val turn = inputs.getOrPut(s) { Mutex() }
                             job("read ${s.id}") {
-                                val b = ByteArray(4096)
-                                while (s.input.readAvailable(b, 0, b.size) >= 0) { /* until the end */ }
+                                turn.withLock {
+                                    val b = ByteArray(4096)
+                                    while (s.input.readAvailable(b, 0, b.size) >= 0) { /* until the end */ }
+                                }
                             }
                         }
                     }
@@ -197,7 +218,7 @@ class ZeroRttRuntimeSeededTest {
         fun write(
             s: StreamRuntime,
             n: Int,
-        ) = job("write ${s.id}") {
+        ) = useOutput("write", s) {
             s.output.writeFully(ByteArray(n) { it.toByte() })
             s.output.flush()
         }
@@ -356,12 +377,13 @@ class ZeroRttRuntimeSeededTest {
                     } catch (_: QuicException.ConnectionLost) {
                         false
                     }
+                checkOutcome(o, conn, answered)
                 if (answered) afterAnswer(app)
                 p.net.lose = null // the connection goes on below
-                if (!conn.closed.isCompleted) {
+                if (answered) {
                     // the connection goes on: a request on a new stream gets its answer (unless the early streams, which the
                     // application never ends, hold every stream credit of a small limit)
-                    val s = withTimeoutOrNull(2.seconds) { conn.openBidi() }
+                    val s = if (small) withTimeoutOrNull(2.seconds) { conn.openBidi() } else conn.openBidi()
                     if (s != null) {
                         app.streams += s as StreamRuntime
                         app.awaitDeferreds(s)
@@ -379,6 +401,44 @@ class ZeroRttRuntimeSeededTest {
             restarted?.close()
             p.close()
         }
+    }
+
+    /** The scenario came out as [o] names it: [answered], what became of the 0-RTT, and why the connection ended if it did. */
+    private suspend fun checkOutcome(
+        o: Outcome,
+        conn: ConnectionRuntime,
+        answered: Boolean,
+    ) {
+        val goesOn = o != Outcome.Required && o != Outcome.Lost && o != Outcome.CloseEarly
+        check(answered == goesOn) { "the handshake ${if (answered) "completed" else "failed: ${conn.closed.await()}"}" }
+        val accepted = conn.earlyDataAccepted
+        val version = conn.core.version
+        when (o) {
+            Outcome.Accept, Outcome.AcceptUnacked, Outcome.Retry -> {
+                check(accepted == true) { "0-RTT accepted: $accepted" }
+            }
+
+            Outcome.Reject, Outcome.VersionNegotiation -> {
+                check(accepted == false) { "0-RTT accepted: $accepted" }
+            }
+
+            Outcome.Required -> {
+                val end = conn.closed.await()
+                check(end is QuicException.ConnectionLost.ZeroRttRejected) { "ended with $end" }
+            }
+
+            Outcome.Lost -> {
+                val end = conn.closed.await()
+                check(end is QuicException.ConnectionLost.Timeout && end.kind == TimeoutKind.Handshake) { "ended with $end" }
+            }
+
+            Outcome.CloseEarly -> {
+                val end = conn.closed.await()
+                check(end is QuicException.ConnectionLost.ApplicationClosed && end.initiator == Initiator.Local) { "ended with $end" }
+            }
+        }
+        val expected = if (o == Outcome.VersionNegotiation) VersionProfile.V2 else VersionProfile.V1
+        check(version == expected) { "the connection speaks $version" }
     }
 
     /**
