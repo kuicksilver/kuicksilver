@@ -8,6 +8,8 @@ plugins {
     id("kuicksilver.publish")
 }
 kotlin {
+    // the device tests' network security config (src/androidDeviceTest/res) needs Android resources; the library has none
+    android { androidResources { enable = true } }
     sourceSets {
         commonMain.dependencies {
             api(project(":kuicksilver-native"))
