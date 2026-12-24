@@ -7,6 +7,7 @@ package io.kuicksilver.ktor.client
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The CFNetwork answer as the Apple `System` resolver reads it; the host's own settings are not involved. */
 class SystemProxyAppleTest {
@@ -39,9 +40,15 @@ class SystemProxyAppleTest {
         assertEquals(1, warned)
     }
 
-    /** The real system call runs (whatever this host's settings) and gives a list. */
+    /**
+     * The real system calls run and their answer crosses into Kotlin: whatever this host's settings, CFNetwork names at
+     * least one way to a URL (`kCFProxyTypeNone` for a direct connection), each of a type the resolver knows. An answer that
+     * did not cross is an empty list, and the resolver then ignores the system's proxies in silence.
+     */
     @Test fun systemProxiesCallRuns() {
-        systemProxies("https://example.com/")
-        systemProxySettings("https://example.com/")
+        for (entries in listOf(systemProxies("https://example.com/"), systemProxySettings("https://example.com/").entries)) {
+            assertTrue(entries.isNotEmpty(), "CFNetwork's answer is empty")
+            assertTrue(entries.none { it.type == CfProxy.Type.Other }, "a type the resolver does not know: ${entries.map { it.type }}")
+        }
     }
 }
