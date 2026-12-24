@@ -195,7 +195,8 @@ internal actual fun tcpBindListen(
     to: Sockaddr,
     backlog: Int,
 ) {
-    // not for a port the system picks: it takes a free one, and with the option it may pick one in use on another address
+    // for a port the system picks only after the bind: it takes a free one, and with the option it may pick one in use on
+    // another address
     if (to.port != 0) tcpReuseAddress(fd)
     val (bound, bindError) =
         to.bytes.usePinned {
@@ -204,6 +205,8 @@ internal actual fun tcpBindListen(
                 errnoIf(r != 0)
         }
     if (bound != 0) throw PosixException.forErrno(bindError, "bind")
+    // accepted connections inherit it, and Linux lets a later listener past those in TIME_WAIT only when they have it too
+    if (to.port == 0) tcpReuseAddress(fd)
     if (listen(fd, backlog) != 0) throw PosixException.forErrno(errno, "listen")
 }
 
