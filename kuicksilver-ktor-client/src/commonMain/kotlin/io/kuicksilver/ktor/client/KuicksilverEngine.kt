@@ -1620,11 +1620,14 @@ internal class KuicksilverEngine(
                 if (conn.quic.isHandshakeComplete) {
                     altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
                 } else {
-                    setupScope.launch {
-                        if (runCatching { conn.quic.awaitHandshake() }.isSuccess) {
-                            altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
-                        }
-                    }
+                    // no call waits for it: a close ends it, or the cleanup would wait for a handshake on a path gone silent
+                    keepLostSetup(
+                        setupScope.launch {
+                            if (runCatching { conn.quic.awaitHandshake() }.isSuccess) {
+                                altSvcLock.withLock { recordQuicWorking(network, origin, alt, conn) }
+                            }
+                        },
+                    )
                 }
                 h3WithFallback(t, data, callContext, d, extraHeaders, dns, prefer = conn, tcpDns = tcpDns, setupFailures = setupFailures)
             }
@@ -1647,14 +1650,15 @@ internal class KuicksilverEngine(
     }
 
     /**
-     * QUIC setups that lost their race, or whose call was cancelled, and their settlements ([settleLostQuic]): they go on
-     * only to fill the pool or to mark the alternative broken, no call waits for them. [close] cancels them (Ktor's close() lets running requests finish, and these are none), so a closed engine
+     * QUIC setups that lost their race, or whose call was cancelled, their settlements ([settleLostQuic]) and the waits for
+     * the handshake of a 0-RTT connection that won: they go on only to fill the pool, to note that QUIC works or to mark the
+     * alternative broken, no call waits for them. [close] cancels them (Ktor's close() lets running requests finish, and these are none), so a closed engine
      * ends at once instead of after a setup's own bound, the connect or the handshake timeout.
      */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     private val lostSetups = kotlin.concurrent.atomics.AtomicReference<Set<Job>>(emptySet())
 
-    /** [setup] lost its race: it ends with the engine's close, or on its own before. */
+    /** [setup] is one no call waits for ([lostSetups]): it ends with the engine's close, or on its own before. */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     private fun keepLostSetup(setup: Job) {
         while (true) {

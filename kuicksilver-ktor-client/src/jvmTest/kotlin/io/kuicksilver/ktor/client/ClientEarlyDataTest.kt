@@ -150,6 +150,25 @@ class ClientEarlyDataTest {
         }
 
     /**
+     * A 0-RTT connection stalled before its handshake, and stays open while the engine finds out whether TCP works (held
+     * here). A close does not wait for that handshake, nor for the finding out.
+     */
+    @Test fun negative_aCloseDoesNotWaitForTheHandshakeOfAStalled0RttConnection() =
+        h3Test {
+            ticketThenUdpBlocked(60.seconds, { null }, engine = { http3 { stall { minSilence = 1.seconds } } }) { url, c, engine ->
+                val judging = kotlinx.coroutines.CompletableDeferred<Unit>()
+                engine.stallTcpForTest = {
+                    judging.complete(Unit)
+                    kotlinx.coroutines.awaitCancellation()
+                }
+                assertEquals(HttpProtocolVersion.HTTP_1_1, c.get(url).version)
+                kotlinx.coroutines.withTimeout(15.seconds) { judging.await() }
+                c.close()
+                kotlinx.coroutines.withTimeout(10.seconds) { engine.cleanup.join() }
+            }
+        }
+
+    /**
      * Review finding 3: the stall rule before the handshake scales with the RTT. A 0-RTT GET on a path whose replies take
      * 1.5 s: the first PTO (from the 333 ms initial RTT) fires before any reply, but the rule waits for two of them, and
      * the reply comes first. The request stays on HTTP/3.

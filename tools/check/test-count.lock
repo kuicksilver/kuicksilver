@@ -4000,6 +4000,7 @@ kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTe
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.closeCancelsAQuicSetupThatLostTheRace
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.earlyConnectionDoesNotWinTheRaceOnAnUnconfirmedNetwork
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.negative_aCloseDoesNotWaitForA0RttConnectionStillInItsHandshake
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.negative_aCloseDoesNotWaitForTheHandshakeOfAStalled0RttConnection
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.postWaitingForAFailedHandshakeFallsBack
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.postWaitingForAStalledHandshakeFallsBackInSeconds
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ClientEarlyDataTest.reconnectResumesWith0Rtt
