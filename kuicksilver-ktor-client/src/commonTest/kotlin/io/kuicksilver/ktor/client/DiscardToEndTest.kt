@@ -10,6 +10,7 @@ import io.ktor.utils.io.close
 import io.kuicksilver.ktor.client.h1.H1Connection
 import io.kuicksilver.ktor.client.h1.NoSocket
 import io.kuicksilver.ktor.client.h1.Wire
+import io.kuicksilver.ktor.network.discardToEnd
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async

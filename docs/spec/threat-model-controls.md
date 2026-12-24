@@ -27,12 +27,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>161 controls in 56 test classes</summary>
+<details><summary>162 controls in 57 test classes</summary>
 
 - `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`, `negative_limitRefusalsAreRateLimited`, `negative_theHardLimitsRefuseStatelessly`, `negative_theLastPlacesKeepThePolicysRefusal`, `negative_unvalidatedHandshakesGiveTheirPlacesBack`, `negative_unvalidatedHandshakesNeverFillALimit`
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
 - `BatchReceiverDrainTest`: `negative_aQueueThatNeverRunsDryEndsTheRoundAtTheBudget`
 - `CidGapsTest`: `negative_allowMultipleIssuesUpToThePeerLimit`, `negative_preferredAddressCidIsAdoptedOnceWithinTheLimit`, `negative_retiredLocalIdsLeaveTheRegistryAtTheCap`, `negative_retirementBacklogBoundary`
+- `ClientEndWaitTest`: `negative_aClientThatDoesNotEndIsWaitedForNoLongerThanTheCloseWait`
 - `ClientH3WebSocketTest`: `negative_anUnwrittenCloseIsBoundedByTheCloseWaitH3`
 - `ClientWebTransportTest`: `negative_sessionCapExceeded`
 - `ConnectionCoreHandshakeGapsTest`: `negative_aLongHeaderOtherThanInitialStartsNoServerConnection`

@@ -8,9 +8,9 @@ import io.ktor.http.Headers
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.PipelineCall
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.cancel
-import io.ktor.utils.io.discard
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3Headers
@@ -18,6 +18,7 @@ import io.kuicksilver.http3.Http3ServerRequest
 import io.kuicksilver.http3.Http3Stream
 import io.kuicksilver.http3.receiveResetByPeer
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
+import io.kuicksilver.ktor.network.discardToEnd
 import io.kuicksilver.ktor.network.isWebSocketFrameCut
 import io.kuicksilver.ktor.server.ServerWebSocket
 import io.kuicksilver.ktor.server.StopRequest
@@ -210,18 +211,8 @@ internal class H3UpgradeResponse(
                     stream.output.flushAndClose()
                     // not once the server is stopping: the client is then stopped at once (H3_NO_ERROR, as after the close
                     // wait), so the stop's grace period is not spent waiting for it
-                    val clientEnded =
-                        io.kuicksilver.tls.completedWithinUnless(stopping ?: WebSocketOverH2.NEVER_STOPS, WebSocketOverH2.CLOSE_WAIT) {
-                            guardStopped.await() // the guard's last read is over: the input is this coroutine's now
-                            try {
-                                stream.input.discard()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                // the client reset its direction: it ended all the same
-                            }
-                        }
-                    if (clientEnded == null) runCatching { stream.stopSending(Http3ErrorCode.NO_ERROR) }
+                    val clientEnded = awaitClientEnd(stream.input, guardStopped, stopping)
+                    if (!clientEnded) runCatching { stream.stopSending(Http3ErrorCode.NO_ERROR) }
                 } catch (e: CancellationException) {
                     runCatching { stream.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }
                     runCatching { stream.reset(Http3ErrorCode.REQUEST_CANCELLED) }
@@ -233,6 +224,22 @@ internal class H3UpgradeResponse(
         }
     }
 }
+
+/**
+ * Waits for the client's end of [input], what it still sends read and dropped, for at most the close wait
+ * ([WebSocketOverH2.CLOSE_WAIT]) and not once [stopping] completes: whether it ended, in order or by failing (the client's
+ * reset, a cancellation of the input that is not this coroutine's). [guardStopped] completes with the frame guard's last
+ * read: the input is this coroutine's from then on.
+ */
+internal suspend fun awaitClientEnd(
+    input: ByteReadChannel,
+    guardStopped: Deferred<Unit>,
+    stopping: Deferred<StopRequest>?,
+): Boolean =
+    io.kuicksilver.tls.completedWithinUnless(stopping ?: WebSocketOverH2.NEVER_STOPS, WebSocketOverH2.CLOSE_WAIT) {
+        guardStopped.await()
+        discardToEnd(input)
+    } != null
 
 /**
  * [stream]'s output as the session's frame guard ends it: an orderly end ([flushAndClose]) once the client has reset its
