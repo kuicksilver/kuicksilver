@@ -151,11 +151,20 @@ class ClientEarlyDataTest {
 
     /**
      * A 0-RTT connection stalled before its handshake, and stays open while the engine finds out whether TCP works (held
-     * here). A close does not wait for that handshake, nor for the finding out.
+     * here). A close does not wait for that handshake, nor for the finding out. (`abandonAfter` is far off: it would close
+     * the connection by itself, and end the wait this is about.)
      */
     @Test fun negative_aCloseDoesNotWaitForTheHandshakeOfAStalled0RttConnection() =
         h3Test {
-            ticketThenUdpBlocked(60.seconds, { null }, engine = { http3 { stall { minSilence = 1.seconds } } }) { url, c, engine ->
+            val far: KuicksilverEngineConfig.() -> Unit = {
+                http3 {
+                    stall {
+                        minSilence = 1.seconds
+                        abandonAfter = 60.seconds
+                    }
+                }
+            }
+            ticketThenUdpBlocked(60.seconds, { null }, engine = far) { url, c, engine ->
                 val judging = kotlinx.coroutines.CompletableDeferred<Unit>()
                 engine.stallTcpForTest = {
                     judging.complete(Unit)
