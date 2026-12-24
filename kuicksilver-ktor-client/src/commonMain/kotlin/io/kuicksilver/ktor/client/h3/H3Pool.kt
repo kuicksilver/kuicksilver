@@ -22,7 +22,6 @@ import io.ktor.util.AttributeKey
 import io.ktor.util.date.GMTDate
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
-import io.ktor.utils.io.discard
 import io.ktor.utils.io.writer
 import io.ktor.websocket.RawWebSocket
 import io.kuicksilver.http3.Http3Connection
@@ -71,6 +70,7 @@ import io.kuicksilver.ktor.client.coalescingRetired
 import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.connectTimeoutMillis
 import io.kuicksilver.ktor.client.countRepeat
+import io.kuicksilver.ktor.client.discardToEnd
 import io.kuicksilver.ktor.client.echRejectionIn
 import io.kuicksilver.ktor.client.h1.ExpectationFailedKey
 import io.kuicksilver.ktor.client.h1.ORDERLY_CLOSE_TIMEOUT
@@ -129,7 +129,9 @@ import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.quic.loopbackLocalFor
 import io.kuicksilver.quic.probeUnsettled
 import io.kuicksilver.quic.repeatClose
+import io.kuicksilver.quic.sendMovedAt
 import io.kuicksilver.quic.sendsUnsettled
+import io.kuicksilver.quic.sinceSendMoved
 import io.kuicksilver.quic.unmappedLiteral
 import io.kuicksilver.quic.wasEarlyDataAccepted
 import io.kuicksilver.quic.wasHandshakeConfirmed
@@ -2349,6 +2351,80 @@ internal class H3Pool(
         dns: RequestDns = config.newRequestDns(events.dnsObserver(data)),
     ): Http3Connection = connectionEntry(t, data, dns).second
 
+    /**
+     * [connection] with its handshake complete, for a caller that chooses HTTP/3 only then: a 0-RTT connection is there
+     * before the server answered. When the answer is an ECH rejection, no request having been sent, the handshake is tried
+     * once more on a new connection with the retry configurations, or without ECH when the server sent none (RFC 9849
+     * section 6.1.6), as a rejection within the setup is ([withEchRetry]) and one that reaches a request ([execute]); it
+     * gets what the connect timeout has left. Any other end of the handshake is the failure.
+     */
+    suspend fun handshakenConnection(
+        t: H3Target,
+        data: HttpRequestData,
+        dns: RequestDns,
+    ): Http3Connection {
+        val by =
+            kotlin.time.TimeSource.Monotonic
+                .markNow() + data.connectTimeoutMillis(config).milliseconds
+        val retries = EarlyEchRetries()
+        var rejection: Throwable? = null
+        while (true) {
+            var entry: H3Entry? = null
+            var conn: Http3Connection? = null
+
+            suspend fun attempt(): Http3Connection {
+                val (e, c) = connectionEntry(t, data, dns)
+                entry = e
+                conn = c
+                c.quic.awaitHandshake()
+                return c
+            }
+            try {
+                val first = rejection ?: return attempt()
+                // not through the request's budget (byDeadline): the race's TCP side reads that at the same time
+                val left = (-by.elapsedNow()).coerceAtLeast(kotlin.time.Duration.ZERO)
+                return withTimeoutOrNull(left) { attempt() } ?: throw data.connectTimeoutException(config, first)
+            } catch (x: CancellationException) {
+                throw x
+            } catch (x: Throwable) {
+                val e = entry ?: throw x
+                val c = conn ?: throw x
+                if (!retries.take(t, dns, e, c, echRejectionIn(x))) throw x
+                leave(t, e)
+                rejection = x
+            }
+        }
+    }
+
+    /** What one call has used of its repeats after 0-RTT connections whose ECH the server rejected. */
+    private class EarlyEchRetries {
+        /** Once more with the retry's offer. */
+        var withRetryOffer = false
+
+        /** Once more with ECH off after a rejected retry ([EchRoute.earlyRejected]). */
+        var withEchOff = false
+    }
+
+    /**
+     * Whether a call goes on to a new connection after [rejected] ended the 0-RTT connection [c] of [e] (null: it ended
+     * otherwise), which uses that repeat up ([resendsAfterEarlyEchRejection], [EchRoute.earlyRejected]).
+     */
+    private fun EarlyEchRetries.take(
+        t: H3Target,
+        dns: RequestDns,
+        e: H3Entry,
+        c: Http3Connection,
+        rejected: io.kuicksilver.tls.TlsException.EchRejected?,
+    ): Boolean {
+        if (rejected == null) return false
+        val offeredRetry = e.echOfferedRetry
+        if (!resendsAfterEarlyEchRejection(withRetryOffer, c.quic.isHandshakeComplete, offeredRetry, withEchOff)) return false
+        val route = t.ech ?: dns.echRoute(t.originHost) { config.tls.ech.listFor(it) }
+        if (route.earlyRejected(offeredRetry, rejected) == null) return false
+        if (offeredRetry) withEchOff = true else withRetryOffer = true
+        return true
+    }
+
     private suspend fun connectionEntry(
         t: H3Target,
         data: HttpRequestData,
@@ -3653,8 +3729,7 @@ internal class H3Pool(
     ): HttpResponseData {
         var attempts = 0 // repeats of a request the server did not process (at most 2)
         var repeats = 0 // every repeat on a new connection, for the retry event's number and the diagnostics' attempts
-        var echRetried = false
-        var echOffResent = false // once more with ECH off after a rejected retry (EchRoute.earlyRejected)
+        val echRetries = EarlyEchRetries()
         data.attributes.remove(H3NoBrokenMarkKey) // a mark of an earlier execution of the same request data
         // the request's attributes are read here, before the retry loop, and written in it through h3RequestMark only
         // (H3FailureFacts says why): the engine sets both before the request reaches the pool and changes neither during it
@@ -3835,13 +3910,7 @@ internal class H3Pool(
                 // the early data (RFC 9849 section 6.1, rule 7; RFC 8446 section 4.2.10), and the client aborted before any
                 // 1-RTT data, so the request was not processed. It goes once more, on a new connection that offers the
                 // retry configurations (or none when the server sent none, section 6.1.6); a second rejection is the failure
-                val echRejected = facts.echRejected
-                val offeredRetry = echRejected != null && entry.echOfferedRetry
-                if (echRejected != null &&
-                    resendsAfterEarlyEchRejection(echRetried, conn.quic.isHandshakeComplete, offeredRetry, echOffResent) &&
-                    (t.ech ?: dns.echRoute(t.originHost) { config.tls.ech.listFor(it) }).earlyRejected(offeredRetry, echRejected) != null
-                ) {
-                    if (offeredRetry) echOffResent = true else echRetried = true
+                if (echRetries.take(t, dns, entry, conn, facts.echRejected)) {
                     echEarlyRetriesForTest.addAndFetch(1)
                     leave(t, entry)
                     // a repeat on a new connection, counted as the RequestNotProcessed one below is
@@ -3937,19 +4006,20 @@ internal class H3Pool(
             }
         // the application's channel this attempt reads (a streamed body), for the repeat a 421 may hand it to
         var sent: SentBody? = null
+        val progress = activity?.let { SendProgress(progressAskedForTest) }
         val response: Http3Response =
             // while the connection is stalled (http3 { stall { } }) the timer stands still and abandonAfter decides; a timeout
             // that ran out while a stall was being detected says so in its cause
             withSocketInactivityTimeout(data, socketMillis, activity, onExpiry = { socketTimeoutForTest?.invoke() }, cause = { e ->
                 watch?.stall?.exception(e) ?: e
-            }, hold = watch?.stalled) {
+            }, hold = watch?.stalled, transport = progress) {
                 val w = watch
                 if (w != null && repeatable) {
                     w.abortable(
                         discard = { it.cancel() },
-                    ) { send(conn, data, callContext, extraHeaders, body, activity, touch) { sent = it } }
+                    ) { send(conn, data, callContext, extraHeaders, body, activity, touch, progress) { sent = it } }
                 } else {
-                    send(conn, data, callContext, extraHeaders, body, activity, touch) { sent = it }
+                    send(conn, data, callContext, extraHeaders, body, activity, touch, progress) { sent = it }
                 }
             }
         val repeatKind = statusRepeatOf(response.status, expectsContinue(data), coalesced = misdirectedFails)
@@ -4063,6 +4133,30 @@ internal class H3Pool(
             true
         } == true
 
+    /**
+     * The progress of a request body on its [stream] that its source does not show: content the stream took already waits in
+     * the connection for its turn behind other requests', which is no stall of the server's while the connection moves.
+     */
+    private class SendProgress(
+        private val askedForTest: (() -> Unit)?,
+    ) : io.kuicksilver.ktor.client.TransportProgress {
+        /** Set as the request gets its stream, on the connection's dispatcher; null while it waits for one. */
+        @kotlin.concurrent.Volatile
+        var stream: io.kuicksilver.quic.QuicStream? = null
+
+        override suspend fun movedAt(): Long {
+            askedForTest?.invoke()
+            return stream?.sendMovedAt()?.nanos ?: Long.MIN_VALUE
+        }
+
+        override fun millisSince(at: Long): Long =
+            stream?.sinceSendMoved(io.kuicksilver.quic.TimeMark(at))?.inWholeMilliseconds ?: Long.MAX_VALUE
+    }
+
+    /** Test hook: runs each time a request's socket timeout asks for its stream's progress: at its start, then as each period ends. */
+    @kotlin.concurrent.Volatile
+    internal var progressAskedForTest: (() -> Unit)? = null
+
     /** The channel one attempt sends a request body from. */
     private class SentBody(
         val channel: ByteReadChannel,
@@ -4105,6 +4199,7 @@ internal class H3Pool(
         body: OutgoingContent,
         activity: Activity?,
         touch: TouchedBody.Mark? = null,
+        progress: SendProgress? = null,
         onChannel: (SentBody) -> Unit = {},
     ): Http3Response {
         // this attempt's own channel when the body is replayable (bytes, or a writer started for this attempt alone): a retry
@@ -4128,7 +4223,7 @@ internal class H3Pool(
                     allowEarlyData = config.http3.earlyData.enabled
                     priority = data.priority
                 },
-            )
+            ) { progress?.stream = it }
         } catch (e: Throwable) {
             // a request refused before anything of it left (RequestNotProcessed.neverSent), or one a stall moved to TCP, keeps
             // its body unread for the retry, so nothing ended this attempt's channel: a writer filling it waited forever in the
@@ -4556,17 +4651,6 @@ internal fun quicRaceFailure(attempts: List<Throwable>): Throwable =
 /** This timeout with every failed attempt of the race it ended attached, so the report says what each address did. */
 internal fun <T : Throwable> T.withAttempts(attempts: List<Throwable>): T =
     also { t -> attempts.distinct().forEach { t.addSuppressed(it) } }
-
-/** Reads and drops [input] to its end: true at the peer's FIN, false when it failed (a reset). */
-private suspend fun discardToEnd(input: ByteReadChannel): Boolean =
-    try {
-        input.discard()
-        input.closedCause == null
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-        false
-    }
 
 /**
  * How an HTTP/3 WebSocket's stream ends once its session did, as an HTTP/1.1 connection does

@@ -212,6 +212,50 @@ internal class StreamManager(
         return writeRoom(id, s)
     }
 
+    /** When the peer last acknowledged a packet with stream data or a datagram; 0 before the first. */
+    private var connMovedAt = TimeMark(0)
+
+    /** [connMovedAt] when the last of the connection's credit was used: later acknowledgments are of data sent before that. */
+    private var movedAtCreditEnd = TimeMark(0)
+
+    /** The peer acknowledged a packet with application data. */
+    fun noteMoved() {
+        connMovedAt = now
+    }
+
+    /**
+     * When the data of [id]'s sending half last moved, for a bound on its sender's wait: the peer acknowledged some of it, or
+     * acknowledged other data of the connection while [id] had data waiting for its turn behind it (RFC 9218 section 10),
+     * for room in the shared send buffer or for credit of the connection that other streams were using. That wait is no
+     * stall of the peer's: the peer takes what it is sent. A stream the peer gives no credit (MAX_STREAM_DATA) moves only
+     * by its own data, and no stream moves on a connection whose peer acknowledges nothing or, with every stream out of
+     * credit, raises no MAX_DATA. Sending alone moves nothing: a packet into a dead path is sent too. 0 before any did, and
+     * for a stream without a sending half.
+     */
+    fun sendMovedAt(id: Long): TimeMark = streams[id]?.send?.let(::movedAt) ?: TimeMark(0)
+
+    private fun movedAt(s: SendStream): TimeMark {
+        val others =
+            when {
+                s.hasPending -> connMovedAt
+
+                // the credit for it is there ([writeRoom]): it waits for the scheduler
+                s.creditRefused -> return s.movedAt
+
+                s.bufferRefused -> connMovedAt
+
+                s.connRefused -> if (connSend.available > 0) connMovedAt else movedAtCreditEnd
+
+                else -> return s.movedAt
+            }
+        return maxOf(s.movedAt, others)
+    }
+
+    /** Before [s] stops waiting for its turn or for room: what moved while it waited stays counted. */
+    private fun keepMoved(s: SendStream) {
+        s.movedAt = movedAt(s)
+    }
+
     /** The highest offset received on [id]'s receiving half (RFC 9000 section 4.5), or -1 when it has none (or is gone). */
     fun highestReceived(id: Long): Long = streams[id]?.recv?.highest ?: -1
 
@@ -1274,6 +1318,7 @@ internal class StreamManager(
      */
     fun writerGone(id: Long) {
         val s = streams[id]?.send ?: return
+        keepMoved(s)
         s.creditRefused = false
         leaveRefusedSets(s)
     }
@@ -1630,6 +1675,7 @@ internal class StreamManager(
                 limit.consume(newBytes)
                 connSend.consume(newBytes)
                 connUnsent -= newBytes
+                if (connSend.available <= 0) movedAtCreditEnd = connMovedAt
                 // the last credited byte goes out while a writer waits for more: blocked (RFC 9000 section 4.1)
                 if (s.creditRefused && limit.available <= 0) reportStreamBlocked(s, limit)
                 if (!connRefused.isNullOrEmpty() && connSend.available <= 0) reportConnBlocked()
@@ -1639,6 +1685,7 @@ internal class StreamManager(
             s.copy(range.offset, buf, 0, range.length)
             w.bytes(buf, 0, range.length)
             frames.addStream(s.id, range.offset, range.length, range.fin)
+            keepMoved(s)
             s.markSent(range.offset, range.length, range.fin)
             // the FIN went out: every byte was written before it and a later reset carries the same size (sentEnd == written)
             if (range.fin) reportSentFinal(s, s.written)
@@ -1840,6 +1887,7 @@ internal class StreamManager(
             }
         }
         val bufferedBefore = sendBufferedBytes
+        if (f.streamCount > 0) noteMoved()
         for (i in 0 until f.streamCount) {
             val s =
                 streams[f.streamId[i]]?.send ?: continue
@@ -1848,6 +1896,7 @@ internal class StreamManager(
             ) {
                 continue // reset() already released the buffer
             }
+            s.movedAt = now
             val released = s.onAcked(f.streamOffset[i], f.streamLength[i], f.streamFin[i])
             sendBufferedBytes -= released
             if (released > 0) noteSendReleased(s.id)
@@ -1866,6 +1915,7 @@ internal class StreamManager(
         if (buffer) bufferRefused = null else connRefused = null
         val woken = if (set.size == 1) set.toList() else set.sortedBy { urgencyOf(it) }
         for (s in woken) {
+            keepMoved(s)
             if (buffer) s.bufferRefused = false else s.connRefused = false
             wake(s)
         }

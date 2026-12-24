@@ -624,7 +624,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 - **Mitigations:** the engines' JVM and Android TCP sockets (`connectTcp`, `bindTcp`) write through `KslNioSocket`: a write that answers 0 suspends in the socket's selector until it is writable, and cancelling the socket's job ends that wait and closes the descriptor, as does a write that fails (a reset); a client connection's `close()` lets the writer drain for at most 3 s, then drops the rest and closes the socket; a server's accepted socket has no close bound of its own (a fixed one cut a slow reader's last response short with a clean EOF), whoever accepted the socket sets its bound (`setCloseTimeout`); a client's `TlsSocket.close()` is bounded (3 s; a server's is set by whoever accepted it), as is `TlsConnection.shutdown()`. Reading stays ktor's, which selects correctly. A socket an application opens with `aSocket` itself and passes to `Socket.tls` still writes through ktor-network: `Socket.tls` gets no `SelectorManager` to wait on (adding a parameter was ruled out in the 0.2.1 patch release and has not been revisited since, reading ktor's internal one by reflection is not acceptable, and a selector of our own would share the socket's interest set and suspensions with ktor's).
 - **Verification:** `TcpWriterTest.negative_writerWaitsWithoutSpinningWhileThePeerDoesNotRead` (no thread inside `SocketChannel.write` while the peer does not read, a bounded number of waits), `.negative_tlsCloseReleasesTheSocketWhileThePeerDoesNotRead`, `.negative_plainCloseIsBoundedWhileThePeerDoesNotRead`, `.negative_closeAfterAPeerResetReleasesTheSocket`, `.closeAfterTheWriterFinishedReleasesTheSocket`, `.negative_slowReaderGetsTheWholeResponseThroughClose`, `.negative_slowReaderGetsTheWholeTlsResponseThroughClose`, `SocketTlsTest.negative_closeIsBoundedWhenThePeerStopsReading`, `TlsConnectionTest.negative_shutdownIsBoundedWhenThePeerStopsReading`.
 
-- **Negative controls by name:** 25 further controls: see [controls §3.21](threat-model-controls.md#s3-21).
+- **Negative controls by name:** 28 further controls: see [controls §3.21](threat-model-controls.md#s3-21).
 
 #### 3.21.1 A stalled name resolver (all platforms)
 
@@ -1434,7 +1434,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   the presented certificates and validates it without revocation or AIA fetches), and a custom verifier is told the name is
   hidden.
 
-- **Negative controls by name:** 26 further controls: see [controls §3.31](threat-model-controls.md#s3-31).
+- **Negative controls by name:** 27 further controls: see [controls §3.31](threat-model-controls.md#s3-31).
 
 ## 4. What we do not protect against
 

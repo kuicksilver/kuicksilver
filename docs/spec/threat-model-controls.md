@@ -603,9 +603,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-21"></a>3.21 TCP peers that read slowly or not at all (JVM and Android)
 
-<details><summary>25 controls in 15 test classes</summary>
+<details><summary>28 controls in 16 test classes</summary>
 
 - `ClientH2WebSocketTest`: `negative_clientWriterIsHeldAtTheWindowAndTheLead`, `negative_closeWaitIsBoundedWhenTheServerNeverOpensTheWindow`, `negative_closeWaitIsBoundedWithALastFrameBeyondTheLead`, `negative_ownCloseIsBoundedBehindALastFrameBeyondTheLead`, `negative_ownCloseIsBoundedWhenTheServerNeverAnswers`
+- `ClientH3ParallelUploadTest`: `negative_uploadsOnAConnectionThatStopsTimeOut`
 - `ClientOrderlyCloseTest`: `negative_aRefusedLargeResponseIsCutPastTheDropBound`, `negative_anAbandonedLargeResponseIsCutPastTheDropBound`
 - `ClientWebSocketCloseTest`: `negative_anUnwrittenCloseIsBoundedByTheCloseWait`
 - `ClientWebSocketHeldEndTest`: `negative_aHeldEndBehindAZeroWindowEndsWithinT1`
@@ -615,7 +616,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H2SendTurnTest`: `negative_aConnectionThatTakesNothingStallsEveryStream`, `negative_aQueuedFrameWithoutWindowIsStalledWhileOthersMove`, `negative_aStreamWithoutWindowIsStalledWhileOthersMove`, `negative_failingStreamsDoNotKeepAStalledBodyWaiting`
 - `H2StreamOutputTest`: `negative_writerIsHeldAtTheLimit`
 - `InactivityTest`: `negative_stalledSenderTimesOut`
-- `SendMovedAtTest`: `negative_aFrameWithoutWindowDoesNotMove`
+- `SendMovedAtTest`: `negative_aFrameWithoutWindowDoesNotMove`, `negative_aSilentPeerMovesNoWaitingStream`, `negative_aStreamWithoutCreditDoesNotMoveWithTheOthers`, `negative_connectionCreditThatIsGoneIsNoTurn`
 - `ServerWebSocketH2Test`: `negative_clientThatStopsReadingStallsTheServerUntilTheDeadline`
 - `TcpSocketContractTest`: `negative_aCloseIsBoundedWhileThePeerDoesNotRead`, `negative_aConnectedSocketsCloseIsBoundedByDefault`
 - `TlsCancelInputTest`: `negative_aClientStopsDroppingPastTheBound`
@@ -778,10 +779,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-31"></a>3.31 Encrypted Client Hello (RFC 9849, RFC 9848; CWE-200, CWE-295, CWE-20, CWE-757, CWE-834)
 
-<details><summary>26 controls in 4 test classes</summary>
+<details><summary>27 controls in 4 test classes</summary>
 
 - `ClientCoalescingTest`: `negative_aTls12ConnectionNeverCarriesAnEchHost`
-- `ClientEchTest`: `negative_aRetrySecurelyDisabledGoesOnceMoreWithEchOff`, `negative_aSecondEarlyRequestOnARejectedRetryTakesNoRetryConfiguration`, `negative_aTcpOnlyAutoPathResolvesTheRecordsAndKeepsEch`, `negative_aWebTransportSessionResolvesTheRecordsBeforeAClientHello`, `negative_anEarlyRequestOnARejectedRetryIsNotSentAThirdTime`, `negative_anEarlyRetrySecurelyDisabledGoesOnceMoreWithEchOff`, `negative_everyDiscoveryModeResolvesTheRecordsBeforeAClientHello`, `negative_hostConfigurationWithoutUsableConfigIsRefused`, `negative_theEchRetryIsHeldToTheOriginsPins`
+- `ClientEchTest`: `negative_aRejectedRetryOfAnAwaitedConnectionIsNotRetriedAgain`, `negative_aRetrySecurelyDisabledGoesOnceMoreWithEchOff`, `negative_aSecondEarlyRequestOnARejectedRetryTakesNoRetryConfiguration`, `negative_aTcpOnlyAutoPathResolvesTheRecordsAndKeepsEch`, `negative_aWebTransportSessionResolvesTheRecordsBeforeAClientHello`, `negative_anEarlyRequestOnARejectedRetryIsNotSentAThirdTime`, `negative_anEarlyRetrySecurelyDisabledGoesOnceMoreWithEchOff`, `negative_everyDiscoveryModeResolvesTheRecordsBeforeAClientHello`, `negative_hostConfigurationWithoutUsableConfigIsRefused`, `negative_theEchRetryIsHeldToTheOriginsPins`
 - `EchTest`: `negative_echTicketsAreNotOfferedWithoutEch`, `negative_explicitListWithoutUsableConfigIsRefused`
 - `test_ech.c`: `negative_ech_accepted_with_retry_configs_on_the_wire`, `negative_ech_alpn_pad_out_of_range_or_on_a_server`, `negative_ech_grease_answered_with_unframed_retry_configs`, `negative_ech_grease_on_server`, `negative_ech_ip_verify_name`, `negative_ech_ip_verify_name_after_config`, `negative_ech_list_check_out_of_memory_is_no_empty_result`, `negative_ech_list_null`, `negative_ech_list_one_byte`, `negative_ech_public_name_label_over_63_octets`, `negative_ech_public_name_not_ldh`, `negative_ech_public_name_over_253_octets`, `negative_ech_rejected_with_psk_on_the_wire`, `negative_ech_second_entry_shares_a_config_id`
 

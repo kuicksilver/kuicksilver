@@ -198,6 +198,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   without a race, addresses used before go before new ones that rank the same, and one that stayed silent goes last
   (RFC 8305 section 4, RFC 6724 section 6 Rule 1). What was learned from one source address is not used from another. The
   server's single-use ticket is kept for the address that answered, also while the lookup that brings it is still out.
+- Ktor client, HTTP/3: an upload that waits for its turn behind another one of its connection (RFC 9218 section 10) no
+  longer fails with `SocketTimeoutException` while the server reads that one, as over HTTP/2: the timeout runs while the
+  server holds the upload back, giving it no flow-control credit, or acknowledges nothing. An upload whose bytes the
+  connection had taken whole counted as idle from then on.
+- Ktor client, HTTP/3 with ECH and `earlyData`: a server that rejects the ECH configuration of a resumed connection gets
+  the retry with its retry configurations (RFC 9849 section 6.1.6) also where the engine waits for the handshake before it
+  chooses HTTP/3: at an HTTPS record's endpoint without TCP, with `H3Only`, and on a network where QUIC has not been seen
+  working. The endpoint counted as failed there, and a call with no other endpoint failed.
+- Ktor client, WebSockets with `network { httpsRecords }`: a call that is cancelled or runs out of its connect timeout
+  while it waits for the host's addresses gives the connection opened for it back to the pool. It kept the connection's
+  slot (`pool { maxConnections, maxConnectionsPerRoute }`) and socket until the client was closed.
+- Ktor client, WebSockets over HTTP/1.1, HTTP/2 and HTTP/3: a connection whose input is cancelled while the close waits for
+  the server's end counts as ended, so the close goes on in order (over TLS with close_notify). The cancellation was taken
+  for the close's own, and the connection was reset.
 - TLS, JVM with ECH: the offline check of a server whose name ECH hid finds a valid chain whatever the order of the
   certificates the server sent and whichever of them are extra (an old and a new certificate of one intermediate,
   cross-certificates; RFC 9846 section 4.5.1), within a fixed bound on its work. It followed the first issuer that fitted

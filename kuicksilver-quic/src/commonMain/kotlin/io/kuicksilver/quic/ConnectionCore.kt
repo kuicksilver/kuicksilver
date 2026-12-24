@@ -655,6 +655,9 @@ public class ConnectionCore internal constructor(
     /** [StreamManager.sendCredit] of [id]. */
     internal fun streamSendCredit(id: Long): Long = streams.sendCredit(id)
 
+    /** [StreamManager.sendMovedAt] of [id]. */
+    internal fun streamSendMovedAt(id: Long): TimeMark = streams.sendMovedAt(id)
+
     /**
      * The code of the peer's STOP_SENDING for stream [id] whose [ConnectionEvent.StopSendingReceived] is raised and not yet
      * taken with [nextEvent], or -1: the stream already refuses writes then, and whoever follows the events has not been
