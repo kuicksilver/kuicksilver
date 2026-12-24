@@ -2715,6 +2715,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsPro
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.negative_aCallCancelledInASilentHandshakeClosesTheConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.negative_altSvcIsNotLearnedThroughAnHttpsProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.negative_anOriginsLateRefusalInsideTheTunnelIsNotTheProxys
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.negative_anOriginsTicketsStayOnTheirRoute
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.negative_h3OnlyThroughAnHttpsProxyFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.negative_httpAndHttpsProxiesAreDifferentRoutes
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHttpsProxyTest.negative_originHttp2InsideTheTunnelGetsNoProxyAuthorization
@@ -3515,6 +3516,12 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestTargetT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestTargetTest.negative_aTargetHoldsOnlyUriCharacters
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestTargetTest.negative_aTargetSetAsEncodedHoldsOnlyUriCharacters
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestTargetTest.negative_anUnsendableRequestFailsBeforeAConnection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RouteTicketsTest.aRouteKeepsItsCache
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RouteTicketsTest.negative_aCancelledSetupReleasesTheRouteItDrops
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RouteTicketsTest.negative_aDroppedRoutesTicketsAreReleased
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RouteTicketsTest.negative_closingTheEngineReleasesThem
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RouteTicketsTest.negative_nothingIsKeptAfterTheClose
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RouteTicketsTest.negative_theRoutesKeptAreBounded
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.altUsedHostIsBracketedForIpv6
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.ipv6LiteralLosesItsBrackets
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.SocketHostTest.namesAndIpv4StayAsTheyAre

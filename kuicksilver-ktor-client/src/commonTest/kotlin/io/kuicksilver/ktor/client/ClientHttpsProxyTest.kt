@@ -788,6 +788,35 @@ class ClientHttpsProxyTest {
             }
         }
 
+    /**
+     * RFC 9846 appendix C.4: "Client applications SHOULD NOT offer tickets across connections that are meant to be
+     * uncorrelated." One origin reached directly and through two proxies: each route's first connection makes a full
+     * handshake with the origin, and only a later one of the same route resumes.
+     */
+    @Test fun negative_anOriginsTicketsStayOnTheirRoute() =
+        clientTest {
+            oneRequestTlsOrigin { originPort, origin ->
+                tlsProxy(originPort) { portA, _ ->
+                    tlsProxy(originPort) { portB, _ ->
+                        val a = ResolvedProxy.https("proxy.internal", portA)
+                        val b = ResolvedProxy.https("proxy.internal", portB)
+                        var route: ResolvedProxy? = null
+                        testClient(engine = {
+                            network { dns = Recording(setOf("proxy.internal", "server.test")) }
+                            proxies { resolver = ProxyResolver { route } }
+                        }).use { c ->
+                            for (next in listOf(null, a, b, a, b, null)) {
+                                route = next
+                                (c.engine as KuicksilverEngine).proxies.onNetworkChanged() // the resolver is asked again
+                                assertEquals("ok", c.get("https://server.test:$originPort/").bodyAsText())
+                            }
+                        }
+                    }
+                }
+                assertEquals(listOf(false, false, false, true, true, true), origin.resumed(), "resumed at the origin, per connection")
+            }
+        }
+
     /** Interim responses before the proxy's 200 are skipped inside TLS too (RFC 9110 section 15.2), sent in one write with it. */
     @Test fun interimResponsesBeforeTheConnectAnswerAreSkippedOverTls() =
         clientTest {

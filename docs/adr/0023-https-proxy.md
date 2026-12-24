@@ -82,8 +82,12 @@ or the wrong trust (CWE-295) would hand the CONNECT, the credentials and the ori
 - The proxies' TLS session tickets live in a cache of their own per engine (amended 2026-11-18), never the origins'.
 - The credentials of an `https://` proxy never cross the network in clear; those of an `http://` proxy still do, as with
   curl, Go and OkHttp, and the guide and the threat model say so.
-- A new connection to the proxy resumes a session of an earlier one from that proxy cache (TLS 1.3 tickets); the origin's
-  sessions inside the tunnel resume from the origins' cache as before.
+- A new connection to the proxy resumes a session of an earlier one from that proxy cache (TLS 1.3 tickets). The origin's
+  sessions inside the tunnel resume from a cache of the proxy route's own (amended 2026-12-24; before, from the one the
+  direct connections use): RFC 9846 appendix C.4, "Client applications SHOULD NOT offer tickets across connections that are
+  meant to be uncorrelated", and a ticket from another route would let the origin link the proxied connection to the
+  client's own address. A route is the proxy's scheme, host, port and credentials, for `http://`, `https://` and SOCKS5
+  proxies alike, as for a CONNECT-UDP proxy; the 16 used last are kept. The price is one full handshake per route.
 - On the JVM an explicit `ProxyBuilder.http(Url("https://..."))` cannot be told from a plain proxy (Ktor's
   `ProxyConfig` is a `java.net.Proxy` without a scheme); on port 443, where that URL lands, it is refused (above), and an
   `https://` proxy there comes from a resolver. What `ProxySelector.getDefault()` answers on the JVM and Android is a `java.net.Proxy` too, so

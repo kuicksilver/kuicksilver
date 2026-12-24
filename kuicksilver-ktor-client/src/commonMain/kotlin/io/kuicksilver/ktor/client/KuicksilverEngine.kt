@@ -1785,7 +1785,7 @@ internal class KuicksilverEngine(
             "client.h1Idle" to h1Pool.idleCount.toLong(),
             "client.h1Routes" to h1Pool.routeCount.toLong(),
             "client.h1Waiters" to h1Pool.waiterCount.toLong(),
-            "client.h1Sessions" to h1.sessions.size().toLong(),
+            "client.h1Sessions" to (h1.sessions.size() + h1.tunnelSessions.size()).toLong(),
             "client.h2Connections" to h1.h2.connectionCount.toLong(),
             "client.h2Streams" to h1.h2.streamCount.toLong(),
             "client.h2Routes" to h1.h2.routeCount.toLong(),
