@@ -168,8 +168,7 @@ class ServerResetContentTest {
                     for (path in paths) {
                         val st = c.quic.openBidi()
                         val fields = listOf(":method" to "GET", ":scheme" to "https", ":authority" to "server.test", ":path" to path)
-                        st.output.writeFully(rawHeadersFrame(rawFieldSection(fields)))
-                        st.output.flushAndClose()
+                        st.sendRawRequest(rawFieldSection(fields))
                         val types = withTimeout(10.seconds) { rawFrames(st.input.readFullBody()) }.map { it.first }
                         assertTrue(1L in types && 0L !in types, "$path: a head and no DATA, not $types")
                     }

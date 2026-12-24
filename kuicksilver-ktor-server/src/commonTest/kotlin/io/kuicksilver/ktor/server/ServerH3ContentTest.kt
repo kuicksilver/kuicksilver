@@ -77,8 +77,7 @@ class ServerH3ContentTest {
     private suspend fun Http3Connection.rawGet(path: String): QuicStream {
         val st = quic.openBidi()
         val fields = listOf(":method" to "GET", ":scheme" to "https", ":authority" to "server.test", ":path" to path)
-        st.output.writeFully(rawHeadersFrame(rawFieldSection(fields)))
-        st.output.flushAndClose()
+        st.sendRawRequest(rawFieldSection(fields))
         return st
     }
 

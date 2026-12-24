@@ -140,8 +140,7 @@ class ServerStreamedResponseEndTest {
             try {
                 c.peerSettings.filterNotNull().first()
                 val st = c.quic.openBidi()
-                st.output.writeFully(rawHeadersFrame(rawFieldSection(RawH2Client.get())))
-                st.output.flushAndClose()
+                st.sendRawRequest(rawFieldSection(RawH2Client.get()))
                 block(st)
             } finally {
                 c.close()
