@@ -892,6 +892,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                 // a call cancelled under its handler takes no answer (the call phase logged its failure)
                 if (error !== call.keptCallFailure()) handleFailure(call, error)
             } finally {
+                call.endForPlugins(failure, pluginEndWait)
                 events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_1_1, call, failure) }
                 call.release()
             }

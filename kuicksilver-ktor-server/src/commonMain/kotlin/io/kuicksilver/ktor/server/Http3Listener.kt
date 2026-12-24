@@ -573,6 +573,7 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
             // cannot get the 500 any more: the response is abandoned after partial processing, so the stream is reset with
             // H3_REQUEST_CANCELLED (RFC 9114 section 4.1.1), never left waiting for an answer
             if (!call.response.answered) runCatching { req.reset(Http3ErrorCode.REQUEST_CANCELLED) }
+            call.endForPlugins(failure, pluginEndWait)
             events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_3_0, call, failure) }
         }
     }

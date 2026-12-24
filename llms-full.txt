@@ -3911,6 +3911,20 @@ per endpoint loop; see [Observability](https://github.com/kuicksilver/kuicksilve
 around the application's pipeline with the `ApplicationCall` (its response status) and the pipeline's failure, if any:
 also that of a response whose head went out and whose content did not (the client cut it or stopped taking it, or it did
 not match its `Content-Length`, which is logged as a warning over HTTP/2 and HTTP/3).
+A call cancelled before a response was written for it (its client left, the server stopped) ends with the status 499, the one
+nginx logs for such a request; it is only reported, never sent. A response the application writes for the cancellation itself
+(`StatusPages` with a handler for every exception) counts, and the call ends with its status, unless the client reset the
+stream it would go out on (HTTP/2, HTTP/3).
+
+<a id="ktors-plugins-and-calls-without-a-response"></a>Ktor's own plugins see every call end once too: `MicrometerMetrics`
+lowers its `active` gauge and records the call, `CallLogging` writes its line, and so does any plugin that uses Ktor's
+`ResponseSent` hook. Ktor runs that hook only after a response was sent; for a call that is cancelled before its response, or
+whose response its client cut, the engine runs it when the call is over. A call without a response has the status 499, one
+that was cut keeps the status that went out, and `MicrometerMetrics` has the failure in its `throwable` tag. Nothing is sent
+for it, and what works on a response (`StatusPages`' `status` handlers, compression, `onCallRespond`, an interceptor of an
+earlier send phase) does not run. A plugin that measures in a send phase of its own, not through `ResponseSent`, does not hear of
+such a call: use `requestStarted` and `requestEnded` for it.
+
 On the running engine, `engine.http3Stats` (0.3.0) gives the QUIC endpoint counters (`EndpointStats`) of every HTTP/3
 listener, one per connector serving HTTP/3: datagrams, drops, refusals by the admission policy, the connection limits
 and the accept queue, handshakes ([Deploying: Observability](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/deployment.md#observability)).
@@ -5502,7 +5516,8 @@ embeddedServer(Kuicksilver, configure = {
     HTTP/1.1 and HTTP/2) let it finish unless `HttpRequestLifecycle { cancelCallOnClose = true }` is installed. A handler
     with side effects (a database write, then a call to another service) can stop between two of them: run such work in
     `withContext(NonCancellable) { }` or in a scope of the application, before you migrate ([a client that goes
-    away](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md#a-client-that-goes-away)).
+    away](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md#a-client-that-goes-away)). Metrics and access logs count such a call once, with the status 499 when no
+    response was written ([observability](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/observability.md#ktors-plugins-and-calls-without-a-response)).
   - TLS 1.3 only by default on the server: `tls { versions = TlsVersions.Tls12And13 }` for old clients.
   - Limits the other engines do not set: a 30 s deadline for a complete request head (`requestHeaderTimeout`), at
     most 256 QUIC connections per client address (`http3 { endpoint { maxConnectionsPerIp } }`, `null` behind a NAT

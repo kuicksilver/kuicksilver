@@ -13,6 +13,7 @@ import io.ktor.util.AttributeKey
 import io.ktor.util.cio.ChannelIOException
 import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.util.pipeline.execute
+import io.kuicksilver.ktor.server.PluginEndResponse
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -53,6 +54,7 @@ internal fun EnginePipeline.installH1CallHandling() {
         val call =
             context as? H1Call ?: context as? io.kuicksilver.ktor.server.h2.H2Call
                 ?: context as? io.kuicksilver.ktor.server.h3.H3Call ?: return@intercept
+        (call.response as? PluginEndResponse)?.pluginsWait = true
         try {
             call.application.execute(call)
         } catch (error: Throwable) {
@@ -102,10 +104,11 @@ internal fun EnginePipeline.installH1CallHandling() {
 }
 
 /**
- * The routing call of [call], which Ktor's phase hands to `handleFailure`: Ktor keeps it under its `routingCallKey`,
- * internal to Kotlin callers, whose name is "RoutingHandler" in 3.6 (docs/ktor-internal-api.md).
+ * The routing call of [call], which Ktor's phase hands to `handleFailure`, and whose send pipeline has its route's
+ * interceptors: Ktor keeps it under its `routingCallKey`, internal to Kotlin callers, whose name is "RoutingHandler" in 3.6
+ * (docs/ktor-internal-api.md).
  */
-private fun routingCallOf(call: ApplicationCall): ApplicationCall? {
+internal fun routingCallOf(call: ApplicationCall): ApplicationCall? {
     val key = call.attributes.allKeys.firstOrNull { it.name == "RoutingHandler" } ?: return null
     @Suppress("UNCHECKED_CAST")
     return call.attributes.getOrNull(key as AttributeKey<Any>) as? ApplicationCall

@@ -17,6 +17,7 @@ import io.ktor.http.cio.RequestResponseBuilder
 import io.ktor.http.cio.encodeChunked
 import io.ktor.http.content.OutgoingContent
 import io.ktor.server.engine.BaseApplicationResponse
+import io.ktor.server.http.content.HttpStatusCodeContent
 import io.ktor.server.response.ResponseHeaders
 import io.ktor.util.cio.use
 import io.ktor.utils.io.ByteChannel
@@ -36,6 +37,7 @@ import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
 import io.kuicksilver.ktor.network.checkSentField
 import io.kuicksilver.ktor.network.fieldListElements
 import io.kuicksilver.ktor.network.isWebSocketFrameCut
+import io.kuicksilver.ktor.server.PluginEndResponse
 import io.kuicksilver.ktor.server.ServerWebSocket
 import io.kuicksilver.ktor.server.StopRequest
 import io.kuicksilver.ktor.server.UpgradeDispatcher
@@ -86,7 +88,8 @@ internal class H1Response(
     private val webSocketMaxMessageSize: Long = DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE,
     /** The engine's stop request: it ends a WebSocket's held end at once ([awaitWebSocketHeldEnd]). */
     private val stopping: Deferred<StopRequest>? = null,
-) : BaseApplicationResponse(call) {
+) : BaseApplicationResponse(call),
+    PluginEndResponse {
     private var statusCode: HttpStatusCode = HttpStatusCode.OK
     private val headersBuilder = HeadersBuilder()
 
@@ -575,6 +578,12 @@ internal class H1Response(
 
     /** Set once the response head is in [output]: from then on a failed response can only be cut short ([failResponse]). */
     private var headWritten = false
+
+    override var pluginsWait: Boolean = false
+
+    override val headSent: Boolean get() = headWritten
+
+    override fun commitUnsent(status: HttpStatusCode) = if (isCommitted) status(status) else commitHeaders(HttpStatusCodeContent(status))
 
     /**
      * The body channel of a response without content (or with the engine's own, [tunnelRefused]) was handed out: its

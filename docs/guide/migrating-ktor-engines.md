@@ -118,7 +118,8 @@ embeddedServer(Kuicksilver, configure = {
     HTTP/1.1 and HTTP/2) let it finish unless `HttpRequestLifecycle { cancelCallOnClose = true }` is installed. A handler
     with side effects (a database write, then a call to another service) can stop between two of them: run such work in
     `withContext(NonCancellable) { }` or in a scope of the application, before you migrate ([a client that goes
-    away](server.md#a-client-that-goes-away)).
+    away](server.md#a-client-that-goes-away)). Metrics and access logs count such a call once, with the status 499 when no
+    response was written ([observability](observability.md#ktors-plugins-and-calls-without-a-response)).
   - TLS 1.3 only by default on the server: `tls { versions = TlsVersions.Tls12And13 }` for old clients.
   - Limits the other engines do not set: a 30 s deadline for a complete request head (`requestHeaderTimeout`), at
     most 256 QUIC connections per client address (`http3 { endpoint { maxConnectionsPerIp } }`, `null` behind a NAT

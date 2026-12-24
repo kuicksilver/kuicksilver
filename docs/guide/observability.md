@@ -62,6 +62,20 @@ per endpoint loop; see [Observability](quic.md#observability)), and `requestStar
 around the application's pipeline with the `ApplicationCall` (its response status) and the pipeline's failure, if any:
 also that of a response whose head went out and whose content did not (the client cut it or stopped taking it, or it did
 not match its `Content-Length`, which is logged as a warning over HTTP/2 and HTTP/3).
+A call cancelled before a response was written for it (its client left, the server stopped) ends with the status 499, the one
+nginx logs for such a request; it is only reported, never sent. A response the application writes for the cancellation itself
+(`StatusPages` with a handler for every exception) counts, and the call ends with its status, unless the client reset the
+stream it would go out on (HTTP/2, HTTP/3).
+
+<a id="ktors-plugins-and-calls-without-a-response"></a>Ktor's own plugins see every call end once too: `MicrometerMetrics`
+lowers its `active` gauge and records the call, `CallLogging` writes its line, and so does any plugin that uses Ktor's
+`ResponseSent` hook. Ktor runs that hook only after a response was sent; for a call that is cancelled before its response, or
+whose response its client cut, the engine runs it when the call is over. A call without a response has the status 499, one
+that was cut keeps the status that went out, and `MicrometerMetrics` has the failure in its `throwable` tag. Nothing is sent
+for it, and what works on a response (`StatusPages`' `status` handlers, compression, `onCallRespond`, an interceptor of an
+earlier send phase) does not run. A plugin that measures in a send phase of its own, not through `ResponseSent`, does not hear of
+such a call: use `requestStarted` and `requestEnded` for it.
+
 On the running engine, `engine.http3Stats` (0.3.0) gives the QUIC endpoint counters (`EndpointStats`) of every HTTP/3
 listener, one per connector serving HTTP/3: datagrams, drops, refusals by the admission policy, the connection limits
 and the accept queue, handshakes ([Deploying: Observability](deployment.md#observability)).

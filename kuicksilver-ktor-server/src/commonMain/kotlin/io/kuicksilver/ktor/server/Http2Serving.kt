@@ -456,6 +456,8 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
             } finally {
                 runCatching { call.finish() }
                 answered = call.response.answered
+                // nothing goes out here: the stream's reset for a call without an answer follows below
+                call.endForPlugins(failure, pluginEndWait)
                 events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_2_0, call, failure) }
             }
         }

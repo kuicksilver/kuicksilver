@@ -196,6 +196,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: Ktor's plugins (`MicrometerMetrics`, `CallLogging`, any `ResponseSent` hook) hear once of the end of every
+  call, over HTTP/1.1, HTTP/2 and HTTP/3, also of one that ends without a response or whose response is cut. A call cancelled
+  with no response written for it is reported with the status 499, in `requestEnded` too; that status is never sent, and
+  `StatusPages` is not asked for an answer to it.
 - Ktor server: the application's pipeline runs once for a call whose error response fails too. Its `Setup` and `Monitoring`
   interceptors ran again behind Ktor's last-resort 500, so a plugin counted the request twice.
 - HTTP/3: every close with `H3_NO_ERROR` carries a GOAWAY, in the packet of the CONNECTION_CLOSE (RFC 9114 sections 3.3 and

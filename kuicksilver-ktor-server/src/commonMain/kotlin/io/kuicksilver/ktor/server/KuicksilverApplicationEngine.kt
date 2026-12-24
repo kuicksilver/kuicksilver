@@ -729,9 +729,15 @@ public class KuicksilverApplicationEngine(
     @Volatile
     private var serverJob: Job = Job()
 
+    /** How long the plugins may take to hear of the end of a call that ends without a response ([endForPlugins]); tests shorten it. */
+    @Volatile
+    internal var pluginEndWait: Duration = PLUGIN_END_WAIT
+
     init {
         // HTTP/1.1 calls: a body timeout answered 408, an unread body left to the connection (h1/H1CallPhase.kt)
         pipeline.installH1CallHandling()
+        // every plugin hears of a call's end once, also of one that ends without a response (PluginEnd.kt)
+        pipeline.markPluginEnds()
         serverJob = initServerJob()
         serverJob.invokeOnCompletion { cause ->
             cause?.let { stopRequest.completeExceptionally(cause) }

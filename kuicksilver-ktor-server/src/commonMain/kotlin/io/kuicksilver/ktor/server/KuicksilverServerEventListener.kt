@@ -75,8 +75,9 @@ public abstract class KuicksilverServerEventListener {
     ) {}
 
     /**
-     * [call] left the pipeline: `call.response.status()` holds what was answered; [cause] is the pipeline's failure, if
-     * any. A call that could not be completed has one: cancelled under its handler (the client reset the stream or went
+     * [call] left the pipeline: `call.response.status()` holds what was answered, or 499 for a call cancelled before a
+     * response was written for it (nginx's "client closed request"; it is never sent) and 500 for one that failed so; [cause] is the
+     * pipeline's failure, if any. A call that could not be completed has one: cancelled under its handler (the client reset the stream or went
      * away, the server stopped), or failed after its response was committed (since 0.3.0: a streamed response
      * the client cut or stopped taking, or whose content did not match its Content-Length). An exception the application threw before it answered, which Ktor answered with an error status, is not one,
      * nor is any cancellation of a WebTransport call whose handler returned and whose session ended cleanly (a

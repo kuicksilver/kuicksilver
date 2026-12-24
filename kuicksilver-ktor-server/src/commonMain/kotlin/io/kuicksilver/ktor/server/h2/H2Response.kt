@@ -11,6 +11,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.PipelineCall
 import io.ktor.server.engine.BaseApplicationResponse
+import io.ktor.server.http.content.HttpStatusCodeContent
 import io.ktor.server.response.ResponseHeaders
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
@@ -24,6 +25,7 @@ import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.checkSentField
 import io.kuicksilver.ktor.server.NeverIndexKey
+import io.kuicksilver.ktor.server.PluginEndResponse
 import io.kuicksilver.ktor.server.checkSentFields
 import io.kuicksilver.ktor.server.failureIsNoEnd
 import io.kuicksilver.ktor.server.h1.httpDateNow
@@ -62,13 +64,20 @@ internal open class H2Response(
     protected val h2: H2ServerStream,
     protected val sendStallMillis: Long,
     private val altSvc: H2AltSvc,
-) : BaseApplicationResponse(call) {
+) : BaseApplicationResponse(call),
+    PluginEndResponse {
     private var statusCode: HttpStatusCode = HttpStatusCode.OK
     protected val headersBuilder: HeadersBuilder = HeadersBuilder()
 
     /** The head went out: the engine resets a stream left unanswered at the end of the call. */
     internal var answered: Boolean = false
         private set
+
+    override var pluginsWait: Boolean = false
+
+    override val headSent: Boolean get() = answered
+
+    override fun commitUnsent(status: HttpStatusCode) = if (isCommitted) status(status) else commitHeaders(HttpStatusCodeContent(status))
 
     /**
      * RFC 9218 section 8: the response's own Priority field merges into the client's signal for the DATA that follows (a
