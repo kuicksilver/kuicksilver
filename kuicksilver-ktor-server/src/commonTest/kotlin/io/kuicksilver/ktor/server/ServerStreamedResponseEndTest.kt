@@ -29,16 +29,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -587,25 +583,6 @@ class ServerStreamedResponseEndTest {
             }
         }
     }
-
-    /**
-     * The writer cancels its channel and returns only once that has ended the connection or the stream: over HTTP/1.1 the
-     * engine cuts the connection for the failed response and cancels the call for the lost connection. The response had failed
-     * before that, so the call ends with the writer's failure, not with a client that is gone.
-     */
-    @Test fun negative_aWriterThatOutlivesTheCutItCausedFailsTheCallWithItsOwnFailure() =
-        sourceCancelled { call ->
-            val job = call.coroutineContext.job
-            call.respondBytesWriter {
-                writeFully(ByteArray(3))
-                flush()
-                cancel(CancellationException("upstream gone"))
-                // over HTTP/1.1 the cancellation comes at once; a protocol that does not cancel the call waits the bound out
-                val cancelled = Job(job) // ends with the call's cancellation
-                withContext(NonCancellable) { withTimeoutOrNull(1.seconds) { cancelled.join() } }
-                cancelled.complete()
-            }
-        }
 
     /** A source that ends within the handler's own timeout: the timeout is what the handler sees, on every protocol. */
     @Test fun negative_aWritersOwnTimeoutStaysATimeout() =

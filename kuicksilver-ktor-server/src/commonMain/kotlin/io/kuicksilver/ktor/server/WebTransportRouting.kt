@@ -172,7 +172,7 @@ internal class WebTransportUpgrade(
         // in the connection's scope all the same, and the call, answered and closed cleanly, is not failed by it, as any call
         // answered before its cancellation. A session that ended otherwise (the connection lost under it, before any close)
         // keeps the cancellation as its call's failure; one whose cancellation has not come yet, or never does (the client
-        // ended the CONNECT stream alone, its connection goes on), ends as cancelled by the session's end
+        // reset or stopped the CONNECT stream and its connection goes on), ends as cancelled by the session's end
         try {
             session.close()
         } catch (_: CancellationException) {

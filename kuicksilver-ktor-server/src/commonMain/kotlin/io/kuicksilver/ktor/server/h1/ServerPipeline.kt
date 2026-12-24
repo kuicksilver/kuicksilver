@@ -233,7 +233,7 @@ internal class CountedOutput(
 
     override fun cancel(cause: Throwable?) {
         if (detached) return cutShort() // the handler's word that its response is not whole; the pipeline cuts it
-        if (failedWith == null && !inner.isClosedForWrite) failedWith = cause
+        if (failedWith == null && !handlerCancelled && !inner.isClosedForWrite) failedWith = cause
         // a cancellation's cause kept on every runtime (keptCause, as KeptCauseWriteChannel): a response cancelled with a
         // job's own cancellation is cut, never read as ended cleanly
         inner.cancel(keptCause(cause))
@@ -241,10 +241,18 @@ internal class CountedOutput(
 
     /**
      * What the handler's side (the application, Ktor, the chunk encoder) failed this response with, while it was still open;
-     * null when it did not, or when the connection's writer had ended the response before.
+     * null when it did not, or did so only after the connection's writer had ended the response or the pipeline had cancelled
+     * the handler ([beforeHandlerCancelled]).
      */
     @kotlin.concurrent.Volatile var failedWith: Throwable? = null
         private set
+
+    @kotlin.concurrent.Volatile private var handlerCancelled = false
+
+    /** The pipeline is about to cancel the handler: a failure of the response from here on may come of that. */
+    fun beforeHandlerCancelled() {
+        handlerCancelled = true
+    }
 
     /**
      * Set by [detach] when the request's body proves malformed: from then on what the handler and its call machinery write,
@@ -744,6 +752,11 @@ private class RunningHandler(
     private val output: CountedOutput,
     private val clientClosed: ClientClosed,
 ) {
+    fun cancel(cause: CancellationException) {
+        output.beforeHandlerCancelled()
+        job.cancel(cause)
+    }
+
     /** Tells a call that has not answered in full that the client closed; whether it was told, or need not be. */
     fun tellClosed(): Boolean = job.isCompleted || answered || clientClosed.tell?.invoke() == true
 
@@ -757,7 +770,7 @@ private class RunningHandler(
 
 /** Cancels the handlers still at work on a response with [cause]: nobody will get it. */
 private fun List<RunningHandler>.cancelUnanswered(cause: CancellationException) {
-    for (h in this) if (!h.answered) h.job.cancel(cause)
+    for (h in this) if (!h.answered) h.cancel(cause)
 }
 
 /**

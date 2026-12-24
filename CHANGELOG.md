@@ -208,8 +208,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   client is gone" as the `cause` of `requestEnded`: the engine cuts the connection for such a response, and could take its own
   cut for the client's leaving before the failure had reached the call. The call now ends with what failed its response.
 - Ktor server: a WebTransport session cut before its close (the CONNECT stream reset or stopped, the connection lost) always
-  fails its call. A handler that returned before the call's cancellation came, or whose client ended the CONNECT stream alone,
-  left `requestEnded` without a cause.
+  fails its call. A handler that returned before the call's cancellation came, or whose client reset or stopped the CONNECT
+  stream while its connection went on, left `requestEnded` without a cause.
 - Ktor server: a response to an HTTP/1.0 request says `Connection: keep-alive` whenever the connection goes on after it: also
   the 500 that replaces a final 1xx, a response with a `Connection` field of the application's, and one to a request that
   lists `keep-alive` among other options (RFC 9112 section 9.3).
