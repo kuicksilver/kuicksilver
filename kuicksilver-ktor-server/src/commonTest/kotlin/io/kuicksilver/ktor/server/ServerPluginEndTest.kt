@@ -5,8 +5,11 @@
 package io.kuicksilver.ktor.server
 
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
+import io.ktor.http.headersOf
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.openReadChannel
@@ -41,19 +44,30 @@ import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3ErrorCode
+import io.kuicksilver.http3.Http3Headers
+import io.kuicksilver.http3.UdpProxy
+import io.kuicksilver.http3.UdpProxyConfig
+import io.kuicksilver.http3.UdpProxyTemplate
+import io.kuicksilver.http3.UdpTargetFilter
+import io.kuicksilver.http3.connectUdp
 import io.kuicksilver.http3.http3Request
+import io.kuicksilver.http3.http3Settings
+import io.kuicksilver.http3.webTransport
 import io.kuicksilver.ktor.network.abort
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.network.engineSelector
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.DatagramIo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -188,6 +202,7 @@ class ServerPluginEndTest {
         protocol: Protocol,
         heard: Heard,
         log: CapturedLog? = null,
+        configure: KuicksilverApplicationEngine.Configuration.() -> Unit = {},
         module: Application.() -> Unit,
     ): Pair<Server, Int> {
         val all: Application.() -> Unit = {
@@ -198,6 +213,7 @@ class ServerPluginEndTest {
             return tlsServer({
                 observability { eventListener = heard.listener }
                 http3 { enabled = protocol == Protocol.H3 }
+                configure()
             }, log = log, module = all)
         }
         val server =
@@ -397,7 +413,8 @@ class ServerPluginEndTest {
 
     /**
      * StatusPages with a handler for every exception and one for 499: the first answers the cancelled call (its answer has
-     * nowhere to go) as before, the second is not asked; the call ends once, as 499, since no answer went out.
+     * nobody to go to), the second is not asked. The call ends once: over HTTP/1.1 with that answer's status, which was
+     * written to the connection, over HTTP/2 and HTTP/3 as 499, since its stream took none.
      */
     @Test fun negative_statusPagesIsNotAskedForAStatusThatNeverGoesOut() =
         eachProtocol { protocol ->
@@ -424,7 +441,9 @@ class ServerPluginEndTest {
             heard.dropAnswered(if (protocol == Protocol.H2) 1 else 0)
             assertEquals(0, heard.statusPages.value, "$protocol: the handler for 499")
             assertEquals(0, heard.active.value, "$protocol: the gauge of active calls")
-            assertEquals(3, heard.logged.value.size, "$protocol: logged once each: ${heard.logged.value}")
+            val status = if (protocol == Protocol.H1) 500 else 499
+            assertEquals(List<Int?>(3) { status }, heard.logged.value, "$protocol: logged once each")
+            assertEquals(List<Int?>(3) { status }, heard.ended.value, "$protocol: requestEnded")
             assertEquals(3, heard.wrapped.value, "$protocol: an interceptor around the send")
         }
 
@@ -614,7 +633,144 @@ class ServerPluginEndTest {
             assertEquals(listOf<Int?>(500), heard.ended.value, "$protocol")
         }
 
-    /** An upgraded session (HTTP/1.1 WebSocket) whose client is gone ends once, as the 101 it was. */
+    /** An upgrade whose session runs until its call is cancelled, or that [fails] at once. */
+    private class Session(
+        private val heard: Heard,
+        private val fails: Boolean,
+    ) : OutgoingContent.ProtocolUpgrade() {
+        override val headers = headersOf(HttpHeaders.Upgrade to listOf("websocket"), HttpHeaders.Connection to listOf("Upgrade"))
+
+        override suspend fun upgrade(
+            input: ByteReadChannel,
+            output: ByteWriteChannel,
+            engineContext: CoroutineContext,
+            userContext: CoroutineContext,
+        ): Job {
+            heard.started.update { it + 1 }
+            if (fails) throw IllegalStateException("the session failed")
+            return Job() // never ends by itself
+        }
+    }
+
+    /**
+     * An upgraded session (a WebSocket's upgrade) that fails, or whose call is cancelled under it (by the client's reset of its
+     * stream; over HTTP/1.1 by the stop), leaves Ktor's send with that: the call ends once all the same, as the 101 it was.
+     */
+    @Test fun negative_anUpgradedSessionThatIsCutEndsOnceForThePlugins() =
+        eachProtocol { protocol ->
+            for (fails in listOf(true, false)) {
+                val heard = Heard()
+                val (server, port) =
+                    server(protocol, heard, CapturedLog()) { routing { get("/session") { call.respond(Session(heard, fails)) } } }
+                val version = "sec-websocket-version" to "13"
+                try {
+                    when (protocol) {
+                        Protocol.H1 -> {
+                            val c = open(port)
+                            try {
+                                c.output.writeStringUtf8(
+                                    "GET /session HTTP/1.1\r\nHost: server.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                                        "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+                                )
+                                heard.awaitStarted(1)
+                                if (!fails) server.stop(100, 5000)
+                                heard.awaitEnded(1)
+                            } finally {
+                                c.close()
+                            }
+                        }
+
+                        Protocol.H2 -> {
+                            RawH2Client.connect(port).use { raw ->
+                                raw.preface()
+                                val connect = listOf(":method" to "CONNECT", ":protocol" to "websocket")
+                                raw.headers(1, connect + RawH2Client.get("/session").drop(1) + version, endStream = false)
+                                heard.awaitStarted(1)
+                                if (!fails) raw.rstStream(1, 0x8)
+                                heard.awaitEnded(1)
+                            }
+                        }
+
+                        Protocol.H3 -> {
+                            val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+                            try {
+                                val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                                val st = rawExtendedConnect(c.quic, "websocket", "/session", listOf(version))
+                                heard.awaitStarted(1)
+                                if (!fails) {
+                                    st.stopSending(Http3ErrorCode.REQUEST_CANCELLED)
+                                    st.reset(Http3ErrorCode.REQUEST_CANCELLED)
+                                }
+                                heard.awaitEnded(1)
+                                c.close()
+                            } finally {
+                                ep.close()
+                            }
+                        }
+                    }
+                } finally {
+                    server.stop(100, 500)
+                }
+                heard.assertEndedOnce("$protocol, fails=$fails", 1, 101)
+            }
+        }
+
+    /** A WebTransport session and a CONNECT-UDP tunnel the stop cancels end once for the plugins, as the 101 Ktor has for them. */
+    @Test fun negative_aSessionAndATunnelTheStopCancelsEndOnceForThePlugins() =
+        h3ServerTest {
+            val heard = Heard()
+            val loopback = InetSocketAddress("127.0.0.1", 0)
+            val proxy =
+                UdpProxy(
+                    UdpProxyConfig(
+                        targetFilter = UdpTargetFilter.addresses("127.0.0.1"),
+                        refuseOwnAddresses = false,
+                        packetTooBig = false,
+                        socketFactory = { DatagramIo.open(loopback) },
+                    ),
+                )
+            val (server, port) =
+                server(Protocol.H3, heard, CapturedLog(), configure = {
+                    http3 {
+                        connectUdp = true
+                        webTransport { enabled = true }
+                    }
+                }) {
+                    routing {
+                        connectUdp(proxy)
+                        webTransport("/wt") {
+                            heard.started.update { it + 1 }
+                            awaitCancellation()
+                        }
+                    }
+                }
+            val ep = Http3Endpoint.bind(loopback)
+            try {
+                val settings =
+                    http3Settings {
+                        enableConnectProtocol = true
+                        webTransport { enabled = true }
+                    }
+                val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")), settings = settings)
+                withTimeout(10.seconds) {
+                    c.connectUdp(UdpProxyTemplate.wellKnown("server.test"), "127.0.0.1", 9)
+                    proxy.activeTunnels.first { it == 1 }
+                    c.webTransport(
+                        http3Request("CONNECT", "server.test", "/wt") { this.headers = Http3Headers.of("origin" to "https://server.test") },
+                    )
+                }
+                heard.awaitStarted(1)
+                server.stop(100, 5000)
+                heard.awaitEnded(2)
+                c.close()
+            } finally {
+                ep.close()
+                server.stop(100, 500)
+            }
+            heard.assertEndedOnce("HTTP/3", 2, 101)
+        }
+
+    /** An upgraded session (HTTP/1.1 WebSocket) whose handler returns once its client is gone ends once, by Ktor's send: as the 101 it was. */
     @Test fun negative_aWebSocketWhoseClientIsGoneEndsOnceForThePlugins() =
         serverTest {
             val heard = Heard()
