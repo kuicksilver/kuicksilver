@@ -30,12 +30,12 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.charsets.TooLongLineException
 import io.ktor.utils.io.close
-import io.ktor.utils.io.discard
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writePacket
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.connectionOptions
 import io.kuicksilver.ktor.network.copyToKeepingCause
+import io.kuicksilver.ktor.network.discardToEnd
 import io.kuicksilver.ktor.network.fieldListElements
 import io.kuicksilver.ktor.network.http1.CONTENT_LENGTH_TOO_LARGE
 import io.kuicksilver.ktor.network.http1.MalformedChunkedBodyException
@@ -1543,23 +1543,20 @@ private suspend fun lingerAfterRefusal(
     connection: H1Connection,
     draining: Job?,
 ) {
-    try {
-        withTimeoutOrNull(LINGER) {
-            if (draining == null) {
-                connection.input.discard()
-            } else {
-                coroutineScope {
-                    val discarded = async(start = CoroutineStart.UNDISPATCHED) { connection.input.discard() }
-                    select {
-                        discarded.onAwait {}
-                        draining.onJoin {}
-                    }
-                    discarded.cancel()
+    // an input that fails has ended too: the client went away, and nothing is left to protect the response from
+    withTimeoutOrNull(LINGER) {
+        if (draining == null) {
+            discardToEnd(connection.input)
+        } else {
+            coroutineScope {
+                val discarded = async(start = CoroutineStart.UNDISPATCHED) { discardToEnd(connection.input) }
+                select {
+                    discarded.onAwait {}
+                    draining.onJoin {}
                 }
+                discarded.cancel()
             }
         }
-    } catch (_: IOException) {
-        // the client went away: nothing left to protect the response from
     }
 }
 
