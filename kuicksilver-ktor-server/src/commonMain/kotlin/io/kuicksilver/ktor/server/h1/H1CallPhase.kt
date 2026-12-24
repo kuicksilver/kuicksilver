@@ -44,7 +44,7 @@ private val H1CallPhase = PipelinePhase("KuicksilverH1Call")
  * engine is stopping) is only logged too (a cancellation at debug) and ends the phase without throwing: past this phase
  * Ktor's last-resort handler would log it as an unhandled server error at ERROR (with its stack trace, per cancelled
  * request) and try a 500 on the dead stream. The engine's call sites go on with that failure after the pipeline
- * ([failureAfterPipeline]). The phase ends with `finish()`, so interceptors that someone else added to
+ * ([failureAfterPipeline]). The phase always ends with `finish()`, so interceptors that someone else added to
  * `EnginePipeline.Call` do not run for this engine's calls.
  */
 internal fun EnginePipeline.installH1CallHandling() {
@@ -67,7 +67,6 @@ internal fun EnginePipeline.installH1CallHandling() {
                 // with it as its failure, and only then: a call answered before its cancellation is not failed by it
                 call.attributes.put(KeptCallFailureKey, error)
                 withContext(NonCancellable) { runCatching { logError(call, error) } }
-                finish()
                 return@intercept
             }
             when {
@@ -94,8 +93,11 @@ internal fun EnginePipeline.installH1CallHandling() {
                     if (committed) call.attributes.put(KeptCallFailureKey, error)
                 }
             }
+        } finally {
+            // also when the error response fails in turn: Ktor's last-resort handler takes that exception, and the pipeline
+            // would go on behind it with Ktor's own phase, which runs the application's pipeline again
+            finish()
         }
-        finish()
     }
 }
 
