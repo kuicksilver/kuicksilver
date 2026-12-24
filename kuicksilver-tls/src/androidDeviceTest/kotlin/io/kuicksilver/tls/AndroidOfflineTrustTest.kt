@@ -54,9 +54,10 @@ class AndroidOfflineTrustTest {
                     assertIs<VerifyResult.Accepted>(verdict.result, "offline=$offline")
                 }
                 assertEquals(emptyList(), opened.toList(), "the platform verifier opened URLs")
-                // the control: a URL like the certificate's, opened, is recorded (nothing listens there)
+                // the control: a URL like the certificate's, opened, is recorded (nothing listens there). Android 15 hands
+                // the selector the origin without the path, so only the origin is compared.
                 runCatching { (URL(CONTROL).openConnection() as HttpURLConnection).connect() }
-                assertEquals(setOf(URI(CONTROL)), opened.toSet(), "an opened URL is recorded")
+                assertEquals(setOf(URI(CONTROL).resolve("/")), opened.map { it.resolve("/") }.toSet(), "an opened URL is recorded")
             } finally {
                 ProxySelector.setDefault(previous)
             }

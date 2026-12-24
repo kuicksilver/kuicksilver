@@ -191,6 +191,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: `close()` does not wait for the handshake of a 0-RTT connection whose server went silent. The engine noted in the
+  background whether QUIC works, and its cleanup (sockets, sessions) waited for that up to the connect timeout.
 - HTTP/3: every close with `H3_NO_ERROR` carries a GOAWAY, in the packet of the CONNECTION_CLOSE (RFC 9114 sections 3.3 and
   5.3): `Http3Connection.close()`, `Http3Endpoint.close()` and the close a client makes once a stopping server left it idle.
   The other side learns which requests were taken, and a Kuicksilver client fails a request the server never saw with
