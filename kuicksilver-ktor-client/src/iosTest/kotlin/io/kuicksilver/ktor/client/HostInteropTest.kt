@@ -40,18 +40,18 @@ import kotlin.time.Duration.Companion.seconds
 class HostInteropTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    private val controlPort: Int? = getenv(HostInterop.PORT_ENV)?.toKString()?.toIntOrNull()
+    /** Null without the variable; a value that is no port is an error of the harness, not a run without a peer. */
+    private val controlPort: Int? =
+        getenv(HostInterop.PORT_ENV)?.toKString()?.let { v ->
+            v.toIntOrNull() ?: error("${HostInterop.PORT_ENV}=$v")
+        }
 
     private val hosts = listOf("127.0.0.1", "::1")
 
     /** Runs [block] against the host peer when there is one; otherwise says so and passes. */
     private fun withPeer(block: suspend (Map<String, Int>) -> Unit) =
         runBlocking {
-            val port = controlPort
-            if (port == null) {
-                println("HostInteropTest: ${HostInterop.PORT_ENV} not set, skipped (run iosHostInteropTest)")
-                return@runBlocking
-            }
+            val port = controlPort ?: return@runBlocking skipTest("${HostInterop.PORT_ENV} is not set (run iosHostInteropTest)")
             withTimeout(90.seconds) {
                 val ports =
                     control(port, "PORTS")
