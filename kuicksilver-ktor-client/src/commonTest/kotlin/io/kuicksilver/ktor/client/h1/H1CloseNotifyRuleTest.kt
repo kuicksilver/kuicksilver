@@ -83,6 +83,24 @@ class H1CloseNotifyRuleTest {
         }
 
     /**
+     * A request cut while the server reads nothing ([PooledConnection.close] with the body still queued): neither an alert
+     * nor close_notify can leave, so the connection is reset within the bound.
+     */
+    @Test fun negative_aCutRequestThatCannotSayItsEndResetsTheConnection() =
+        clientTest {
+            assertEquals(
+                "reset",
+                stuckThenClosed { tls, _, tcp ->
+                    val pool = H1Pool(KuicksilverEngineConfig(), selector)
+                    pool.connectionForTest(tcp, tls, "k").close()
+                    assertTrue(tls.output.isClosedForWrite, "a writer of the cut request goes on")
+                    withTimeout(20.seconds) { tcp.socketContext.join() } // by the end's own bound, before the pool's close cuts it
+                    pool.closeAll()
+                },
+            )
+        }
+
+    /**
      * RFC 9846 section 6.2: a response record the client cannot decrypt (one byte flipped on the way) makes ksl raise
      * bad_record_mac; the connection's close ([PooledConnection.close], its closeTransport) sends it if it has not left yet and then ends
      * the transport with a FIN (no close_notify is owed after an error alert, section 6.1), never a reset that could erase

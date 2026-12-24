@@ -491,8 +491,14 @@ internal class H1Connection(
  * connection, unless it has already sent some error alert"), else a reset (the raw socket first: the session's close ends
  * its output, and a raw writer still draining would send a FIN ahead of the reset), never a FIN without close_notify.
  *
- * A session that ended on a fatal alert (RFC 9846 section 6.2) is ended in a coroutine of its own, bounded: an alert ksl
- * raised reading the server's records that has not left yet goes out first, and the transport's output is closed under
+ * A session that has said nothing yet (a request cut halfway) is failed first ([TlsConnection.abortOutput]): behind what was
+ * sent goes internal_error, or close_notify from a TLS 1.3 client, which has no error alert to send. The server does not
+ * take the request for whole after either: the request's own framing is cut (RFC 9112 section 8). Whoever reads or writes
+ * the connection fails at once. A session that cannot say either within [PENDING_ALERT_TIMEOUT] (closed already, its
+ * transport failed or taken by nobody) is reset. [hard]: one that says nothing more is reset at once.
+ *
+ * What a session still says is said in a coroutine of its own, bounded: an alert ksl raised reading the server's records that
+ * has not left yet goes out first, and the transport's output is closed under
  * the session's drain lock ([TlsConnection.closeTransportOutput]): the drainer pump, woken for the alert, may still be
  * draining into it, and ktor-io's close of a channel moves its buffer unsynchronized against a write running then.
  * That coroutine is [enders]' (the pool's, [H1Pool.closeAll] waits for it before the selector the socket is on goes):
@@ -503,13 +509,21 @@ private fun endTransport(
     tls: TlsConnection?,
     socket: Socket,
     enders: CoroutineScope,
+    hard: Boolean = false,
 ) {
-    if (tls != null && !tls.closeNotifySent && (tls.alertUnsent || tls.alertSent || tls.peerAlerted)) {
+    if (tls != null && !tls.closeNotifySent && (!hard || tls.alertUnsent || tls.mayEndTransport)) {
+        val silent = !tls.alertUnsent && !tls.mayEndTransport
+        val end = TlsException.Protocol(null, "connection closed", null) // what the session's close fails its users with
+        if (silent) {
+            tls.cancelInput(end)
+            tls.output.cancel(end)
+        }
         // ATOMIC: an end started as its scope is cancelled still runs to its finally block
         @OptIn(DelicateCoroutinesApi::class)
         enders.launch(start = CoroutineStart.ATOMIC) {
             var ended = false
             try {
+                if (silent) tls.abortOutput(end, PENDING_ALERT_TIMEOUT)
                 tls.sendPendingAlert(PENDING_ALERT_TIMEOUT)
                 // decided on what the close did, not on the bounded call's result: a bound that fires just as the close
                 // returned must not reset a connection whose alert and FIN were handed on already
@@ -537,7 +551,7 @@ private fun endTransport(
     }
 }
 
-/** How long [endTransport] waits for a pending alert, and then for the transport's output to close, before it resets. */
+/** How long [endTransport] waits for the session's last word, and then for the transport's output to close, before it resets. */
 private val PENDING_ALERT_TIMEOUT = 1.seconds
 
 /** Where a connection made without a pool (a test's) ends a session that owes an alert: nothing waits for it. */
@@ -2005,8 +2019,8 @@ internal class H1Pool(
             var between = true
 
             // RFC 9846 section 6.1: an exchange that failed after the whole request went out (a malformed response head,
-            // a timeout, the call cancelled) leaves our write side whole: the connection ends with close_notify (a TLS 1.3
-            // client cannot send an error alert). A request cut off, or a TLS session that failed, is closed at once.
+            // a timeout, the call cancelled) leaves our write side whole: the connection ends in order, with close_notify. A
+            // request cut off, or a TLS session that failed, is closed at once ([endTransport]).
             fun closesInOrder(e: Throwable?): Boolean {
                 val sender = bodyJob
                 val whole =
@@ -2710,7 +2724,7 @@ internal class H1Pool(
                                     h2Settings,
                                     h2Scope,
                                     config.http2.pingInterval ?: kotlin.time.Duration.INFINITE,
-                                    closeTransport = { endTransport(tls, tcp, enders) },
+                                    closeTransport = { endTransport(tls, tcp, enders, hard = true) },
                                     // the last GOAWAY is in tls.output: it goes out, then close_notify (RFC 9113 sections
                                     // 5.4.1 and 6.8, RFC 9846 section 6.1)
                                     // the read loop has stopped (the connection is closed): what the server still
@@ -2760,8 +2774,7 @@ internal class H1Pool(
                                         },
                                 )
                             } catch (e: Throwable) {
-                                // no close_notify went out: the connection is reset, never ended with a FIN (RFC 9846
-                                // section 6.1), and the setup's own close below leaves the socket to this end
+                                // the setup's own close below leaves the socket to this end
                                 endTransport(tls, tcp, enders)
                                 h2Owned = true
                                 throw e

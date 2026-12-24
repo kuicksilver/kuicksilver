@@ -619,7 +619,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                             },
                                         )
                                     // the socket's close ends the output only once the pipeline's writer has ended (stopH1Writer
-                                    // below), and a close out of that order fails it without the move (a cut response: a reset)
+                                    // below), and a close out of that order fails it without the move (a cut response)
                                     val h1 = connection
                                     sock.guardWriteChannel({ h1.writer }, IOException("the connection is closing: the response was cut"))
                                     pipeline =
@@ -1133,8 +1133,8 @@ private suspend fun drainedWhileMoving(
  * a segment of kotlinx-io's pool (the process's, on the JVM and Android) can be recycled while the write still fills it:
  * another connection's buffer may then take it. The writer is cancelled and awaited (it ends at its next flush, each
  * bounded by [bound], the send-stall deadline), and what it ends the output with is its own: a cancelled writer fails the
- * output, and the cut response ends with a reset, never a FIN that would make a close-delimited body look whole (RFC 9112
- * sections 6.3 and 8). A writer still running past [bound] is cut off the same way, with a failure and without the move.
+ * output, and the cut response ends with a reset, over TLS with an alert or, where there is none to send, close_notify (RFC
+ * 9846 section 6.1), never with its last chunk or byte (RFC 9112 section 8). A writer still running past [bound] is cut off the same way, with a failure and without the move.
  */
 internal suspend fun stopH1Writer(
     connection: H1Connection,
