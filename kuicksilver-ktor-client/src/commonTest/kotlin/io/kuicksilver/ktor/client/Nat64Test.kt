@@ -133,6 +133,7 @@ class Nat64Test {
             assertEquals(listOf(Pref64.WELL_KNOWN), n.prefixes())
             now = 589_999
             assertEquals(listOf(Pref64.WELL_KNOWN), n.prefixes())
+            testScheduler.runCurrent() // a refresh started too early would be queued
             assertEquals(1, asked)
             now = 590_000 // RFC 7050 section 3: "ten seconds before the TTL ... expires": served while the refresh runs
             assertEquals(listOf(Pref64.WELL_KNOWN), n.prefixes())
@@ -155,6 +156,7 @@ class Nat64Test {
             n.prefixes()
             now = 30_000 // a 5 s TTL would ask on nearly every request
             n.prefixes()
+            testScheduler.runCurrent()
             assertEquals(1, asked)
         }
 
