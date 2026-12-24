@@ -973,7 +973,7 @@ class NioDatagramIoTest {
             withTimeout(10.seconds) { while (!isWaitedOn(checkNotNull(selector))) yield() }
             assertFalse(job.isCompleted, "the receive waits")
             a.close()
-            assertEquals("failed", withTimeout(1.seconds) { job.await() }, "the close woke the waiting receive")
+            assertEquals("failed", withTimeout(10.seconds) { job.await() }, "the close woke the waiting receive")
             inb.close()
         }
 

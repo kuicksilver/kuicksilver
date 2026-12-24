@@ -94,11 +94,14 @@ class NetworkMigrationAndroidTest {
                 }
                 // the socket really asks for the network: one that does not exist is refused, whatever the socket could do without it
                 if (Build.VERSION.SDK_INT >= 28) { // Network.fromNetworkHandle
-                    // a handle as Network.getNetworkHandle makes them (the netId above a magic number), of a netId no network has
+                    // a handle as Network.getNetworkHandle makes them (the netId above a magic number), of a netId no network has:
+                    // 0xFC00 and up are kept for IPsec tunnel interfaces
                     val absent = Network.fromNetworkHandle((65_000L shl 32) or 0xcafed00dL)
                     assertFailsWith<IOException>("$prefer on a network that does not exist") {
                         DatagramIo.open(InetSocketAddress("0.0.0.0", 0), absent, prefer).close()
                     }
+                } else {
+                    println("bindingToTheActiveNetworkSucceeds: no handle of an absent network before API 28, its refusal is not checked")
                 }
             }
         }

@@ -21,17 +21,19 @@ import platform.posix.tmpfile
 
 /** Descriptor 2 is a temporary file while [block] runs: the C library and Foundation (NSLog) both write to it. */
 internal actual fun platformLogOf(block: () -> Unit): String? {
-    val file = tmpfile() ?: return null
+    val file = checkNotNull(tmpfile()) { "no temporary file for standard error" }
     try {
         fflush(stderr)
         val before = dup(STDERR)
-        check(before >= 0 && dup2(fileno(file), STDERR) >= 0) { "standard error cannot be redirected" }
+        check(before >= 0) { "standard error cannot be kept" }
         try {
+            check(dup2(fileno(file), STDERR) >= 0) { "standard error cannot be redirected" }
             block()
         } finally {
             fflush(stderr)
-            dup2(before, STDERR)
+            val restored = dup2(before, STDERR)
             close(before)
+            check(restored >= 0) { "standard error is lost" }
         }
         rewind(file)
         val out = StringBuilder()

@@ -30,7 +30,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** Nothing the runtime launches may end in the thread's uncaught-exception handler (on Android that kills the process). */
@@ -89,7 +88,7 @@ class UncaughtExceptionTest {
                     .Builder(CoreFixtures.client(trust = TrustConfig.Custom(verifier)))
                     .apply {
                         quic =
-                            quicConfig { handshakeTimeout = 300.milliseconds }
+                            quicConfig { handshakeTimeout = 3.seconds } // time for a cold JVM to reach the verifier
                     }.build()
             var connection: ConnectionRuntime? = null
             val lost =
