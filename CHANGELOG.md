@@ -97,6 +97,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Ktor server on the JVM (breaking): `tls { cipherSuites }`, `tls { sniSelector }`, `tls { sessionTickets }` and
+  `tls { keylog }` next to Ktor's own `sslConnector` (`-sslPort`) fail the start with `TlsException.Config` naming them,
+  as the other settings that connector cannot express already did. They were dropped without a word, and the port served
+  the default cipher suites and one certificate for every name. Serve the port with a `tlsConnector`, or put the
+  setting into the `tls { }` of the `tlsConnector` it is for.
 - QUIC (breaking): `ConnectionCore.resumeVerify` and `ConnectionCore.resumeSni` take the time of the call, `now`, as every
   other entry point of the core does. Only code that drives a `ConnectionCore` itself calls them.
 - Documentation site: the landing page says what the library is, that it is experimental, the dependency to install and where to go for Android, iOS, the Ktor client and the Ktor server; the full feature table stays in the README. The header links the quickstart.
@@ -193,6 +198,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Ktor client: `close()` does not wait for the handshake of a 0-RTT connection whose server went silent. The engine noted in the
   background whether QUIC works, and its cleanup (sockets, sessions) waited for that up to the connect timeout.
+- Ktor server: Ktor's plugins (`MicrometerMetrics`, `CallLogging`, any `ResponseSent` hook) hear once of the end of every
+  call, over HTTP/1.1, HTTP/2 and HTTP/3, also of one that ends without a response or whose response is cut. A call cancelled
+  with no response written for it is reported with the status 499, in `requestEnded` too; that status is never sent, and
+  `StatusPages` is not asked for an answer to it.
+- Ktor server: the application's pipeline, its `Setup` and `Monitoring` interceptors included, runs once for a call whose
+  error response fails too.
 - HTTP/3: every close with `H3_NO_ERROR` carries a GOAWAY, in the packet of the CONNECTION_CLOSE (RFC 9114 sections 3.3 and
   5.3): `Http3Connection.close()`, `Http3Endpoint.close()` and the close a client makes once a stopping server left it idle.
   The other side learns which requests were taken, and a Kuicksilver client fails a request the server never saw with

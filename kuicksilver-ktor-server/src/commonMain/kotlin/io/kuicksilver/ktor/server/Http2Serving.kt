@@ -361,8 +361,10 @@ private suspend fun closeWhenIdle(
  * tunnels), a request a gateway forwarded from early data and not replayable 425 (RFC 8470 section 5.1). The handler is cancelled
  * when the stream fails under it (the client's RST_STREAM, the connection), and then nothing is sent on the stream (RFC
  * 9113 section 5.4.2: no RST_STREAM in answer to one). A call that ends without a response on a live stream resets it
- * (INTERNAL_ERROR; CANCEL for a call that was cancelled, the server's stop among them), never leaving it unanswered. Whatever the call throws ends this stream only (section 5.4.2: a stream
- * error affects the stream alone): it is logged, never passed to the connection. The stream is released at the end.
+ * (INTERNAL_ERROR; CANCEL for a call that was cancelled, the server's stop among them), never leaving it unanswered, and
+ * only then do Ktor's plugins hear of its end ([endForPlugins]). Whatever the call throws ends this stream only (section
+ * 5.4.2: a stream error affects the stream alone): it is logged, never passed to the connection. The stream is released at
+ * the end, once the plugins are done.
  */
 private suspend fun KuicksilverApplicationEngine.handleH2(
     r: H2ServerStream,
@@ -380,6 +382,8 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
     r.invokeOnFailure { job.cancel(CancellationException("HTTP/2 stream ${r.id} ended: ${it.message}", it)) }
     var answered = false
     var cancelled: CancellationException? = null
+    // the end of a call without an answer, for the plugins and the listener: run once its stream is reset
+    var endUnanswered: (suspend () -> Unit)? = null
     try {
         // RFC 9113 section 10.5.1, RFC 9110 section 5.4: a header section with more fields than the server processes gets
         // 431 before anything looks at it, as an HTTP/1.1 head over `http1 { maxFieldLines }` does; the stream ends, the
@@ -456,7 +460,13 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
             } finally {
                 runCatching { call.finish() }
                 answered = call.response.answered
-                events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_2_0, call, failure) }
+                val gone = callIsGone(failure)
+                val end: suspend () -> Unit = {
+                    call.endForPlugins(gone, pluginEndWait)
+                    events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_2_0, call, failure) }
+                }
+                // the reset of a call without an answer comes first, below: no plugin holds it up, as over HTTP/3
+                if (answered) end() else endUnanswered = end
             }
         }
     } catch (e: CancellationException) {
@@ -474,8 +484,15 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
         if (!answered && !r.failed) {
             runCatching { r.reset(if (cancelled != null) Http2ErrorCode.CANCEL else Http2ErrorCode.INTERNAL_ERROR) }
         }
-        val release = configuration.h2ReleaseForTest
-        releaseH2Stream(r.id, log, cancelled) { if (release == null) r.release() else release(r, cancelled) }
+        try {
+            // the reset cancelled the call (invokeOnFailure above), if nothing did before
+            endUnanswered?.let { withContext(NonCancellable + userDispatcher) { it() } }
+        } finally {
+            // only once the plugins are done: a stream counts toward the client's limit for as long as the server works for
+            // its call, also one the client reset (RFC 9113 section 10.5), as HTTP/3 counts it (holdStreamUntilHandled)
+            val release = configuration.h2ReleaseForTest
+            releaseH2Stream(r.id, log, cancelled) { if (release == null) r.release() else release(r, cancelled) }
+        }
     }
 }
 

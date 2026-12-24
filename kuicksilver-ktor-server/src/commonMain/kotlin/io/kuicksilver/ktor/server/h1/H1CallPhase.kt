@@ -14,6 +14,7 @@ import io.ktor.util.cio.ChannelIOException
 import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.util.pipeline.execute
 import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
+import io.kuicksilver.ktor.server.PluginEndResponse
 import io.kuicksilver.ktor.server.contentFailure
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -46,7 +47,7 @@ private val H1CallPhase = PipelinePhase("KuicksilverH1Call")
  * engine is stopping) is only logged too (a cancellation at debug) and ends the phase without throwing: past this phase
  * Ktor's last-resort handler would log it as an unhandled server error at ERROR (with its stack trace, per cancelled
  * request) and try a 500 on the dead stream. The engine's call sites go on with that failure after the pipeline
- * ([failureAfterPipeline]). The phase ends with `finish()`, so interceptors that someone else added to
+ * ([failureAfterPipeline]). The phase always ends with `finish()`, so interceptors that someone else added to
  * `EnginePipeline.Call` do not run for this engine's calls.
  */
 internal fun EnginePipeline.installH1CallHandling() {
@@ -55,6 +56,7 @@ internal fun EnginePipeline.installH1CallHandling() {
         val call =
             context as? H1Call ?: context as? io.kuicksilver.ktor.server.h2.H2Call
                 ?: context as? io.kuicksilver.ktor.server.h3.H3Call ?: return@intercept
+        (call.response as? PluginEndResponse)?.pluginsWait = true
         try {
             call.application.execute(call)
         } catch (thrown: Throwable) {
@@ -70,7 +72,6 @@ internal fun EnginePipeline.installH1CallHandling() {
                 // with it as its failure, and only then: a call answered before its cancellation is not failed by it
                 call.attributes.put(KeptCallFailureKey, error)
                 withContext(NonCancellable) { runCatching { logError(call, error) } }
-                finish()
                 return@intercept
             }
             when {
@@ -97,8 +98,11 @@ internal fun EnginePipeline.installH1CallHandling() {
                     if (committed) call.attributes.put(KeptCallFailureKey, error)
                 }
             }
+        } finally {
+            // also when the error response fails in turn: Ktor's last-resort handler takes that exception, and the pipeline
+            // would go on behind it with Ktor's own phase, which runs the application's pipeline again
+            finish()
         }
-        finish()
     }
 }
 
@@ -115,10 +119,11 @@ private fun ApplicationCall.ownFailureBefore(cause: Throwable): Throwable? {
 }
 
 /**
- * The routing call of [call], which Ktor's phase hands to `handleFailure`: Ktor keeps it under its `routingCallKey`,
- * internal to Kotlin callers, whose name is "RoutingHandler" in 3.6 (docs/ktor-internal-api.md).
+ * The routing call of [call], which Ktor's phase hands to `handleFailure`, and whose send pipeline has its route's
+ * interceptors: Ktor keeps it under its `routingCallKey`, internal to Kotlin callers, whose name is "RoutingHandler" in 3.6
+ * (docs/ktor-internal-api.md).
  */
-private fun routingCallOf(call: ApplicationCall): ApplicationCall? {
+internal fun routingCallOf(call: ApplicationCall): ApplicationCall? {
     val key = call.attributes.allKeys.firstOrNull { it.name == "RoutingHandler" } ?: return null
     @Suppress("UNCHECKED_CAST")
     return call.attributes.getOrNull(key as AttributeKey<Any>) as? ApplicationCall

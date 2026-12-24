@@ -20,6 +20,7 @@ import io.ktor.server.application.PipelineCall
 import io.ktor.server.engine.BaseApplicationCall
 import io.ktor.server.engine.BaseApplicationRequest
 import io.ktor.server.engine.BaseApplicationResponse
+import io.ktor.server.http.content.HttpStatusCodeContent
 import io.ktor.server.request.ApplicationReceivePipeline
 import io.ktor.server.request.RequestCookies
 import io.ktor.server.request.encodeParameters
@@ -40,6 +41,7 @@ import io.kuicksilver.ktor.server.ConnectUdpRequestKey
 import io.kuicksilver.ktor.server.ConnectUdpUpgrade
 import io.kuicksilver.ktor.server.EARLY_DATA_FIELD
 import io.kuicksilver.ktor.server.PeerCertificatesKey
+import io.kuicksilver.ktor.server.PluginEndResponse
 import io.kuicksilver.ktor.server.ReceivedEarlyKey
 import io.kuicksilver.ktor.server.RequestPriorityKey
 import io.kuicksilver.ktor.server.WebTransportRequestKey
@@ -257,7 +259,8 @@ internal open class H3Response(
     protected val h3: Http3ServerRequest,
     /** The engine's `Alt-Svc` value, read as the head goes out; null for none. */
     private val altSvc: () -> String? = { null },
-) : BaseApplicationResponse(call) {
+) : BaseApplicationResponse(call),
+    PluginEndResponse {
     protected var statusCode: HttpStatusCode = HttpStatusCode.OK
     protected val headersBuilder = HeadersBuilder()
     private var writer: Http3ResponseWriter? = null
@@ -267,6 +270,12 @@ internal open class H3Response(
      * own: when a call is over without one, the engine resets the stream (handleHttp3).
      */
     internal var answered: Boolean = false
+
+    override var pluginsWait: Boolean = false
+
+    override val headSent: Boolean get() = answered
+
+    override fun commitUnsent(status: HttpStatusCode) = if (isCommitted) status(status) else commitHeaders(HttpStatusCodeContent(status))
 
     /** The engine's `allowNonAsciiFieldValues`, set as the call is made. */
     internal var allowNonAsciiFieldValues: Boolean = true

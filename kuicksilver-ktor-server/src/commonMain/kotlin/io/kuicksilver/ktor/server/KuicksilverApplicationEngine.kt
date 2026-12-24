@@ -19,7 +19,9 @@ import io.ktor.server.engine.ConnectorType
 import io.ktor.server.engine.EngineConnectorConfig
 import io.ktor.server.engine.withPort
 import io.ktor.utils.io.ByteReadChannel
+import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.annotations.SecuritySensitive
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3Endpoint
@@ -34,7 +36,9 @@ import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicEndpointConfig
+import io.kuicksilver.tls.CipherSuites
 import io.kuicksilver.tls.ClientAuth
+import io.kuicksilver.tls.SessionTicketConfig
 import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsVersions
@@ -725,9 +729,15 @@ public class KuicksilverApplicationEngine(
     @Volatile
     private var serverJob: Job = Job()
 
+    /** How long the plugins may take to hear of the end of a call that ends without a response ([endForPlugins]); tests shorten it. */
+    @Volatile
+    internal var pluginEndWait: Duration = PLUGIN_END_WAIT
+
     init {
         // HTTP/1.1 calls: a body timeout answered 408, an unread body left to the connection (h1/H1CallPhase.kt)
         pipeline.installH1CallHandling()
+        // every plugin hears of a call's end once, also of one that ends without a response (PluginEnd.kt)
+        pipeline.markPluginEnds()
         serverJob = initServerJob()
         serverJob.invokeOnCompletion { cause ->
             cause?.let { stopRequest.completeExceptionally(cause) }
@@ -921,6 +931,22 @@ public class KuicksilverApplicationEngine(
                 @OptIn(ExperimentalKuicksilverApi::class)
                 if (t.keyExchangeGroups != io.kuicksilver.tls.KeyExchangeGroups.Default) {
                     throw TlsException.Config("tls { keyExchangeGroups } (kuicksilver.tls.keyExchangeGroups) does not apply to $c")
+                }
+                // the sslConnector serves the default suites and tickets and one certificate for every name, without a key log
+                @OptIn(DelicateKuicksilverApi::class)
+                val dropped =
+                    listOfNotNull(
+                        "cipherSuites".takeIf { t.cipherSuites.suites != CipherSuites.Default.suites },
+                        "sniSelector".takeIf { t.sniSelector != null },
+                        "sessionTickets".takeIf { !t.sessionTickets.isDefault() },
+                        "keylog".takeIf { t.keylog != null },
+                    )
+                if (dropped.isNotEmpty()) {
+                    throw TlsException.Config(
+                        "${dropped.joinToString(" and ") { "tls { $it }" }} ${if (dropped.size == 1) "does" else "do"} not apply to $c: " +
+                            "Ktor's sslConnector has no such setting; serve that port with tlsConnector { tls { } }, or move the " +
+                            "setting into the tlsConnector { tls { } } of the port it is for",
+                    )
                 }
                 // Ktor's sslConnector has no stapled OCSP response and no gateway exemption: tlsConnector { } has both. A gateway
                 // exemption for the cleartext deployment port (no identity) is accepted next to it and stays on that port: the
@@ -1241,3 +1267,8 @@ internal val KTOR_ARTIFACTS: List<Pair<String, kotlin.reflect.KClass<*>>> =
 
 /** As many as plain `Dispatchers.IO` has ([KuicksilverApplicationEngine.engineDispatcher]). */
 private const val ENGINE_THREADS = 64
+
+/** Whether this is what a connector without `tls { sessionTickets }` runs with, written out or not. */
+@OptIn(InternalKuicksilverApi::class)
+private fun SessionTicketConfig.isDefault(): Boolean =
+    SessionTicketConfig.Default.let { !explicitKeys && rotateEvery == it.rotateEvery && ticketLifetime == it.ticketLifetime }
