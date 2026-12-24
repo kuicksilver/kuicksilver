@@ -88,7 +88,7 @@ private suspend fun TlsConfig.verifyChainForReuse(
             val err = Ksl.ctxVerifyChainPath(lease.ctx.handle, ders, reference.value, nowSeconds() + resumptionClockSkewForTest, path)
             if (err != 0) {
                 return VerifyResult.Rejected(
-                    verifyReasonOf(if (err > 0) err else 0, 0, chain) ?: VerifyReason.Custom("the chain did not verify ($err)"),
+                    verifyReasonOf(if (err > 0) err else 0, chain) ?: VerifyReason.Custom("the chain did not verify ($err)"),
                 )
             }
             return Verification(this).pinCheck(path.map(::Certificate))

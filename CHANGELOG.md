@@ -551,6 +551,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   tries that network once more, and a socket lost while there was no network, or before the first one was known, is
   replaced on the next network, also when the same one returns. The connection stayed on the dead socket until its idle
   timeout.
+- TLS: a `CompressedCertificate` that does not decompress, or announces more than the certificate list may hold, is a
+  `TlsException.Protocol` with OpenSSL's code and text, for the alert RFC 8879 section 4 asks for, `bad_certificate`. It was
+  reported as `TlsException.Verify(BadSignature)`, though no certificate had been read and no signature checked; a server
+  certificate that does not parse was too, and is `VerifyReason.BadEncoding` now, as documented.
 - TLS over TCP: a peer whose certificate is refused once the handshake completed (a pin over a CA OpenSSL verifies, a
   client CA reloaded meanwhile) gets the certificate's alert, `bad_certificate` (42) for a pin, as over QUIC and during the
   handshake (RFC 9846 section 6.2), or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose

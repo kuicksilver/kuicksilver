@@ -158,7 +158,7 @@ internal class KslContext private constructor(
                 val path = ArrayList<ByteArray>()
                 val err = Ksl.ctxVerifyChainPath(lease.ctx.handle, presented.map { it.encoded }, null, 0, path)
                 if (err != 0) {
-                    return verifyReasonOf(if (err > 0) err else 0, 0, presented)
+                    return verifyReasonOf(if (err > 0) err else 0, presented)
                         ?: VerifyReason.Custom("the client certificate does not pass the reloaded CA bundle")
                 }
                 // pins (CA scope too) hold on the path built under the new bundle, not on the one of the handshake
@@ -662,15 +662,16 @@ internal fun useTicketKeys(
     }
 }
 
-/** Maps a `ksl` failure to the TLS exception model and the alert to send (RFC 9846 section 6.2). */
-
-/** The [VerifyReason] of an X509_V_ERR_* code (null for 0), or, without one, of the TLS alert [code] the failure carries. */
+/** The [VerifyReason] of an X509_V_ERR_* code; null for 0, no verdict on a certificate. */
 internal fun verifyReasonOf(
     x509: Int,
-    code: Int,
     presented: List<Certificate>,
 ): VerifyReason? =
     when (x509) {
+        0 -> {
+            null
+        }
+
         62, 64 -> {
             VerifyReason.HostnameMismatch(
                 "",
@@ -732,20 +733,18 @@ internal fun verifyReasonOf(
         }
 
         else -> {
-            when {
-                x509 != 0 -> VerifyReason.Custom("X509 verification error $x509")
-                code == 42 -> VerifyReason.BadSignature
-                code == 43 -> VerifyReason.InvalidPurpose
-                code == 44 -> VerifyReason.Revoked
-                code == 45 -> VerifyReason.Expired
-                code == 48 -> VerifyReason.UnknownIssuer
-                else -> null
-            }
+            VerifyReason.Custom("X509 verification error $x509")
         }
     }
 
 /** OpenSSL's library number of the SSL routines (`ERR_LIB_SSL`), the high half of a packed code. */
 internal const val ERR_LIB_SSL = 20
+
+/**
+ * The code libssl fails a client's handshake with when a certificate of the server's message does not parse (statem_clnt.c
+ * `tls_process_server_certificate`): `ERR_LIB_SSL` with `ERR_R_ASN1_LIB`. A server answers such a message with decode_error.
+ */
+private const val CERTIFICATE_UNPARSABLE = (ERR_LIB_SSL shl 16) or 13
 
 /**
  * What an OpenSSL failure of the record layer usually means, said in the message after OpenSSL's own text, or null: these
@@ -771,12 +770,20 @@ internal fun tlsFailureHint(packed: Int?): String? {
     }
 }
 
+/**
+ * Maps a `ksl` failure to the TLS exception model and the alert to send (RFC 9846 section 6.2). A [TlsException.Verify] only
+ * for a verdict on a certificate: an X509 error, or a certificate that does not parse. The alert alone says nothing about
+ * one: a CompressedCertificate that does not decompress is answered with bad_certificate too (RFC 8879 section 4), before any
+ * certificate was read, and stays the protocol error OpenSSL named.
+ */
 internal fun KslException.Internal.toTlsFailure(presented: List<Certificate>): Pair<TlsException, Int?> {
     val received = alert and 0x100 != 0
     val code = alert and 0xff
     val x509 = alert ushr 16 // X509_V_ERR_* of a local verification failure
     if (received && code != 0) return TlsException.AlertReceived(code, alertName(code)) to null
-    val reason: VerifyReason? = verifyReasonOf(x509, code, presented)
+    val reason: VerifyReason? =
+        verifyReasonOf(x509, presented)
+            ?: if (code == 42 && !isKsl && packed == CERTIFICATE_UNPARSABLE) VerifyReason.BadEncoding else null
     return if (reason != null &&
         !received
     ) {
