@@ -443,6 +443,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   not counted, as over HTTP/2; credit the client raises once it is spent is progress.
 - Ktor server, WebSockets over HTTP/3: a client whose side of the stream ended while the server's close waited for it is
   not sent a STOP_SENDING any more, however it ended. When the stream's input was cancelled meanwhile, one went out.
+- Ktor server: response content that somebody else cancels just as the response reads it is content that failed, over
+  every protocol. Once all of the declared length was sent the response is complete, as with any other failure; it ended
+  as if the call had been cancelled.
 - Ktor server, HTTP/3: `respondBytesWriter`, `respondOutputStream` and other written content do not run for a response
   without content (to HEAD, a 204, a 304), as over HTTP/1.1 and HTTP/2: the response ends after its head.
 - Ktor server, HTTP/3 and HTTP/1.1: the memory a `respondBytes` holds besides the application's array is bounded: the

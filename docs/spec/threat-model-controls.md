@@ -628,10 +628,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-22"></a>3.22 HTTP/1.1 server resource exhaustion (slowloris on both sides, oversized heads) and accept failures
 
-<details><summary>23 controls in 11 test classes</summary>
+<details><summary>24 controls in 11 test classes</summary>
 
 - `BodyReadChannelTest`: `negative_aFailureBetweenTheReadsIsNoEnd`
-- `FailedContentTest`: `negative_aCancelledCallEndsTheCopyWithItsCancellation`, `negative_aFailureBetweenTheReadsIsNoEnd`
+- `FailedContentTest`: `negative_aCancellationBetweenTheReadsIsAFailedChannels`, `negative_aCancelledCallEndsTheCopyWithItsCancellation`, `negative_aFailureBetweenTheReadsIsNoEnd`
 - `H1CancelledBodyCopyTest`: `negative_aResponsesContentCutByItsCallsCancellationFailsTheResponseChannel`
 - `H1CloseUnderWriteTest`: `negative_theSocketClosesOnlyAfterTheResponseWriterStopped`
 - `H1PipelineFailedResponseTest`: `negative_aResponseCutAfterItsFirstBytesEndsTheConnectionWithItsFailure`

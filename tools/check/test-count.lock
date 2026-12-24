@@ -4675,8 +4675,10 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ConnectionHand
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ConnectionHandOverTest.aLaunchOnALiveScopeRunsTheBlock
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ConnectionHandOverTest.aResultInTimeIsReturnedNotReleased
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ConnectionHandOverTest.aResultMadeAsTheDeadlineFiresIsReleased
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.FailedContentTest.negative_aCancellationBetweenTheReadsIsAFailedChannels
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.FailedContentTest.negative_aCancelledCallEndsTheCopyWithItsCancellation
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.FailedContentTest.negative_aFailureBetweenTheReadsIsNoEnd
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.FailedContentTest.negative_contentCancelledAfterItsWholeLengthIsAWholeResponse
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2AltSvcTest.negative_frameRefreshedAfterTheIntervalAndOnAChange
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2AltSvcTest.negative_unsentFrameIsSentOnTheNextStream
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.H2StreamReleaseTest.aReleaseThatReturnsLogsNothing
