@@ -118,7 +118,7 @@ class ClientEarlyDataAddressTest {
                     repeat(2) { assertEquals("ok", c.get("https://$name:$port/").bodyAsText()) } // the ticket arrives meanwhile
                 }
                 // ::1 raced once, then known to be silent; without a source it goes first or last, as the answers come
-                if (source(loopback6) == null) tried.removeAll { it == "::1" } else assertEquals("::1", tried.removeFirst())
+                if (source(loopback6) == null) tried.removeAll { it == "::1" } else assertEquals("::1", tried.removeAt(0))
                 assertEquals(names.map { "127.0.0.1" }, tried)
                 assertEquals(names.size, c.pool.ticketsForTest(), "tickets to resume with")
                 c.pool.dropConnectionsForTest().forEach { it.close() }

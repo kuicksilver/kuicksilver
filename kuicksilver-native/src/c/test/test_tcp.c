@@ -1892,9 +1892,9 @@ static void test_key_update_before_record_limit(void) {
 }
 
 static int record_limit_near(ksl_ssl *s) {
-    uint8_t near = 0xff;
+    uint8_t is_near = 0xff; /* not "near": a macro of windows.h */
     size_t len = 0;
-    return ksl_ssl_get(s, KSL_GET_RECORD_LIMIT_NEAR, &near, 1, &len) == KSL_OK && len == 1 ? near : -1;
+    return ksl_ssl_get(s, KSL_GET_RECORD_LIMIT_NEAR, &is_near, 1, &len) == KSL_OK && len == 1 ? is_near : -1;
 }
 static void test_record_limit_near(void) {
     SECTION("tcp_record_limit_near");

@@ -1645,9 +1645,16 @@ class ConnectUdpTest {
                         UdpProxyConfig(targetFilter = UdpTargetFilter.AllowAll, socketFactory = { a -> SelfCancellingIo(f(a), sending) })
                     }
                 rig.use { r ->
-                    val tunnel = r.pair.client.connectUdp(template, "192.0.2.50", 5000)
-                    if (sending) tunnel.send("x".encodeToByteArray())
-                    val e = assertFailsWith<Exception> { withTimeout(10.seconds) { tunnel.stream.capsules.collect { } } }
+                    val e =
+                        assertFailsWith<Exception> {
+                            withTimeout(10.seconds) {
+                                // fails itself when the reset overtakes the 200 (RFC 9000 section 3.2: a receiver may drop
+                                // what came before a RESET_STREAM)
+                                val tunnel = r.pair.client.connectUdp(template, "192.0.2.50", 5000)
+                                if (sending) tunnel.send("x".encodeToByteArray())
+                                tunnel.stream.capsules.collect { }
+                            }
+                        }
                     assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "sending=$sending")
                     withTimeout(10.seconds) { r.proxy.activeTunnels.first { it == 0 } }
                     withTimeout(10.seconds) { r.socketsClosed.receive() }

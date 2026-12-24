@@ -46,6 +46,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -113,7 +114,17 @@ class TunnelCloseBoundTest {
                 pair.quic.net.deliver(echoAt, r.proxySocket(1), payload)
                 withTimeout(10.seconds) { impl.changes.first { impl.fromTargets.load() + impl.clientBusy.load() > before } }
             }
-            if (idle) clock += 1.minutes else stream.output.flushAndClose()
+            if (idle) {
+                // again and again: the tunnel's idle timer may start only after a first step
+                withTimeout(20.seconds) {
+                    while (r.proxy.activeTunnels.value != 0) {
+                        clock += 1.minutes
+                        delay(10.milliseconds)
+                    }
+                }
+            } else {
+                stream.output.flushAndClose()
+            }
             ended(r, stream)
         }
     }
@@ -142,7 +153,13 @@ class TunnelCloseBoundTest {
         h3Test {
             for (n in listOf(24, 40)) {
                 proxyTunnelEnded(n, idle = false, closeTimeout = 1.minutes) { r, stream ->
-                    assertEquals(n * capsuleSize, withTimeout(10.seconds) { stream.input.readAllBytes() }.size)
+                    // a proxy slower than its target drops what its full queue cannot take
+                    val sent =
+                        r.proxy.impl.fromTargets
+                            .load()
+                            .toInt()
+                    assertTrue(sent * capsuleSize > 1 shl 20, "more than the stream's writer holds: $sent of $n")
+                    assertEquals(sent * capsuleSize, withTimeout(10.seconds) { stream.input.readAllBytes() }.size)
                     withTimeout(10.seconds) { r.proxy.activeTunnels.first { it == 0 } }
                 }
             }

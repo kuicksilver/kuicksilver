@@ -79,7 +79,8 @@ class ResponseStatusTest {
                     val call = async { runCatching { client.connect(connectReq(), "unknown") } }
                     val st = withTimeout(5.seconds) { s.acceptBidi() }
                     st.output.writeFully(raw.headers(st.id, listOf(":status" to sent, "x" to "y")))
-                    st.output.flush()
+                    // the client that has the head may stop the stream before this returns
+                    runCatching { st.output.flush() }
                     val e = assertIs<Http3Exception.ConnectRejected>(withTimeout(5.seconds) { call.await() }.exceptionOrNull())
                     assertEquals(500, e.status)
                     assertEquals("y", e.headers["x"])
