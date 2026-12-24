@@ -44,6 +44,7 @@ import io.kuicksilver.ktor.server.h1.H1Call
 import io.kuicksilver.ktor.server.h1.H1Connection
 import io.kuicksilver.ktor.server.h1.H1RequestScope
 import io.kuicksilver.ktor.server.h1.NEW_CONNECTION_FIRST_BYTE
+import io.kuicksilver.ktor.server.h1.endedByItself
 import io.kuicksilver.ktor.server.h1.failureAfterPipeline
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.h1.keptCallFailure
@@ -892,7 +893,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                 // a call cancelled under its handler takes no answer (the call phase logged its failure)
                 if (error !== call.keptCallFailure()) handleFailure(call, error)
             } finally {
-                call.endForPlugins(callIsGone(failure), pluginEndWait)
+                call.endForPlugins(!call.endedByItself(failure) && callIsGone(failure), pluginEndWait)
                 events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_1_1, call, failure) }
                 call.release()
             }

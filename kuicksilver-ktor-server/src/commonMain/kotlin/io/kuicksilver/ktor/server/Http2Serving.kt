@@ -35,9 +35,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -462,11 +462,7 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
                 val gone = callIsGone(failure)
                 // the reset of a call without an answer comes first, as over HTTP/3: neither a plugin nor what the
                 // application launched in the call (which the reset cancels) holds it up
-                if (!answered && !r.failed) {
-                    runCatching {
-                        r.reset(if (currentCoroutineContext().isActive) Http2ErrorCode.INTERNAL_ERROR else Http2ErrorCode.CANCEL)
-                    }
-                }
+                if (!answered && !r.failed) runCatching { r.reset(unansweredCode()) }
                 call.endForPlugins(gone, pluginEndWait)
                 events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_2_0, call, failure) }
             }
@@ -479,10 +475,7 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
         log.debug("HTTP/2 stream ${r.id} failed: $e")
     } finally {
         // a call that failed after its response was committed cannot get the 500 any more: the stream is reset, above, or here
-        // when the call never ran, unless it already ended (section 5.4.2). INTERNAL_ERROR for a failure; CANCEL for a call that was cancelled (the server
-        // stopping past its grace period, a call the application cancelled): the request is abandoned on purpose, "the
-        // stream is no longer needed" (section 7), as HTTP/3 resets such a request with H3_REQUEST_CANCELLED, which CANCEL
-        // maps to (RFC 9114 appendix A.4.1)
+        // when the call never ran, unless it already ended (section 5.4.2); the code as in [unansweredCode]
         if (!answered && !r.failed) {
             runCatching { r.reset(if (cancelled != null) Http2ErrorCode.CANCEL else Http2ErrorCode.INTERNAL_ERROR) }
         }
@@ -491,6 +484,25 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
         val release = configuration.h2ReleaseForTest
         releaseH2Stream(r.id, log, cancelled) { if (release == null) r.release() else release(r, cancelled) }
     }
+}
+
+/**
+ * The code that resets the stream of a call without an answer, asked in the call's coroutine: INTERNAL_ERROR for a failure,
+ * also one of a coroutine the application launched in the call, which cancels it; CANCEL for a call that was cancelled (the
+ * server stopping past its grace period, the application): the request is abandoned on purpose, "the stream is no longer
+ * needed" (RFC 9113 section 7), as HTTP/3 resets such a request with H3_REQUEST_CANCELLED, which CANCEL maps to (RFC 9114
+ * appendix A.4.1).
+ */
+private suspend fun unansweredCode(): Http2ErrorCode {
+    val cancellation =
+        try {
+            currentCoroutineContext().ensureActive()
+            return Http2ErrorCode.INTERNAL_ERROR
+        } catch (e: CancellationException) {
+            e
+        }
+    val cause = cancellation.cause
+    return if (cause == null || cause is CancellationException) Http2ErrorCode.CANCEL else Http2ErrorCode.INTERNAL_ERROR
 }
 
 /**

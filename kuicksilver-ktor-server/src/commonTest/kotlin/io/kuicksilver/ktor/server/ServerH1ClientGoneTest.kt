@@ -4,7 +4,9 @@
 
 package io.kuicksilver.ktor.server
 
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpProtocolVersion
+import io.ktor.http.content.ByteArrayContent
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.Socket
@@ -16,6 +18,7 @@ import io.ktor.server.application.install
 import io.ktor.server.engine.connector
 import io.ktor.server.http.HttpRequestLifecycle
 import io.ktor.server.request.receiveText
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
@@ -40,6 +43,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.update
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -75,12 +79,17 @@ class ServerH1ClientGoneTest {
     private class Ended : KuicksilverServerEventListener() {
         val cause = CompletableDeferred<Throwable?>()
 
+        /** The status the call ended with; set before [cause]. */
+        @Volatile var status: Int? = null
+
         override fun requestEnded(
             protocol: HttpProtocolVersion,
             call: ApplicationCall,
             cause: Throwable?,
         ) {
-            if (call.request.local.uri != "/ok") this.cause.complete(cause)
+            if (call.request.local.uri == "/ok") return
+            status = call.response.status()?.value
+            this.cause.complete(cause)
         }
     }
 
@@ -376,6 +385,42 @@ class ServerH1ClientGoneTest {
                 }
             assertTrue(causes.first() is kotlinx.io.IOException, "$causes")
             assertTrue(causes.any { it.message == "upstream gone" }, "$causes")
+        }
+
+    /**
+     * A response the engine refused before its head (a Content-Length its content does not have), and then the client leaves
+     * while the application cleans up: the call ends with that failure, and as 500, not as one whose client left (499).
+     */
+    @Test fun negative_aResponseRefusedBeforeItsHeadEndsAsAFailedCallNotAsAGoneClient() =
+        serverTest {
+            val ended = Ended()
+            val refused = CompletableDeferred<Unit>()
+            server(tls = false, ended, {
+                routing {
+                    get("/refused") {
+                        call.response.header(HttpHeaders.ContentLength, "5")
+                        try {
+                            call.respond(ByteArrayContent(ByteArray(3)))
+                        } finally {
+                            refused.complete(Unit)
+                            awaitCancellation() // a cleanup that suspends: it ends with the call's cancellation
+                        }
+                    }
+                }
+            }) { port ->
+                val c = Conn.open(port, tls = false)
+                try {
+                    c.send("GET /refused HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                    withTimeout(10.seconds) { refused.await() }
+                    c.reset()
+                    val cause = assertNotNull(withTimeout(10.seconds) { ended.cause.await() }, "no cause")
+                    val causes = generateSequence(cause) { it.cause }.toList()
+                    assertTrue(causes.none { it is CancellationException }, "$causes")
+                    assertEquals(500, ended.status, "$causes")
+                } finally {
+                    c.close()
+                }
+            }
         }
 
     /** The same when the cancellation meets the application as it cleans up after the failed response. */
