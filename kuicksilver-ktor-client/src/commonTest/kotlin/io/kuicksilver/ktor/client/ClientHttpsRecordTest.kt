@@ -15,6 +15,7 @@ import io.ktor.server.routing.routing
 import io.ktor.util.date.getTimeMillis
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.ktor.client.dns.SvcbRecord
+import io.kuicksilver.ktor.client.dns.SvcbTestEncoder
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicEndpointConfig
@@ -22,6 +23,7 @@ import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -184,7 +186,10 @@ class ClientHttpsRecordTest {
                         expert { raceHeadStart = RaceHeadStart.NoRace }
                         // answers are cached only where a network change can be seen
                     }
-                    network { networkId = { "wifi" } }
+                    network {
+                        networkId = { "wifi" }
+                        httpsRecordWait = 1.seconds // the second request takes the kept answer on a busy host too
+                    }
                 }).use { c ->
                     val engine = c.engine as KuicksilverEngine
                     val settled = CompletableDeferred<String>()
@@ -220,6 +225,48 @@ class ClientHttpsRecordTest {
                     assertEquals(HttpProtocolVersion.HTTP_1_1, r.version)
                     assertEquals(FallbackReason.NoAlternative, r.kuicksilverDiagnostics?.fallback)
                     assertTrue(asked.isCompleted, "the source was not asked")
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /** One family's address is enough (RFC 8305 section 3): the extra wait starts though the other lookup stalls. */
+    @Test fun negative_aStalledAddressFamilyDoesNotDelayBeyondExtraWait() =
+        h3Test {
+            val (server, port) = h1h3()
+            try {
+                client(HttpsRecordsForTest { awaitCancellation() }, more = {
+                    connectTimeout = 300.seconds
+                    tls { ech { fromHttpsRecords = false } }
+                    familyResolverForTest = { _, v6 -> if (v6) awaitCancellation() else listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), 0)) }
+                }).use { c ->
+                    // far from the 300 s the stalled lookup would take of the call
+                    val r = withTimeout(30.seconds) { c.get("https://server.test:$port/") }
+                    assertEquals(HttpProtocolVersion.HTTP_1_1, r.version)
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    /** Addresses the HTTPS answer carried are used while the system's lookup of the same name is still out (RFC 9460 section 5). */
+    @Test fun negative_carriedAddressesAreUsedWhileTheLookupIsOut() =
+        h3Test {
+            val (server, port) = h1h3()
+            try {
+                val name = "_$port._https.server.test"
+                val source =
+                    HttpsRecordSource.Exchange {
+                        val svcb = SvcbTestEncoder.rr(name, 65, 300, SvcbTestEncoder.encode(record(name, 1, "server.test", "h2")))
+                        SvcbTestEncoder.response(name, listOf(svcb, SvcbTestEncoder.rr("server.test", 1, 300, byteArrayOf(127, 0, 0, 1))))
+                    }
+                client(source, more = {
+                    connectTimeout = 300.seconds
+                    familyResolverForTest = { _, _ -> awaitCancellation() }
+                }).use { c ->
+                    val r = withTimeout(30.seconds) { c.get("https://server.test:$port/") }
+                    assertEquals("ok", r.bodyAsText())
                 }
             } finally {
                 server.stopSuspend(0, 0)
@@ -555,7 +602,13 @@ class ClientHttpsRecordTest {
         }
 
     /** A network source that fails leaves the engine blind to network changes: the cache is dropped and no longer kept. */
-    @Test fun negative_failedNetworkSourceStopsCaching() =
+    @Test fun negative_failedNetworkSourceStopsCaching() = sourceEnds { throw kotlinx.io.IOException("no more network callbacks") }
+
+    /** A source that ends with a cancellation of its own (a `callbackFlow`'s `cancel`, a timeout inside it) has ended too. */
+    @Test fun negative_aNetworkSourceThatCancelsItselfStopsCaching() = sourceEnds { throw CancellationException("API Error") }
+
+    /** [end]: how the source ends after its first network. */
+    private fun sourceEnds(end: () -> Nothing) =
         clientTest {
             val (server, port) =
                 testServer(configure = {
@@ -572,7 +625,7 @@ class ClientHttpsRecordTest {
                     kotlinx.coroutines.flow.flow<Any?> {
                         emit("wifi")
                         fail.await()
-                        throw kotlinx.io.IOException("no more network callbacks")
+                        end()
                     }
                 client(records.source, more = { http3 { migration = following(networks) } }).use { c ->
                     val engine = c.engine as KuicksilverEngine
@@ -581,13 +634,29 @@ class ClientHttpsRecordTest {
                     c.get("https://server.test:$port/")
                     assertEquals(1, records.asked.size, "cached: ${records.asked}")
                     fail.complete(Unit)
-                    engine.followedNetworkUpdates.first { it >= 2 }
+                    withTimeout(10.seconds) { engine.followedNetworkUpdates.first { it >= 2 } }
                     c.get("https://server.test:$port/")
                     c.get("https://server.test:$port/")
                     assertEquals(3, records.asked.size, "no cache any more: ${records.asked}")
                 }
             } finally {
                 server.stopSuspend(0, 0)
+            }
+        }
+
+    /** A store whose write ends with a cancellation of its own does not end the following: the next network is seen. */
+    @Test fun negative_aStoreThatCancelsItselfDoesNotEndTheFollowing() =
+        clientTest {
+            val networks = kotlinx.coroutines.flow.MutableStateFlow<Any?>("wifi")
+            testClient(Http3Discovery.Auto, engine = { http3 { migration = following(networks) } }).use { c ->
+                val engine = c.engine as KuicksilverEngine
+                engine.followedNetworkUpdates.first { it >= 1 }
+                engine.networkClearsForTest = { throw CancellationException("the store's own") }
+                networks.value = "cellular"
+                withTimeout(10.seconds) { engine.followedNetworkUpdates.first { it >= 2 } }
+                engine.networkClearsForTest = null
+                networks.value = "ethernet"
+                withTimeout(10.seconds) { engine.followedNetworkUpdates.first { it >= 3 } }
             }
         }
 

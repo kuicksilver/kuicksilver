@@ -205,6 +205,45 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor server: a response to an HTTP/1.0 request says `Connection: keep-alive` whenever the connection goes on after it: also
   the 500 that replaces a final 1xx, a response with a `Connection` field of the application's, and one to a request that
   lists `keep-alive` among other options (RFC 9112 section 9.3).
+- Ktor client: `FamilyDns.lookup(host)` returns the addresses of one family when the other family's lookup ends with a
+  `CancellationException` of its own (a timeout inside it), and fails with an `IOException` when both do. It failed with that
+  cancellation.
+- Ktor client: a new HTTP/3 connection no longer waits `happyEyeballsDelay` (250 ms) for an address the host has no route to,
+  as an IPv6 address on a host without IPv6 whose answer came first; the next address is tried at once.
+- Ktor client with `http3 { migration }`: an HTTP/3 connection whose socket goes just as the first network becomes known is
+  moved to a new socket with the calls it carries. The pool could end it while the migrator was replacing the socket.
+- Ktor client: `Http3ConnectionMigration.networks` that ends with a `CancellationException` of its own (a `callbackFlow` that
+  calls `cancel(...)`) counts as a source that failed: it is logged, and the client keeps no HTTPS records any more. A hook
+  whose `start` throws one is logged too.
+- Ktor client with `network { httpsRecords }`: a request that an open connection of its origin can take waits for the HTTPS
+  records `httpsRecordWait` (50 ms) at most, and not at all when the records or `Alt-Svc` led to an open HTTP/3 connection. With ECH from the records (the default) or a protected source, every request waited for the lookup, up to
+  the connect timeout, and a protected lookup that failed also failed requests beside a healthy connection. A new connection
+  still waits for the records.
+- Ktor client with `network { httpsRecords }`: a resolver that answers for one address family and drops the other family's
+  queries and the HTTPS ones no longer holds an `http` request, or an `https` one without ECH from the records, until the
+  connect timeout; it goes on `httpsRecordWait` after the first family's addresses.
+- Ktor client: A and AAAA records that come with an HTTPS record (`HttpsRecordSource.Exchange`) are used at once. While the
+  system's lookup of the same name was still out, or had failed, the request waited for it or failed with it.
+- Name lookups through the system's resolver (`HttpClient(Kuicksilver)` and the engine's proxies): one that still waits for
+  a thread when its last request gave up never runs, so names nobody waits for hold up no other. On the JVM a kept answer
+  also ages while the host sleeps.
+- Ktor client: after a network change the engine sees (`network { networkId }`, or the networks `http3 { migration }`
+  follows) new requests go on new TCP connections. Idle HTTP/1.1 and HTTP/2 connections are closed, those in use finish
+  their calls and are not reused, and no request waits for a connect that began on the old network. Before, requests went
+  on the old network's connections and waited for the socket timeout, one connection after another. A pooled HTTP/1.1
+  connection that stays silent for a whole socket timeout now takes the route's other idle connections with it.
+- Ktor client: a request that an HTTPS record sends to one endpoint of an origin no longer waits for, or fails with, another
+  request's connect to a different endpoint of it.
+- Ktor client: when `pool { maxConnections }` is reached, the connection idle for longest is closed to make room whether it
+  carries HTTP/1.1 or HTTP/2. Idle HTTP/2 connections kept their slots for `idleTimeout`, and requests to a new origin
+  failed with `ConnectTimeoutException` meanwhile. With thousands of routes waiting, a freed connection no longer costs a
+  search of all of them.
+- Ktor client: a connection idle for longer than `pool { idleTimeout }` is not handed out, also when the engine's cleanup
+  runs late, as after an app was suspended; and the one repeat of an idempotent request whose pooled connection turned out
+  closed goes on a new connection, not on another that has been idle as long.
+- Ktor client: the time a device sleeps counts toward `pool { idleTimeout }` and `maxConnectionLifetime` on the JVM too, and
+  toward the 10 s of quiet after which an HTTP/2 connection is checked with a PING before it takes a request, on every
+  platform. A laptop that woke up used connections its servers had closed hours before.
 - Ktor client: with `http3 { earlyData { enabled } }` a resumed HTTP/3 connection no longer goes to an address that never
   answered. The first address of the name (IPv6 as a rule) could send 0-RTT and won the address race before the server had
   said anything, so on a host whose IPv6 leads nowhere every request after a reconnect waited for the connect timeout and

@@ -42,6 +42,7 @@ import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.TimeoutKind
+import io.kuicksilver.quic.activeSocketLost
 import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -54,6 +55,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -119,6 +121,7 @@ class ClientMigrationTest {
     /** Every line of the engine's logger, with the message of its cause. */
     private class Lines : KuicksilverLogger {
         val lines = AtomicReference(emptyList<Pair<LogLevel, String>>())
+        val each = Channel<Pair<LogLevel, String>>(Channel.UNLIMITED)
 
         override fun isEnabled(level: LogLevel): Boolean = true
 
@@ -127,7 +130,9 @@ class ClientMigrationTest {
             message: String,
             cause: Throwable?,
         ) {
-            lines.update { it + (level to "$message ${cause?.message}") }
+            val line = level to "$message ${cause?.message}"
+            lines.update { it + line }
+            each.trySend(line)
         }
     }
 
@@ -706,6 +711,59 @@ class ClientMigrationTest {
             }
         }
 
+    /**
+     * The socket goes in the very moment the first network is known: the migrator has a network to replace it on, so it does,
+     * and the connection stays with the call it carries. The hook's first reader of the migrator's network runs inside the
+     * step that sets it, before anyone else hears of it, and returns once the socket is gone.
+     */
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+    @Test
+    fun aSocketLostAsTheFirstNetworkComesIsReplaced() =
+        h3Test {
+            val g = Gates()
+            val (server, port) = server(g)
+            val cut = CompletableDeferred<CuttableIo>()
+            val nets = Networks().also { it.current.value = null }
+            val heard = Heard()
+            val lost = CompletableDeferred<Boolean>()
+            val hook =
+                Http3ConnectionMigration { conn, scope ->
+                    nets.hook.start(conn, scope).also { m ->
+                        scope.launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+                            m.network.first { it != null }
+                            cut.getCompleted().take()
+                            val by =
+                                kotlin.time.TimeSource.Monotonic
+                                    .markNow() + 10.seconds
+                            while (!conn.activeSocketLost() && by.hasNotPassedNow()) continue
+                            lost.complete(conn.activeSocketLost())
+                        }
+                    }
+                }
+            try {
+                client(cut, heard, hook, stall = null).use { c ->
+                    coroutineScope {
+                        val held = async { c.get("https://127.0.0.1:$port/hold").bodyAsText() }
+                        withTimeout(10.seconds) { g.held.await() }
+                        assertIs<MigrationEvent.NetworkLost>(withTimeout(10.seconds) { heard.migrations.receive() }.second)
+                        val conn = engineOf(c).h3.connectionsForTest().single()
+                        nets.current.value = 1
+                        assertTrue(withTimeout(20.seconds) { lost.await() }, "the socket is gone")
+                        val m = assertIs<MigrationEvent.Migrated<*>>(withTimeout(10.seconds) { heard.migrations.receive() }.second)
+                        assertEquals(1 to 1, m.old to m.new)
+                        g.release.complete(Unit)
+                        assertEquals("HTTP/3", withTimeout(10.seconds) { held.await() })
+                        assertTrue(heard.fallbacks.tryReceive().isFailure, "no fallback")
+                        assertEquals("HTTP/3", c.get("https://127.0.0.1:$port/small").bodyAsText())
+                        assertSame(conn, engineOf(c).h3.connectionsForTest().single(), "the same connection")
+                    }
+                }
+            } finally {
+                g.release.complete(Unit)
+                server.stop(100, 500)
+            }
+        }
+
     /** A call held open on a connection that follows network 1 as its socket goes; it finishes after [block]. */
     private fun lostSocket(
         nets: Networks = Networks(),
@@ -754,7 +812,15 @@ class ClientMigrationTest {
             }
         }
 
-    @Test fun throwingHookLeavesConnectionAlone() =
+    @Test fun throwingHookLeavesConnectionAlone() = hookThatThrows { error("no network source") }
+
+    /** A hook that gives up by a cancellation of its own (a timeout inside it) is told as any other failure. */
+    @Test fun negative_aHookThatCancelsItselfIsReported() =
+        hookThatThrows {
+            throw kotlinx.coroutines.CancellationException("no network source")
+        }
+
+    private fun hookThatThrows(hook: () -> Nothing) =
         h3Test {
             val g = Gates()
             val (server, port) = server(g)
@@ -763,11 +829,14 @@ class ClientMigrationTest {
             try {
                 testClient(Http3Discovery.H3Only, engine = {
                     observability { logger = log }
-                    http3 { migration = Http3ConnectionMigration { _, _ -> error("no network source") } }
+                    http3 { migration = Http3ConnectionMigration { _, _ -> hook() } }
                 }).use { c ->
                     assertEquals("HTTP/3", c.get("https://127.0.0.1:$port/small").bodyAsText())
                     withTimeout(10.seconds) {
-                        while (log.lines.load().none { (level, line) -> level == LogLevel.Info && "no network source" in line }) delay(10)
+                        while (true) {
+                            val (level, line) = log.each.receive()
+                            if (level == LogLevel.Info && "no network source" in line) break
+                        }
                     }
                     assertEquals("HTTP/3", c.get("https://127.0.0.1:$port/small").bodyAsText())
                 }

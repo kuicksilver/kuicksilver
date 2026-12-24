@@ -5,7 +5,9 @@
 package io.kuicksilver.ktor.network
 
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.native.SpinLock
 import io.kuicksilver.tls.KslNet
+import io.kuicksilver.tls.bootNanos
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -14,17 +16,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
 import kotlin.concurrent.Volatile
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /**
  * The addresses of a name as they arrive, one family at a time: RFC 8305 section 3 has the client send "both AAAA and A
@@ -150,7 +145,8 @@ private suspend fun <T> runCatchingLookup(block: suspend () -> T): Result<T> =
  * interrupted: they run on a view of [Dispatchers.IO] limited to [MAX_CONCURRENT_LOOKUPS] threads per family, so a
  * resolver that stalls holds at most that many and never the threads the socket loops run on (threat model 3.21.1); one
  * lookup of a name and family is in flight at a time, shared by every caller that asks for it meanwhile. A caller does not wait for a
- * lookup once it is cancelled; the lookup itself finishes on its thread (its answer still reaches the system's cache, as
+ * lookup once it is cancelled: one that still waits for a thread when its last caller leaves never runs, so names nobody
+ * waits for hold up no other; one that runs finishes on its thread (its answer still reaches the system's cache, as
  * RFC 8305 section 5 has it: "the DNS client resolver SHOULD still process DNS replies from the network for a short period
  * of time") and is then forgotten.
  */
@@ -222,9 +218,25 @@ private val lookupDispatcherV6 = Dispatchers.IO.limitedParallelism(MAX_CONCURREN
 @OptIn(ExperimentalCoroutinesApi::class)
 private val lookupDispatcherV4 = Dispatchers.IO.limitedParallelism(MAX_CONCURRENT_LOOKUPS)
 
-/** The lookups in flight, by name and family; each removes itself when it completes. */
-private val lookupLock = Mutex()
-private val lookupsInFlight = HashMap<Pair<String, Boolean>, Deferred<List<TcpAddress>>>()
+/** A lookup in flight. The fields are read and written under [lookupLock]. */
+private class Lookup {
+    lateinit var answer: Deferred<List<TcpAddress>>
+
+    /** The callers waiting for it. */
+    var callers = 0
+
+    /** Whether it has its thread and goes on to the blocking call, which nothing interrupts. */
+    var running = false
+}
+
+/**
+ * Over the lookups in flight and the kept answers. It never suspends: a lookup that waited for it as a coroutine would be
+ * handed it while the lookups that stall have every thread of its family, and could not give it back.
+ */
+private val lookupLock = SpinLock()
+
+/** The lookups in flight, by name and family; each removes itself when it completes, or its last caller does before it runs. */
+private val lookupsInFlight = HashMap<Pair<String, Boolean>, Lookup>()
 
 /** Replaces the platform's blocking lookup of one family of a name (tests: a resolver that stalls); null in production. */
 @Volatile
@@ -259,12 +271,33 @@ private val lookupTtl: LookupTtl by lazy { platformLookupCacheTtl() }
 @Volatile
 internal var cacheTtlForTest: LookupTtl? = null
 
+/**
+ * The clocks a kept answer ages by, in milliseconds: the boot clock, never stepped, and the wall clock, which goes on where
+ * the boot clock stops in sleep (the JVM, the one platform with a cache of any length). An answer ends once either has seen
+ * its lifetime pass: a host that slept keeps none past it, and a wall clock stepped forward ends answers early, the safe side.
+ */
+internal class LookupClocks(
+    val boot: () -> Long = { bootNanos() / 1_000_000L },
+    val wall: () -> Long = {
+        kotlin.time.Clock.System
+            .now()
+            .toEpochMilliseconds()
+    },
+)
+
+/** Replaced by the tests of the expiry. */
+@Volatile
+internal var lookupClocks: LookupClocks = LookupClocks()
+
 private class Cached(
     val answer: Result<List<TcpAddress>>,
-    val at: TimeSource.Monotonic.ValueTimeMark,
     val ttlSeconds: Long,
 ) {
-    fun fresh(): Boolean = ttlSeconds < 0 || at.elapsedNow() < ttlSeconds.seconds
+    private val clocks = lookupClocks
+    private val boot = clocks.boot()
+    private val wall = clocks.wall()
+
+    fun fresh(): Boolean = ttlSeconds < 0 || maxOf(clocks.boot() - boot, clocks.wall() - wall) / 1000 < ttlSeconds
 }
 
 /** Answers kept for their TTL, by name and family, under [lookupLock]; at most [MAX_CACHED], the oldest dropped first. */
@@ -294,7 +327,7 @@ internal suspend fun clearLookupCacheForTest() = clearLookupCache()
 /**
  * The addresses of one family of [name] (port 0): a kept answer, else the lookup in flight for it, else a new one on the
  * family's dispatcher. The lookup is not a child of the caller: a cancelled caller leaves it to the others waiting for it,
- * or to finish on its own (and be kept).
+ * or, once it runs, to finish on its own (and be kept). The last caller to leave one that still waits for a thread cancels it.
  */
 @OptIn(DelicateCoroutinesApi::class)
 private suspend fun sharedLookup(
@@ -304,35 +337,52 @@ private suspend fun sharedLookup(
     val key = name to ipv6
     val test = blockingLookupForTest
     val caching = test == null || cacheTtlForTest != null
+    var made: Lookup? = null
     val lookup =
         lookupLock.withLock {
             if (caching) {
                 lookupCache[key]?.let { c -> if (c.fresh()) return c.answer.getOrThrow() else lookupCache.remove(key) }
             }
             val generation = lookupGeneration
-            lookupsInFlight[key] ?: GlobalScope
-                .async(if (ipv6) lookupDispatcherV6 else lookupDispatcherV4, CoroutineStart.LAZY) {
-                    var answer: Result<List<TcpAddress>>? = null
-                    try {
-                        (test?.invoke(name, ipv6) ?: platformResolveFamily(name, ipv6)).also { answer = Result.success(it) }
-                    } catch (e: Throwable) {
-                        if (e !is CancellationException) answer = Result.failure(e)
-                        throw e
-                    } finally {
-                        val self = coroutineContext[Job]
-                        withContext(NonCancellable) {
+            val joined = lookupsInFlight.getOrPut(key) { Lookup().also { made = it } }
+            made?.let { new ->
+                new.answer =
+                    GlobalScope.async(if (ipv6) lookupDispatcherV6 else lookupDispatcherV4, CoroutineStart.LAZY) {
+                        var answer: Result<List<TcpAddress>>? = null
+                        try {
+                            // from here on the last caller to leave does not end it: its answer may be kept, and it is joined
                             lookupLock.withLock {
-                                if (lookupsInFlight[key] === self) lookupsInFlight.remove(key)
+                                if (new.callers == 0) throw CancellationException("nobody waits for the lookup")
+                                new.running = true
+                            }
+                            (test?.invoke(name, ipv6) ?: platformResolveFamily(name, ipv6)).also { answer = Result.success(it) }
+                        } catch (e: Throwable) {
+                            if (e !is CancellationException) answer = Result.failure(e)
+                            throw e
+                        } finally {
+                            lookupLock.withLock {
+                                if (lookupsInFlight[key] === new) lookupsInFlight.remove(key)
                                 answer?.takeIf { caching && lookupGeneration == generation }?.let { a -> keep(key, a) }
                             }
                         }
                     }
-                }.also {
-                    lookupsInFlight[key] = it
-                    it.start()
-                }
+            }
+            joined.callers++
+            joined
         }
-    return lookup.await()
+    made?.answer?.start()
+    try {
+        return lookup.answer.await()
+    } catch (e: CancellationException) {
+        val abandoned =
+            lookupLock.withLock {
+                (--lookup.callers == 0 && !lookup.running).also {
+                    if (it && lookupsInFlight[key] === lookup) lookupsInFlight.remove(key)
+                }
+            }
+        if (abandoned) lookup.answer.cancel()
+        throw e
+    }
 }
 
 /** Keeps [answer] for its TTL (under [lookupLock]). */
@@ -346,7 +396,7 @@ private fun keep(
     if (ttl == 0L) return
     lookupCache.remove(key)
     while (lookupCache.size >= MAX_CACHED) lookupCache.remove(lookupCache.keys.first())
-    lookupCache[key] = Cached(answer, TimeSource.Monotonic.markNow(), ttl)
+    lookupCache[key] = Cached(answer, ttl)
 }
 
 /** The lookups in flight (tests). */

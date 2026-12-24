@@ -48,6 +48,13 @@ internal abstract class PooledConnection(
     /** When it went idle, on the pool's clock; guarded by the pool's lock. */
     internal var idleSince: Long = 0
 
+    /** Its neighbours in the pool's list of all idle connections, oldest first; guarded by the pool's lock. */
+    internal var idleOlder: PooledConnection? = null
+    internal var idleNewer: PooledConnection? = null
+
+    /** The network it was dialled on ([ConnectionPool.network]); set by [ConnectionPool.adopt]. */
+    internal var network: Long = 0
+
     /** Whether [close] ran. */
     val closed: Boolean get() = closedFlag.load() != 0
 
@@ -159,12 +166,25 @@ internal class PoolLimits(
 }
 
 /**
+ * Idle connections that hold slots of a [ConnectionPool] without being on its idle list (HTTP/2 connections without
+ * streams). Called under the pool's lock: an implementation takes only its own locks and never enters the pool.
+ */
+internal fun interface IdleElsewhere {
+    /**
+     * Takes the connection idle for longest out of use, so nobody can get it any more, and returns it for the pool to close;
+     * null when none is idle, or none since before [idleBefore] (on the pool's clock).
+     */
+    fun takeOldest(idleBefore: Long): PooledConnection?
+}
+
+/**
  * Connection limits and keep-alive for HTTP/1.1: at most [PoolLimits.maxTotal] connections and [PoolLimits.maxPerRoute] per
  * route, idle ones included; requests beyond that wait in one FIFO queue (a waiter is served as soon as its route has an
  * idle connection or room, so a full route does not hold up others). When only the total is exhausted and another route has
- * idle connections, the oldest idle one is closed to make room. Idle connections expire after
- * [PoolLimits.idleTimeoutMillis] ([evictExpired]) and are never reused past [PoolLimits.maxLifetimeMillis]; a route without
- * connections or waiters is dropped from the map at once, so the map is bounded by the live connections and waiters.
+ * idle connections ([IdleElsewhere] included), the oldest idle one is closed to make room. Idle connections expire after
+ * [PoolLimits.idleTimeoutMillis] ([evictExpired]) and are never reused past it or past [PoolLimits.maxLifetimeMillis]; a
+ * route without connections or waiters is dropped from the map at once, so the map is bounded by the live connections and
+ * waiters. Connections dialled before the network changed ([onNetworkChanged]) finish what they carry and are not reused.
  *
  * Every state change runs under a [SpinLock] and never suspends; connections are closed and waiters resumed outside it
  * (a waiter on `Dispatchers.Unconfined` resumes inline and may enter the pool again at once).
@@ -176,6 +196,8 @@ internal class ConnectionPool<C : PooledConnection>(
      * (tests of the pool alone).
      */
     private val idleWatchers: CoroutineScope? = null,
+    /** Other idle connections that hold slots of this pool; null: none. */
+    private val idleElsewhere: IdleElsewhere? = null,
     private val now: () -> Long,
 ) {
     private class Route<C>(
@@ -183,6 +205,8 @@ internal class ConnectionPool<C : PooledConnection>(
     ) {
         /** Connections open to this route (in use, idle, or being opened under a permit). */
         var live = 0
+
+        /** Changed only through [addIdle] and [removeIdle], which keep the list over all routes with it. */
         val idle = ArrayDeque<C>()
         var waiting = 0
     }
@@ -203,6 +227,22 @@ internal class ConnectionPool<C : PooledConnection>(
     private val waiters = ArrayDeque<Waiter<C>>()
     private var total = 0
     private var shutDown = false
+
+    /** The ends of the list of every route's idle connections in the order they went idle ([PooledConnection.idleNewer]). */
+    private var idleOldest: PooledConnection? = null
+    private var idleNewest: PooledConnection? = null
+
+    /**
+     * Counts the network changes ([onNetworkChanged]). A dial reads it as it begins and gives it to [adopt]: a connection
+     * dialled on an earlier network serves the request it was opened for and is not kept.
+     */
+    @kotlin.concurrent.Volatile
+    var network: Long = 0
+        private set
+
+    /** Waiters and idle connections looked at under the lock so far (tests: what a release costs). */
+    internal var examinedForTest: Long = 0
+        private set
 
     /** Connections open, idle ones and permits included (tests). */
     val liveCount: Int get() = lock.withLock { total }
@@ -228,27 +268,47 @@ internal class ConnectionPool<C : PooledConnection>(
      * its watch over ([PooledConnection.stopIdleWatch]): the caller is its input's only reader.
      */
     suspend fun acquire(route: String): C? {
+        while (true) return stopWatch(take(route) ?: return null) ?: continue
+    }
+
+    /** [acquire] without a permit and without a wait: an idle connection of [route], or null when there is none. */
+    suspend fun acquireIdle(route: String): C? {
         while (true) {
-            val c = take(route) ?: return null
-            afterTakeForTest?.invoke(c)
-            // the connection left the idle list under the lock, so the watch can no longer close it ([closeIfIdle]); its
-            // end is waited for also by a caller cancelled meanwhile, who settles what it got as any other
-            withContext(NonCancellable) { c.stopIdleWatch() }
-            // the watch signalled between the take's look and its own end: the server closed the connection, or sent bytes
-            // no request asked for (an unsolicited 408), which the caller would read as its response (RFC 9112 section 9.2:
-            // the client "MUST NOT consider that data to be a valid response" and "SHOULD close the connection"). The
-            // caller never sees it: it is closed here and another one taken, or a permit given. A close or bytes that
-            // come once the watch is over are the exchange's to see
-            if (!c.signalledWhileIdle) return c
-            c.close()
+            val toClose = ArrayList<PooledConnection>()
+            val c =
+                lock.withLock {
+                    if (shutDown) throw ClientEngineClosedException()
+                    routes[route]?.let { takeIdle(it, toClose) }
+                }
+            toClose.forEach { it.close() }
+            return stopWatch(c ?: return null) ?: continue
         }
+    }
+
+    /** Whether [route] has an idle connection. */
+    fun hasIdle(route: String): Boolean = lock.withLock { routes[route]?.idle?.isNotEmpty() == true }
+
+    /** Ends the watch of [c], just taken from the idle list, for [acquire]; null when it had signalled: [c] is closed. */
+    private suspend fun stopWatch(c: C): C? {
+        afterTakeForTest?.invoke(c)
+        // the connection left the idle list under the lock, so the watch can no longer close it ([closeIfIdle]); its
+        // end is waited for also by a caller cancelled meanwhile, who settles what it got as any other
+        withContext(NonCancellable) { c.stopIdleWatch() }
+        // the watch signalled between the take's look and its own end: the server closed the connection, or sent bytes
+        // no request asked for (an unsolicited 408), which the caller would read as its response (RFC 9112 section 9.2:
+        // the client "MUST NOT consider that data to be a valid response" and "SHOULD close the connection"). The
+        // caller never sees it: it is closed here and another one taken, or a permit given. A close or bytes that
+        // come once the watch is over are the exchange's to see
+        if (!c.signalledWhileIdle) return c
+        c.close()
+        return null
     }
 
     /** Runs after a take and before the taken connection's watch is stopped (tests: a signal in between). */
     @kotlin.concurrent.Volatile internal var afterTakeForTest: (suspend (C) -> Unit)? = null
 
     private suspend fun take(route: String): C? {
-        val toClose = ArrayList<C>()
+        val toClose = ArrayList<PooledConnection>()
         val waiter: Waiter<C>
         try {
             waiter =
@@ -293,15 +353,62 @@ internal class ConnectionPool<C : PooledConnection>(
     /**
      * Accounts [c], opened under a permit from [acquire]; from now on its [PooledConnection.close] gives the slot back. It
      * may be of another kind than [C] (an HTTP/2 connection in the HTTP/1.1 pool): such a one holds its slot until it is
-     * closed and is never released to the idle list.
+     * closed and is never released to the idle list. [network] is the pool's [ConnectionPool.network] as its dial began.
      */
-    fun adopt(c: PooledConnection) {
+    fun adopt(
+        c: PooledConnection,
+        network: Long = this.network,
+    ) {
+        c.network = network
         c.pool = this
+    }
+
+    /**
+     * The device moved to another network: the idle connections are closed, and those in use are not reused once their
+     * exchange is over ([release]). Requests that wait are served with what that frees.
+     */
+    fun onNetworkChanged() {
+        val toClose = ArrayList<PooledConnection>()
+        val served = ArrayList<Waiter<C>>()
+        lock.withLock {
+            network++
+            for (r in routes.values.toList()) dropIdle(r, toClose)
+            dispatch(toClose, served)
+        }
+        resumeAll(served)
+        closeAll(toClose)
+    }
+
+    /**
+     * Closes the idle connections of [route]: one of them turned out closed by the server, and the others were idle as long
+     * or longer.
+     */
+    fun closeIdle(route: String) {
+        val toClose = ArrayList<PooledConnection>()
+        val served = ArrayList<Waiter<C>>()
+        lock.withLock {
+            routes[route]?.let { dropIdle(it, toClose) }
+            dispatch(toClose, served)
+        }
+        resumeAll(served)
+        closeAll(toClose)
+    }
+
+    /** Whether requests wait for a connection. */
+    val hasWaiters: Boolean get() = lock.withLock { waiters.isNotEmpty() }
+
+    /** A connection of [IdleElsewhere] may have gone idle: waiters that need its slot are served. */
+    fun serveWaiters() {
+        val toClose = ArrayList<PooledConnection>()
+        val served = ArrayList<Waiter<C>>()
+        lock.withLock { dispatch(toClose, served) }
+        resumeAll(served)
+        closeAll(toClose)
     }
 
     /** A permit from [acquire] whose connection could not be opened. */
     fun releasePermit(route: String) {
-        val toClose = ArrayList<C>()
+        val toClose = ArrayList<PooledConnection>()
         val served = ArrayList<Waiter<C>>()
         lock.withLock {
             routes[route]?.let { freeSlot(it) }
@@ -313,8 +420,8 @@ internal class ConnectionPool<C : PooledConnection>(
 
     /**
      * [c] finished an exchange and may be reused: it goes to the first waiter of its route, else to the idle list; it is
-     * closed instead when it is no longer open, past its lifetime, beyond the idle limit, or when other routes wait for
-     * room under the total limit. Returns whether it stays open (handed to a waiter or kept idle).
+     * closed instead when it is no longer open, past its lifetime, of an earlier network, beyond the idle limit, or when
+     * other routes wait for room under the total limit. Returns whether it stays open (handed to a waiter or kept idle).
      */
     fun release(c: C): Boolean {
         if (c.closed) return false
@@ -324,16 +431,16 @@ internal class ConnectionPool<C : PooledConnection>(
         // before anyone can take it: whoever does stops this watch first ([acquire]). A close or bytes that come later
         // are seen by the watch once the connection is idle, and it is closed
         idleWatchers?.let { scope -> c.startIdleWatch(scope) { closeIfIdle(c) } }
-        val toClose = ArrayList<C>()
+        val toClose = ArrayList<PooledConnection>()
         val served = ArrayList<Waiter<C>>()
         val kept =
             lock.withLock {
                 val r = routes[c.route]
-                if (shutDown || r == null || !openAtRelease || !c.isOpen || expired(c, now())) {
+                if (shutDown || r == null || !openAtRelease || !c.isOpen || c.network != network || pastLifetime(c, now())) {
                     toClose += c
                     return@withLock false
                 }
-                val first = waiters.firstOrNull { it.route == c.route }
+                val first = if (r.waiting > 0) waiters.firstOrNull { it.route == c.route } else null
                 if (first != null) {
                     waiters.remove(first)
                     r.waiting--
@@ -348,7 +455,7 @@ internal class ConnectionPool<C : PooledConnection>(
                     return@withLock false
                 }
                 c.idleSince = now()
-                r.idle.addLast(c)
+                addIdle(r, c)
                 true
             }
         resumeAll(served)
@@ -362,12 +469,12 @@ internal class ConnectionPool<C : PooledConnection>(
      * closed, never both. Returns whether it closed it.
      */
     fun closeIfIdle(c: C): Boolean {
-        val toClose = ArrayList<C>()
+        val toClose = ArrayList<PooledConnection>()
         val served = ArrayList<Waiter<C>>()
         val removed =
             lock.withLock {
                 val r = routes[c.route] ?: return false
-                if (!r.idle.removeAll { it === c }) return false
+                if (!removeIdle(r, c)) return false
                 if (c.claimSlot()) freeSlot(r)
                 toClose += c
                 dispatch(toClose, served)
@@ -381,12 +488,12 @@ internal class ConnectionPool<C : PooledConnection>(
     /** Called by [PooledConnection.close]: the slot comes back and the next waiter is served. */
     internal fun slotReturned(c: PooledConnection) {
         if (!c.claimSlot()) return
-        val toClose = ArrayList<C>()
+        val toClose = ArrayList<PooledConnection>()
         val served = ArrayList<Waiter<C>>()
         lock.withLock {
             val r = routes[c.route]
             if (r != null) {
-                r.idle.removeAll { it === c }
+                removeIdle(r, c)
                 freeSlot(r)
             }
             dispatch(toClose, served)
@@ -400,19 +507,17 @@ internal class ConnectionPool<C : PooledConnection>(
      * until the next idle connection expires, or null when none is idle.
      */
     fun evictExpired(): Long? {
-        val toClose = ArrayList<C>()
+        val toClose = ArrayList<PooledConnection>()
         val served = ArrayList<Waiter<C>>()
         var next: Long? = null
         lock.withLock {
             val t = now()
             for (r in routes.values.toList()) {
-                val it = r.idle.iterator()
-                while (it.hasNext()) {
-                    val c = it.next()
+                for (c in r.idle.toList()) {
                     val idleEnd = saturatedAdd(c.idleSince, limits.idleTimeoutMillis)
                     val lifeEnd = saturatedAdd(c.createdAt, limits.maxLifetimeMillis)
                     if (t >= idleEnd || t >= lifeEnd || !c.isOpen) {
-                        it.remove()
+                        removeIdle(r, c)
                         if (c.claimSlot()) freeSlotNoPrune(r)
                         toClose += c
                     } else {
@@ -434,15 +539,11 @@ internal class ConnectionPool<C : PooledConnection>(
      * [ClientEngineClosedException] (as the CIO engine), never a bare CancellationException a caller takes for its own.
      */
     fun shutdown() {
-        val toClose = ArrayList<C>()
+        val toClose = ArrayList<PooledConnection>()
         val failed =
             lock.withLock {
                 shutDown = true
-                for (r in routes.values) {
-                    for (c in r.idle) if (c.claimSlot()) freeSlotNoPrune(r)
-                    toClose += r.idle
-                    r.idle.clear()
-                }
+                for (r in routes.values.toList()) dropIdle(r, toClose)
                 val w = waiters.toList()
                 waiters.clear()
                 routes.values.forEach { it.waiting = 0 }
@@ -457,71 +558,113 @@ internal class ConnectionPool<C : PooledConnection>(
 
     private fun takeIdle(
         r: Route<C>,
-        toClose: MutableList<C>,
+        toClose: MutableList<PooledConnection>,
     ): C? {
+        if (r.idle.isEmpty()) return null
         val t = now()
         while (true) {
-            val c = r.idle.removeLastOrNull() ?: return null // most recently used first: the likeliest to be alive
-            if (c.isOpen && !expired(c, t)) return c
+            val c = r.idle.lastOrNull() ?: return null // most recently used first: the likeliest to be alive
+            removeIdle(r, c)
+            // the idle timeout here too: the reaper's timer may stand still while the device sleeps, and run late after it
+            if (c.isOpen && !pastLifetime(c, t) && t < saturatedAdd(c.idleSince, limits.idleTimeoutMillis)) return c
             if (c.claimSlot()) freeSlotNoPrune(r)
             toClose += c
         }
     }
 
-    /** Counts a new connection to [r] when the limits allow, closing another route's oldest idle one if only the total is full. */
+    /** Counts a new connection to [r] when the limits allow, closing the oldest idle one if only the total is full. */
     private fun grantPermit(
         r: Route<C>,
-        toClose: MutableList<C>,
+        toClose: MutableList<PooledConnection>,
     ): Boolean {
         if (r.live >= limits.maxPerRoute) return false
-        if (total >= limits.maxTotal && !evictOldestIdle(toClose)) return false
+        if (total >= limits.maxTotal && !evictOldestIdle(r, toClose)) return false
         r.live++
         total++
         return true
     }
 
-    private fun evictOldestIdle(toClose: MutableList<C>): Boolean {
-        var oldest: Route<C>? = null
-        for (r in routes.values) {
-            val head = r.idle.firstOrNull() ?: continue
-            if (oldest == null || head.idleSince < oldest.idle.first().idleSince) oldest = r
-        }
-        val r = oldest ?: return false
-        val c = r.idle.removeFirst()
-        if (c.claimSlot()) freeSlot(r) // never the requesting route: its idle list was emptied first
+    /**
+     * Closes the connection idle for longest, of whatever route, so its slot can go to [asking], which stays in the map.
+     * False when nothing is idle, whichever route asks.
+     */
+    private fun evictOldestIdle(
+        asking: Route<C>,
+        toClose: MutableList<PooledConnection>,
+    ): Boolean {
+        examinedForTest++
+        val oldest = idleOldest
+        val c = idleElsewhere?.takeOldest(oldest?.idleSince ?: Long.MAX_VALUE) ?: oldest ?: return false
         toClose += c
+        routes[c.route]?.let { r ->
+            removeIdle(r, c)
+            if (c.claimSlot()) freeSlotNoPrune(r)
+            if (r !== asking) prune(r)
+        }
         return true
+    }
+
+    private fun addIdle(
+        r: Route<C>,
+        c: C,
+    ) {
+        r.idle.addLast(c)
+        c.idleOlder = idleNewest
+        idleNewest?.idleNewer = c
+        idleNewest = c
+        if (idleOldest == null) idleOldest = c
+    }
+
+    /** Whether [c] was idle. */
+    private fun removeIdle(
+        r: Route<C>,
+        c: PooledConnection,
+    ): Boolean {
+        if (!r.idle.removeAll { it === c }) return false
+        val older = c.idleOlder
+        val newer = c.idleNewer
+        if (older == null) idleOldest = newer else older.idleNewer = newer
+        if (newer == null) idleNewest = older else newer.idleOlder = older
+        c.idleOlder = null
+        c.idleNewer = null
+        return true
+    }
+
+    /** Takes every idle connection of [r] for the caller to close. */
+    private fun dropIdle(
+        r: Route<C>,
+        toClose: MutableList<PooledConnection>,
+    ) {
+        for (c in r.idle.toList()) {
+            removeIdle(r, c)
+            if (c.claimSlot()) freeSlotNoPrune(r)
+            toClose += c
+        }
+        prune(r)
     }
 
     /**
      * Serves waiters in FIFO order; one that cannot be served yet keeps its place, later ones of other routes may go. The
-     * served ones are resumed by the caller once the lock is released ([resumeAll]).
+     * pass ends once the total is full and nothing is idle: no later waiter can be served then, so a freed slot costs the
+     * waiters up to the one it goes to. The served ones are resumed by the caller once the lock is released ([resumeAll]).
      */
     private fun dispatch(
-        toClose: MutableList<C>,
+        toClose: MutableList<PooledConnection>,
         served: MutableList<Waiter<C>>,
     ) {
         if (waiters.isEmpty()) return
         val it = waiters.iterator()
         while (it.hasNext()) {
             val w = it.next()
-            val r = routes[w.route] ?: continue
+            examinedForTest++
+            val r = routes.getValue(w.route) // a route with waiters stays in the map
             val idle = takeIdle(r, toClose)
-            when {
-                idle != null -> {
-                    it.remove()
-                    r.waiting--
-                    grant(w, idle, served)
-                }
-
-                grantPermit(r, toClose) -> {
-                    it.remove()
-                    r.waiting--
-                    grant(w, null, served)
-                }
-            }
+            if (idle == null && r.live >= limits.maxPerRoute) continue // this route is full; another waiter's may not be
+            if (idle == null && !grantPermit(r, toClose)) break
+            it.remove()
+            r.waiting--
+            grant(w, idle, served)
         }
-        routes.values.filter { it.live == 0 && it.waiting == 0 }.forEach { routes.remove(it.key) }
     }
 
     /** Records what [w] gets (a cancelled waiter hands it back from this record); its result is completed by [resumeAll]. */
@@ -549,7 +692,7 @@ internal class ConnectionPool<C : PooledConnection>(
         if (r.live == 0 && r.waiting == 0) routes.remove(r.key)
     }
 
-    private fun expired(
+    private fun pastLifetime(
         c: C,
         t: Long,
     ): Boolean = t >= saturatedAdd(c.createdAt, limits.maxLifetimeMillis)
@@ -560,7 +703,7 @@ internal class ConnectionPool<C : PooledConnection>(
     }
 
     /** Connections the pool closes are idle or done with their exchange: in order. */
-    private fun closeAll(l: List<C>) {
+    private fun closeAll(l: List<PooledConnection>) {
         for (c in l) c.closeOrderly()
     }
 

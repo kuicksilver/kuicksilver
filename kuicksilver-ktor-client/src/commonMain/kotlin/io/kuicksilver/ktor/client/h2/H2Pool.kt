@@ -7,6 +7,7 @@ package io.kuicksilver.ktor.client.h2
 import io.kuicksilver.http2.runtime.H2ClientConnection
 import io.kuicksilver.io.ConnectionEndedException
 import io.kuicksilver.ktor.client.evictEldest
+import io.kuicksilver.ktor.client.h1.IdleElsewhere
 import io.kuicksilver.ktor.client.h1.PoolLimits
 import io.kuicksilver.ktor.client.h1.PooledConnection
 import io.kuicksilver.ktor.client.h1.SpinLock
@@ -74,14 +75,16 @@ internal class H2Conn(
 
     /**
      * The hard close: for a connection that has ended already (its transport closed, this is a no-op) or whose orderly close
-     * ran out of its bound ([H2Pool.closeAll]). A live connection is closed in order through its client instead:
+     * ran out of its bound ([H2Pool.closeAll]). A live connection is closed in order instead: [closeOrderly] or
      * [H2ClientConnection.shutdown] (idle eviction, the lifetime, the engine's close) or [H2ClientConnection.abortInOrder]
-     * (a peer that does not answer a health PING). An H2Conn is never on the HTTP/1.1 pool's idle list, so that pool never
-     * closes one in order ([closeOrderly]) either.
+     * (a peer that does not answer a health PING).
      */
     override fun closeTransport() {
         client.abort(ConnectionEndedException.LocalClose("the HTTP/2 connection was closed by the client"))
     }
+
+    /** GOAWAY (NO_ERROR, RFC 9113 section 6.8), then the transport's own end; for a connection taken out of use while idle. */
+    override fun closeTransportOrderly() = client.shutdown()
 }
 
 /**
@@ -90,13 +93,25 @@ internal class H2Conn(
  * within `pool { maxConnectionsPerRoute }` (the TCP pool's slots). Requests that wait for a stream or a slot watch their route's
  * `signal`, which every change bumps: a released stream, new SETTINGS, a GOAWAY, a connection that came or went. Routes
  * without connections and watchers are dropped at once, so the map is bounded by the live connections and the waiters.
+ * A connection without streams is not used past `idleTimeout`, and makes room for another route when the pool is full
+ * ([takeOldest]). A network change retires them all ([onNetworkChanged]).
  * With `pool { coalescing }` a request may also take a stream on a connection of another route ([coalescingCandidates],
  * RFC 9113 section 9.1.1; ADR-0018); the connection stays filed under its own route.
  */
 internal class H2Pool(
     private val limits: PoolLimits,
     private val clock: () -> Long,
-) {
+) : IdleElsewhere {
+    /** A dial in flight ([tryStartDial]). */
+    class Dial(
+        val route: String,
+        /** Where it connects to, for a dial that goes elsewhere than the origin (an endpoint of its HTTPS records); else null. */
+        val target: String?,
+    ) {
+        /** Its failure when it ended, null when it got a connection or was abandoned. */
+        val outcome = kotlinx.coroutines.CompletableDeferred<Throwable?>()
+    }
+
     private class Route {
         val conns = ArrayList<H2Conn>()
 
@@ -111,12 +126,9 @@ internal class H2Pool(
         /** [version] for waiters, published outside the lock; it only grows, and may lag the counter for a moment. */
         val signal = MutableStateFlow(0L)
 
-        /** The dial in flight ([tryStartDial]): its failure when it ends, null when it got a connection or was abandoned. */
-        var dial: kotlinx.coroutines.CompletableDeferred<Throwable?>? = null
+        /** Requests that may use HTTP/2 are connecting to these targets: the others for the same target wait (RFC 9113 section 9.1). */
+        val dials = ArrayList<Dial>(1)
         var watchers = 0
-
-        /** A request that may use HTTP/2 is connecting to this route: the others wait for it (RFC 9113 section 9.1). */
-        var dialing = false
     }
 
     private val lock = SpinLock()
@@ -126,28 +138,32 @@ internal class H2Pool(
     private val speaksH1 = LinkedHashMap<String, Unit>()
 
     /**
-     * Whether a request that may use HTTP/2 may connect to [route] now. RFC 9113 section 9.1: clients SHOULD NOT open more
-     * than one HTTP/2 connection to an origin; ALPN tells only after the handshake, so while one such connect is in flight
-     * the others wait for its outcome on the route's signal (as Go's `dialCall` dedups dials per address) and then use its
+     * Whether a request that may use HTTP/2 may connect to [target] for [route] now. RFC 9113 section 9.1: clients "SHOULD NOT
+     * open more than one HTTP/2 connection to a given host and port pair, where the host is derived from a URI, a selected
+     * alternative service [ALT-SVC], or a configured proxy"; ALPN tells only after the handshake, so while one such connect is
+     * in flight the others to the same target wait for its outcome on the route's signal (as Go's `dialCall` dedups dials per address) and then use its
      * connection, or connect in parallel when it turned out HTTP/1.1. A route known to speak HTTP/1.1 never waits. [seen] is
      * the route's [version] from before the caller last looked for a stream ([reserve]): a change since (a connection
      * registered, a stream freed, new SETTINGS) refuses too, so the caller looks again, and so does a connection of the route
      * that still waits for the server's SETTINGS (its one stream is taken until they come) or has room by now.
-     * [DialStart.Dialer] means the caller is now the route's dialer and must call [endDial]; a refusal because of the dial
+     * A dial to another target ([Dial.target]) is not waited for: its outcome says nothing about this one.
+     * [DialStart.Dialer] means the caller dials and must call [endDial]; a refusal because of the dial
      * in flight hands out that dial's outcome ([DialStart.Join]) in the same lock section as the decision, so a dial that
      * ends right after it is still the one the caller waits for (rv-plat15 MINOR-1).
      */
     fun tryStartDial(
         route: String,
         seen: Long,
+        target: String? = null,
     ): DialStart {
         val now = clock()
         return lock.withLock {
-            if (route in speaksH1) return@withLock DialStart.Dialer
+            if (route in speaksH1) return@withLock DialStart.Dialer(Dial(route, target))
             val r = routes.getOrPut(route) { Route() }
+            val inFlight = r.dials.firstOrNull { it.target == target }
             when {
-                r.dialing -> {
-                    r.dial?.let { DialStart.Join(it) } ?: DialStart.LookAgain
+                inFlight != null -> {
+                    DialStart.Join(inFlight.outcome)
                 }
 
                 // a connection of the route still waits for the server's SETTINGS (it carries its first request only, RFC
@@ -155,7 +171,7 @@ internal class H2Pool(
                 // the bump that tells it follows): the caller waits for that bump and looks again instead of dialling. A
                 // connection that never gets its SETTINGS ends and is removed, which bumps too
                 r.conns.any { c ->
-                    c.client.isUsable && !pastLifetime(c, now) &&
+                    c.client.isUsable && !expired(c, now) &&
                         (!c.client.serverSettingsReceived || c.client.reservedStreams < c.client.peerMaxConcurrentStreams)
                 } -> {
                     DialStart.LookAgain
@@ -169,9 +185,7 @@ internal class H2Pool(
                 }
 
                 else -> {
-                    r.dialing = true
-                    r.dial = kotlinx.coroutines.CompletableDeferred()
-                    DialStart.Dialer
+                    DialStart.Dialer(Dial(route, target).also { r.dials += it })
                 }
             }
         }
@@ -179,8 +193,10 @@ internal class H2Pool(
 
     /** What [tryStartDial] decided. */
     sealed interface DialStart {
-        /** The caller is the route's dialer and must call [endDial]. */
-        data object Dialer : DialStart
+        /** The caller dials, and must end [dial] with [endDial]. */
+        class Dialer(
+            val dial: Dial,
+        ) : DialStart
 
         /** Refused: the route changed, or a connection of it has or will have room; the caller waits for a change. */
         data object LookAgain : DialStart
@@ -197,16 +213,17 @@ internal class H2Pool(
     }
 
     /**
-     * The connect of [tryStartDial] ended: [h2] true or false when it negotiated a protocol, null when it failed; [failure]
+     * The connect of [tryStartDial], [dial], ended: [h2] true or false when it negotiated a protocol, null when it failed; [failure]
      * the failure the waiting requests take ([DialStart.Join]), null when the dialer was cancelled (abandoned).
+     * A dial of before the last network change ended for the others then ([onNetworkChanged]), and touches no newer one.
      */
     fun endDial(
-        route: String,
+        dial: Dial,
         h2: Boolean?,
         failure: Throwable? = null,
     ) {
+        val route = dial.route
         var changed: Pair<MutableStateFlow<Long>, Long>? = null
-        var dial: kotlinx.coroutines.CompletableDeferred<Throwable?>? = null
         lock.withLock {
             when (h2) {
                 true -> {
@@ -222,36 +239,109 @@ internal class H2Pool(
                 null -> {}
             }
             routes[route]?.let {
-                it.dialing = false
-                dial = it.dial
-                it.dial = null
+                it.dials.remove(dial)
                 it.version++ // in the same section as the end of the dial: a decision sees both or neither
                 changed = it.signal to it.version
                 prune(route, it)
             }
         }
         // outside the lock, as the signal (a waiter on Dispatchers.Unconfined resumes inline and takes the lock again)
-        dial?.complete(failure)
+        dial.outcome.complete(failure)
         changed?.let { publish(it.first, it.second) }
     }
 
     /** A stream on a usable connection of [route], reserved; null when none has one free. */
     fun reserve(route: String): H2Conn? {
-        val now = clock()
-        val list = lock.withLock { routes[route]?.conns?.toList() } ?: return null
-        for (c in list) {
-            if (pastLifetime(c, now)) continue
-            if (c.client.tryReserve()) return c
-        }
+        for (c in current(route)) if (c.client.tryReserve()) return c
         return null
     }
 
-    /** The usable connections of [route] within their lifetime, with or without a free stream. */
-    fun usable(route: String): List<H2Conn> {
-        val now = clock()
+    /** The usable connections of [route] within their lifetime and idle time, with or without a free stream. */
+    fun usable(route: String): List<H2Conn> = current(route).filter { it.client.isUsable }
+
+    /**
+     * The connections of [route] that did not expire. One that did and has no streams is closed here: the reaper's timer may
+     * stand still while the device sleeps, and the connection would hold its slot until it runs.
+     */
+    private fun current(route: String): List<H2Conn> {
         val list = lock.withLock { routes[route]?.conns?.toList() } ?: return emptyList()
-        return list.filter { it.client.isUsable && !pastLifetime(it, now) }
+        val now = clock()
+        val (expired, current) = list.partition { expired(it, now) }
+        for (c in expired) {
+            if (!c.client.retireIfIdle()) continue // its streams finish; no new ones
+            remove(c)
+            c.closeOrderly()
+        }
+        return current
     }
+
+    /**
+     * The network changed: a connection to the old one's path may be dead without a word (its socket is not told), so every
+     * connection takes no new streams and closes with the last it has, and no request waits for a dial begun before: the
+     * dial goes on for the request that began it.
+     */
+    fun onNetworkChanged() {
+        val conns = ArrayList<H2Conn>()
+        val dials = ArrayList<Dial>()
+        lock.withLock {
+            for ((key, r) in routes.toList()) {
+                if (r.conns.isEmpty() && r.dials.isEmpty()) continue // nothing changes for its watchers
+                conns += r.conns
+                dials += r.dials
+                r.conns.clear()
+                r.dials.clear()
+                r.version++
+                prune(key, r)
+            }
+        }
+        for (c in conns) {
+            c.client.retire()
+            bump(c.route)
+        }
+        for (d in dials) {
+            d.outcome.complete(null)
+            bump(d.route)
+        }
+    }
+
+    /**
+     * The connection without streams idle for longest, out of the pool and taking no more, for the caller to close. Not one
+     * a request is looking at ([watch]), which takes its stream next, nor one still waiting for the server's SETTINGS (its
+     * first request is on its way). A connection whose server allows no streams serves nobody and may always go.
+     */
+    override fun takeOldest(idleBefore: Long): H2Conn? =
+        lock.withLock {
+            while (true) {
+                var oldest: H2Conn? = null
+                var since = idleBefore
+                for (r in routes.values) {
+                    for (c in r.conns) {
+                        val client = c.client
+                        if (!client.isUsable || !client.serverSettingsReceived || client.reservedStreams != 0) continue
+                        if (r.watchers > 0 && client.peerMaxConcurrentStreams > 0) continue
+                        val at = client.idleSinceMillis
+                        if (at < since) {
+                            oldest = c
+                            since = at
+                        }
+                    }
+                }
+                val c = oldest ?: return@withLock null
+                if (!c.client.retireIfIdle()) continue // a request got its stream first
+                routes[c.route]?.let {
+                    it.conns.remove(c)
+                    it.version++
+                    prune(c.route, it)
+                }
+                return@withLock c
+            }
+            @Suppress("UNREACHABLE_CODE")
+            null
+        }
+
+    /** Whether [route] has a connection without streams. */
+    fun hasIdle(route: String): Boolean =
+        lock.withLock { routes[route]?.conns?.any { it.client.isUsable && it.client.reservedStreams == 0 } == true }
 
     /**
      * The connections of routes other than [route] that may carry another origin's request (RFC 9113 section 9.1.1, ADR-0018):
@@ -263,7 +353,7 @@ internal class H2Pool(
         val now = clock()
         val list = lock.withLock { routes.filterKeys { it != route }.values.flatMap { it.conns } }
         return list.filter {
-            it.peer != null && it.client.isUsable && !pastLifetime(it, now) &&
+            it.peer != null && it.client.isUsable && !expired(it, now) &&
                 it.client.serverSettingsReceived && it.client.reservedStreams < it.client.peerMaxConcurrentStreams
         }
     }
@@ -271,16 +361,25 @@ internal class H2Pool(
     /** Whether [route] has an HTTP/2 connection (usable or not). */
     fun has(route: String): Boolean = lock.withLock { routes[route]?.conns?.isNotEmpty() == true }
 
-    /** Adds [c], adopted by the TCP pool already, to its route. */
-    fun register(c: H2Conn) {
+    /**
+     * Adds [c], adopted by the TCP pool already, to its route. False when [current] says no (the network changed since its
+     * dial began): then no other request gets it. Asked under the lock, so [onNetworkChanged] either finds [c] here or was
+     * seen by [current].
+     */
+    fun register(
+        c: H2Conn,
+        current: () -> Boolean = { true },
+    ): Boolean {
         val (signal, v) =
             lock.withLock {
+                if (!current()) return false
                 val r = routes.getOrPut(c.route) { Route() }
                 r.conns += c
                 r.version++ // in the same section: a dial decision sees the connection or the change
                 r.signal to r.version
             }
         publish(signal, v)
+        return true
     }
 
     /** Drops [c] from its route (closed, or retired: its streams finish but it takes no new ones). */
@@ -336,8 +435,14 @@ internal class H2Pool(
         route: String,
         r: Route,
     ) {
-        if (r.conns.isEmpty() && r.watchers <= 0 && !r.dialing) routes.remove(route)
+        if (r.conns.isEmpty() && r.watchers <= 0 && r.dials.isEmpty()) routes.remove(route)
     }
+
+    /** Not for a new request: past its lifetime, or without streams for `idleTimeout`. */
+    private fun expired(
+        c: H2Conn,
+        now: Long,
+    ): Boolean = pastLifetime(c, now) || (c.client.reservedStreams == 0 && now - c.client.idleSinceMillis >= limits.idleTimeoutMillis)
 
     private fun pastLifetime(
         c: H2Conn,
@@ -365,7 +470,7 @@ internal class H2Pool(
             }
             if (limits.maxLifetimeMillis != Long.MAX_VALUE) at(c.createdAt + limits.maxLifetimeMillis - now)
             if (c.client.reservedStreams == 0) {
-                val idleFor = c.client.nowMillis() - c.client.idleSinceMillis
+                val idleFor = now - c.client.idleSinceMillis
                 if (idleFor >= limits.idleTimeoutMillis) retire += c else at(limits.idleTimeoutMillis - idleFor)
             }
         }

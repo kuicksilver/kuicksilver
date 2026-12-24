@@ -220,6 +220,11 @@ private enum class FamilyState { NotAsked, Pending, Positive, Negative }
  * one as an IPv4 answer waits for the IPv6 one, at most [resolutionDelay]. They are still tried when the others fail. It
  * is asked once for each address, as it arrives: what the caller knows may change while the race runs.
  *
+ * [noRoute] tells an address the system has no route to, asked once as its attempt starts. TCP says so by failing the
+ * attempt; a QUIC handshake does not, as its lost packets are sent again. So the next address does not wait for such an
+ * attempt, with any [attemptDelay]: it starts [MIN_ATTEMPT_GAP] after it, or as it comes. The attempt itself goes on: a
+ * route may appear.
+ *
  * [known] (with no [resolution]): a list given up front, both families settled. [failures] collects every attempt's failure
  * as it comes (a caller whose own timeout ends the race still has them); when every attempt failed, [chooseFailure] picks
  * the one thrown, the others suppressed in it (each attempt's failure is its own; a lookup's failure, which a request's
@@ -240,6 +245,7 @@ public suspend fun <S> raceAddresses(
     failures: MutableList<Throwable>? = null,
     chooseFailure: (List<Throwable>) -> Throwable = { it.last() },
     unreachable: (TcpAddress) -> Boolean = { false },
+    noRoute: (TcpAddress) -> Boolean = { false },
 ): S {
     require(attemptDelay.isPositive()) { "attemptDelay must be positive, was $attemptDelay" }
     require(resolution != null || known.isNotEmpty()) { "no address to connect to" }
@@ -340,6 +346,11 @@ public suspend fun <S> raceAddresses(
                         }
                     // a loser that connected after all: nobody takes its socket
                     if (!won.complete(s)) runCatching { close(s) }
+                }
+                if (noRoute(next)) {
+                    attemptTimer?.cancel()
+                    delayOver = true
+                    startWhenGapOpens = true
                 }
                 // section 7.2: "The timer is started when the last connection attempt is fired."
                 if (ipv6Only && v4 == FamilyState.NotAsked && v6 != FamilyState.Pending && pending().isEmpty()) {

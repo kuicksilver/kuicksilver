@@ -185,10 +185,13 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   alternative's own HTTPS records are looked up too (RFC 9460 section 9.3), and when it has some, HTTP/3 goes to their
   targets and ports that offer `h3`, and not to the alternative at all when none does (`Alt-Used` still names the
   alternative);
-- the request waits for the records while the origin's addresses resolve and at most `network { httpsRecordWait }`
-  (50 ms) longer; a lookup that answers later, fails or times out leaves the request on the origin as without records,
+- the request waits for the records while the origin's addresses resolve (one address family is enough: the other one is
+  waited for 50 ms at most) and at most `network { httpsRecordWait }` (50 ms) longer; a lookup that answers later, fails or times out leaves the request on the origin as without records,
   and a late answer is cached for the next request (`httpsRecordWait` is 50 ms to 1 s: RFC 9460 section 5.1 asks for at
-  least 50 ms before connecting without the records). While an AliasMode chain is followed, the addresses of each
+  least 50 ms before connecting without the records). With ECH from the records it waits for the lookup itself instead, up to
+  the connect timeout. Those waits are for a new connection: an open HTTP/3 connection to an endpoint of the records or
+  to the `Alt-Svc` alternative takes a request at once, and beside an open connection to the origin itself, HTTP/3 or TCP,
+  the request waits for the records `httpsRecordWait` at most, whatever the source and `ech`, then goes there; if that connection turns out closed, the request waits as for a new one. While an AliasMode chain is followed, the addresses of each
   alias target are looked up in parallel (section 5). A malformed answer always counts as "no records". With
   `HttpsRecordSource.Exchange(secure = true) { ... }` (an exchange whose answers are protected: DNS over HTTPS or TLS, or
   validated DNSSEC) the request waits for the records instead, up to the connect timeout, and a failed lookup (an error
@@ -431,7 +434,8 @@ What the engine does:
 - a migration itself neither marks the alternative broken nor forgets marks, but while `network { networkId }` is not set the
   network the factories follow (`Http3ConnectionMigration.networks`) is the engine's network: a new one gives
   alternatives marked broken on the old one a fresh chance, drops the alternatives without `persist=1` (RFC 7838 section
-  2.2) and flushes the HTTPS record cache, as a `networkId` change does, within the limits of the platform's handle
+  2.2), flushes the HTTPS record cache and moves new requests to new TCP connections (idle HTTP/1.1 and HTTP/2 connections
+  are closed, those in use finish their calls and are not reused), as a `networkId` change does, within the limits of the platform's handle
   ([Discovery and Alt-Svc](#discovery-and-alt-svc)). A `networkId` that is set wins.
 
 A WebSocket over HTTP/3 (RFC 9220) is one stream of a pooled connection, so it moves with it: the session carries on

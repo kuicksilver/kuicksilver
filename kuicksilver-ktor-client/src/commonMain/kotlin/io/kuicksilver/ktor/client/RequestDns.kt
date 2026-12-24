@@ -19,10 +19,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -113,6 +115,19 @@ internal class RequestDns private constructor(
     ): RequestDns = RequestDns(resolveFamily, nat64, newSort, lock, answers, null, familyEvents, ech, host to port, echRoutes)
 
     /**
+     * Where a connection through this view goes when that is not [host] and [port] themselves: the endpoint of the origin's
+     * HTTPS records ([connectTo], [tunnelTo]); null: the origin.
+     */
+    fun targetOf(
+        host: String,
+        port: Int,
+    ): String? {
+        val (h, p) = endpoint ?: tunnelTarget ?: return null
+        val name = asciiLowercase(h).removeSuffix(".")
+        return if (p == port && name == asciiLowercase(host).removeSuffix(".")) null else "$name:$p"
+    }
+
+    /**
      * The ECH route of a connection through this view for [originHost]: the endpoint's ([connectTo]), else the one of the
      * request for that origin, made once from [initial] (the configured list of the host) and shared by the request's
      * connections, so the request retries after a rejection once (RFC 9849 section 6.1.6, [EchRoute]).
@@ -134,7 +149,8 @@ internal class RequestDns private constructor(
     /**
      * Takes [addresses] (4 or 16 bytes each), the A/AAAA records an HTTPS answer carried, for [host]: RFC 9460 section 5,
      * they "SHOULD be placed in cache before performing any follow-up queries". Each family they hold is that family's
-     * answer, unless it was looked up already; a family they do not hold is still looked up (the answer may have left it
+     * answer, unless a lookup gave one already: a lookup that failed is no answer, and one that is still out ends, with
+     * everyone waiting for it on the addresses carried here. A family they do not hold is still looked up (the answer may have left it
      * out, section 5.2, and section 3 has the client resolve "AAAA and/or A records"), and the race takes its addresses as
      * they come, as any other answer (RFC 8305 section 3).
      */
@@ -148,8 +164,49 @@ internal class RequestDns private constructor(
         lock.withLock {
             for (v6 in listOf(true, false)) {
                 val family = list.filter { it.isIpv6 == v6 }
-                if (family.isNotEmpty()) answers.getOrPut(name to v6) { CompletableDeferred(Result.success(family)) }
+                if (family.isEmpty()) continue
+                val known = answers[name to v6]
+                // a pending lookup takes them as its answer; whoever makes it sees that and stops (family)
+                if (known?.complete(Result.success(family)) == true) continue
+                if (known == null || known.isCancelled || known.getCompleted().isFailure) {
+                    answers[name to v6] = CompletableDeferred(Result.success(family))
+                }
             }
+        }
+    }
+
+    /**
+     * Looks up both families of [host], AAAA first, for the connection to come, and calls [known] once its addresses are
+     * known as far as a connection waits for them: with the first family that has an address, and the other one when it
+     * answers within the Resolution Delay (RFC 8305 section 3), or with both answers when neither has any. Returns once
+     * both answered: the slower family goes on for the race. A failure stays with the answers.
+     */
+    suspend fun prefetch(
+        host: String,
+        known: () -> Unit,
+    ) {
+        val name = socketHost(host)
+        if (':' in name || parseIpv4Literal(name) != null) return known()
+        coroutineScope {
+            val (v6, v4) =
+                listOf(true, false).map { v6 ->
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            family(name, v6).isNotEmpty()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            false // kept: the connection that needs it reports it
+                        }
+                    }
+                }
+            val (found, other) =
+                select {
+                    v6.onAwait { it to v4 }
+                    v4.onAwait { it to v6 }
+                }
+            if (found) withTimeoutOrNull(RESOLUTION_DELAY) { other.join() } else other.join()
+            known()
         }
     }
 
@@ -387,20 +444,34 @@ internal class RequestDns private constructor(
                     }
                 }
             if (mine) {
-                val result =
-                    try {
-                        // no answer, the system's included, is a destination no packet may go to (usableAsDestination)
-                        Result.success(familyEvents.observing(name, ipv6) { resolveFamily(name, ipv6).filter(::usableAsDestination) })
-                    } catch (e: CancellationException) {
-                        // this caller goes: no answer is left behind, and a caller waiting for it asks again. Cancel first,
-                        // then remove without being cancellable: a busy lock must not leave the entry behind
-                        pending.cancel()
+                try {
+                    val result =
+                        coroutineScope {
+                            // the addresses an HTTPS answer carried meanwhile (seed) end the lookup
+                            val lookup = currentCoroutineContext().job
+                            val seeded = pending.invokeOnCompletion { lookup.cancel() }
+                            try {
+                                // no answer, the system's included, is a destination no packet may go to (usableAsDestination)
+                                Result.success(
+                                    familyEvents.observing(name, ipv6) { resolveFamily(name, ipv6).filter(::usableAsDestination) },
+                                )
+                            } catch (e: Throwable) {
+                                Result.failure(if (e is CancellationException) cancelledByResolver(name, e) else e)
+                            } finally {
+                                seeded.dispose()
+                            }
+                        }
+                    pending.complete(result)
+                } catch (e: CancellationException) {
+                    // this caller goes: no answer is left behind, and a caller waiting for it asks again. Cancel first,
+                    // then remove without being cancellable: a busy lock must not leave the entry behind
+                    pending.cancel()
+                    if (pending.isCancelled) {
                         withContext(NonCancellable) { lock.withLock { if (answers[key] === pending) answers.remove(key) } }
                         throw e
-                    } catch (e: Throwable) {
-                        Result.failure(e)
                     }
-                pending.complete(result)
+                    currentCoroutineContext().ensureActive() // else it was answered meanwhile
+                }
             }
             val found =
                 try {

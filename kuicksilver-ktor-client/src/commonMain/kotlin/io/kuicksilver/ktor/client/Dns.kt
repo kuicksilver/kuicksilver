@@ -204,8 +204,8 @@ public interface FamilyDns : Dns {
      */
     override suspend fun lookup(host: String): List<IpAddress> =
         coroutineScope {
-            val v6 = async(start = CoroutineStart.UNDISPATCHED) { catching { lookup(host, true).filter { it.isIpv6 } } }
-            val v4 = async(start = CoroutineStart.UNDISPATCHED) { catching { lookup(host, false).filter { !it.isIpv6 } } }
+            val v6 = async(start = CoroutineStart.UNDISPATCHED) { catching(host) { lookup(host, true).filter { it.isIpv6 } } }
+            val v4 = async(start = CoroutineStart.UNDISPATCHED) { catching(host) { lookup(host, false).filter { !it.isIpv6 } } }
             val a6 = v6.await()
             val a4 = v4.await()
             if (a6.isFailure && a4.isFailure) throw a6.exceptionOrNull()!!
@@ -213,11 +213,14 @@ public interface FamilyDns : Dns {
         }
 }
 
-private suspend fun <T> catching(block: suspend () -> T): Result<T> =
+private suspend fun <T> catching(
+    host: String,
+    block: suspend () -> T,
+): Result<T> =
     try {
         Result.success(block())
     } catch (e: CancellationException) {
-        throw e
+        Result.failure(cancelledByResolver(host, e))
     } catch (e: Throwable) {
         Result.failure(e)
     }
@@ -320,6 +323,19 @@ internal fun Dns.familyResolver(observer: DnsObserver? = null): suspend (String,
 }
 
 /**
+ * What the lookup of [name] failed with when it ended by [e] while the caller is still active: the resolver cancelled it
+ * itself (a timeout of its own, its scope's end). An [IOException] like any failure, so that nobody who waits for the
+ * lookup takes it for their own cancellation; when it is the caller's, that is thrown instead.
+ */
+internal suspend fun cancelledByResolver(
+    name: String,
+    e: CancellationException,
+): IOException {
+    currentCoroutineContext().ensureActive()
+    return IOException("the lookup of $name was cancelled by the resolver itself", e)
+}
+
+/**
  * [block], the application's lookup of [name]: an `IOException` as it is, another exception wrapped in one, and a
  * `CancellationException` thrown while the caller is still active (the resolver's own timeout) as a failure, so it does not
  * pass for the call's cancellation.
@@ -331,8 +347,7 @@ private suspend fun <T> asking(
     try {
         block()
     } catch (e: CancellationException) {
-        currentCoroutineContext().ensureActive()
-        throw IOException("the lookup of $name was cancelled by the resolver itself", e)
+        throw cancelledByResolver(name, e)
     } catch (e: IOException) {
         throw e
     } catch (e: Exception) {

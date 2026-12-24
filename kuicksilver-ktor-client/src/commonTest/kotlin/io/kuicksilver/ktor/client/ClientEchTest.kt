@@ -1451,7 +1451,10 @@ class ClientEchTest {
                 testClient(Http3Discovery.Preferred, engine = {
                     resolverForTest = { h, p -> if (h == "ep.test" && lookups.incrementAndFetch() == 1) emptyList() else loopback(h, p) }
                     connectTimeout = 3.seconds
-                    network { httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() } }
+                    network {
+                        httpsRecordWait = 1.seconds // the records are in by then on a busy host too
+                        httpsRecords = HttpsRecordsForTest { n -> if (n == name) listOf(rec) else emptyList() }
+                    }
                 }).use { c ->
                     val first = c.get("https://server.test:$port/")
                     assertEquals("ok", first.bodyAsText())

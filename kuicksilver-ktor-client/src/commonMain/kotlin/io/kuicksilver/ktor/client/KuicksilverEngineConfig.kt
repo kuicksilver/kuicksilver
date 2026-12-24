@@ -711,7 +711,10 @@ public class ClientNetworkConfig {
     /**
      * How long a request waits for the HTTPS records after the origin's addresses resolved (50 ms by default, as Chromium):
      * an answer that comes later is cached for the next request. 50 ms (RFC 9460 section 5.1) to 1 s; any other value
-     * fails the engine's creation with IllegalArgumentException. The connect timeout bounds the whole wait.
+     * fails the engine's creation with IllegalArgumentException. The connect timeout bounds the whole wait. With
+     * `tls { ech { fromHttpsRecords } }` or a protected source, a new connection waits for the answer itself; a request
+     * beside an open connection to its origin waits this long at most, and an open HTTP/3 connection to an endpoint of the
+     * records takes it at once.
      */
     @ExperimentalKuicksilverApi
     public var httpsRecordWait: Duration = 50.milliseconds
@@ -726,8 +729,9 @@ public class ClientNetworkConfig {
     public var happyEyeballsDelay: Duration? = 250.milliseconds
 
     /**
-     * Identifies the current network; a change resets "broken" marks, QUIC confirmation and the HTTPS record cache, and drops
-     * alternatives without `persist=1` (`http3 { expert { clearAltSvcOnNetworkChange } }`). Null (the default): not set; the
+     * Identifies the current network; a change resets "broken" marks, QUIC confirmation and the HTTPS record cache, drops
+     * alternatives without `persist=1` (`http3 { expert { clearAltSvcOnNetworkChange } }`), and moves new requests to new TCP
+     * connections: idle HTTP/1.1 and HTTP/2 connections are closed, and those in use finish their calls and are not reused. Null (the default): not set; the
      * networks `http3 { migration }` follows ([Http3ConnectionMigration.networks]) are the network then, when it has them;
      * without either, the engine sees no network change and keeps no HTTPS records of its own (RFC 9460 section 12).
      * Called at the start of every request and WebTransport session, one check at a time: it must return quickly and must

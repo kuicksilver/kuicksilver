@@ -10,6 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -142,6 +144,120 @@ class ResolveTcpTest {
                 assertEquals(4, calls)
             } finally {
                 cacheTtlForTest = null
+                clearLookupCacheForTest()
+                blockingLookupForTest = null
+            }
+        }
+
+    /** A kept answer ages while the host sleeps: a clock that stops in sleep is not the only one it is held to. */
+    @Test fun negative_anAnswerIsNotKeptThroughSleep() =
+        runBlocking<Unit> {
+            var calls = 0
+            var boot = 5_000L
+            var wall = 1_000_000L
+            blockingLookupForTest = { _, _ -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), 0)).also { calls++ } }
+            try {
+                cacheTtlForTest = LookupTtl(30, 10)
+                lookupClocks = LookupClocks({ boot }, { wall })
+                clearLookupCacheForTest()
+                resolveFamily("slept.test", false)
+                boot += 29_999
+                wall += 29_999
+                resolveFamily("slept.test", false)
+                assertEquals(1, calls, "kept for its lifetime")
+                wall += 1 // the boot clock stood still
+                resolveFamily("slept.test", false)
+                assertEquals(2, calls)
+                wall -= 3_600_000 // stepped back: the boot clock bounds it
+                resolveFamily("slept.test", false)
+                assertEquals(2, calls)
+                boot += 30_000
+                resolveFamily("slept.test", false)
+                assertEquals(3, calls)
+            } finally {
+                lookupClocks = LookupClocks()
+                cacheTtlForTest = null
+                clearLookupCacheForTest()
+                blockingLookupForTest = null
+            }
+        }
+
+    /**
+     * Lookups whose callers left while they waited for a thread never run, so the next name is not behind them; one that
+     * another caller still waits for does, and so does one that has its thread.
+     */
+    @Test fun negative_aLookupNobodyWaitsForDoesNotRun() =
+        runBlocking<Unit> {
+            val gate = CompletableDeferred<Unit>()
+            val full = CompletableDeferred<Unit>()
+            val running = AtomicInt(0)
+            val asked = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            blockingLookupForTest = { name, _ ->
+                asked.trySend(name)
+                if (name.startsWith("holds")) {
+                    if (running.addAndFetch(1) == MAX_CONCURRENT_LOOKUPS) full.complete(Unit)
+                    runBlocking { gate.await() }
+                }
+                listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), 0))
+            }
+            try {
+                fun ask(name: String) = async(start = CoroutineStart.UNDISPATCHED) { resolveFamily(name, false) }
+                val holding = List(MAX_CONCURRENT_LOOKUPS) { ask("holds-$it.test") }
+                withTimeout(10.seconds) { full.await() }
+                val left = List(100) { ask("left-$it.test") } + ask("shared.test")
+                val stays = ask("shared.test")
+                left.forEach { it.cancel() }
+                left.forEach { it.join() }
+                holding[0].cancelAndJoin()
+                assertEquals(MAX_CONCURRENT_LOOKUPS + 1, lookupsInFlightForTest(), "those running, and the one still waited for")
+                val again = ask("left-0.test") // asked anew: not the one that was cancelled
+                val rejoined = ask("holds-0.test") // it runs: joined
+                val ok = ask("ok.test")
+                gate.complete(Unit)
+                withTimeout(10.seconds) { listOf(stays, again, rejoined, ok).awaitAll() + holding.drop(1).awaitAll() }
+                assertEquals(0, lookupsInFlightForTest())
+                asked.close()
+                assertEquals(
+                    List(MAX_CONCURRENT_LOOKUPS) { "holds-$it.test" } + listOf("left-0.test", "ok.test", "shared.test"),
+                    asked.toList().sorted(),
+                )
+            } finally {
+                gate.complete(Unit)
+                blockingLookupForTest = null
+            }
+        }
+
+    /** A network change lets go of the lookups in flight; one that still waits for a thread ends with its last caller all the same. */
+    @Test fun negative_aLookupLetGoOfByAClearEndsWithItsLastCaller() =
+        runBlocking<Unit> {
+            val gate = CompletableDeferred<Unit>()
+            val full = CompletableDeferred<Unit>()
+            val running = AtomicInt(0)
+            val calls = AtomicInt(0)
+            blockingLookupForTest = { name, _ ->
+                if (name.startsWith("holds")) {
+                    if (running.addAndFetch(1) == MAX_CONCURRENT_LOOKUPS) full.complete(Unit)
+                    runBlocking { gate.await() }
+                } else {
+                    calls.addAndFetch(1)
+                }
+                listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), 0))
+            }
+            try {
+                fun ask(name: String) = async(start = CoroutineStart.UNDISPATCHED) { resolveFamily(name, false) }
+                val holding = List(MAX_CONCURRENT_LOOKUPS) { ask("holds-$it.test") }
+                withTimeout(10.seconds) { full.await() }
+                val old = ask("moved.test")
+                clearLookupCacheForTest()
+                val new = ask("moved.test")
+                old.cancelAndJoin()
+                assertEquals(1, lookupsInFlightForTest(), "the new network's stays")
+                gate.complete(Unit)
+                withTimeout(10.seconds) { new.await() }
+                withTimeout(10.seconds) { holding.awaitAll() }
+                assertEquals(1, calls.load())
+            } finally {
+                gate.complete(Unit)
                 clearLookupCacheForTest()
                 blockingLookupForTest = null
             }

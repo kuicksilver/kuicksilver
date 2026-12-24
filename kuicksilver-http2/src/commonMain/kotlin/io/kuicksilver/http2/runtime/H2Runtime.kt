@@ -192,6 +192,11 @@ internal class H2Runtime(
      * Called while events are dispatched: it must not block. A callback that throws is ignored.
      */
     private val onAltSvc: ((origin: String?, value: String) -> Unit)? = null,
+    /**
+     * Milliseconds, for how long the connection has been quiet or idle ([lastReceived], [idleSince]): a clock that may go on
+     * while the device sleeps, as the peer's does. The protocol's own timers run on [clock].
+     */
+    val idleClock: () -> Long = { clock() / 1_000_000 },
 ) {
     private val client = role == Role.CLIENT
 
@@ -271,6 +276,9 @@ internal class H2Runtime(
     @Volatile private var lostByOwnFault = false
 
     @Volatile private var shuttingDown = false
+
+    /** Under [lock]: no new reservation ([retire], [retireIfIdle]); streams already reserved may still be opened. */
+    private var retired = false
     private val transportClosed = AtomicBoolean(false)
 
     /** The bounded wait of [closeWithinBound] has started (once per connection). */
@@ -282,8 +290,8 @@ internal class H2Runtime(
     @Volatile var bytesRead: Long = 0
         private set
 
-    /** When bytes last arrived from the peer, on [clock]. */
-    @Volatile var lastReceived: Long = clock()
+    /** When bytes last arrived from the peer, on [idleClock]. */
+    @Volatile var lastReceived: Long = idleClock()
         private set
 
     /** PINGs of [checkHealth] waiting for their acknowledgement, by payload (under lock). */
@@ -298,8 +306,8 @@ internal class H2Runtime(
      */
     private val slotsTaken: Int get() = reserved + core.releasedOpen
 
-    /** When [slotsTaken] last fell to 0, on [clock]. */
-    @Volatile var idleSince: Long = clock()
+    /** When [slotsTaken] last fell to 0, on [idleClock]. */
+    @Volatile var idleSince: Long = idleClock()
         private set
 
     /**
@@ -405,7 +413,7 @@ internal class H2Runtime(
                 goAwayReceived = true
             }
             if (e is H2Event.Closed && closeCause == null) closeCause = closedCause(e)
-            if (e is H2Event.SlotFreed && slotsTaken == 0) idleSince = clock()
+            if (e is H2Event.SlotFreed && slotsTaken == 0) idleSince = idleClock()
             pending.addLast(e)
         }
     }
@@ -912,7 +920,7 @@ internal class H2Runtime(
                 }
                 if (n == 0) continue
                 bytesRead += n // one reader coroutine writes it
-                lastReceived = clock()
+                lastReceived = idleClock()
                 ownWork { withCore { receive(buf, 0, n, clock()) } }
                 if (lock.withLock { core.isClosed }) return
             }
@@ -1215,7 +1223,8 @@ internal class H2Runtime(
     /** Not ending, not told to go away, transport alive: a new stream may be opened. */
     val usable: Boolean get() = lock.withLock { usableLocked() }
 
-    private fun usableLocked(): Boolean = !core.isClosed && !goAwayReceived && transportLost == null && !shuttingDown && core.streamIdsLeft
+    private fun usableLocked(): Boolean =
+        !core.isClosed && !goAwayReceived && transportLost == null && !shuttingDown && !retired && core.streamIdsLeft
 
     /** Takes a stream slot within the peer's SETTINGS_MAX_CONCURRENT_STREAMS; false when full or not [usable]. */
     fun tryReserve(): Boolean =
@@ -1235,11 +1244,11 @@ internal class H2Runtime(
         val drained =
             lock.withLock {
                 reserved--
-                if (slotsTaken == 0) idleSince = clock()
-                reserved == 0 && !core.streamIdsLeft && !core.isClosed
+                if (slotsTaken == 0) idleSince = idleClock()
+                reserved == 0 && (retired || !core.streamIdsLeft) && !core.isClosed
             }
-        // a connection without identifiers left has nothing more to do: GOAWAY and close, now that its streams are done
-        // (a GOAWAY earlier could reach the server before the last stream's HEADERS)
+        // a connection that is retired, or without identifiers left, has nothing more to do: GOAWAY and close, now that its
+        // streams are done (a GOAWAY earlier could reach the server before the last stream's HEADERS)
         if (drained) shutdown()
         onChange()
     }
@@ -1850,6 +1859,31 @@ internal class H2Runtime(
         withCore { goAway(Http2ErrorCode.NO_ERROR, ByteArray(0), graceful = !this@H2Runtime.client, now = clock()) }
         onChange()
     }
+
+    /**
+     * Takes no new streams; those reserved already may still be opened and finish. [shutdown] once none is left, at once when
+     * there is none.
+     */
+    fun retire() {
+        val idle =
+            lock.withLock {
+                retired = true
+                reserved == 0
+            }
+        if (idle) shutdown() else onChange()
+    }
+
+    /**
+     * Takes the connection out of use when no stream is reserved or open on it: true, and no [tryReserve] succeeds any more;
+     * the caller ends it with [shutdown]. False when a stream came first, or the connection takes none anyway. One decision
+     * under the lock, so a request either has its stream or finds the connection gone.
+     */
+    fun retireIfIdle(): Boolean =
+        lock.withLock {
+            if (!usableLocked() || slotsTaken != 0) return@withLock false
+            retired = true
+            true
+        }
 
     /** GOAWAY with [code] at once (not graceful); an error code also ends the connection once it is written. */
     fun goAwayNow(code: Http2ErrorCode) {

@@ -321,6 +321,167 @@ class RequestDnsTest {
             assertEquals(1, asked)
         }
 
+    /** A lookup that is still out ends with the addresses an HTTPS answer carried, for every caller waiting for it. */
+    @Test fun negative_carriedAddressesAreNotHeldUpByAPendingLookup() =
+        runTest {
+            val ended = CompletableDeferred<Unit>()
+            val dns =
+                dns { _, v6 ->
+                    if (v6) return@dns emptyList()
+                    try {
+                        kotlinx.coroutines.awaitCancellation()
+                    } finally {
+                        ended.complete(Unit)
+                    }
+                }
+            val first = async { dns.texts("a.example") }
+            val second = async { dns.texts("a.example") }
+            testScheduler.runCurrent()
+            dns.seed("a.example", listOf(addr(1).bytes))
+            testScheduler.runCurrent()
+            assertEquals(listOf("192.0.2.1:443"), first.getCompleted())
+            assertEquals(listOf("192.0.2.1:443"), second.getCompleted())
+            assertTrue(ended.isCompleted, "the lookup nobody needs any more is cancelled")
+            assertEquals(listOf("192.0.2.1:443"), dns.texts("a.example"))
+        }
+
+    /** A lookup that failed is no answer: the carried addresses take its place; one that succeeded stays. */
+    @Test fun negative_carriedAddressesReplaceAFailedLookup() =
+        runTest {
+            var calls = 0
+            val dns =
+                dns { name, v6 ->
+                    calls++
+                    if (v6) return@dns emptyList()
+                    if (name == "failed.example") throw kotlinx.io.IOException("SERVFAIL")
+                    listOf(addr(9))
+                }
+            kotlin.test.assertFailsWith<kotlinx.io.IOException> { dns.lookup("failed.example", 443) }
+            dns.lookup("known.example", 443)
+            for (host in listOf("failed.example", "known.example")) dns.seed(host, listOf(addr(1).bytes))
+            assertEquals(listOf("192.0.2.1:443"), dns.texts("failed.example"))
+            assertEquals(listOf("192.0.2.9:443"), dns.texts("known.example"))
+            assertEquals(4, calls)
+        }
+
+    /** The caller whose lookup the carried addresses ended may go at the same moment: they stay. */
+    @Test fun negative_aCancelledLookerUpDoesNotTakeTheCarriedAddressesAway() =
+        runTest {
+            var calls = 0
+            val dns =
+                dns { _, v6 ->
+                    if (v6) return@dns emptyList()
+                    calls++
+                    kotlinx.coroutines.awaitCancellation()
+                }
+            val first = async { dns.texts("a.example") }
+            testScheduler.runCurrent()
+            dns.seed("a.example", listOf(addr(1).bytes))
+            first.cancel() // before it saw them
+            testScheduler.runCurrent()
+            assertEquals(listOf("192.0.2.1:443"), dns.texts("a.example"))
+            assertEquals(1, calls)
+        }
+
+    /** A resolver's own cancellation is a failed lookup: nobody waits for an answer that does not come. */
+    @Test fun negative_aResolversOwnCancellationEndsTheLookup() =
+        runTest {
+            val dns = dns { _, v6 -> if (v6) emptyList() else throw kotlinx.coroutines.CancellationException("the resolver's scope") }
+            val r = runCatching { kotlinx.coroutines.withTimeoutOrNull(10_000) { dns.lookup("a.example", 443) } }
+            assertTrue(r.isFailure, "it failed at once")
+            assertEquals(0L, testScheduler.currentTime)
+        }
+
+    /**
+     * The same with the other family still out: it goes on, its address serves the prefetch and both lookups, and a family
+     * without one ends the wait at once. The failure is an IOException, not a cancellation of the caller's.
+     */
+    @Test fun negative_aResolversOwnCancellationLeavesTheOtherFamilyToAnswer() =
+        runTest {
+            for (cancelled in listOf(true, false)) {
+                for (answers in listOf(true, false)) {
+                    val gate = CompletableDeferred<Unit>()
+                    val address = if (cancelled) addr(1) else v6(1)
+                    val dns =
+                        dns { _, v6 ->
+                            if (v6 == cancelled) throw kotlinx.coroutines.CancellationException("the resolver's scope")
+                            gate.await()
+                            listOfNotNull(address.takeIf { answers })
+                        }
+                    var known = false
+                    val prefetch = async { runCatching { dns.prefetch("a.example") { known = true } } }
+                    val lookup = async { runCatching { dns.lookup("a.example", 443) } }
+                    val answered = async { runCatching { dns.answered("a.example", 443) } }
+                    testScheduler.runCurrent()
+                    val case = "cancelled=$cancelled answers=$answers"
+                    assertTrue(prefetch.isActive && lookup.isActive && answered.isActive, "$case: each waits for the other family")
+                    assertEquals(false, known, case)
+                    val from = testScheduler.currentTime
+                    gate.complete(Unit)
+                    prefetch.await().getOrThrow()
+                    assertTrue(known, case)
+                    for (r in listOf(lookup.await(), answered.await())) {
+                        if (answers) {
+                            assertEquals(listOf(address.withPort(443)), r.getOrThrow(), case)
+                        } else {
+                            val e = kotlin.test.assertIs<kotlinx.io.IOException>(r.exceptionOrNull(), case)
+                            assertTrue(
+                                generateSequence<Throwable>(e) { it.cause }.any { "the resolver's scope" in it.message.orEmpty() },
+                                "$e",
+                            )
+                        }
+                    }
+                    assertTrue(testScheduler.currentTime - from <= 50, "$case: waited past the last answer")
+                }
+            }
+        }
+
+    /** RFC 8305 section 3: the addresses are known with one family's, 50 ms after them at the latest; the other lookup goes on. */
+    @Test fun negative_aStalledFamilyDoesNotHoldUpTheAddresses() =
+        runTest {
+            for (stalled in listOf(true, false)) {
+                val gate = CompletableDeferred<Unit>()
+                val dns =
+                    dns { _, v6 ->
+                        if (v6 == stalled) gate.await()
+                        listOf(if (v6) v6(1) else addr(1))
+                    }
+                val from = testScheduler.currentTime
+                val known = CompletableDeferred<Long>()
+                val all = async { dns.prefetch("a.example") { known.complete(testScheduler.currentTime) } }
+                assertEquals(from + 50, known.await())
+                assertTrue(all.isActive, "the other lookup goes on")
+                gate.complete(Unit)
+                all.await()
+                assertEquals(2, dns.lookup("a.example", 443).size)
+            }
+        }
+
+    /** Without an address the other family decides, however long it takes; both without one is an end too. */
+    @Test fun theAddressesAreNotKnownWhileTheOneAnswerHasNone() =
+        runTest {
+            for (answer in listOf(listOf(addr(1)), emptyList())) {
+                val gate = CompletableDeferred<Unit>()
+                val dns =
+                    dns { _, v6 ->
+                        if (v6) throw kotlinx.io.IOException("SERVFAIL")
+                        gate.await()
+                        answer
+                    }
+                var known = false
+                val all = async { dns.prefetch("a.example") { known = true } }
+                testScheduler.advanceTimeBy(700)
+                testScheduler.runCurrent()
+                assertEquals(false, known, "known without an address")
+                gate.complete(Unit)
+                all.await()
+                assertTrue(known)
+            }
+            var literal = false
+            dns { _, _ -> error("a literal is not looked up") }.prefetch("192.0.2.7") { literal = true }
+            assertTrue(literal)
+        }
+
     @Test fun seededBothFamiliesNeedNoLookupAndAreSorted() =
         runTest {
             val dns = dns(v4Only) { _, _ -> error("not looked up") }

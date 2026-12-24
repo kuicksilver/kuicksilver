@@ -4,6 +4,7 @@
 
 package io.kuicksilver.ktor.client.dns
 
+import io.kuicksilver.ktor.client.AgeClock
 import io.kuicksilver.ktor.client.ExpiryClock
 import io.kuicksilver.ktor.client.HttpsRecordSource
 import io.kuicksilver.ktor.client.isSecure
@@ -117,6 +118,33 @@ class HttpsRecordCacheTest {
             ExpiryClock().readsWallForTest,
             "the engine's reads the wall clock where the boot clock misses sleep",
         )
+    }
+
+    /** A connection's age counts the time the host slept where the boot clock does not, never goes back, and does not drift. */
+    @Test fun negative_aSleepTheBootClockMissedAgesAConnection() {
+        var boot = 5_000L
+        var wall = 1_000_000L
+        val clock = AgeClock({ boot }, { wall })
+        assertEquals(0, clock.millis())
+        boot += 1_000
+        wall += 1_000 + 3_600_000 // an hour asleep
+        assertEquals(3_601_000, clock.millis())
+        assertEquals(3_601_000, clock.millis(), "counted once")
+        wall -= 86_400_000 // stepped back a day: not a negative age
+        assertEquals(3_601_000, clock.millis())
+        boot += 10
+        wall += 10 + 60_000 // and the next sleep is still seen
+        assertEquals(3_661_010, clock.millis())
+        repeat(10_000) { i ->
+            boot += 10
+            wall += if (i % 2 == 0) 9 else 11 // read at slightly different moments
+            clock.millis()
+        }
+        assertEquals(3_761_010, clock.millis(), "jitter adds nothing")
+        // one clock that counts sleep needs no other
+        val counting = AgeClock({ boot }, null)
+        boot += 77
+        assertEquals(77, counting.millis())
     }
 
     @Test fun oneLookupPerNameAndFailuresNotCached() =

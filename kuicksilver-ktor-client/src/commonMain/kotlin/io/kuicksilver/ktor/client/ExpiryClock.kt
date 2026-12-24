@@ -59,6 +59,66 @@ internal class ExpiryClock(
 }
 
 /**
+ * The age of a connection, in milliseconds since this was made: the boot clock ([bootTimeMillis]), and where that stops in
+ * sleep (the JVM) the time the host slept too, which shows as the [wall] clock running ahead of it. A server's timeouts run
+ * while the client sleeps, so an idle time that did not would hand out a connection the server has long closed. Never goes
+ * back; a wall clock stepped forward counts as sleep (connections age early, the safe side), one stepped back counts as
+ * nothing.
+ */
+internal class AgeClock(
+    private val boot: () -> Long,
+    /** Read too where [boot] stops in sleep; null: [boot] alone. */
+    private val wall: (() -> Long)?,
+) {
+    /** The engine's. */
+    constructor() : this(
+        ::bootTimeMillis,
+        if (bootClockCountsSleep) {
+            null
+        } else {
+            (
+                {
+                    io.ktor.util.date
+                        .getTimeMillis()
+                }
+            )
+        },
+    )
+
+    private val lock =
+        io.kuicksilver.ktor.client.h1
+            .SpinLock()
+    private val start = boot()
+
+    /** How far the wall clock was ahead of [boot] when last looked at, less what the two drift apart ([STEP_MILLIS]). */
+    private var ahead = if (wall != null) wall() - start else 0L
+    private var slept = 0L
+
+    /** Whether the wall clock is read too (tests: the pools' ages on the JVM). */
+    internal val readsWallForTest: Boolean get() = wall != null
+
+    fun millis(): Long {
+        val w = wall ?: return boot() - start
+        return lock.withLock {
+            val now = boot()
+            val a = w() - now
+            if (a >= ahead + STEP_MILLIS) {
+                slept += a - ahead
+                ahead = a
+            } else if (a < ahead) {
+                ahead = a
+            }
+            now - start + slept
+        }
+    }
+
+    private companion object {
+        /** The clocks drift apart (the wall clock is slewed): less than this at once is no sleep. */
+        const val STEP_MILLIS = 1_000L
+    }
+}
+
+/**
  * The client's one backoff schedule: 5 minutes for a first mark, doubling at each new one up to 2 days. The broken
  * alternatives ([BrokenAltSvc]), the resumption backoff (`ResumptionBackoff`) and the HTTP_1_1_REQUIRED routes
  * (`H2RefusedRoutes`) run on it, each on the boot clock and each forgotten on a network change.

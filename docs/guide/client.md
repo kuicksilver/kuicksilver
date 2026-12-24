@@ -334,14 +334,15 @@ val client = HttpClient(Kuicksilver) {
 The limits are CIO's, so moving from CIO changes nothing; they guard against a runaway caller rather than shape traffic
 (OkHttp's lower numbers limit requests, and HTTP/2 multiplexes behind them). The idle timeout is OkHttp's: long enough
 to reuse a connection across bursts, short enough that a forgotten client does not hold sockets for long. A connection
-the server closed meanwhile is detected when it is taken from the pool and replaced.
+the server closed meanwhile is detected when it is taken from the pool and replaced. When the close is only seen after a
+request went out on it, an idempotent request goes once more, on a new connection: the route's other idle ones are closed.
 
 - **HTTP/1.1.** A request beyond `maxConnectionsPerRoute` or `maxConnections` waits, in arrival order, for a
   connection to come back or close; waiting and connecting share the connect timeout, so a request that waits too long
   fails with `ConnectTimeoutException`, as with CIO (`HttpTimeout`'s request timeout, if shorter, ends it first with
   `HttpRequestTimeoutException`). A full route does not hold up requests to other routes, and when only the total is
-  exhausted the oldest idle connection of another route is closed to make room. A cancelled or timed-out waiter leaves
-  the queue without taking or losing a slot. WebSocket connections hold their slot while open.
+  exhausted the oldest idle connection of another route, HTTP/1.1 or HTTP/2, is closed to make room. A cancelled or
+  timed-out waiter leaves the queue without taking or losing a slot. WebSocket connections hold their slot while open.
 - **HTTP/2.** One connection per route while it has a free stream under the server's SETTINGS_MAX_CONCURRENT_STREAMS;
   it counts once toward `maxConnectionsPerRoute` and `maxConnections` however many requests it carries. When it is
   full a second one opens, within those limits; at the limits a request waits for a free stream within the connect
@@ -464,7 +465,8 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   attempts silently costs 250 ms, not the request's connect timeout, which bounds all attempts together.
   `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another.
 - **HTTP/3.** QUIC handshakes race over the addresses in the same way, so a family that drops UDP costs one attempt
-  delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. With `http3 { earlyData { enabled } }`
+  delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. An address the host has no route
+  to costs no delay: the next one does not wait for it. With `http3 { earlyData { enabled } }`
   the engine remembers which addresses completed a QUIC handshake on this network. Such an address goes before new ones that
   the rules above rank the same up to the longest prefix, so a new address of a higher rank (IPv6 beside IPv4) is still
   tried first. When its turn comes and there is a session ticket for the server, it can send 0-RTT at once and wins the race
@@ -493,8 +495,8 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   `Http3ConnectionMigration.followDefaultNetwork(connectivity)` or `HttpsRecordSource.followingPrivateDns(connectivity)`;
   otherwise, where it runs no 464XLAT, the `ipv4only.arpa` query goes through its resolver.
 - **Caching.** An answer is kept as long as the JDK's own cache would keep it (`networkaddress.cache.ttl`, 30 s, and
-  `networkaddress.cache.negative.ttl`, 10 s by default; 2 s on Android), at most 1000 names and families; on
-  Kotlin/Native the system resolver's cache does it.
+  `networkaddress.cache.negative.ttl`, 10 s by default; 2 s on Android), at most 1000 names and families, and no longer when the
+  host slept meanwhile; on Kotlin/Native the system resolver's cache does it.
 
 ## Name resolution (experimental)
 
