@@ -321,6 +321,7 @@ class TlsWriteFailureTest {
     @Test fun negative_anOutputCancelledUnderHeldInputEndsTheInputWithItsCause() =
         withPair { c, s ->
             val sent = fill(c)
+            withTimeout(10.seconds) { s.input.awaitContent() } // decrypted before the alert, which ends the reading
             s.output.cancel(broken)
             withTimeout(10.seconds) { while (!s.alertSent) yield() }
             val (got, e) = readToTheFailure(s, sent)
