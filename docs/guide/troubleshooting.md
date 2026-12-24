@@ -488,9 +488,9 @@ search for 60 s
 
 ### The accelerated socket is not used
 
-The accelerated `ksl` socket brings batching, ECN, DF (so PMTUD) and, on Linux, GSO/GRO. When it cannot open, the
-endpoint uses the portable socket (NIO on the JVM, `ktor-network` on Kotlin/Native): MTU 1200, no ECN marks read, one
-datagram per call.
+The accelerated `ksl` socket brings batching, ECN, DF (so PMTUD) and, on Linux, GSO/GRO. When it cannot open, an endpoint
+on the JVM or Android uses the portable NIO socket: MTU 1200, no ECN marks read, one datagram per call. Kotlin/Native has
+no such second socket: QUIC is not used there ([below](#quic-is-not-used-dontfragmentunavailable)).
 
 - When a bind of the accelerated socket is refused, the logger says once per process at `Warn`: "accelerated UDP socket
   refused on <address> (<reason>); using the portable socket". The reason is the failing system call and its error

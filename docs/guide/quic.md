@@ -299,10 +299,10 @@ USO/URO and ECN where the Windows version grants them (`io.capabilities` tells),
 `0.0.0.0` falls back to an IPv4 socket). That goes for a server's endpoint too: `QuicEndpoint.bind` and `Http3Endpoint.bind`
 on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
 ([Ktor server engine](server.md)).
-With `IoPreference.Portable`, or where `ksl` cannot open its socket, the portable socket is used (NIO on the JVM,
-`ktor-network` on Native); `io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per
-path. A QUIC server on Kotlin/Native needs the accelerated socket (Linux, Apple, Windows): without it `bind` with a `server` throws
-`UnsupportedOperationException`, since the portable Native socket is client-only (ADR-0006). Socket buffer sizes, GSO
+With `IoPreference.Portable`, or where `ksl` cannot open its socket, the JVM and Android use the portable NIO socket;
+`io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per path. Kotlin/Native needs the
+accelerated socket (Linux, Apple, Windows): without it `bind` throws `QuicException.DontFragmentUnavailable`, and with a
+`server` `UnsupportedOperationException`, since `ktor-network`'s socket there cannot set Don't Fragment (ADR-0006). Socket buffer sizes, GSO
 and GRO on a server host: [Deploying the HTTP/3 server: The host](deployment.md#the-host).
 
 ```kotlin

@@ -1723,7 +1723,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: on an IPv6-only network with NAT64, IPv4 addresses are synthesized also when the host gave itself a
   link-local IPv4 address with a default route (RFC 8305 section 7).
 - Kotlin/Native on Linux and Apple: a stopped server can listen on its port again at once. The listening socket sets
-  `SO_REUSEADDR` for a fixed port, as on the JVM; before, the start failed with "Address already in use" for as long as
+  `SO_REUSEADDR`, as on the JVM; before, the start failed with "Address already in use" for as long as
   the system remembered connections the server had closed first (30 s on macOS, 60 s on Linux). The address and port
   another socket listens on are still refused. On Apple systems that is the same address only: a listener on a wildcard
   address (`0.0.0.0`, `::`) and one on a specific address may hold one port side by side, where Linux refuses the second.

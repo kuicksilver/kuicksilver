@@ -489,8 +489,9 @@ to one 100 ms wait slice late. Nothing is sent past the idle deadline meanwhile,
 
 ### Servers on Kotlin/Native
 
-The portable Native socket (`KtorDatagramIo`, `ktor-network`) stays client-only: its `capabilities` restrict it to the
-client side, and `QuicEndpoint.bind` with a `server` on it throws `UnsupportedOperationException`
+The portable Native socket (`KtorDatagramIo`, `ktor-network`) cannot set DF, so no endpoint uses it since 0.3.0 (RFC 9000
+section 14; `openPortableDatagramIo` throws `DontFragmentUnavailable`); it is kept for tests. It was client-only before:
+its `capabilities` restrict it to the client side, and `QuicEndpoint.bind` with a `server` on it throws `UnsupportedOperationException`
 (`NativeServerGuardTest.nativeServerWithPortableIoRejected`). Since every Native target has the accelerated socket, `bind`
 with a server starts on Linux, Apple and Windows (`NativeServerGuardTest.nativeServerBindsWhereTheAcceleratedIoExists`). On
 Android the server also worked on NIO; `AndroidServerTest.serverOnDeviceServesLoopbackClient` (emulator API 34,

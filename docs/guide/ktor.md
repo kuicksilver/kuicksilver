@@ -433,9 +433,8 @@ that binds and connects the address `getaddrinfo` returned. So on every platform
   threads the sockets run on (threat model 3.21). An address literal is never looked up.
 
 HTTP/3 uses the accelerated `ksl` UDP socket, which carries the full address on every platform (the Ktor client's endpoint
-is dual-stack, ADR-0006). The portable Kotlin/Native UDP socket (`IoPreference.Portable`, or a sandbox that refuses the
-accelerated one) still uses `ktor-network`: it refuses to bind a specific IPv6 address (`UnsupportedOperationException`)
-and to send to an IPv6 address (`IOException`), for the same reason. Tests:
+is dual-stack, ADR-0006). Kotlin/Native has no other UDP socket for QUIC: where a sandbox refuses this one, calls go over
+TCP. Tests:
 `ServerH1Test.negative_ipv6ConnectorListensOnItsAddressOnly`,
 `ClientH1Test.negative_h1ToIpv6LiteralReachesThatAddressOnly`, `ClientH1Test.plainHttpToIpv6Literal`,
-`ClientH3Test.h1ToIpv6Loopback`, `TcpSocketsTest`, `KtorDatagramIoTest`.
+`ClientH3Test.h1ToIpv6Loopback`, `TcpSocketsTest`.
