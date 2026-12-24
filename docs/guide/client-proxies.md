@@ -171,8 +171,9 @@ or the absolute-form request, its `Proxy-Authorization` and the CONNECT's target
   proxy resumes an earlier TLS session from a cache that holds proxy tickets only.
 - Through any proxy, the origin's own session tickets stay on the route they came on, one cache per proxy (its scheme, host,
   port and credentials; the 16 used last) and one for direct connections, so the origin cannot link a proxied connection to
-  the client's own address by the ticket it resumes. The first connection of each route makes a full handshake. Equal
-  credentials are one route, so a resolver may build a new `ProxyCredentials` for every answer.
+  the client's own address by the ticket it resumes. The first connection of each route makes a full handshake. For the
+  tickets equal credentials are one route, also when a resolver builds a new `ProxyCredentials` for every answer; a pooled
+  connection is reused only with the same instance, so keep one where you can.
 
 **Through an HTTP, HTTPS or SOCKS5 proxy there is no HTTP/3.** QUIC is UDP, which neither CONNECT (to an `http://` or an
 `https://` proxy) nor SOCKS5 CONNECT carries (SOCKS5 UDP ASSOCIATE is not supported), as with Chrome and curl. HTTP/3 goes
