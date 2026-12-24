@@ -553,7 +553,22 @@ implementation (Cloudflare quiche, Google QUICHE, mvfst, quicly, LSQUIC, nginx Q
 discovery from an HTTP/2 first contact, 0-RTT, a migration to a new local port, and ECH over HTTP/3 on Cloudflare. The
 targets, the checks and the policy that tells a server that changed (a warning) from a client that is wrong (a red job)
 are in [how-we-verify.md, Public HTTP/3 servers](../how-we-verify.md#public-http3-servers). Each run's table is the job
-summary of that run; no run is recorded here yet.
+summary of that run; the latest one recorded is below.
 
-- TODO(measure): the first runs of `public-h3.yml` on `main`, then their table here, with the analysis of every warning
-  that repeats.
+Run 51553199195, 2026-12-24, on `main` (14d487765); UDP control answered by 6 of 6:
+
+| Target | Stack | HTTP/3 | Alt-Svc | 0-RTT | Migration | ECH |
+|---|---|---|---|---|---|---|
+| Cloudflare | Cloudflare quiche | pass | pass | pass | refused by the server | pass |
+| Google | Google QUICHE | pass | pass | pass | warning | - |
+| Meta | mvfst | pass | pass | pass | pass | - |
+| Fastly | quicly (H2O) | pass | pass | pass | pass | - |
+| LiteSpeed | LSQUIC | pass | pass | not offered | pass, second attempt | - |
+| nginx | nginx QUIC | pass | pass | not offered | pass | - |
+
+- Google, migration: the warning repeats (run 51427817088 had it too). The client's PATH_CHALLENGE leaves from the new port in datagrams of
+  1200 bytes, eight times in 2 s with growing pauses, and no PATH_RESPONSE comes (qlog); the validation ends at its limit.
+  The other four that allow a migration answer the same client from the same kind of runner.
+- "Refused by the server" is the `disable_active_migration` transport parameter; "not offered" is a session ticket that allows
+  no early data.
+- LiteSpeed, migration: no QUIC packet came for the first connection, before any migration. Seen once.
