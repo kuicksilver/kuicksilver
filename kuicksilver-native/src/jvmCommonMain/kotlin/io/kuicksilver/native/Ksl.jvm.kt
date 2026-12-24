@@ -167,6 +167,12 @@ public actual object Ksl {
         crlsDer: List<ByteArray>,
     ): Unit = ctxCheck(ctx, KslNative.ctxSetCrls(ctx, frameDerList(crlsDer)))
 
+    public actual fun ctxSetPins(
+        ctx: Long,
+        pins: ByteArray,
+        scope: Int,
+    ): Unit = ctxCheck(ctx, KslNative.ctxSetPins(ctx, pins, scope))
+
     public actual fun ocspCheck(
         response: ByteArray,
         chainDer: List<ByteArray>,
@@ -244,6 +250,13 @@ public actual object Ksl {
         alert: Int,
     ) {
         sslCheck(ssl, KslNative.sslSniResume(ssl, overrideCtx, alert))
+    }
+
+    public actual fun sslSetClientCa(
+        ssl: Long,
+        now: Long,
+    ) {
+        sslCheck(ssl, KslNative.sslSetClientCa(ssl, now))
     }
 
     public actual fun sslExportKeyingMaterial(

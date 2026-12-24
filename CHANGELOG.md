@@ -555,12 +555,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `TlsException.Protocol` with OpenSSL's code and text, for the alert RFC 8879 section 4 asks for, `bad_certificate`. It was
   reported as `TlsException.Verify(BadSignature)`, though no certificate had been read and no signature checked; a server
   certificate that does not parse was too, and is `VerifyReason.BadEncoding` now, as documented.
-- TLS over TCP: a peer whose certificate is refused once the handshake completed (a pin over a CA OpenSSL verifies, a
-  client CA reloaded meanwhile) gets the certificate's alert, `bad_certificate` (42) for a pin, as over QUIC and during the
-  handshake (RFC 9846 section 6.2), or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose
-  handshake had succeeded read an empty, complete stream. OpenSSL can send no alert there for a TLS 1.3 client and a TLS
-  1.2 server: `transportOut` is cancelled with a `TlsException` instead of closed, and its owner resets the transport. The
-  same holds when the alert is cut short.
+- TLS over TCP: a certificate that misses the pins is refused while it is verified, under every trust, version and role: the
+  peer reads `bad_certificate` (42), or `handshake_failure` with `genericAlerts`, and its handshake does not complete (RFC
+  9846 section 6.2, RFC 5246 section 7.2.2). A client certificate is held to a client CA reloaded before it came in the
+  same step. Over a CA OpenSSL verifies, and on Linux Native's `Platform`, both were checked once the handshake had
+  completed. What is accepted has not changed.
+- TLS over TCP: a cached session is offered only after the server's chain passed `trust` again with the platform's verifiers
+  and `Custom` too, as with `AnchoredCa` (they were asked once the resumed handshake had completed). A verifier's no now
+  means a full handshake, and what the server presents decides; it was a `TlsException.Verify`. The verifier is therefore
+  asked before the ClientHello when there is a cached session.
+- TLS over TCP: a peer whose certificate is refused only once the handshake completed (another connection stored another
+  `Tofu` key meanwhile, or the client CA was reloaded after the certificate was verified) gets the certificate's alert, as
+  over QUIC, or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose handshake had succeeded
+  read an empty, complete stream. OpenSSL can send no alert there for a TLS 1.3 client and a TLS 1.2 server:
+  `transportOut` is cancelled with a `TlsException` instead of closed, and its owner resets the transport. The same holds
+  when the alert is cut short, and a deadline that passes over it no longer hides the refusal it was sent for.
 - TLS over TCP: a handshake given up says so (RFC 9846 section 6.1): when its deadline passes or its caller or its `context`
   is cancelled, the peer gets `user_canceled` and `close_notify` while the handshake is in plaintext (also from a server
   that still waits for the ClientHello), `internal_error` while the certificate is under verification or, once the

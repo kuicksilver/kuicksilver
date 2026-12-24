@@ -76,7 +76,10 @@ class GivenUpConnectionTest {
         ) = onPut()
     }
 
-    /** A raw peer of [role] held to [version]: its handshake, then its reads to the end; the alert's code or one of the ends. */
+    /**
+     * A raw peer of [role] held to [version]: its handshake, then its reads to the end; the alert's code, with [DURING_THE_HANDSHAKE] before the
+     * peer's own handshake was complete, or one of the ends.
+     */
     private suspend fun peer(
         role: Int,
         version: Int,
@@ -106,9 +109,10 @@ class GivenUpConnectionTest {
                         try {
                             if (established.isCompleted) Ksl.tcpRead(ssl, buf, 0, buf.size) else Ksl.drive(ssl)
                         } catch (e: KslException.Internal) {
-                            assertTrue(established.isCompleted, "the peer's handshake completes")
                             assertEquals(0x100, e.alert and 0x100, "an alert that was received: ${e.message}")
-                            return e.alert and 0xff
+                            val completed = established.isCompleted
+                            established.complete(Unit) // nobody waits for a handshake that ended
+                            return (e.alert and 0xff) + if (completed) 0 else DURING_THE_HANDSHAKE
                         }
                     while (true) {
                         val n = Ksl.tcpDrain(ssl, buf, 0, buf.size)
@@ -138,7 +142,8 @@ class GivenUpConnectionTest {
 
     /**
      * [config] against a raw peer held to [version]: how this side failed, and what the peer read. In [virtualTime] a deadline
-     * passes once both sides have nothing left to do.
+     * passes once both sides have nothing left to do. [afterHandshake] runs once both handshakes are complete, before this
+     * side decides what follows its own.
      */
     private fun run(
         config: TlsConfig,
@@ -146,6 +151,7 @@ class GivenUpConnectionTest {
         pair: ChannelPair = ChannelPair(),
         context: CoroutineContext = EmptyCoroutineContext,
         virtualTime: Boolean = false,
+        afterHandshake: () -> Unit = {},
         meanwhile: suspend (Job) -> Unit = {},
     ): Pair<Throwable?, Int> {
         val body: suspend CoroutineScope.() -> Pair<Throwable?, Int> = {
@@ -154,7 +160,12 @@ class GivenUpConnectionTest {
             // peer has not read yet
             val established = CompletableDeferred<Unit>()
             val own = if (client) pair.clientIn else pair.serverIn
-            TlsConnection.handshakeLoopEndedForTest = { c -> if (c.transportInForTest === own) established.await() }
+            TlsConnection.handshakeLoopEndedForTest = { c ->
+                if (c.transportInForTest === own) {
+                    established.await()
+                    afterHandshake()
+                }
+            }
             val peer = async { peer(if (client) KslConst.SERVER else KslConst.CLIENT, version, pair, established) }
             val start =
                 async {
@@ -196,21 +207,23 @@ class GivenUpConnectionTest {
         tls13: Int,
         config: () -> TlsConfig,
         virtualTime: Boolean = false,
+        afterHandshake: () -> Unit = {},
         check: (Throwable?) -> Unit,
     ) {
         for ((version, expected) in listOf(KslConst.TLS1_2 to tls12, KslConst.TLS1_3 to tls13)) {
-            val (failure, read) = run(config(), version, virtualTime = virtualTime)
+            val (failure, read) = run(config(), version, virtualTime = virtualTime, afterHandshake = afterHandshake)
             check(failure)
             assertEquals(expected, read, "TLS ${if (version == KslConst.TLS1_2) "1.2" else "1.3"}")
         }
     }
 
-    @Test fun negative_aClientsRefusalAfterTheHandshakeNamesItsAlertWhereItCan() {
-        bothVersions(BAD_CERTIFICATE, FAILED, { client(otherPins) }) {
+    /** A client's pins are judged with the server's certificate: an alert under both versions, before either Finished. */
+    @Test fun negative_aServerThatMissesThePinsReadsAnAlertUnderBothVersions() {
+        bothVersions(BAD_CERTIFICATE + DURING_THE_HANDSHAKE, BAD_CERTIFICATE + DURING_THE_HANDSHAKE, { client(otherPins) }) {
             assertIs<VerifyReason.PinMismatch>(assertIs<TlsException.Verify>(it).reason)
         }
-        val (_, read) = run(client(otherPins) { expert { genericAlerts = true } }, KslConst.TLS1_2)
-        assertEquals(HANDSHAKE_FAILURE, read, "genericAlerts")
+        val generic = HANDSHAKE_FAILURE + DURING_THE_HANDSHAKE
+        bothVersions(generic, generic, { client(otherPins) { expert { genericAlerts = true } } }) { assertIs<TlsException.Verify>(it) }
     }
 
     /**
@@ -234,12 +247,34 @@ class GivenUpConnectionTest {
             block()
         }
 
-    @Test fun negative_aServersRefusalAfterTheHandshakeNamesItsAlertWhereItCan() {
-        bothVersions(FAILED, BAD_CERTIFICATE, { pinningServer() }) {
+    /** A server's pins the same; a TLS 1.3 client's handshake is complete when its certificate arrives. */
+    @Test fun negative_aClientThatMissesThePinsReadsAnAlertUnderBothVersions() {
+        bothVersions(BAD_CERTIFICATE + DURING_THE_HANDSHAKE, BAD_CERTIFICATE, { pinningServer() }) {
             assertIs<VerifyReason.PinMismatch>(assertIs<TlsException.Verify>(it).reason)
         }
-        val (_, read) = run(pinningServer { expert { genericAlerts = true } }, KslConst.TLS1_3)
-        assertEquals(HANDSHAKE_FAILURE, read, "genericAlerts")
+        bothVersions(
+            HANDSHAKE_FAILURE + DURING_THE_HANDSHAKE,
+            HANDSHAKE_FAILURE,
+            { pinningServer { expert { genericAlerts = true } } },
+        ) { assertIs<TlsException.Verify>(it) }
+    }
+
+    /** The client CA is replaced once the handshake is complete: a refusal that comes too late for TLS 1.2's messages. */
+    @Test fun negative_aServersRefusalAfterTheHandshakeNamesItsAlertWhereItCan() {
+        val other = TrustConfig.AnchoredCa(listOf(Certificate(TestCerts.otherCa)))
+        for (generic in listOf(false, true)) {
+            lateinit var clientCa: TrustConfig.ReloadableCa
+            val server = {
+                clientCa = TrustConfig.reloadable(ca)
+                pinningServer {
+                    trust = clientCa
+                    expert { genericAlerts = generic }
+                }
+            }
+            bothVersions(FAILED, if (generic) HANDSHAKE_FAILURE else UNKNOWN_CA, server, afterHandshake = { clientCa.reload(other) }) {
+                assertIs<VerifyReason.UnknownIssuer>(assertIs<TlsException.Verify>(it).reason)
+            }
+        }
     }
 
     /** A transport that holds a few KiB: the alert goes out behind what is still queued on it. */
@@ -365,7 +400,11 @@ class GivenUpConnectionTest {
         const val CLOSE_NOTIFY = 0
         const val HANDSHAKE_FAILURE = 40
         const val BAD_CERTIFICATE = 42
+        const val UNKNOWN_CA = 48
         const val INTERNAL_ERROR = 80
+
+        /** Added to the code of an alert that ended the peer's handshake, not a connection it had. */
+        const val DURING_THE_HANDSHAKE = 1000
 
         /** The transport ended in order with neither an alert nor close_notify. */
         const val TRUNCATED = -1

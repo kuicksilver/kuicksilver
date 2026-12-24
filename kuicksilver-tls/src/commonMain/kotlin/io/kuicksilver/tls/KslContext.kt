@@ -131,7 +131,8 @@ internal class KslContext private constructor(
 
     /**
      * The client certificate check at the end of a server handshake under a `TrustConfig.ReloadableCa`: OpenSSL verified
-     * [presented] (leaf first) against [trustSnapshot], the bundle current when the ClientHello arrived; when a reload has
+     * [presented] (leaf first) against [trustSnapshot], the bundle current when the ClientHello arrived (and, over TCP,
+     * against the one that had replaced it when the certificate came: [ClientCaFollower]); when a reload has
      * replaced that bundle with other certificates since, the chain is verified again (at the context's security level)
      * against the bundle current now, and the pins of a `TrustConfig.Pinned` around it are checked on the path built under it,
      * until the bundle it passed is still the current one. So after `reload` returns no handshake completes with a
@@ -465,10 +466,22 @@ internal class KslContext private constructor(
                     )
                 }
             }
+            // judged with the certificate wherever OpenSSL verifies it, so that a refusal is an alert before this side's Finished
+            // (RFC 9846 section 6.2); on the pause path they are part of the verdict the handshake waits for (Verification.verify)
+            if (trust is TrustConfig.Pinned && verifyModeFor(config) == KslConst.VERIFY_OPENSSL) setPins(h, trust)
             if (config.keylog != null) Ksl.ctxSetOption(h, KslConst.OPT_KEYLOG, 1)
             if (!config.certificateCompression) Ksl.ctxSetOption(h, KslConst.OPT_CERT_COMPRESSION, 0)
             if (config.genericAlerts) Ksl.ctxSetOption(h, KslConst.OPT_GENERIC_ALERTS, 1)
             return chain
+        }
+
+        private fun setPins(
+            h: Long,
+            pinned: TrustConfig.Pinned,
+        ) {
+            val digests = ByteArray(pinned.pins.size * 32)
+            pinned.pins.forEachIndexed { i, pin -> pin.digest.copyInto(digests, i * 32) }
+            Ksl.ctxSetPins(h, digests, if (pinned.scope == PinScope.Leaf) KslConst.PINS_LEAF else KslConst.PINS_CHAIN)
         }
 
         private fun quicServerTickets(
@@ -736,6 +749,22 @@ internal fun verifyReasonOf(
             VerifyReason.Custom("X509 verification error $x509")
         }
     }
+
+/**
+ * The refusal of a certificate that passed trust, name and purpose and that no pin of [config] matches
+ * (`KSL_E_PIN_MISMATCH`), with the alert `ksl` sent; null for any other failure. The pins reported are those of the path that
+ * was judged, read from [ssl].
+ */
+internal fun KslException.Internal.pinRefusal(
+    ssl: Long,
+    config: TlsConfig,
+    presented: List<Certificate>,
+): Pair<TlsException.Verify, Int>? {
+    if (packed != KslConst.E_PIN_MISMATCH) return null
+    val judged = Ksl.sslPeerChain(ssl, KslConst.CHAIN_VALIDATED).map { Certificate(it).spkiSha256 }
+    val reason = VerifyReason.PinMismatch(judged, Verification(config).pinnedHost())
+    return TlsException.Verify(reason, presented) to (alert and 0xff)
+}
 
 /** OpenSSL's library number of the SSL routines (`ERR_LIB_SSL`), the high half of a packed code. */
 internal const val ERR_LIB_SSL = 20

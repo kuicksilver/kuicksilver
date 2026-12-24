@@ -51,7 +51,8 @@ extern "C" {
    ksl_ech_keys_new, ksl_ech_keys_free, ksl_ctx_set_ech_keys (15 to 17) and KSL_LIVE_ECH_KEYS (7; KSL_LIVE_COUNT is 8);
    ksl_udp_waiter_new, ksl_udp_wait, ksl_udp_waiter_wake and ksl_udp_waiter_free (one thread waits for many UDP sockets);
    KSL_GET_RECORD_LIMIT_NEAR (19); KSL_GET_HANDSHAKE_PLAINTEXT (20: a handshake given up while its caller may still write the
-   alerts itself, RFC 9846 section 6.1) */
+   alerts itself, RFC 9846 section 6.1); ksl_ctx_set_pins with KSL_E_PIN_MISMATCH and ksl_ssl_set_client_ca (pins, and a client
+   CA replaced during the handshake, judged with the certificate, so that a refusal is an alert; RFC 9846 section 6.2) */
 
 /* return codes */
 #define KSL_OK 0
@@ -310,6 +311,8 @@ extern "C" {
                                          in ABI 7 */
 #define KSL_E_NO_MEMORY 0xff000du /* ksl_udp_open, ksl_udp_sender, ksl_ctx_set_ech_keys: an allocation failed (the object, its scratch, a mutex), or a lock could not be taken; additive in ABI 7
                  (ksl_udp_open answered KSL_E_BAD_ARG for it before) */
+#define KSL_E_PIN_MISMATCH 0xff000eu /* ksl_drive: the certificate passed, and no pin of ksl_ctx_set_pins matches its chain
+                                         (KSL_CHAIN_VALIDATED holds the chain judged); additive in ABI 7 */
 /* clang-format on */
 
 typedef struct ksl_ctx ksl_ctx;
@@ -466,6 +469,18 @@ int ksl_ocsp_check(const uint8_t *resp, size_t resp_len, const uint8_t *chain, s
    reason-limited CRL or an issuingDistributionPoint that does not decode, is refused whole (KSL_E_BAD_ARG). On a client the
    CRLs also apply to a delegated OCSP responder (ksl_ocsp_check rules). */
 int ksl_ctx_set_crls(ksl_ctx *, const uint8_t *crls, size_t crls_len);
+/* The pins of the peer's certificate, before freeze (ABI 7, additive; a second call replaces the first's): len / 32 SHA-256
+   digests of a SubjectPublicKeyInfo (ksl_spki_sha256), of which the leaf's (KSL_PINS_LEAF) or any certificate's of the validated
+   path (KSL_PINS_CHAIN) must be one. They are judged where OpenSSL verifies the certificate (KSL_VERIFY_OPENSSL, a server's
+   client certificates), after trust, name and purpose, so the peer gets bad_certificate (42; handshake_failure with
+   KSL_OPT_GENERIC_ALERTS) before this side's Finished, and ksl_drive fails with KSL_E_PIN_MISMATCH. Not judged: under
+   KSL_VERIFY_PAUSE (the caller's verdict includes its pins); on a resumption, which carries no certificate (a client checks the
+   chain it kept before it offers the session; a server resumes a ticket only under the trust it was issued under, see
+   KSL_OPT_NUM_TICKETS); for the certificate of a server that rejected Encrypted Client Hello, which is the public_name's (the
+   handshake then ends with ech_required). KSL_E_BAD_ARG for no pin, a length that is no multiple of 32 or another scope. */
+#define KSL_PINS_LEAF 1
+#define KSL_PINS_CHAIN 2
+int ksl_ctx_set_pins(ksl_ctx *, const uint8_t *pins, size_t len, int scope);
 
 /* --- Encrypted Client Hello (additive under ABI 7; RFC 9849, ADR-0019) --- */
 /* Checks an ECHConfigList (binary, RFC 9849 section 4: a 2-byte length and the ECHConfigs) as a client would use it: the ECHConfigs this
@@ -507,6 +522,12 @@ int ksl_ssl_sni_resume(
                                       alert ends the handshake with it (missing_extension, 109, once TLS 1.3 is chosen); on a QUIC
                                       session the override keeps TLS 1.3, no middlebox compatibility mode and the session's 0-RTT
                                       sentinel (0 for an override without KSL_OPT_EARLY_DATA) */
+/* Server, during the handshake, between two calls of ksl_drive: the client CA of the session's context (or its SNI override's)
+   was replaced, and now is a context with the current one. A client's certificate must then pass under both, roots, CRLs and pins
+   (on the path built under now), or it is refused with the alert of now's reason; a ticket is not resumed, so that a full
+   handshake runs. now stays the caller's and must outlive the handshake; a later call replaces it, NULL takes it away. It says
+   nothing of a certificate verified before the call. KSL_E_BAD_ARG for a client's session or context (ABI 7, additive). */
+int ksl_ssl_set_client_ca(ksl_ssl *, ksl_ctx *now_or_null);
 int ksl_ssl_export_keying_material(ksl_ssl *, uint8_t *out, size_t out_len, const char *label, size_t label_len,
                                    const uint8_t *context, size_t context_len);
 ksl_session *ksl_ssl_get1_session(

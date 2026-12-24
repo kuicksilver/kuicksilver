@@ -15,12 +15,16 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -37,8 +41,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * [TrustConfig.ReloadableCa]: rotating the CA bundle a server verifies client certificates with. Handshakes that start after
- * a reload verify against the new bundle; a handshake already started and established connections keep the bundle they
- * started with; a session from before the reload is not resumed (RFC 9846 section 4.7.1: "A server MAY treat a ticket as
+ * a reload verify against the new bundle, one already started against both; established connections are not affected; a session from before the reload is not resumed (RFC 9846 section 4.7.1: "A server MAY treat a ticket as
  * valid for a shorter period"), so a client whose CA was dropped cannot resume its way back in.
  */
 class ReloadableCaTest {
@@ -413,6 +416,93 @@ class ReloadableCaTest {
             s.getOrThrow().close()
             assertEquals(1, overrideIdentity.serverContexts.contextsForTest().size, "the recheck registered nothing more")
             overrideIdentity.close()
+        }
+
+    /**
+     * The bundles a handshake follows are those of the context it runs under. The server's own is replaced while the
+     * ClientHello arrives, and the answer to it is an override with a trust of its own: its client is held to that alone.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aReloadOfTheServersBundleLeavesTheClientsOfAnOverrideAlone(): Unit =
+        withForwarders { scope ->
+            for (overriding in listOf(false, true)) {
+                val r = TrustConfig.reloadable(testCa)
+                val identity = TlsIdentity.fromDer(listOf(TestCerts.server), TestCerts.serverKey.copyOf())
+                val server =
+                    TcpFixtures.server {
+                        clientAuth = ClientAuth.Required
+                        trust = r
+                        if (overriding) {
+                            sniSelector = { ServerTlsOverride(identity, clientAuth = ClientAuth.Required, trust = testCa) }
+                        }
+                    }
+                val pair = ChannelPair()
+                val held = ByteChannel(autoFlush = true)
+                val clock = TestCoroutineScheduler()
+                val sd = scope.async(StandardTestDispatcher(clock)) { TlsConnection.server(held, pair.serverOut, server) }
+                val cd =
+                    scope.async {
+                        TlsConnection.client(pair.clientIn, pair.clientOut, clientA(), EmptyCoroutineContext, caches.new())
+                    }
+                val hello = withTimeout(20.seconds) { pair.serverIn.readExactly(5) }
+                held.writeFully(hello)
+                held.flush()
+                clock.runCurrent() // the server has its context and waits for the rest
+                r.reload(otherCa)
+                val forward =
+                    scope.launch {
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val n = pair.serverIn.readAvailable(buf, 0, buf.size)
+                            if (n < 0) break
+                            held.writeFully(buf, 0, n)
+                            held.flush()
+                        }
+                    }
+                withTimeout(20.seconds) {
+                    while (!sd.isCompleted) {
+                        clock.runCurrent()
+                        yield()
+                    }
+                }
+                val s = runCatching { sd.await() }
+                if (overriding) {
+                    assertEquals(Certificate(TestCerts.client), s.getOrThrow().peerCertificates[0], "the override's CA")
+                    s.getOrThrow().close()
+                } else {
+                    val e = assertIs<TlsException.Verify>(s.exceptionOrNull(), "control: the server's own bundle was replaced")
+                    assertIs<VerifyReason.UnknownIssuer>(e.reason)
+                }
+                withTimeout(20.seconds) { runCatching { cd.await() } }.getOrNull()?.close()
+                forward.cancel()
+                identity.close()
+            }
+        }
+
+    /** The context a replaced bundle is judged with lives as long as the handshake, and goes with it. */
+    @Test fun theContextOfAReloadedBundleGoesWithTheHandshake(): Unit =
+        withForwarders { fwd ->
+            val r = TrustConfig.reloadable(testCa)
+            val server = server(r)
+            val made = ArrayList<KslContext>()
+            ClientCaFollower.followedForTest = { made += it }
+            try {
+                val (c, s) = gated(fwd, clientA(), server) { r.reload(both) }
+                assertEquals(Certificate(TestCerts.client), s.getOrThrow().peerCertificates[0], "its CA stays: accepted")
+                assertEquals(1, made.size, "one context for the one replacement")
+                assertTrue(made[0].isFreed, "and it is gone with the handshake")
+                c.getOrThrow().close()
+                s.getOrThrow().close()
+                made.clear()
+                val (c1, s1) = gated(fwd, clientA(), server) { r.reload(otherCa) }
+                assertTrue(s1.isFailure)
+                assertEquals(1, made.size)
+                withTimeout(20.seconds) { while (!made[0].isFreed) yield() } // freed with the failed session, off this thread
+                c1.getOrNull()?.close()
+            } finally {
+                ClientCaFollower.followedForTest = null
+            }
         }
 
     /** The same over QUIC: the server's flight is out (the ClientHello was processed) when the bundle is reloaded. */

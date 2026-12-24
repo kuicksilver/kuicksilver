@@ -366,7 +366,7 @@ internal class KslQuicTlsSession(
             return false
         }
         // ADR-0011: the OpenSSL verifier's verdict is not taken from the cache: an expired leaf or a withdrawn anchor runs a full handshake
-        if (ctx.verifyMode == KslConst.VERIFY_OPENSSL && !ctx.cachedChainStillTrusted(ticket.entry.chain, reference)) {
+        if (ctx.verifyMode == KslConst.VERIFY_OPENSSL && !ctx.cachedChainStillTrusted(ticket.entry, reference)) {
             ticket.close()
             return false
         }
@@ -504,7 +504,7 @@ internal class KslQuicTlsSession(
                         TlsException.Verify(r, presented) to ctx.config.refusalAlert(r)
                     } else {
                         sniFailure ?: (if (echOffered) echRejection(s(), e)?.let { it to ECH_REQUIRED_ALERT } else null)
-                            ?: e.toTlsFailure(presented)
+                            ?: e.pinRefusal(s(), active.config, presented) ?: e.toTlsFailure(presented)
                     }
                 ech = echStatusOf(s())
                 settleAdmission(failed = true)
@@ -543,9 +543,9 @@ internal class KslQuicTlsSession(
     }
 
     /**
-     * Handshake finished on the OpenSSL side: when ksl verified the chain itself (AnchoredCa), pins are checked here against its
-     * validated chain. A server checks client certificates under the settings of the identity its handshake ran under (an SNI
-     * override's own clientAuth and trust).
+     * Handshake finished on the OpenSSL side: when ksl verified the chain itself (AnchoredCa), it judged the pins with the
+     * certificate, and they are checked here again against its validated chain, the last line. A server checks client
+     * certificates under the settings of the identity its handshake ran under (an SNI override's own clientAuth and trust).
      */
     private fun completed() {
         done = true

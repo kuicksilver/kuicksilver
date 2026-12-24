@@ -1065,6 +1065,44 @@ static void test_reject(void) {
     free(kb.buf);
     END();
 }
+/* RFC 9849 section 6.1.7: the certificate of a rejection is the public_name's, and the origin's pins say nothing of it: the
+   rejection is reported whatever the pins; where the origin itself answers (accepted, GREASE, no ECH) they are judged */
+static void test_pins(void) {
+    SECTION("ech_pins");
+    blob ka = keyset(1, &key_a, 1), kb = keyset(1, &key_b, 1);
+    uint8_t none[32], leaf[32];
+    memset(none, 0x5a, sizeof none);
+    CHECK(ksl_spki_sha256(id_both.chain.buf + 4,
+                          ((size_t)id_both.chain.buf[0] << 24) | ((size_t)id_both.chain.buf[1] << 16) |
+                              ((size_t)id_both.chain.buf[2] << 8) | id_both.chain.buf[3],
+                          leaf) == KSL_OK,
+          "the leaf's pin");
+    ksl_ctx *knows = ech_server(&id_both, &ka, NULL), *rejects = ech_server(&id_both, &kb, NULL);
+    for (int match = 0; match < 2; match++)
+        for (int grease = 0; grease < 2; grease++) {
+            ksl_ctx *cc = ech_client(KSL_VERIFY_OPENSSL, grease);
+            CHECK(ksl_ctx_set_pins(cc, match ? leaf : none, 32, KSL_PINS_CHAIN) == KSL_OK, "pins taken");
+            run q = quic_run(cc, rejects, &key_a, NULL), t = tcp_run(cc, rejects, &key_a);
+            CHECK(q.rc == KSL_ERROR && q.alert_c == 121 && q.status_c == KSL_ECH_REJECTED &&
+                      q.retry_len == key_b.list_len && t.rc == KSL_ERROR && t.alert_c == 121 &&
+                      t.status_c == KSL_ECH_REJECTED && t.retry_len == key_b.list_len,
+                  "negative_ech_rejection_is_reported_under_pins: ech_required and the retry configurations");
+            q = quic_run(cc, knows, &key_a, NULL);
+            t = tcp_run(cc, knows, &key_a);
+            CHECK(match ? ACCEPTED(q) && ACCEPTED(t)
+                        : q.rc == KSL_ERROR && q.alert_c == 42 && t.rc == KSL_ERROR && t.alert_c == 42,
+                  "negative_ech_accepted_is_held_to_the_pins: the inner certificate is the origin's");
+            q = quic_run(cc, knows, NULL, NULL);
+            CHECK(match ? q.done : q.rc == KSL_ERROR && q.alert_c == 42,
+                  "negative_ech_not_offered_is_held_to_the_pins: GREASE and no ECH alike");
+            ksl_ctx_free(cc);
+        }
+    ksl_ctx_free(knows);
+    ksl_ctx_free(rejects);
+    free(ka.buf);
+    free(kb.buf);
+    END();
+}
 static void test_grease(void) {
     SECTION("ech_grease");
     ksl_ctx *gc = ech_client(KSL_VERIFY_OPENSSL, 1);
@@ -2204,6 +2242,7 @@ void run_ech(void) {
     test_accept();
     test_hrr();
     test_reject();
+    test_pins();
     test_reject_client_certificate();
     test_grease();
     test_rotation();

@@ -166,6 +166,15 @@ int ksl_verify(int alg, const uint8_t *pub_der, size_t plen, const uint8_t *msg,
     ERR_clear_error();
     return r;
 }
+int ksl_x509_spki_sha256(X509 *x, uint8_t out[32]) {
+    unsigned char *spki = NULL;
+    int l = i2d_X509_PUBKEY(X509_get_X509_PUBKEY(x), &spki);
+    if (l <= 0)
+        return KSL_ERROR;
+    int rc = ksl_sha2(256, spki, (size_t)l, out);
+    OPENSSL_free(spki);
+    return rc;
+}
 int ksl_spki_sha256(const uint8_t *cert_der, size_t len, uint8_t out[32]) {
     if (!ksl_der_len_ok(cert_der, len))
         return KSL_ERROR;
@@ -176,12 +185,7 @@ int ksl_spki_sha256(const uint8_t *cert_der, size_t len, uint8_t out[32]) {
         ERR_clear_error();
         return KSL_ERROR;
     }
-    unsigned char *spki = NULL;
-    int l = i2d_X509_PUBKEY(X509_get_X509_PUBKEY(x), &spki);
+    int rc = ksl_x509_spki_sha256(x, out);
     X509_free(x);
-    if (l <= 0)
-        return KSL_ERROR;
-    int rc = ksl_sha2(256, spki, (size_t)l, out);
-    OPENSSL_free(spki);
     return rc;
 }

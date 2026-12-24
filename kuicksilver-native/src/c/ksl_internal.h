@@ -57,7 +57,10 @@ struct ksl_ctx {
     int has_crls;    /* ksl_ctx_set_crls added CRLs to the context's own store */
     int64_t
         crl_next_update; /* the earliest nextUpdate of those CRLs (epoch seconds), 0 when none has one (ksl_ctx.c peer_bound) */
-    int ech_grease; /* client: KSL_OPT_ECH_GREASE */
+    uint8_t *pins;     /* ksl_ctx_set_pins: SHA-256 digests of SubjectPublicKeyInfo, NULL for none */
+    size_t pins_count; /* 32 bytes each */
+    int pins_scope;    /* KSL_PINS_* */
+    int ech_grease;    /* client: KSL_OPT_ECH_GREASE */
     int abort_ext; /* client: ksl_tcp_abort's ClientHello extension is registered (only on contexts that allow TLS 1.2) */
     /* server: the ECH keys new sessions copy (a reference), replaced whole under ech_lock (ksl_ctx_set_ech_keys) */
     ksl_ech_keys *ech_keys;
@@ -134,6 +137,10 @@ struct ksl_ssl {
     int test_ech_reused;
 #endif
     STACK_OF(X509) * presented_chain, *validated_chain;
+    int pin_refused; /* ksl_cert_verify_cb refused the peer's certificate for its pins (KSL_E_PIN_MISMATCH) */
+    /* server: the context whose roots, CRLs and pins the client's certificate must pass as well (ksl_ssl_set_client_ca), the
+       caller's to keep; NULL for none */
+    ksl_ctx *client_ca;
     /* client, pause path: the certificate the caller's verifier put above the leaf in the path it built (KSL_SET_ISSUER_CANDIDATE),
        the first issuer candidate of the staple check (ksl_ocsp.c); NULL for none */
     X509 *issuer_candidate;
@@ -323,6 +330,8 @@ static inline int ksl_span_fits(size_t off, size_t n, size_t len) {
 }
 
 /* shared crypto (ksl_crypto.c) */
+int ksl_x509_spki_sha256(
+    X509 *x, uint8_t out[32]); /* ksl_spki_sha256 of a parsed certificate: a pin is this digest, whoever compares it */
 /* ciphers fetched once per process (ksl_crypto.c): the fetched one, or `legacy` when the fetch failed */
 #define KSL_CIPHER_AES_128_GCM 0
 #define KSL_CIPHER_AES_256_GCM 1

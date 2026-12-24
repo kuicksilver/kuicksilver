@@ -177,10 +177,11 @@ public sealed interface TrustConfig {
      * **The rule.** After [reload] returns, no handshake accepts a client certificate that only a removed CA vouches for, over
      * TCP and QUIC alike and however the client times its flights; connections established before are not affected. A
      * handshake takes the [current] bundle when the client's ClientHello arrives (over TCP when its first bytes are there,
-     * not at the accept; over QUIC with its first Initial) and OpenSSL verifies the client's certificate against it; when the
-     * handshake completes and a [reload] has replaced that bundle with other certificates meanwhile, the certificate is
-     * verified again against the bundle current then, as a handshake would (OpenSSL's security level included), the pins of
-     * a [Pinned] around this trust are checked on the path built under it, and the handshake fails unless both pass. A reload
+     * not at the accept; over QUIC with its first Initial) and OpenSSL verifies the client's certificate against it; when a
+     * [reload] has replaced that bundle with other certificates meanwhile, before the certificate came or before the
+     * handshake completed, the certificate is verified against the bundle current then too, as a handshake would (OpenSSL's
+     * security level included), the pins of a [Pinned] around this trust are checked on the path built under it, and the
+     * handshake fails unless both pass. A reload
      * to the same certificates changes nothing. The one case this refuses that a fresh handshake would accept: a session
      * resumed across a reload that changed the certificates carries only the client's leaf, so it passes only if that leaf
      * chains to the new bundle without intermediates. Close connections of a compromised CA yourself. The handshakes of one server
@@ -336,7 +337,9 @@ public fun interface CertificateVerifier {
      * Decides whether [chain] (as presented, leaf first) is trusted. [serverName] is the normalized reference identifier the
      * leaf must match (never null for a client), [role] is the local side. Return [VerifyResult.Accepted] with the chain you
      * validated (pins are compared against it) or [VerifyResult.Rejected]. Runs while the handshake is paused (ADR-0012),
-     * so it may suspend for OCSP or network calls; the handshake deadline still applies.
+     * so it may suspend for OCSP or network calls; the handshake deadline still applies. A cached session is offered only
+     * after this accepted the chain kept with it: it is asked before the first flight then, under the same deadline, and a
+     * refusal means a full handshake, in which it is asked about what the server presents.
      */
     public suspend fun verify(
         chain: List<Certificate>,

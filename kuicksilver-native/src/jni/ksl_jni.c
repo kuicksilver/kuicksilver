@@ -228,6 +228,13 @@ static jint j_ctx_set_crls(JNIEnv *e, jclass c, jlong h, jbyteArray a) {
     drop(&b);
     return r;
 }
+static jint j_ctx_set_pins(JNIEnv *e, jclass c, jlong h, jbyteArray a, jint scope) {
+    (void)c;
+    bytes b = get_bytes(e, a);
+    int r = ksl_ctx_set_pins(CTX(h), b.p, b.n, scope);
+    drop(&b);
+    return r;
+}
 /* out[0]: 0 and the kept list (NULL when empty), -1 when the list does not parse, -2 when memory ran out (the list was not read) */
 static jbyteArray j_ech_config_list_check(JNIEnv *e, jclass c, jbyteArray list, jintArray out) {
     (void)c;
@@ -401,6 +408,11 @@ static jint j_ssl_sni_resume(JNIEnv *e, jclass c, jlong h, jlong o, jint alert) 
     (void)e;
     (void)c;
     return ksl_ssl_sni_resume(SSLP(h), CTX(o), alert);
+}
+static jint j_ssl_set_client_ca(JNIEnv *e, jclass c, jlong h, jlong now) {
+    (void)e;
+    (void)c;
+    return ksl_ssl_set_client_ca(SSLP(h), CTX(now));
 }
 static jbyteArray j_ssl_export(JNIEnv *e, jclass c, jlong h, jstring label, jbyteArray ctxa, jint len) {
     (void)c;
@@ -1151,6 +1163,7 @@ static const JNINativeMethod methods[] = {
     {"ctxVerifyChainPath", "(J[B" S_STR "J[I)[B", (void *)j_ctx_verify_chain_path},
     {"chainLevel", "([BZ)I", (void *)j_chain_level},
     {"ctxSetCrls", "(J[B)I", (void *)j_ctx_set_crls},
+    {"ctxSetPins", "(J[BI)I", (void *)j_ctx_set_pins},
     {"ocspCheck", "([B[BJ[J)I", (void *)j_ocsp_check},
     {"echConfigListCheck", "([B[I)[B", (void *)j_ech_config_list_check},
     {"echKeysNew", "([B[Ljava/lang/String;)J", (void *)j_ech_keys_new},
@@ -1166,6 +1179,7 @@ static const JNINativeMethod methods[] = {
     {"sslVerifyResume", "(JII)I", (void *)j_ssl_verify_resume},
     {"sslClientHello", "(J)[B", (void *)j_ssl_client_hello},
     {"sslSniResume", "(JJI)I", (void *)j_ssl_sni_resume},
+    {"sslSetClientCa", "(JJ)I", (void *)j_ssl_set_client_ca},
     {"sslExportKeyingMaterial", "(J" S_STR "[BI)[B", (void *)j_ssl_export},
     {"sslGet1Session", "(J)J", (void *)j_ssl_get1_session},
     {"sslSetSession", "(JJ)I", (void *)j_ssl_set_session},

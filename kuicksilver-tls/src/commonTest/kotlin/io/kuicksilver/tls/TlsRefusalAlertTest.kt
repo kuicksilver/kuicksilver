@@ -100,10 +100,11 @@ internal suspend fun connectServerFirst(
 }
 
 /**
- * A peer whose certificate is refused once its handshake completed (a pin, a client CA reloaded meanwhile) learns that it was:
- * RFC 9846 section 6.2, "it SHOULD send an appropriate fatal alert", the alert of [VerifyReason] ([VerifyReason.alertCode]),
- * where OpenSSL can send one; elsewhere the transport fails. It never reads the refusal as the clean end of a stream, nor
- * the end of a side that gave up once its handshake had completed.
+ * A peer whose certificate is refused learns that it was: RFC 9846 section 6.2, "it SHOULD send an appropriate fatal alert",
+ * the alert of [VerifyReason] ([VerifyReason.alertCode]). Pins, and a client CA reloaded before the certificate came, are
+ * judged with the certificate, so the refusal leaves before this side's Finished on every version and role. What only
+ * shows once the handshake completed is an alert where OpenSSL can send one; elsewhere the transport fails. The peer never
+ * reads a refusal as the clean end of a stream, nor the end of a side that gave up once its handshake had completed.
  */
 class TlsRefusalAlertTest {
     private val caches = TestCaches()
@@ -123,6 +124,8 @@ class TlsRefusalAlertTest {
     private val notPinned by lazy {
         TrustConfig.Pinned(setOf(Certificate(TestCerts.proxy).spkiSha256), base = TrustConfig.AnchoredCa(listOf(Fixtures.testCa)))
     }
+
+    private val otherCa by lazy { TrustConfig.AnchoredCa(listOf(Certificate(TestCerts.otherCa))) }
 
     private fun clientWithIdentity(block: TlsConfig.Builder.() -> Unit = {}) =
         TcpFixtures.client {
@@ -177,31 +180,76 @@ class TlsRefusalAlertTest {
             42,
         )
 
-    /** A TLS 1.3 client can send no alert once its handshake is over: its transport fails, and the server sees no end. */
-    @Test fun negative_aServerRefusedByATls13ClientReadsNoCleanEnd(): Unit =
+    /** The client refuses the server: the server's handshake never completes, and says why. */
+    private fun refusedServer(
+        client: TlsConfig,
+        code: Int,
+    ): Unit =
         runBlocking {
-            val pair = ChannelPair()
-            // the refusal drops what the transport still holds: it waits until the server has read the client's Finished
-            val serverDone = CompletableDeferred<Unit>()
-            TlsConnection.handshakeLoopEndedForTest = { c -> if (c.transportInForTest === pair.clientIn) serverDone.await() }
-            val s =
-                try {
-                    val (cd, sd) = connect(TcpFixtures.client { trust = notPinned }, TcpFixtures.server(), pair, caches.new())
-                    withTimeout(10.seconds) { sd.await() }.also {
-                        serverDone.complete(Unit)
-                        assertPinMismatch(cd)
-                    }
-                } finally {
-                    TlsConnection.handshakeLoopEndedForTest = null
+            val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = caches.new())
+            assertPinMismatch(cd)
+            assertEquals(code, assertFailsWith<TlsException.AlertReceived> { withTimeout(10.seconds) { sd.await() } }.code)
+        }
+
+    /** The pins are judged before the client's Finished: a TLS 1.3 client could send no alert after it. */
+    @Test fun negative_aServerRefusedByATls13ClientsPinsGetsBadCertificate() = refusedServer(TcpFixtures.client { trust = notPinned }, 42)
+
+    @Test fun negative_genericAlertsHideTheReasonOfAPinRefusalToo() =
+        refusedServer(
+            TcpFixtures.client {
+                trust = notPinned
+                expert { genericAlerts = true }
+            },
+            40,
+        )
+
+    /** The reason names the pins of the path that was judged and the host they are for, whoever compared them. */
+    @Test fun negative_aPinRefusalReportsTheChainItJudged(): Unit =
+        runBlocking {
+            val (cd, sd) = connect(TcpFixtures.client { trust = notPinned }, TcpFixtures.server(), clientCache = caches.new())
+            val e = assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { cd.await() } }
+            val r = assertIs<VerifyReason.PinMismatch>(e.reason)
+            assertEquals(listOf(Certificate(TestCerts.server).spkiSha256, Fixtures.testCa.spkiSha256), r.chainPins)
+            assertEquals("server.test", r.host)
+            assertEquals(listOf(Certificate(TestCerts.server)), e.chain)
+            sd.closeIfMade()
+        }
+
+    /**
+     * Pins judged with the certificate are exactly the pins [Verification.pinCheck] judges on the same path, for every
+     * certificate of it, both scopes and a set with other keys: never less strict, never more. A refusal is the native
+     * verdict's: only that one reaches the server as an alert, a TLS 1.3 client has none to send later.
+     */
+    @Test fun negative_pinsJudgedInTheHandshakeAreThePinsOfTheValidatedPath(): Unit =
+        runBlocking {
+            val server =
+                TcpFixtures.server {
+                    identity =
+                        TlsIdentity.fromDer(
+                            listOf(TestCerts.serverViaIntermediate, TestCerts.intermediate),
+                            TestCerts.serverViaIntermediateKey.copyOf(),
+                        )
                 }
-            try {
-                assertIs<TlsException.Verify>(resetCause(pair.clientOut))
-                val e = assertFails { withTimeout(10.seconds) { s.input.awaitContent() } }
-                assertIs<TlsException.Protocol>(generateSequence(e) { it.cause }.firstOrNull { it is TlsException }, "$e")
-                assertNotNull(s.input.closedCause)
-            } finally {
-                s.close()
+            val path = listOf(TestCerts.serverViaIntermediate, TestCerts.intermediate, TestCerts.testCa).map(::Certificate)
+            val elsewhere = Certificate(TestCerts.proxy).spkiSha256
+            val ca = TrustConfig.AnchoredCa(listOf(Fixtures.testCa))
+            var accepted = 0
+            for (scope in PinScope.entries) {
+                for (pins in path.map { setOf(it.spkiSha256, elsewhere) } + listOf(setOf(elsewhere))) {
+                    val config = TcpFixtures.client { trust = TrustConfig.Pinned(pins, scope, ca) }
+                    val passes = Verification(config).pinCheck(path) is VerifyResult.Accepted
+                    val (cd, sd) = connect(config, server, clientCache = caches.new())
+                    if (passes) {
+                        withTimeout(10.seconds) { cd.await() }.close()
+                        withTimeout(10.seconds) { sd.await() }.close()
+                        accepted++
+                    } else {
+                        assertPinMismatch(cd)
+                        assertEquals(42, assertFailsWith<TlsException.AlertReceived> { withTimeout(10.seconds) { sd.await() } }.code)
+                    }
+                }
             }
+            assertEquals(4, accepted, "the leaf under both scopes, and the two above it for the chain")
         }
 
     /** A transport output with no room once [full]: a flush says so in [waiting] and waits for good. */
@@ -221,15 +269,29 @@ class TlsRefusalAlertTest {
         }
     }
 
-    /** The caller gives up (its own deadline, a stop) while the alert waits for room: no alert left, so the transport fails. */
+    /**
+     * The client CA is replaced once the handshake completed, and the caller gives up (its own deadline, a stop) while the
+     * alert waits for room: no alert left, so the transport fails.
+     */
     @Test fun negative_aRefusalWhoseAlertIsCutShortFailsTheTransport(): Unit =
         runBlocking {
             val pair = ChannelPair()
             val out = FullOutput(pair.serverOut)
-            TlsConnection.handshakeLoopEndedForTest = { c -> if (c.transportInForTest === pair.serverIn) out.full = true }
+            val clientCa = TrustConfig.reloadable(TrustConfig.AnchoredCa(listOf(Fixtures.testCa)))
+            val server =
+                TcpFixtures.server {
+                    clientAuth = ClientAuth.Required
+                    trust = clientCa
+                }
+            TlsConnection.handshakeLoopEndedForTest = { c ->
+                if (c.transportInForTest === pair.serverIn) {
+                    clientCa.reload(otherCa)
+                    out.full = true
+                }
+            }
             try {
                 val cd = async(Dispatchers.Default) { TlsConnection.client(pair.clientIn, pair.clientOut, clientWithIdentity()) }
-                val sd = async(Dispatchers.Default) { TlsConnection.server(pair.serverIn, out, pinningServer()) }
+                val sd = async(Dispatchers.Default) { TlsConnection.server(pair.serverIn, out, server) }
                 withTimeout(10.seconds) { out.waiting.await() }
                 sd.cancelAndJoin()
                 assertIs<TlsException.Verify>(resetCause(pair.serverOut))
@@ -617,16 +679,18 @@ class TlsRefusalAlertTest {
 
     /**
      * Handshakes ([established] completes with it) and reads on until the peer ends: the alert it failed the session with,
-     * null when the transport just ended.
+     * null when the transport just ended. [onFirstFlight] runs once the peer's first bytes are here, before any answer to them.
      */
     private suspend fun readToTheEnd(
         ssl: Long,
         input: ByteReadChannel,
         output: ByteWriteChannel,
         established: CompletableDeferred<Unit> = CompletableDeferred(),
+        onFirstFlight: () -> Unit = {},
     ): Int? {
         val buf = ByteArray(16 * 1024)
         var done = false
+        var heard = false
         while (true) {
             try {
                 if (!done) done = Ksl.drive(ssl) == KslConst.OK
@@ -647,12 +711,14 @@ class TlsRefusalAlertTest {
             output.flush()
             val n = runCatching { input.readAvailable(buf, 0, buf.size) }.getOrDefault(-1) // a failed transport ends it too
             if (n < 0) return null
+            if (!heard) onFirstFlight()
+            heard = true
             var off = 0
             while (off < n) off += Ksl.tcpFeed(ssl, buf, off, n - off)
         }
     }
 
-    /** A TLS 1.2 client can send the alert (its peer's handshake completed just before it). */
+    /** A TLS 1.2 client judges its pins with the certificate too, long before the server's handshake is over. */
     @Test fun negative_aServerRefusedByATls12ClientGetsBadCertificate(): Unit =
         runBlocking {
             rawTls12(KslConst.SERVER) { ssl ->
@@ -667,30 +733,121 @@ class TlsRefusalAlertTest {
                             }
                         TlsConnection.client(pair.clientIn, pair.clientOut, config)
                     }
-                assertEquals(0x100 or 42, withTimeout(10.seconds) { readToTheEnd(ssl, pair.serverIn, pair.serverOut) })
+                val established = CompletableDeferred<Unit>()
+                assertEquals(0x100 or 42, withTimeout(10.seconds) { readToTheEnd(ssl, pair.serverIn, pair.serverOut, established) })
+                assertFalse(established.isCompleted, "the server's handshake never completed")
                 assertPinMismatch(client)
             }
         }
 
-    /** A TLS 1.2 server has no message to send one with: its transport fails. */
-    @Test fun negative_aClientRefusedByATls12ServerReadsNoCleanEnd(): Unit =
+    /**
+     * A TLS 1.2 client presents a certificate to [server], which refuses it: what the client read, whether its handshake had
+     * completed by then, and the refusal. [onServerFlight] runs between the server's ClientHello and the client's certificate.
+     */
+    private fun refusedByATls12Server(
+        server: TlsConfig,
+        onServerFlight: () -> Unit = {},
+        onServerDone: suspend (clientDone: Job) -> Unit = {},
+    ): Triple<Int?, Boolean, TlsException.Verify> =
         runBlocking {
+            var end: Int? = null
+            var refusal: TlsException.Verify? = null
+            val established = CompletableDeferred<Unit>()
             rawTls12(KslConst.CLIENT) { ssl ->
                 val pair = ChannelPair()
-                // the verdict after the client's handshake: a transport that failed under it would end the client anyway
-                val established = CompletableDeferred<Unit>()
-                TlsConnection.handshakeLoopEndedForTest = { c -> if (c.transportInForTest === pair.serverIn) established.await() }
-                val server =
-                    refusing.async {
-                        TlsConnection.server(pair.serverIn, pair.serverOut, pinningServer { versions = TlsVersions.Tls12And13 })
+                TlsConnection.handshakeLoopEndedForTest = { c -> if (c.transportInForTest === pair.serverIn) onServerDone(established) }
+                val refused = refusing.async { TlsConnection.server(pair.serverIn, pair.serverOut, server) }
+                end = withTimeout(10.seconds) { readToTheEnd(ssl, pair.clientIn, pair.clientOut, established, onServerFlight) }
+                refusal = assertIs<TlsException.Verify>(runCatching { withTimeout(10.seconds) { refused.await() } }.exceptionOrNull())
+                if (end == null) assertIs<TlsException.Verify>(resetCause(pair.serverOut)) else assertClosedCleanly(pair.serverOut)
+            }
+            Triple(end, established.isCompleted, refusal!!)
+        }
+
+    private fun tls12Server(trust: TrustConfig) =
+        TcpFixtures.server {
+            versions = TlsVersions.Tls12And13
+            clientAuth = ClientAuth.Required
+            this.trust = trust
+        }
+
+    /** A TLS 1.2 server has no message to send an alert with after its Finished: its pins are judged before it. */
+    @Test fun negative_aClientRefusedByATls12ServersPinsGetsBadCertificate() {
+        val (end, established, e) = refusedByATls12Server(tls12Server(notPinned))
+        assertEquals(0x100 or 42, end)
+        assertFalse(established, "the client's handshake never completed")
+        assertIs<VerifyReason.PinMismatch>(e.reason)
+    }
+
+    /** The pins are those of the context the handshake runs under, an SNI override's here. */
+    @Test fun negative_aClientRefusedByATls12OverridesPinsGetsBadCertificate() {
+        val server =
+            TcpFixtures.server {
+                versions = TlsVersions.Tls12And13
+                sniSelector =
+                    {
+                        ServerTlsOverride(
+                            TlsIdentity.fromDer(listOf(TestCerts.server), TestCerts.serverKey.copyOf()),
+                            clientAuth = ClientAuth.Required,
+                            trust = notPinned,
+                        )
                     }
-                val end = withTimeout(10.seconds) { readToTheEnd(ssl, pair.clientIn, pair.clientOut, established) }
-                assertEquals(null, end, "no alert")
-                assertTrue(established.isCompleted, "the client had finished its handshake")
-                assertPinMismatch(server)
-                assertIs<TlsException.Verify>(resetCause(pair.serverOut))
+            }
+        val (end, established, e) = refusedByATls12Server(server)
+        assertEquals(0x100 or 42, end)
+        assertFalse(established)
+        assertIs<VerifyReason.PinMismatch>(e.reason)
+    }
+
+    /** The client CA is replaced between the ClientHello and the client's certificate: judged with the certificate too. */
+    @Test fun negative_aClientOfACaReplacedBeforeItsCertificateGetsUnknownCa() {
+        val clientCa = TrustConfig.reloadable(TrustConfig.AnchoredCa(listOf(Fixtures.testCa)))
+        val (end, established, e) = refusedByATls12Server(tls12Server(clientCa), onServerFlight = { clientCa.reload(otherCa) })
+        assertEquals(0x100 or 48, end)
+        assertFalse(established)
+        assertIs<VerifyReason.UnknownIssuer>(e.reason)
+    }
+
+    /** Replaced twice, the certificate is held to the last one, whatever the ones between would have said. */
+    @Test fun aClientCaReplacedAndPutBackBeforeTheCertificateLetsItIn(): Unit =
+        runBlocking {
+            val first = TrustConfig.AnchoredCa(listOf(Fixtures.testCa))
+            val clientCa = TrustConfig.reloadable(first)
+            rawTls12(KslConst.CLIENT) { ssl ->
+                val pair = ChannelPair()
+                val server = refusing.async { TlsConnection.server(pair.serverIn, pair.serverOut, tls12Server(clientCa)) }
+                val established = CompletableDeferred<Unit>()
+                val reader =
+                    refusing.async {
+                        readToTheEnd(ssl, pair.clientIn, pair.clientOut, established) {
+                            clientCa.reload(otherCa)
+                            clientCa.reload(first)
+                        }
+                    }
+                val s = withTimeout(10.seconds) { server.await() }
+                withTimeout(10.seconds) { established.await() }
+                assertEquals(Certificate(TestCerts.client), s.peerCertificates[0])
+                pair.serverOut.cancel(null)
+                withTimeout(10.seconds) { reader.await() }
+                s.close()
             }
         }
+
+    /**
+     * Replaced once a TLS 1.2 server's handshake completed, before the connection was handed out: the client is refused
+     * still, and as OpenSSL has no alert to send there the transport fails.
+     */
+    @Test fun negative_aClientRefusedAfterATls12ServersHandshakeReadsNoCleanEnd() {
+        val clientCa = TrustConfig.reloadable(TrustConfig.AnchoredCa(listOf(Fixtures.testCa)))
+        val (end, established, e) =
+            refusedByATls12Server(tls12Server(clientCa)) { clientDone ->
+                clientDone.join() // a transport that failed under the client's handshake would end it anyway
+                clientCa.reload(otherCa)
+            }
+        assertEquals(null, end, "no alert")
+        assertTrue(established, "the client had finished its handshake")
+        assertIs<VerifyReason.UnknownIssuer>(e.reason)
+    }
 
     private companion object {
         const val CLOSE_NOTIFY = 0
