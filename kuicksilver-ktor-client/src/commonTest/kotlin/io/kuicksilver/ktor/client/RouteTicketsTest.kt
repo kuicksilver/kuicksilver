@@ -7,6 +7,7 @@ package io.kuicksilver.ktor.client
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import io.kuicksilver.http3.UdpProxyTemplate
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.tls.SessionCache
 import kotlinx.coroutines.cancel
@@ -15,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -24,27 +26,68 @@ import kotlin.test.assertTrue
 class RouteTicketsTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
+    private fun route(proxy: String) = TicketRoute(proxy, null)
+
     @Test fun aRouteKeepsItsCache() =
         clientTest {
             val t = RouteTickets()
-            val a = t.of("a")
-            assertNotSame(a, t.of("b"))
-            assertSame(a, t.of("a"))
+            val a = t.of(route("a"))
+            assertNotSame(a, t.of(route("b")))
+            assertSame(a, t.of(route("a")))
             t.close()
         }
+
+    /** Equal credentials are one route whatever their instance: they take one place, and no other proxy's tickets go. */
+    @Test fun negative_equalCredentialsTakeOnePlace() =
+        clientTest {
+            val t = RouteTickets()
+            val other = t.of(route("other"))
+            val first = t.of(ResolvedProxy.https("p.test", 443, ProxyCredentials("u", "pw")).ticketRoute)
+            repeat(RouteTickets.MAX_ROUTES * 2) {
+                assertSame(first, t.of(ResolvedProxy.https("p.test", 443, ProxyCredentials("u", "pw")).ticketRoute))
+            }
+            assertSame(other, t.of(route("other")))
+            t.close()
+        }
+
+    /** What makes another route: the proxy's scheme, host, port, user or password, over TCP and for CONNECT-UDP alike. */
+    @Test fun negative_anotherValueIsAnotherRoute() {
+        fun udp(
+            authority: String,
+            credentials: ProxyCredentials? = null,
+        ) = ConnectUdpProxy(UdpProxyTemplate.wellKnown(authority), credentials).ticketRoute
+
+        fun user(password: String) = ProxyCredentials("u", password)
+        val routes =
+            listOf(
+                ResolvedProxy.http("p.test", 443),
+                ResolvedProxy.https("p.test", 443),
+                ResolvedProxy.https("q.test", 443),
+                ResolvedProxy.https("p.test", 444),
+                ResolvedProxy.socks5("p.test", 443),
+                ResolvedProxy.socks5("p.test", 443, remoteDns = false),
+                ResolvedProxy.https("p.test", 443, user("secret-1")),
+                ResolvedProxy.https("p.test", 443, user("secret-2")),
+                ResolvedProxy.https("p.test", 443, ProxyCredentials("v", "secret-1")),
+            ).map { it.ticketRoute } +
+                listOf(udp("p.test"), udp("q.test"), udp("p.test", user("secret-1")), udp("p.test", user("secret-2")))
+        assertEquals(routes.size, routes.toSet().size)
+        assertEquals(udp("p.test", user("secret-1")), udp("p.test", user("secret-1")))
+        assertFalse(routes.any { "secret" in it.toString() }, "a password in a route's text")
+    }
 
     /** The routes used last are kept, and no more of them however many proxies a resolver names. */
     @Test fun negative_theRoutesKeptAreBounded() =
         clientTest {
             val t = RouteTickets()
-            val a = t.of("a")
+            val a = t.of(route("a"))
             repeat(RouteTickets.MAX_ROUTES * 3) {
-                t.of("r$it")
-                assertSame(a, t.of("a"), "the route in use was dropped")
+                t.of(route("r$it"))
+                assertSame(a, t.of(route("a")), "the route in use was dropped")
             }
-            assertNull(t.peekForTest("r0"))
-            repeat(RouteTickets.MAX_ROUTES) { t.of("s$it") }
-            assertNull(t.peekForTest("a"), "the route used least recently")
+            assertNull(t.peekForTest(route("r0")))
+            repeat(RouteTickets.MAX_ROUTES) { t.of(route("s$it")) }
+            assertNull(t.peekForTest(route("a")), "the route used least recently")
             t.close()
         }
 
@@ -52,10 +95,10 @@ class RouteTicketsTest {
     @Test fun negative_nothingIsKeptAfterTheClose() =
         clientTest {
             val t = RouteTickets()
-            t.of("a")
+            t.of(route("a"))
             t.close()
-            t.of("a")
-            assertNull(t.peekForTest("a"))
+            t.of(route("a"))
+            assertNull(t.peekForTest(route("a")))
             assertEquals(0, t.size())
             t.close() // again: nothing to do
         }
@@ -72,7 +115,7 @@ class RouteTicketsTest {
                     val url = "https://server.test:$originPort/"
                     assertEquals("ok", c.get(url).bodyAsText())
                     val h1 = (c.engine as KuicksilverEngine).h1
-                    val cache = checkNotNull(h1.tunnelSessions.peekForTest(proxy.routeKey)) { "no cache of the route's own" }
+                    val cache = checkNotNull(h1.tunnelSessions.peekForTest(proxy.ticketRoute)) { "no cache of the route's own" }
                     assertTrue(cache.size() > 0, "no ticket kept")
                     assertEquals(cache.size(), h1.tunnelSessions.size())
                     assertEquals(0, h1.sessions.size(), "a tunnelled connection's ticket among the direct ones")
@@ -86,7 +129,7 @@ class RouteTicketsTest {
     @Test fun negative_aDroppedRoutesTicketsAreReleased() =
         clientTest {
             withATunnelledTicket { c, url, tickets, cache, origin ->
-                repeat(RouteTickets.MAX_ROUTES) { tickets.of("r$it") }
+                repeat(RouteTickets.MAX_ROUTES) { tickets.of(route("r$it")) }
                 assertEquals(0, cache.size(), "tickets of a dropped route")
                 assertEquals("ok", c.get(url).bodyAsText())
                 assertEquals(listOf(false, false), origin.resumed())
@@ -97,12 +140,12 @@ class RouteTicketsTest {
     @Test fun negative_aCancelledSetupReleasesTheRouteItDrops() =
         clientTest {
             withATunnelledTicket { _, _, tickets, cache, _ ->
-                repeat(RouteTickets.MAX_ROUTES - 1) { tickets.of("r$it") }
+                repeat(RouteTickets.MAX_ROUTES - 1) { tickets.of(route("r$it")) }
                 assertTrue(cache.size() > 0)
                 coroutineScope {
                     launch {
                         cancel()
-                        tickets.of("one more")
+                        tickets.of(route("one more"))
                     }
                 }
                 assertEquals(0, cache.size(), "tickets nothing releases any more")

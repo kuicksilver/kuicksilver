@@ -817,6 +817,33 @@ class ClientHttpsProxyTest {
             }
         }
 
+    /**
+     * A resolver may build its answer, credentials included, anew every time (docs/guide/client-proxies.md): the route is
+     * the one its values name, so its connections resume; another password is another route.
+     */
+    @Test fun aRouteOfEqualCredentialsKeepsItsTickets() =
+        clientTest {
+            oneRequestTlsOrigin { originPort, origin ->
+                tlsProxy(originPort) { proxyPort, _ ->
+                    var password = "pw"
+                    testClient(engine = {
+                        network { dns = Recording(setOf("proxy.internal", "server.test")) }
+                        proxies {
+                            resolver =
+                                ProxyResolver { ResolvedProxy.https("proxy.internal", proxyPort, ProxyCredentials("user", password)) }
+                        }
+                    }).use { c ->
+                        for (next in listOf("pw", "pw", "pw", "other", "pw")) {
+                            password = next
+                            (c.engine as KuicksilverEngine).proxies.onNetworkChanged() // the resolver is asked again
+                            assertEquals("ok", c.get("https://server.test:$originPort/").bodyAsText())
+                        }
+                    }
+                }
+                assertEquals(listOf(false, true, true, false, true), origin.resumed(), "resumed at the origin, per connection")
+            }
+        }
+
     /** Interim responses before the proxy's 200 are skipped inside TLS too (RFC 9110 section 15.2), sent in one write with it. */
     @Test fun interimResponsesBeforeTheConnectAnswerAreSkippedOverTls() =
         clientTest {

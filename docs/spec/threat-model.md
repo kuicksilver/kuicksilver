@@ -1204,8 +1204,10 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   cannot say `https`, so the explicit HTTP `proxy` on port 443 (what `ProxyBuilder.http(Url("https://..."))` becomes) is
   refused rather than spoken to in clear (fail closed; a plain proxy on another port stays plain, as configured). The
   proxies' TLS tickets are kept in a cache of their own, never the origins', and an origin's are kept per proxy route,
-  apart from the direct connections' (`RouteTickets`; RFC 9846 appendix C.4). A request's own `Proxy-Authorization` goes
-  only on a hop to a proxy: HTTP/1.1, HTTP/2 and HTTP/3 drop it toward an origin, directly or in a tunnel.
+  apart from the direct connections' (`RouteTickets`; RFC 9846 appendix C.4). Such a route is told by the values of its
+  credentials (`TicketRoute`), which the engine holds for the 16 routes used last, until it closes. A request's
+  own `Proxy-Authorization` goes only on a hop to a proxy: HTTP/1.1, HTTP/2 and HTTP/3 drop it toward an origin, directly or
+  in a tunnel.
 - **Verification:** `ClientHttpsProxyTest.httpsOriginGoesThroughTlsToTheProxy` (SNI and ALPN to the proxy, the CONNECT,
   `dns` asked for the proxy's name only), `.plainOriginGoesInAbsoluteFormOverTlsAndIsPooled`,
   `.negative_proxyCertificateFromAnUntrustedCaFails` (and no credentials on the wire), 
@@ -1218,6 +1220,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   `.negative_altSvcIsNotLearnedThroughAnHttpsProxy`, `.negative_httpAndHttpsProxiesAreDifferentRoutes`,
   `.negative_proxyAuthorizationNeverGoesDirectToTheOrigin`, `.proxySessionsResumeFromACacheOfTheirOwn`,
   `.negative_anOriginsTicketsStayOnTheirRoute`, `RouteTicketsTest.negative_theRoutesKeptAreBounded`,
+  `RouteTicketsTest.negative_anotherValueIsAnotherRoute`,
   `.negative_silentProxyHandshakeEndsAtTheConnectTimeout`,
   `.negative_originHttp2InsideTheTunnelGetsNoProxyAuthorization` (a request's own `Proxy-Authorization` stays out of the
   HTTP/2 fields to the origin, as out of HTTP/1.1 inside a tunnel; before, `h2Fields` passed it on),

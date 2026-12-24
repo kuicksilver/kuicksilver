@@ -2680,7 +2680,7 @@ internal class H1Pool(
                                 rawOut,
                                 config.tlsConfigFor(url.host, alpn, quic = false, ech = ech),
                                 callContextOrEmpty(),
-                                if (proxy == null) sessions else tunnelSessions.of(proxy.routeKey),
+                                if (proxy == null) sessions else tunnelSessions.of(proxy.ticketRoute),
                             )
                         } catch (e: Throwable) {
                             tlsFailed(data, tcp, viaProxy, e)

@@ -247,7 +247,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: the TLS session tickets an `https` origin gives over TCP stay on their route, as over HTTP/3: direct
   connections and the tunnels of each HTTP, `https://` or SOCKS5 proxy keep their own, so a connection through a proxy
   resumes no session of a direct one or of another proxy's (RFC 9846 appendix C.4). The first connection of each route makes
-  a full handshake. The tickets of the 16 proxy routes used last are kept, for CONNECT-UDP proxies too.
+  a full handshake; equal credentials are one route, also when a resolver builds them anew for every answer. The
+  tickets of the 16 proxy routes used last are kept, for CONNECT-UDP proxies too.
 - Ktor client: what the engine remembers of the paths to its servers ends with the network and in time (RFC 8305 section 4).
   The RTT that sets HTTP/3's head start in the race with TCP (1.5 x it) is forgotten when the network changes and not
   used through another interface; it was kept until the origin's next connection. It and, with `http3 { earlyData { enabled } }`,

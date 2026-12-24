@@ -133,6 +133,9 @@ public class ResolvedProxy private constructor(
      */
     internal val routeKey: String get() = "${scheme()}://${uriHost(host)}:$port#${credentials?.id ?: 0}"
 
+    /** The route whose TLS tickets a connection through this proxy uses ([RouteTickets]): the same for an equal proxy. */
+    internal val ticketRoute: TicketRoute get() = TicketRoute(toString(), credentials)
+
     /** `Basic` credentials for `Proxy-Authorization`, when there are credentials. */
     internal val basicAuthorization: String?
         get() = credentials?.let { "Basic " + Base64.encode("${it.user}:${it.password}".encodeToByteArray()) }

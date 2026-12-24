@@ -314,10 +314,10 @@ class ClientConnectUdpProxyTest {
                 testClient(Http3Discovery.H3Only, engine = { proxies { connectUdp = udp } }).use { c ->
                     val engine = c.engine as KuicksilverEngine
                     assertEquals("hello over HTTP/3", c.get("https://127.0.0.1:$targetPort/").bodyAsText()) // direct
-                    assertEquals(null, engine.h3.tunnelTicketsForTest(udp.routeKey), "no tunnel yet")
+                    assertEquals(null, engine.h3.tunnelTicketsForTest(udp.ticketRoute), "no tunnel yet")
                     tunnel = true
                     assertEquals("hello over HTTP/3", c.get("https://127.0.0.1:$targetPort/").bodyAsText()) // through the proxy
-                    val tunnelled = engine.h3.tunnelTicketsForTest(udp.routeKey)
+                    val tunnelled = engine.h3.tunnelTicketsForTest(udp.ticketRoute)
                     assertTrue(tunnelled != null && tunnelled !== engine.h3.directTicketsForTest, "a cache of the route's own")
                     assertTrue(engine.h3.tunnelTicketsUsedForTest === tunnelled, "the tunnelled endpoint was built with it")
                 }

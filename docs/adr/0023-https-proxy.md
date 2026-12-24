@@ -87,7 +87,8 @@ or the wrong trust (CWE-295) would hand the CONNECT, the credentials and the ori
   direct connections use): RFC 9846 appendix C.4, "Client applications SHOULD NOT offer tickets across connections that are
   meant to be uncorrelated", and a ticket from another route would let the origin link the proxied connection to the
   client's own address. A route is the proxy's scheme, host, port and credentials, for `http://`, `https://` and SOCKS5
-  proxies alike, as for a CONNECT-UDP proxy; the 16 used last are kept. The price is one full handshake per route.
+  proxies alike, as for a CONNECT-UDP proxy; the credentials count by their user and password, so a resolver that builds them anew for
+  every answer stays on its route. The 16 used last are kept. The price is one full handshake per route.
 - On the JVM an explicit `ProxyBuilder.http(Url("https://..."))` cannot be told from a plain proxy (Ktor's
   `ProxyConfig` is a `java.net.Proxy` without a scheme); on port 443, where that URL lands, it is refused (above), and an
   `https://` proxy there comes from a resolver. What `ProxySelector.getDefault()` answers on the JVM and Android is a `java.net.Proxy` too, so
