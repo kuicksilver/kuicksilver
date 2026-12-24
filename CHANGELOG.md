@@ -97,6 +97,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Ktor server on the JVM (breaking): `tls { cipherSuites }`, `tls { sniSelector }`, `tls { sessionTickets }` and
+  `tls { keylog }` next to Ktor's own `sslConnector` (`-sslPort`) fail the start with `TlsException.Config` naming them,
+  as the other settings that connector cannot express already did. They were dropped without a word, and the port served
+  the default cipher suites and one certificate for every name. Serve the port with a `tlsConnector`, or put the
+  setting into the `tls { }` of the `tlsConnector` it is for.
 - QUIC (breaking): `ConnectionCore.resumeVerify` and `ConnectionCore.resumeSni` take the time of the call, `now`, as every
   other entry point of the core does. Only code that drives a `ConnectionCore` itself calls them.
 - Documentation site: the landing page says what the library is, that it is experimental, the dependency to install and where to go for Android, iOS, the Ktor client and the Ktor server; the full feature table stays in the README. The header links the quickstart.

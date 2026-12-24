@@ -1140,7 +1140,8 @@ alert: a TLS connector speaks TLS 1.3 only unless it allows TLS 1.2 with `tls { 
 none of the profile's suites (only CBC, SHA-1 or static RSA ones), offers only RSA suites to a server with an ECDSA
 certificate, or leaves out Extended Master Secret: these are refused on purpose (RFC 9325 sections 3.5, 4.1 and 4.2).
 At startup, "tls { versions } (kuicksilver.tls.versions) does not apply to <connector>: use ktor.security.ssl.enabledProtocols there"
-means the option was set for a port Ktor's own `sslConnector` (`-sslPort`) serves: set `ktor.security.ssl.enabledProtocols` for that port instead; and "the Kuicksilver engine serves
+means the option was set for a port Ktor's own `sslConnector` (`-sslPort`) serves: set `ktor.security.ssl.enabledProtocols` for that port instead (the other settings of `tls { }` that connector has
+nothing for, `cipherSuites` or `sniSelector` for example, are refused the same way, each named in the message); and "the Kuicksilver engine serves
 [TLSv1.3] or [TLSv1.2, TLSv1.3]" means `enabledProtocols` asked for TLS 1.2 alone or an older version.
 
 ### A chunked body fails with "Whitespace before the end of a chunk size line"

@@ -25,7 +25,9 @@ import java.security.PrivateKey
  * not name; `tls { ocspStapling }` and `kuicksilver.connector.allowMisdirectedHosts` (with an identity) are refused next to it, as
  * they apply to the connectors `tls { }` serves. Without an identity `kuicksilver.connector.allowMisdirectedHosts` is
  * accepted for the cleartext deployment port, and its exemption does not reach this connector. An application that needs
- * either uses `tlsConnector { }` in code, or serves the port with the `kuicksilver.tls` keys.
+ * either uses `tlsConnector { }` in code, or serves the port with the `kuicksilver.tls` keys. The other settings of `tls { }`
+ * it has nothing for (cipher suites, a selector by name, session tickets, a key log, groups, ECH keys) are refused next to it
+ * when they are set, so what is fixed below at its default is never a setting that was dropped.
  */
 internal actual fun platformTlsConnector(c: EngineConnectorConfig): KuicksilverTlsConnector? {
     if (c !is EngineSSLConnectorConfig) return null

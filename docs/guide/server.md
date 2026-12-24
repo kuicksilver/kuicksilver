@@ -88,7 +88,10 @@ server.start(wait = true)
   `TlsException.Config`. Ktor's connector cannot express a stapled OCSP response or a trusted gateway: it staples
   nothing and answers `421 Misdirected Request` for hosts its certificate does not name; for either, set
   `tls { ocspStapling }` or `tlsConnector { allowMisdirectedHosts }` in code, or serve the port with the `kuicksilver.tls.*` keys of
-  `EngineMain` ([below](server-config-file.md#enginemain-and-configuration-keys)). Any other HTTPS connector type fails with
+  `EngineMain` ([below](server-config-file.md#enginemain-and-configuration-keys)). It takes none of the other settings of
+  the engine's `tls { }` either, so one that is set next to it (`cipherSuites`, `sniSelector`, `sessionTickets`, `keylog`,
+  `keyExchangeGroups`, `echKeys`, `versions`, client certificates) fails the start with `TlsException.Config` naming it:
+  serve that port with a `tlsConnector`, or put the setting into the `tls { }` of the `tlsConnector` it is for. Any other HTTPS connector type fails with
   `TlsException.Config` rather than serving cleartext.
 - `call.request.local.remoteAddress` and `remoteHost` (and `localAddress`, `localHost`) are IP literals over HTTP/1.1,
   HTTP/2 and HTTP/3: the engine makes no reverse DNS lookup for a connection. `remoteAddress` and `localAddress` are
