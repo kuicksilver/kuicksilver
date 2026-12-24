@@ -1,6 +1,6 @@
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
-# Shared job setup for .github/workflows/build.yml: Temurin 21 (the build JDK), Gradle with its cache, the OpenSSL reuse
+# Shared job setup for .github/workflows/build.yml: JDK 21 (the build JDK), Gradle with its cache, the OpenSSL reuse
 # property, and on request the pinned NDK, the pinned Xcode, the Kotlin/Native toolchain and the OpenSSL build cache.
 name: kuicksilver setup
 description: JDK 21, Gradle, and the pinned NDK / Xcode / Kotlin/Native / OpenSSL cache a job asks for
@@ -79,10 +79,19 @@ runs:
         v=$(sed -n 's/^jdk = "\([0-9]*\)".*/\1/p' gradle/toolchains.toml)
         [ -n "$v" ] || { echo "::error::no [jvm] jdk in gradle/toolchains.toml"; exit 1; }
         echo "version=$v" >> "$GITHUB_OUTPUT"
-    - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+    # an image without Temurin (arm64 Linux, macOS) asks Adoptium's service for it; while that is down (run 51663971468: HTTP
+    # 403 for hours) the job takes the same version of Azul's build of OpenJDK
+    - id: temurin
+      continue-on-error: true
+      uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
       with:
         distribution: temurin
         java-version: ${{ steps.jdk.outputs.version }}   # gradle/toolchains.toml [jvm]
+    - if: steps.temurin.outcome == 'failure'
+      uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+      with:
+        distribution: zulu
+        java-version: ${{ steps.jdk.outputs.version }}
     - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       with:
         # main writes the cache every branch reads; a manual run of a branch also writes its own (scoped to that branch)

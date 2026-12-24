@@ -1146,9 +1146,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - id: testjdk
+        continue-on-error: true   # Adoptium's service is down: the next step
         uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
+          java-version: '${{ matrix.jdk }}'
+      - id: testzulu
+        if: steps.testjdk.outcome == 'failure'
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: zulu
           java-version: '${{ matrix.jdk }}'
       - uses: ./.github/actions/setup
         with: { gradle-deps: restore }
@@ -1160,7 +1167,7 @@ jobs:
         with: { name: openssl-linux-x64, path: build/openssl/linux-x64 }
       - name: 'jvm: all module tests on JDK ${{ matrix.jdk }} (JDK 17 API)'
         env:
-          TEST_JDK: ${{ steps.testjdk.outputs.path }}
+          TEST_JDK: ${{ steps.testzulu.outputs.path || steps.testjdk.outputs.path }}
           TEST_JVM_ARGS: ${{ matrix.jdk == 25 && '--illegal-native-access=deny --enable-native-access=ALL-UNNAMED' || '' }}
         run: |
           . tools/ci/matrix.sh
