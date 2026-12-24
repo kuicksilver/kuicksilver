@@ -15,6 +15,7 @@ import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslException
 import io.kuicksilver.native.KslLoader
+import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -131,8 +132,8 @@ internal class KslContext private constructor(
 
     /**
      * The client certificate check at the end of a server handshake under a `TrustConfig.ReloadableCa`: OpenSSL verified
-     * [presented] (leaf first) against [trustSnapshot], the bundle current when the ClientHello arrived (and, over TCP,
-     * against the one that had replaced it when the certificate came: [ClientCaFollower]); when a reload has
+     * [presented] (leaf first) against [judgedUnder], the bundle current when the ClientHello arrived ([trustSnapshot]) or,
+     * over TCP, the one that had replaced it when the certificate came ([ClientCaFollower.finish]); when a reload has
      * replaced that bundle with other certificates since, the chain is verified again (at the context's security level)
      * against the bundle current now, and the pins of a `TrustConfig.Pinned` around it are checked on the path built under it,
      * until the bundle it passed is still the current one. So after `reload` returns no handshake completes with a
@@ -141,8 +142,11 @@ internal class KslContext private constructor(
      * session (no Certificate message: [presented] holds only the leaf its session kept) whose bundle changed during its
      * handshake passes only if that leaf chains to the new bundle without intermediates.
      */
-    fun recheckClientChain(presented: List<Certificate>): VerifyReason? {
-        var verifiedUnder = trustSnapshot ?: return null
+    fun recheckClientChain(
+        presented: List<Certificate>,
+        judgedUnder: TrustConfig.AnchoredCa? = trustSnapshot,
+    ): VerifyReason? {
+        var verifiedUnder = judgedUnder ?: return null
         if (presented.isEmpty()) return null
         while (true) {
             val now = clientCaSnapshot(config) ?: return null
@@ -154,6 +158,7 @@ internal class KslContext private constructor(
                 } catch (e: IllegalStateException) {
                     return VerifyReason.Custom("the client CA bundle changed and cannot be checked again: ${e.message}")
                 }
+            recheckedForTest?.invoke()
             try {
                 val under = lease.ctx.trustSnapshot ?: return null
                 val path = ArrayList<ByteArray>()
@@ -183,6 +188,9 @@ internal class KslContext private constructor(
     ): Boolean = this.config === config && this.quic == quic && this.quicTickets == quicTickets && this.earlyData == earlyData
 
     companion object {
+        /** Tests: [recheckClientChain] built a context to verify a chain again. */
+        @Volatile internal var recheckedForTest: (() -> Unit)? = null
+
         fun verifyModeFor(config: TlsConfig): Int {
             if (config.role ==
                 TlsRole.Server

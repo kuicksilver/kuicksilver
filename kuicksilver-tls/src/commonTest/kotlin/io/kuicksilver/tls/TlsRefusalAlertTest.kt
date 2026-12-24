@@ -649,9 +649,10 @@ class TlsRefusalAlertTest {
             }
         }
 
-    /** A session of a raw ksl peer of TLS 1.2 (a TlsConfig cannot cap itself there); [block] gets it with its role's context. */
-    private suspend fun rawTls12(
+    /** A session of a raw ksl peer of [version] alone (a TlsConfig cannot cap itself at TLS 1.2); [block] gets it. */
+    private suspend fun rawPeer(
         role: Int,
+        version: Int = KslConst.TLS1_2,
         block: suspend (Long) -> Unit,
     ) {
         val ctx = Ksl.ctxNew(role)
@@ -662,8 +663,8 @@ class TlsRefusalAlertTest {
             } else {
                 Ksl.ctxSetIdentity(ctx, listOf(TestCerts.server), TestCerts.serverKey.copyOf())
             }
-            Ksl.ctxSetOption(ctx, KslConst.OPT_MIN_VERSION, KslConst.TLS1_2)
-            Ksl.ctxSetOption(ctx, KslConst.OPT_MAX_VERSION, KslConst.TLS1_2)
+            Ksl.ctxSetOption(ctx, KslConst.OPT_MIN_VERSION, version)
+            Ksl.ctxSetOption(ctx, KslConst.OPT_MAX_VERSION, version)
             Ksl.ctxSetOption(ctx, KslConst.OPT_VERIFY_MODE, KslConst.VERIFY_NONE)
             Ksl.ctxFreeze(ctx)
             val ssl = Ksl.sslNew(ctx, KslConst.MODE_TCP)
@@ -721,7 +722,7 @@ class TlsRefusalAlertTest {
     /** A TLS 1.2 client judges its pins with the certificate too, long before the server's handshake is over. */
     @Test fun negative_aServerRefusedByATls12ClientGetsBadCertificate(): Unit =
         runBlocking {
-            rawTls12(KslConst.SERVER) { ssl ->
+            rawPeer(KslConst.SERVER) { ssl ->
                 val pair = ChannelPair()
                 val client =
                     refusing.async {
@@ -753,7 +754,7 @@ class TlsRefusalAlertTest {
             var end: Int? = null
             var refusal: TlsException.Verify? = null
             val established = CompletableDeferred<Unit>()
-            rawTls12(KslConst.CLIENT) { ssl ->
+            rawPeer(KslConst.CLIENT) { ssl ->
                 val pair = ChannelPair()
                 TlsConnection.handshakeLoopEndedForTest = { c -> if (c.transportInForTest === pair.serverIn) onServerDone(established) }
                 val refused = refusing.async { TlsConnection.server(pair.serverIn, pair.serverOut, server) }
@@ -808,30 +809,147 @@ class TlsRefusalAlertTest {
         assertIs<VerifyReason.UnknownIssuer>(e.reason)
     }
 
-    /** Replaced twice, the certificate is held to the last one, whatever the ones between would have said. */
-    @Test fun aClientCaReplacedAndPutBackBeforeTheCertificateLetsItIn(): Unit =
+    /**
+     * A client of [version] whose second flight reaches a server that trusts [clientCa] in two parts: [cut] picks the length of
+     * the first among the ends of the flight's records. The server runs on a clock of its own, so it has driven what came and
+     * waits for more when [beforeFirst] and [beforeRest] run.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun serverOfAFlightInTwo(
+        version: Int,
+        clientCa: TrustConfig,
+        cut: (recordEnds: List<Int>) -> Int,
+        beforeFirst: () -> Unit,
+        beforeRest: () -> Unit,
+        block: (Result<TlsConnection>) -> Unit,
+    ): Unit =
         runBlocking {
-            val first = TrustConfig.AnchoredCa(listOf(Fixtures.testCa))
-            val clientCa = TrustConfig.reloadable(first)
-            rawTls12(KslConst.CLIENT) { ssl ->
+            rawPeer(KslConst.CLIENT, version) { ssl ->
                 val pair = ChannelPair()
-                val server = refusing.async { TlsConnection.server(pair.serverIn, pair.serverOut, tls12Server(clientCa)) }
-                val established = CompletableDeferred<Unit>()
-                val reader =
-                    refusing.async {
-                        readToTheEnd(ssl, pair.clientIn, pair.clientOut, established) {
-                            clientCa.reload(otherCa)
-                            clientCa.reload(first)
-                        }
+                val clock = TestCoroutineScheduler()
+                val server =
+                    refusing.async(StandardTestDispatcher(clock)) {
+                        TlsConnection.server(pair.serverIn, pair.serverOut, tls12Server(clientCa))
                     }
-                val s = withTimeout(10.seconds) { server.await() }
-                withTimeout(10.seconds) { established.await() }
-                assertEquals(Certificate(TestCerts.client), s.peerCertificates[0])
-                pair.serverOut.cancel(null)
-                withTimeout(10.seconds) { reader.await() }
-                s.close()
+                val buf = ByteArray(32 * 1024)
+
+                suspend fun send(bytes: ByteArray) {
+                    pair.clientOut.writeFully(bytes)
+                    pair.clientOut.flush()
+                    clock.runCurrent()
+                }
+
+                fun written(): ByteArray {
+                    Ksl.drive(ssl)
+                    return buf.copyOf(Ksl.tcpDrain(ssl, buf, 0, buf.size).coerceAtLeast(0))
+                }
+                send(written())
+                var flight = ByteArray(0)
+                while (flight.isEmpty()) {
+                    val n = withTimeout(10.seconds) { pair.clientIn.readAvailable(buf, 0, buf.size) }
+                    var off = 0
+                    while (off < n) off += Ksl.tcpFeed(ssl, buf, off, n - off)
+                    flight = written()
+                }
+                val ends = ArrayList<Int>()
+                while ((ends.lastOrNull() ?: 0) < flight.size) {
+                    val at = ends.lastOrNull() ?: 0
+                    ends += at + 5 + (flight[at + 3].toInt() and 0xff shl 8) + (flight[at + 4].toInt() and 0xff)
+                }
+                val first = cut(ends)
+                beforeFirst()
+                send(flight.copyOf(first))
+                assertFalse(server.isCompleted, "the server waits for the rest")
+                beforeRest()
+                send(flight.copyOfRange(first, flight.size))
+                withTimeout(10.seconds) {
+                    while (!server.isCompleted) {
+                        clock.runCurrent()
+                        yield()
+                    }
+                }
+                val made = runCatching { server.await() }
+                try {
+                    block(made)
+                } finally {
+                    made.getOrNull()?.close()
+                    clock.runCurrent()
+                }
             }
         }
+
+    /** The bundles a server's handshakes were given while they ran, and how often a chain was verified again after one. */
+    private fun followed(block: (made: List<KslContext>, rechecks: () -> Int) -> Unit) {
+        val made = ArrayList<KslContext>()
+        var rechecks = 0
+        ClientCaFollower.followedForTest = { made += it }
+        KslContext.recheckedForTest = { rechecks++ }
+        try {
+            block(made) { rechecks }
+        } finally {
+            ClientCaFollower.followedForTest = null
+            KslContext.recheckedForTest = null
+        }
+    }
+
+    /**
+     * Replaced twice, the certificate is held to the last bundle, whatever the one between would have said: the server had
+     * taken that one when the first byte of the client's flight came, and gives it up when the first bundle is back.
+     */
+    @Test fun aClientCaReplacedAndPutBackBeforeTheCertificateLetsItIn() {
+        for (version in listOf(KslConst.TLS1_2, KslConst.TLS1_3)) {
+            followed { made, rechecks ->
+                val first = TrustConfig.AnchoredCa(listOf(Fixtures.testCa))
+                val clientCa = TrustConfig.reloadable(first)
+                serverOfAFlightInTwo(
+                    version,
+                    clientCa,
+                    cut = { 1 },
+                    beforeFirst = { clientCa.reload(otherCa) },
+                    beforeRest = {
+                        assertEquals(1, made.size, "the session has the bundle between")
+                        assertTrue(sameBundle(otherCa, made[0].trustSnapshot))
+                        assertFalse(made[0].isFreed)
+                        clientCa.reload(first)
+                    },
+                ) { server ->
+                    assertEquals(Certificate(TestCerts.client), server.getOrThrow().peerCertificates[0])
+                    assertEquals(1, made.size, "the first bundle needs no context of its own")
+                    assertTrue(made[0].isFreed, "and the one between is gone")
+                    assertEquals(0, rechecks(), "judged under the current bundle: nothing to verify again")
+                }
+            }
+        }
+    }
+
+    /**
+     * Replaced between the client's certificate, already judged, and its Finished: the session is not given the new bundle,
+     * which would judge nothing any more, and the check at the end of the handshake applies it.
+     */
+    @Test fun negative_aCaReplacedBetweenTheCertificateAndTheFinishedRefusesTheClient() {
+        for ((version, records) in listOf(KslConst.TLS1_2 to 5, KslConst.TLS1_3 to 3)) {
+            followed { made, rechecks ->
+                val clientCa = TrustConfig.reloadable(TrustConfig.AnchoredCa(listOf(Fixtures.testCa)))
+                serverOfAFlightInTwo(
+                    version,
+                    clientCa,
+                    cut = { ends ->
+                        // TLS 1.2: Certificate, ClientKeyExchange, CertificateVerify, ChangeCipherSpec, Finished;
+                        // TLS 1.3: Certificate, CertificateVerify, Finished
+                        assertEquals(records, ends.size, "one message per record, the certificate's first")
+                        ends[0]
+                    },
+                    beforeFirst = {},
+                    beforeRest = { clientCa.reload(otherCa) },
+                ) { server ->
+                    val e = assertIs<TlsException.Verify>(server.exceptionOrNull())
+                    assertIs<VerifyReason.UnknownIssuer>(e.reason)
+                    assertEquals(0, made.size, "no context for a bundle that comes after the certificate")
+                    assertEquals(1, rechecks())
+                }
+            }
+        }
+    }
 
     /**
      * Replaced once a TLS 1.2 server's handshake completed, before the connection was handed out: the client is refused

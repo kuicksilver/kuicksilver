@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
+@file:OptIn(ExperimentalAtomicApi::class, ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
 
 package io.kuicksilver.tls
 
@@ -25,6 +25,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -521,11 +523,14 @@ class ReloadableCaTest {
             val r = TrustConfig.reloadable(testCa)
             val server = server(r)
             val made = ArrayList<KslContext>()
+            val rechecks = AtomicInt(0)
             ClientCaFollower.followedForTest = { made += it }
+            KslContext.recheckedForTest = { rechecks.addAndFetch(1) }
             try {
                 val (c, s) = gated(fwd, clientA(), server) { r.reload(both) }
                 assertEquals(Certificate(TestCerts.client), s.getOrThrow().peerCertificates[0], "its CA stays: accepted")
                 assertEquals(1, made.size, "one context for the one replacement")
+                assertEquals(0, rechecks.load(), "the certificate was judged under it: not verified again")
                 assertTrue(made[0].isFreed, "and it is gone with the handshake")
                 c.getOrThrow().close()
                 s.getOrThrow().close()
@@ -537,6 +542,7 @@ class ReloadableCaTest {
                 c1.getOrNull()?.close()
             } finally {
                 ClientCaFollower.followedForTest = null
+                KslContext.recheckedForTest = null
             }
         }
 

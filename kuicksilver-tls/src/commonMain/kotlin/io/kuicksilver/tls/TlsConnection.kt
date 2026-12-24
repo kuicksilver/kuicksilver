@@ -363,6 +363,9 @@ public class TlsConnection private constructor(
     /** Server: the client CA as reloads replace it during the handshake; used under [lock]. */
     private val clientCa = ClientCaFollower()
 
+    /** Server: the client CA bundle the client's certificate was judged under, once the handshake completed. */
+    private var clientCaJudged: TrustConfig.AnchoredCa? = null
+
     /** Client: takes a cached session out of the cache and offers it, if its server would still be trusted ([stillTrusted]). */
     private suspend fun offerSession() {
         val entry = cacheKey?.let { sessionCache.take(it) } ?: return
@@ -404,7 +407,7 @@ public class TlsConnection private constructor(
         completedWithin(timeout) {
             offerSession()
             handshakeLoop()
-            lock.withLock { clientCa.drop(s()) }
+            clientCaJudged = lock.withLock { clientCa.finish(s()) }
             handshakeLoopEndedForTest?.invoke(this)
             handshakeCompletedForTest?.invoke(this)
             afterHandshake()
@@ -635,7 +638,7 @@ public class TlsConnection private constructor(
             // a ReloadableCa reloaded since the certificate was judged: it must pass the bundle current now. Tickets OpenSSL
             // already sent in the handshake (not with pinned clients) are bound to the old bundle's session context, so they
             // resume nothing once it is replaced
-            if (!anonymous) (overrideCtx?.ctx ?: ctx).recheckClientChain(presented)?.let { refuse(it) }
+            if (!anonymous) (overrideCtx?.ctx ?: ctx).recheckClientChain(presented, clientCaJudged)?.let { refuse(it) }
             // explicit tickets: after the pin verdict (never before), six after a full handshake as KslContext's count for the other
             // servers (RFC 9846 appendix C.4), and one after a resumption (client tickets are single-use). TLS 1.3 only: OpenSSL
             // refuses the request on TLS 1.2, whose ticket travels in the handshake (renewed there on a resumption)
