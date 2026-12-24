@@ -5,12 +5,17 @@ package io.kuicksilver.tls
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.native.Ksl
+import io.kuicksilver.native.KslConst
+import io.kuicksilver.native.KslEvent
+import io.kuicksilver.native.KslException
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -193,6 +198,48 @@ class CertificateCompressionTest {
         at: Int,
     ): Int = (b[at].toInt() and 0xff shl 16) or (b[at + 1].toInt() and 0xff shl 8) or (b[at + 2].toInt() and 0xff)
 
+    /** The failure ksl itself gives a client under [change] of the server's CompressedCertificate, with OpenSSL's reason. */
+    private fun nativeFailure(change: (ByteArray) -> ByteArray): KslException.Internal {
+        val client = KslQuicCrypto.newSession(Fixtures.client()) as KslQuicTlsSession // for its context
+        val server = KslQuicCrypto.newSession(Fixtures.server(chain, TestCerts.serverViaIntermediateKey))
+        val ssl = Ksl.sslNew(client.context.handle, KslConst.MODE_QUIC)
+        try {
+            Ksl.sslSet(ssl, KslConst.SET_SNI, "server.test".encodeToByteArray())
+            Ksl.sslSet(ssl, KslConst.SET_VERIFY_NAME, "server.test".encodeToByteArray())
+            Ksl.quicSetTransportParams(ssl, Fixtures.tp)
+            server.setTransportParameters(Fixtures.tp)
+            Ksl.drive(ssl)
+            val event = KslEvent()
+            while (Ksl.quicNextEvent(ssl, event)) server.provide(EncryptionLevel.of(event.level), event.payload) // the ClientHello
+            server.drive()
+            var flight = byteArrayOf()
+            while (true) {
+                when (val ev = server.nextEvent() ?: break) {
+                    is TlsEvent.CryptoData -> {
+                        if (ev.level == EncryptionLevel.Handshake) {
+                            flight += ev.data
+                        } else {
+                            Ksl.quicProvide(ssl, ev.level.ksl, ev.data, 0, ev.data.size)
+                        }
+                    }
+
+                    is TlsEvent.Keys -> {
+                        ev.protector.close()
+                    }
+
+                    else -> {}
+                }
+            }
+            val changed = rewriteCompressed(flight, change)
+            Ksl.quicProvide(ssl, EncryptionLevel.Handshake.ksl, changed, 0, changed.size)
+            return assertFailsWith<KslException.Internal> { repeat(4) { Ksl.drive(ssl) } }
+        } finally {
+            Ksl.sslFree(ssl)
+            client.close()
+            server.close()
+        }
+    }
+
     private fun alertSent(f: DriveResult.Failed): Int? = f.alert
 
     @Test fun negative_wrongUncompressedLengthIsBadCertificate() {
@@ -203,8 +250,11 @@ class CertificateCompressionTest {
     }
 
     @Test fun negative_uncompressedLengthAboveTheCertificateListBoundIsBadCertificate() {
-        val f = tampered { m -> m.copyOf().also { put24(it, 6, 0xffffff) } }
-        assertEquals(42, alertSent(f), "2^24-1 announced: refused before decompressing")
+        val change = { m: ByteArray -> m.copyOf().also { put24(it, 6, 0xffffff) } }
+        assertEquals(42, alertSent(tampered(change)), "2^24-1 announced")
+        // a message decompressed first fails with the same alert, for its length: OpenSSL's reason tells the two apart
+        val e = nativeFailure(change)
+        assertEquals(EXCESSIVE_MESSAGE_SIZE, e.packed, "refused before decompressing: ${e.message}")
     }
 
     /** 1 MiB of zeros in 14 bytes of brotli, announced as the real chain's length: the output stops there, bad_certificate. */
@@ -385,5 +435,10 @@ class CertificateCompressionTest {
         assertNull(CertificateCompression.of(byteArrayOf(0, 0)), "a plain Certificate")
         assertNull(CertificateCompression.of(byteArrayOf(0x42, 0x42)), "an algorithm this build does not know")
         assertNull(CertificateCompression.of(byteArrayOf()), "a short answer")
+    }
+
+    private companion object {
+        /** `(ERR_LIB_SSL shl 16) or SSL_R_EXCESSIVE_MESSAGE_SIZE` ([KslException.Internal.packed]). */
+        const val EXCESSIVE_MESSAGE_SIZE = (20 shl 16) or 152
     }
 }

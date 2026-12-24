@@ -6,8 +6,6 @@ package io.kuicksilver.tls
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
-import io.kuicksilver.native.Ksl
-import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.runBlocking
 import kotlin.test.BeforeTest
@@ -69,8 +67,6 @@ class QuicSniTest {
     ): Pump = pump(KslQuicCrypto.newSession(client), KslQuicCrypto.newSession(server))
 
     private fun leaf(id: TlsIdentity): Certificate = (id as TlsIdentity.InMemory).chain[0]
-
-    private fun liveContexts(): Long = Ksl.liveObjects()[KslConst.LIVE_CTX]
 
     @Test fun sniSelectorChoosesTheIdentityPerName() {
         for ((name, id) in listOf("server.test" to a, "proxy.internal" to b)) {
@@ -550,7 +546,8 @@ class QuicSniTest {
     }
 
     @Test fun negative_resumeSniMisuse() {
-        val config = server(selector = byName("server.test" to a))
+        val chosen = TlsIdentity.fromDer(listOf(TestCerts.server), TestCerts.serverKey.copyOf())
+        val config = server(selector = byName("server.test" to chosen))
         val (s, w) = paused(config)
         val (other, _) = paused(config)
         val plain = KslQuicCrypto.newSession(Fixtures.server())
@@ -559,8 +556,6 @@ class QuicSniTest {
         } finally {
             plain.close()
         }
-        runBlocking { s.selectSni(w.clientHello) }.close() // the chosen identity's shared context, kept by its registry
-        val before = liveContexts()
         try {
             val selection = runBlocking { s.selectSni(w.clientHello) }
             assertFailsWith<IllegalArgumentException>("another session's selection") { other.resumeSni(selection) }
@@ -572,18 +567,25 @@ class QuicSniTest {
             s.close()
             other.close()
         }
-        assertTrue(liveContexts() <= before, "every selection's context was freed: $before -> ${liveContexts()}")
+        assertNoLeaseOutlives(chosen)
+    }
+
+    /**
+     * Closes [id]: every selection of it gave its lease back. They share the contexts [id]'s registry keeps, so a lost lease shows in no
+     * count of contexts, only as a context that lives on once the registry let go of it.
+     */
+    private fun assertNoLeaseOutlives(id: TlsIdentity.InMemory) {
+        val contexts = id.serverContexts.contextsForTest()
+        assertTrue(contexts.isNotEmpty(), "the selections used the identity's contexts")
+        assertTrue(contexts.none { it.isFreed }, "kept while the identity is open")
+        id.close()
+        assertTrue(contexts.all { it.isFreed }, "a selection still holds its identity's context")
     }
 
     /** A connection that ends while its selector runs: the selection is closed or refused, and its context goes with it. */
     @Test fun negative_selectionsThatAreNeverAppliedLeakNoContext() {
-        val config = server(selector = byName("server.test" to a))
-        KslQuicCrypto.newSession(config).close() // the identity's shared base context, kept by its registry
-        paused(config).let { (s, w) ->
-            runBlocking { s.selectSni(w.clientHello) }.close() // and the chosen identity's, kept the same way
-            s.close()
-        }
-        val before = liveContexts()
+        val chosen = TlsIdentity.fromDer(listOf(TestCerts.server), TestCerts.serverKey.copyOf())
+        val config = server(selector = byName("server.test" to chosen))
         repeat(20) {
             val (s, w) = paused(config)
             val selection = runBlocking { s.selectSni(w.clientHello) }
@@ -595,8 +597,7 @@ class QuicSniTest {
                 assertFailsWith<IllegalStateException> { s.resumeSni(selection) }
             }
         }
-        val after = liveContexts()
-        assertTrue(after <= before, "contexts $before -> $after")
+        assertNoLeaseOutlives(chosen)
     }
 
     /** Random interleavings of selections, refusals and session ends never present an identity the selector did not choose. */

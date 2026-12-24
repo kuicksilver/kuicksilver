@@ -5,13 +5,13 @@
 # table QPACK uses) and hpack/StaticTableData.kt (appendix A, 61 entries); the shared test vectors
 # tools/vectors/hpack-huffman.json (strings and their Huffman codes from appendix C.4 and C.6) and
 # tools/vectors/hpack-rfc7541-appendix-c.json (every example of appendix C.2-C.6: field list, encoded block, dynamic
-# table after it); and the Kotlin form of those vectors for the common tests, with the SHA-256 of the Huffman table.
+# table after it); and the Kotlin form of those vectors for the common tests, with the SHA-256 of both tables.
 # The Huffman table of kuicksilver-http3 (written by tools/http3/gen-qpack-tables.py, ADR-0017) must have the same body:
 # --check compares every generated file, and that body, with what is committed and exits 1 on a difference.
 # Usage: gen-tables.py [rfc7541.txt]             writes everything (downloads the RFC from rfc-editor.org when omitted)
 #        gen-tables.py --check rfc7541.txt       compares everything with what the RFC text gives
 #        gen-tables.py --check                   offline (CI lint): both modules' Huffman tables are the same, and the
-#                                                vectors, their Kotlin form and the table digest agree with each other
+#                                                vectors, their Kotlin form and both tables' digests agree with each other
 import hashlib, json, os, re, sys, urllib.request
 
 root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -67,6 +67,11 @@ def static_table(t):
     assert [e[0] for e in entries] == list(range(1, 62)), [e[0] for e in entries]
     assert entries[0][1] == ":authority" and entries[-1][1] == "www-authenticate"
     return [(n, v) for _, n, v in entries]
+
+
+def static_sha256(entries):
+    """SHA-256 over each entry in order, its name and its value each followed by a zero byte (StaticTableTest)."""
+    return hashlib.sha256(b"".join(s.encode() + b"\0" for e in entries for s in e)).hexdigest()
 
 
 def huffman_encode(s, codes, lengths):
@@ -138,7 +143,7 @@ def appendix_c(t, codes, lengths):
     return examples, [{"string": s, "huffman": h} for s, h in sorted(pairs.items())]
 
 
-def vectors_kt(examples, pairs, sha):
+def vectors_kt(examples, pairs, sha, static_sha):
     def strings(items, indent):
         pad = " " * indent
         if not items: return "listOf()"
@@ -151,10 +156,12 @@ def vectors_kt(examples, pairs, sha):
         return "            Example(\n" + "".join(f"                {a},\n" for a in args) + "            ),\n"
     hp = "".join(f"            {kt_string(p['string'])},\n            {kt_string(p['huffman'])},\n" for p in pairs)
     return (header("io.kuicksilver.http2.hpack")
-            + "/** RFC 7541 appendix C (tools/vectors/hpack-rfc7541-appendix-c.json, tools/vectors/hpack-huffman.json) and the digest of appendix B. */\n"
+            + "/** RFC 7541 appendix C (tools/vectors/hpack-rfc7541-appendix-c.json, tools/vectors/hpack-huffman.json) and the digests of appendices A and B. */\n"
             + "internal object Rfc7541Vectors {\n"
             + "    /** SHA-256 of [HuffmanTable.CODES] (4 big-endian bytes each) followed by [HuffmanTable.LENGTHS]. */\n"
             + f"    const val HUFFMAN_TABLE_SHA256: String = \"{sha}\"\n\n"
+            + "    /** SHA-256 of [StaticTableData]: each entry's name and value, in order, each followed by a zero byte. */\n"
+            + f"    const val STATIC_TABLE_SHA256: String = \"{static_sha}\"\n\n"
             + "    /**\n     * One example: its section, the table size it assumes, Huffman literals or not, the block (hex, in pieces), the fields and the\n"
             + "     * dynamic table after it (name, value, name, value, ...; newest entry first) and that table's size.\n     */\n"
             + "    class Example(\n        val id: String,\n        val tableSize: Int,\n        val huffman: Boolean,\n        val encodedHex: List<String>,\n"
@@ -182,12 +189,18 @@ def offline_check():
     if hj["sha256"] != sha: bad.append("tools/vectors/hpack-huffman.json (sha256)")
     for p in hj["pairs"]:
         if huffman_encode(p["string"], codes, lengths).hex() != p["huffman"]: bad.append(f"tools/vectors/hpack-huffman.json ({p['string']})")
-    ex = json.load(open(os.path.join(VECTORS, "hpack-rfc7541-appendix-c.json"), encoding="utf-8"))["examples"]
+    appendices = json.load(open(os.path.join(VECTORS, "hpack-rfc7541-appendix-c.json"), encoding="utf-8"))
+    ex = appendices["examples"]
+    st = open(os.path.join(H2_MAIN, "StaticTableData.kt"), encoding="utf-8").read()
+    names, values = [[json.loads(x) for x in re.findall(r'^\s+(".*"),$', part, re.M)] for part in st.split("val VALUES")]
+    static_sha = static_sha256(list(zip(names, values)))
+    if (len(names), len(values)) != (61, 61) or appendices["staticTableSha256"] != static_sha:
+        bad.append("kuicksilver-http2 StaticTableData.kt (not the table of tools/vectors/hpack-rfc7541-appendix-c.json's digest)")
     kt = os.path.join(H2_TEST, "Rfc7541Vectors.kt")
-    if open(kt, encoding="utf-8").read() != vectors_kt(ex, hj["pairs"], sha): bad.append(os.path.relpath(kt, root))
+    if open(kt, encoding="utf-8").read() != vectors_kt(ex, hj["pairs"], sha, appendices["staticTableSha256"]): bad.append(os.path.relpath(kt, root))
     if bad:
         print("gen-tables: differs:\n  " + "\n  ".join(bad)); sys.exit(1)
-    print(f"checked offline: both Huffman tables (sha256 {sha[:16]}…), {len(hj['pairs'])} Huffman pairs, {len(ex)} appendix C examples")
+    print(f"checked offline: the static table, both Huffman tables (sha256 {sha[:16]}…), {len(hj['pairs'])} Huffman pairs, {len(ex)} appendix C examples")
 
 
 def main():
@@ -207,8 +220,8 @@ def main():
         + "/** RFC 7541 Appendix A: the 61 static table entries (index 1 is element 0). */\ninternal object StaticTableData {\n"
         + "    val NAMES: Array<String> =\n" + kt_array("arrayOf", [kt_string(n) for n, _ in statics])
         + "    val VALUES: Array<String> =\n" + kt_array("arrayOf", [kt_string(v) for _, v in statics]) + "}\n",
-        os.path.join(H2_TEST, "Rfc7541Vectors.kt"): vectors_kt(examples, pairs, sha),
-        os.path.join(VECTORS, "hpack-rfc7541-appendix-c.json"): json.dumps({"source": "RFC 7541 appendix C", "examples": examples}, indent=1) + "\n",
+        os.path.join(H2_TEST, "Rfc7541Vectors.kt"): vectors_kt(examples, pairs, sha, static_sha256(statics)),
+        os.path.join(VECTORS, "hpack-rfc7541-appendix-c.json"): json.dumps({"source": "RFC 7541 appendix C", "staticTableSha256": static_sha256(statics), "examples": examples}, indent=1) + "\n",
         os.path.join(VECTORS, "hpack-huffman.json"): json.dumps({"source": "RFC 7541 appendices B, C.4 and C.6", "sha256": sha, "pairs": pairs}, indent=1) + "\n",
     }
     bad = []

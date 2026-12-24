@@ -1,5 +1,6 @@
 {
  "source": "RFC 7541 appendix C",
+ "staticTableSha256": "bcb787465f10f87aa16f8f170070c327c67f1741113c1ad44aebd1d716b09726",
  "examples": [
   {
    "id": "C.2.1",

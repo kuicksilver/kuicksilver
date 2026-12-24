@@ -112,15 +112,21 @@ class TrustFromPemTest {
         withFile("") { path -> assertContains(assertFailsWith<TlsException.Config> { TrustConfig.fromPemFile(path) }.message!!, path) }
     }
 
-    /** L7: a file without any PEM block (a DER certificate or key) is refused on the raw characters, before a String of it. */
+    /**
+     * L7: a file without any PEM block (a DER certificate or key) is refused on the raw characters, before a String of it. The
+     * refusal reads the same when it is made from the String, so the second file also holds the words a later check of the raw
+     * characters refuses in its own way: it is not reached.
+     */
     @Test fun negative_fromPemFileRefusesAFileWithoutAPemBlock() {
-        val p = Path(SystemTemporaryDirectory, "ksl-ca-${Random.nextLong().toULong()}.der")
-        SystemFileSystem.sink(p).buffered().use { it.write(TestCerts.serverKey) }
-        try {
-            val e = assertFailsWith<TlsException.Config> { TrustConfig.fromPemFile(p.toString()) }
-            assertEquals("$p holds no certificate (-----BEGIN CERTIFICATE-----): no PEM block at all", e.message)
-        } finally {
-            SystemFileSystem.delete(p, mustExist = false)
+        for (content in listOf(TestCerts.serverKey, TestCerts.serverKey + "PRIVATE KEY".encodeToByteArray())) {
+            val p = Path(SystemTemporaryDirectory, "ksl-ca-${Random.nextLong().toULong()}.der")
+            SystemFileSystem.sink(p).buffered().use { it.write(content) }
+            try {
+                val e = assertFailsWith<TlsException.Config> { TrustConfig.fromPemFile(p.toString()) }
+                assertEquals("$p holds no certificate (-----BEGIN CERTIFICATE-----): no PEM block at all", e.message)
+            } finally {
+                SystemFileSystem.delete(p, mustExist = false)
+            }
         }
     }
 

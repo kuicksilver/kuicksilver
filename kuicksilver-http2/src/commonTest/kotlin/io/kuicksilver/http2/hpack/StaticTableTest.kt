@@ -9,6 +9,9 @@ class StaticTableTest {
     @Test
     fun rfc7541AppendixA() {
         assertEquals(61, StaticTable.SIZE)
+        // every entry in its place: the digest tools/http/gen-tables.py computed from the RFC text
+        val table = (1..StaticTable.SIZE).joinToString("") { i -> StaticTable.entry(i).let { (name, value) -> "$name\u0000$value\u0000" } }
+        assertEquals(Rfc7541Vectors.STATIC_TABLE_SHA256, sha256Hex(table.encodeToByteArray()))
         assertEquals(":authority" to "", StaticTable.entry(1))
         assertEquals(":method" to "GET", StaticTable.entry(2))
         assertEquals(":status" to "200", StaticTable.entry(8))

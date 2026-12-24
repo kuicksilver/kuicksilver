@@ -35,4 +35,6 @@ X
   printf '    const val PEM: String = """%s"""\n' "$(cat "$t/leaf.pem")"
   printf '}\n'
 } > "$root/kuicksilver-tls/src/androidDeviceTest/kotlin/io/kuicksilver/tls/OfflineTrustLeaf.kt"
-echo "generated $kt and the device test's OfflineTrustLeaf.kt"
+# the CA for the device test's network security config: no header, Android tells PEM from DER by the first bytes
+cp "$t/ca.pem" "$root/kuicksilver-tls/src/androidDeviceTest/res/raw/kuicksilver_offline_trust_test_ca.pem"
+echo "generated $kt, the device test's OfflineTrustLeaf.kt and its CA in res/raw"

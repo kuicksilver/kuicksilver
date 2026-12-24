@@ -10,6 +10,8 @@ package io.kuicksilver.tls
 
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.DelicateKuicksilverApi
+import io.kuicksilver.native.Ksl
+import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -46,17 +48,25 @@ class KeylogTest {
         }
     }
 
-    @Test fun noSinkMeansNoLines() {
-        val p = Pump(KslQuicCrypto.newSession(Fixtures.client()), KslQuicCrypto.newSession(Fixtures.server()))
-        p.c.setTransportParameters(Fixtures.tp)
-        p.s.setTransportParameters(Fixtures.tp)
-        try {
-            p.run()
-            assertTrue((p.c as KslQuicTlsSession).drainKeylog().isEmpty())
-        } finally {
-            p.close()
+    /**
+     * Without a sink nothing is collected, not only nothing delivered: ksl itself, asked after the handshake, holds no line. A
+     * TLS-over-TCP pair, whose native sessions a test can ask; the option is the context's, made alike for QUIC.
+     */
+    @Test fun noSinkMeansNoLines() =
+        runBlocking {
+            val (cd, sd) = connect(TcpFixtures.client(), TcpFixtures.server())
+            val c = cd.await()
+            val s = sd.await()
+            try {
+                for ((side, connection) in listOf("client" to c, "server" to s)) {
+                    val held = connection.withSslForTest { Ksl.sslGet(it, KslConst.GET_KEYLOG).decodeToString() }
+                    assertEquals(0, held.length, "$side: ksl collected ${held.lines().map { it.substringBefore(' ') }}")
+                }
+            } finally {
+                c.close()
+                s.close()
+            }
         }
-    }
 
     @Test fun tcpConnectionLogsBothSides() =
         runBlocking {

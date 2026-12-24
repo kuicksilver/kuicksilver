@@ -3,6 +3,7 @@
 package io.kuicksilver.http2.core
 
 import io.kuicksilver.http2.Http2ErrorCode
+import io.kuicksilver.http2.Http2Settings
 import io.kuicksilver.http2.frame.Frame
 import io.kuicksilver.http2.frame.FrameEncoder
 import io.kuicksilver.http2.frame.FrameFlags
@@ -208,7 +209,7 @@ class StreamStateTest {
 
     @Test
     fun negative_dataOnClosedStreamIsStreamClosed() {
-        val peer = RawH2Peer(Role.SERVER)
+        val peer = RawH2Peer(Role.SERVER, steadyWindow)
         peer.handshake()
         peer.send(peer.headers(1, endStream = true)) // the request is complete: half-closed (remote)
         peer.send(peer.data(1, 3))
@@ -216,10 +217,10 @@ class StreamStateTest {
         // a stream the peer reset is closed: DATA on it is STREAM_CLOSED too (section 6.1)
         peer.send(peer.headers(3, endStream = false), FrameEncoder.rstStream(3, Http2ErrorCode.CANCEL.code), peer.data(3, 1))
         peer.assertStreamError(3, Http2ErrorCode.STREAM_CLOSED)
-        // and its DATA still counted toward the connection window: no FLOW_CONTROL_ERROR, credit came back
-        assertEquals(false, peer.core.isClosed)
+        // and their DATA still counted toward the connection window (section 6.9): the credit comes back
+        for (id in listOf(1, 3)) peer.assertLateDataIsCredited(id)
         // a closed stream we no longer remember (one of many): DATA on it is still STREAM_CLOSED (section 6.1)
-        val many = RawH2Peer(Role.SERVER)
+        val many = RawH2Peer(Role.SERVER, steadyWindow)
         many.handshake()
         for (i in 0 until 600) {
             val id = 1 + 2 * i
@@ -230,6 +231,27 @@ class StreamStateTest {
         }
         many.send(many.data(1, 1))
         many.assertStreamError(1, Http2ErrorCode.STREAM_CLOSED)
+        many.assertLateDataIsCredited(1)
+    }
+
+    /** A connection window that does not grow: a WINDOW_UPDATE is credit given back, nothing else. */
+    private val steadyWindow = http2Settings { maxConnectionWindow = Http2Settings.Default.initialConnectionWindow.toLong() }
+
+    /**
+     * More DATA than the whole connection window on the closed stream [id]: the connection gives the credit back as it goes
+     * (all but the quarter of a window it may hold until the next update), so the peer never runs out of it.
+     */
+    private fun RawH2Peer.assertLateDataIsCredited(id: Int) {
+        val window = Http2Settings.Default.initialConnectionWindow
+        val frame = 16_384
+        val frames = window / frame + 1
+        var credited = 0L
+        repeat(frames) {
+            send(data(id, frame))
+            for (u in read().filterIsInstance<Frame.WindowUpdate>()) if (u.streamId == 0) credited += u.increment
+        }
+        assertEquals(false, core.isClosed, "DATA on the closed stream $id used the connection window up")
+        assertTrue(credited >= frames.toLong() * frame - window / 4, "$credited of ${frames * frame} bytes on stream $id came back")
     }
 
     /**
@@ -268,7 +290,7 @@ class StreamStateTest {
 
     @Test
     fun framesOnAStreamWeResetAreDiscarded() {
-        val peer = RawH2Peer(Role.SERVER)
+        val peer = RawH2Peer(Role.SERVER, steadyWindow)
         peer.handshake()
         peer.send(peer.headers(1, endStream = false))
         peer.core.reset(1, Http2ErrorCode.CANCEL, 0)
@@ -279,6 +301,8 @@ class StreamStateTest {
         peer.read()
         assertEquals(before, peer.resets().size)
         assertEquals(false, peer.core.isClosed)
+        peer.assertLateDataIsCredited(1) // discarded, not lost for the connection window (section 6.9)
+        assertEquals(before, peer.resets().size)
     }
 
     @Test
