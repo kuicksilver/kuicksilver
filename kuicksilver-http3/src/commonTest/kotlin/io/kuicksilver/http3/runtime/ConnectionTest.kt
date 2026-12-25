@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.http3.runtime
 
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.H3Pair
 import io.kuicksilver.http3.Http3Connection
@@ -10,6 +11,7 @@ import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.QuicPair
 import io.kuicksilver.http3.frame.FrameHeaders
 import io.kuicksilver.http3.frame.FrameType
+import io.kuicksilver.http3.frame.SettingsCodec
 import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.http3Settings
@@ -18,14 +20,18 @@ import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.QuicStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.Buffer
+import kotlinx.io.readByteArray
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -80,20 +86,61 @@ class ConnectionTest {
             }
         }
 
-    @Test fun greaseSentByDefault() =
-        h3Test {
-            for (grease in listOf(true, false)) {
-                QuicPair.open().useScoped { q ->
-                    val (c, s) = q.connect()
-                    val server = async { Http3Connection.server(s, http3Settings { expert { this.grease = grease } }) }
-                    val types = ArrayList<Long>()
-                    withTimeout(3.seconds) { repeat(if (grease) 4 else 3) { types += c.acceptStream().readVarInt() } }
-                    assertEquals(grease, types.any { FrameType.isGrease(it) }, "types $types")
-                    assertTrue(types.containsAll(listOf(StreamType.CONTROL, StreamType.QPACK_ENCODER, StreamType.QPACK_DECODER)))
-                    server.await().close()
+    /**
+     * The three kinds of reserved values a session sends (RFC 9114 sections 6.2.3, 7.2.4.1 and 7.2.8): a stream type, a
+     * setting and a frame type on the control stream; none of them with `grease` off. In virtual time: all the server
+     * sends of its own accord, and after a request, was sent when the test looks.
+     */
+    @Test fun greaseSentByDefault() {
+        for (grease in listOf(true, false)) {
+            virtualTest {
+                val (c, s) = connect(quicPair())
+                val streams = ArrayList<Pair<Long, QuicStream>>()
+                scope.launch { runCatching { while (true) c.acceptStream().let { streams += it.readVarInt() to it } } }
+                val server = now { Http3Connection.server(s, http3Settings { expert { this.grease = grease } }) }
+                val raw = RawPeer(c)
+                now {
+                    raw.openControl()
+                    val st = c.openBidi()
+                    st.output.writeFully(raw.headers(st.id, GET))
+                    st.output.flushAndClose()
+                    server.acceptRequest().respond(204).finish()
+                    assertTrue(st.input.readAllBytes().isNotEmpty(), "the request was answered")
                 }
+                val critical = listOf(StreamType.CONTROL, StreamType.QPACK_ENCODER, StreamType.QPACK_DECODER)
+                val types = streams.map { it.first }
+                assertEquals(critical, types.take(3), "the critical streams first (section 6.2)")
+                assertEquals(if (grease) 1 else 0, types.drop(3).size, "other streams, grease $grease: $types")
+                assertTrue(types.drop(3).all { FrameType.isGrease(it) }, "types $types")
+
+                val arrived = Buffer()
+                scope.launch {
+                    val b = ByteArray(1024)
+                    runCatching { while (true) arrived.write(b, 0, streams[0].second.input.readAvailable(b, 0, b.size)) }
+                }
+                scheduler.runCurrent()
+                val sent = arrived.readByteArray()
+                val frames = ArrayList<Pair<Long, ByteArray>>()
+                var at = 0
+                while (at < sent.size) {
+                    val h = assertNotNull(FrameHeaders.parse(sent, at, sent.size), "a whole frame at $at")
+                    val payload = at + h.headerSize
+                    at = payload + h.length.toInt()
+                    frames += h.type to sent.copyOfRange(payload, at)
+                }
+                assertEquals(FrameType.SETTINGS, frames.first().first)
+                val reserved =
+                    SettingsCodec
+                        .decode(frames.first().second)
+                        .keys
+                        .filter { FrameType.isGrease(it) }
+                assertEquals(if (grease) 1 else 0, reserved.size, "reserved settings, grease $grease: $reserved")
+                val others = frames.drop(1).map { it.first }
+                assertEquals(if (grease) 1 else 0, others.size, "frames after SETTINGS, grease $grease: $others")
+                assertTrue(others.all { FrameType.isGrease(it) }, "frames $others")
             }
         }
+    }
 
     @Test fun greaseSettingSeenByPeer() =
         h3Test {
