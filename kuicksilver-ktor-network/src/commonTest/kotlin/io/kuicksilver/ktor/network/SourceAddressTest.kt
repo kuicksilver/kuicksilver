@@ -4,9 +4,12 @@
 
 package io.kuicksilver.ktor.network
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 /** The source address the system would pick for a destination, without sending anything (RFC 6724 section 6, Source(D)). */
 class SourceAddressTest {
@@ -33,11 +36,29 @@ class SourceAddressTest {
         assertEquals("127.0.0.1", asked[0].second?.hostText, "Source(127.0.0.1) was undefined")
     }
 
+    /**
+     * A host that has ::1 answers it (RFC 6724 section 5, Rule 1: "Prefer same address"); one without IPv6 has no source for
+     * it. Which of the two this host is, a listener bound to ::1 tells.
+     */
     @Test fun ipv6LoopbackHasItselfOrNothing() {
-        // a host without IPv6 has no source for ::1; one with it answers ::1
-        val a = sourceAddressFor(TcpAddress(ByteArray(16).also { it[15] = 1 }, 9))
-        assertTrue(a == null || a.hostText == "::1", "$a")
+        val expected = if (loopbackV6Binds()) "::1" else null
+        assertEquals(expected, sourceAddressFor(TcpAddress(ByteArray(16).also { it[15] = 1 }, 9))?.hostText)
     }
+
+    private fun loopbackV6Binds(): Boolean =
+        runBlocking {
+            val selector = engineSelector(Dispatchers.IO)
+            try {
+                bindTcp(selector, "::1", 0).close()
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false // no IPv6 in the kernel, none on the loopback interface, or a JVM told to use IPv4 alone
+            } finally {
+                selector.close()
+            }
+        }
 
     @Test fun answerIsOfTheDestinationsFamilyWithPortZero() {
         for (dest in listOf(

@@ -102,12 +102,17 @@ class TcpSocketContractTest {
         assertTrue(took >= 3.seconds, "the 3 s default ($took)")
     }
 
-    /** The bound that counts is the one in place when the close begins: one set after "none" applies. */
+    /**
+     * The bound that counts is the one in place when the close begins: one set after "none" applies. It is longer than the
+     * default, so a drain that lasts that long tells it from the default as well, however slow the host is.
+     */
     @Test fun aBoundSetAfterNoneApplies() {
-        closeUnderAFullConnection {
-            it.setCloseTimeout(null)
-            it.setCloseTimeout(200.milliseconds)
-        }
+        val took =
+            closeUnderAFullConnection {
+                it.setCloseTimeout(null)
+                it.setCloseTimeout(CLIENT_CLOSE_TIMEOUT + 2.seconds)
+            }
+        assertTrue(took >= CLIENT_CLOSE_TIMEOUT + 2.seconds, "the drain was given the bound set last ($took)")
     }
 
     /**
