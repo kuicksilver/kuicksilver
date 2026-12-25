@@ -4884,6 +4884,13 @@ direct server return. A connection keeps the server address its client first rea
 later arrive at another of the server's addresses are processed, and the answers still leave from the first one (only a
 client migrates, and it does so by changing its own address).
 
+So a server address that goes away takes its connections with it. After a container was renumbered, a floating IP moved to
+another host or a DNAT target changed, the system refuses to send from the old address: `datagramsDroppedSocket` rises (per
+connection and in the endpoint's stats), the log says once per socket "the system refused to send a datagram on the UDP
+socket ...", and each connection ends by its idle timeout, after which its client connects to the address it finds then.
+(macOS lets some datagrams from an address that is gone out, so there the count can stay low.) To take an address out of
+service, stop accepting on it and drain its connections first.
+
 Before 0.3.0, and still with the portable socket (`IoPreference.Portable`, the JVM without the native library, a
 Kotlin/Native target without `ksl_udp`; the log says "using the portable socket" when it falls back), the kernel picks
 the source from the route to the client: on such hosts the answers leave from the wrong address and QUIC never
@@ -8414,7 +8421,9 @@ USO/URO and ECN where the Windows version grants them (`io.capabilities` tells),
 `SO_REUSEPORT` (several loops share one socket); a wildcard address gives a dual-stack socket there too (on a host without IPv6,
 `0.0.0.0` falls back to an IPv4 socket). That goes for a server's endpoint too: `QuicEndpoint.bind` and `Http3Endpoint.bind`
 on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
-([Ktor server engine](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md)).
+([Ktor server engine](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md)). A server on a wildcard address answers each client from the address the client sent to,
+with the `ksl` socket only: with the portable socket, on a host with several addresses, bind an endpoint to each address
+clients use ([Reply addresses](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/deployment.md#reply-addresses)).
 With `IoPreference.Portable`, or where `ksl` cannot open its socket, the JVM and Android use the portable NIO socket;
 `io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per path. Kotlin/Native needs the
 accelerated socket (Linux, Apple, Windows): without it `bind` throws `QuicException.DontFragmentUnavailable`, and with a
@@ -8867,6 +8876,12 @@ peer and retires the old one; a connection ID the peer retired keeps routing for
 arrive (at most 32 retired IDs per connection route at once; beyond that the oldest stops early). `migration { allow = false }` advertises `disable_active_migration` and drops datagrams from other addresses; a
 move to a loopback or link-local address from a connection that did not start on one is refused unless
 `migration { allowToLoopback }` (delicate) is set.
+
+The server's own address does not migrate: apart from the move to its preferred address, QUIC lets only the client change
+address (RFC 9000 section 9). A connection keeps the server address it was opened on for its whole life. When that address
+leaves the host (a renumbered container, a floating IP that moved) the connection ends by its idle timeout, also when the
+client's packets still arrive at another address of the host, and the client connects anew. The refused datagrams show in
+`stats.datagramsDroppedSocket` and once in the log ([Reply addresses](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/deployment.md#reply-addresses)).
 
 A client moves on its own with a second socket:
 

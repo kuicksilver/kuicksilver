@@ -454,6 +454,13 @@ direct server return. A connection keeps the server address its client first rea
 later arrive at another of the server's addresses are processed, and the answers still leave from the first one (only a
 client migrates, and it does so by changing its own address).
 
+So a server address that goes away takes its connections with it. After a container was renumbered, a floating IP moved to
+another host or a DNAT target changed, the system refuses to send from the old address: `datagramsDroppedSocket` rises (per
+connection and in the endpoint's stats), the log says once per socket "the system refused to send a datagram on the UDP
+socket ...", and each connection ends by its idle timeout, after which its client connects to the address it finds then.
+(macOS lets some datagrams from an address that is gone out, so there the count can stay low.) To take an address out of
+service, stop accepting on it and drain its connections first.
+
 Before 0.3.0, and still with the portable socket (`IoPreference.Portable`, the JVM without the native library, a
 Kotlin/Native target without `ksl_udp`; the log says "using the portable socket" when it falls back), the kernel picks
 the source from the route to the client: on such hosts the answers leave from the wrong address and QUIC never
