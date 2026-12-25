@@ -423,7 +423,7 @@ internal class ConnectionRuntime(
             }
         } catch (e: Throwable) {
             val made = path
-            if (made == null) io.close() else abandon(made)
+            if (made == null) loop.closeSocket(io) else abandon(made)
             throw e
         }
     }
@@ -626,10 +626,7 @@ internal class ConnectionRuntime(
             core.closePath(p.id)
         }
         p.receiver?.cancel()
-        p.io?.let {
-            it.close()
-            loop.forgetDefunct(it)
-        }
+        p.closeIo()
         p.stateFlow.value = PathState.Closed
         pathList =
             pathList - p
@@ -1314,35 +1311,34 @@ internal class ConnectionRuntime(
         verifyJob?.cancel()
         val handshakeDone = handshake.isCompleted && !handshake.isCancelled
         // the observer (application callbacks) runs last, once every waiter can see the end: whatever it does, `closed`,
-        // the handshake and the streams are complete
-        try {
-            // before `closed` completes: whoever learns of the end from it sees which streams arrived whole
-            for (s in streams.values) s.updateReceivedAll()
-            closedDeferred.complete(reason)
-            handshake.completeExceptionally(reason)
-            accepted.close(reason)
-            for (s in streams.values) s.connectionLost(reason)
-            for (d in awaitingResetAck.values) d.complete(Unit)
-            resetAckWaits = null
-            for (p in pathList) p.validation.completeExceptionally(reason) // nothing if it completed
-            if (core.state == ConnectionState.Closed) releasePaths()
-            datagramDrainer.load()?.cancel()
-            sendQueue.close()
-            datagramSignal.close()
-            // every other waiter (open, flush, keyUpdate, addPath, sendDatagram) wakes with the connection's own reason
-            for (t in tickers) t.close(reason)
-        } finally {
-            loop.observer.closed(this, reason, handshakeDone)
-        }
+        // the handshake and the streams are complete. Each step on its own ([ending]): a completion handler an application
+        // attached to a public Deferred (`closed`, a stream's final size) throws here, out of `complete`, and it must not
+        // keep the others from learning of the end
+        // before `closed` completes: whoever learns of the end from it sees which streams arrived whole
+        for (s in streams.values) ending { s.updateReceivedAll() }
+        ending { closedDeferred.complete(reason) }
+        ending { handshake.completeExceptionally(reason) }
+        ending { accepted.close(reason) }
+        for (s in streams.values) s.connectionLost(reason)
+        for (d in awaitingResetAck.values) ending { d.complete(Unit) }
+        resetAckWaits = null
+        for (p in pathList) ending { p.validation.completeExceptionally(reason) } // nothing if it completed
+        if (core.state == ConnectionState.Closed) releasePaths()
+        datagramDrainer.load()?.cancel()
+        ending { sendQueue.close() }
+        datagramSignal.close()
+        // every other waiter (open, flush, keyUpdate, addPath, sendDatagram) wakes with the connection's own reason
+        for (t in tickers) t.close(reason)
+        loop.observer.closed(this, reason, handshakeDone)
     }
+
+    /** Runs [step] of this connection's end, or of one of its streams'; what it throws is logged, and the next step runs. */
+    internal inline fun ending(step: () -> Unit) = loop.logged({ "a completion handler failed at the end of connection ${info.id}" }, step)
 
     private fun releasePaths() {
         for (p in pathList) {
             p.receiver?.cancel()
-            p.io?.let {
-                it.close()
-                loop.forgetDefunct(it) // a lost path socket is not remembered past its connection
-            }
+            p.closeIo()
         }
     }
 

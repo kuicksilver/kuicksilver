@@ -215,6 +215,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a socket whose `close()` throws, or a completion handler the application attached to `QuicConnection.closed` or to a
+  stream's final size that does, is logged and affects nothing else. After a path's socket failed to close, the endpoint ran no
+  timer any more, so connects and connections on it waited without end, and a handler that threw kept the connection's streams
+  and waiting calls from learning of its end. An endpoint loop that dies now always closes the endpoint and tells every
+  connection and every connect under way.
 - `kuicksilver-ktor-server`: the version check at startup covers `ktor-http` too, whose internals the engine uses; another
   minor version of it was not reported at startup and could fail while a request was served.
 - QUIC: a peer that stalls for a moment while its socket overflows no longer holds the connection at 1200-byte packets for a

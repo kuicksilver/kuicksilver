@@ -1083,14 +1083,14 @@ private class RawPtbSink(
     override fun close() = s.close()
 }
 
-/** A tunnel's socket, closed at most once whoever ends the tunnel first. */
+/** A tunnel's socket, closed at most once whoever ends the tunnel first; a `close` that throws does not change how the tunnel ends. */
 internal class OnceClosed(
     val io: DatagramIo,
 ) {
     private val closed = AtomicBoolean(false)
 
     fun close() {
-        if (closed.compareAndSet(expectedValue = false, newValue = true)) io.close()
+        if (closed.compareAndSet(expectedValue = false, newValue = true)) runCatching { io.close() }
     }
 }
 

@@ -149,10 +149,14 @@ internal class StreamRuntime(
         val lost = finalsLost
         val sent = sentFinalKnown
         val received = receivedFinalKnown
-        settle(w.sentFinal, sent, lost)
-        settle(w.receivedFinal, received, lost)
-        grow(w.receivedOffset, receivedHigh)
-        grow(w.sendReleased, sendReleasedTotal)
+        try {
+            settle(w.sentFinal, sent, lost)
+        } finally {
+            // also when a completion handler an application attached to the first one threw
+            settle(w.receivedFinal, received, lost)
+            grow(w.receivedOffset, receivedHigh)
+            grow(w.sendReleased, sendReleasedTotal)
+        }
     }
 
     private fun settle(
@@ -579,7 +583,8 @@ internal class StreamRuntime(
         outChannel?.fail(reason)
         inChannel?.wake()
         outChannel?.wake()
-        finalSizesLost(reason) // after the output's end, as a final size: an observer it wakes finds the output's cause
+        // public Deferreds: an application's completion handler that throws keeps no other waiter from the end
+        conn.ending { finalSizesLost(reason) } // after the output's end, as a final size: an observer it wakes finds the output's cause
         settleStop(reason)
         noteSendReleased(sentToCore) // the buffer went with the connection
         creditTick()

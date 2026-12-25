@@ -156,7 +156,7 @@ internal suspend fun EndpointLoop.dropPreferred() {
     if (preferredIos.isEmpty()) return
     val down = preferredIos
     preferredIos = emptyList()
-    for (p in down) p.close()
+    for (p in down) closeSocket(p)
     for (rt in runtimes.values.toList()) {
         if (rt.core.preferredSocketDown(now())) core.markDirty(rt.core)
     }
