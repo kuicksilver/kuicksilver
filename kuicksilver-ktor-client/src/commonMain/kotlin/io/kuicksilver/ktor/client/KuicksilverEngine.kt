@@ -3193,8 +3193,9 @@ internal fun isTransientRefusal(e: Throwable): Boolean {
 
 /**
  * The ECHConfigList of an HTTPS record's `ech` value (RFC 9848; framing checked by the codec), or null when none of its
- * configurations is usable or this build has no ECH: the connection then sends GREASE (RFC 9849 section 6.1: "If no
- * compatible configuration is found, then the client SHOULD proceed as described in Section 6.2").
+ * configurations is usable or this build has no ECH: the connection then offers the host's `configLists` entry, else it sends
+ * GREASE (RFC 9849 section 6.1: "If no compatible configuration is found, then the client SHOULD proceed as described in
+ * Section 6.2").
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal fun parsedEch(bytes: ByteArray): io.kuicksilver.tls.EchConfigList? =

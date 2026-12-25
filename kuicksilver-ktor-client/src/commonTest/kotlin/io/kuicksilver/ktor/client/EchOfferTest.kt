@@ -1,0 +1,282 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
+package io.kuicksilver.ktor.client
+
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpProtocolVersion
+import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import io.kuicksilver.http3.UdpProxy
+import io.kuicksilver.http3.UdpProxyConfig
+import io.kuicksilver.http3.UdpProxyTemplate
+import io.kuicksilver.http3.UdpTargetFilter
+import io.kuicksilver.ktor.client.dns.SvcbRecord
+import io.kuicksilver.ktor.network.TcpAddress
+import io.kuicksilver.ktor.server.connectUdp
+import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.DatagramIo
+import io.kuicksilver.tls.EchConfigList
+import io.kuicksilver.tls.EchKey
+import io.kuicksilver.tls.EchServerKeys
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * What a connection offers for ECH when the origin has HTTPS records, a `configLists` entry, or both (RFC 9849 section 6.1,
+ * RFC 9848 section 5.1). The server holds key B only and logs the server name of every ClientHello it handles: an offer of
+ * the configured list A shows as its public_name first (the server rejects it) and then the inner name of the retry, and a
+ * ClientHello without an offer as the origin's name alone.
+ */
+@OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+class EchOfferTest {
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    private fun parse(pem: String): EchConfigList {
+        val body = pem.substringAfter("-----BEGIN ECHCONFIG-----").substringBefore("-----END ECHCONFIG-----")
+        return EchConfigList.parseBase64(body.lines().joinToString(""))
+    }
+
+    private val listA by lazy { parse(EchTestKeys.A) }
+    private val listB by lazy { parse(EchTestKeys.B) }
+
+    /** A list whose one ECHConfig has a version this client does not know. */
+    private val otherVersion
+        get() =
+            listA.bytes.also {
+                it[2] = 0xfe.toByte()
+                it[3] = 0x0c
+            }
+
+    /** A list whose one ECHConfig has a KEM nobody has. */
+    private val otherKem
+        get() =
+            listA.bytes.also {
+                it[7] = 0x7f
+                it[8] = 0x7f
+            }
+
+    private val offered = listOf<String?>(EchTestKeys.PUBLIC_NAME, "server.test")
+
+    /** `gone.test` has no address; every other name is this host. */
+    private val resolver: suspend (String, Int) -> List<TcpAddress> = { h, p ->
+        if (h == "gone.test") emptyList() else listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p))
+    }
+
+    private fun rec(
+        target: String,
+        vararg alpn: String,
+        ech: ByteArray?,
+        priority: Int = 1,
+    ): (String) -> SvcbRecord = { SvcbRecord(priority, target, alpn.toList(), true, null, emptyList(), emptyList(), 300, it, ech) }
+
+    private fun KuicksilverEngineConfig.offers(list: EchConfigList) = tls { ech { configLists = mapOf("server.test" to list) } }
+
+    private suspend fun ok(
+        c: HttpClient,
+        port: Int,
+        version: HttpProtocolVersion,
+    ) {
+        val r = c.get("https://server.test:$port/")
+        assertEquals("ok", r.bodyAsText())
+        assertEquals(version, r.version)
+    }
+
+    /**
+     * The names a server with key B sees while [use] runs on a client whose origin `server.test` has [records]
+     * ([altRecords]: the records of `alt.test`, the authority of a cached `Alt-Svc` entry when they are given).
+     */
+    private suspend fun names(
+        records: List<(String) -> SvcbRecord>,
+        discovery: Http3Discovery = Http3Discovery.Auto,
+        altRecords: List<(String) -> SvcbRecord>? = null,
+        private: Boolean = false,
+        engine: KuicksilverEngineConfig.() -> Unit = {},
+        use: suspend (HttpClient, Int) -> Unit,
+    ): List<String?> {
+        val names = Names()
+        val (server, port) = echServer(EchServerKeys(listOf(EchKey(EchTestKeys.B))), names, webTransport = true, webSocket = true)
+        try {
+            testClient(discovery, engine = {
+                resolverForTest = resolver
+                connectTimeout = 20.seconds
+                network {
+                    httpsRecords =
+                        HttpsRecordsForTest(private = private) { n ->
+                            when (n) {
+                                "_$port._https.server.test" -> records.map { it(n) }
+                                "_$port._https.alt.test" -> altRecords.orEmpty().map { it(n) }
+                                else -> emptyList()
+                            }
+                        }
+                }
+                if (altRecords != null) {
+                    http3 {
+                        expert { raceHeadStart = RaceHeadStart.NoRace }
+                        altSvcStore =
+                            InMemoryAltSvcStore().also {
+                                val end =
+                                    io.ktor.util.date
+                                        .getTimeMillis() + 3_600_000
+                                it.put("https://server.test:$port", listOf(AltSvcEntry("h3", "alt.test", port, end, false)))
+                            }
+                    }
+                }
+                engine()
+            }, block = { install(io.ktor.client.plugins.websocket.WebSockets) }).use { use(it, port) }
+            return names.all()
+        } finally {
+            server.stopSuspend(0, 0)
+        }
+    }
+
+    // ---- a configured list and a record's `ech` that cannot be used
+
+    @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchOverTcp() =
+        clientTest {
+            assertFalse(EchConfigList.parse(otherVersion).isUsable)
+            assertFalse(EchConfigList.parse(otherKem).isUsable)
+            for (ech in listOf(otherVersion, otherKem)) {
+                val seen =
+                    names(listOf(rec("server.test", "http/1.1", ech = ech)), engine = {
+                        offers(listA)
+                        // the first address answers nothing: the race goes on to the second, with the same offer
+                        resolverForTest = { h, p -> listOf(TcpAddress(ByteArray(16).also { it[15] = 1 }, p)) + resolver(h, p) }
+                    }) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
+                assertEquals(offered, seen)
+            }
+        }
+
+    @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchOverQuic() =
+        h3Test {
+            for (mode in listOf(Http3Discovery.Auto, Http3Discovery.Preferred, Http3Discovery.H3Only)) {
+                val seen =
+                    names(listOf(rec("server.test", "h3", ech = otherVersion)), mode, engine = { offers(listA) }) { c, port ->
+                        ok(c, port, HttpProtocolVersion.HTTP_3_0)
+                    }
+                assertEquals(offered, seen, "$mode")
+            }
+        }
+
+    @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchByAWebSocket() =
+        h3Test {
+            for (alpn in listOf("http/1.1", "h3")) {
+                val seen =
+                    names(listOf(rec("server.test", alpn, ech = otherVersion)), engine = { offers(listA) }) { c, port ->
+                        c.webSocket("wss://server.test:$port/ws") {
+                            send(Frame.Text("x"))
+                            assertEquals("x", (withTimeout(10.seconds) { incoming.receive() } as Frame.Text).readText())
+                        }
+                    }
+                assertEquals(offered, seen, alpn)
+            }
+        }
+
+    @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchByAWebTransportSession() =
+        h3Test {
+            val seen =
+                names(listOf(rec("server.test", "h3", ech = otherVersion)), engine = { offers(listA) }) { c, port ->
+                    c.webTransport("https://server.test:$port/wt").close(0, "")
+                }
+            assertEquals(offered, seen)
+        }
+
+    @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableAlternativesEch() =
+        h3Test {
+            val seen =
+                names(emptyList(), altRecords = listOf(rec("alt.test", "h3", ech = otherVersion)), engine = { offers(listA) }) { c, port ->
+                    ok(c, port, HttpProtocolVersion.HTTP_3_0)
+                }
+            assertEquals(offered, seen)
+        }
+
+    @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchInsideAConnectTunnel() =
+        clientTest {
+            val names = Names()
+            val (server, port) = echServer(EchServerKeys(listOf(EchKey(EchTestKeys.B))), names)
+            try {
+                tlsProxy(port) { proxyPort, seen ->
+                    testClient(Http3Discovery.Auto, engine = {
+                        resolverForTest = resolver
+                        connectTimeout = 20.seconds
+                        proxies { this.resolver = ProxyResolver { ResolvedProxy.https("proxy.internal", proxyPort) } }
+                        network {
+                            httpsRecords =
+                                HttpsRecordsForTest(private = true) { n -> listOf(rec("ep.test", "http/1.1", ech = otherVersion)(n)) }
+                        }
+                        offers(listA)
+                    }).use { c -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
+                    assertTrue(seen.heads().all { it.first() == "CONNECT ep.test:$port HTTP/1.1" }, "${seen.heads()}")
+                    assertEquals(offered, names.all())
+                }
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+
+    @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchInsideAConnectUdpTunnel() =
+        h3Test {
+            val proxy =
+                UdpProxy(
+                    UdpProxyConfig(
+                        targetFilter = UdpTargetFilter.addresses("127.0.0.1"),
+                        resolver = { _ -> listOf(byteArrayOf(127, 0, 0, 1)) },
+                        refuseOwnAddresses = false,
+                        packetTooBig = false,
+                        socketFactory = { DatagramIo.open(InetSocketAddress("127.0.0.1", 0)) },
+                    ),
+                )
+            val (proxyServer, proxyPort) =
+                testServer(configure = { http3 { connectUdp = true } }) { routing { route("/") { connectUdp(proxy) } } }
+            try {
+                val seen =
+                    names(listOf(rec("ep.test", "h3", ech = otherVersion)), private = true, engine = {
+                        offers(listA)
+                        proxies { connectUdp = ConnectUdpProxy(UdpProxyTemplate.wellKnown("127.0.0.1:$proxyPort")) }
+                    }) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_3_0) }
+                assertEquals(offered, seen)
+            } finally {
+                proxyServer.stop(100, 500)
+            }
+        }
+
+    /** A resumption in 0-RTT: the early request's connection offers the configured list, and so does the one it is retried on. */
+    @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchIn0Rtt() =
+        h3Test {
+            val names = Names()
+            val keys = EchServerKeys(listOf(EchKey(EchTestKeys.A)))
+            val (server, port) = echServer(keys, names, earlyData = true)
+            try {
+                testClient(Http3Discovery.H3Only, engine = {
+                    resolverForTest = resolver
+                    connectTimeout = 20.seconds
+                    http3 { earlyData { enabled = true } }
+                    network { httpsRecords = HttpsRecordsForTest { n -> listOf(rec("server.test", "h3", ech = otherVersion)(n)) } }
+                    offers(listA)
+                }).use { c ->
+                    val h3 = (c.engine as KuicksilverEngine).h3
+                    ok(c, port, HttpProtocolVersion.HTTP_3_0)
+                    withTimeout(30.seconds) { while (h3.ticketsForTest() == 0) yield() }
+                    h3.dropConnectionsForTest().forEach { it.close() }
+                    keys.rotate(listOf(EchKey(EchTestKeys.B)))
+                    ok(c, port, HttpProtocolVersion.HTTP_3_0)
+                }
+                assertEquals(listOf<String?>("server.test") + offered, names.all())
+            } finally {
+                server.stopSuspend(0, 0)
+            }
+        }
+}

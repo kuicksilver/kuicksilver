@@ -14,9 +14,10 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 /**
  * Encrypted Client Hello of the client engine (RFC 9849; docs/guide/engine-tls.md, "Encrypted Client Hello"); change it with
  * `tls { ech { } }` ([ClientTlsConfig.ech]). The configuration a connection offers comes from, in this order: the `ech` parameter of
- * the HTTPS record whose endpoint it goes to ([fromHttpsRecords], RFC 9848), the [configLists] entry of the request's host,
- * else none, and then GREASE ECH ([grease]). Over TCP and QUIC alike; a connection that offers a configuration is TLS 1.3
- * only, whatever `tls { versions }` says (RFC 9849 section 6.1), so a server with TLS 1.2 alone fails it.
+ * the HTTPS record whose endpoint it goes to ([fromHttpsRecords], RFC 9848) when it holds an ECHConfig this client can use,
+ * the [configLists] entry of the request's host, else none, and then GREASE ECH ([grease]). Over TCP and QUIC alike; a
+ * connection that offers a configuration is TLS 1.3 only, whatever `tls { versions }` says (RFC 9849 section 6.1), so a
+ * server with TLS 1.2 alone fails it.
  */
 @KuicksilverDsl
 @ExperimentalKuicksilverApi
@@ -25,13 +26,13 @@ public class EchClientConfig {
      * ECHConfigLists given out of band, by the request's host, compared as host names (without case, a trailing dot or the
      * brackets of an IPv6 literal; two keys for one host fail the engine's creation): every connection for that origin
      * offers it (directly, to an `Alt-Svc` alternative, and inside a proxy's CONNECT, SOCKS5 or CONNECT-UDP tunnel), unless
-     * an HTTPS record's endpoint brings its own; those connections are TLS 1.3 only (ECH is TLS 1.3, RFC 9849
-     * section 6.1), also under the default `tls { versions = Tls12And13 }`, so a server of the host that has TLS 1.2 alone fails
+     * an HTTPS record's endpoint brings its own that this client can use; those connections are TLS 1.3 only (ECH is TLS 1.3,
+     * RFC 9849 section 6.1), also under the default `tls { versions = Tls12And13 }`, so a server of the host that has TLS 1.2 alone fails
      * the request instead of getting the name in the clear. Empty by default. The engine refuses an entry when the list
      * holds no usable ECHConfig and in a build without ECH, with IllegalArgumentException when it is created (each with its
-     * own message): a list
-     * given here never turns into GREASE with the host's name in the clear. An HTTPS record's `ech` without a usable
-     * ECHConfig is different: the connection sends GREASE then, as RFC 9849 section 6.1 allows.
+     * own message): a list given here never turns into GREASE with the host's name in the clear. An HTTPS record's `ech`
+     * without a usable ECHConfig is different: the connection offers the entry given here, and only without one sends
+     * GREASE, as RFC 9849 section 6.1 allows.
      *
      * The engine builds each entry's client configuration when it is created, for the check: a `TlsException.Config` from
      * that build becomes the entry's IllegalArgumentException (its message names the host).
@@ -142,11 +143,15 @@ internal class EchRoute(
 internal class EchRoutesOfEndpoints {
     private val routes = HashMap<String, EchRoute>()
 
-    /** The route of [e], made on first use; null for an endpoint without `ech`. */
+    /**
+     * The route of [e], made on first use; null for an endpoint without an `ech` this client can use, whose connections take
+     * the request's own route: the host's [EchClientConfig.configLists] entry, else none (`RequestDns.echRoute`). This is the
+     * one place that orders the two sources: a record's usable list goes before that entry.
+     */
     fun of(e: HttpsEndpoint?): EchRoute? {
-        val bytes = e?.ech ?: return null
-        val key = "${e.host}:${e.port}|${kotlin.io.encoding.Base64.encode(bytes)}"
-        return routes.getOrPut(key) { EchRoute(parsedEch(bytes)) }
+        val list = e?.ech?.let { parsedEch(it) } ?: return null
+        val key = "${e.host}:${e.port}|${kotlin.io.encoding.Base64.encode(list.bytes)}"
+        return routes.getOrPut(key) { EchRoute(list) }
     }
 }
 

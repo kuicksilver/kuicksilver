@@ -366,7 +366,7 @@ quic-go, Android's platform TLS), and without it the server name of every connec
 - **Where a client's configuration comes from.** Per connection: the `ech` of the HTTPS record whose endpoint it goes to
   (RFC 9848), else `ech.configLists` of the host, else GREASE. A record's value is framing-checked by the SVCB codec (a
   malformed one drops the RRset, RFC 9460 section 2.2) and parsed by `EchConfigList` at connect time; one without a usable
-  ECHConfig sends GREASE (RFC 9849 section 6.1).
+  ECHConfig counts as none: `ech.configLists`, else GREASE (RFC 9849 section 6.1).
 - **One retry, per endpoint.** `EchRoute` holds the offer of a request's connections to one endpoint, shared by the QUIC
   and TCP sides of the race: a rejection sets the retry's offer (the retry configurations, or none: "securely disabled"),
   a sibling's rejection with the same offer takes it instead of a second retry, and a rejected retry is the failure

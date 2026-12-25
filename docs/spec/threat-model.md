@@ -1399,7 +1399,8 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   before the TLS layer's own check; the SVCB codec's fuzz target covers it. Downgrade (CWE-757): with the records' ECH
   the client sends no ClientHello before the resolution completed (RFC 9848 §5.3) and, when every endpoint has `ech`,
   never falls back to a connection without it (§5.1): not to the origin, an appended AliasMode endpoint or an Alt-Svc
-  alternative without its own `ech`. Retries are bounded (CWE-834): one per endpoint and request, shared by the QUIC and
+  alternative without its own `ech`. A record's `ech` without a usable ECHConfig counts as none: a `configLists` entry of
+  the host is offered then (`EchOfferTest`). Retries are bounded (CWE-834): one per endpoint and request, shared by the QUIC and
   TCP sides, to the addresses already resolved (§6.1.6, no new lookup); a rejected retry fails the request, and retry
   configurations are never stored. A 0-RTT request on a rejected connection was ignored by the server (§6.1 rule 7) and is
   sent once more on the retry, never twice processed. Inside a proxy's tunnel (CONNECT, SOCKS5, CONNECT-UDP) the origin's ECH applies; the
@@ -1439,7 +1440,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   the presented certificates and validates it without revocation or AIA fetches), and a custom verifier is told the name is
   hidden.
 
-- **Negative controls by name:** 27 further controls: see [controls §3.31](threat-model-controls.md#s3-31).
+- **Negative controls by name:** 35 further controls: see [controls §3.31](threat-model-controls.md#s3-31).
 
 ## 4. What we do not protect against
 

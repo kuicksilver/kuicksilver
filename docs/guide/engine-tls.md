@@ -463,7 +463,8 @@ The engine offers Encrypted Client Hello (RFC 9849) on every `https://` connecti
 the network names only the configuration's `public_name`, and the origin's name travels encrypted. Where the
 configuration comes from, for each connection:
 
-1. the `ech` parameter of the HTTPS record whose endpoint the connection goes to (RFC 9848), when `network { httpsRecords }`
+1. the `ech` parameter of the HTTPS record whose endpoint the connection goes to (RFC 9848), when it holds an ECHConfig this
+   client can use, `network { httpsRecords }`
    looks records up (in every discovery mode, and for WebTransport sessions) and `tls { ech { fromHttpsRecords } }` is on (the default; it does nothing
    while `httpsRecords` is `Off`, the default);
 2. else `tls { ech { configLists } }` for the request's host, given out of band (keys compared as host names: case, a trailing dot
@@ -495,7 +496,7 @@ val client =
 - **SVCB-reliant.** When every endpoint of the origin's HTTPS records has an `ech` parameter, the request never falls back
   to a connection without it: not to the origin's own address, not to the endpoint an AliasMode chain appends, not to an
   `Alt-Svc` alternative whose own records have none (RFC 9848 sections 5.1 and 6); when no endpoint can be reached the
-  request fails. With ECH from the records the engine also sends no ClientHello before the records resolved (section 5.3),
+  request fails. That holds whether or not this client can use the `ech` values. With ECH from the records the engine also sends no ClientHello before the records resolved (section 5.3),
   within the connect timeout: `httpsRecordWait` does not apply then. A request that an open connection takes needs no
   ClientHello and does not wait for them.
 - **0-RTT.** With `http3 { earlyData { enabled } }` the early data goes under the inner ClientHello's session. A server that rejects ECH
@@ -522,9 +523,10 @@ val client =
   given for a host never turns into GREASE with the host's name in the clear. The engine builds each entry's client
   configuration when it is created, for that check: a `TlsException.Config` from that build becomes the entry's
   `IllegalArgumentException`, whose message names the host. An HTTPS record's `ech` with nothing usable
-  is different: that connection sends GREASE, as RFC 9849 section 6.1 allows ("If no compatible configuration is found,
-  then the client SHOULD proceed as described in Section 6.2"); a record whose `mandatory` names `ech` is skipped then,
-  since it must not be reached without ECH (RFC 9848 section 5).
+  is different: the connection to its endpoint offers the host's `configLists` entry. Without an entry the connection sends
+  GREASE, as RFC 9849 section 6.1 allows ("If no compatible configuration is found, then the client SHOULD proceed as
+  described in Section 6.2"); a record whose `mandatory` names `ech` is skipped then, with an entry or without, since it
+  must not be reached without ECH (RFC 9848 section 5).
 - **What it does not hide.** The DNS queries for the origin's records and addresses (protect them with DNS over HTTPS),
   the server's address, and the traffic's sizes and timing.
 

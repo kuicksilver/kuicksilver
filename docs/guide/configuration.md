@@ -192,12 +192,12 @@ verify another name with `TrustConfig.ExpectedName`) and the handshake deadline 
 ### `engine { tls { ech { } } }`
 
 `EchClientConfig`, *experimental* (guide: [Encrypted Client Hello](engine-tls.md#encrypted-client-hello-experimental)). A
-connection offers the `ech` of the HTTPS record of its endpoint, else the `configLists` entry of its host, else GREASE ECH;
+connection offers the `ech` of the HTTPS record of its endpoint when this client can use it, else the `configLists` entry of its host, else GREASE ECH;
 over TCP and QUIC alike, TLS 1.3 only.
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `configLists` | `Map<String, EchConfigList>` | empty | 0.3.0 | experimental | | ECHConfigLists given out of band, by request host: every connection for that origin offers it (directly, to an `Alt-Svc` alternative, inside a proxy tunnel) unless an HTTPS record's endpoint brings its own; those connections are TLS 1.3 only whatever `tls { versions }` says (RFC 9849 section 6.1) |
+| `configLists` | `Map<String, EchConfigList>` | empty | 0.3.0 | experimental | | ECHConfigLists given out of band, by request host: every connection for that origin offers it (directly, to an `Alt-Svc` alternative, inside a proxy tunnel) unless an HTTPS record's endpoint brings its own that this client can use; those connections are TLS 1.3 only whatever `tls { versions }` says (RFC 9849 section 6.1) |
 | `grease` | `Boolean` | `true` | 0.3.0 | experimental | | GREASE ECH on every TLS connection that offers no configuration (RFC 9849 section 6.2.1) |
 | `fromHttpsRecords` | `Boolean` | `true` | 0.3.0 | experimental | | offer the `ech` parameter of the origin's HTTPS records (RFC 9848), which `network { httpsRecords }` must look up: no ClientHello before the records resolved (section 5.3), and no fallback to a connection without them when every endpoint has `ech` (section 5.1, SVCB-reliant); those connections are TLS 1.3 only |
 
