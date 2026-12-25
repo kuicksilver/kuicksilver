@@ -73,7 +73,7 @@ body:
     attributes:
       label: Environment
       description: JDK or Android API level, OS and version, CPU architecture, Kotlin, Ktor, Gradle and AGP versions.
-      placeholder: Temurin 21, Ubuntu 24.04, x86_64, Kotlin 2.4.20, Ktor 3.6.1, Gradle 9.x
+      placeholder: Temurin 21, Ubuntu 24.04, x86_64, Kotlin 2.4.20, Ktor 3.6.3, Gradle 9.x
   - type: textarea
     id: what-happened
     attributes:

@@ -89,7 +89,7 @@ class ClientDeflateKtorTest {
                         send(Frame.Text(call.request.headers["Sec-WebSocket-Extensions"] ?: "none"))
                         for (frame in incoming) {
                             // Ktor's WebSocketDeflateExtension fails to compress an empty message after an earlier one
-                            // (3.6.1: "byteCount: -5 < 0"), so an empty message is answered with words
+                            // (3.6.3: "byteCount: -5 < 0"), so an empty message is answered with words
                             send(if (frame.data.isEmpty()) Frame.Text("an empty message") else frame.copy())
                         }
                     }

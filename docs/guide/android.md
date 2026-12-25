@@ -20,7 +20,7 @@ the details.
 ```kotlin
 dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
-    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation(platform("io.ktor:ktor-bom:3.6.3"))
     implementation("io.kuicksilver:kuicksilver-ktor-client")
 }
 ```
@@ -32,7 +32,7 @@ and iOS) built on the client engine, with a minified release build type.
 
 The engines support Ktor 3.6.x only. On the JVM a wrong Ktor fails when the engine is created; on Android that check
 cannot read a version and never fires, so a library that pulls a newer Ktor shows up later as `NoSuchMethodError` or
-`AbstractMethodError`. Use `enforcedPlatform("io.ktor:ktor-bom:3.6.1")` in place of `platform(...)` when another
+`AbstractMethodError`. Use `enforcedPlatform("io.ktor:ktor-bom:3.6.3")` in place of `platform(...)` when another
 dependency pulls Ktor, and check what the APK gets with `./gradlew :app:dependencies --configuration
 releaseRuntimeClasspath` ([Ktor: Supported Ktor versions](ktor.md#supported-ktor-versions)).
 

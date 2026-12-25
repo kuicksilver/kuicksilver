@@ -24,7 +24,7 @@ plugins {
 repositories { mavenCentral() }
 dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
-    implementation(platform("io.ktor:ktor-bom:3.6.1")) // Kuicksilver needs Ktor 3.6.x
+    implementation(platform("io.ktor:ktor-bom:3.6.3")) // Kuicksilver needs Ktor 3.6.x
     implementation("io.kuicksilver:kuicksilver-ktor-server")
     implementation("io.kuicksilver:kuicksilver-ktor-client")
     implementation("io.ktor:ktor-server-core")

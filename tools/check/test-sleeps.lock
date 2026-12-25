@@ -104,6 +104,7 @@ kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/StopFirstR
 kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/browser/ChromeWebTransportTest.kt	4
 kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/browser/ManualWebTransportServer.kt	1
 kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/browser/WtCodesProbe.kt	4
+kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/contract/Http1SpecFramingTestSuite.kt	1
 kuicksilver-native/src/c/test/test_udp.c	9
 kuicksilver-native/src/c/test/test_udp_win.c	2
 kuicksilver-native/src/jvmTest/kotlin/io/kuicksilver/native/ChildUnloadMain.kt	1

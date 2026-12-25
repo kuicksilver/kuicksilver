@@ -921,7 +921,7 @@ class ClientSseTest {
     // ---- a known Ktor issue: a session whose caller was cancelled before the response head ----
 
     /**
-     * KNOWN KTOR ISSUE (Ktor 3.6.1, every engine): `serverSentEventsSession()` runs the request in a coroutine of the client's
+     * KNOWN KTOR ISSUE (Ktor 3.6.3, every engine): `serverSentEventsSession()` runs the request in a coroutine of the client's
      * own scope (`processSession`) and hands the session over through a deferred whose `complete` result it ignores. A
      * caller cancelled before the response head no longer waits for it, but the request goes on: the session made from the
      * response is handed to nobody, nothing reads or closes it, and it holds its call (the HTTP/1.1 body writer, the HTTP/2

@@ -5,7 +5,7 @@ The Simplified Chinese landing page of the documentation site (tools/docs/site.p
 is a short translation; the full documentation is in English. en-quickstart below is the SHA-256 of
 docs/guide/quickstart.md this page was last checked against: when the quickstart changes, check this page and update the
 hash.
-en-quickstart: 888da07c26f3988dca82a41964e98612b83e1f703851f5d6d1cad4285ea2b29c
+en-quickstart: 39f1c7b2ec0c02a88859845f1fe1d729940ef4401e2c00042f6c84f5ff614858
 -->
 <h1>面向 Kotlin Multiplatform 的 QUIC 和 HTTP/3</h1>
 <p>Kuicksilver 还提供 HTTP/2、TLS 以及 Ktor 客户端与服务器引擎。同一套代码可运行在 JVM、Android、iOS、macOS、Linux 和 Windows 上。本页是简要介绍，完整文档为英文。</p>
@@ -17,7 +17,7 @@ en-quickstart: 888da07c26f3988dca82a41964e98612b83e1f703851f5d6d1cad4285ea2b29c
 <pre><code class="language-kotlin">// build.gradle.kts
 dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:@VERSION@"))
-    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation(platform("io.ktor:ktor-bom:3.6.3"))
     implementation("io.kuicksilver:kuicksilver-ktor-client") // 客户端引擎
     implementation("io.kuicksilver:kuicksilver-ktor-server") // 服务器引擎
 }</code></pre>

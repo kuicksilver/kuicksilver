@@ -303,7 +303,7 @@ This page used to hold every section below; links to them land here and lead on.
 
 ## Supported Ktor versions
 
-Kuicksilver 0.x supports **Ktor 3.6.x** (built and tested against 3.6.1). The engines use a few Ktor internals and
+Kuicksilver 0.x supports **Ktor 3.6.x** (built and tested against 3.6.3). The engines use a few Ktor internals and
 vendor parts of Ktor CIO (`docs/ktor-internal-api.md`), which Ktor may change in any minor release, so another
 major.minor is not supported even when it happens to link.
 
@@ -317,10 +317,10 @@ major.minor is not supported even when it happens to link.
   the check passes silently, and so it does on every Android app: dexing drops the jars' manifests, so the check
   never fires there.
 - **On Android, in the build.** Since nothing checks it at run time, hold Ktor at 3.6.x where the APK is built: a
-  library that pulls a newer Ktor wins Gradle's conflict resolution over `platform("io.ktor:ktor-bom:3.6.1")`, and the
+  library that pulls a newer Ktor wins Gradle's conflict resolution over `platform("io.ktor:ktor-bom:3.6.3")`, and the
   app then fails later, in production, with `NoSuchMethodError` or `AbstractMethodError`.
-  `implementation(enforcedPlatform("io.ktor:ktor-bom:3.6.1"))` in place of `platform(...)` holds every `io.ktor` module
-  at 3.6.1 whatever another library asks for (check that library works with it); `./gradlew :app:dependencies
+  `implementation(enforcedPlatform("io.ktor:ktor-bom:3.6.3"))` in place of `platform(...)` holds every `io.ktor` module
+  at 3.6.3 whatever another library asks for (check that library works with it); `./gradlew :app:dependencies
   --configuration releaseRuntimeClasspath` shows which Ktor the APK gets.
 - **Opting out.** `-Dkuicksilver.ktor.versionCheck=false` (or `System.setProperty` before the engine is created, the
   only way on Android, where the check never fires anyway) skips
@@ -328,7 +328,7 @@ major.minor is not supported even when it happens to link.
   `NoSuchMethodError` or `AbstractMethodError`.
 - **Kotlin/Native.** klibs are resolved when the binary is linked: a Ktor whose ABI differs fails the link (unresolved
   symbols), so there is no runtime check. Keep every `io.ktor` dependency on the same 3.6.x, best with
-  `platform("io.ktor:ktor-bom:3.6.1")`.
+  `platform("io.ktor:ktor-bom:3.6.3")`.
 - **Upgrades.** A new Ktor minor is adopted in a Kuicksilver release: the version catalog moves, every entry of
   `docs/ktor-internal-api.md` is re-checked, the vendored CIO code and contract tests are re-vendored from the new tag,
   and `KtorVersionPolicy.SUPPORTED` moves with them. Ktor patch releases (3.6.x) need nothing and are accepted at once.
@@ -368,7 +368,7 @@ HTTP/3 did not reach the client.
 tests drive raw TCP sockets, so an HTTP/3 run would repeat them unchanged; WebSockets over HTTP/3 are covered by the
 engine's tests and by the client contract's `WebSocketTest` in `Kuicksilver-h3` mode. The test client is
 `HttpClient(Kuicksilver)` (a test-only dependency on `kuicksilver-ktor-client`), the plugins the suites install are
-Ktor's own, on the build's Ktor 3.6.1 (test scope only). On the JVM: 143 tests, 135 pass, 8 skip: `@Http2Only` (HTTP/2 server push, which Kuicksilver does not implement),
+Ktor's own, on the build's Ktor 3.6.3 (test scope only). On the JVM: 143 tests, 135 pass, 8 skip: `@Http2Only` (HTTP/2 server push, which Kuicksilver does not implement),
 `@Http1Only` over HTTP/3 (the two keep-alive tests and chunked encoding), two tests `@Ignore`d upstream, and `testFragmentedFlagsFromTheFirstFrame` (it sends RSV1 without a negotiated extension, which the engine refuses with 1002). The
 multipart uploads (streamed bodies of unknown length, chunked over HTTP/1.1) run over HTTP/3 too. Adapted: the test base (ports from the engine's resolved
 connectors, the TLS identity from the test CA, real time instead of virtual time), the paths of the local-file and
@@ -376,7 +376,9 @@ static-resource tests (this module's layout and package), and `funkyChunked`, wh
 chunk extension to be part of it: RFC 9110 section 5.6.4 allows neither CR nor LF in a quoted-string, so the server
 answers 400. The WebSocket suite's test client masks its frames (RFC 6455 section 5.1; the engine fails an unmasked
 one), and `testFragmentedFlagsFromTheFirstFrame` is `@Ignore`d: it sends RSV1 without negotiating an extension and
-expects the server to take it, which the engine refuses with 1002 (threat model 3.20.1). Not vendored: `HttpServerJvmTestSuite`,
+expects the server to take it, which the engine refuses with 1002 (threat model 3.20.1). Ktor 3.6.3's
+`Http1SpecFramingTestSuite` and `RequestSmugglingTestSuite` (raw sockets, JVM) run over HTTP/1.1 (54 tests); three
+expectations of the first are adapted where the RFCs differ (noted in the file). Not vendored: `HttpServerJvmTestSuite`,
 `SustainabilityTestSuite`, `ClientCertTestSuite` and the other JVM suites — they rely on `HttpURLConnection`, JKS key
 stores and the Apache/OkHttp clients. Off the JVM, `PortableContentTestSuite` carries the 13 `ContentTestSuite` tests
 that need no `java.io` (with `respondBytesWriter` and `ChannelWriterContent` for the JVM writers) in its place.
@@ -401,12 +403,12 @@ deviations are in [interop.md](../spec/interop.md#engine-interop-the-ktor-engine
   Ktor's `compressCondition` left a fragment uncompressed cannot be, and fails with `ProtocolViolationException`.
 - A client that does not mask its frames, or a server that masks them, is closed with 1002, as the RFC requires; Ktor's
   own frame readers accept either.
-- Ktor 3.6.1's WebSocket writer on Kotlin/Native (its common `RawWebSocket`) sends every fragment of a message with the
+- Ktor 3.6.3's WebSocket writer on Kotlin/Native (its common `RawWebSocket`) sends every fragment of a message with the
   message's opcode instead of 0 (continuation), so a fragmented message sent from Kotlin/Native through another engine
   is refused by the peer as a new message inside an unfinished one. Kuicksilver's engines send the later fragments as
   continuations on every platform (0.3.0); with another engine on Kotlin/Native, send whole messages. Its JVM writer is
   right.
-- Ktor 3.6.1's `WebSocketDeflateExtension` fails (`IllegalArgumentException: byteCount: -5 < 0`, the session closes
+- Ktor 3.6.3's `WebSocketDeflateExtension` fails (`IllegalArgumentException: byteCount: -5 < 0`, the session closes
   with 1011) when it compresses an empty message after an earlier one; it reads an empty message from
   `PerMessageDeflate` (a single 0x00 byte, RFC 7692 section 7.2.3.6) correctly. Otherwise the two interoperate in both
   directions over HTTP/1.1 and HTTP/3, context takeover included (`ClientDeflateKtorTest`).

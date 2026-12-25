@@ -14,7 +14,7 @@ Kotlin 2.3 or newer (Kotlin/Native: 2.4.x), JVM 17 or newer, Android `minSdk` 24
 // build.gradle.kts
 dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
-    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation(platform("io.ktor:ktor-bom:3.6.3"))
     implementation("io.kuicksilver:kuicksilver-ktor-client") // the client engine
     implementation("io.kuicksilver:kuicksilver-ktor-server") // the server engine
     implementation("io.ktor:ktor-server-core")
