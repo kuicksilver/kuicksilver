@@ -47,6 +47,25 @@ internal class RawFrame(
     val settings: Map<Int, Long>
         get() = (0 until payload.size / 6).associate { i -> u16(payload, i * 6) to u32(payload, i * 6 + 2) }
 
+    /**
+     * The `:status` of a response's HEADERS, its first field (RFC 9113 section 8.3): an entry of the HPACK static table, or a
+     * literal with that table's name, plain or Huffman-coded (RFC 7541 sections 6.1, 6.2 and 5.2). One in the dynamic table
+     * (a status sent before on this connection) fails: this client keeps none.
+     */
+    val status: Int
+        get() {
+            check(type == HEADERS) { "no response head: $this" }
+            val b0 = payload[0].toInt() and 0xff
+            if (b0 and 0x80 != 0) {
+                return checkNotNull(STATIC_STATUSES[b0 and 0x7f]) { "not a :status of the static table: $b0" }
+            }
+            val nameIndex = if (b0 and 0x40 != 0) b0 and 0x3f else b0 and 0x0f
+            check(b0 and 0xe0 != 0x20 && nameIndex in STATIC_STATUSES) { "the first field is not :status: $b0" }
+            val length = payload[1].toInt() and 0x7f
+            val value = payload.copyOfRange(2, 2 + length)
+            return (if (payload[1].toInt() and 0x80 == 0) value.decodeToString() else huffmanDigits(value)).toInt()
+        }
+
     override fun toString(): String = "RawFrame(type=$type, flags=$flags, stream=$stream, ${payload.size} bytes)"
 
     companion object {
@@ -59,6 +78,31 @@ internal class RawFrame(
         const val GOAWAY = 7
         const val WINDOW_UPDATE = 8
         const val CONTINUATION = 9
+
+        /** RFC 7541 appendix A: the entries of `:status`, by index. */
+        private val STATIC_STATUSES = mapOf(8 to 200, 9 to 204, 10 to 206, 11 to 304, 12 to 400, 13 to 404, 14 to 500)
+
+        /** Decimal digits in the code of RFC 7541 appendix B: 0 to 2 in 5 bits (00000 on), 3 to 9 in 6 (011001 on); then ones. */
+        private fun huffmanDigits(b: ByteArray): String {
+            val bits = b.joinToString("") { (it.toInt() and 0xff).toString(2).padStart(8, '0') }
+            val out = StringBuilder()
+            var at = 0
+            while (bits.length - at >= 5) {
+                val five = bits.substring(at, at + 5).toInt(2)
+                if (five <= 2) {
+                    out.append(five)
+                    at += 5
+                } else {
+                    if (bits.length - at < 6) break
+                    val digit = bits.substring(at, at + 6).toInt(2) - 0b011001 + 3
+                    if (digit !in 3..9) break
+                    out.append(digit)
+                    at += 6
+                }
+            }
+            check(bits.length - at < 8 && '0' !in bits.substring(at)) { "not a Huffman-coded number: $bits" }
+            return out.toString()
+        }
 
         private fun u16(
             b: ByteArray,

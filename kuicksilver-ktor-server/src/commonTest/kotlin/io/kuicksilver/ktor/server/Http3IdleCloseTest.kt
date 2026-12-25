@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -42,7 +43,10 @@ class Http3IdleCloseTest {
             closer.join()
         }
 
-    /** Without a request the GOAWAY comes once, at the idle time; an open request holds it off however long it lasts. */
+    /**
+     * An open request holds the GOAWAY off however long it lasts, and the idle time counts from its end: a full one passes
+     * before the GOAWAY, which comes once.
+     */
     @Test fun openRequestHoldsTheGoAwayOff() =
         runTest {
             val taken = MutableStateFlow(1L)
@@ -54,7 +58,11 @@ class Http3IdleCloseTest {
             assertEquals(0, goAways, "GOAWAY under an open request")
             open.value = 0
             runCurrent()
-            advanceTimeBy(1.seconds)
+            assertEquals(0, goAways, "GOAWAY at the instant the request ended")
+            advanceTimeBy(999.milliseconds)
+            runCurrent()
+            assertEquals(0, goAways, "GOAWAY before a full idle time after the request")
+            advanceTimeBy(1.milliseconds)
             runCurrent()
             assertEquals(1, goAways)
             closer.join()

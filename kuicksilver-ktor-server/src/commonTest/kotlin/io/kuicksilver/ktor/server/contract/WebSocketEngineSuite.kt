@@ -43,8 +43,16 @@ abstract class WebSocketEngineSuite<TEngine : ApplicationEngine, TConfiguration 
         application: Application,
         routingConfig: Route.() -> Unit,
     ) {
+        errors.clear() // a new server: another attempt of the test, or another run on this instance
         application.install(WebSockets, pluginConfiguration)
         super.plugins(application, routingConfig)
+    }
+
+    /** What a session's handler failed with fails its test: read once the server, and so the handler, has ended. */
+    @AfterTest
+    override fun afterTest() {
+        super.afterTest()
+        errors.firstOrNull()?.let { throw AssertionError("a session failed", it) }
     }
 
     @Test
@@ -206,7 +214,6 @@ abstract class WebSocketEngineSuite<TEngine : ApplicationEngine, TConfiguration 
             result.await()
         }
 
-    @Ignore // fails process on native
     @Test
     fun testRawWebSocketDisconnectDuringSending() =
         runTest {
@@ -539,6 +546,7 @@ abstract class WebSocketEngineSuite<TEngine : ApplicationEngine, TConfiguration 
     fun testALotOfFrames() =
         runTest(timeout = 1.minutes) {
             val expectedCount = 100000L
+            val received = CompletableDeferred<Long>()
 
             createAndStartServer {
                 webSocket("/") {
@@ -553,10 +561,9 @@ abstract class WebSocketEngineSuite<TEngine : ApplicationEngine, TConfiguration 
                             }
                         }
 
-                        assertEquals(expectedCount, counter - 1, "Not all frames received")
-                    } catch (_: CancellationException) {
+                        received.complete(counter - 1)
                     } catch (t: Throwable) {
-                        errors.add(t)
+                        received.completeExceptionally(t)
                     }
                 }
             }
@@ -574,6 +581,8 @@ abstract class WebSocketEngineSuite<TEngine : ApplicationEngine, TConfiguration 
 
                 assertCloseFrame()
             }
+
+            assertEquals(expectedCount, withTimeout(10.seconds) { received.await() }, "Not all frames received")
         }
 
     @Test
@@ -756,13 +765,17 @@ abstract class WebSocketEngineSuite<TEngine : ApplicationEngine, TConfiguration 
                 }
             }
 
-            useSocket {
-                negotiateHttpWebSocket()
+            // opcodes 3 to 7 and 11 to 15 are reserved (RFC 6455 section 5.2); the frame is right otherwise: final, masked
+            // (with a zero key) and empty
+            for (opcode in (0x3..0x7) + (0xb..0xf)) {
+                useSocket {
+                    negotiateHttpWebSocket()
 
-                output.writeHex("83 00")
-                output.flush()
+                    output.writeHex("8${opcode.toString(16)} 80 00 00 00 00")
+                    output.flush()
 
-                assertCloseFrame(CloseReason.Codes.PROTOCOL_ERROR.code, replyCloseFrame = false)
+                    assertCloseFrame(CloseReason.Codes.PROTOCOL_ERROR.code, replyCloseFrame = false)
+                }
             }
         }
 

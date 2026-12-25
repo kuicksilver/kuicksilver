@@ -215,6 +215,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- `kuicksilver-ktor-server`: the version check at startup covers `ktor-http` too, whose internals the engine uses; another
+  minor version of it was not reported at startup and could fail while a request was served.
 - QUIC: a peer that stalls for a moment while its socket overflows no longer holds the connection at 1200-byte packets for a
   minute. The lost packets look like a path that stopped carrying large ones, so the size drops to 1200; one probe of the old
   size now follows as soon as the peer answers again, and restores it when it gets through. When it is lost, or the path loses

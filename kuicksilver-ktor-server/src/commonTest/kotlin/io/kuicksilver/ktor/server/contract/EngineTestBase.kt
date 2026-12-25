@@ -12,6 +12,7 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.statement.HttpResponse
+import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.takeFrom
 import io.ktor.server.application.Application
 import io.ktor.server.application.install
@@ -247,45 +248,45 @@ abstract class EngineTestBase<TEngine : ApplicationEngine, TConfiguration : Appl
         }
 
     /**
-     * Over HTTP/1.1: cleartext, then TLS (as Ktor does with `enableSsl`); over HTTP/2 and HTTP/3: the TLS port only. An
-     * HTTP/2 suite checks that its answers came over HTTP/2: a client that fell back to HTTP/1.1 would run the HTTP/1.1
-     * suite a second time under its name.
+     * Over HTTP/1.1: cleartext, then TLS (as Ktor does with `enableSsl`); over HTTP/2 and HTTP/3: the TLS port only. A suite
+     * checks that its answers came over its protocol: a client that fell back to HTTP/1.1 would run the HTTP/1.1 suite a
+     * second time under its name.
      */
     protected suspend fun withUrl(
         path: String,
         builder: suspend HttpRequestBuilder.() -> Unit = {},
         block: suspend HttpResponse.(Int) -> Unit,
     ) {
-        if (protocol ==
-            ContractProtocol.H3
-        ) {
-            request(Http3Discovery.H3Only, "https://127.0.0.1:$sslPort$path", sslPort, builder, block)
-            return
-        }
-        if (protocol == ContractProtocol.H2) {
-            request(null, "https://127.0.0.1:$sslPort$path", sslPort, builder) { port ->
-                kotlin.test.assertEquals(io.ktor.http.HttpProtocolVersion.HTTP_2_0, version, "an HTTP/2 suite's answer")
-                block(port)
+        withClient { url, port ->
+            prepareRequest {
+                this.url.takeFrom(url + path)
+                builder()
+            }.execute {
+                it.assertProtocol()
+                block(it, port)
             }
-            return
         }
-        request(null, "http://127.0.0.1:$port$path", port, builder, block)
-        if (enableSsl) request(null, "https://127.0.0.1:$sslPort$path", sslPort, builder, block)
     }
 
-    private suspend fun request(
-        mode: Http3Discovery?,
-        url: String,
-        port: Int,
-        builder: suspend HttpRequestBuilder.() -> Unit,
-        block: suspend HttpResponse.(Int) -> Unit,
-    ) {
-        client(mode).use { c ->
-            c
-                .prepareRequest {
-                    this.url.takeFrom(url)
-                    builder()
-                }.execute { block(it, port) }
-        }
+    /**
+     * Runs [block] for each connector [withUrl] asks, with a client for all of its requests, the connector's URL without a
+     * path and its port: requests at the same time share one HTTP/2 or HTTP/3 connection.
+     */
+    protected suspend fun withClient(block: suspend HttpClient.(url: String, port: Int) -> Unit) {
+        val cleartext = protocol == ContractProtocol.H1
+        val discovery = if (protocol == ContractProtocol.H3) Http3Discovery.H3Only else null
+        if (cleartext) client(discovery).use { it.block("http://127.0.0.1:$port", port) }
+        if (!cleartext || enableSsl) client(discovery).use { it.block("https://127.0.0.1:$sslPort", sslPort) }
+    }
+
+    /** This answer came over the suite's [protocol]. */
+    protected fun HttpResponse.assertProtocol() {
+        val expected =
+            when (protocol) {
+                ContractProtocol.H1 -> HttpProtocolVersion.HTTP_1_1
+                ContractProtocol.H2 -> HttpProtocolVersion.HTTP_2_0
+                ContractProtocol.H3 -> HttpProtocolVersion.HTTP_3_0
+            }
+        kotlin.test.assertEquals(expected, version, "an answer in the suite of $protocol")
     }
 }

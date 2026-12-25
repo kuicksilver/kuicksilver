@@ -194,7 +194,14 @@ class ChromeWebTransportTest {
                         val seen = withTimeout(10.seconds) { clientClose.await() }
                         assertEquals(7L to "bye", seen.code to seen.reason)
                         assertTrue(withTimeout(10.seconds) { draft02.await() }, "Chrome did not use draft-02")
-                        if (lbChange) assertTrue(lbChanged.isCompleted, "the QUIC-LB configuration changed during the session")
+                        if (lbChange) {
+                            assertTrue(lbChanged.isCompleted, "the QUIC-LB configuration changed during the session")
+                            // the page's steps ran over it: the server asked for its IDs of the first configuration to be
+                            // retired, and Chrome retired them
+                            val changes = probe.connectionIdChanges()
+                            assertTrue(changes.isNotEmpty(), "no NEW_CONNECTION_ID with Retire Prior To was sent")
+                            assertTrue(changes.values.all { it.second.isEmpty() }, "IDs Chrome did not retire: $changes")
+                        }
                         codes()
                     } catch (e: Throwable) {
                         throw AssertionError("Chrome WebTransport run failed; Chrome's output:\n${output.readText().takeLast(4000)}", e)

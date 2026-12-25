@@ -1254,12 +1254,14 @@ internal expect fun platformTlsConnector(c: EngineConnectorConfig): KuicksilverT
 
 /**
  * The Ktor artifacts the server engine depends on beyond public API (docs/ktor-internal-api.md) or vendors code of, each
- * with a class it contains, for the startup version check: the server core, the HTTP/1.1 parser, the sockets (adapted on
- * Native, `kuicksilver-ktor-network`) and the I/O channels (`readBuffer`, `@InternalAPI` channel operations).
+ * with a class it contains, for the startup version check: the server core, the HTTP types (the `@InternalAPI` rule for query
+ * keys without a value), the HTTP/1.1 parser, the sockets (adapted on Native, `kuicksilver-ktor-network`) and the I/O
+ * channels (`readBuffer`, `@InternalAPI` channel operations).
  */
 internal val KTOR_ARTIFACTS: List<Pair<String, kotlin.reflect.KClass<*>>> =
     listOf(
         "ktor-server-core" to io.ktor.server.engine.BaseApplicationEngine::class,
+        "ktor-http" to io.ktor.http.HttpMethod::class,
         "ktor-http-cio" to io.ktor.http.cio.Request::class,
         "ktor-network" to io.ktor.network.selector.SelectorManager::class,
         "ktor-io" to io.ktor.utils.io.ByteReadChannel::class,

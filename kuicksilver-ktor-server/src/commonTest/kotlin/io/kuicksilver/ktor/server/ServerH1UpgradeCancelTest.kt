@@ -22,6 +22,8 @@ import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.CoroutineContext
@@ -57,8 +59,11 @@ class ServerH1UpgradeCancelTest {
     /** How the session's last write ended. */
     private val sessionEnd = CompletableDeferred<Throwable>()
 
-    /** Awaited by the handler once the session has written, before it cancels the call's response. */
-    private var beforeTheCancel: suspend () -> Unit = {}
+    /**
+     * Awaited by the session after its first few bytes, before it writes without end; the handler cancels the call's response
+     * only once the session is at that.
+     */
+    private var beforeTheFlood: suspend () -> Unit = {}
 
     /** Completed once the handler's cancel of the response has returned (the response's output is cancelled by then). */
     private val cancelDone = Job()
@@ -84,11 +89,12 @@ class ServerH1UpgradeCancelTest {
                                         try {
                                             output.writeStringUtf8("switched")
                                             output.flush()
-                                            writing.complete(Unit)
+                                            beforeTheFlood()
                                             val chunk = ByteArray(1024)
                                             while (true) {
                                                 output.writeFully(chunk)
                                                 output.flush()
+                                                writing.complete(Unit)
                                             }
                                         } catch (e: Throwable) {
                                             sessionEnd.complete(e)
@@ -98,13 +104,26 @@ class ServerH1UpgradeCancelTest {
                         )
                     }
                 writing.await()
-                beforeTheCancel()
                 responding.cancel() // the call's response is cancelled while the session writes
                 responding.join()
                 cancelDone.complete()
             }
         }
     }
+
+    /**
+     * How the client's raw read of the connection ended: what it read until a clean end, or the failure (a reset). A
+     * connection that never ends is neither: it fails the test, the deadline is outside the result.
+     */
+    private suspend fun readUpgraded(port: Int): Result<String> =
+        withTimeout(20.seconds) {
+            try {
+                Result.success(rawHttp(port, "GET /up HTTP/1.1\r\nHost: s\r\nConnection: Upgrade\r\nUpgrade: foo\r\n\r\n", tls = null))
+            } catch (e: Throwable) {
+                currentCoroutineContext().ensureActive()
+                Result.failure(e)
+            }
+        }
 
     /** Runs the upgrade against a server and hands [check] how the client's raw read of the connection ended. */
     private fun upgradeAndCancel(check: suspend (read: Result<String>) -> Unit) =
@@ -123,13 +142,7 @@ class ServerH1UpgradeCancelTest {
                         .resolvedConnectors()
                         .first()
                         .port
-                val read =
-                    runCatching {
-                        withTimeout(20.seconds) {
-                            rawHttp(port, "GET /up HTTP/1.1\r\nHost: s\r\nConnection: Upgrade\r\nUpgrade: foo\r\n\r\n", tls = null)
-                        }
-                    }
-                check(read)
+                check(readUpgraded(port))
                 val end = withTimeout(10.seconds) { sessionEnd.await() }
                 val cancelled =
                     generateSequence(end) { it.cause }.any {
@@ -146,13 +159,15 @@ class ServerH1UpgradeCancelTest {
     @Test fun negative_anUpgradeCancelledUnderItsWritingSessionEndsWithAReset() {
         // the order where part of the response is out: the cancel comes after the writer's first flush of response bytes to
         // the connection, which may carry only the 101 head (the session's bytes may follow it or not), and the writer moves
-        // nothing more before the cancel (the slow emulator's order): any part out must end with a reset
+        // nothing more before the cancel (the slow emulator's order): any part out must end with a reset. The session floods
+        // its output only then, so that no more than its first bytes are on the wire: with some hundred kilobytes on their
+        // way, macOS loses a reset (SO_LINGER 0) now and then, and the client waits for ever
         val onTheWire = Job()
         responseFlushedForTest = {
             onTheWire.complete()
             cancelDone.join()
         }
-        beforeTheCancel = { onTheWire.join() }
+        beforeTheFlood = { onTheWire.join() }
         upgradeAndCancel { read ->
             assertTrue(read.isFailure, "the cut session ended cleanly, as if whole: ${read.getOrNull()?.take(80)}")
         }
@@ -173,12 +188,14 @@ class ServerH1UpgradeCancelTest {
     /**
      * An upgrade that failed (its [OutgoingContent.ProtocolUpgrade.upgrade] threw, not a cancellation) after its session
      * wrote: the connection ends with a reset, never with the clean end of a session that ended whole (over TLS: an
-     * internal_error alert, then the FIN). A response none of which went out may still end cleanly with nothing sent (the
-     * pipeline's FailedBeforeItsFirstByte, as above). Before, the engine ended the output in order: the client read the
-     * 101 and the session's bytes, then a clean end.
+     * internal_error alert, then the FIN). The upgrade fails only once part of the response is out: one none of which went
+     * out may still end cleanly with nothing sent (the pipeline's FailedBeforeItsFirstByte, as above). Before, the engine
+     * ended the output in order: the client read the 101 and the session's bytes, then a clean end.
      */
     @Test fun negative_aFailedUpgradeEndsWithAReset() =
         serverTest {
+            val onTheWire = Job()
+            responseFlushedForTest = { onTheWire.complete() }
             val server =
                 embeddedServer(Kuicksilver, configure = {
                     connector {
@@ -201,6 +218,7 @@ class ServerH1UpgradeCancelTest {
                                     ): Job {
                                         output.writeStringUtf8("switched")
                                         output.flush()
+                                        onTheWire.join()
                                         throw IllegalStateException("the upgrade failed")
                                     }
                                 },
@@ -215,16 +233,9 @@ class ServerH1UpgradeCancelTest {
                         .resolvedConnectors()
                         .first()
                         .port
-                val read =
-                    runCatching {
-                        withTimeout(20.seconds) {
-                            rawHttp(port, "GET /up HTTP/1.1\r\nHost: s\r\nConnection: Upgrade\r\nUpgrade: foo\r\n\r\n", tls = null)
-                        }
-                    }
-                assertTrue(
-                    read.isFailure || read.getOrThrow().isEmpty(),
-                    "a failed upgrade ended cleanly, as if whole: ${read.getOrNull()?.take(120)}",
-                )
+                val read = readUpgraded(port)
+                assertTrue(onTheWire.isCompleted, "the upgrade failed before any of its response was out")
+                assertTrue(read.isFailure, "a failed upgrade ended cleanly, as if whole: ${read.getOrNull()?.take(120)}")
             } finally {
                 server.stop(100, 500)
             }

@@ -1,6 +1,9 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+@file:OptIn(
+    io.kuicksilver.annotations.ExperimentalKuicksilverApi::class,
+    kotlinx.coroutines.ExperimentalCoroutinesApi::class,
+)
 
 package io.kuicksilver.ktor.server
 
@@ -12,6 +15,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3Endpoint
@@ -23,11 +27,15 @@ import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
@@ -36,6 +44,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -322,17 +331,71 @@ class ServerH3CallLifecycleTest {
             }
         }
 
-    /** `idleTimeout = null` turns both bounds off: the connection of a client that only pings stays. */
+    /**
+     * `idleTimeout = null` turns both bounds off, and the default of 45 s sets both. The connection: beside the request that
+     * looks, its job runs the wait for its idle time, or nothing. The body: a read of it under a clock of its own ends with
+     * the bound once that clock is a day on, or still waits.
+     */
     @Test fun withoutAnIdleTimeoutAnIdleConnectionStays() =
         h3ServerTest {
-            val (server, port) = tlsServer(configure = { http3 { idleTimeout = null } }) { routing { get("/") { call.respondText("ok") } } }
-            try {
-                h3(port, keepAlive = true) { c ->
-                    assertNull(withTimeoutOrNull(2.seconds) { c.goAwayReceived.first { it != null } })
-                    assertEquals(200, withTimeout(10.seconds) { c.request(http3Request("GET", "server.test", "/")) }.status)
+            for ((idle, coroutines, body) in listOf(Triple(45.seconds, 2, "timed out"), Triple(null, 1, "waits"))) {
+                val engine = CompletableDeferred<KuicksilverApplicationEngine>()
+                val (server, port) =
+                    tlsServer(configure = { http3 { idleTimeout = idle } }) {
+                        routing {
+                            get("/") {
+                                val connection =
+                                    engine
+                                        .await()
+                                        .h3ListenersForProbe
+                                        .single()
+                                        .connections
+                                        .children
+                                        .single()
+                                call.respondText("${connection.children.count { it.isActive }}")
+                            }
+                            post("/") { call.respondText(if (waitsForADay(call.request.receiveChannel())) "waits" else "timed out") }
+                        }
+                    }
+                engine.complete(server.engine)
+                try {
+                    h3(port, keepAlive = true) { c ->
+                        val r = withTimeout(10.seconds) { c.request(http3Request("GET", "server.test", "/")) }
+                        assertEquals(
+                            "$coroutines",
+                            r.body.readFullBody().decodeToString(),
+                            "coroutines of the connection with idleTimeout $idle",
+                        )
+                        val post = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/")
+                        val st = c.quic.openBidi()
+                        st.output.writeFully(rawHeadersFrame(rawFieldSection(post + ("content-length" to "10"))))
+                        st.output.flush()
+                        val frames = withTimeout(10.seconds) { rawFrames(st.input.readFullBody()) }
+                        assertEquals(
+                            listOf(body),
+                            frames.filter { it.first == 0L }.map { it.second.decodeToString() },
+                            "the read of a body that does not come, with idleTimeout $idle",
+                        )
+                        assertNull(c.goAwayReceived.value)
+                    }
+                } finally {
+                    server.stop(100, 500)
                 }
-            } finally {
-                server.stop(100, 500)
+            }
+        }
+
+    /** Whether a read of [body], which gets nothing, still waits once every timer of a day has run (on virtual time). */
+    private suspend fun waitsForADay(body: ByteReadChannel): Boolean =
+        coroutineScope {
+            val clock = TestCoroutineScheduler()
+            val read = async(StandardTestDispatcher(clock)) { runCatching { body.awaitContent() } }
+            clock.runCurrent()
+            assertTrue(read.isActive, "the read ended at once")
+            clock.advanceTimeBy(1.days)
+            clock.runCurrent()
+            read.isActive.also {
+                read.cancel()
+                clock.runCurrent()
             }
         }
 }

@@ -69,6 +69,24 @@ class WebSocketInputRulesTest {
 
     private fun List<Wire>.data() = filter { it.opcode < 8 }.fold(ByteArray(0)) { a, f -> a + f.payload }
 
+    // ---------------------------------------------------------------- RFC 6455 section 5.2: reserved opcodes
+
+    /**
+     * Opcodes 3 to 7 and 11 to 15 are reserved: "If an unknown opcode is received, the receiving endpoint MUST _Fail the
+     * WebSocket Connection_". The frames are right otherwise (masked where the peer masks), and those before them pass.
+     */
+    @Test fun negative_reservedOpcodesCloseWith1002() {
+        for (peerMasks in listOf(true, false)) {
+            val key = mask.takeIf { peerMasks }
+            for (opcode in (0x3..0x7) + (0xb..0xf)) {
+                guarded(frame(0x82, bytes(1), key) + frame(0x80 or opcode, bytes(2), key), peerMasks = peerMasks) { out ->
+                    assertEquals(listOf(0x82, 0x88), out.map { it.b0 }, "opcode $opcode")
+                    assertEquals(1002, out[1].closeCode, "opcode $opcode")
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- RFC 6455 section 10.4: the size limit
 
     /**

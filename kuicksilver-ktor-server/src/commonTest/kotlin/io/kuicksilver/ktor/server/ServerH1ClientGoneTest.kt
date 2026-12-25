@@ -73,6 +73,27 @@ class ServerH1ClientGoneTest {
     @AfterTest fun hooks() {
         io.kuicksilver.ktor.server.h1.inputEndedForTest = null
         io.kuicksilver.ktor.server.h1.inputWatchForTest = null
+        io.kuicksilver.ktor.server.h1.headParsedForTest = null
+    }
+
+    /**
+     * Completes [then] in the next watch of a connection's input, once [bytes] wait unread in that [input] (null: the one of the
+     * next request head read): the watch then goes on over them (in the same coroutine, with nothing in between), so it
+     * always meets them, and a handler that waits for [then] answers only after they arrived.
+     */
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
+    private fun whenPipelined(
+        bytes: Int,
+        then: CompletableDeferred<Unit>,
+        input: ByteReadChannel? = null,
+    ) {
+        val source = CompletableDeferred<ByteReadChannel>()
+        if (input != null) source.complete(input) else io.kuicksilver.ktor.server.h1.headParsedForTest = { source.complete(it) }
+        io.kuicksilver.ktor.server.h1.inputWatchForTest = {
+            io.kuicksilver.ktor.server.h1.inputWatchForTest = null
+            check(source.await().awaitContent(bytes)) { "the input ended before the pipelined request" }
+            then.complete(Unit)
+        }
     }
 
     /** What the event listener heard of the first call that is not `/ok`: its cause (null for a call that succeeded). */
@@ -569,11 +590,12 @@ class ServerH1ClientGoneTest {
                     }
                 }) { port ->
                     val c = Conn.open(port, tls)
+                    val second = "GET /ok HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n"
+                    whenPipelined(second.length, release)
                     try {
                         c.send("GET /first HTTP/1.1\r\nHost: server.test\r\n\r\n")
                         withTimeout(10.seconds) { idle.started.await() }
-                        c.send("GET /ok HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n")
-                        release.complete(Unit)
+                        c.send(second)
                         val resp = withTimeout(10.seconds) { c.readToEnd() }
                         assertTrue(resp.indexOf("one") in 0 until resp.indexOf("two"), "tls=$tls: $resp")
                         assertEquals(null, withTimeout(10.seconds) { ended.cause.await() }, "tls=$tls")
@@ -915,31 +937,58 @@ class ServerH1ClientGoneTest {
     /**
      * The watch takes nothing of what waits behind the request: an unsafe request pipelined behind a running safe one has
      * its body still unread while the pipeline waits for the safe handler (under a watch); its handler then reads the body
-     * whole, and the responses go out in order.
+     * whole, and the responses go out in order. Once with the whole request behind a handler that has not answered, and once
+     * with the head read already, behind a handler still at work on its content.
      */
     @Test fun aBodyPipelinedBehindARunningHandlerIsReadWhole() =
         serverTest {
-            for (tls in listOf(false, true)) {
+            for ((tls, answering) in listOf(false to false, true to false, false to true, true to true)) {
                 val release = CompletableDeferred<Unit>()
+                val headRead = CompletableDeferred<Unit>()
                 val first = Idle()
                 server(tls, Ended(), {
                     routing {
                         get("/first") {
                             first.started.complete(Unit)
-                            release.await()
-                            call.respondText("one")
+                            if (answering) {
+                                call.respondBytesWriter {
+                                    writeStringUtf8("one")
+                                    flush()
+                                    release.await()
+                                }
+                            } else {
+                                release.await()
+                                call.respondText("one")
+                            }
                         }
                         post("/ok") { call.respondText("echo=" + call.receiveText()) }
                     }
                 }) { port ->
                     val c = Conn.open(port, tls)
+                    val head = "POST /ok HTTP/1.1\r\nHost: server.test\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"
+                    if (answering) {
+                        var heads = 0
+                        io.kuicksilver.ktor.server.h1.headParsedForTest = {
+                            if (++heads == 2) {
+                                whenPipelined("hello".length, release, it) // the wait for the first handler comes next
+                                headRead.complete(Unit)
+                            }
+                        }
+                    } else {
+                        whenPipelined(head.length + "hello".length, release)
+                    }
                     try {
                         c.send("GET /first HTTP/1.1\r\nHost: server.test\r\n\r\n")
                         withTimeout(10.seconds) { first.started.await() }
-                        c.send("POST /ok HTTP/1.1\r\nHost: server.test\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello")
-                        release.complete(Unit)
+                        if (answering) {
+                            c.send(head)
+                            withTimeout(10.seconds) { headRead.await() }
+                            c.send("hello")
+                        } else {
+                            c.send(head + "hello")
+                        }
                         val resp = withTimeout(10.seconds) { c.readToEnd() }
-                        assertTrue(resp.indexOf("one") in 0 until resp.indexOf("echo=hello"), "tls=$tls: $resp")
+                        assertTrue(resp.indexOf("one") in 0 until resp.indexOf("echo=hello"), "tls=$tls answering=$answering: $resp")
                     } finally {
                         c.close()
                     }
