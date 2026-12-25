@@ -1401,10 +1401,10 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   never falls back to a connection without it (§5.1): not to the origin, an appended AliasMode endpoint or an Alt-Svc
   alternative without its own `ech`. A record's `ech` without a usable ECHConfig counts as none: a `configLists` entry of
   the host is offered then, and without one the endpoint is left out when another record of the set has a usable `ech`,
-  whatever its protocols
-  (`EchOfferTest`). A `configLists` key no host can equal fails the engine's creation. Retries are bounded (CWE-834): each connection
+  also one for a protocol the request does not use (`EchOfferTest`). A `configLists` key no host can equal fails the engine's creation. Retries are bounded (CWE-834): each connection
   of an endpoint has at most one with retry configurations and one with ECH off, to the addresses already resolved
-  (§6.1.6, no new lookup). The QUIC and TCP sides share the first retry configurations; a side whose own rejection brought
+  (§6.1.6, no new lookup); a 0-RTT request told that ECH is off takes one more when the other side's rejection brought new
+  retry configurations before it reconnected. The QUIC and TCP sides share the first retry configurations; a side whose own rejection brought
   some uses them also when the other side's turned ECH off. ECH off holds for the endpoint that answered so, not for the
   request's next one. A retry rejected with retry configurations again fails, and they are never stored. A 0-RTT request on a rejected connection was ignored by the server (§6.1 rule 7) and is
   sent once more on the retry, never twice processed. Inside a proxy's tunnel (CONNECT, SOCKS5, CONNECT-UDP) the origin's ECH applies; the

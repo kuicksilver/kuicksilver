@@ -503,7 +503,10 @@ internal fun serviceEndpoints(
         }.take(MAX_ENDPOINTS)
 }
 
-/** Whether one of [records], whatever its protocols, has an `ech` with an ECHConfig this client can use. */
+/**
+ * Whether one of [records], also one for a protocol the call does not use, has an `ech` with an ECHConfig this client can
+ * use. Records the codec does not return (an unsupported `mandatory` key, RFC 9460 section 8) do not count.
+ */
 internal fun hasUsableEch(records: List<SvcbRecord>): Boolean =
     records.any { r ->
         r.ech?.let {

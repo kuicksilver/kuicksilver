@@ -149,6 +149,9 @@ internal class EchRoute(
      * [rejected] says (its own retry configurations, or what a sibling already set). One that offered a retry's
      * configuration ([offeredRetry]) goes on only with ECH off, when its rejection securely disabled ECH (section 6.1.6, as
      * [rejected]; the connection's end may have moved the route there first), never with a third offer of a configuration.
+     * The request's next connection reads [offer] again: a sibling of the first offer rejected in between, with retry
+     * configurations ECH was not disabled under, has then set those, and the request takes them before it ends with ECH
+     * off (one connection more; the name is not sent in the clear by it).
      */
     fun earlyRejected(
         offeredRetry: Boolean,
@@ -191,7 +194,8 @@ internal class EchRoutesOfEndpoints(
 
     /**
      * The endpoints of [set] that connections may go to: all of them, except that when a record of the set has a usable
-     * `ech` ([HttpsResolution.Endpoints.echUsable]: any record, also one for a protocol this call does not use), or one
+     * `ech` ([HttpsResolution.Endpoints.echUsable]: any record this client can read, also one for a protocol this call does not
+     * use), or one
      * of [beside], a set it has to be consistent with, an endpoint whose own `ech` cannot be used is left out while
      * nothing [configured] would be offered to it. RFC 9849 section 6.1 has such a connection send GREASE; the set's
      * publisher offers ECH this client can use, so it is not reached without it. Without a usable `ech` in either set
