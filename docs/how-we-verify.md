@@ -83,6 +83,9 @@ Gradle, so a retry never contacts the servers a second time. Every request names
 (`kuicksilver-public-h3/<version>` and a link to this section). The run stops starting checks after 40 minutes and
 writes what it has; after every target it writes its results so far, so a job cut short still leaves them.
 
+The newest results on `main` are on the site's "How we verify" › Public HTTP/3 servers page, with the run's commit and
+date; the page takes them when the site is published (`pages.yml`), not when the check runs.
+
 | Target | Host | QUIC implementation | Why this one |
 |---|---|---|---|
 | Cloudflare | `cloudflare-quic.com` | Cloudflare quiche | Cloudflare's own HTTP/3 page; `/cdn-cgi/trace` reports what the server saw (`http=http/3`, `sni=encrypted`); its HTTPS record carries `alpn=h3` and an `ech` configuration (checked 2026-11-25) |
