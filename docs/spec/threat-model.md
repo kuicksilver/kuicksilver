@@ -537,7 +537,8 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   Each script gets a bare context in a virtual machine of its own (`JSGlobalContextCreateInGroup` without a group, whatever
   links JavaScriptCore, so a script that runs long holds no lock another waits for):
   ECMAScript's built-ins, the PAC utility functions written in
-  JavaScript, and four native functions (`dnsResolve`, `dnsResolveEx`, `myIpAddress`, `myIpAddressEx`, read-only; an
+  JavaScript, and four native functions (`dnsResolve`, `dnsResolveEx`, `myIpAddress`, `myIpAddressEx`; a
+  script may put its own in their place, in its context only; an
   argument longer than 1024 characters or holding a NUL gives nothing), so no network, file, timer, module or process API; scripts share
   no context. A lookup's script is limited to 2 s from its start (not from its queueing, nor from the engine's
   preparation of a new script's text before it: the size check and the copy into JavaScriptCore, in which no script

@@ -1894,6 +1894,7 @@ kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.SystemProxyAppl
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.aDiscoveredScriptIsKeptForLess
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.aHeldScriptIsPreparedOnce
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.aRedirectedDownloadClosesEachConnection
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.aScriptMayDeclareAPacFunctionItself
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.aScriptThatFailsForOneUrlIsKept
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.answersAreParsed
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.downloadsAreSingleFlight

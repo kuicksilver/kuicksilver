@@ -48,8 +48,7 @@ import platform.JavaScriptCore.JSValueRefVar
 import platform.JavaScriptCore.JSValueToObject
 import platform.JavaScriptCore.JSValueToStringCopy
 import platform.JavaScriptCore.JSValueUnprotect
-import platform.JavaScriptCore.kJSPropertyAttributeDontDelete
-import platform.JavaScriptCore.kJSPropertyAttributeReadOnly
+import platform.JavaScriptCore.kJSPropertyAttributeNone
 
 /** The longest answer `FindProxyForURL` may give (64 KiB of characters); a longer one fails the run. */
 internal const val PAC_MAX_ANSWER_CHARS: Int = 64 * 1024
@@ -258,14 +257,8 @@ internal class PacContext(
         val n = jsString(name)
         try {
             val f = JSObjectMakeFunctionWithCallback(ctx, n, fn)
-            JSObjectSetProperty(
-                ctx,
-                JSContextGetGlobalObject(ctx),
-                n,
-                f,
-                kJSPropertyAttributeReadOnly or kJSPropertyAttributeDontDelete,
-                null,
-            )
+            // an ordinary property, as in the browsers: a script may declare a function of that name, in its own context
+            JSObjectSetProperty(ctx, JSContextGetGlobalObject(ctx), n, f, kJSPropertyAttributeNone, null)
         } finally {
             JSStringRelease(n)
         }

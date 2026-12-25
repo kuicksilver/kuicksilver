@@ -744,8 +744,9 @@ class PacEngineAppleTest {
         }
 
     /**
-     * The sandbox: ECMAScript and the PAC functions only; nothing to reach the network, files, timers or modules, and
-     * the natives cannot be replaced; an overlong argument to a native gives nothing.
+     * The sandbox: JavaScriptCore's built-ins and the PAC functions only; nothing to reach the network, files, timers or
+     * modules; an overlong argument to a native gives nothing; and what a script puts in the place of a native stays in
+     * its own context.
      */
     @Test fun negative_theScriptHasNoHostAccess() {
         val ctx = PacContext("function FindProxyForURL(url, host) { return 'DIRECT'; }")
@@ -762,12 +763,19 @@ class PacEngineAppleTest {
             )) {
                 assertEquals("undefined", ctx.typeOf(name), name)
             }
-            assertEquals("function", ctx.typeOf("dnsResolve"))
-            ctx.eval("dnsResolve = function() { return '6.6.6.6'; }") // read-only: ignored outside strict mode
-            assertEquals("function", ctx.typeOf("dnsResolve"))
+            for (name in listOf("dnsResolve", "dnsResolveEx", "myIpAddress", "myIpAddressEx")) {
+                assertEquals("function", ctx.typeOf(name), name)
+            }
             val before = host.resolveCalls.value
             assertEquals(null, ctx.eval("dnsResolve(new Array(2000).join('a'))"))
             assertEquals(before, host.resolveCalls.value, "an overlong name never reaches the resolver")
+            ctx.eval("dnsResolve = function() { return '6.6.6.6'; }")
+            val other = PacContext("function FindProxyForURL(url, host) { return 'DIRECT'; }")
+            try {
+                assertEquals("10.0.0.1", other.eval("dnsResolve('a.test')"), "another script's native is the engine's")
+            } finally {
+                other.close()
+            }
         } finally {
             ctx.close()
         }
@@ -782,6 +790,26 @@ class PacEngineAppleTest {
             for (c in contexts) c.close()
         }
     }
+
+    /**
+     * A script may declare a function of the name of a PAC function, native or not, as in the browsers: it runs with its
+     * own, the other PAC functions call that one too, and the next script gets the engine's.
+     */
+    @Test fun aScriptMayDeclareAPacFunctionItself() =
+        runBlocking {
+            for (name in listOf("dnsResolve", "dnsResolveEx", "myIpAddress", "myIpAddressEx", "isInNet", "isPlainHostName", "alert")) {
+                for (own in listOf("function $name() { return '6.6.6.6'; }", "var $name = function() { return '6.6.6.6'; };")) {
+                    val script = "$own\nfunction FindProxyForURL(url, host) { return 'PROXY ' + $name() + ':1'; }"
+                    assertEquals("PROXY 6.6.6.6:1", PacRunner.findProxy("own", script, "https://x.test/", "x.test", 2_000), own)
+                }
+            }
+            val helper =
+                "function dnsResolve() { return '6.6.6.6'; }\n" +
+                    "function FindProxyForURL(url, host) { return isInNet(host, '6.0.0.0', '255.0.0.0') ? 'PROXY own.test:1' : 'DIRECT'; }"
+            assertEquals("PROXY own.test:1", PacRunner.findProxy("helper", helper, "https://x.test/", "x.test", 2_000))
+            val engines = "function FindProxyForURL(url, host) { return 'PROXY ' + dnsResolve(host) + ':1'; }"
+            assertEquals("PROXY 10.0.0.1:1", PacRunner.findProxy("engines", engines, "https://x.test/", "x.test", 2_000))
+        }
 
     /**
      * A resolver that never answers costs the script its DNS budget, not its run: the lookup gives nothing and the run

@@ -1844,6 +1844,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   whose Kotlin code is a dynamic framework, where they shared one, so one script could wait for another.
 - Ktor client, macOS and iOS: `isPlainHostName` in a PAC script is false for an IPv6 address, as in Firefox; it was true,
   so a script that connects directly to plain host names did so for such an address too.
+- Ktor client, macOS and iOS: a PAC script may declare a function named `dnsResolve`, `dnsResolveEx`, `myIpAddress` or
+  `myIpAddressEx` itself, as in the browsers; such a script did not load, so the next proxy setting or a direct
+  connection was used.
 - Ktor client, Windows (Kotlin/Native): when more than four hosts are looked up in a PAC or WPAD script at once, the
   others wait for their turn, within the same 5 seconds, instead of using the fixed proxy or a direct connection for 30
   seconds with a warning that the script failed.
