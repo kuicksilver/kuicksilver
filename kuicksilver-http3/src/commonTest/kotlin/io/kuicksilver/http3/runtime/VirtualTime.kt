@@ -86,13 +86,12 @@ internal class VirtualTime(
         scheduler.runCurrent()
     }
 
-    internal fun end() {
-        try {
-            open.asReversed().forEach { it.close() }
-            scheduler.runCurrent()
-        } finally {
-            scope.cancel()
-        }
+    /** Closes everything, whatever fails on the way; the failures are returned, the first one first. */
+    internal fun end(): List<Throwable> {
+        val failures = open.asReversed().mapNotNull { runCatching { it.close() }.exceptionOrNull() }
+        val last = runCatching { scheduler.runCurrent() }.exceptionOrNull()
+        scope.cancel()
+        return failures + listOfNotNull(last)
     }
 }
 
@@ -104,10 +103,11 @@ internal fun virtualTest(
     val v = VirtualTime(sessions)
     H3Session.dispatcherForTest = v.sessionDispatcher
     try {
-        try {
-            v.test()
-        } finally {
-            v.end()
+        // the test's own failure comes first: what the end finds is a consequence of it more often than not
+        val failures = listOfNotNull(runCatching { v.test() }.exceptionOrNull()) + v.end()
+        failures.firstOrNull()?.let { first ->
+            failures.drop(1).forEach { if (it !== first) first.addSuppressed(it) }
+            throw first
         }
     } finally {
         H3Session.dispatcherForTest = null

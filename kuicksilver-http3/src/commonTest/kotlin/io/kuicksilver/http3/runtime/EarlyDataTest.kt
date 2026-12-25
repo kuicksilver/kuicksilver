@@ -185,7 +185,11 @@ class EarlyDataTest {
                 allowEarlyData = early
             }
 
-        fun post() = http3Request("POST", "server.test", "/order")
+        fun post(early: Boolean = false) =
+            http3Request("POST", "server.test", "/order") {
+                @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+                allowEarlyData = early
+            }
 
         override fun close() {
             scope.cancel()
@@ -1398,8 +1402,8 @@ class EarlyDataTest {
         }
 
     /**
-     * RFC 8470 section 3: clients "MUST NOT send unsafe methods (or methods whose safety is not known) in early data". The
-     * server's flight is held until the server answered a safe request the client made after the POST: the POST had its
+     * RFC 8470 section 3: clients "MUST NOT send unsafe methods (or methods whose safety is not known) in early data", also
+     * when the application allowed early data for the request, as here. The server's flight is held until the server answered a safe request the client made after the POST: the POST had its
      * chance to go out in 0-RTT and waits. The server's own gate would hide a POST that did ([Fixture.heldEarly] counts it).
      */
     @Test fun unsafeRequestWaitsForHandshakeOnTheClient(): Unit =
@@ -1414,7 +1418,7 @@ class EarlyDataTest {
                     val c = f.client.connectEarly(f.server.localAddress, H3Fixtures.client())
                     assertTrue(!c.quic.isHandshakeComplete, "connectEarly returned before the handshake")
                     // the session takes both in this order: each starts on the session's dispatcher
-                    val post = async(start = CoroutineStart.UNDISPATCHED) { c.request(f.post()) }
+                    val post = async(start = CoroutineStart.UNDISPATCHED) { c.request(f.post(early = true)) }
                     val get = async(start = CoroutineStart.UNDISPATCHED) { c.request(f.get(early = true)) }
                     awaitCondition("the server answering the GET in 0-RTT", 15.seconds) {
                         f.last?.let { it.method == "GET" && it.early } ==
