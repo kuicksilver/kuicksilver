@@ -103,7 +103,7 @@ internal suspend fun EndpointLoop.receivePreferred(p: DatagramIo) {
                     batch.ecn(i),
                     now,
                     PREFERRED_SOCKET,
-                    batch.localAddress(i),
+                    batch.localAddress(i) ?: p.localAddress, // bound to the address itself, so this is where it arrived
                 )
             }
             drainPacketTooBig(p, PREFERRED_SOCKET, now)

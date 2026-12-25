@@ -281,6 +281,7 @@ internal class ConnectionRuntime(
             }
         }
         if (!changed) return
+        if (openedOn == null) openedOn = active.local
         val n = minOf(all.size, shownIds.size)
         shownLocalsKnown = 0
         for (i in 0 until n) {
@@ -314,7 +315,7 @@ internal class ConnectionRuntime(
         val localSeq = core.localCidSeqOn(p)
         val localCid = core.localCidBySeq(localSeq)
         val remoteCid = core.remoteCidOn(p)
-        val local = p.local ?: pathList.firstOrNull { it.id == p.id }?.localAddress ?: loop.localAddress
+        val local = p.local ?: pathList.firstOrNull { it.id == p.id }?.localAddress ?: localOf(p)
         return io.kuicksilver.quic.PathInfo(
             p.id,
             local,
@@ -387,9 +388,20 @@ internal class ConnectionRuntime(
     private fun pathRuntime(id: PathId): PathRuntime =
         pathList.firstOrNull {
             it.id == id
-        } ?: PathRuntime(this, loop, id, loop.localAddress, null, lastRemote(id)).also {
+        } ?: PathRuntime(this, loop, id, localOf(core.paths.byId(id)), null, lastRemote(id)).also {
             pathList = pathList + it
-        } // a path the peer moved to (server side) shares the endpoint's socket
+        } // a path the peer moved to (server side) is on one of the endpoint's sockets, the preferred address's too
+
+    /** Our address on [p]: the one its datagrams reached where the socket tells, else the address of its socket. */
+    private fun localOf(p: io.kuicksilver.quic.core.Path?): InetSocketAddress =
+        p?.local ?: p?.let { loop.ioOf(this, it) }?.localAddress ?: loop.localAddress
+
+    /** The first address of ours the peer is known to have reached: still this host's once the connection moved to another path. */
+    @Volatile internal var openedOn: InetSocketAddress? = null
+        private set
+
+    /** The address the endpoint is bound to, whatever path this connection is on. */
+    internal val endpointAddress: InetSocketAddress get() = loop.localAddress
 
     override suspend fun addPath(io: DatagramIo): QuicPath = adoptPath(io)
 

@@ -5,16 +5,20 @@ package io.kuicksilver.quic.api
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.MemoryNetwork
 import io.kuicksilver.quic.PacketBatch
+import io.kuicksilver.quic.PreferredAddress
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.quic.activePath
+import io.kuicksilver.quic.ownAddresses
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -24,10 +28,11 @@ import kotlin.concurrent.Volatile
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /** The local address a server's connection shows for its paths ([io.kuicksilver.quic.PathInfo.localAddress] and its siblings). */
-@OptIn(ExperimentalKuicksilverApi::class)
+@OptIn(ExperimentalKuicksilverApi::class, InternalKuicksilverApi::class)
 class LocalAddressTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -111,4 +116,34 @@ class LocalAddressTest {
             }
         }
     }
+
+    /**
+     * RFC 9000 section 9.6: once the client moved to the preferred address the active path is on that one, with a socket that tells
+     * destinations and with one that does not, and a proxy that refuses this host's own addresses (RFC 9298 section 7) sees both.
+     */
+    @Test fun aPathOnThePreferredAddressShowsThatAddress() = movesToThePreferredAddress(null)
+
+    @Test fun aPathOnThePreferredAddressDoesNotInheritTheReportedAddress() =
+        movesToThePreferredAddress(
+            InetSocketAddress("192.0.2.10", 2222),
+        )
+
+    private fun movesToThePreferredAddress(vip: InetSocketAddress?) {
+        val preferred = InetSocketAddress("10.0.0.3", 4433)
+        connected(
+            { net, at -> if (at == preferred) net.open(at) else Reporting(net.open(at)).also { it.reached = vip } },
+            { preferredAddress = PreferredAddress(preferred, null) },
+        ) { _, s, _ ->
+            while (shown(s) != preferred) yield()
+            while (s.activePath?.localAddress != preferred) yield()
+            assertEquals(preferred, s.ownAddresses.first(), "the active path's first")
+            assertTrue(serverAt in s.ownAddresses, "the endpoint is still bound to its own address: ${s.ownAddresses}")
+            if (vip != null) assertTrue(vip in s.ownAddresses, "nor did it lose the one the connection was opened on")
+            assertEquals(s.ownAddresses.toSet().size, s.ownAddresses.size)
+        }
+    }
+
+    /** One address, named by the path, its list entry and the endpoint alike, is there once. */
+    @Test fun ownAddressesNameTheEndpointsAddressOnce() =
+        connected({ net, at -> net.open(at) }) { _, s, _ -> assertEquals(listOf(serverAt), s.ownAddresses) }
 }

@@ -524,8 +524,9 @@ private fun ConnectionCore.admitNewPath(
     gate.path = p
     gate.active = paths.active
     if (!readmitted) pathAdmittedForTest?.invoke(p) // a path made again for the same packet is no new path of the budget
-    // a new client address: our end is the address its datagram reached; one the socket could not tell keeps the current source
-    p.local = serverLocal(receiver.local) ?: paths.active.local
+    // a new client address: our end is the address its datagram reached; one the socket could not tell keeps the current source, but
+    // never on another socket: the preferred address's (section 9.6) is not the address the connection was opened on
+    p.local = serverLocal(receiver.local) ?: if (socket == paths.active.socket) paths.active.local else null
     p.amplification.onReceived(datagramBytes)
     if (datagramBytes > 0) receiver.markDatagramCredited()
     p.opened = false

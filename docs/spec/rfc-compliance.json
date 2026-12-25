@@ -3908,6 +3908,18 @@
        ]
       },
       {
+       "name": "LocalAddressTest.aPathOnThePreferredAddressShowsThatAddress",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/LocalAddressTest.kt"
+       ]
+      },
+      {
+       "name": "LocalAddressTest.aPathOnThePreferredAddressDoesNotInheritTheReportedAddress",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/LocalAddressTest.kt"
+       ]
+      },
+      {
        "name": "EndpointCoreTest.statelessAnswerLeavesFromTheLocalAddress",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/EndpointCoreTest.kt"

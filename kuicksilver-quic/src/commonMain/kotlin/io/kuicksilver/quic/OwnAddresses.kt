@@ -8,17 +8,27 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 
 /**
  * This host's addresses a connection shows: the address the peer reached on its current path (on a wildcard bind, the
- * one the accelerated socket reported; RFC 9000 section 9) and the socket's own when it is bound to a specific address.
- * A wildcard address is left out. Read off the endpoint loop, as a hint: the path may change right after.
+ * one the accelerated socket reported; RFC 9000 section 9; after a move to the server's preferred address, that one), those of
+ * its other paths, the one it was opened on and the endpoint's own when it is bound to a specific address. A wildcard address is left out, and each
+ * address is there once. Read off the endpoint loop, as a hint: the path may change right after.
  */
 @InternalKuicksilverApi
 @OptIn(ExperimentalKuicksilverApi::class)
 public val QuicConnection.ownAddresses: List<InetSocketAddress>
     get() {
-        val out = ArrayList<InetSocketAddress>(2)
-        runCatching { core.paths.active.local }.getOrNull()?.let { out += it }
-        paths.firstOrNull()?.localAddress?.let { a -> if (!isWildcard(a)) out += a }
-        return out
+        val out = LinkedHashSet<InetSocketAddress>(4)
+
+        fun add(a: InetSocketAddress?) {
+            if (a != null && !isWildcard(a)) out += a
+        }
+        add(runCatching { core.paths.active.local }.getOrNull())
+        for (p in info?.paths.orEmpty()) add(p.localAddress)
+        for (p in paths) add(p.localAddress)
+        (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.let {
+            add(it.openedOn)
+            add(it.endpointAddress)
+        }
+        return out.toList()
     }
 
 private fun isWildcard(a: InetSocketAddress): Boolean {
