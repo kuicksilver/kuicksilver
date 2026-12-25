@@ -25,6 +25,7 @@ import io.kuicksilver.http3.Http3EarlyDataPolicy
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.network.engineSelector
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.IpFamily
 import io.kuicksilver.quic.ipLiteralOf
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsConnection
@@ -38,6 +39,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -341,6 +343,23 @@ class ServerProxyProtocolTest {
                     originOverH2(port, header, listOf("early-data" to "1"))
                 }
                 assertEquals(List(6) { "192.0.2.1" } + List(2) { "127.0.0.1" }, seen.value, "HTTP/1.1, HTTP/2, for each header")
+            } finally {
+                server.stopSuspend(0, 1000)
+            }
+        }
+
+    /** `Alt-Svc` is left out for a client of the family HTTP/3 is not served to: the client's, not the proxy's. */
+    @Test fun altSvcFollowsTheFamilyOfTheClientTheHeaderNames() =
+        h3ServerTest {
+            val (server, port) = tlsServer(connector = { proxyProtocol { trust("127.0.0.1") } }) { reportOrigin() }
+            try {
+                server.engine.h3NoDfFamily[port] = IpFamily.V6
+
+                suspend fun offered(header: ByteArray) = "\r\nAlt-Svc: h3=" in viaProxy(port, header, tls = ServerFixtures.clientTls())
+                assertFalse(offered("PROXY TCP6 2001:db8::1 ::1 1 443\r\n".encodeToByteArray()), "an IPv6 client of an IPv4 proxy")
+                assertTrue(offered(v1), "an IPv4 client")
+                for ((_, header) in mappedHeaders) assertTrue(offered(header), "an IPv4 client in the mapped form")
+                assertTrue(offered("PROXY UNKNOWN\r\n".encodeToByteArray()), "no client named: the connection's peer")
             } finally {
                 server.stopSuspend(0, 1000)
             }

@@ -529,8 +529,9 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 val authorityCheck = AuthorityCheck(own, l.trustedGateway, sni)
                                 // RFC 7838 section 2.1: an alternative must serve the origin; a name whose answer lists ALPN without
                                 // h3 is refused over HTTP/3, so its connections advertise none (requests are for that name, 421 else)
-                                // no Alt-Svc for a client of the family whose HTTP/3 is not served (no DF for it: RFC 9000 section 14)
-                                val familyServed = h3NoDfFamily[port]?.let { it != peerFamily(remote) } ?: true
+                                // no Alt-Svc for a client of the family whose HTTP/3 is not served (no DF for it: RFC 9000 section
+                                // 14): the family the client used, which behind a PROXY protocol header is not the peer's
+                                val familyServed = h3NoDfFamily[port]?.let { it != peerFamily(clientAddress(remote, proxy)) } ?: true
                                 val altSvc =
                                     if (l.tls != null && configuration.http3.altSvc && h3ForName &&
                                         familyServed
