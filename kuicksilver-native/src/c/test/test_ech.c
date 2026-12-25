@@ -178,7 +178,7 @@ static blob keyset(int n, ...) {
 
 /* ksl_ech_keys_new + ksl_ctx_set_ech_keys: KSL_OK, or KSL_ERROR when the set does not read (keys_msg says why) or the context
    refuses it */
-static char keys_msg[256];
+static _Thread_local char keys_msg[256]; /* each thread that sets keys reads its own */
 static int set_keys(ksl_ctx *c, const uint8_t *framed, size_t len) {
     keys_msg[0] = 0;
     ksl_ech_keys *k = ksl_ech_keys_new(framed, len, keys_msg, sizeof keys_msg);
