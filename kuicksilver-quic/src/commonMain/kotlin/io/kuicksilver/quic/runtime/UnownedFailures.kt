@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.quic.runtime
 
+import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.emit
@@ -22,12 +23,22 @@ internal class UnownedFailures(
     private val logger by lazy(logger)
     private val taskLines = LineLimiter(EVERY, clock)
     private val handlerLines = LineLimiter(EVERY, clock)
+    private val closeLines = LineLimiter(EVERY, clock)
 
     /** The last resort of the protocol's own coroutines. */
     val lastResort = CoroutineExceptionHandler { _, e -> line("a protocol's task on a connection failed and was dropped: ", e, taskLines) }
 
     /** A completion handler the application attached threw [e]. Any thread; never throws. */
     fun handlerFailed(e: Throwable) = line(HANDLER_THREW.removePrefix(": "), handlerCause(e), handlerLines)
+
+    /** The close of [socket], which the protocol opened, threw [e]. Any thread; never throws. */
+    fun closeFailed(
+        socket: DatagramIo,
+        e: Throwable,
+    ) {
+        val kept = closeLines.take()
+        if (kept >= 0) logger.emit(LogLevel.Warn, e) { closeFailure(socket, kept) }
+    }
 
     private fun line(
         what: String,
@@ -48,6 +59,14 @@ internal class UnownedFailures(
         val shared = UnownedFailures({ KuicksilverLogger.Default }) { start.elapsedNow().inWholeNanoseconds }
     }
 }
+
+/** What a line says of [socket]'s failed close, and of the [kept] ones since the line before. */
+internal fun closeFailure(
+    socket: DatagramIo,
+    kept: Long,
+): String =
+    "closing the socket on ${runCatching { socket.localAddress }.getOrNull() ?: "an unknown address"} failed" +
+        if (kept > 0) " ($kept more since the last such line)" else ""
 
 /** How a line names an application's completion handler that threw, after what it says of the endpoint. */
 internal const val HANDLER_THREW =

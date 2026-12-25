@@ -807,6 +807,9 @@ internal class ServerRequestImpl(
 
     private val datagramChannel = if (hasDatagramSemantics(method, protocol)) session.datagrams.register(st.id) else null
 
+    /** The connection the request came on. */
+    internal val quic: io.kuicksilver.quic.QuicConnection get() = session.quic
+
     /** This host's addresses the request's connection shows ([io.kuicksilver.quic.ownAddresses]): a proxy refuses them as targets. */
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
     internal val connectionOwnAddresses: List<io.ktor.network.sockets.InetSocketAddress>

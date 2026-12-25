@@ -121,6 +121,7 @@ internal class EndpointLoop private constructor(
     // a limiter for each kind: an application's handler that fails often never keeps back the line of a failure of ours, nor the reverse
     private val uncaughtLines = LineLimiter(UNCAUGHT_LINE_EVERY) { now().nanos }
     private val handlerLines = LineLimiter(UNCAUGHT_LINE_EVERY) { now().nanos }
+    private val closeLines = LineLimiter(UNCAUGHT_LINE_EVERY) { now().nanos }
 
     /** [e] left a coroutine of the loop, or of a protocol on one of its connections: counted, and named in the log, one line per [UNCAUGHT_LINE_EVERY] at most. Any thread; never throws. */
     internal fun uncaught(e: Throwable) = dropped(": a task of the loop failed and was dropped: ", e, uncaughtLines)
@@ -437,9 +438,21 @@ internal class EndpointLoop private constructor(
      * goes no further: whatever the loop does next (the other sockets, the other connections, its timers) does not depend on it.
      */
     internal fun closeSocket(socket: DatagramIo) =
-        logged({ "closing the socket on ${runCatching { socket.localAddress }.getOrNull() ?: "an unknown address"} failed" }) {
+        try {
             socket.close()
+        } catch (e: Throwable) {
+            closeFailed(socket, e)
         }
+
+    /** Logs that [socket]'s close threw [e], one line per [UNCAUGHT_LINE_EVERY] at most: a peer decides when a protocol closes its sockets. Any thread; never throws. */
+    internal fun closeFailed(
+        socket: DatagramIo,
+        e: Throwable,
+    ) {
+        val kept = closeLines.take()
+        if (kept < 0) return
+        observer.logger.emit(LogLevel.Warn, e) { "endpoint ${io.localAddress} loop $index: ${closeFailure(socket, kept)}" }
+    }
 
     /**
      * Runs [step], one of several that must all happen; what it throws is logged under [what] and goes no further. For steps

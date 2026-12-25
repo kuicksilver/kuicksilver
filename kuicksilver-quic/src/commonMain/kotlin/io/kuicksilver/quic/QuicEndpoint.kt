@@ -411,6 +411,19 @@ public fun QuicConnection.reportHandlerFailure(e: Throwable) {
 }
 
 /**
+ * The close of [socket], one a protocol on [this] connection opened, threw [e]: a warning in the endpoint's log, as for a
+ * socket of its own, at most one line a minute; for null and connections of other implementations in
+ * [KuicksilverLogger.Default]. Any thread; never throws.
+ */
+@InternalKuicksilverApi
+public fun QuicConnection?.reportFailedClose(
+    socket: DatagramIo,
+    e: Throwable,
+) {
+    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.reportFailedClose(socket, e) ?: UnownedFailures.shared.closeFailed(socket, e)
+}
+
+/**
  * The last resort of a protocol's own coroutines on [this] connection: a failure no caller takes is counted in
  * [EndpointStats.uncaughtFailures] and logged by the endpoint, as one of its own coroutines. One object for every connection of
  * an endpoint's loop. For connections of other implementations it logs the failure to [KuicksilverLogger.Default].

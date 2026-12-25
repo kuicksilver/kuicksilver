@@ -212,6 +212,12 @@ internal class ConnectionRuntime(
     internal fun reportHandlerFailure(e: Throwable) = loop.handlerFailed(e)
 
     /** See the extension of this name in QuicEndpoint.kt. */
+    internal fun reportFailedClose(
+        socket: io.kuicksilver.quic.DatagramIo,
+        e: Throwable,
+    ) = loop.closeFailed(socket, e)
+
+    /** See the extension of this name in QuicEndpoint.kt. */
     internal val lastResort: kotlinx.coroutines.CoroutineExceptionHandler get() = loop.lastResort
 
     /** See [io.kuicksilver.quic.holdPeerStreamCredit]. */
