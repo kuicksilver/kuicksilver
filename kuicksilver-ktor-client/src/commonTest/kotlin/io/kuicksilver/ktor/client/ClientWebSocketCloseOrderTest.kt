@@ -430,10 +430,13 @@ class ClientWebSocketCloseOrderTest {
 
     /**
      * Over TLS, as `ClientWebSocketCloseTest.negative_anUnwrittenCloseIsBoundedByTheCloseWait` without: a server that reads
-     * nothing until the connection was released gets no Close once the close wait (200 ms) is over, and the TCP connection
-     * is reset (no close_notify, no FIN): what the session's writer had queued, encrypted or not, never leaves after the
-     * close wait. Before, the TLS session was dropped and the socket closed gracefully, which went on sending the queued
-     * records for up to 3 s and then a FIN.
+     * nothing until the connection was released gets no Close once the close wait (200 ms) is over. How the connection ends
+     * depends on whether its kernel still took what was encrypted by then, and close_notify behind it, within their bound
+     * (`H1Connection.endCutWebSocket`): the socket buffers are the system's, and a slow host has not filled them in 200 ms.
+     * If not, the TCP connection is reset (no close_notify, no FIN). If so, the frame is cut, then close_notify and a FIN
+     * (RFC 9846 section 6.1), no reset. Before, the TLS session was dropped and the socket closed gracefully, which went on
+     * sending the queued records for up to 3 s and then a FIN without close_notify: neither of the two. The kernel that is
+     * full for certain: [negative_nothingQueuedOverTlsLeavesOnceTheCutConnectionIsGivenBack].
      */
     @Test fun negative_anUnwrittenCloseOverTlsIsBoundedByTheCloseWait() =
         clientTest(UNWRITTEN_CLOSE_TEST_TIMEOUT) {
@@ -483,8 +486,13 @@ class ClientWebSocketCloseOrderTest {
                     }
                     out
                 }
-            assertEquals("reset", read.last(), "the TLS stream failed, it did not end: $read")
-            assertTrue("client RST" in ends && "client FIN" !in ends && "client close_notify" !in ends, "a reset only: $ends")
+            // the stream without a Close ended in order ("cut", or "end" between two frames), which only close_notify makes:
+            // without it the TLS stream fails ("reset")
+            if (read.last() == "reset") {
+                assertTrue("client RST" in ends && "client FIN" !in ends, "a reset only: $read $ends")
+            } else {
+                assertTrue("client FIN" in ends && "client RST" !in ends, "close_notify, then a FIN only: $read $ends")
+            }
         }
 
     /**
