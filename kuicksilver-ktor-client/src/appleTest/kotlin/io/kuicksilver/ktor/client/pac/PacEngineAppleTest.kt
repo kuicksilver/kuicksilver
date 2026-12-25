@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -49,6 +50,7 @@ import platform.posix.fopen
 import platform.posix.fputs
 import platform.posix.remove
 import kotlin.concurrent.AtomicInt
+import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -112,6 +114,7 @@ class PacEngineAppleTest {
         runBlocking {
             KslLoader.ensureLoaded()
             PacScripts.clearForTest()
+            PacRunner.onNetworkChanged() // what an earlier test's scripts did does not count here
             PacHost.setForTest(host)
         }
 
@@ -599,7 +602,7 @@ class PacEngineAppleTest {
                 host.release.complete(Unit)
                 assertEquals((1..n).map { "PROXY 10.0.0.9.h$it:1" }, lookups.awaitAll())
             }
-            assertEquals(0, PacRunner.abandonedThreads.value)
+            assertEquals(0, PacRunner.abandonedThreads)
         }
 
     /** A run is over its own limit, not over the shorter one a later run has left: that one waits for its turn. */
@@ -617,7 +620,7 @@ class PacEngineAppleTest {
                 now.first { it > 0 }
                 val second = async(Dispatchers.Default) { PacRunner.findProxy("ok", ok, "https://b/", "b", 5_000) }
                 PacRunner.queuedForTest.first { it == 1 || second.isCompleted }
-                assertEquals(0, PacRunner.abandonedThreads.value)
+                assertEquals(0, PacRunner.abandonedThreads)
                 host.release.complete(Unit)
                 assertEquals("DIRECT", first.await())
                 assertEquals("PROXY ok.test:1", second.await())
@@ -634,7 +637,7 @@ class PacEngineAppleTest {
                 gone.cancelAndJoin()
                 assertEquals("10.0.0.1", PacRunner.findProxy("dns", script, "https://b/", "b", 20_000))
             }
-            assertEquals(0, PacRunner.abandonedThreads.value)
+            assertEquals(0, PacRunner.abandonedThreads)
         }
 
     /**
@@ -672,7 +675,7 @@ class PacEngineAppleTest {
                 "var n = 0; function FindProxyForURL(url, host) { for (var i = 0; i < 100; i++) dnsResolve('r' + Math.random() + (n++) + '.test'); return 'DIRECT'; }"
             assertEquals("DIRECT", PacRunner.findProxy("random", random, "https://x.test/", "x.test", 60_000))
             assertEquals(PAC_MAX_DNS_LOOKUPS, host.resolveCalls.value - before)
-            assertEquals(0, PacRunner.abandonedThreads.value)
+            assertEquals(0, PacRunner.abandonedThreads)
         }
 
     /**
@@ -821,7 +824,7 @@ class PacEngineAppleTest {
                 "function FindProxyForURL(url, host) { " +
                     "return dnsResolve('slow.test') === null ? 'PROXY nodns.test:1' : 'DIRECT'; }"
             assertEquals("PROXY nodns.test:1", PacRunner.findProxy("slow", script, "https://x.test:443/", "x.test", 2_000))
-            assertEquals(0, PacRunner.abandonedThreads.value)
+            assertEquals(0, PacRunner.abandonedThreads)
         }
 
     /**
@@ -842,7 +845,7 @@ class PacEngineAppleTest {
                 assertEquals("DIRECT", a.await())
                 assertEquals("PROXY ok.test:1", b.await())
             }
-            assertEquals(0, PacRunner.abandonedThreads.value)
+            assertEquals(0, PacRunner.abandonedThreads)
         }
 
     /**
@@ -868,7 +871,7 @@ class PacEngineAppleTest {
                     go.complete(Unit)
                     assertEquals("PROXY ok.test:1", run.await())
                 }
-                assertEquals(0, PacRunner.abandonedThreads.value)
+                assertEquals(0, PacRunner.abandonedThreads)
             } finally {
                 go.complete(Unit)
             }
@@ -899,7 +902,7 @@ class PacEngineAppleTest {
                     assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test:443/", "x.test", 2_000))
                     assertTrue(!host.entered.isCompleted, "the script of the caller that gave up never ran")
                 }
-                assertEquals(0, PacRunner.abandonedThreads.value)
+                assertEquals(0, PacRunner.abandonedThreads)
             } finally {
                 go.complete(Unit)
             }
@@ -957,16 +960,16 @@ class PacEngineAppleTest {
         }
 
     /**
-     * A run that overruns gives no answer and its thread is abandoned; while [PacRunner.MAX_ABANDONED] are, no script
+     * A run that overruns gives no answer and its thread is abandoned; while [PacRunner.MAX_ABANDONED_PER_NETWORK] are, no script
      * runs; once they end, their threads go and scripts run again.
      */
     @Test fun negative_runawayScriptIsAbandonedAndPacRecovers() =
         runBlocking {
             assertNull(PacRunner.findProxy("block1", blocking, "https://x.test:443/", "x.test", 200))
-            assertEquals(1, PacRunner.abandonedThreads.value)
+            assertEquals(1, PacRunner.abandonedThreads)
             assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test:443/", "x.test", 2_000))
-            assertNull(PacRunner.findProxy("block2", blocking, "https://x.test:443/", "x.test", 200))
-            assertEquals(PacRunner.MAX_ABANDONED, PacRunner.abandonedThreads.value)
+            assertNull(PacRunner.findProxy("block2", "/* another */ $blocking", "https://x.test:443/", "x.test", 200))
+            assertEquals(PacRunner.MAX_ABANDONED_PER_NETWORK, PacRunner.abandonedThreads)
             assertNull(
                 withTimeout(10.seconds) {
                     PacRunner.findProxy("ok", ok, "https://x.test:443/", "x.test", 2_000)
@@ -991,13 +994,13 @@ class PacEngineAppleTest {
             withTimeout(10.seconds) { host.entered.await() } // the run is under way
             caller.cancel() // the caller gives up before the limit: no accounting
             caller.join()
-            assertEquals(0, PacRunner.abandonedThreads.value, "not overrun yet when the caller gave up")
+            assertEquals(0, PacRunner.abandonedThreads, "not overrun yet when the caller gave up")
             offset += 2_000 // the run is now past its limit
             assertEquals(
                 "PROXY ok.test:1",
                 withTimeout(10.seconds) { PacRunner.findProxy("ok", ok, "https://x.test:443/", "x.test", 1_000) },
             )
-            assertEquals(1, PacRunner.abandonedThreads.value)
+            assertEquals(1, PacRunner.abandonedThreads)
         }
 
     /**
@@ -1013,7 +1016,7 @@ class PacEngineAppleTest {
                 assertNull(a.await())
                 assertEquals(List(3) { "PROXY ok.test:1" }, queued.awaitAll())
             }
-            assertEquals(1, PacRunner.abandonedThreads.value)
+            assertEquals(1, PacRunner.abandonedThreads)
         }
 
     /** The same when the overrunning run's caller is gone, so nobody waits for that run any more. */
@@ -1027,7 +1030,7 @@ class PacEngineAppleTest {
                 a.cancelAndJoin()
                 assertEquals("PROXY ok.test:1", b.await())
             }
-            assertEquals(1, PacRunner.abandonedThreads.value)
+            assertEquals(1, PacRunner.abandonedThreads)
         }
 
     /** A lookup cancelled while it is queued behind an overrunning run leaves no run behind on either thread. */
@@ -1046,6 +1049,84 @@ class PacEngineAppleTest {
                 PacRunner.awaitNoneAbandoned()
                 assertEquals(0, host.resolveCalls.value)
             }
+        }
+
+    /** A script that overran is not run again on its network, under any key; other scripts are, and it is on the next one. */
+    @Test fun negative_aScriptThatOverranIsNotRunAgainOnItsNetwork() =
+        runBlocking {
+            assertNull(PacRunner.findProxy("a", blocking, "https://x.test/", "x.test", 200))
+            repeat(3) { assertNull(PacRunner.findProxy("b$it", blocking, "https://y.test/", "y.test", 200)) }
+            assertEquals(1, PacRunner.abandonedThreads, "one thread for the script, however often it is asked")
+            assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 2_000))
+            host.release.complete(Unit) // it would answer now
+            withTimeout(10.seconds) { PacRunner.awaitNoneAbandoned() }
+            assertNull(PacRunner.findProxy("a", blocking, "https://x.test/", "x.test", 2_000))
+            PacRunner.onNetworkChanged()
+            assertEquals("DIRECT", PacRunner.findProxy("a", blocking, "https://x.test/", "x.test", 2_000))
+        }
+
+    /** Threads given up on one network do not keep the next one's scripts from running; the total stays bounded. */
+    @Test fun negative_theNextNetworksScriptsRunAndTheTotalIsBounded() =
+        runBlocking {
+            for (network in 1..2) {
+                for (i in 1..2) assertNull(PacRunner.findProxy("k", "/* $network $i */ $blocking", "https://x.test/", "x.test", 200))
+                assertEquals(2 * network, PacRunner.abandonedThreads)
+                assertNull(PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 2_000), "no thread is left for network $network")
+                PacRunner.onNetworkChanged()
+                if (network == 1) assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 2_000))
+            }
+            repeat(3) {
+                assertNull(PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 2_000), "the total holds on every network")
+                PacRunner.onNetworkChanged()
+            }
+            assertEquals(PacRunner.MAX_ABANDONED, PacRunner.abandonedThreads)
+            host.release.complete(Unit)
+            withTimeout(10.seconds) { PacRunner.awaitNoneAbandoned() }
+            assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 2_000))
+        }
+
+    /** A run counts for the network it started on, also when it overruns after a change: its script may run on the new one. */
+    @Test fun negative_anOverrunCountsForTheNetworkItStartedOn() =
+        runBlocking {
+            val a = async(Dispatchers.Default) { PacRunner.findProxy("a", blocking, "https://x.test/", "x.test", 1_000) }
+            withTimeout(10.seconds) { host.entered.await() }
+            PacRunner.onNetworkChanged()
+            assertNull(a.await())
+            assertNull(PacRunner.findProxy("a", blocking, "https://x.test/", "x.test", 200))
+            assertEquals(2, PacRunner.abandonedThreads, "the script ran again: the overrun was the last network's")
+            assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 2_000))
+        }
+
+    /**
+     * Lookups cancelled at any point, scripts that overrun, wait for DNS, throw or are evicted, and network changes, all
+     * mixed: whatever the order, every thread given up is released in the end and scripts run on.
+     */
+    @Test fun negative_mixedLookupsLeaveNothingBehind() =
+        runBlocking {
+            val random = Random(12)
+            val scripts =
+                listOf(
+                    ok,
+                    "function FindProxyForURL(url, host) { return 'PROXY a' + dnsResolve(url.length + '.test') + '.test:1'; }",
+                    "var n = 0; function FindProxyForURL(u, h) { try { dnsResolve('c' + n++ + '.test'); } catch (e) {} return 'DIRECT'; }",
+                    "function FindProxyForURL(u, h) { var t = Date.now(); while (Date.now() - t < 20) {} return 'DIRECT'; }",
+                    "function FindProxyForURL(u, h) { var a = []; for (var i = 0; i < 2000; i++) a.push({ x: 'y' + i }); throw a[7].x; }",
+                )
+            repeat(60) { round ->
+                val lookups =
+                    List(6) {
+                        val script = scripts[random.nextInt(scripts.size)]
+                        val limit = if (random.nextInt(6) == 0) 5L else 60_000L
+                        val key = "m${random.nextInt(12)}"
+                        async(Dispatchers.Default) { PacRunner.findProxy(key, script, "https://x.test/", "x.test", limit) }
+                    }
+                if (round % 5 == 0) PacRunner.onNetworkChanged()
+                for (l in lookups) if (random.nextInt(3) == 0) l.cancel()
+                withTimeout(60.seconds) { lookups.joinAll() }
+            }
+            withTimeout(60.seconds) { PacRunner.awaitNoneAbandoned() }
+            PacRunner.onNetworkChanged()
+            assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 60_000))
         }
 
     /**
@@ -1136,7 +1217,7 @@ class PacEngineAppleTest {
         runBlocking {
             val script = "function f(n) { return f(n + 1) + 1; } function FindProxyForURL(url, host) { return 'PROXY a' + f(0) + ':1'; }"
             assertNull(PacRunner.findProxy("deep", script, "https://x.test/", "x.test", 2_000))
-            assertEquals(0, PacRunner.abandonedThreads.value)
+            assertEquals(0, PacRunner.abandonedThreads)
             assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 2_000))
         }
 
@@ -1150,7 +1231,7 @@ class PacEngineAppleTest {
         runBlocking {
             val script = "function FindProxyForURL(url, host) { var s = 'x'; while (true) s = s + s; }"
             assertNull(PacRunner.findProxy("bomb", script, "https://x.test/", "x.test", 2_000))
-            assertEquals(0, PacRunner.abandonedThreads.value)
+            assertEquals(0, PacRunner.abandonedThreads)
             assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 2_000))
         }
 
@@ -1162,7 +1243,7 @@ class PacEngineAppleTest {
         runBlocking {
             val spin = "function FindProxyForURL(url, host) { while (myIpAddressEx() === '') {} return 'DIRECT'; }"
             assertNull(PacRunner.findProxy("spin", spin, "https://x.test/", "x.test", 200))
-            assertEquals(1, PacRunner.abandonedThreads.value)
+            assertEquals(1, PacRunner.abandonedThreads)
             assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 2_000))
             host.release.complete(Unit)
             withTimeout(10.seconds) { PacRunner.awaitNoneAbandoned() }

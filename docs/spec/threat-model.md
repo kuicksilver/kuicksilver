@@ -550,7 +550,8 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   lookup; the runs share the 2 s; at most 64 threads hold `getaddrinfo` calls given up), a lookup with its download to
   5 s. JavaScriptCore's public API cannot interrupt a script, so a run that overruns gives no answer and its thread is
   abandoned, also when its caller gave up first; the next run, and those queued behind it, get a
-  new thread. While two threads are abandoned no script runs (lookups fall back to the next setting or a direct connection,
+  new thread. A script that overran is not run again until the network changes, and while two threads are
+  abandoned to scripts of the current network, or four in all, no script runs (lookups fall back to the next setting or a direct connection,
   with one warning); when an abandoned run ends its thread and contexts are released and scripts run again. A script is
   at most 1 MiB: a larger Content-Length is refused before the body, a body without one is read only up to the cap, a
   file only up to it. Scripts are fetched directly (never through a proxy) with the engine's TLS and the platform trust,
@@ -587,9 +588,10 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 - **Residual (accepted):** the engine uses JavaScriptCore's public API only; the execution time limit of
   `JSContextGroupSetExecutionTimeLimit` is declared in a private header and was left out for App Review. So a hostile
   script (a PAC URL an attacker controls, or, on a LAN, whoever answers WPAD's DHCP option or `wpad.<domain>`, which
-  needs no access to the device) can keep up to two threads busy at full CPU for as long as it runs, which for a script
-  that never ends is until the process exits, and while it holds two, PAC is off and lookups use the next setting or a
-  direct connection. The memory a script allocates is bounded only by JavaScriptCore itself, not by the engine (its
+  needs no access to the device) can keep a thread busy at full CPU for as long as it runs, which for a script that never
+  ends is until the process exits; the scripts of one network can hold two, and PAC is then off on it, those of several
+  networks four, and PAC is then off on every network until one ends or the process does: lookups use the next setting or
+  a direct connection. A script that was slow once, on a busy device say, is off until the network changes too. The memory a script allocates is bounded only by JavaScriptCore itself, not by the engine (its
   public API has no heap limit): a string that doubles stops at JavaScriptCore's string length limit (a test pins it),
   and deep recursion at its stack check, but a script that allocates without end (an array that grows) can grow the
   process for up to the run's 2 s and on, on its abandoned thread, until it ends or the system stops the process; only
@@ -615,6 +617,10 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   `.negative_aLookupQueuedBehindAnOverrunRunsOnTheNextThread`,
   `.negative_aLookupQueuedBehindARunWithoutACallerIsServed`,
   `.negative_aLookupCancelledInTheQueueNeverRuns`,
+  `.negative_aScriptThatOverranIsNotRunAgainOnItsNetwork`,
+  `.negative_theNextNetworksScriptsRunAndTheTotalIsBounded`,
+  `.negative_anOverrunCountsForTheNetworkItStartedOn`,
+  `.negative_mixedLookupsLeaveNothingBehind`,
   `.negative_aScriptThatCatchesTheDnsInterruptionGetsTheAnswer`,
   `pac.PacUtilsAppleTest.negative_anIpv6LiteralIsNoHostName` (macOS);
   `ClientDnsTest.negative_aNetworkChangeForgetsTheNameLookupsBeforeTheProxyScripts`,

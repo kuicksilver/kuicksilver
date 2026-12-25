@@ -1784,7 +1784,9 @@ the PAC utility functions and the script, and its `FindProxyForURL` call; prepar
 lookups' scripts run meanwhile), 20 distinct names per lookup in total (as Chrome;
 a name looked up by both `dnsResolve` and `dnsResolveEx` counts twice; a name with a NUL resolves to nothing),
 an answer of at most 64 KiB of ASCII without a NUL, a script of at most 1 MiB; an answer entry it cannot read is skipped,
-and an answer with none left counts as a failed script. JavaScriptCore's public API has no memory limit: a script that
+and an answer with none left counts as a failed script. A script that ran longer than its limit is not run
+again until the engine sees a network change, and after two such scripts on one network, or four in all that still run, none is: a
+failed script each time (the next setting, else direct). JavaScriptCore's public API has no memory limit: a script that
 allocates without end is stopped only by the time limit (its thread is given up, threat model 3.20.3).
 
 `ProxyResolvers.Environment` reads the variables as curl does: `https_proxy`/`HTTPS_PROXY` for `https` and `wss`,

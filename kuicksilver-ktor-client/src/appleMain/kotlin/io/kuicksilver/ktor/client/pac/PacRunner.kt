@@ -42,17 +42,26 @@ import kotlin.time.Duration.Companion.milliseconds
  * and the size cap bounds it). A slow preparation is so never taken for an overrun: it keeps the thread busy until it
  * ends, and each lookup queued behind it is bounded only by its caller's own overall limit (5 s, [evaluatePac]).
  * JavaScriptCore's public API cannot interrupt a script, so a run that overruns its limit gives no
- * answer and its thread is abandoned to it: the next run, and those queued behind it, get a new thread and new contexts. While [MAX_ABANDONED]
- * threads are abandoned no script runs (lookups give no answer, so the next setting or a direct connection); when an
- * abandoned run ends its thread and contexts are released and scripts run again. A hostile script can so hold at most
- * [MAX_ABANDONED] threads at a time.
+ * answer and its thread is abandoned to it: the next run, and those queued behind it, get a new thread and new contexts. A script that overran is not
+ * run again on the network it did so on (each lookup would cost one more thread), and once [MAX_ABANDONED_PER_NETWORK]
+ * threads are abandoned on a network no script runs there: lookups give no answer, so the next setting or a direct
+ * connection. A network change starts anew, as the next network's scripts are others, up to [MAX_ABANDONED] threads in
+ * all; at that total no script runs on any network until an abandoned run ends, whose thread and contexts are then
+ * released. Hostile scripts can so hold at most [MAX_ABANDONED] threads at a time.
  */
 internal object PacRunner {
     const val MAX_CONTEXTS: Int = 8
-    const val MAX_ABANDONED: Int = 2
 
-    /** A run under way, over its limit [until]. */
+    /** The most threads given up to scripts of one network before no script runs on it. */
+    const val MAX_ABANDONED_PER_NETWORK: Int = 2
+
+    /** The most threads given up in all, whatever the number of network changes. */
+    const val MAX_ABANDONED: Int = 4
+
+    /** A run under way of [script], started on [network] ([PacRunner.network]), over its limit after [until]. */
     private class Running(
+        val script: String,
+        val network: Long,
         val until: Long,
     )
 
@@ -143,7 +152,13 @@ internal object PacRunner {
 
     private val lock = Mutex()
     private var worker: Worker? = null
-    private val abandonedCount = MutableStateFlow(0)
+
+    /** The threads abandoned now, each by the network of the run it is given up to. */
+    private val abandoned = MutableStateFlow<List<Long>>(emptyList())
+
+    /** The scripts that overran on the network [overranOn], the latest [MAX_CONTEXTS]; under [lock]. */
+    private val overran = LinkedHashSet<String>()
+    private var overranOn = 0L
     private val clock = monotonicMillis()
 
     /** Tests: replaces the clock reading; null for the real one. */
@@ -160,7 +175,7 @@ internal object PacRunner {
     val queuedForTest: StateFlow<Int> get() = queued
 
     /** Threads now abandoned to runs that overran their limit (tests). */
-    val abandonedThreads: StateFlow<Int> get() = abandonedCount
+    val abandonedThreads: Int get() = abandoned.value.size
 
     /**
      * `FindProxyForURL([url], [host])` of [script] (cached under [key]), or null when the script throws, answers no string,
@@ -212,8 +227,8 @@ internal object PacRunner {
             val (w, call) =
                 lock.withLock {
                     // a run that overran while its caller was cancelled is found here, if not by then ([watch])
-                    worker?.let { cur -> if (cur.running.load()?.let { now() > it.until } == true) abandon(cur) }
-                    if (abandonedCount.value >= MAX_ABANDONED) return null
+                    worker?.let { cur -> cur.running.load()?.let { if (now() > it.until) abandon(cur, it) } }
+                    if (!mayRun(script)) return null
                     val w = worker ?: Worker(newSingleThreadContext("kuicksilver-pac")).also { worker = it }
                     w to start(w, started, key, script, url, host, answers, limitMillis)
                 }
@@ -265,7 +280,7 @@ internal object PacRunner {
             val source = runCatching { w.prepare(key, script) }
             try {
                 val at = now()
-                val running = Running(at + limitMillis)
+                val running = Running(script, network.load(), at + limitMillis)
                 w.running.store(running)
                 try {
                     if (!started.complete(running)) return@async null // its caller gave up while the text was prepared
@@ -299,34 +314,54 @@ internal object PacRunner {
     ) {
         if (call.isCompleted) return
         if (now() >= run.until) {
-            withContext(NonCancellable) { lock.withLock { abandon(w) } }
+            withContext(NonCancellable) { lock.withLock { abandon(w, run) } }
             return
         }
         GlobalScope.launch {
             withTimeoutOrNull((run.until - now()).milliseconds) { call.join() }
-            lock.withLock { if (w.running.load() === run && now() >= run.until) abandon(w) }
+            lock.withLock { if (w.running.load() === run && now() >= run.until) abandon(w, run) }
         }
     }
 
-    /** Gives [w]'s thread up to the run on it; under [lock]. When that run ends the thread and its contexts go. */
-    private fun abandon(w: Worker) {
+    /** Whether [script] may run on the network of now; under [lock]. */
+    private fun mayRun(script: String): Boolean {
+        val on = network.load()
+        val given = abandoned.value
+        if (given.size >= MAX_ABANDONED || given.count { it == on } >= MAX_ABANDONED_PER_NETWORK) return false
+        return on != overranOn || script !in overran
+    }
+
+    /**
+     * Gives [w]'s thread up to [run], which is on it over its limit, and keeps its script from running again on its
+     * network; under [lock]. When that run ends the thread and its contexts go.
+     */
+    private fun abandon(
+        w: Worker,
+        run: Running,
+    ) {
+        if (run.network == network.load()) {
+            if (overranOn != run.network) overran.clear()
+            overranOn = run.network
+            overran += run.script
+            if (overran.size > MAX_CONTEXTS) overran.remove(overran.first())
+        }
         if (worker !== w) return
         worker = null
-        abandonedCount.update { it + 1 }
+        abandoned.update { it + run.network }
         w.givenUp.complete(Unit)
         GlobalScope
             .launch(w.dispatcher) {
                 // behind the overrunning run, and the ones queued then (which their lookups took back): the last on the thread
                 w.releaseContexts()
             }.invokeOnCompletion {
-                abandonedCount.update { it - 1 }
+                abandoned.update { it - run.network }
                 GlobalScope.launch(Dispatchers.Default) { w.dispatcher.close() }
             }
     }
 
     /** Tests: wait until no thread is abandoned. */
     suspend fun awaitNoneAbandoned() {
-        abandonedCount.first { it == 0 }
+        abandoned.first { it.isEmpty() }
     }
 }
 
