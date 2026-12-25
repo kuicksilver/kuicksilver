@@ -480,8 +480,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   out of the handshake's. `connect` and `connectEarly` end with `ConnectionLost.Timeout`; they waited as long as the
   verifier did.
 - `AsyncQlogSink`: a `delegate` that throws a `CancellationException` ends the trace of its connection only, as with any
-  other exception, and a `dispatcher` the application closed ends the sink: open traces are closed, `open` returns null,
-  nothing queues any more and `flush` returns. The writer stopped for good, while records queued and `flush` waited.
+  other exception, and a `dispatcher` the application closed ends the sink: open traces are closed, `flush` returns after
+  that, `open` returns null and nothing queues any more. The writer stopped for good, while records queued and `flush`
+  waited.
 - QUIC-LB: `updateLoadBalancer` sends the new connection IDs at once also on connections without traffic of their own, on
   every loop of a group, and when its caller is cancelled after the change (draft-ietf-quic-load-balancers-21 section
   3.1). They waited for the connection's next packet or timer; a loop that was busy for longer than 5 s, for its next
