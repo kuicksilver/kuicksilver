@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+@file:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 
 package io.kuicksilver.http3.runtime
 
@@ -496,44 +496,45 @@ class CapsuleStreamTest {
      * What a peer that reads nothing lets `send` accept is bounded, and resetting the stream ends a writer it holds:
      * the pending sends fail and close() fails instead of waiting.
      *
-     * The bound is the sum of fixed limits: the capsule queue (32 x 60 KB), the HTTP/3 writer's channel (about 2 MiB of
-     * ktor buffering, plus one batch of the queue), `QuicConfig.maxSendBuffer` (4 MiB), and on the peer its stream
-     * window (512 KiB, at most `maxStreamWindow` = 6 MiB once tuned) plus what its HTTP/3 layer holds unread (144 KiB):
-     * under 17 MB, measured below 10 MB on the JVM and macOS, with and without CPU load. The sender offers 30 MB, so
-     * on a bounded build it cannot finish, whatever the timing. It starts UNDISPATCHED: a send queue that never
-     * suspends would let every send return before `launch` does, and the test fails then. The reset follows an event
-     * (the queue is full, which needs nothing from the peer), and the deadlines below only guard liveness.
+     * The bound is the sum of fixed limits: the capsule queue (32 x 60 KB), one more batch of it that the writer took, the
+     * HTTP/3 writer's channel (about 2 MiB of ktor buffering), and on the peer its stream window (512 KiB, at most
+     * `maxStreamWindow` = 6 MiB once tuned) plus what its HTTP/3 layer holds unread (144 KiB): under 12.5 MB. The transport
+     * takes no byte beyond that window (`QuicConfig.maxSendBuffer` is larger). The sender offers 30 MB. In virtual time: it
+     * is looked at once everything below it stands still, so each of those buffers took all it takes, and a buffer without a
+     * limit would have taken the rest.
      */
     @Test fun negative_capsuleSendsBoundedWhenPeerReadsNothing() =
-        h3Test {
-            H3Pair.open(serverSettings = connectOn).useScoped { p ->
-                launch { p.server.acceptRequest().acceptConnect() } // never reads
-                val c = p.client.connect(connectReq(), "test-capsules").useCapsuleProtocol(known)
-                val size = 60_000 + 4L // value plus the type and length varints
-                val offered = 500 * size // 30 MB
-                val bound = 20L shl 20 // 20 MiB, above the sum of the limits
-                val accepted = MutableStateFlow(0L)
-                var outcome: Result<Unit>? = null
-                val sender =
-                    launch(start = CoroutineStart.UNDISPATCHED) {
-                        outcome =
-                            runCatching {
-                                repeat(500) {
-                                    c.send(Capsule(WT_TYPE, ByteArray(60_000)))
-                                    accepted.value += size
-                                }
-                            }
+        virtualTest {
+            val p = h3Pair(serverSettings = connectOn)
+            scope.async { p.server.acceptRequest().acceptConnect() } // never reads
+            val c = now { p.client.connect(connectReq(), "test-capsules").useCapsuleProtocol(known) }
+            val size = 60_000 + 4L // value plus the type and length varints
+            val offered = 500 * size // 30 MB
+            val bound = 12_500_000L
+            var accepted = 0L
+            val sender =
+                scope.async {
+                    runCatching {
+                        repeat(500) {
+                            c.send(Capsule(WT_TYPE, ByteArray(60_000)))
+                            accepted += size
+                        }
                     }
-                assertTrue(sender.isActive, "all ${accepted.value} bytes were accepted without a single send suspending")
-                val queueFull = known.sendQueue * size
-                withTimeoutOrNull(10.seconds) { accepted.first { it >= queueFull } }
-                    ?: fail("the capsule queue never filled: ${accepted.value} bytes accepted")
-                c.stream.reset(Http3ErrorCode.REQUEST_CANCELLED)
-                withTimeoutOrNull(10.seconds) { sender.join() } ?: fail("a send stayed suspended after the stream was reset")
-                assertTrue(outcome!!.isFailure, "the sender finished all $offered bytes though the peer read nothing")
-                assertTrue(accepted.value <= bound, "${accepted.value} bytes accepted, above the bound of $bound")
-                assertFails("close() succeeded after the reset") { withTimeout(10.seconds) { c.close() } }
-            }
+                }
+            pass(10.seconds)
+            assertTrue(sender.isActive, "the sender ended with $accepted of $offered bytes accepted though the peer read nothing")
+            val stalled = accepted
+            pass(20.seconds)
+            assertEquals(stalled, accepted, "nothing below the sender moves any more")
+            assertTrue(stalled > known.sendQueue * size, "more than the capsule queue is full: $stalled bytes accepted")
+            assertTrue(stalled <= bound, "$stalled bytes accepted, above the bound of $bound")
+            assertTrue(sender.isActive, "the sender still waits")
+            c.stream.reset(Http3ErrorCode.REQUEST_CANCELLED)
+            pass(1.seconds)
+            assertTrue(sender.isCompleted, "a send stayed suspended after the stream was reset")
+            assertTrue(sender.getCompleted().isFailure, "the sender finished all $offered bytes though the peer read nothing")
+            assertTrue(accepted <= bound, "$accepted bytes accepted once the stream was reset, above the bound of $bound")
+            assertFails("close() succeeded after the reset") { now { c.close() } }
         }
 
     /** A capsule stream the server accepted from a raw client that has read the 200 and gives [window] bytes of credit. */
