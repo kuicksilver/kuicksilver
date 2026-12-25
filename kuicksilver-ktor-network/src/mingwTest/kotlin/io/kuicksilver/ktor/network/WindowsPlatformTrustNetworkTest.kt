@@ -39,7 +39,7 @@ class WindowsPlatformTrustNetworkTest {
 
     private fun enabled(test: String): Boolean =
         (getenv("KUICKSILVER_NETWORK_TESTS")?.toKString() == "1").also {
-            if (!it) println("NOT RUN: WindowsPlatformTrustNetworkTest.$test needs the Internet and KUICKSILVER_NETWORK_TESTS=1")
+            if (!it) println("SKIPPED: WindowsPlatformTrustNetworkTest.$test needs the Internet and KUICKSILVER_NETWORK_TESTS=1")
         }
 
     private fun handshake(host: String) =

@@ -60,11 +60,15 @@ class WindowsTrustTest {
         val results = roots.map { it to judged(it) }
         val (root, accepted) =
             assertNotNull(
-                results.firstOrNull { it.second is VerifyResult.Accepted },
-                "none of the ${roots.size} roots of the Windows store is accepted: ${results.map { reasonOf(it.second) }.toSet()}",
+                // one that is its own chain: a root cross-signed by another of the store may be judged through that one
+                results.firstOrNull { (it.second as? VerifyResult.Accepted)?.validatedChain?.size == 1 },
+                "none of the ${roots.size} roots of the Windows store is accepted: ${results.map { outcome(it.second) }.toSet()}",
             )
         assertEquals(listOf(root.spkiSha256), (accepted as VerifyResult.Accepted).validatedChain.map { it.spkiSha256 })
     }
+
+    private fun outcome(r: VerifyResult): String =
+        if (r is VerifyResult.Accepted) "accepted, a chain of ${r.validatedChain.size}" else reasonOf(r).toString()
 
     /** The certificates of the system store `ROOT`, as this user sees it. */
     private fun windowsRoots(): List<Certificate> {
