@@ -135,10 +135,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>260 controls in 67 test classes</summary>
+<details><summary>261 controls in 67 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
-- `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
+- `AppleTrustAsyncTest`: `negative_anEvaluationThatThrowsIsARejection`, `negative_pinsNeverReplaceThePlatformBase`
 - `BlockingTrustManagerJvmTest`: `negative_aCancelledCallerDoesNotWaitForTheTrustManager`
 - `CertificatePemTest`: `negative_certificateWithBytesAfterItFailsOnItsFields`, `negative_parsePemRejectsBytesAfterTheCertificate`
 - `ChainSecurityLevelTest`: `negative_chainTooLongIsUnknownIssuerWithItsAlert`, `negative_platformPathWithGenericAlertsSendsHandshakeFailure`
