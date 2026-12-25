@@ -427,7 +427,7 @@ internal class KuicksilverEngine(
     internal val cleanup: Job
 
     /** Closes expired idle connections of both pools and prunes their bookkeeping; cancelled by [close]. */
-    private val reaper: Job = engineScope.launch(CoroutineName("kuicksilver-pool-reaper")) { reapIdleConnections(h1, h3, config) }
+    private val reaper: Job = engineScope.launch(CoroutineName("kuicksilver-pool-reaper")) { reapIdleConnections(h1, h3, config, events.logger) }
 
     /**
      * Serializes [checkNetwork]'s update of the network and its clears; declared before the network follower, which

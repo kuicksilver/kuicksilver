@@ -3320,6 +3320,9 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsTest.n
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsTest.oneStarIsExactlyOneLabel
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsTest.textPinsAreOkHttpsForm
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsTest.twoStarsAreAnyNumberOfLabelsNoneIncluded
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.IdleReaperTest.aForeignCancellationAndAFailingLoggerDoNotEndIt
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.IdleReaperTest.aPassThatThrowsEndsNeitherLaterPassesNorTheOtherPool
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.IdleReaperTest.cancelledInsideAPassItEnds
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.aBlockThatEndsDuringAHoldIsNoTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.aBodyThatKeepsMovingNeverTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.aHoldOutlastsTheTransportsProgress
