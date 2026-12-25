@@ -15,7 +15,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.discard
-import io.ktor.utils.io.readByte
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
@@ -27,6 +27,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.BeforeTest
@@ -40,7 +41,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Two uploads on one HTTP/3 connection over a slow uplink: the second waits for its turn behind the first (RFC 9218
  * section 10: stream order within an urgency), which is no inactivity for its socket timeout. The first lasts as long as
- * the test needs: until the second's timeout ran out a few times (the pool asks its stream's progress each time).
+ * the test needs: until the second's timeout ran out a few times (the pool asks its stream's progress each time). The
+ * second starts once the first is [BACKLOG] ahead of the uplink: with nothing of the first left to send, it would go out
+ * at once and wait for nothing.
  */
 @OptIn(ExperimentalKuicksilverApi::class, ExperimentalAtomicApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
 class ClientH3ParallelUploadTest {
@@ -53,13 +56,27 @@ class ClientH3ParallelUploadTest {
         override fun pacingRate(smoothedRtt: Duration): Long = minOf(RATE, cc.pacingRate(smoothedRtt))
     }
 
+    /** How far the first body is ahead of what the server read of it. */
+    private class Lead {
+        val arrived = AtomicLong(0)
+
+        /** The body was [BACKLOG] ahead. */
+        val reached = CompletableDeferred<Unit>()
+    }
+
     /** A body that goes on until [done]. */
     private class Endless(
+        private val lead: Lead,
         private val done: () -> Boolean,
     ) : OutgoingContent.WriteChannelContent() {
         override suspend fun writeTo(channel: ByteWriteChannel) {
             val piece = ByteArray(16_384)
-            while (!done()) channel.writeFully(piece)
+            var written = 0L
+            while (!done()) {
+                channel.writeFully(piece)
+                written += piece.size
+                if (written - lead.arrived.load() >= BACKLOG) lead.reached.complete(Unit)
+            }
         }
     }
 
@@ -68,20 +85,19 @@ class ClientH3ParallelUploadTest {
         val client: HttpClient,
         val url: String,
         val ios: FaultyIos,
-        /** The first body's first byte reached the server. */
-        val firstArrived: CompletableDeferred<Unit>,
+        val lead: Lead,
         /** How often a timeout asked for its stream's progress: once per request at its start, then as each period ends. */
         val asked: AtomicInt,
         /** The second's timeout ran out twice. */
         val waited: CompletableDeferred<Unit>,
     ) : CoroutineScope by scope {
-        fun first(done: () -> Boolean) = async { runCatching { client.post("$url/first") { setBody(Endless(done)) } } }
+        fun first(done: () -> Boolean) = async { runCatching { client.post("$url/first") { setBody(Endless(lead, done)) } } }
 
         fun second(size: Int) = async { runCatching { client.post("$url/second") { setBody(ByteArray(size)) } } }
     }
 
     private suspend fun uploads(test: suspend Uploads.() -> Unit) {
-        val firstArrived = CompletableDeferred<Unit>()
+        val lead = Lead()
         val (server, port) =
             testServer(configure = {
                 http3 {
@@ -99,9 +115,12 @@ class ClientH3ParallelUploadTest {
                 routing {
                     post("/first") {
                         val body = call.receiveChannel()
-                        body.readByte()
-                        firstArrived.complete(Unit)
-                        body.discard()
+                        val piece = ByteArray(16_384)
+                        while (true) {
+                            val n = body.readAvailable(piece, 0, piece.size)
+                            if (n < 0) break
+                            lead.arrived.addAndFetch(n.toLong())
+                        }
                         call.respondText("first")
                     }
                     post("/second") {
@@ -120,7 +139,7 @@ class ClientH3ParallelUploadTest {
                 val asked = AtomicInt(0)
                 val waited = CompletableDeferred<Unit>()
                 (c.engine as KuicksilverEngine).h3.progressAskedForTest = { if (asked.incrementAndFetch() == 4) waited.complete(Unit) }
-                coroutineScope { Uploads(this, c, "https://127.0.0.1:$port", ios, firstArrived, asked, waited).test() }
+                coroutineScope { Uploads(this, c, "https://127.0.0.1:$port", ios, lead, asked, waited).test() }
             }
         } finally {
             server.stop(100, 500)
@@ -138,7 +157,7 @@ class ClientH3ParallelUploadTest {
                 uploads {
                     val second = CompletableDeferred<Unit>()
                     val long = first { waited.isCompleted || second.isCompleted }
-                    withTimeout(20.seconds) { firstArrived.await() }
+                    withTimeout(20.seconds) { lead.reached.await() }
                     val short = second(size)
                     short.invokeOnCompletion { second.complete(Unit) }
                     assertAnswered(withTimeout(60.seconds) { short.await() })
@@ -153,7 +172,7 @@ class ClientH3ParallelUploadTest {
         h3Test {
             uploads {
                 val long = first { false }
-                withTimeout(20.seconds) { firstArrived.await() }
+                withTimeout(20.seconds) { lead.reached.await() }
                 val short = second(100)
                 withTimeout(20.seconds) { waited.await() }
                 ios.cut()
@@ -166,5 +185,8 @@ class ClientH3ParallelUploadTest {
     private companion object {
         const val RATE = 2_000_000L
         const val WINDOW = 1L shl 28
+
+        /** More than the body's channel holds (at most 2 MiB): the stream has data of its own waiting, half a second's at [RATE]. */
+        const val BACKLOG = 3L shl 20
     }
 }
