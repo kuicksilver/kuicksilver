@@ -3289,6 +3289,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.n
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aProxysKeyNoProxysHostEqualsIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aWebTransportSessionUsesNoUnusableEchBesideAUsableOne
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_anAlternativeWithAnUnusableEchIsNotUsedForAReliantOrigin
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_anEndpointThatDisabledEchDoesNotDisableItForTheNext
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_anUnusableEchBesideAUsableOneIsNotUsedInTheClear
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineSessionCacheTest.engineCloseDropsItsSessions
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.alpnAndServerNameComeFromTheRequest

@@ -1958,6 +1958,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `Alt-Svc` alternative of an origin whose every endpoint has `ech`. Records without any usable `ech` are used as before.
 - Ktor client: a connection whose ECH was rejected with retry configurations is retried with them also when the other side
   of the race was told that ECH is off (RFC 9849 section 6.1.6).
+- Ktor client: a server that turns ECH off does so for its own endpoint only. The request's connections to another one (the
+  next HTTPS record's, or the origin after an `Alt-Svc` alternative) offer the host's ECH configuration again.
 - HTTP/2, both engines: the memory behind content the application has not read yet follows its size, at most about twice
   the bytes, whatever the size of the DATA frames it came in: small frames are gathered in arrays of up to 4 KiB.
 - HTTP/2, both engines: one SETTINGS frame holds at most 32 parameters, nghttp2's limit, checked on the frame's header

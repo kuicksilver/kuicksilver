@@ -82,7 +82,8 @@ class EchOfferTest {
         vararg alpn: String,
         ech: ByteArray?,
         priority: Int = 1,
-    ): (String) -> SvcbRecord = { SvcbRecord(priority, target, alpn.toList(), true, null, emptyList(), emptyList(), 300, it, ech) }
+        port: Int? = null,
+    ): (String) -> SvcbRecord = { SvcbRecord(priority, target, alpn.toList(), true, port, emptyList(), emptyList(), 300, it, ech) }
 
     private fun KuicksilverEngineConfig.offers(list: EchConfigList) = tls { ech { configLists = mapOf("server.test" to list) } }
 
@@ -278,6 +279,44 @@ class EchOfferTest {
                 assertEquals(listOf<String?>("server.test") + offered, names.all())
             } finally {
                 server.stopSuspend(0, 0)
+            }
+        }
+
+    // ---- one server that disabled ECH, and the next
+
+    /**
+     * RFC 9849 section 6.1.6: a rejection without retry configurations disables ECH for the server that sent it. The first
+     * endpoint has no ECH keys and fails the retry too; the connection to the next one, another server, offers the
+     * configured list again.
+     */
+    @Test fun negative_anEndpointThatDisabledEchDoesNotDisableItForTheNext() =
+        h3Test {
+            for (alpn in listOf("http/1.1", "h3")) {
+                for (altSvc in listOf(false, true)) {
+                    val first = Names()
+                    // the first endpoint refuses the retry without ECH: its handshake fails
+                    val (without, otherPort) = echServer(null, first, onHello = { if (it == "server.test") error("refused") })
+                    try {
+                        val next = rec("server.test", alpn, ech = null, priority = 2)
+                        val seen =
+                            if (altSvc) {
+                                // the alternative's TCP side is the origin itself: that is the next server
+                                val alternative = listOf(rec("server.test", "h3", ech = null, port = otherPort))
+                                names(listOf(next), altRecords = alternative, engine = { offers(listA) }) { c, port ->
+                                    ok(c, port, HttpProtocolVersion.HTTP_2_0)
+                                }
+                            } else {
+                                val origin = listOf(rec("server.test", alpn, ech = null, port = otherPort), next)
+                                names(origin, engine = { offers(listA) }) { c, port ->
+                                    ok(c, port, if (alpn == "h3") HttpProtocolVersion.HTTP_3_0 else HttpProtocolVersion.HTTP_2_0)
+                                }
+                            }
+                        assertEquals(offered, first.all().distinct(), "$alpn $altSvc: the first endpoint, then without ECH")
+                        assertEquals(offered, seen, "$alpn $altSvc")
+                    } finally {
+                        without.stopSuspend(0, 0)
+                    }
+                }
             }
         }
 

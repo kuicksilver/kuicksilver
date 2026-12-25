@@ -234,7 +234,7 @@ internal suspend fun KuicksilverEngineConfig.checkCoalescing(
         if (dns.answeredDestinations(lookupHost, port).none { Destination.of(it).sameAs(peer.remote) }) return Coalesce.No
         // the route of the host's own connection: the endpoint's when dns is an HTTPS record endpoint's view (connectTo),
         // else the request's from the configured list
-        val route = dns.echRoute(host) { tls.ech.listFor(it) }
+        val route = dns.echRoute(host, lookupHost, port) { tls.ech.listFor(it) }
         // a new connection to the host would be TLS 1.3 only, the rule of tlsConfigFor (QUIC, an ECH offer, an ECH retry): a
         // TLS 1.2 connection never carries it. Read off the route, not by building that TlsConfig on every request
         val tls13Only = quic || route.offer.list != null || route.offer.retry
@@ -255,7 +255,7 @@ internal suspend fun KuicksilverEngineConfig.checkCoalescing(
                 if (v.reason is VerifyReason.HostnameMismatch) return Coalesce.No
                 val ownHidden =
                     peer.echAccepted || dns
-                        .echRoute(peer.ownHost) { tls.ech.listFor(it) }
+                        .echRoute(peer.ownHost, lookupHost, port) { tls.ech.listFor(it) }
                         .offer.list
                         ?.isUsable == true
                 when (val own = tlsConfigFor(peer.ownHost, alpn, quic).verifyForReuse(peer.chain, peer.stapleUntil, ownHidden)) {

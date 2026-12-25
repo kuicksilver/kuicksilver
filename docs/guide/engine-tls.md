@@ -494,7 +494,8 @@ val client =
   `TlsException.EchRejected` in its causes. No request is processed on a rejected connection: a 0-RTT request the server
   ignored there is sent again on the retry. Retry configurations are used for that retry only, never stored. The QUIC and
   TCP sides of a race to one endpoint share the retry; a side whose own rejection brought retry configurations uses them
-  also when the other side's disabled ECH.
+  also when the other side's disabled ECH. What one endpoint answered does not hold for another (the next record's, an
+  alternative service and the origin behind it): the connection to that one offers the configuration again.
 - **SVCB-reliant.** When every endpoint of the origin's HTTPS records has an `ech` parameter, the request never falls back
   to a connection without it: not to the origin's own address, not to the endpoint an AliasMode chain appends, not to an
   `Alt-Svc` alternative whose own records have none (RFC 9848 sections 5.1 and 6); when no endpoint can be reached the

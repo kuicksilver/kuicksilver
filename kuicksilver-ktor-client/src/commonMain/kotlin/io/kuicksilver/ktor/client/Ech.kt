@@ -76,8 +76,8 @@ public class EchClientConfig {
 
 /**
  * What one connection of a request offers for ECH, and the one retry RFC 9849 section 6.1.6 asks for after a rejection,
- * shared by every connection the request makes to the same endpoint (the QUIC and TCP sides of a race, a fallback):
- * a rejection with retry configurations makes them the offer of the next connection ("SHOULD retry the handshake with a
+ * shared by every connection the request makes to the same endpoint (the QUIC and TCP sides of a race, a fallback), and by
+ * none to another one, which is another server: a rejection with retry configurations makes them the offer of the next connection ("SHOULD retry the handshake with a
  * new transport connection using the retry configurations"), a rejection without usable ones disables ECH for it
  * ("securely disabled ... SHOULD retry the handshake with a new transport connection and ECH disabled"), and a connection
  * that already was such a retry is not retried again ("Clients SHOULD NOT accept "retry_config" in response to a
