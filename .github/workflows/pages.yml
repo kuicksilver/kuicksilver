@@ -698,6 +698,11 @@ jobs:
         run: rm -rf gh-pages/.git
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
+          # a run keeps the artifacts of its earlier attempts, and deploy-pages refuses two of one name: a name per attempt,
+          # or a failed deployment could not be re-run
+          name: github-pages-${{ github.run_attempt }}
           path: gh-pages
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
