@@ -31,9 +31,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Portable Native transport over ktor-network's datagram socket (ADR-0006). It cannot set the Don't Fragment bit (ktor
  * gives no access to its descriptor), so [DatagramIo.open] does not use it for QUIC (no DF, no QUIC: RFC 9000 section 14,
- * [QuicException.DontFragmentUnavailable]); kept for its tests. Client use: an empty incoming
- * datagram stops ktor's receive loop for good (known ktor behaviour, not worked around here), and a server needs
- * the accelerated `DatagramIo`.
+ * [QuicException.DontFragmentUnavailable]); kept for its tests. Client use: before Ktor
+ * 3.6.2 an empty incoming datagram stops ktor's receive loop for good (not worked around here), and a server needs the
+ * accelerated `DatagramIo`.
  *
  * This socket does not use ktor-network for IPv6 addresses on Native (Ktor issue KTOR-10017, security, under
  * coordinated disclosure) and fails closed: [open] refuses a specific IPv6 address (UnsupportedOperationException; the

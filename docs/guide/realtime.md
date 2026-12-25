@@ -96,7 +96,7 @@ until the session ends ([Closing the client](client.md#closing-the-client)).
   {}`, which calls it) runs the request in a coroutine of the client's own scope: when the coroutine that called it is
   cancelled before the response head came, the request goes on, and the session made from the response is handed to
   nobody. Nothing reads or closes it, so it holds its call, stream or connection while the server streams on, and
-  `client.close()` never completes. This is Ktor's (3.6.1, CIO and OkHttp alike); the engine gets no signal that the
+  `client.close()` never completes. This is Ktor's (3.6.3, CIO and OkHttp alike); the engine gets no signal that the
   session was dropped. Avoid cancelling a caller that waits for a session (a timeout around `serverSentEventsSession()`
   included); where it can happen, a client plugin that keeps each SSE response's `coroutineContext[Job]` can cancel the
   call, which ends it.
@@ -151,7 +151,8 @@ before a session opens, other engines with the `ProtocolViolationException` the 
 accepts the first offer it can keep to and declines the others (RFC 7692 section 7): an offered
 `server_max_window_bits` is answered with the same value when the deflater can keep to it (9 to 15 on Kotlin/Native;
 only 15 on the JVM and Android, whose `Deflater` has a fixed 32 KiB window: a smaller one is declined, and a client that
-offered nothing else gets an uncompressed session), `client_max_window_bits` is a hint it leaves unanswered. Install one extension per RSV bit: Kuicksilver's server engine
+offered nothing else gets an uncompressed session), `client_max_window_bits` is a hint it leaves unanswered. Install one extension per RSV bit: from
+3.6.3 on, Ktor's plugin refuses to install two whose factories claim the same bit. With an earlier 3.6.x, Kuicksilver's server engine
 refuses an upgrade that negotiated two extensions claiming the same bit (Ktor's own `WebSocketDeflateExtension` next
 to `PerMessageDeflate`, say) with 500, and its client engine fails such an answer, as RFC 7692 section 5 requires. Incoming
 messages are always inflated with a 32 KiB window, which reads every smaller one.

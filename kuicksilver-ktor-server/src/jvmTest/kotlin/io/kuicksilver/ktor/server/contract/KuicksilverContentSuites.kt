@@ -27,3 +27,12 @@ class KuicksilverH3ContentTest : ContentTestSuite<ContentE, ContentC>(Kuicksilve
 
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 }
+
+/** Ktor's HTTP/1.1 framing and request smuggling suites (raw sockets, so they run over HTTP/1.1 only). */
+class KuicksilverHttp1FramingTest : Http1SpecFramingTestSuite<ContentE, ContentC>(Kuicksilver) {
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+}
+
+class KuicksilverRequestSmugglingTest : RequestSmugglingTestSuite<ContentE, ContentC>(Kuicksilver) {
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+}

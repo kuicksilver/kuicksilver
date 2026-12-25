@@ -6,7 +6,7 @@
 [versions]
 kotlin = "2.4.20"
 agp = "9.3.3"
-ktor = "3.6.1"
+ktor = "3.6.3"
 coroutines = "1.11.0"
 # the demo's own: Compose Multiplatform (the library does not use it), whose Gradle plugin pairs it with Material 3 1.9.0
 # (ComposeBuildConfig)

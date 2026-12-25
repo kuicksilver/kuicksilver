@@ -97,6 +97,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Ktor 3.6.3 (was 3.6.1). Its fixes that reach an application on these engines: a redirect to another host no longer
+  carries the `Cookie` header and other sensitive headers (KTOR-9905), a crash at start on Android that 3.6.1 brought is gone
+  (KTOR-10160), and installing two WebSocket extensions that use the same RSV bit fails at once (KTOR-3145). Ktor's own
+  suites for HTTP/1.1 framing and request smuggling now run against the server engine. Over HTTP/3, a 204 or 205 with
+  content that a route gives to a CONNECT it does not accept still goes out as a whole 501: with Ktor 3.6.2 and later its
+  stream was reset. Applications on an earlier Ktor
+  3.6.x keep working: Kuicksilver supports Ktor 3.6.x.
 - TLS over TCP: a connection whose application cancelled its output, or failed halfway through it, now ends with
   `close_notify` and a FIN where OpenSSL has no error alert to send: from a TLS 1.3 client and a TLS 1.2 server (RFC 9846
   section 6.1: "Each party MUST send a "close_notify" alert before closing its write side of the connection, unless it has

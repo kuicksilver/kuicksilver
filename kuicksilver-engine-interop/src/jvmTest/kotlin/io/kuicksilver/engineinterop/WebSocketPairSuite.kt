@@ -266,7 +266,7 @@ internal class OkHttpToServerWebSocketTest : WebSocketPairSuite(ServerEngine.Kui
 /** Ktor Java client, our server, wss://. */
 internal class JavaToServerWebSocketTest : WebSocketPairSuite(ServerEngine.Kuicksilver, ClientEngine.Java, tls = true) {
     /**
-     * The call stays alive until the server has the reason: Ktor 3.6.1's Java engine (JavaHttpWebSocket) sends
+     * The call stays alive until the server has the reason: Ktor 3.6.3's Java engine (JavaHttpWebSocket) sends
      * INTERNAL_ERROR "Client failed" instead when the call's context is cancelled before the user's Close went out.
      */
     @Test override fun clientCloseCodeAndReason() =

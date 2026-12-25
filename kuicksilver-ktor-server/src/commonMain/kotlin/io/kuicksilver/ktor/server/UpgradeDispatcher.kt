@@ -50,7 +50,7 @@ internal class UpgradeDispatcher(
 
     override fun toString(): String = "UpgradeDispatcher(engine=$engine, calls=$calls)"
 
-    /** Names of ktor-websockets and ktor-server-websockets 3.6.1 (docs/ktor-internal-api.md). */
+    /** Names of ktor-websockets and ktor-server-websockets 3.6.3 (docs/ktor-internal-api.md). */
     private companion object {
         /** `WebSocketReader`, `WebSocketWriter`, `ponger` and `pinger`. */
         val FRAME_LOOPS = setOf("ws-reader", "ws-writer", "ws-ponger", "ws-pinger")

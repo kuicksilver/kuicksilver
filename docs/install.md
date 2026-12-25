@@ -25,7 +25,7 @@ plugins {
 repositories { mavenCentral() }
 dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
-    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation(platform("io.ktor:ktor-bom:3.6.3"))
     implementation("io.kuicksilver:kuicksilver-ktor-server")
     implementation("io.ktor:ktor-server-core")
 }
@@ -40,7 +40,7 @@ An Android app with the Ktor client (`minSdk` 24):
 // app/build.gradle.kts
 dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
-    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation(platform("io.ktor:ktor-bom:3.6.3"))
     implementation("io.kuicksilver:kuicksilver-ktor-client")
     implementation("io.ktor:ktor-client-core")
 }
@@ -61,7 +61,7 @@ kotlin {
     }
     sourceSets.commonMain.dependencies {
         implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
-        implementation(project.dependencies.platform("io.ktor:ktor-bom:3.6.1"))
+        implementation(project.dependencies.platform("io.ktor:ktor-bom:3.6.3"))
         implementation("io.kuicksilver:kuicksilver-ktor-client")   // or kuicksilver-http3, kuicksilver-quic
     }
 }

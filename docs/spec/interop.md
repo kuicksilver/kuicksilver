@@ -345,16 +345,16 @@ sleeps; the only timers are the request timeout under test and a short QUIC idle
 sides use the test PKI of the C tests (`kuicksilver-native/src/c/test/testdata`: a P-256 test CA and a leaf for
 `server.test`, `127.0.0.1` and `::1`), the leaf sent without the CA.
 
-Peers (versions as resolved with Ktor 3.6.1; JDK 21 toolchain):
+Peers (versions as resolved with Ktor 3.6.3; JDK 21 toolchain):
 
 | Peer | Version | Role | Protocols |
 |---|---|---|---|
-| Ktor Netty engine | Ktor 3.6.1, Netty 4.2.17.Final (JDK TLS; HTTP/3 through netty-codec-native-quic, quiche) | server | HTTP/1.1 and HTTP/2 over TLS (ALPN), HTTP/3 (`enableHttp3`, experimental), WebSocket |
-| Ktor CIO engine | Ktor 3.6.1 | server, client | cleartext HTTP/1.1 and WebSocket (the server has no TLS; the client's TLS is TLS 1.2 only) |
-| Plain Netty | Netty 4.2.17.Final, `HttpServerCodec` and `Http2FrameCodec` over JDK TLS | server | HTTP/1.1, HTTP/2: 1xx, trailers, GOAWAY |
-| Ktor OkHttp engine, OkHttp | Ktor 3.6.1, OkHttp 5.5.1 | client | HTTP/1.1, HTTP/2, WebSocket (permessage-deflate) |
-| Ktor Java engine, JDK HttpClient | Ktor 3.6.1, `java.net.http` of the test JDK (21.0.5 here) | client | HTTP/1.1, HTTP/2, WebSocket over HTTP/1.1 |
-| Netty HTTP/3 client | Netty 4.2.17.Final, netty-codec-http3 (quiche) | client | HTTP/3 |
+| Ktor Netty engine | Ktor 3.6.3, Netty 4.2.22.Final (JDK TLS; HTTP/3 through netty-codec-native-quic, quiche) | server | HTTP/1.1 and HTTP/2 over TLS (ALPN), HTTP/3 (`enableHttp3`, experimental), WebSocket |
+| Ktor CIO engine | Ktor 3.6.3 | server, client | cleartext HTTP/1.1 and WebSocket (the server has no TLS; the client's TLS is TLS 1.2 only) |
+| Plain Netty | Netty 4.2.22.Final, `HttpServerCodec` and `Http2FrameCodec` over JDK TLS | server | HTTP/1.1, HTTP/2: 1xx, trailers, GOAWAY |
+| Ktor OkHttp engine, OkHttp | Ktor 3.6.3, OkHttp 5.5.1 | client | HTTP/1.1, HTTP/2, WebSocket (permessage-deflate) |
+| Ktor Java engine, JDK HttpClient | Ktor 3.6.3, `java.net.http` of the test JDK (21.0.5 here) | client | HTTP/1.1, HTTP/2, WebSocket over HTTP/1.1 |
+| Netty HTTP/3 client | Netty 4.2.22.Final, netty-codec-http3 (quiche) | client | HTTP/3 |
 
 Scenarios of the HTTP pairs (`HttpPairSuite`, the same 19 tests for every pair): GET; POST with an empty, a small, a
 1 MiB and a streamed body of unknown length (chunked over HTTP/1.1); a streamed and a fixed-length response; 50 request

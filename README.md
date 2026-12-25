@@ -107,7 +107,7 @@ HTTP/3 server with a local test certificate, and what you get by default.
 
 ```kotlin
 implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0"))
-implementation(platform("io.ktor:ktor-bom:3.6.1"))
+implementation(platform("io.ktor:ktor-bom:3.6.3"))
 implementation("io.kuicksilver:kuicksilver-ktor-client")   // or kuicksilver-ktor-server, kuicksilver-http3, kuicksilver-quic
 ```
 

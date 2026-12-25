@@ -150,7 +150,7 @@ class ClientDeflateTest {
                     install(WebSockets) {
                         extensions {
                             install(PerMessageDeflate)
-                            install(XRsv1)
+                            install(XRsv1Unannounced)
                         }
                     }
                 }).use { c ->
@@ -171,7 +171,7 @@ class ClientDeflateTest {
                         install(WebSockets) {
                             extensions {
                                 install(PerMessageDeflate)
-                                install(XRsv1)
+                                install(XRsv1Unannounced)
                             }
                         }
                     }).use { c ->
@@ -190,6 +190,15 @@ class ClientDeflateTest {
         override val rsv3: Boolean = false
 
         override fun install(config: Unit.() -> Unit): XRsv1Extension = XRsv1Extension()
+    }
+
+    /**
+     * [XRsv1] installed under a factory that does not say it uses RSV1. From 3.6.3 on (KTOR-3145) Ktor's plugin refuses to
+     * install two extensions whose factories claim the same bit; 3.6.1 and 3.6.2 install both, and the engine's own check of
+     * what was negotiated is all there is. The negotiated extension names [XRsv1], as with those.
+     */
+    private object XRsv1Unannounced : WebSocketExtensionFactory<Unit, XRsv1Extension> by XRsv1 {
+        override val rsv1: Boolean = false
     }
 
     private class XRsv1Extension : WebSocketExtension<Unit> {
