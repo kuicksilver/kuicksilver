@@ -3890,6 +3890,24 @@
        ]
       },
       {
+       "name": "aConnectionOpenedWithAnUnknownDestinationLearnsIt",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathTest.kt"
+       ]
+      },
+      {
+       "name": "aChallengeOnAPathWithoutALocalAddressIsAnsweredFromWhereItArrived",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathTest.kt"
+       ]
+      },
+      {
+       "name": "negative_aForgedOrRepeatedDatagramDoesNotTeachTheLocalAddress",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathTest.kt"
+       ]
+      },
+      {
        "name": "EndpointCoreTest.statelessAnswerLeavesFromTheLocalAddress",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/endpoint/EndpointCoreTest.kt"

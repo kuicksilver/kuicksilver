@@ -1976,6 +1976,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   endpoint and no longer in `EndpointStats.datagramsSent`, and the first one of a socket refused for another reason than its
   size is logged at `Warn` with its errno. They were counted as sent, so nothing told them from loss in the network. Loss
   recovery and congestion control treat them as before.
+- QUIC server on a wildcard address: a connection whose first datagram came without a known destination address takes the
+  address from the first authenticated packet that has one, and answers from it from then on, a PATH_CHALLENGE in that packet
+  included (RFC 9000 section 8.2.2). It stayed on the route's choice of source, which on a host with several addresses can be
+  one the client does not take answers from. A known address never changes.
 
 ### Security
 

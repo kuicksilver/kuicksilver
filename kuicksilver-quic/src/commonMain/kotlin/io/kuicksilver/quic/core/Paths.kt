@@ -48,7 +48,8 @@ internal class Path(
     /**
      * Server: our address on this path, the one the client sent to, learned from the datagram that opened the path on a wildcard
      * socket that reports destinations ([io.kuicksilver.quic.PacketBatch.localAddress]); every datagram of the path leaves from it,
-     * so a reply on a multi-address host or a VIP comes from the address the client knows. Fixed when the path is made, as
+     * so a reply on a multi-address host or a VIP comes from the address the client knows. A path opened by a datagram whose
+     * destination the socket could not tell takes it from the first authenticated one that has it (`learnLocalAddress`). Fixed once known, as
      * quinn-proto's `FourTuple::local_ip` and quic-go's `sendConn` packet info: only a client migrates (RFC 9000 section 9), so a
      * datagram from the path's client address that reached another of our addresses (the client's own, or an attacker's copy) is
      * processed on this path and changes nothing here. Null where the socket cannot tell (the portable sockets, a specific bind) and
