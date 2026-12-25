@@ -12,7 +12,9 @@ import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.readPemText
 import io.kuicksilver.tls.readSecretFile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -114,7 +116,7 @@ internal class IdentityFileWatcher(
 /**
  * The polling loop of the file watchers ([IdentityFileWatcher], [ClientCaFileWatcher]): [check] once, then again after
  * [interval]; a changed file is read again after [settle] (and once more [settle] after it was applied), a failure retried
- * after 1 s, then twice as long each time, up to [interval]. Runs until cancelled.
+ * after 1 s, then twice as long each time, up to [interval]. Runs until cancelled: a [check] that throws failed.
  */
 internal suspend fun pollFiles(
     interval: Duration,
@@ -125,7 +127,7 @@ internal suspend fun pollFiles(
     var retry = firstRetry
     while (true) {
         val wait =
-            when (check()) {
+            when (checked(check)) {
                 IdentityFileWatcher.Outcome.Failed -> {
                     retry.also { retry = minOf(retry * 2, interval) }
                 }
@@ -144,6 +146,15 @@ internal suspend fun pollFiles(
         delay(wait)
     }
 }
+
+/** What [check] found; Failed when it throws anything but the caller's own cancellation. */
+internal suspend fun checked(check: suspend () -> IdentityFileWatcher.Outcome): IdentityFileWatcher.Outcome =
+    try {
+        check()
+    } catch (_: Throwable) {
+        currentCoroutineContext().ensureActive()
+        IdentityFileWatcher.Outcome.Failed
+    }
 
 /**
  * The key file as characters, without a `String` of it and without kotlinx-io's pooled segments (never wiped): read by

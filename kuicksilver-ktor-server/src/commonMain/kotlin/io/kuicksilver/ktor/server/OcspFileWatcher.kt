@@ -108,7 +108,7 @@ internal class OcspFileWatcher(
     suspend fun run(interval: Duration) {
         while (true) {
             delay(interval)
-            checkOnce()
+            checked { checkOnce() }
         }
     }
 

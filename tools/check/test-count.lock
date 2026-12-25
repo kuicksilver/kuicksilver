@@ -4836,6 +4836,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3HeaderDea
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3HeaderDeadlineTest.negative_aLongerFieldSectionDeadlineIsCutToTheRequestHeadDeadline
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3IdleCloseTest.openRequestHoldsTheGoAwayOff
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3IdleCloseTest.requestAtTheDeadlineRestartsTheIdleTime
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.aPassThatThrowsDoesNotEndTheWatcher
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.chainCompletedAfterReloadIsAppliedOneSettleLater
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.chainCutBetweenCertificatesIsNotServed
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.chainWrittenBeforeKeyRetriesUntilPairMatches
@@ -4845,6 +4846,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWa
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.pollingOnVirtualTime
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.unchangedFilesNeverReload
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.changedFileIsStapledAfterTheReload
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.negative_aThrowingLoggerFailsNeitherTheStartNorTheWatcher
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.negative_engineWarnsAtStartupAboutAResponseItCannotStaple
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.negative_reloadedResponseTooLargeForTls13IsNamed
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.negative_responseThatStopsBeingStapledIsLoggedOnce
@@ -5105,6 +5107,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.h
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.identityTurnsPortConnectorIntoTls
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.keepAliveTwoRequests
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_aResponseCutByTheStopDoesNotEndAsComplete
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_aThrowingApplicationLogDoesNotStopTheListener
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_aThrowingLoggerDoesNotStopTheListener
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_gracefulStopWaitsForALargeResponseInFlight
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_ipv6ConnectorListensOnItsAddressOnly

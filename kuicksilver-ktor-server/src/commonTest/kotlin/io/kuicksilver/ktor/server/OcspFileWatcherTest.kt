@@ -19,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The OCSP response file of `kuicksilver.tls.ocspStapling` ([OcspFileWatcher]): whether the response is stapled is logged
@@ -159,6 +160,31 @@ class OcspFileWatcherTest {
             server.startSuspend(false)
             try {
                 captured.assertLogged("WARN", "ocsp.der", "is not stapled")
+            } finally {
+                server.stop(0, 500)
+            }
+        }
+
+    /** The same with a logger that throws at that line: the start completes, and the watcher runs on. */
+    @Test fun negative_aThrowingLoggerFailsNeitherTheStartNorTheWatcher() =
+        serverTest {
+            val throwing =
+                object : Logger by KtorSimpleLogger("io.kuicksilver.test") {
+                    override fun warn(message: String): Unit = throw IllegalStateException("log fails")
+                }
+            val server =
+                kuicksilverServer(throwing, configure = {
+                    tls { identity = ServerFixtures.identity() }
+                    connector {
+                        host = "127.0.0.1"
+                        port = 0
+                    }
+                    http3 { enabled = false }
+                    tls { ocspStaplingFileForTest(OcspStapling(r1), "ocsp.der") }
+                }) { routing { get("/") { call.respondText("ok") } } }
+            try {
+                kotlinx.coroutines.withTimeout(20.seconds) { server.startSuspend(false) }
+                assertEquals(true, server.engine.identityWatcherForTest?.isActive)
             } finally {
                 server.stop(0, 500)
             }

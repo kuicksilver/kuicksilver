@@ -46,6 +46,7 @@ import io.kuicksilver.tls.TrustConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -58,6 +59,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
@@ -544,12 +546,15 @@ public class KuicksilverApplicationEngine(
 
     /**
      * Where the engine's own lines go: `observability { logger }`, Ktor's `environment.log` when that is
-     * [ServerObservability.ApplicationLog] (the default).
+     * [ServerObservability.ApplicationLog] (the default). Either way behind the same guard ([kuicksilverLoggerAsKtor]): the
+     * lines are written from accept loops, file watchers and coroutines without a caller, which a failing logger must not end.
      */
     internal val log: io.ktor.util.logging.Logger =
-        configuration.observability.logger.let {
-            if (it === ServerObservability.ApplicationLog) environment.log else kuicksilverLoggerAsKtor(it)
-        }
+        kuicksilverLoggerAsKtor(
+            configuration.observability.logger.let {
+                if (it === ServerObservability.ApplicationLog) KtorLogBridge(environment.log, asks = false) else it
+            },
+        )
 
     /** The configuration's [KuicksilverServerEventListener], behind a guard that logs its failures. */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
@@ -1040,6 +1045,9 @@ public class KuicksilverApplicationEngine(
                                 else -> l.config.withPort(port)
                             }
                         }
+                    // before the start completes: its startup checks (the OCSP response) are logged by then, and one that fails
+                    // fails the start as anything else here does
+                    startIdentityWatcher()
                     h3Ready.complete()
                     resolvedConnectorsDeferred.complete(resolved)
                 } catch (cause: Throwable) {
@@ -1064,7 +1072,6 @@ public class KuicksilverApplicationEngine(
                     if (cause is CancellationException) throw cause else return@launch
                 }
                 startedH3Endpoints = h3.map { it.endpoint }
-                startIdentityWatcher() // before the start completes: its startup checks (the OCSP response) are logged by then
                 startupJob.complete(Unit)
                 stopRequest.join()
                 stopIdentityWatcher()
@@ -1159,7 +1166,9 @@ public class KuicksilverApplicationEngine(
             if (clientCa != null) runs += { clientCa.run(interval) }
         }
         if (runs.isEmpty()) return
-        identityWatcher = CoroutineScope(engineDispatcher).launch { runs.forEach { r -> launch { r() } } }
+        // each on its own: one that fails is named and ends alone, the other files are still watched
+        val failed = CoroutineExceptionHandler { _, e -> log.error("a certificate file watcher failed and ended: $e", e) }
+        identityWatcher = CoroutineScope(engineDispatcher).launch { supervisorScope { runs.forEach { r -> launch(failed) { r() } } } }
     }
 
     /**
