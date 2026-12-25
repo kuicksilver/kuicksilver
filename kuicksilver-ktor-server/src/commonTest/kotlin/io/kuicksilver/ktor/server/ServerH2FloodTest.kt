@@ -8,10 +8,13 @@
 
 package io.kuicksilver.ktor.server
 
+import io.ktor.http.content.OutgoingContent
+import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ByteReadChannel
 import io.kuicksilver.config.RateLimit
 import io.kuicksilver.http2.http2Settings
 import io.kuicksilver.native.KslLoader
@@ -22,6 +25,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.Buffer
+import kotlinx.io.RawSource
+import kotlinx.io.buffered
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -517,21 +523,79 @@ class ServerH2FloodTest {
         }
     }
 
+    /** Content of [size] zero bytes made as it is read; [taken] is what was read of it. */
+    private class CountedContent(
+        size: Long,
+    ) : OutgoingContent.ReadChannelContent() {
+        @kotlin.concurrent.Volatile var taken = 0L
+            private set
+
+        override val contentLength = size
+
+        private val source =
+            object : RawSource {
+                override fun readAtMostTo(
+                    sink: Buffer,
+                    byteCount: Long,
+                ): Long {
+                    val n = minOf(byteCount, contentLength - taken, 8_192)
+                    if (n == 0L) return -1
+                    sink.write(ByteArray(n.toInt()))
+                    taken += n
+                    return n
+                }
+
+                override fun close() {}
+            }
+
+        override fun readFrom() = ByteReadChannel(source.buffered())
+    }
+
     /**
      * Slow read: a client that requests large responses and reads nothing (flow control wide open, so only the socket
      * holds them back). The core holds at most one DATA frame per stream, and every handler ends after the send-stall
-     * deadline (its stream reset), so neither memory nor handlers are pinned by the client.
+     * deadline (its stream reset), so neither memory nor handlers are pinned by the client. Each response is larger than any
+     * socket's buffers, so none can end otherwise; what the server had taken of it and the client did not find on the
+     * connection afterwards is what the server held: a frame waiting, the piece behind it and the source's own buffer.
      */
     @Test fun negative_slowReadDoesNotPinResponses() =
         serverTest {
-            val ended = MutableStateFlow(0)
-            val (server, port) = bigServer(ended) { sendStallTimeoutForTest = 2.seconds }
+            val contents = List(20) { CountedContent(64L shl 20) }
+            val failures = MutableStateFlow(emptyMap<Int, Throwable?>())
+            val (server, port) =
+                h2TlsServer(configure = { sendStallTimeoutForTest = 2.seconds }) {
+                    routing {
+                        get("/big/{i}") {
+                            val i = call.parameters["i"]!!.toInt()
+                            val failure = runCatching { call.respond(contents[i]) }.exceptionOrNull()
+                            failures.update { it + (i to failure) }
+                        }
+                    }
+                }
             try {
                 RawH2Client.connect(port).use { raw ->
                     raw.wideOpenPreface()
-                    for (i in 0 until 20) raw.headers(1 + 2 * i, RawH2Client.get("/big"))
+                    for (i in contents.indices) raw.headers(1 + 2 * i, RawH2Client.get("/big/$i"))
                     // nothing read: every handler ends within the stall deadline, not when the client goes
-                    withTimeout(30.seconds) { ended.first { it == 20 } }
+                    withTimeout(30.seconds) { failures.first { it.size == contents.size } }
+                    for ((i, e) in failures.value) {
+                        assertEquals("the client took no response content for 2000 ms", e?.message, "how response $i ended")
+                    }
+                    val taken = contents.map { it.taken }
+                    // now read what was on its way, up to the resets
+                    val got = LongArray(contents.size)
+                    val reset = HashSet<Int>()
+                    withTimeout(30.seconds) {
+                        while (reset.size < contents.size) {
+                            val f = assertNotNull(raw.readFrame(), "the connection ended after the resets of $reset")
+                            if (f.type == RawFrame.DATA) got[(f.stream - 1) / 2] += f.payload.size.toLong()
+                            if (f.type == RawFrame.RST_STREAM) reset += f.stream
+                        }
+                    }
+                    for (i in contents.indices) {
+                        val held = taken[i] - got[i]
+                        assertTrue(held in 0..HELD_PER_STREAM, "response $i: $held bytes held of ${taken[i]}")
+                    }
                 }
             } finally {
                 server.stop(100, 500)
@@ -827,5 +891,11 @@ class ServerH2FloodTest {
 
         /** The glitch budget of [smallGlitchBudget]. */
         const val MYR_GLITCHES = 50
+
+        /**
+         * Most bytes of one response the server may hold for a client that reads nothing: a DATA frame that waits and the piece
+         * behind it (16 KiB each), and what the content's own buffer read ahead (8 KiB).
+         */
+        const val HELD_PER_STREAM = 2L * 16_384 + 8_192
     }
 }
