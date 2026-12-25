@@ -72,6 +72,7 @@ checks+=(
   "rfc-table|rfc-table|bash tools/check/rfc-table.sh"
   "rfc-table|rfc-table-test|bash tools/check/rfc-table-test.sh"
   "hpack|gen-tables|python3 tools/http/gen-tables.py --check"
+  "hpack|gen-qpack-tables|python3 tools/http3/gen-qpack-tables.py --check"
   "hpack|field-vectors|python3 tools/http/gen-field-vectors.py --check"
   "links|links|bash tools/check/links.sh"
   "site-paths|site-paths|bash tools/check/site-paths.sh"

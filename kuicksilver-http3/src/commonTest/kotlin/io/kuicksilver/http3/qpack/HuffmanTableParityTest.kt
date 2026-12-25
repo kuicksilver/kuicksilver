@@ -27,7 +27,7 @@ class HuffmanTableParityTest {
 }
 
 /** SHA-256 (FIPS 180-4), the same helper as kuicksilver-http2's parity test: common test sources have no digest. */
-private fun sha256Hex(msg: ByteArray): String {
+internal fun sha256Hex(msg: ByteArray): String {
     val k =
         intArrayOf(
             0x428a2f98,

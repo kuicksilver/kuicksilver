@@ -27,6 +27,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -40,7 +41,8 @@ import kotlin.time.Duration.Companion.seconds
  * The CONNECT-UDP proxy's ICMP paths on Linux with the privilege to open raw sockets (CAP_NET_RAW), end to end over real
  * UDP on 127.0.0.1: RFC 9298 section 6.1's Packet Too Big as the kernel of the target takes it, and section 3.1's closing
  * on a port unreachable, which a forged one (RFC 8085 section 5.2) does not do. Run by tools/interop/icmp-linux-check.sh
- * in the Linux image with `--cap-add=NET_RAW` (KSL_ICMP_LINUX_CHECK=1); elsewhere each test says it was skipped.
+ * in the Linux image with `--cap-add=NET_RAW` (KSL_ICMP_LINUX_CHECK=1), which requires all four to run;
+ * elsewhere each test is reported as skipped.
  */
 class LinuxIcmpCheckTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -48,17 +50,13 @@ class LinuxIcmpCheckTest {
     private val loopback = InetSocketAddress("127.0.0.1", 0)
     private val lo = byteArrayOf(127, 0, 0, 1)
 
-    /** Whether this run is the Linux check; there the privilege is required, not skipped. */
-    private fun enabled(name: String): Boolean {
-        if (System.getenv("KSL_ICMP_LINUX_CHECK") != "1") {
-            println("$name skipped: run by tools/interop/icmp-linux-check.sh (Linux, CAP_NET_RAW)")
-            return false
-        }
+    /** Skips the test (never passes it) unless this run is the Linux check; there the privilege is required, not skipped. */
+    private fun requireLinuxCheck() {
+        assumeTrue(System.getenv("KSL_ICMP_LINUX_CHECK") == "1", "run by tools/interop/icmp-linux-check.sh (Linux, CAP_NET_RAW)")
         val probe =
             io.kuicksilver.quic.PacketTooBigSender
                 .probe()
         assertTrue(probe.available, "the Linux check needs raw ICMP sockets: ${probe.reason}")
-        return true
     }
 
     /**
@@ -152,7 +150,7 @@ class LinuxIcmpCheckTest {
      */
     @Test fun packetTooBigReachesTheTarget() =
         runBlocking {
-            if (!enabled("packetTooBigReachesTheTarget")) return@runBlocking
+            requireLinuxCheck()
             packetTooBigReaches(loopback)
         }
 
@@ -162,7 +160,7 @@ class LinuxIcmpCheckTest {
      */
     @Test fun packetTooBigFromAWildcardSocketReachesTheTarget() =
         runBlocking {
-            if (!enabled("packetTooBigFromAWildcardSocketReachesTheTarget")) return@runBlocking
+            requireLinuxCheck()
             packetTooBigReaches(InetSocketAddress("0.0.0.0", 0))
         }
 
@@ -208,22 +206,27 @@ class LinuxIcmpCheckTest {
         }
     }
 
+    /** The proxy reset the tunnel's request stream (section 3.1) with H3_CONNECT_ERROR; a wait that runs out is no such end. */
+    private suspend fun assertClosedByTheProxy(tunnel: UdpTunnel) {
+        val e = withTimeout(10.seconds) { assertFailsWith<Throwable> { tunnel.stream.capsules.toList() } }
+        assertEquals(
+            Http3ErrorCode.CONNECT_ERROR,
+            io.kuicksilver.http3.connectudp
+                .h3Code(e),
+            "$e",
+        )
+    }
+
     /** Section 3.1: the kernel's port unreachable for a closed target port (quoting what the tunnel sent) closes the tunnel. */
     @Test fun aRealPortUnreachableClosesTheTunnel() =
         runBlocking {
-            if (!enabled("aRealPortUnreachableClosesTheTunnel")) return@runBlocking
+            requireLinuxCheck()
             withTimeout(60.seconds) {
                 withProxy { rig, conn ->
                     val closed = target().let { s -> s.port().also { s.close() } } // a port of ours, closed now
                     val tunnel = conn.connectUdp(UdpProxyTemplate.wellKnown("server.test"), "127.0.0.1", closed)
                     tunnel.send("to a closed port".encodeToByteArray())
-                    val e = assertFailsWith<Throwable> { withTimeout(10.seconds) { tunnel.stream.capsules.toList() } }
-                    assertEquals(
-                        Http3ErrorCode.CONNECT_ERROR,
-                        io.kuicksilver.http3.connectudp
-                            .h3Code(e),
-                        "$e",
-                    )
+                    assertClosedByTheProxy(tunnel)
                     assertEquals(1, rig.proxy.stats.closedUnreachable)
                 }
             }
@@ -235,7 +238,7 @@ class LinuxIcmpCheckTest {
      */
     @Test fun aForgedPortUnreachableIsIgnored() =
         runBlocking {
-            if (!enabled("aForgedPortUnreachableIsIgnored")) return@runBlocking
+            requireLinuxCheck()
             withTimeout(60.seconds) {
                 withProxy { rig, conn ->
                     val echo = DatagramIo.open(loopback)
@@ -266,7 +269,7 @@ class LinuxIcmpCheckTest {
                         assertContentEquals("still open".encodeToByteArray(), withTimeout(10.seconds) { tunnel.payloads.first() })
                         assertEquals(0, rig.proxy.stats.closedUnreachable)
                         forgePortUnreachable(proxyPort, echo.localAddress.port, "real pay".encodeToByteArray())
-                        assertFailsWith<Throwable> { withTimeout(10.seconds) { tunnel.stream.capsules.toList() } }
+                        assertClosedByTheProxy(tunnel)
                         assertEquals(1, rig.proxy.stats.closedUnreachable)
                         echoing.cancel()
                     } finally {

@@ -22,6 +22,7 @@ import io.kuicksilver.http3.qpack.entrySize
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
@@ -93,25 +94,35 @@ class RequestTest {
     /**
      * A caller cancelled as the transport hands its request stream over (the stream is opened, nothing of the request sent
      * yet) ends that stream in both directions instead of leaving it open, holding a stream of the peer's limit and its
-     * flow-control credit until the connection ends.
+     * flow-control credit until the connection ends. RFC 9114 section 4.1.1: a cancellation "resets the sending parts of
+     * streams and aborts reading on the receiving parts of streams", with H3_REQUEST_CANCELLED.
      */
     @Test fun aCallerCancelledAsItsStreamOpensEndsTheStream() =
         h3Test {
-            H3Pair.open().use { p ->
+            QuicPair.open().use { q ->
+                val (c, s) = q.connect()
+                val client = Http3Connection.client(c)
                 val opened = CompletableDeferred<io.kuicksilver.quic.QuicStream>()
                 lateinit var call: kotlinx.coroutines.Job
-                p.client.session.requestStreamOpenedForTest = { s ->
-                    opened.complete(s)
+                client.session.requestStreamOpenedForTest = { st ->
+                    opened.complete(st)
                     call.cancel()
                 }
                 try {
-                    call = launch { p.client.request(get()) }
+                    call = launch { client.request(get()) }
                     call.join()
                 } finally {
-                    p.client.session.requestStreamOpenedForTest = null
+                    client.session.requestStreamOpenedForTest = null
                 }
-                val s = withTimeout(10.seconds) { opened.await() }
-                assertTrue(s.output.isClosedForWrite, "the stream the cancelled caller never got is reset")
+                val ours = withTimeout(10.seconds) { opened.await() }
+                assertTrue(ours.output.isClosedForWrite, "the stream the cancelled caller never got is reset")
+                // the server's end of it
+                val theirs = withTimeout(10.seconds) { s.acceptBidi() }
+                assertEquals(ours.id, theirs.id)
+                assertEquals(Http3ErrorCode.REQUEST_CANCELLED, awaitOutputStopped(theirs), "STOP_SENDING")
+                val e = withTimeout(10.seconds) { runCatching { theirs.input.readAllBytes() } }.exceptionOrNull()
+                val reset = generateSequence(e) { it.cause }.filterIsInstance<QuicException.StreamError.Reset>().firstOrNull()
+                assertEquals(Http3ErrorCode.REQUEST_CANCELLED, assertNotNull(reset, "RESET_STREAM, not $e").code)
             }
         }
 
@@ -207,7 +218,11 @@ class RequestTest {
                 }
                 partRead.complete(Unit)
                 val received = assertNotNull(resp.bodyReceived)
-                assertFailsWith<Throwable> { withTimeout(10.seconds) { received.await() } }
+                // the timeout is outside: a `bodyReceived` that never completes is not one that failed
+                val e = withTimeout(10.seconds) { runCatching { received.await() } }.exceptionOrNull()
+                val reset = generateSequence(e) { it.cause }.filterIsInstance<Http3Exception.Protocol>().firstOrNull()
+                assertEquals(Http3ErrorCode.INTERNAL_ERROR, assertNotNull(reset, "the server's reset, not $e").h3Code)
+                assertEquals(Initiator.Peer, reset.initiator)
             }
         }
 

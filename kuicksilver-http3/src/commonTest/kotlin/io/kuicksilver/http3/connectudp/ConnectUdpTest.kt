@@ -29,6 +29,7 @@ import io.kuicksilver.http3.UdpProxyConfig
 import io.kuicksilver.http3.UdpProxyResolver
 import io.kuicksilver.http3.UdpProxyTemplate
 import io.kuicksilver.http3.UdpTargetFilter
+import io.kuicksilver.http3.UdpTunnel
 import io.kuicksilver.http3.connectUdp
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.http3Request
@@ -38,6 +39,7 @@ import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.awaitOutputStopped
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.peerStopped
+import io.kuicksilver.http3.runtime.virtualTest
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.webtransport.readHeaders
 import io.kuicksilver.native.KslLoader
@@ -48,6 +50,7 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.ipLiteral
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -91,12 +94,14 @@ internal val template = UdpProxyTemplate.wellKnown("server.test")
 @OptIn(ExperimentalAtomicApi::class)
 internal class ProxyRig(
     val pair: H3Pair,
+    /** What the rig's coroutines run on: a test's dispatcher, whose virtual time the proxy's waits then take. */
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
     configure: (suspend (InetSocketAddress) -> io.kuicksilver.quic.DatagramIo) -> UdpProxyConfig,
 ) : AutoCloseable {
     /** What a rig coroutine threw: checked by [close], since on Kotlin/Native an uncaught exception ends the test process. */
     private val failures = Channel<Throwable>(Channel.UNLIMITED)
     private val scope =
-        CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> failures.trySend(e) })
+        CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> failures.trySend(e) })
     private val nextPort = AtomicInt(40_000)
     val socketsOpened = AtomicInt(0)
     val socketsClosed = Channel<InetSocketAddress>(Channel.UNLIMITED)
@@ -296,7 +301,7 @@ class ConnectUdpTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     private suspend fun rig(configure: (suspend (InetSocketAddress) -> io.kuicksilver.quic.DatagramIo) -> UdpProxyConfig = ::allowAll) =
-        ProxyRig(H3Pair.open(serverSettings = proxySettings), configure).also { it.serveAll() }
+        ProxyRig(H3Pair.open(serverSettings = proxySettings), configure = configure).also { it.serveAll() }
 
     /** RFC 9298 sections 3 and 5: a 2xx opens the tunnel, UDP payloads go both ways as Context ID 0 datagrams. */
     @Test fun tunnelCarriesPayloadsBothWays() =
@@ -581,7 +586,7 @@ class ConnectUdpTest {
     @Test fun negative_clientRefusesBeforeSending() =
         h3Test {
             // no proxy serves here: the test reads what reaches the server itself
-            ProxyRig(H3Pair.open(serverSettings = proxySettings), ::allowAll).use { rig ->
+            ProxyRig(H3Pair.open(serverSettings = proxySettings), configure = ::allowAll).use { rig ->
                 val p = rig.pair
                 val first = CompletableDeferred<String?>()
                 rig.background { first.complete(p.server.acceptRequest().path) }
@@ -1121,19 +1126,66 @@ class ConnectUdpTest {
             }
         }
 
-    /** Section 3.1: a tunnel idle for the idle timeout is closed with its request stream. */
-    @Test fun idleTunnelIsClosedWithItsStream() =
-        h3Test {
-            val rig = rig()
-            rig.proxy.impl.idleTimeoutForTest = 300.milliseconds
-            rig.use { r ->
-                val p = r.pair
-                val t = p.client.connectUdp(template, "192.0.2.50", 5000)
-                withTimeout(10.seconds) { rig.socketsClosed.receive() }
-                // the proxy's FIN ends the client's payloads
-                withTimeout(10.seconds) { t.payloads.toList() }
-                t.close()
+    /**
+     * Section 3.1: "UDP proxies MAY choose to close sockets due to a period of inactivity, but they MUST close the request
+     * stream when closing the socket", after [UdpProxyConfig.idleTimeout] (two minutes, the least the RFC allows) and no
+     * sooner. A payload in either direction starts that period again.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun idleTunnelIsClosedWithItsStream() =
+        virtualTest {
+            val rig = closing(ProxyRig(h3Pair(serverSettings = proxySettings), dispatcher, ::allowAll))
+            rig.proxy.impl.clock = scheduler.timeSource
+            rig.serveAll()
+            val limit = rig.proxy.config.idleTimeout
+            val justBefore = limit - 1.milliseconds
+            val target =
+                closing(
+                    rig.pair.quic.net
+                        .open(echoAt),
+                ) // it takes payloads and answers none
+            val payload = "x".encodeToByteArray()
+            val traffic =
+                listOf<Pair<String, (suspend (UdpTunnel, InetSocketAddress) -> Unit)?>>(
+                    "no traffic" to null,
+                    "a payload to the target" to { t, _ -> t.send(payload) },
+                    "a payload from the target" to { _, proxySocket ->
+                        rig.pair.quic.net
+                            .deliver(echoAt, proxySocket, payload)
+                    },
+                )
+            for ((n, case) in traffic.withIndex()) {
+                val (what, send) = case
+                // the proxy opens its socket on an IO thread
+                val t = nowOffThread("the tunnel") { rig.pair.client.connectUdp(template, "192.0.2.50", 5000) }
+                val received = scope.async { t.payloads.toList() }
+
+                fun assertOpen(at: String) {
+                    scheduler.runCurrent()
+                    assertTrue(rig.socketsClosed.tryReceive().isFailure, "$what: the socket was closed $at")
+                    assertFalse(received.isCompleted, "$what: the request stream ended $at")
+                    assertEquals(1, rig.proxy.activeTunnels.value, "$what, $at")
+                }
+                assertOpen("at once")
+                pass(justBefore)
+                assertOpen("before the idle timeout")
+                if (send != null) {
+                    val before = rig.proxy.stats.toTargets + rig.proxy.stats.fromTargets
+                    now { send(t, rig.proxySocket(n + 1)) }
+                    assertEquals(before + 1, rig.proxy.stats.toTargets + rig.proxy.stats.fromTargets, "$what went through")
+                    pass(justBefore)
+                    assertOpen("less than the idle timeout after it")
+                }
+                pass(1.milliseconds)
+                assertTrue(rig.socketsClosed.tryReceive().isSuccess, "$what: the socket is still open past the idle timeout")
+                // the proxy's FIN ends the client's payloads; a reset would fail them
+                assertTrue(received.isCompleted, "$what: the request stream is still open past the idle timeout")
+                received.getCompleted()
+                assertEquals(0, rig.proxy.activeTunnels.value, what)
+                now { t.close() }
             }
+            target.close()
         }
 
     /** Limits per client address and in all: one tunnel more is refused with connection_limit_reached. */
@@ -2638,7 +2690,8 @@ class ConnectUdpTest {
                     enableConnectProtocol = true
                     h3Datagram = false
                 }
-            val rig = ProxyRig(H3Pair.open(serverSettings = off, clientSettings = http3Settings { h3Datagram = false }), ::allowAll)
+            val rig =
+                ProxyRig(H3Pair.open(serverSettings = off, clientSettings = http3Settings { h3Datagram = false }), configure = ::allowAll)
             rig.serveAll()
             rig.use { r ->
                 val p = r.pair

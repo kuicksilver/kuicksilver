@@ -285,8 +285,11 @@ internal class H3Pair(
             df: Boolean = false,
             serverQlog: io.kuicksilver.quic.QlogSink? = null,
             clientQlog: io.kuicksilver.quic.QlogSink? = null,
+            // as in QuicPair.open; the sessions run on H3Session.dispatcherForTest (runtime.virtualTest sets both)
+            dispatcher: kotlinx.coroutines.CoroutineDispatcher? = null,
+            clock: (() -> Long)? = null,
         ): H3Pair {
-            val q = QuicPair.open(serverQuic, df, serverQlog, clientQlog)
+            val q = QuicPair.open(serverQuic, df, serverQlog, clientQlog, dispatcher, clock)
             val (c, s) = q.connect(clientQuic)
             return coroutineScope {
                 val server = async { Http3Connection.server(s, serverSettings) }
