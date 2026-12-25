@@ -34,7 +34,7 @@ Format: threat → mitigation → verification (positive test / **negative contr
 - **Mitigation:** an amplification limit of 3× the received bytes before address validation (RFC 9000 §8.1): **all** datagram bytes of this connection are counted, including dropped packets, each datagram exactly once (OpenSSL CVE-2026-35191); the limit is lifted only after real address validation; a client Initial ≥ 1200 bytes is mandatory, otherwise ignored; Version Negotiation is no longer than the incoming datagram; Retry when the threshold of incomplete handshakes is exceeded. An Initial with source port 0 is dropped without a reply (no socket listens on port 0, the kernel rejects the send — EINVAL — and such a forged datagram would cost the server a lost send; native-tls review, `EndpointCoreTest.initialFromSourcePortZeroDropped`); link-local IPv6 peers are not served by the accelerated transport (`ksl_udp` drops fe80::/10: the 20-byte address format does not carry a scope id).
 - **Verification:** the simulator counts bytes before validation; **negative control**: a packet beyond 3× is not sent; an Initial < 1200 bytes is ignored.
 
-- **Negative controls by name:** 28 further controls: see [controls §3.1](threat-model-controls.md#s3-1).
+- **Negative controls by name:** 29 further controls: see [controls §3.1](threat-model-controls.md#s3-1).
 
 ### 3.2 Resource exhaustion
 

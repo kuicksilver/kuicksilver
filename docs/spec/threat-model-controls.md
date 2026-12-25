@@ -11,11 +11,11 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-1"></a>3.1 Amplification
 
-<details><summary>28 controls in 9 test classes</summary>
+<details><summary>29 controls in 9 test classes</summary>
 
 - `DrainingSendsNothingTest`: `negative_aCloseReplayedWithTheOneRttKeysInsidePollSendsNothingTls`, `negative_bothClosingAtOnceThenDrainingSendsNothing`
 - `EndpointCoreTest`: `negative_versionNegotiationForNoConnectionIsDropped`
-- `HandshakeEarlyRetransmitTest`: `negative_aProbeBeforeTheAnswerCanArriveBringsNothing`, `negative_aReorderedOrDuplicatedProbeBringsNothing`, `negative_anEarlyFlightStaysWithinTheCongestionWindow`, `negative_noEarlyFlightWithoutBudget`, `negative_noRetransmissionWithoutARepeatedClientHello`, `negative_nothingIsBroughtForwardOnceTheServerHelloIsAcknowledged`, `negative_theEarlyRetransmissionStaysWithinTheAmplificationLimit`, `negative_theFlightIsBroughtForwardAtMostThreeTimes`, `negative_theServersPtoStillComesWhileTheClientProbes`, `negative_twoProbesTogetherBringTheFlightOnce`
+- `HandshakeEarlyRetransmitTest`: `negative_aProbeBeforeTheAnswerCanArriveBringsNothing`, `negative_aReorderedOrDuplicatedProbeBringsNothing`, `negative_anEarlyFlightStaysWithinTheCongestionWindow`, `negative_newCryptoDataBringsNothingWhileTheHelloRetryRequestIsUnacknowledged`, `negative_noEarlyFlightWithoutBudget`, `negative_noRetransmissionWithoutARepeatedClientHello`, `negative_nothingIsBroughtForwardOnceTheServerHelloIsAcknowledged`, `negative_theEarlyRetransmissionStaysWithinTheAmplificationLimit`, `negative_theFlightIsBroughtForwardAtMostThreeTimes`, `negative_theServersPtoStillComesWhileTheClientProbes`, `negative_twoProbesTogetherBringTheFlightOnce`
 - `HandshakeLimitsTest`: `negative_noUndersizedAckElicitingServerInitial`, `negative_plainBigChainIsHeldByTheAmplificationLimit`
 - `HandshakeRebindGapsTest`: `negative_aHeldPacketAfterAnAddressCountIsNotCreditedTwice`, `negative_aHeldPacketCountedByAMoveWithLaterDatagramsIsNotCreditedTwice`, `negative_aHeldPacketReplayedOnANewPathIsNotCreditedTwice`, `negative_theFallbackCreditsEachDatagramOnce`
 - `HandshakeTest`: `negative_clientInitialDatagramPaddedWhenTheNextPacketDoesNotFit`, `negative_serverInitialDatagramPaddedWhenTheNextPacketDoesNotFit`

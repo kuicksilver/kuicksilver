@@ -73,6 +73,17 @@ class HandshakeEarlyRetransmitTest {
         return quietPair(crypto, CoreFixtures.client { keyExchangeGroups = groups }, CoreFixtures.server { keyExchangeGroups = groups })
     }
 
+    /** The client offers no key share the server takes: a HelloRetryRequest, a second ClientHello and a ServerHello of two packets. */
+    private fun helloRetryRequest(): CorePair {
+        val second = KeyExchangeGroups.SECP256R1MLKEM768
+        val offered = listOf(KeyExchangeGroups.X25519, KeyExchangeGroups.X25519MLKEM768, second)
+        return quietPair(
+            ksl,
+            CoreFixtures.client { keyExchangeGroups = KeyExchangeGroups(offered) },
+            CoreFixtures.server { keyExchangeGroups = KeyExchangeGroups(listOf(second)) },
+        )
+    }
+
     /** Runs [p] until the server's flight left, at [CorePair.now]; every datagram to the client is lost. */
     private fun loseTheFlight(p: CorePair): ConnectionCore {
         p.filterToClient = { _, _ -> false }
@@ -102,12 +113,38 @@ class HandshakeEarlyRetransmitTest {
         p.step()
     }
 
+    /**
+     * [probe], and what it brings at once: the first early flight, the oldest unacknowledged Handshake packet's frames in it
+     * (one packet more in that space) behind the ServerHello.
+     */
+    private fun probeBringsTheFlight(
+        p: CorePair,
+        after: Duration,
+        ping: Boolean = false,
+    ) {
+        val s = p.server!!
+        val handshake = s.loss.space(SpaceId.Handshake)
+        val before = handshake.nextPn
+        assertTrue(before > 0 && handshake.ackElicitingInFlight > 0, "Handshake data is unacknowledged")
+        probe(p, after, ping)
+        assertEquals(1, s.earlyFlights)
+        assertEquals(before + 1, handshake.nextPn, "one Handshake packet goes with the ServerHello")
+    }
+
+    /**
+     * The handshake completes on what is under way already: no PTO of the server fires. Its count is read after every step, as
+     * an acknowledgement sets it back to 0.
+     */
     private fun completesNow(p: CorePair) {
         p.filterToClient = { _, _ -> true }
         val start = p.now
-        assertTrue(p.handshake(), "client ${p.closedReason(p.clientEvents)}, server ${p.closedReason(p.serverEvents)}")
-        assertTrue(p.now - start < 1.seconds, "with no timer: ${p.now - start}")
-        assertEquals(0, p.server!!.stats.ptoCount)
+        val s = p.server!!
+        val done =
+            p.runUntil(1.seconds) {
+                assertEquals(0, s.stats.ptoCount, "a PTO of the server ${p.now - start} later")
+                listOf(p.clientEvents, p.serverEvents).all { events -> events.any { it is ConnectionEvent.HandshakeCompleted } }
+            }
+        assertTrue(done, "client ${p.closedReason(p.clientEvents)}, server ${p.closedReason(p.serverEvents)}")
     }
 
     /**
@@ -139,8 +176,7 @@ class HandshakeEarlyRetransmitTest {
         quietPair().use { p ->
             val s = loseTheFlight(p)
             p.filterToClient = { _, _ -> true }
-            probe(p, 60.milliseconds, ping = true)
-            assertEquals(1, s.earlyFlights)
+            probeBringsTheFlight(p, 60.milliseconds, ping = true)
             completesNow(p)
         }
     }
@@ -151,8 +187,7 @@ class HandshakeEarlyRetransmitTest {
             val s = loseTheFlight(p)
             assertEquals(2, inFlight(s), "the ServerHello takes two packets")
             p.filterToClient = { _, _ -> true }
-            probe(p, 60.milliseconds)
-            assertEquals(1, s.earlyFlights)
+            probeBringsTheFlight(p, 60.milliseconds)
             p.step()
             assertTrue(p.client.writeKeys[2] != null, "one trip later the client has the Handshake keys")
             completesNow(p)
@@ -169,30 +204,21 @@ class HandshakeEarlyRetransmitTest {
             assertEquals(1, inFlight(s), "the second packet alone is unacknowledged")
             assertEquals(20.milliseconds, s.rtt.latest)
             p.filterToClient = { _, _ -> true }
-            probe(p, 3.milliseconds, ping = true)
-            assertEquals(1, s.earlyFlights)
+            probeBringsTheFlight(p, 3.milliseconds, ping = true)
             completesNow(p)
         }
     }
 
     /** The ServerHello after a HelloRetryRequest: the second ClientHello brings nothing forward, a repeat of it does. */
     @Test fun aServerHelloAfterAHelloRetryRequestIsRepeatedWhole() {
-        val second = KeyExchangeGroups.SECP256R1MLKEM768
-        quietPair(
-            ksl,
-            CoreFixtures.client {
-                keyExchangeGroups = KeyExchangeGroups(listOf(KeyExchangeGroups.X25519, KeyExchangeGroups.X25519MLKEM768, second))
-            },
-            CoreFixtures.server { keyExchangeGroups = KeyExchangeGroups(listOf(second)) },
-        ).use { p ->
+        helloRetryRequest().use { p ->
             assertTrue(p.runUntil(1.seconds, tick = 50.milliseconds) { p.server?.writeKeys?.get(2) != null })
             val s = p.server!!
             assertEquals(100.milliseconds, s.rtt.latest, "the second ClientHello acknowledged the HelloRetryRequest")
-            assertEquals(0, s.earlyFlights, "the second ClientHello is new CRYPTO data")
+            assertEquals(0, s.earlyFlights, "so nothing of the server's was left to repeat")
             p.toClient.clear()
             assertEquals(2, inFlight(s), "a ServerHello of two packets")
-            probe(p, 113.milliseconds)
-            assertEquals(1, s.earlyFlights)
+            probeBringsTheFlight(p, 113.milliseconds)
             completesNow(p)
         }
     }
@@ -233,6 +259,35 @@ class HandshakeEarlyRetransmitTest {
             val start = p.now
             val done = p.runUntil(10.seconds, tick = 17.milliseconds) { p.clientEvents.any { it is ConnectionEvent.HandshakeCompleted } }
             assertTrue(done, "after ${p.now - start}, ${p.server!!.earlyFlights} early flights, $flight flights")
+        }
+    }
+
+    /**
+     * New CRYPTO data is the handshake going on, not a sign that the client lacks something: a second ClientHello whose packets
+     * do not acknowledge the HelloRetryRequest (a peer may send that apart, and lose it) brings no copy of it.
+     */
+    @Test fun negative_newCryptoDataBringsNothingWhileTheHelloRetryRequestIsUnacknowledged() {
+        helloRetryRequest().use { p ->
+            assertTrue(p.runUntil(100.milliseconds, tick = 1.milliseconds) { p.server?.let { inFlight(it) > 0 } == true })
+            val s = p.server!!
+            val initial = s.loss.space(SpaceId.Initial)
+            val received = s.stats.packetsReceived
+            p.advance(50.milliseconds)
+            p.deliver(p.client, p.toClient)
+            p.drainEvents(p.client, p.clientEvents)
+            val clientInitial = p.client.loss.space(SpaceId.Initial)
+            val ack = clientInitial.ack
+            ack.onAckFrameAcknowledged(ack.largestReceived) // the client's packets report the HelloRetryRequest no more
+            p.step()
+            assertEquals(2, p.toServer.size, "the second ClientHello takes two datagrams")
+            p.advance(50.milliseconds)
+            p.deliver(s, p.toServer)
+            assertEquals(received + 2, s.stats.packetsReceived)
+            assertFalse(s.rtt.hasSample)
+            assertEquals(1, initial.ackElicitingInFlight, "the HelloRetryRequest is unacknowledged")
+            assertTrue(p.now - initial.lastAckElicitingTime > EARLY_FLIGHT_INTERVAL, "and left long enough ago for a repeat")
+            assertEquals(0, s.earlyFlights)
+            completesNow(p)
         }
     }
 
