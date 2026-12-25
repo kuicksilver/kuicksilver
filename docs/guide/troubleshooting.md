@@ -741,7 +741,7 @@ Every exception type of Kuicksilver, and where this page or the guides cover it.
 | `WebTransportException.StreamReset`, `StreamStopped` | the peer reset a stream or asked to stop sending; `code` is null for a code outside the WebTransport range or above 255 on draft-02 | [Realtime: WebTransport](realtime.md) |
 | `WebTransportException.Alpn`, `ConnectionFull`, `FlowControl`, `Timeout` | the server chose a protocol not offered; no room for one more session on the connection (another connection can take it); the peer broke flow control; a handshake step had no answer within ten seconds | [Realtime: WebTransport](realtime.md) |
 | `ConnectionEndedException` (`PeerClosed`, `PeerUnresponsive`, `LocalClose`) | the TCP connection under an HTTP/1.1 or HTTP/2 exchange ended, and who ended it | [Who ended the connection](observability.md#who-ended-the-connection) |
-| `WebSocketFrameCutException` | a WebSocket's writer stopped inside a frame (a cancelled session): the transport is reset, never closed in order | [Realtime](realtime.md) |
+| `WebSocketFrameCutException` | a WebSocket's writer stopped inside a frame (a cancelled session): the connection or stream is reset; over TLS and HTTP/1.1 it ends with `internal_error` or `close_notify` behind the cut frame | [Realtime](realtime.md) |
 | `ProxyException`, `ProxyTlsException` | a proxy refused or failed the connection (`replyCode`: the SOCKS5 reply or the CONNECT status); TLS to an `https://` proxy failed | [proxies](#requests-go-through-a-proxy-or-not-unexpectedly) |
 | `KslException.NativeLoad`; `KslError` | the native library did not load; `KslError` is the native error snapshot an exception's message is built from | [native library](#kslexceptionnativeload-or-kslloaderavailability-is-unavailable) |
 

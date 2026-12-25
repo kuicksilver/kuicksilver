@@ -51,8 +51,8 @@ import kotlinx.io.readTo
  *   the whole message, its decompression ended, is known to be UTF-8. A refusal before a frame's header (a continuation
  *   that cannot be sent as RFC 7692 wants, an empty last frame of a text message that is not UTF-8) fails the
  *   connection as RFC 6455 section 7.1.7 asks: a Close with 1011, then the end of [output]. One inside a frame whose
- *   header is already out leaves no frame boundary to put a Close at: [output] is cancelled (the connection is reset,
- *   as when the transport fails).
+ *   header is already out leaves no frame boundary to put a Close at: [output] is cancelled (the connection is reset;
+ *   over TLS it ends with an alert or close_notify, as every cut output does).
  *
  * The frames are rewritten as they pass, in the writer's own coroutine: what Ktor's writer flushed is on [output] when
  * its flush returns, so closing or resetting [output] after the session ended loses nothing. Only a frame header (at
@@ -60,8 +60,9 @@ import kotlinx.io.readTo
  * when the writer closes the channel ([ByteWriteChannel.flushAndClose], which Ktor's writers always call last). Ktor's
  * `WebSocketWriter` calls it in a `finally`, also when it was cancelled inside a frame: a close that comes with a frame
  * cut on [output] (its header handed on, its payload not all) cancels [output] with [WebSocketFrameCutException] instead
- * of closing it (the connection is reset, an HTTP/2 or HTTP/3 stream reset), so the peer never reads a cut frame followed
- * by a clean end.
+ * of closing it (the connection is reset, an HTTP/2 or HTTP/3 stream reset), so the peer never takes a cut frame for the
+ * end of a whole stream. An HTTP/1.1 connection over TLS ends with an alert or close_notify behind the cut frame instead
+ * (RFC 9846 section 6.1): what shows the cut there is the frame, short of its length.
  * [onClose] runs once this side's own Close frame was written to [output] (before the flush that sends it): the session
  * is closing, so an engine that holds its writer behind the peer's window can stop holding it.
  *
@@ -105,12 +106,13 @@ public fun ByteWriteChannel.isAtWebSocketFrameBoundary(): Boolean = (this as? Ou
 
 /**
  * The cause a channel made by [guardWebSocketOutput] cancels its output with when its writer ends the channel in order
- * inside a frame (Ktor's `WebSocketWriter` does so when it is cancelled): the stream is cut, and the transport is reset,
- * never closed in order. An engine that ends the transport itself (a client deciding after the session) can tell it apart.
+ * inside a frame (Ktor's `WebSocketWriter` does so when it is cancelled): the stream is cut, and the transport is reset
+ * or, over TLS and HTTP/1.1, ended with an alert or close_notify. An engine that ends the transport itself (a client deciding
+ * after the session) can tell it apart.
  */
 @InternalKuicksilverApi
 public class WebSocketFrameCutException :
-    kotlinx.io.IOException("the WebSocket writer ended inside a frame; its stream is reset, not closed")
+    kotlinx.io.IOException("the WebSocket writer ended inside a frame; its stream is cut, not closed in order")
 
 /**
  * Whether this channel, made by [guardWebSocketOutput], has part of a frame on its output and not the rest: its writer
