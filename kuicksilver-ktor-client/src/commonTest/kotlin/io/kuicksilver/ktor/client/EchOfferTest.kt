@@ -560,4 +560,19 @@ class EchOfferTest {
             assertEquals(listOf<String?>("server.test"), seen)
             assertEquals(emptyList(), reliantFailure(records), "the control: this build has ECH")
         }
+
+    /**
+     * RFC 9848 section 5.3 (no ClientHello before the resolution completed) is for clients that support ECH: without it the
+     * records are waited for `httpsRecordWait` at most. The lookup never answers, and both the engine's bound for a
+     * lookup (30 s) and the connect timeout are longer than the test may take.
+     */
+    @Test fun negative_aBuildWithoutEchDoesNotWaitForTheRecords() =
+        clientTest(20.seconds) {
+            val seen =
+                names(emptyList(), stalled = setOf("server.test"), engine = {
+                    echInBuildForTest = false
+                    connectTimeout = 600.seconds
+                }) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
+            assertEquals(listOf<String?>("server.test"), seen)
+        }
 }

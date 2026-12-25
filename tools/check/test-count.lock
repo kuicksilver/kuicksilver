@@ -3279,6 +3279,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.a
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.anEndpointWithoutEchIsStillUsedBesideAnUnusableOne
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.anUnusableEchBesideAUsableOneIsUsedWithTheConfiguredList
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.keysThatEqualARequestsHostAreTaken
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aBuildWithoutEchDoesNotWaitForTheRecords
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aBuildWithoutEchIsNotSvcbReliant
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aConfiguredListIsOfferedBesideAnUnusableAlternativesEch
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchByAWebSocket
