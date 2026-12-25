@@ -127,12 +127,11 @@ internal class EndpointLoop private constructor(
     internal fun uncaught(e: Throwable) = dropped(": a task of the loop failed and was dropped: ", e, uncaughtLines)
 
     /**
-     * [e] came out of a completion handler the application attached to a Deferred of a connection or a stream, which runs
-     * where the loop or a protocol completes it: reported as [uncaught] is, and the line says whose failure it is. Any
-     * thread; never throws.
+     * [e] came out of the application's own code where the loop or a protocol called it (a completion handler it attached to
+     * a Deferred, which runs in the call that completes it): reported as [uncaught] is, and the line says whose failure it is.
+     * Any thread; never throws.
      */
-    internal fun handlerFailed(e: Throwable) =
-        dropped(HANDLER_THREW, handlerCause(e), handlerLines)
+    internal fun handlerFailed(e: Throwable) = dropped(OWN_CODE_FAILED, handlerCause(e), handlerLines)
 
     private fun dropped(
         what: String,

@@ -13,6 +13,7 @@ import io.kuicksilver.http3.runtime.H3Session
 import io.kuicksilver.http3.runtime.close
 import io.kuicksilver.http3.runtime.connect
 import io.kuicksilver.http3.runtime.goAway
+import io.kuicksilver.http3.runtime.releaseBody
 import io.kuicksilver.http3.runtime.releaseWith
 import io.kuicksilver.http3.runtime.request
 import io.kuicksilver.quic.QuicConnection
@@ -102,7 +103,7 @@ public class Http3Connection private constructor(
     ): Http3Response {
         if (role != Http3Role.Client) {
             val e = IllegalStateException("request() is client-only")
-            request.body?.releaseWith(e)
+            session.releaseBody(request.body) { it.releaseWith(e) }
             throw e
         }
         return session.request(request, onStream = onStream)

@@ -401,7 +401,8 @@ public fun QuicStream.sinceSendMoved(mark: TimeMark): kotlin.time.Duration =
     (this as? io.kuicksilver.quic.runtime.StreamRuntime)?.let { it.loop.now() - mark } ?: kotlin.time.Duration.INFINITE
 
 /**
- * [e] came out of a completion handler the application attached to a Deferred of a protocol on [this] connection: counted in
+ * [e] came out of the application's own code, called by a protocol on [this] connection where no caller takes it (a completion
+ * handler attached to a Deferred, the cancel of a request body): counted in
  * [EndpointStats.uncaughtFailures] and logged by the endpoint as the application's failure. Any thread; never throws. A
  * connection of another implementation has no endpoint that counts: its failures are logged to [KuicksilverLogger.Default].
  */

@@ -227,6 +227,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `bodyReceived` or to `WebTransportSession.closed` may throw without effect on the connection; the endpoint logs and counts
   it (`EndpointStats.uncaughtFailures`). The close that tells the peer of a connection error, and the end of a WebTransport
   session's streams, could be skipped. The Ktor server's warning of a peer without WebTransport credit is covered too.
+- HTTP/3: a request body whose channel throws from `cancel` no longer replaces the request's own failure; it is logged and
+  counted like a completion handler that throws. In `kuicksilver-ktor-client` such a body kept an HTTP/2 stream from being given
+  back.
 - HTTP/3: a CONNECT-UDP proxy's socket whose `close()` throws is logged by the endpoint, at most one line a minute. The failure
   was dropped without a trace.
 - `kuicksilver-ktor-client`: a logger that throws no longer fails a request at the warning of a proxy resolver or of a failed

@@ -59,7 +59,7 @@ class UnownedFailuresTest {
         assertEquals(2, lines.size, "$lines")
         assertTrue(lines.all { it.startsWith("Error") }, "$lines")
         assertTrue("'s task on a connection" in lines[0] && "IllegalStateException: task (test)" in lines[0], "$lines")
-        assertTrue("handler the application attached" in lines[1] && "IllegalStateException: handler (test)" in lines[1], "$lines")
+        assertTrue("the application's own code failed" in lines[1] && "IllegalStateException: handler (test)" in lines[1], "$lines")
         now += 1.minutes.inWholeNanoseconds
         failures.handlerFailed(IllegalStateException("later (test)"))
         assertTrue("1 more" in lines[2], "$lines")

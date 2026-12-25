@@ -298,7 +298,7 @@ class FailingSocketCloseTest {
         assertEquals(failures, client.stats.uncaughtFailures, "every failing handler is counted")
         val lines = log.taken()
         assertEquals(1 + others, lines.size, "$lines")
-        val (level, line) = lines.single { "handler the application attached" in it.second }
+        val (level, line) = lines.single { "the application's own code failed" in it.second }
         assertEquals(LogLevel.Error, level)
         assertTrue("end handler (test)" in line, line)
     }

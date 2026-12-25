@@ -5,6 +5,7 @@
 package io.kuicksilver.http3.runtime
 
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
@@ -30,6 +31,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -130,6 +132,62 @@ class ApplicationHandlerTest {
                 withTimeout(10.seconds) { session.close(7, "bye") }
                 assertTrue(stream.output.isClosedForWrite)
                 assertEquals(7, withTimeout(10.seconds) { peer.closed.await() }.code)
+                assertFalse(p.client.closed.isCompleted)
+            }
+        }
+
+    /** A request body of the application's own making: `cancel`, which releases its writer, throws. */
+    private class ThrowingCancel(
+        private val inner: ByteChannel,
+    ) : ByteReadChannel by inner {
+        val cancelled = CompletableDeferred<Throwable?>()
+
+        override fun cancel(cause: Throwable?) {
+            inner.cancel(cause)
+            cancelled.complete(cause)
+            error("the application's cancel")
+        }
+    }
+
+    /** The request's own failure is what its caller gets, not that of the body it is released with. */
+    @Test fun negative_aBodyWhoseCancelThrowsDoesNotReplaceTheRequestsFailure() =
+        h3Test {
+            H3Pair.open().useScoped { p ->
+                val body = ThrowingCancel(ByteChannel())
+                assertFailsWith<IllegalArgumentException> {
+                    p.client.request(
+                        http3Request("POST", "server.test", "/") {
+                            this.body = body
+                            headers = Http3Headers.of("x-a" to "v ")
+                        },
+                    )
+                }
+                assertIs<IllegalArgumentException>(withTimeout(10.seconds) { body.cancelled.await() })
+                awaitCondition("counted as the application's") { p.quic.client.stats.uncaughtFailures == 1L }
+                assertFalse(p.client.closed.isCompleted)
+            }
+        }
+
+    /** RFC 9114 section 4.1: a response that came before the request's content was sent counts, whatever the content's channel does. */
+    @Test fun aBodyWhoseCancelThrowsLeavesTheEarlyResponse() =
+        h3Test {
+            H3Pair.open().useScoped { p ->
+                launch {
+                    repeat(2) {
+                        val w = p.server.acceptRequest().respond(200)
+                        w.output.writeStringUtf8("done")
+                        w.finish()
+                    }
+                }
+                repeat(2) {
+                    val upload = ByteChannel()
+                    val body = ThrowingCancel(upload)
+                    val resp = p.client.request(http3Request("POST", "server.test", "/") { this.body = body })
+                    assertEquals("done", resp.body.readAllBytes().decodeToString())
+                    launch { runCatching { while (true) upload.writeFully(ByteArray(1000)) } } // until the stop is seen
+                    withTimeout(10.seconds) { body.cancelled.await() }
+                }
+                awaitCondition("each is counted") { p.quic.client.stats.uncaughtFailures >= 2L }
                 assertFalse(p.client.closed.isCompleted)
             }
         }

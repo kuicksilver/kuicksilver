@@ -29,7 +29,7 @@ internal class UnownedFailures(
     val lastResort = CoroutineExceptionHandler { _, e -> line("a protocol's task on a connection failed and was dropped: ", e, taskLines) }
 
     /** A completion handler the application attached threw [e]. Any thread; never throws. */
-    fun handlerFailed(e: Throwable) = line(HANDLER_THREW.removePrefix(": "), handlerCause(e), handlerLines)
+    fun handlerFailed(e: Throwable) = line(OWN_CODE_FAILED.removePrefix(": "), handlerCause(e), handlerLines)
 
     /** The close of [socket], which the protocol opened, threw [e]. Any thread; never throws. */
     fun closeFailed(
@@ -68,9 +68,9 @@ internal fun closeFailure(
     "closing the socket on ${runCatching { socket.localAddress }.getOrNull() ?: "an unknown address"} failed" +
         if (kept > 0) " ($kept more since the last such line)" else ""
 
-/** How a line names an application's completion handler that threw, after what it says of the endpoint. */
-internal const val HANDLER_THREW =
-    ": a completion handler the application attached to a connection or a stream threw (the application's own failure): "
+/** How a line names a failure of the application's own code, after what it says of the endpoint. */
+internal const val OWN_CODE_FAILED =
+    ": the application's own code failed (a completion handler attached to a connection or a stream, or a request body's cancel): "
 
 /** The handler's own exception, which the coroutines library wraps: a reader of the log looks for it, not for the wrapper. */
 @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)

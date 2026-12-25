@@ -4,6 +4,7 @@
 
 package io.kuicksilver.http3.runtime
 
+import io.ktor.utils.io.ByteReadChannel
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.quic.reportHandlerFailure
 import kotlinx.coroutines.CancellationException
@@ -47,3 +48,18 @@ private inline fun H3Session.settling(complete: () -> Boolean): Boolean =
         quic.reportHandlerFailure(e)
         true
     }
+
+/**
+ * [release]s the application's request [body], whose writer waits for a reader: the channel is the application's own, and
+ * what its `cancel` throws is reported like a handler's failure, so it never takes the place of the request's outcome.
+ */
+internal inline fun H3Session.releaseBody(
+    body: ByteReadChannel?,
+    release: (ByteReadChannel) -> Unit,
+) {
+    try {
+        if (body != null) release(body)
+    } catch (e: Throwable) {
+        quic.reportHandlerFailure(e)
+    }
+}

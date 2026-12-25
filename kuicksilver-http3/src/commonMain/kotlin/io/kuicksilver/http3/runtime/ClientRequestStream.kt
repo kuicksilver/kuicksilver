@@ -178,7 +178,7 @@ internal suspend fun H3Session.request(
         // was never read, RequestNotProcessed.neverSent promises it can be sent again, and the Ktor engine does so (on a
         // new connection, or over HTTP/1.1)
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-        if (!(e is Http3Exception.RequestNotProcessed && e.neverSent)) r.body?.releaseWith(e)
+        if (!(e is Http3Exception.RequestNotProcessed && e.neverSent)) releaseBody(r.body) { it.releaseWith(e) }
         throw e
     }
 
@@ -426,7 +426,7 @@ private suspend fun H3Session.exchange(
                 sender =
                     scope.launch { sendBody(st, r, callbacks, sendFailure) { responseReturned } }.also { j ->
                         // the application writing the request body is released, whether the sender started or not
-                        onCancelled(j) { e -> r.body?.cancel(keptCause(e)) }
+                        onCancelled(j) { e -> releaseBody(r.body) { it.cancel(keptCause(e)) } }
                     }
             }
         } catch (e: Throwable) {
@@ -434,7 +434,7 @@ private suspend fun H3Session.exchange(
             // abruptly with another code): the upload ends, and the response, when one comes, still counts (RFC 9114 section
             // 4.1: clients MUST NOT discard complete responses because their request was terminated abruptly)
             val stop = stoppedByPeer(e) ?: throw e // released by request(), which ends the body of a failed request
-            if (sender == null) r.body?.cancel(stop) // the application writing the request body is released
+            if (sender == null) releaseBody(r.body) { it.cancel(stop) } // the application writing the request body is released
         }
         val frames =
             RequestFrames(
@@ -640,7 +640,7 @@ private suspend fun H3Session.sendBody(
         // on its own turn whatever the order
         sendFailure.completeExceptionally(e)
         runCatching { st.stopSendingAndReset(Http3ErrorCode.REQUEST_CANCELLED) } // both directions, in one packet
-        r.body?.cancel(e)
+        releaseBody(r.body) { it.cancel(e) }
     }
     try {
         r.body?.let { body ->
@@ -707,7 +707,7 @@ private suspend fun H3Session.sendBody(
             runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
         }
         // the transport reason itself: ktor-io drops a cancel cause that is a ClosedWriteChannelException (its copy is null)
-        r.body?.cancel(q ?: e)
+        releaseBody(r.body) { it.cancel(q ?: e) }
     }
 }
 

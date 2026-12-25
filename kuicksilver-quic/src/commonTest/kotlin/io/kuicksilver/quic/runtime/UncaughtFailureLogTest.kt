@@ -107,7 +107,7 @@ class UncaughtFailureLogTest {
             loop.handlerFailed(IllegalStateException("handler (test)"))
             val line = log.taken().single()
             assertEquals(LogLevel.Error, line.level)
-            assertTrue("handler the application attached" in line.message && "handler (test)" in line.message, line.message)
+            assertTrue("the application's own code failed" in line.message && "handler (test)" in line.message, line.message)
             assertTrue("a task of the loop" !in line.message, line.message)
             assertEquals(1L, loop.stats.uncaughtFailures, "counted with the others")
         }

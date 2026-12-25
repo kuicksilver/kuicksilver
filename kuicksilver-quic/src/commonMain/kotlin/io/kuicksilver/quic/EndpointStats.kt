@@ -106,9 +106,9 @@ public class EndpointStats internal constructor(
     /**
      * Exceptions nobody was there to take, counted and logged at [LogLevel.Error] (at most one line a minute per loop and
      * kind) instead of reaching the thread's uncaught-exception handler. Two kinds, and the log line says which: a task of
-     * the endpoint's loop or of a protocol on it that failed (none is expected; please report it), and a completion handler
-     * the application attached to a `Deferred` of a connection, a stream, a message or a session (`invokeOnCompletion`) that
-     * threw, which is the application's own.
+     * the endpoint's loop or of a protocol on it that failed (none is expected; please report it), and the application's
+     * own code that threw where the library called it: a completion handler (`invokeOnCompletion`) on a `Deferred` of a
+     * connection, a stream, a message or a session, or the `cancel` of a request body's channel.
      */
     @property:ExperimentalKuicksilverApi
     public val uncaughtFailures: Long = 0,
