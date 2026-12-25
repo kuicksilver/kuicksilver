@@ -79,7 +79,8 @@ private fun EndpointLoop.sendsNeverSuspend(): Boolean {
 
 /**
  * A send that throws (EPERM from a filter, an unreachable route, a socket closed under a closing endpoint) loses this batch,
- * one that takes only part of it (a full send buffer) loses the rest; loss detection repairs both, and [rt]'s connection
+ * one that takes only part of it (a full send buffer) loses the rest, and one the kernel refused for single datagrams loses
+ * those ([NonSuspendingSend.takeRefused]); loss detection repairs them, and [rt]'s connection
  * counts them (a throwing send counts its whole batch, so the count may exceed what was really lost when the socket
  * fails mid-batch). It never propagates: it would end a loop coroutine.
  */
@@ -126,9 +127,12 @@ private inline fun EndpointLoop.sendOrLoseWith(
                     }
                 }
                 if (sent < batch.count && !full) fullThisFlush.add(target)
-                observer.datagramsSent += sent
-                counted = sent
-                batch.count - sent
+                // the socket answers for a datagram the kernel refused as for one it sent (ADR-0006, slot loss): only counted here
+                val refused = if (target is NonSuspendingSend) target.takeRefused().coerceIn(0, sent) else 0
+                if (refused > 0) logRefusal(target)
+                counted = sent - refused
+                observer.datagramsSent += counted
+                batch.count - counted
             } catch (e: QuicException.DontFragmentUnavailable) {
                 // no DF for this destination's address family: nothing goes out without it, the connection has no viable path
                 sendFailures++
@@ -164,6 +168,17 @@ private inline fun EndpointLoop.sendOrLoseWith(
             }
         }
     if (lost > 0) lose(lost, rt)
+}
+
+/** [target]'s first datagram the system refused, said once per socket: nothing else tells an address that left the host from loss. */
+private fun EndpointLoop.logRefusal(target: DatagramIo) {
+    val errno = (target as NonSuspendingSend).refusalToLog()
+    if (errno == 0) return
+    observer.logger.emit(LogLevel.Warn) {
+        "the system refused to send a datagram on the UDP socket ${target.localAddress} (errno $errno): lost, and counted in " +
+            "datagramsDroppedSocket like every later one; a local address that left this host, a firewall or a missing route " +
+            "does this (logged once per socket)"
+    }
 }
 
 /** The destinations [refused] by [target] for want of DF in its latest send, or kept from it, reported to [rt]. */

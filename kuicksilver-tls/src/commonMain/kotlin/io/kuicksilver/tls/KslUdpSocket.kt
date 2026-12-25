@@ -184,6 +184,20 @@ public class KslUdpSocket private constructor(
         }
     }
 
+    /**
+     * Datagrams [send] lost because the system refused them so far: those of [emsgsize], and the ones a destination, a source that
+     * left this host, a filter, a missing route or an interface refused. [send] counts them as sent; a full send buffer is no
+     * refusal. `lastErrno[0]`: the errno (Winsock code) of the latest one, 0 when that was EMSGSIZE.
+     */
+    public fun refused(lastErrno: IntArray): Long {
+        if (!enter()) return 0
+        try {
+            return Ksl.udpRefused(handle, lastErrno)
+        } finally {
+            leave()
+        }
+    }
+
     /** Datagrams [send] lost to EMSGSIZE so far (larger than the path MTU the kernel knows), the latest one's length in `lastSize[0]`. */
     public fun emsgsize(lastSize: IntArray): Long {
         if (!enter()) return 0

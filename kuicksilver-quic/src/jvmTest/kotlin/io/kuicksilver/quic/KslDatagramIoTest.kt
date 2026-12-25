@@ -230,6 +230,8 @@ class KslDatagramIoTest {
                 assertEquals(3, io.send(out), "the whole batch is taken: the IPv6 slots are lost, not left for later")
                 assertEquals(listOf(v6, v6), io.takeDfRefusals(), "both IPv6 slots reported as refused for want of DF")
                 assertEquals(emptyList(), io.takeDfRefusals(), "taken once")
+                assertEquals(2, raw.refused(IntArray(1)), "the system refused both, so they are among the socket's refusals")
+                assertEquals(0, io.takeRefused(), "and are not reported a second time as refused datagrams")
                 val inb = PacketBatch(1)
                 withTimeout(5.seconds) { while (inb.count < 1) peer.receive(inb) }
                 assertEquals(1.toByte(), inb.buffer(0).toByteArray(100)[0], "the IPv4 slot arrives")

@@ -741,9 +741,13 @@ void run_udp_win(void) {
             memcpy(addrs + i * KSL_UDP_ADDR_LEN, lb, KSL_UDP_ADDR_LEN);
         }
         uint32_t sent = 0;
+        uint32_t why = 0;
+        uint64_t r0 = ksl_udp_refused(a, NULL);
         ksl_udp_fail_next_send_for_test(a, W_WSAENETUNREACH);
         CHECK(ksl_udp_send(a, bufs, lens, addrs, ecns, 2, &sent) == KSL_OK && sent == 2,
               "WSAENETUNREACH: the slot is given up, the socket lives");
+        CHECK(ksl_udp_refused(a, &why) == r0 + 1 && why == W_WSAENETUNREACH,
+              "udp_win_refused_counts_the_slot: with its Winsock code");
         CHECK(wdrain(b, NULL, NULL, 0) == 1, "the other datagram reached the wire");
         for (int i = 0; i < 2; i++)
             free(bufs[i]);

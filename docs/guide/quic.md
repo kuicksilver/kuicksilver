@@ -543,8 +543,9 @@ jitter is derived from send and ACK times. Each path gets its own controller, so
 
 When the socket refuses datagrams (a send that fails, or a full send buffer that takes only part of a batch; the portable
 JVM socket waits up to 5 ms once for room), the rest of the batch is lost: loss recovery repairs it and
-`stats.datagramsDroppedSocket` counts it per connection. A steady rise there means the socket, not the network, is the
-bottleneck.
+`stats.datagramsDroppedSocket` counts it per connection, and with it every single datagram the system refused (a firewall, a
+missing route, a local address that left the host, a size above the MTU the system knows). A steady rise there means the
+host, not the network, loses them. The first refusal of a socket other than for the size is logged at `Warn` with its errno.
 
 ## Path MTU
 

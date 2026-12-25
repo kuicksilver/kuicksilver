@@ -126,6 +126,9 @@ struct ksl_udp {
     uint32_t unreach_head, unreach_count;
     uint64_t emsgsize;
     uint32_t emsgsize_last;
+    /* datagrams sends lost because the kernel refused them (ksl_udp_refused), and the errno of the latest (0: EMSGSIZE); atomics */
+    uint64_t refused;
+    uint32_t refused_errno;
     /* sender clones (ksl_udp_sender): base is the socket a clone sends on (NULL on the socket ksl_udp_open made); refs, on that
        socket, counts its owner and its clones not yet closed (__atomic): the last ksl_udp_close of the group closes fd and wake */
     struct ksl_udp *base;

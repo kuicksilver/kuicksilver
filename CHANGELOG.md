@@ -1971,6 +1971,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   they hold `quic { flowControl { maxConnectionWindow } }` (15 MiB) together. With the default windows two unread
   responses of 512 KiB or more held up every other request on the connection. Each stream still stops at its own window,
   and a server's connection window follows its application's reading as before.
+- QUIC over the accelerated socket: single datagrams the system refuses to send (a firewall, a missing route, a local address
+  that left the host, a size above the MTU the system knows) count in `datagramsDroppedSocket` of the connection and the
+  endpoint and no longer in `EndpointStats.datagramsSent`, and the first one of a socket refused for another reason than its
+  size is logged at `Warn` with its errno. They were counted as sent, so nothing told them from loss in the network. Loss
+  recovery and congestion control treat them as before.
 
 ### Security
 

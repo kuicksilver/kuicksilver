@@ -106,6 +106,8 @@ struct ksl_udp {
     uint32_t sends, recvs, gso_fallbacks, waits; /* waits: before each WSAPoll (KSL_UDP_GET_WAITS) */
     volatile LONG64 emsgsize;
     volatile LONG emsgsize_last; /* sends lost to WSAEMSGSIZE (ksl_udp_emsgsize) */
+    volatile LONG64 refused;     /* sends lost because Winsock refused them (ksl_udp_refused) */
+    volatile LONG refused_errno; /* the code of the latest, 0: WSAEMSGSIZE */
     /* sender clones (ksl_udp_sender, as ksl_udp_internal.h): base is the socket a clone sends on (NULL on the socket ksl_udp_open
        made); refs, on that socket, counts its owner and its clones not yet closed (__atomic). WSASendMsg is safe from several
        threads on one SOCKET; each clone has its own tx */
@@ -1058,6 +1060,8 @@ int ksl_udp_send_src(ksl_udp *u, uint8_t *const *bufs, const uint32_t *lens, con
             InterlockedExchange(&u->emsgsize_last, (LONG)lens[i]);
         } /* a DPLPMTUD hint */
         if (slot_lost(e)) {
+            InterlockedExchange(&u->refused_errno, e == WSAEMSGSIZE ? 0 : (LONG)e);
+            InterlockedIncrement64(&u->refused);
             i++;
             (*sent)++;
             continue;
@@ -1568,6 +1572,13 @@ uint64_t ksl_udp_emsgsize(ksl_udp *u, uint32_t *last_size) {
     if (last_size)
         *last_size = (uint32_t)InterlockedCompareExchange(&u->emsgsize_last, 0, 0);
     return (uint64_t)InterlockedCompareExchange64(&u->emsgsize, 0, 0);
+}
+uint64_t ksl_udp_refused(ksl_udp *u, uint32_t *last_errno) {
+    if (!u)
+        return 0;
+    if (last_errno)
+        *last_errno = (uint32_t)InterlockedCompareExchange(&u->refused_errno, 0, 0);
+    return (uint64_t)InterlockedCompareExchange64(&u->refused, 0, 0);
 }
 
 /* the address family of SOCKET s (AF_INET or AF_INET6), -1 when it is no IP socket. Read through SO_PROTOCOL_INFOW, which answers on

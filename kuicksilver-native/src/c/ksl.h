@@ -52,7 +52,8 @@ extern "C" {
    ksl_udp_waiter_new, ksl_udp_wait, ksl_udp_waiter_wake and ksl_udp_waiter_free (one thread waits for many UDP sockets);
    KSL_GET_RECORD_LIMIT_NEAR (19); KSL_GET_HANDSHAKE_PLAINTEXT (20: a handshake given up while its caller may still write the
    alerts itself, RFC 9846 section 6.1); ksl_ctx_set_pins with KSL_E_PIN_MISMATCH and ksl_ssl_set_client_ca (pins, and a client
-   CA replaced during the handshake, judged with the certificate, so that a refusal is an alert; RFC 9846 section 6.2) */
+   CA replaced during the handshake, judged with the certificate, so that a refusal is an alert; RFC 9846 section 6.2);
+   ksl_udp_refused (the datagrams the system refused, with the latest errno) */
 
 /* return codes */
 #define KSL_OK 0
@@ -741,6 +742,11 @@ void ksl_icmp_close(int fd);
 uint64_t ksl_udp_emsgsize(ksl_udp *, uint32_t *last_size);
 /* datagrams ksl_udp_send lost to EMSGSIZE (larger than the path MTU the kernel knows, with DF), every platform; *last_size: the
             length of the latest one */
+uint64_t ksl_udp_refused(ksl_udp *, uint32_t *last_errno);
+/* datagrams ksl_udp_send lost because the system refused them, every platform: those of ksl_udp_emsgsize and the ones a destination,
+            a source that left the host, a filter, a missing route or an interface refused (each slot of a refused GSO run that goes one
+            by one counts on its own). *sent counts them as sent. A full send buffer (EAGAIN, ENOBUFS, WSAEWOULDBLOCK) is no refusal.
+            *last_errno: the errno (Winsock code) of the latest one, 0 when that was EMSGSIZE. Additive in ABI 7 */
 /* --- A UDP socket ksl did not open (additive under ABI 7): DF on the caller's descriptor (the JVM's portable socket) --- */
 #define KSL_FD_DF_V4                                                                                                   \
     1 /* IPv4 half (an AF_INET6 socket: its v4-mapped traffic) in probe mode: IP_MTU_DISCOVER = PROBE */
@@ -770,7 +776,7 @@ int ksl_udp_fd_v6only(int64_t fd);
 /* A send-only clone of a socket ksl_udp_open made (one sender thread per object: each has its own send scratch, so N threads
    send on one port through N clones; the clone of a clone is a clone of its socket). It shares the descriptor and copies the
    granted flags (GSO, ECN, DF, PKTINFO) and the local address as they stand: create clones before the socket sends, or from its
-   sender thread. ksl_udp_send / ksl_udp_send_src, ksl_udp_get and ksl_udp_emsgsize work on it (its own counters and error);
+   sender thread. ksl_udp_send / ksl_udp_send_src, ksl_udp_get, ksl_udp_emsgsize and ksl_udp_refused work on it (its own counters and error);
    ksl_udp_recv / ksl_udp_recv_dst answer KSL_ERROR with KSL_E_NOT_SUPPORTED in its error (the socket's receiver alone reads).
    ksl_udp_shutdown and ksl_udp_close of a clone end that clone only; after the socket's shutdown a send on a clone fails
    (KSL_ERROR, EPIPE / WSAESHUTDOWN in its error: what the system gives a send on a socket shut down). The descriptor closes with the last ksl_udp_close of the group, in any order. NULL with KSL_E_BAD_ARG for NULL or

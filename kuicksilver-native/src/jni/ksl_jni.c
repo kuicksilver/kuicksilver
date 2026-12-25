@@ -988,6 +988,16 @@ static jint j_udp_fd_v6only(JNIEnv *e, jclass c, jlong fd) {
     (void)c;
     return ksl_udp_fd_v6only((int64_t)fd);
 }
+static jlong j_udp_refused(JNIEnv *e, jclass c, jlong h, jintArray last) {
+    (void)c;
+    uint32_t l = 0;
+    uint64_t n = ksl_udp_refused(P(ksl_udp, h), &l);
+    if (last && (*e)->GetArrayLength(e, last) >= 1) {
+        jint v = (jint)l;
+        (*e)->SetIntArrayRegion(e, last, 0, 1, &v);
+    }
+    return (jlong)n;
+}
 static jlong j_udp_emsgsize(JNIEnv *e, jclass c, jlong h, jintArray last) {
     (void)c;
     uint32_t l = 0;
@@ -1233,6 +1243,7 @@ static const JNINativeMethod methods[] = {
     {"icmpOpen", "(I[I)I", (void *)j_icmp_open},
     {"icmpSend", "(I[BI[B[B)Z", (void *)j_icmp_send},
     {"icmpClose", "(I)V", (void *)j_icmp_close},
+    {"udpRefused", "(J[I)J", (void *)j_udp_refused},
     {"udpEmsgsize", "(J[I)J", (void *)j_udp_emsgsize},
     {"udpChannelFd", "(Ljava/lang/Object;)I", (void *)j_udp_channel_fd},
     {"udpFdDfProbe", "(J)I", (void *)j_udp_fd_df_probe},

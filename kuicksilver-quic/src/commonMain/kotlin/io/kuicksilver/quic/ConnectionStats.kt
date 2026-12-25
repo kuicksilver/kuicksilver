@@ -87,8 +87,9 @@ public class ConnectionStats internal constructor(
     /** Datagrams the send queue dropped because they no longer fit the path MTU (after a black hole), because the server that refused the 0-RTT they were queued in takes none, or by policy. */
     public val datagramsDroppedSend: Long,
     /**
-     * UDP datagrams of this connection the socket did not take: a send that failed (a filter, an unreachable route) or took
-     * only part of a batch (a full send buffer). Loss recovery repairs them; a steady rise means the socket is the bottleneck.
+     * UDP datagrams of this connection the socket did not take: a send that failed, a datagram the system refused (a filter, an
+     * unreachable route, a local address that left this host, a size above the MTU the system knows, as DPLPMTUD probes may
+     * have) or a send that took only part of a batch (a full send buffer). Loss recovery repairs them; a steady rise means the socket is the bottleneck.
      * It may over-count when the socket fails mid-batch: a send that throws counts its whole batch, although the slots
      * before the failing one may have left.
      */

@@ -628,6 +628,15 @@ public expect object Ksl {
         dst: ByteArray,
     ): Boolean
 
+    /**
+     * `ksl_udp_refused`: the datagrams sends lost because the system refused them so far (EMSGSIZE included, a full send buffer
+     * not), the latest one's errno in `lastErrno[0]`, 0 when that was EMSGSIZE (ABI 7).
+     */
+    public fun udpRefused(
+        udp: Long,
+        lastErrno: IntArray,
+    ): Long
+
     /** `ksl_udp_emsgsize`: the datagrams sends lost to EMSGSIZE so far, the latest one's length in `lastSize[0]` (ABI 7). */
     public fun udpEmsgsize(
         udp: Long,

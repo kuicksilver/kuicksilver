@@ -496,6 +496,11 @@ internal object KslNative {
         dst: ByteArray,
     ): Boolean
 
+    @JvmStatic external fun udpRefused(
+        udp: Long,
+        lastErrno: IntArray,
+    ): Long
+
     @JvmStatic external fun udpEmsgsize(
         udp: Long,
         lastSize: IntArray,

@@ -1178,6 +1178,17 @@ public actual object Ksl {
         }
     }
 
+    public actual fun udpRefused(
+        udp: Long,
+        lastErrno: IntArray,
+    ): Long =
+        memScoped {
+            val last = alloc<UIntVar>()
+            val n = ksl_udp_refused(udp(udp), last.ptr)
+            if (lastErrno.isNotEmpty()) lastErrno[0] = last.value.toInt()
+            n.toLong()
+        }
+
     public actual fun udpEmsgsize(
         udp: Long,
         lastSize: IntArray,

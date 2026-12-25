@@ -481,7 +481,10 @@ search for 60 s, unless one probe of the old size gets through once the peer ans
   connection), so a peer that stops reading one stream (without STOP_SENDING) holds that stream's writer only, and a
   `flush()` of more than the peer's credit waits for the peer to read.
 - **The socket refuses datagrams**: a rising `ConnectionStats.datagramsDroppedSocket` (or `EndpointStats.datagramsDroppedSocket`)
-  means the send buffer, not the network, is the bottleneck.
+  means the host, not the network, loses them: the send buffer is full, or the system refuses single datagrams (a firewall,
+  a missing route, a local address that left the host after a renumbering, a size above the MTU the system knows, which a
+  few path MTU probes may meet). For a refusal other than the size the logger says once per socket at `Warn`: "the system
+  refused to send a datagram on the UDP socket <address> (errno <n>)".
 - **ECN**: `ConnectionStats.ecnState` is `Failed` when a path bleached or mangled marks; that is harmless, ECN is just off.
 
 ## Platforms

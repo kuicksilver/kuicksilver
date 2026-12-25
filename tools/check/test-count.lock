@@ -6439,6 +6439,9 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.negative_aS
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.oneThreadWaitsForManySocketsAndWakesTheOnesWithDatagrams
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.portableSocketsOnLoopback
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.socketsWithoutAWaitReceiveThemselves
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.refusedDatagramsAreTakenOnceAndTheErrnoIsHandedOutOncePerSocket
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.theStatsShowRefusedDatagramsAndTheLogNamesThemOnce
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.theStatsShowRefusedDatagramsOfAGroupAndTheLogNamesThemOnce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReleaserTest.nothingFailedNothingThrown
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReleaserTest.theFirstFailureWinsAndEveryStepRuns
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.SendRefusalTest.localizedText
