@@ -1840,6 +1840,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client, macOS and iOS: `timeRange` in a PAC script reads its ranges as Firefox and Chrome do: `timeRange(8, 17)`
   includes the hour from 17:00, and a range with minutes that ends before it starts (`timeRange(22, 0, 6, 0)`) goes past
   midnight.
+- Ktor client, macOS and iOS: every PAC script runs in a JavaScriptCore virtual machine of its own, also in an application
+  whose Kotlin code is a dynamic framework, where they shared one, so one script could wait for another.
 - Ktor client, Windows (Kotlin/Native): when more than four hosts are looked up in a PAC or WPAD script at once, the
   others wait for their turn, within the same 5 seconds, instead of using the fixed proxy or a direct connection for 30
   seconds with a warning that the script failed.

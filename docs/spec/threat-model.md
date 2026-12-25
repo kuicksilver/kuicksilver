@@ -534,7 +534,9 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   memory, exfiltrate the URLs it is given, send requests through a proxy of its choice, or turn the proxy off; WPAD
   could fetch scripts from a domain someone else owns (`wpad.co.uk` from a walk up `corp.example.co.uk`).
 - **Mitigations:** since 0.3.0 the engine runs PAC scripts itself on JavaScriptCore (`io.kuicksilver.ktor.client.pac`).
-  Each script gets a bare `JSGlobalContextCreate` context: ECMAScript's built-ins, the PAC utility functions written in
+  Each script gets a bare context in a virtual machine of its own (`JSGlobalContextCreateInGroup` without a group, whatever
+  links JavaScriptCore, so a script that runs long holds no lock another waits for):
+  ECMAScript's built-ins, the PAC utility functions written in
   JavaScript, and four native functions (`dnsResolve`, `dnsResolveEx`, `myIpAddress`, `myIpAddressEx`, read-only; an
   argument longer than 1024 characters or holding a NUL gives nothing), so no network, file, timer, module or process API; scripts share
   no context. A lookup's script is limited to 2 s from its start (not from its queueing, nor from the engine's

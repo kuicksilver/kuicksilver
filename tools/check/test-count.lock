@@ -1897,6 +1897,7 @@ kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAp
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.aScriptThatFailsForOneUrlIsKept
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.answersAreParsed
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.downloadsAreSingleFlight
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.eachContextHasAMachineOfItsOwn
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.httpsAnswerIsTlsToTheProxy
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aCallerGoneDuringPreparationLeavesNoRun
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aCancelledLookupDoesNotBreakTheOthers

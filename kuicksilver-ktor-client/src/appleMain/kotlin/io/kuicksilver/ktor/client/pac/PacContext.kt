@@ -18,9 +18,10 @@ import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import platform.JavaScriptCore.JSContextGetGlobalObject
+import platform.JavaScriptCore.JSContextGetGroup
 import platform.JavaScriptCore.JSContextRef
 import platform.JavaScriptCore.JSEvaluateScript
-import platform.JavaScriptCore.JSGlobalContextCreate
+import platform.JavaScriptCore.JSGlobalContextCreateInGroup
 import platform.JavaScriptCore.JSGlobalContextRef
 import platform.JavaScriptCore.JSGlobalContextRelease
 import platform.JavaScriptCore.JSObjectCallAsFunction
@@ -96,7 +97,9 @@ internal class PacSource(
 }
 
 /**
- * One PAC script in a JavaScriptCore context of its own (`JSGlobalContextCreate`): ECMAScript's built-ins, the PAC
+ * One PAC script in a JavaScriptCore context and virtual machine of its own (`JSGlobalContextCreateInGroup` without a
+ * group; `JSGlobalContextCreate` gives every context the process's one machine, with one lock, when the application's
+ * executable does not link JavaScriptCore itself): ECMAScript's built-ins, the PAC
  * utility functions ([PAC_UTILS_JS]) and four native ones ([PacHost]: `dnsResolve`, `dnsResolveEx`, `myIpAddress`,
  * `myIpAddressEx`), nothing else: no network, file, timer or module API, and nothing of the process reaches the script.
  * The script's top-level code runs here, so [PacRunner] creates it within a run's time limit, from a [source] prepared
@@ -106,7 +109,7 @@ internal class PacSource(
 internal class PacContext(
     source: PacSource,
 ) {
-    private val ctx: JSGlobalContextRef = JSGlobalContextCreate(null) ?: throw PacScriptException("no JavaScript context")
+    private val ctx: JSGlobalContextRef = JSGlobalContextCreateInGroup(null, null) ?: throw PacScriptException("no JavaScript context")
 
     init {
         try {
@@ -199,6 +202,9 @@ internal class PacContext(
     /** Evaluates [code] and returns its value as a string (tests: the utility functions). */
     fun eval(code: String): String? =
         evaluate(code, "eval.js")?.takeUnless { JSValueIsUndefined(ctx, it) || JSValueIsNull(ctx, it) }?.let { toText(it) }
+
+    /** Tests: the virtual machine (context group) the context lives in. */
+    val machineForTest: Any? get() = JSContextGetGroup(ctx)
 
     fun close() {
         JSGlobalContextRelease(ctx)

@@ -773,6 +773,16 @@ class PacEngineAppleTest {
         }
     }
 
+    /** Each context has a virtual machine, so a lock, of its own: a script that runs long holds up no other. */
+    @Test fun eachContextHasAMachineOfItsOwn() {
+        val contexts = List(3) { PacContext(ok) }
+        try {
+            assertEquals(3, contexts.map { it.machineForTest }.toSet().size)
+        } finally {
+            for (c in contexts) c.close()
+        }
+    }
+
     /**
      * A resolver that never answers costs the script its DNS budget, not its run: the lookup gives nothing and the run
      * ends in time, so it is no runaway. Before, `getaddrinfo` held the run past its limit.
