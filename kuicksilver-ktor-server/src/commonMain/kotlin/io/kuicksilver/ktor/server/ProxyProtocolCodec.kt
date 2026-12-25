@@ -175,6 +175,7 @@ internal object ProxyProtocolCodec {
             v1Port(fields[3]),
             emptyList(),
             src,
+            dst,
         )
     }
 
@@ -261,9 +262,10 @@ internal object ProxyProtocolCodec {
                 "a PROXY protocol version 2 block of ${h.size - V2_FIXED} bytes for $family addresses of $addressBytes",
             )
         }
-        // LOCAL: the block is discarded unread, its TLVs (a CRC32c among them) included. PROXY with AF_UNSPEC (only \x00
-        // gets here): "The receiver should ignore address information."; the bytes after it are not read either
+        // LOCAL: "discard the protocol block". PROXY with AF_UNSPEC (only \x00 gets here): "The receiver should ignore address
+        // information." Neither gives the application anything, but a checksum the header carries is checked first
         if (local || family == ProxyFamily.Unspecified) {
+            checkCrcOfIgnoredBlock(h, if (h.size - V2_FIXED < addressBytes) V2_FIXED else V2_FIXED + addressBytes)
             return ProxyHeader(
                 2,
                 if (local) ProxyCommand.Local else ProxyCommand.Proxy,
@@ -293,6 +295,7 @@ internal object ProxyProtocolCodec {
                     u16(h, V2_FIXED + 2 * len + 2),
                     tlvs,
                     src,
+                    dst,
                 )
             }
 
@@ -379,6 +382,45 @@ internal object ProxyProtocolCodec {
         val zeroed = h.copyOf()
         for (i in 0 until 4) zeroed[at + i] = 0
         if (crc32c(zeroed) != received) throw ProxyProtocolException("the PROXY protocol header's CRC32c does not match")
+    }
+
+    /**
+     * The CRC32c check for a block that is otherwise ignored (LOCAL, AF_UNSPEC). Section 2.2.3 asks for it "If the checksum is
+     * provided as part of the PROXY header", whatever the command and the family; section 2.2 has the receiver "accept this
+     * connection as valid" and "discard the protocol block including the family which is ignored" for LOCAL, so bytes that are
+     * no list of TLVs to the end of the block are no reason to refuse it: they carry no checksum. A checksum that does not match
+     * is one. The TLVs start at [from]: after the addresses when the block has room for those of its family, so that no byte of
+     * an address is read as a TLV; at the start of the block when the family has none or the block is shorter than they are.
+     */
+    private fun checkCrcOfIgnoredBlock(
+        h: ByteArray,
+        from: Int,
+    ) {
+        val sums = crcTlvs(h, from)
+        // held to what the TLVs of a header with a client are ([tlvs])
+        for (at in sums) {
+            val len = u16(h, at + 1)
+            if (len != 4) throw ProxyProtocolException("a PROXY protocol CRC32c TLV of $len bytes")
+        }
+        if (sums.size > 1) throw ProxyProtocolException("two PROXY protocol CRC32c TLVs")
+        sums.firstOrNull()?.let { checkCrc(h, it + 3) }
+    }
+
+    /** Where the CRC32c TLVs of [h] are when its bytes from [from] are a list of TLVs to the end; else none. */
+    private fun crcTlvs(
+        h: ByteArray,
+        from: Int,
+    ): List<Int> {
+        val found = ArrayList<Int>()
+        var p = from
+        while (p < h.size) {
+            if (h.size - p < 3) return emptyList()
+            val len = u16(h, p + 1)
+            if (len > h.size - p - 3) return emptyList()
+            if ((h[p].toInt() and 0xff) == ProxyHeader.PP2_TYPE_CRC32C) found += p
+            p += 3 + len
+        }
+        return found
     }
 
     /** A `PP2_TYPE_SSL` value: `client` (1 byte), `verify` (4 bytes), then sub-TLVs that fill the rest exactly. */

@@ -93,11 +93,16 @@ on a TCP-mode backend). The rules ([ADR-0022](../adr/0022-proxy-protocol.md), th
   spec's bound for a TCP retransmit; `requestHeaderTimeout` must then be at least 3 s too, or the start fails); otherwise it is reset (reason `PROXY protocol header`). Health checks of the proxy
   must send one too (HAProxy sends LOCAL with `send-proxy-v2`); a LOCAL header, whatever family and length it carries, or
   an `UNKNOWN` one leaves the origin as the connection's.
+- An IPv4 client has one spelling in `call.request.origin`, `192.0.2.1`, also when a proxy with a dual-stack listener names it in
+  the IPv4-mapped form (`::ffff:192.0.2.1`); `call.request.proxyHeader` keeps the address as sent.
 - `call.request.local` stays the TCP connection, for logs that need the real hop. `XForwardedHeaders` and
   `ForwardedHeaders` overwrite the origin whenever their fields are present, and behind an L4 proxy those fields come
   from the client: install them only when an HTTP proxy in front of the server sets or strips them. `call.request.proxyHeader` gives the whole header:
   version, command, family, both addresses and ports, and the version 2 TLVs (`alpn`, `authority`, `uniqueId`, `ssl`,
-  `netns`, any other by type); a CRC32c TLV is verified before the connection is served.
+  `netns`, any other by type); a CRC32c TLV is verified before the connection is served,
+  also in a LOCAL header.
+- The policy of `http3 { earlyData { policy } }` sees the client the header names as the request's `remoteAddress`; the proxy's
+  address for a header that names no client.
 - `http2 { repeatOffenderPenalty }` counts the client the header names and never the proxy (a flood behind a header that
   names no client strikes nobody); `tcp { maxConnectionsPerIp }` counts TCP peers, so on such a connector it limits each proxy's
   connections: leave it off there, or size it for a proxy.

@@ -16,6 +16,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -164,6 +165,29 @@ class ServerH2cTest {
             try {
                 val r = rawHttp(port, "PRI * HTTP/2.0\r\n\r\nXX\r\n\r\n", tls = null)
                 assertTrue(r.startsWith("HTTP/1.1 505 "), r)
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
+     * A preface left unfinished is answered at the deadline as the HTTP/1.1 it is then taken for: 408 while its first line
+     * is not whole, 505 once it is (`PRI * HTTP/2.0` and its CRLF, 16 octets).
+     */
+    @Test fun negative_unfinishedPrefaceWithHttp11IsAnsweredAsAnHttp11Head() =
+        serverTest {
+            val (server, port) = h2cServer(H2cMode.WithHttp11, configure = { requestHeaderTimeout = 3.seconds })
+            try {
+                val preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+                // side by side: each waits for the deadline
+                coroutineScope {
+                    for ((octets, status) in listOf(1 to 408, 15 to 408, 16 to 505, 23 to 505)) {
+                        launch {
+                            val r = rawHttp(port, preface.take(octets), tls = null)
+                            assertTrue(r.startsWith("HTTP/1.1 $status "), "$octets octets: $r")
+                        }
+                    }
+                }
             } finally {
                 server.stop(100, 500)
             }

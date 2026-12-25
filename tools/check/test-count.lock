@@ -4887,6 +4887,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatche
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.usableResponseIsQuietAtStartup
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.withoutRereadTheFileIsNotRead
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.crc32cVector
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.localAddressesAreNeverReadAsTlvs
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_readerFailsOnAConnectionThatEndsInsideTheHeader
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_readerRefusesAHugeV2LengthWithoutWaitingForTheBody
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_readerRefusesAV1LineWithoutCrlfWithoutWaitingForMore
@@ -4896,6 +4897,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolC
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2AddressBlockShorterThanItsFamilyIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2BadVersionCommandOrFamilyIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2CrcMismatchIsRefused
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2CrcMismatchOfAHeaderThatNamesNoClientIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2CrcTlvOfAnotherLengthOrTwiceIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2HugeLengthIsRefusedFromTheFixedPartAlone
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2LocalWithAnInvalidNibbleIsRefused
@@ -4908,6 +4910,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolC
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v1Tcp4
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v1Tcp6IsReportedInCanonicalText
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v1UnknownIgnoresWhatFollows
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v2BlockThatIsNoTlvListIsSkippedWhenNoClientIsNamed
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v2CrcThatMatchesIsTaken
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v2LocalAndUnspecKeepTheRealAddresses
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v2LocalIsAcceptedWhateverItsFamilyAndLength
@@ -5247,6 +5250,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.negative_shortHttp11RequestIsNotHeldForThePreface
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.negative_slowPrefaceIsCutAtTheHeaderDeadline
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.negative_smugglingFieldsOverH2cAreMalformed
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.negative_unfinishedPrefaceWithHttp11IsAnsweredAsAnHttp11Head
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.priorKnowledgeOnAnH2cOnlyConnector
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.stopSendsTwoStepGoAwayOnH2c
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.upgradeH2cIsServedAsHttp11
@@ -5401,8 +5405,13 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPriority
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPriorityTest.requestPriorityFromField
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPriorityTest.requestPriorityOverH1
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPriorityTest.responsePriorityAppliedLocally
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.altSvcFollowsTheFamilyOfTheClientTheHeaderNames
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.earlyDataPolicySeesTheClientTheHeaderNames
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.failedHandshakeLogsTheClientTheHeaderNames
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.http2CallsReportTheClient
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.ipv4ClientOfADualStackProxyIsSeenAsIpv4
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.localCommandKeepsTheConnectionsOwnAddresses
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.logLinesSpellAddressesAsTheOriginDoes
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.negative_aFloodBehindAHeaderWithoutAClientStrikesNobody
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.negative_aPenaltyOnTheProxysAddressDoesNotRefuseItsClients
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.negative_connectionWithoutAHeaderIsClosed

@@ -60,7 +60,9 @@ connections were refused, and only version 2 or separate listeners helped); the 
 leading zeros, and a dotted tail in any other address is refused. nghttpx takes them too (`inet_pton`). Ports without leading zeros, as
 nghttpx's `parse_proxy_line_port` (`refs/peers/nghttp2/src/shrpx_client_handler.cc:1228-1253`). Addresses are reported
 in canonical text (RFC 5952; `ipLiteralOf`). `readProxyHeader` takes a header split over any number of reads (the
-recommended tolerance) and never reads past its CRLF. A malformed line closes the connection with a reset.
+recommended tolerance) and never reads past its CRLF. The origin of a call reports an IPv4-mapped address as the IPv4 address
+it maps, in both versions, as the engine reports the IPv4 clients of its own dual-stack listeners; `ProxyHeader` keeps it as
+sent. A malformed line closes the connection with a reset.
 
 **Tests.** `ProxyProtocolCodecTest.v1Tcp4`, `.v1Tcp6IsReportedInCanonicalText`, `.v1Ipv4MappedAddressesAreTakenAsInetNtopWritesThem`, `.v1UnknownIgnoresWhatFollows`,
 `.v1LongestLineIsTaken`, `.negative_v1WithoutCrlfWithin107BytesIsRefused`, `.negative_v1LineEndsOtherThanCrlfAreRefused`,
@@ -106,8 +108,9 @@ and 0x21), then the family byte: a family nibble above 3 or a transport nibble a
 a LOCAL header takes any other byte, a PROXY header only the seven bytes listed (for the other valid pairs, such as
 AF_INET with UNSPEC, the receiver "is free to [...] reject it"). From the 16 fixed bytes the total length is checked
 against `maxHeaderSize` (`ProxyProtocolConfig.Builder.maxHeaderSize`, 4096 by default, 232..65551) before the body is
-read, so a 65,535-byte length costs nothing; `readProxyHeader` then reads exactly 16 + length bytes. `decode` discards a
-LOCAL block unread whatever its length and family (zero, shorter or longer than any address block), and returns a PROXY
+read, so a 65,535-byte length costs nothing; `readProxyHeader` then reads exactly 16 + length bytes. `decode` takes a
+LOCAL block whatever its length and family (zero, shorter or longer than any address block), reads nothing of it but a
+[CRC32C](#tlvs), and returns a PROXY
 header with AF_UNSPEC (only `\x00` reaches it) without addresses: the connection's own apply. For PROXY with AF_INET,
 AF_INET6 or AF_UNIX a block shorter than the family's addresses holds a partial address and is refused. Addresses are
 read for INET, INET6 and UNIX (a UNIX path up to its first NUL, an abstract one as `@name`). A DGRAM transport is
@@ -157,13 +160,25 @@ undefined which field was zeroed), and is checked as quoted: CRC32c of RFC 4960 
 the test vectors are those of RFC 3720 appendix B.4), the value in network byte order; a mismatch aborts the
 connection. A unique ID over 128 bytes, and an SSL TLV shorter than its 5 fixed bytes or whose sub-TLVs do not fill it
 exactly, close the connection; NOOP is dropped; every other TLV, known or not, is kept for the application
-(`ProxyHeader.tlvs`, `alpn`, `authority`, `uniqueId`, `netns`, `ssl`). The TLVs of a LOCAL header, a CRC32C among them,
-are not read: §2.2 says to "discard the protocol block including the family which is ignored". Nor are those after a
-PROXY header with AF_UNSPEC, whose bytes the receiver "may choose to skip over and ignore".
+(`ProxyHeader.tlvs`, `alpn`, `authority`, `uniqueId`, `netns`, `ssl`). The TLVs of a LOCAL header and of a PROXY header with
+AF_UNSPEC are not given to the application, but their CRC32C is verified: §2.2.3 asks for it "If the checksum is provided as
+part of the PROXY header", with no exception for a command or a family. The other clause, §2.2 for LOCAL, "The receiver must
+accept this connection as valid and must use the real connection endpoints and discard the protocol block including the
+family which is ignored", leaves no other reason in the block to refuse it: besides a CRC32C that does not match (or is not
+one TLV of 4 bytes) only the command, the family's nibbles and the length limit do. A block that is no list of TLVs to its end
+carries no checksum and is skipped. The TLVs are read after the addresses when the block has room for those of its family, and
+nowhere else, so no byte of an address is taken for a TLV; from the start of the block when the family has no addresses or the
+block is shorter than they are.
 
 **Tests.** `ProxyProtocolCodecTest.v2Tlvs`, `.crc32cVector`, `.v2CrcThatMatchesIsTaken`, `.negative_v2CrcMismatchIsRefused`,
 `.negative_v2CrcTlvOfAnotherLengthOrTwiceIsRefused`, `.negative_v2TlvOverrunningTheHeaderIsRefused`,
+`.negative_v2CrcMismatchOfAHeaderThatNamesNoClientIsRefused`, `.localAddressesAreNeverReadAsTlvs`, `.v2BlockThatIsNoTlvListIsSkippedWhenNoClientIsNamed`,
 `ServerProxyProtocolTest.tlsConnectorReadsTheHeaderBeforeTheClientHello` (a header with a CRC32c).
+
+**Notes on peers.** HAProxy (`conn_recv_proxy` in `src/connection.c`) verifies the CRC32C of a LOCAL header as well. It reads
+the TLVs of a LOCAL header at the start of the block whatever the family, addresses included, and refuses the header when they
+do not fill it; Kuicksilver takes such a header, as §2.2 asks. Netty (`HAProxyMessage`) returns at LOCAL and AF_UNSPEC before it looks at
+TLVs.
 
 ## <a id="receiver"></a>The receiver: access filtering, no guessing, the header first
 

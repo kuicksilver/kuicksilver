@@ -452,8 +452,9 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                         }
                                     if (penalised) {
                                         client.abort()
+                                        val named = proxy.sourceIp?.let { describeIp(it) }
                                         log.debug(
-                                            "Refused a connection from ${proxy.sourceAddress} (PROXY protocol): HTTP/2 penalty",
+                                            "Refused a connection from $named (PROXY protocol): HTTP/2 penalty",
                                         )
                                         events.emit("connectionRefused") {
                                             connectionRefused(HttpProtocolVersion.HTTP_1_1, remote, REFUSED_REPEAT_OFFENDER)
@@ -493,12 +494,8 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                                 // TLS problem, an http:// request to this port among them, without a listener
                                                 logGuarded {
                                                     log.debug(
-                                                        "TLS handshake with ${remote?.let {
-                                                            peerAddressBytes(
-                                                                it,
-                                                            )
-                                                        }?.let { describeIp(it) }} " +
-                                                            "on port $port failed: ${e.message ?: e::class.simpleName}",
+                                                        "TLS handshake with ${peerForLog(remote, proxy)} on port $port failed: " +
+                                                            (e.message ?: e::class.simpleName),
                                                     )
                                                 }
                                                 events.emit(
@@ -528,8 +525,9 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 val authorityCheck = AuthorityCheck(own, l.trustedGateway, sni)
                                 // RFC 7838 section 2.1: an alternative must serve the origin; a name whose answer lists ALPN without
                                 // h3 is refused over HTTP/3, so its connections advertise none (requests are for that name, 421 else)
-                                // no Alt-Svc for a client of the family whose HTTP/3 is not served (no DF for it: RFC 9000 section 14)
-                                val familyServed = h3NoDfFamily[port]?.let { it != peerFamily(remote) } ?: true
+                                // no Alt-Svc for a client of the family whose HTTP/3 is not served (no DF for it: RFC 9000 section
+                                // 14): the family the client used, which behind a PROXY protocol header is not the peer's
+                                val familyServed = h3NoDfFamily[port]?.let { it != peerFamily(clientAddress(remote, proxy)) } ?: true
                                 val altSvc =
                                     if (l.tls != null && configuration.http3.altSvc && h3ForName &&
                                         familyServed
@@ -832,7 +830,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                 authority = absolute?.first ?: fields[HttpHeaders.Host],
                 path = absolute?.second ?: request.uri.toString(),
                 fields = fields.flattenEntries(),
-                remote = { remoteAddress?.let { InetSocketAddress(it.host, it.port) } },
+                remote = { clientAddress(remoteAddress?.let { InetSocketAddress(it.host, it.port) }, proxy) },
             )
         ) {
             return respondFromEngine(scope, request, HttpStatusCode.TooEarly)
@@ -1195,7 +1193,7 @@ private suspend fun KuicksilverApplicationEngine.readProxyHeaderOrClose(
             e
         }
     client.abort()
-    log.debug("Closed a connection from ${remote?.let { peerAddressBytes(it) }?.let { describeIp(it) }}: ${failure.message}")
+    log.debug("Closed a connection from ${peerForLog(remote, null)}: ${failure.message}")
     events.emit("connectionRefused") { connectionRefused(HttpProtocolVersion.HTTP_1_1, remote, REFUSED_PROXY_HEADER) }
     return null
 }

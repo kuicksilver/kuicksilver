@@ -942,7 +942,7 @@ default.
 
 Tests: `ServerH2cTest.negative_http11OnAnH2cOnlyConnectorIsRefused`, `.negative_invalidPrefaceOnAnH2cOnlyConnectorIsAProtocolError`,
 `.negative_slowPrefaceIsCutAtTheHeaderDeadline`, `.negative_aStopDoesNotWaitForAPrefaceInProgress`, `.negative_shortHttp11RequestIsNotHeldForThePreface`,
-`.negative_aPrefixOfThePrefaceIsHttp11`, `.negative_brokenPrefaceWithHttp11Gets505`, `.negative_httpsSchemeOverH2cIsMisdirected`,
+`.negative_aPrefixOfThePrefaceIsHttp11`, `.negative_brokenPrefaceWithHttp11Gets505`, `.negative_unfinishedPrefaceWithHttp11IsAnsweredAsAnHttp11Head`, `.negative_httpsSchemeOverH2cIsMisdirected`,
 `.negative_smugglingFieldsOverH2cAreMalformed`, `.negative_rapidResetOverH2cEndsCalm`,
 `.negative_h2cOnAConnectorTheIdentityMakesTlsIsRefused`, `.upgradeH2cIsServedAsHttp11`; `H2cPrefaceCheckTest.negative_theFirstOctetThatDiffersDecides`,
 `.negative_anInputThatEndsInsideThePreface`; `ClientH2cTest.negative_anUnlistedHttpOriginStaysHttp11`,
@@ -1132,11 +1132,14 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   `requestHeaderTimeout` counted from accept, which must be at least 3 s on such a connector or the engine does not
   start); every field checked as the spec defines it (no leading zeros in version 1 numbers, no zone IDs in
   TCP6 and a dotted tail only in an IPv4-mapped address, checked as an IPv4 one, valid family and transport nibbles, a PROXY header only with the combinations section 2.2 lists and an address
-  block at least its family's size, a LOCAL header (a health check) accepted with any length, every TLV inside the block, the
-  `PP2_TYPE_SSL` sub-TLVs inside it, a unique ID of at most 128 bytes, a `PP2_TYPE_CRC32C` of 4 bytes, once, verified).
+  block at least its family's size, a LOCAL header (a health check) accepted with any length unless its checksum does not match, every TLV inside the block, the
+  `PP2_TYPE_SSL` sub-TLVs inside it, a unique ID of at most 128 bytes, a `PP2_TYPE_CRC32C` of 4 bytes, once,
+  verified, also in a header that names no client).
   Any other byte sequence, a late header and a connection that ends inside one are closed with a reset and reported
   (`connectionRefused`, reason `PROXY protocol header`). The reader takes exactly the header, so a request or ClientHello
-  sent with it is not lost. `call.request.local` keeps the TCP peer (the proxy) for logs; `XForwardedHeaders` and
+  sent with it is not lost. An IPv4 client that the proxy names in the IPv4-mapped form is reported in
+  `call.request.origin` as the IPv4 address it is, so an application's rule for that address holds behind the proxy too
+  (`ServerProxyProtocolTest.ipv4ClientOfADualStackProxyIsSeenAsIpv4`). `call.request.local` keeps the TCP peer (the proxy) for logs; `XForwardedHeaders` and
   `ForwardedHeaders` overwrite the origin from fields the client controls behind an L4 proxy, and the guide says to install
   them only behind an HTTP proxy that sets or strips them. `http2 { repeatOffenderPenalty }` strikes and refuses the client the
   header names and never the proxy all clients share (a flood behind a header that names no client strikes nobody, and
@@ -1157,7 +1160,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   `.negative_v2ProxyWithAnUnlistedCombinationIsRefused`, `.v2LocalIsAcceptedWhateverItsFamilyAndLength`,
   `.negative_v2AddressBlockShorterThanItsFamilyIsRefused`,
   `.negative_v2HugeLengthIsRefusedFromTheFixedPartAlone`, `.negative_v2TlvOverrunningTheHeaderIsRefused`,
-  `.negative_v2CrcMismatchIsRefused`, `.negative_v2CrcTlvOfAnotherLengthOrTwiceIsRefused`,
+  `.negative_v2CrcMismatchIsRefused`, `.negative_v2CrcMismatchOfAHeaderThatNamesNoClientIsRefused`, `.negative_v2CrcTlvOfAnotherLengthOrTwiceIsRefused`,
   `.negative_readerFailsOnAConnectionThatEndsInsideTheHeader`, `.negative_readerRefusesAHugeV2LengthWithoutWaitingForTheBody`,
   `.negative_readerRefusesAV1LineWithoutCrlfWithoutWaitingForMore`, `.readerTakesAHeaderSplitIntoSingleBytesAndLeavesWhatFollows`,
   `EngineMainTest.negative_proxyProtocolKeysWithSslPortRefused`; fuzzing: `server.proxyHeader` (`ProxyHeaderFuzzTest`: the

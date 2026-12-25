@@ -39,7 +39,8 @@ public val ApplicationRequest.receivedEarly: Boolean get() = call.attributes.get
 /**
  * Whether the `http3 { earlyData { policy } }` policy declares a request over HTTP/1.1 or HTTP/2 replayable, as it is asked
  * for one over HTTP/3: a request a gateway forwarded from early data runs only then (RFC 8470 section 5.1). A policy that
- * throws has not declared it so. [fields] are the request's, in any case; [path] its path and query.
+ * throws has not declared it so. [fields] are the request's, in any case; [path] its path and query; [remote] the client's
+ * address ([clientAddress]: behind a PROXY protocol header the one it names).
  */
 @OptIn(ExperimentalKuicksilverApi::class)
 internal fun KuicksilverApplicationEngine.declaredReplayable(

@@ -730,6 +730,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   (`::ffff:192.0.2.1`), which is what a proxy with one dual-stack listener sends for its IPv4 clients; their connections were
   refused, while the same address in version 2 was not. The IPv4 part takes no leading zeros, and other addresses with a
   dotted part are still refused.
+- Ktor server engine, PROXY protocol: `call.request.origin` reports an IPv4 client that the proxy names in the IPv4-mapped form
+  (`::ffff:192.0.2.1`, from a proxy with a dual-stack listener) as the IPv4 address it is, `192.0.2.1`, as for a client that
+  connects to the server itself, so one access list, limit or log search fits both; the same for the origin's local
+  address. `call.request.proxyHeader` keeps the addresses as the proxy sent them.
+- Ktor server engine, PROXY protocol: the policy of `http3 { earlyData { policy } }` gets the client the header names as the
+  request's `remoteAddress` when it decides over HTTP/1.1 and HTTP/2 (a request a gateway marked `Early-Data`); it got the proxy's.
+- Ktor server engine, PROXY protocol: on a host where HTTP/3 is served to one address family only, `Alt-Svc` is left out by
+  the family of the client the header names, not by the proxy's.
+- Ktor server engine, PROXY protocol: the debug line of a failed TLS handshake names the client the header names next to the
+  proxy. The engine's log lines spell a TCP peer's or client's IPv6 address as `call.request.origin` does (`2001:db8::1`, not all
+  eight groups). The KDoc of `KuicksilverServerEventListener` says whose address each event carries: the TCP peer's, the proxy's, for
+  every connection event; the client is in the calls of `requestStarted` and `requestEnded`.
+- Ktor server engine, PROXY protocol version 2: a CRC32c in a header that names no client (LOCAL, or the family AF_UNSPEC) is
+  verified too, and a mismatch closes the connection, as section 2.2.3 of the specification asks for every header that carries
+  one. Any other LOCAL header is accepted as before, whatever addresses its block holds.
 - Ktor server engine, HTTP/1.1: a response with `OutgoingContent.NoContent` that declares a `Content-Length` above 0 is refused
   like any content that does not match its length (RFC 9110 section 8.6): the connection ends after the responses before it.
   It went out with that length and no content, so the client waited, or read the next response as this one's content. HEAD
