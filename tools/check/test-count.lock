@@ -1904,6 +1904,9 @@ kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAp
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aCancelledLookupDoesNotBreakTheOthers
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aDownloadNeverUsesTheConnectionOfAnEarlierOne
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aLookupCancelledDuringItsDnsWaitLeavesNothing
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aLookupCancelledInTheQueueNeverRuns
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aLookupQueuedBehindARunWithoutACallerIsServed
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aLookupQueuedBehindAnOverrunRunsOnTheNextThread
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aLookupsHangingDownloadIsRemembered
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aNetworkChangeDuringADownloadLeavesItsConnectionBehind
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aNetworkChangeForgetsTheLastNetworksScripts

@@ -11,21 +11,24 @@ package io.kuicksilver.ktor.client.pac
 import io.kuicksilver.ktor.client.h1.monotonicMillis
 import kotlinx.coroutines.CloseableCoroutineDispatcher
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.newSingleThreadContext
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -39,7 +42,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * and the size cap bounds it). A slow preparation is so never taken for an overrun: it keeps the thread busy until it
  * ends, and each lookup queued behind it is bounded only by its caller's own overall limit (5 s, [evaluatePac]).
  * JavaScriptCore's public API cannot interrupt a script, so a run that overruns its limit gives no
- * answer and its thread is abandoned to it: the next run gets a new thread and new contexts. While [MAX_ABANDONED]
+ * answer and its thread is abandoned to it: the next run, and those queued behind it, get a new thread and new contexts. While [MAX_ABANDONED]
  * threads are abandoned no script runs (lookups give no answer, so the next setting or a direct connection); when an
  * abandoned run ends its thread and contexts are released and scripts run again. A hostile script can so hold at most
  * [MAX_ABANDONED] threads at a time.
@@ -47,7 +50,11 @@ import kotlin.time.Duration.Companion.milliseconds
 internal object PacRunner {
     const val MAX_CONTEXTS: Int = 8
     const val MAX_ABANDONED: Int = 2
-    private const val IDLE = Long.MIN_VALUE
+
+    /** A run under way, over its limit [until]. */
+    private class Running(
+        val until: Long,
+    )
 
     private class Worker(
         val dispatcher: CloseableCoroutineDispatcher,
@@ -55,8 +62,11 @@ internal object PacRunner {
         /** Source key → (script, its context); touched only on [dispatcher]'s thread. */
         val contexts = LinkedHashMap<String, Pair<String, PacContext>>()
 
-        /** When the run now on the thread is over its limit; [IDLE] when none runs. */
-        val busyUntil = AtomicLong(IDLE)
+        /** The run now on the thread; null when none runs. */
+        val running = AtomicReference<Running?>(null)
+
+        /** Completes when the thread is given up to the run on it: a lookup still queued behind it takes the next one. */
+        val givenUp = CompletableDeferred<Unit>()
 
         /** The network ([PacRunner.network]) the contexts were made on; touched only on [dispatcher]'s thread. */
         private var contextsOf = network.load()
@@ -195,66 +205,106 @@ internal object PacRunner {
         answers: Map<Pair<String, Boolean>, List<String>>,
         limitMillis: Long,
     ): Run? {
-        val w =
-            lock.withLock {
-                // a run that overran while its caller was cancelled (no accounting then) is found here
-                worker?.let { cur ->
-                    val until = cur.busyUntil.load()
-                    if (until != IDLE && now() > until) abandon(cur)
+        while (true) {
+            // completed as the run starts, cancelled when its lookup leaves the queue first: the one or the other
+            val started = CompletableDeferred<Running>()
+            // queued under the lock: a worker given up takes no more runs, so none comes after the release of its contexts
+            val (w, call) =
+                lock.withLock {
+                    // a run that overran while its caller was cancelled is found here, if not by then ([watch])
+                    worker?.let { cur -> if (cur.running.load()?.let { now() > it.until } == true) abandon(cur) }
+                    if (abandonedCount.value >= MAX_ABANDONED) return null
+                    val w = worker ?: Worker(newSingleThreadContext("kuicksilver-pac")).also { worker = it }
+                    w to start(w, started, key, script, url, host, answers, limitMillis)
                 }
-                if (abandonedCount.value >= MAX_ABANDONED) return null
-                worker ?: Worker(newSingleThreadContext("kuicksilver-pac")).also { worker = it }
-            }
-        val started = CompletableDeferred<Long>()
-        val call =
-            GlobalScope.async(w.dispatcher) {
-                // before the limit starts: the engine's own work on the script's text (no script code runs in it)
-                val source = runCatching { w.prepare(key, script) }
-                try {
-                    ensureActive() // its caller gave up while the text was prepared: no run
-                    val at = now()
-                    w.busyUntil.store(at + limitMillis)
-                    started.complete(at)
+            var ended: Run? = null
+            try {
+                queued.update { it + 1 }
+                val mine =
                     try {
-                        PacRun.begin(answers)
-                        val answer = source.mapCatching { w.find(key, script, it, url, host) }
-                        if (PacRun.missing.isEmpty()) {
-                            Run.Ended(answer)
-                        } else {
-                            // whatever the script made of the interruption is void. One it caught may have left its mark
-                            // in the script's variables, so then the next run gets a new context
-                            if (PacRun.interruptions > 1 || answer.exceptionOrNull() !is PacAwaitsDnsException) w.drop(key)
-                            Run.Interrupted(PacRun.missing.toList(), now() - at)
+                        select {
+                            started.onAwait { true }
+                            w.givenUp.onAwait { false }
                         }
                     } finally {
-                        PacRun.end()
-                        w.busyUntil.store(IDLE)
+                        queued.update { it - 1 }
+                    }
+                if (!mine) {
+                    started.cancel()
+                    if (started.isCancelled) continue // still queued: once more, on the next thread
+                }
+                // keptWithin: a run that answered as the limit fires is the answer, not a failure
+                ended =
+                    io.kuicksilver.ktor.client
+                        .keptWithin(limitMillis.milliseconds) { call.await() }
+                return ended
+            } finally {
+                if (ended == null) {
+                    started.cancel() // a run not started yet never starts; one under way ends on its own
+                    call.cancel()
+                    if (!started.isCancelled) watch(w, call, started.getCompleted())
+                }
+            }
+        }
+    }
+
+    /** Queues one run of [script] on [w]; [started] completes as its limit starts, and when it is cancelled first nothing runs. */
+    private fun start(
+        w: Worker,
+        started: CompletableDeferred<Running>,
+        key: String,
+        script: String,
+        url: String,
+        host: String,
+        answers: Map<Pair<String, Boolean>, List<String>>,
+        limitMillis: Long,
+    ): Deferred<Run?> =
+        GlobalScope.async(w.dispatcher) {
+            if (started.isCancelled) return@async null
+            // before the limit starts: the engine's own work on the script's text (no script code runs in it)
+            val source = runCatching { w.prepare(key, script) }
+            try {
+                val at = now()
+                val running = Running(at + limitMillis)
+                w.running.store(running)
+                try {
+                    if (!started.complete(running)) return@async null // its caller gave up while the text was prepared
+                    PacRun.begin(answers)
+                    val answer = source.mapCatching { w.find(key, script, it, url, host) }
+                    if (PacRun.missing.isEmpty()) {
+                        Run.Ended(answer)
+                    } else {
+                        // whatever the script made of the interruption is void. One it caught may have left its mark
+                        // in the script's variables, so then the next run gets a new context
+                        if (PacRun.interruptions > 1 || answer.exceptionOrNull() !is PacAwaitsDnsException) w.drop(key)
+                        Run.Interrupted(PacRun.missing.toList(), now() - at)
                     }
                 } finally {
-                    source.getOrNull()?.close()
+                    PacRun.end()
+                    w.running.store(null)
                 }
-            }
-        var ended: Run? = null
-        try {
-            queued.update { it + 1 }
-            try {
-                started.await()
             } finally {
-                queued.update { it - 1 }
+                source.getOrNull()?.close()
             }
-            // keptWithin: a run that answered as the limit fires is the answer, not a failure
-            ended =
-                io.kuicksilver.ktor.client
-                    .keptWithin(limitMillis.milliseconds) { call.await() }
-            return ended
-        } finally {
-            if (ended == null) {
-                call.cancel() // a run not started yet never starts; one under way ends on its own
-                val since = if (started.isCompleted) started.getCompleted() else null
-                if (since != null && !call.isCompleted && now() - since >= limitMillis) {
-                    withContext(NonCancellable) { lock.withLock { abandon(w) } }
-                }
-            }
+        }
+
+    /**
+     * The lookup of [run], under way in [call] on [w]'s thread, waits for it no more: over its limit the thread is
+     * abandoned to it, now or, when its caller left before, once it is (lookups may be queued behind it).
+     */
+    private suspend fun watch(
+        w: Worker,
+        call: Deferred<Run?>,
+        run: Running,
+    ) {
+        if (call.isCompleted) return
+        if (now() >= run.until) {
+            withContext(NonCancellable) { lock.withLock { abandon(w) } }
+            return
+        }
+        GlobalScope.launch {
+            withTimeoutOrNull((run.until - now()).milliseconds) { call.join() }
+            lock.withLock { if (w.running.load() === run && now() >= run.until) abandon(w) }
         }
     }
 
@@ -263,9 +313,10 @@ internal object PacRunner {
         if (worker !== w) return
         worker = null
         abandonedCount.update { it + 1 }
+        w.givenUp.complete(Unit)
         GlobalScope
             .launch(w.dispatcher) {
-                // queued behind the overrunning run: it runs once that run ended, on the same thread
+                // behind the overrunning run, and the ones queued then (which their lookups took back): the last on the thread
                 w.releaseContexts()
             }.invokeOnCompletion {
                 abandonedCount.update { it - 1 }

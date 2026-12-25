@@ -549,8 +549,8 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   start with the answer, as in Chromium, so the PAC thread never waits for a resolver and a slow one delays no other
   lookup; the runs share the 2 s; at most 64 threads hold `getaddrinfo` calls given up), a lookup with its download to
   5 s. JavaScriptCore's public API cannot interrupt a script, so a run that overruns gives no answer and its thread is
-  abandoned, also when its caller gave up first (the next run finds it busy past its limit); the next run gets a new
-  thread. While two threads are abandoned no script runs (lookups fall back to the next setting or a direct connection,
+  abandoned, also when its caller gave up first; the next run, and those queued behind it, get a
+  new thread. While two threads are abandoned no script runs (lookups fall back to the next setting or a direct connection,
   with one warning); when an abandoned run ends its thread and contexts are released and scripts run again. A script is
   at most 1 MiB: a larger Content-Length is refused before the body, a body without one is read only up to the cap, a
   file only up to it. Scripts are fetched directly (never through a proxy) with the engine's TLS and the platform trust,
@@ -612,6 +612,9 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   `.negative_aDownloadNeverUsesTheConnectionOfAnEarlierOne`, `.negative_aNetworkChangeDuringADownloadLeavesItsConnectionBehind`,
   `.negative_aLookupsHangingDownloadIsRemembered`, `.negative_anAnswerThatIsNoScriptIsAFailedDownload`,
   `.negative_interruptedRunsShareTheLimitsOfOneLookup`, `.negative_aLookupCancelledDuringItsDnsWaitLeavesNothing`,
+  `.negative_aLookupQueuedBehindAnOverrunRunsOnTheNextThread`,
+  `.negative_aLookupQueuedBehindARunWithoutACallerIsServed`,
+  `.negative_aLookupCancelledInTheQueueNeverRuns`,
   `.negative_aScriptThatCatchesTheDnsInterruptionGetsTheAnswer`,
   `pac.PacUtilsAppleTest.negative_anIpv6LiteralIsNoHostName` (macOS);
   `ClientDnsTest.negative_aNetworkChangeForgetsTheNameLookupsBeforeTheProxyScripts`,

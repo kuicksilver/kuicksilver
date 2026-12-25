@@ -1001,6 +1001,54 @@ class PacEngineAppleTest {
         }
 
     /**
+     * A lookup queued behind a run that overruns does not stay on that run's thread: it runs on the next one, as a lookup
+     * made after the overrun does.
+     */
+    @Test fun negative_aLookupQueuedBehindAnOverrunRunsOnTheNextThread() =
+        runBlocking {
+            withTimeout(20.seconds) {
+                val a = async(Dispatchers.Default) { PacRunner.findProxy("a", blocking, "https://a.test/", "a.test", 1_000) }
+                host.entered.await() // A runs, and never ends by itself
+                val queued = List(3) { async(Dispatchers.Default) { PacRunner.findProxy("b$it", ok, "https://b.test/", "b.test", 2_000) } }
+                assertNull(a.await())
+                assertEquals(List(3) { "PROXY ok.test:1" }, queued.awaitAll())
+            }
+            assertEquals(1, PacRunner.abandonedThreads.value)
+        }
+
+    /** The same when the overrunning run's caller is gone, so nobody waits for that run any more. */
+    @Test fun negative_aLookupQueuedBehindARunWithoutACallerIsServed() =
+        runBlocking {
+            withTimeout(20.seconds) {
+                val a = async(Dispatchers.Default) { PacRunner.findProxy("a", blocking, "https://a.test/", "a.test", 1_000) }
+                host.entered.await()
+                val b = async(Dispatchers.Default) { PacRunner.findProxy("b", ok, "https://b.test/", "b.test", 2_000) }
+                PacRunner.queuedForTest.first { it == 1 }
+                a.cancelAndJoin()
+                assertEquals("PROXY ok.test:1", b.await())
+            }
+            assertEquals(1, PacRunner.abandonedThreads.value)
+        }
+
+    /** A lookup cancelled while it is queued behind an overrunning run leaves no run behind on either thread. */
+    @Test fun negative_aLookupCancelledInTheQueueNeverRuns() =
+        runBlocking {
+            withTimeout(20.seconds) {
+                val a = async(Dispatchers.Default) { PacRunner.findProxy("a", blocking, "https://a.test/", "a.test", 1_000) }
+                host.entered.await()
+                val asks = "function FindProxyForURL(url, host) { dnsResolve('never.test'); return 'DIRECT'; }"
+                val b = async(Dispatchers.Default) { PacRunner.findProxy("b", asks, "https://b.test/", "b.test", 2_000) }
+                PacRunner.queuedForTest.first { it == 1 }
+                b.cancelAndJoin()
+                assertNull(a.await())
+                assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 2_000))
+                host.release.complete(Unit)
+                PacRunner.awaitNoneAbandoned()
+                assertEquals(0, host.resolveCalls.value)
+            }
+        }
+
+    /**
      * A script resolves at most [PAC_MAX_DNS_LOOKUPS] distinct names per run (Chromium's kMaxUniqueResolveDnsPerExec,
      * 20): later new names resolve to nothing without reaching the resolver, names already resolved still answer, and
      * the run goes on. Before, every name reached the resolver, a wider channel out and an oracle of the network.
