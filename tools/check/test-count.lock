@@ -8493,6 +8493,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UnacceptedStreamLimi
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UncaughtFailureLogTest.aCancelledTaskIsNoFailure
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UncaughtFailureLogTest.aLoggerThatThrowsThereChangesNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UncaughtFailureLogTest.theFirstOneIsNamedAndABurstIsOneLineAMinute
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UncaughtFailureLogTest.theLineSaysWhoseFailureItWas
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.blockedReportsAreRepeatedOnlyWhileTheyHold
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.blockedSenderReportsDataBlockedOncePerLimit
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.lostDataBlockedIsSentAgainWhileStillBlocked

@@ -400,17 +400,18 @@ public fun QuicStream.sinceSendMoved(mark: TimeMark): kotlin.time.Duration =
     (this as? io.kuicksilver.quic.runtime.StreamRuntime)?.let { it.loop.now() - mark } ?: kotlin.time.Duration.INFINITE
 
 /**
- * [e] left a coroutine of the protocol on [this] connection, or an application's completion handler, where no caller takes
- * it: counted in [EndpointStats.uncaughtFailures] and logged by the endpoint, as a failure of its own coroutines. Any thread;
- * never throws. Nothing for connections of other implementations.
+ * [e] came out of a completion handler the application attached to a Deferred of a protocol on [this] connection: counted in
+ * [EndpointStats.uncaughtFailures] and logged by the endpoint as the application's failure. Any thread; never throws. Nothing
+ * for connections of other implementations.
  */
 @InternalKuicksilverApi
-public fun QuicConnection.reportUncaught(e: Throwable) {
-    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.reportUncaught(e)
+public fun QuicConnection.reportHandlerFailure(e: Throwable) {
+    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.reportHandlerFailure(e)
 }
 
 /**
- * [reportUncaught] as the last resort of a protocol's own coroutines on [this] connection: one object for every connection of
+ * The last resort of a protocol's own coroutines on [this] connection: a failure no caller takes is counted in
+ * [EndpointStats.uncaughtFailures] and logged by the endpoint, as one of its own coroutines. One object for every connection of
  * an endpoint's loop. For connections of other implementations it drops the failure.
  */
 @InternalKuicksilverApi

@@ -209,7 +209,7 @@ internal class ConnectionRuntime(
     internal val loopDispatcher: CoroutineDispatcher get() = loop.dispatcher
 
     /** See the extension of this name in QuicEndpoint.kt. */
-    internal fun reportUncaught(e: Throwable) = loop.uncaught(e)
+    internal fun reportHandlerFailure(e: Throwable) = loop.handlerFailed(e)
 
     /** See the extension of this name in QuicEndpoint.kt. */
     internal val lastResort: kotlinx.coroutines.CoroutineExceptionHandler get() = loop.lastResort

@@ -105,7 +105,7 @@ internal class EndpointLoop private constructor(
     /** Allocates the batches' buffers (a test seam: a failing allocator). */
     allocate: (Int) -> PacketBuffer = PacketBuffer::allocate,
 ) : QuicEndpoint {
-    /** Last-resort failures of coroutines the loop launched (none is expected to throw): counted and logged ([uncaught]), never handed to the thread's uncaught handler, which on Android kills the process. */
+    /** Last-resort failures of coroutines the loop launched (none is expected to throw) and of the application's completion handlers: counted and logged ([uncaught], [handlerFailed]), never handed to the thread's uncaught handler, which on Android kills the process. */
     internal val uncaughtFailures = AtomicLong(0)
 
     /** Gives them to [uncaught]; one for the loop and the protocols on its connections ([io.kuicksilver.quic.lastResort]). */
@@ -121,13 +121,25 @@ internal class EndpointLoop private constructor(
     private val uncaughtLines = LineLimiter(UNCAUGHT_LINE_EVERY) { now().nanos }
 
     /** [e] left a coroutine of the loop, or of a protocol on one of its connections: counted, and named in the log, one line per [UNCAUGHT_LINE_EVERY] at most. Any thread; never throws. */
-    internal fun uncaught(e: Throwable) {
+    internal fun uncaught(e: Throwable) = dropped(": a task of the loop failed and was dropped: ", e)
+
+    /**
+     * [e] came out of a completion handler the application attached to a Deferred of a connection or a stream, which runs
+     * where the loop or a protocol completes it: reported as [uncaught] is, and the line says whose failure it is. Any
+     * thread; never throws.
+     */
+    internal fun handlerFailed(e: Throwable) =
+        dropped(": a completion handler the application attached to a connection or a stream threw (the application's own failure): ", e)
+
+    private fun dropped(
+        what: String,
+        e: Throwable,
+    ) {
         uncaughtFailures.incrementAndFetch()
         val kept = uncaughtLines.take()
         if (kept < 0) return
         observer.logger.emit(LogLevel.Error, e) {
-            "endpoint ${io.localAddress} loop $index: a task of the loop failed and was dropped: $e" +
-                if (kept > 0) " ($kept more since the last such line)" else ""
+            "endpoint ${io.localAddress} loop $index$what$e" + if (kept > 0) " ($kept more since the last such line)" else ""
         }
     }
 

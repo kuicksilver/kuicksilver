@@ -216,7 +216,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Fixed
 
 - QUIC: an exception that ends a task of the endpoint's loop is logged at `Error` with its stack trace, at most one line a
-  minute per loop. It was only counted in `EndpointStats.uncaughtFailures`, so a report could not say what had failed.
+  minute per loop. It was only counted in `EndpointStats.uncaughtFailures`, so a report could not say what had failed. That
+  counter now also has the completion handlers of the application that threw; the line says which of the two it was.
 - QUIC: a socket whose `close()` throws, or a completion handler the application attached to `QuicConnection.closed` or to a
   stream's final size that does, is logged and affects nothing else. After a path's socket failed to close, the endpoint ran no
   timer any more, so connects and connections on it waited without end, and a handler that threw kept the connection's streams

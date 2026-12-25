@@ -101,6 +101,17 @@ class UncaughtFailureLogTest {
             assertEquals(12L, loop.stats.uncaughtFailures, "every one is counted")
         }
 
+    /** An application's failing handler is not named as a failure of the loop, which readers are asked to report. */
+    @Test fun theLineSaysWhoseFailureItWas() =
+        withLoop { loop, log ->
+            loop.handlerFailed(IllegalStateException("handler (test)"))
+            val line = log.taken().single()
+            assertEquals(LogLevel.Error, line.level)
+            assertTrue("handler the application attached" in line.message && "handler (test)" in line.message, line.message)
+            assertTrue("a task of the loop" !in line.message, line.message)
+            assertEquals(1L, loop.stats.uncaughtFailures, "counted with the others")
+        }
+
     @Test fun aLoggerThatThrowsThereChangesNothing() =
         withLoop(failingLogger = true) { loop, log ->
             loop.failTask(IllegalStateException("task one (test)"))

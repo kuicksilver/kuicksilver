@@ -5,7 +5,7 @@
 package io.kuicksilver.http3.runtime
 
 import io.kuicksilver.annotations.InternalKuicksilverApi
-import io.kuicksilver.quic.reportUncaught
+import io.kuicksilver.quic.reportHandlerFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 
@@ -44,6 +44,6 @@ private inline fun H3Session.settling(complete: () -> Boolean): Boolean =
     try {
         complete()
     } catch (e: Throwable) {
-        quic.reportUncaught(e)
+        quic.reportHandlerFailure(e)
         true
     }
