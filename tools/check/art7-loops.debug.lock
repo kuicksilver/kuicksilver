@@ -634,8 +634,7 @@ io.kuicksilver.ktor.server.Http2ServingKt.handleH2-6Cr9VjU | java.util.Iterator.
 io.kuicksilver.ktor.server.Http3ListenerKt$startHttp3$2$acceptJob$1.invokeSuspend | io.kuicksilver.ktor.server.KuicksilverServerEventListener.connectionOpened | 1
 io.kuicksilver.ktor.server.Http3ListenerKt$startHttp3$2$acceptJob$1.invokeSuspend | io.kuicksilver.quic.QuicConnection.getPaths | 1
 io.kuicksilver.ktor.server.Http3ListenerKt$startHttp3$2$acceptJob$1.invokeSuspend | io.kuicksilver.quic.QuicPath.getRemoteAddress | 1
-io.kuicksilver.ktor.server.Http3ListenerKt$startHttp3$2$acceptJob$1.invokeSuspend | kotlin.Lazy.getValue | 3
-io.kuicksilver.ktor.server.Http3ListenerKt$startHttp3$2$acceptJob$1.invokeSuspend | kotlin.jvm.functions.Function0.invoke | 2
+io.kuicksilver.ktor.server.Http3ListenerKt$startHttp3$2$acceptJob$1.invokeSuspend | kotlin.Lazy.getValue | 1
 io.kuicksilver.ktor.server.Http3ListenerKt$startHttp3$2$acceptJob$1.invokeSuspend | kotlin.jvm.functions.Function1.invoke | 2
 io.kuicksilver.ktor.server.Http3ListenerKt$startHttp3$2$acceptJob$1.invokeSuspend | kotlinx.coroutines.CompletableJob.plus | 1
 io.kuicksilver.ktor.server.Http3ListenerKt$startHttp3$2$acceptJob$1.invokeSuspend | kotlinx.coroutines.Job.invokeOnCompletion | 1
@@ -682,8 +681,7 @@ io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | io.kuicksilver.quic.Dat
 io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | io.kuicksilver.quic.QuicEndpoint.getLocalAddress | 1
 io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | java.net.InetSocketAddress.getPort | 2
 io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | java.util.List.get | 1
-io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | kotlin.Lazy.getValue | 6
-io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | kotlin.jvm.functions.Function0.invoke | 4
+io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | kotlin.Lazy.getValue | 2
 io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | kotlin.jvm.functions.Function2.invoke | 2
 io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | org.slf4j.Logger.debug | 30
 io.kuicksilver.ktor.server.TcpListenerKt.bindTcpAndUdp | org.slf4j.helpers.AbstractLogger.handleNormalizedLoggingCall | 6
