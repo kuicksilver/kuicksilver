@@ -1956,6 +1956,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: when one endpoint of an origin's HTTPS records has an `ech` parameter this client can use, an endpoint whose
   `ech` it cannot use is not connected to, unless `tls { ech { configLists } }` has an entry for the host; nor is such an
   `Alt-Svc` alternative of an origin whose every endpoint has `ech`. Records without any usable `ech` are used as before.
+- Ktor client: a connection whose ECH was rejected with retry configurations is retried with them also when the other side
+  of the race was told that ECH is off (RFC 9849 section 6.1.6).
 - HTTP/2, both engines: the memory behind content the application has not read yet follows its size, at most about twice
   the bytes, whatever the size of the DATA frames it came in: small frames are gathered in arrays of up to 4 KiB.
 - HTTP/2, both engines: one SETTINGS frame holds at most 32 parameters, nghttp2's limit, checked on the frame's header

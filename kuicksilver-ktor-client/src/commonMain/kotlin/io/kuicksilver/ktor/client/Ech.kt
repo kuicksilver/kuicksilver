@@ -87,10 +87,14 @@ public class EchClientConfig {
 internal class EchRoute(
     initial: EchConfigList?,
 ) {
-    /** One offer: [list] (null: none, GREASE as configured), [retry] whether it answers a rejection. */
+    /**
+     * One offer: [list] (null: none, GREASE as configured), [retry] whether it answers a rejection, [disabled] the retry
+     * configurations a server securely disabled ECH under, when that set this offer.
+     */
     class Offer(
         val list: EchConfigList?,
         val retry: Boolean,
+        val disabled: EchConfigList? = null,
     )
 
     private val state = AtomicReference(Offer(initial?.takeIf { it.isUsable }, retry = false))
@@ -103,8 +107,10 @@ internal class EchRoute(
      * connection that was a retry already does not take the retry configurations it is given (section 6.1.6, "SHOULD NOT
      * accept"), but when it gets none ECH is securely disabled for it, and that answer still gets its retry with ECH off
      * (the same section's SHOULD; rv-plat13 m-2). A connection that offered no configuration, ECH off already, gets no
-     * retry. A sibling connection rejected first has set the retry's offer: it is taken as is, so the request makes at most
-     * one retry with retry configurations and one with ECH off, never a chain.
+     * retry. A sibling connection rejected first has set the retry's offer: it is taken as is, but for ECH off, which
+     * stands for a connection of the first offer only when its own rejection brought no usable retry configurations, or
+     * those ECH was already disabled under. So every connection of the first offer has at most one retry with retry
+     * configurations and one with ECH off, never a chain.
      */
     fun rejected(
         used: Offer,
@@ -113,17 +119,30 @@ internal class EchRoute(
         if (used.list == null) return null
         val offered = rejected.retryConfigs?.takeIf { it.isUsable }
         if (used.retry && offered != null) return null
-        val next = Offer(if (used.retry) null else offered, retry = true)
-        if (state.compareAndSet(used, next)) return next
-        return state.load().takeIf { it !== used }
+        if (used.retry) {
+            val off = Offer(null, retry = true, disabled = used.list)
+            return if (state.compareAndSet(used, off)) off else state.load()
+        }
+        return afterFirstOffer(offered)
+    }
+
+    /** The offer after the rejection of a connection of the first offer that brought [offered] (null: nothing usable). */
+    private fun afterFirstOffer(offered: EchConfigList?): Offer {
+        while (true) {
+            val now = state.load()
+            val ownFirst = now.list == null && offered != null && offered != now.disabled
+            if (now.retry && !ownFirst) return now
+            val next = Offer(offered, retry = true)
+            if (state.compareAndSet(now, next)) return next
+        }
     }
 
     /**
      * A 0-RTT connection's rejection reached the request on it (the server ignored the early data, RFC 9849 section 6.1,
-     * rule 7): the offer the request goes once more with, or null for none. A connection of the first offer goes on with the
-     * retry's ([rejected], or a sibling's already set). One that offered a retry's configuration ([offeredRetry]) goes on
-     * only with ECH off, when its rejection securely disabled ECH (section 6.1.6, as [rejected]; the connection's end may
-     * have moved the route there first), never with a third offer of a configuration.
+     * rule 7): the offer the request goes once more with, or null for none. A connection of the first offer goes on as
+     * [rejected] says (its own retry configurations, or what a sibling already set). One that offered a retry's
+     * configuration ([offeredRetry]) goes on only with ECH off, when its rejection securely disabled ECH (section 6.1.6, as
+     * [rejected]; the connection's end may have moved the route there first), never with a third offer of a configuration.
      */
     fun earlyRejected(
         offeredRetry: Boolean,
@@ -131,8 +150,8 @@ internal class EchRoute(
     ): Offer? {
         val current = offer
         if (!offeredRetry) {
-            if (!current.retry) rejected(current, rejected)
-            return offer
+            if (current.list == null && !current.retry) return current // this request has no configuration to retry for
+            return afterFirstOffer(rejected.retryConfigs?.takeIf { it.isUsable })
         }
         if (!current.retry) return null
         if (current.list == null) return current

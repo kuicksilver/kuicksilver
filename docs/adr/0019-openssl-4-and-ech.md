@@ -370,7 +370,8 @@ quic-go, Android's platform TLS), and without it the server name of every connec
   endpoint is left out beside one with a usable `ech`. A `configLists` key no request's host can equal is refused.
 - **One retry, per endpoint.** `EchRoute` holds the offer of a request's connections to one endpoint, shared by the QUIC
   and TCP sides of the race: a rejection sets the retry's offer (the retry configurations, or none: "securely disabled"),
-  a sibling's rejection with the same offer takes it instead of a second retry, and a rejected retry is the failure
+  a sibling's rejection with the same offer takes it instead of a second retry (ECH off only when its own rejection
+  brought no retry configurations either), and a rejected retry is the failure
   (section 6.1.6). The retry reuses the request's resolution (no new lookup, as the section requires). Retry
   configurations are not stored (section 6.1.8 is a MAY; storing them would be a tracking vector to scope).
 - **SVCB-reliant and the wait.** With ECH from the records the resolution is waited for like a protected one (RFC 9848

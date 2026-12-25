@@ -2321,6 +2321,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aRequestReleasedByARetrySetupSeesItsOffer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aRetrySecurelyDisabledGoesOnceMoreWithEchOff
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aSecondEarlyRequestOnARejectedRetryTakesNoRetryConfiguration
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aSetupRejectedAfterASiblingWasDisabledIsRetriedWithItsConfigurations
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aTargetNameThatDidNotResolveIsNotMarked
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aTcpOnlyAutoPathResolvesTheRecordsAndKeepsEch
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aWebSocketOpensAQuicOnlyRecordEndpoint
@@ -2328,6 +2329,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aWebTransportSessionIsOneCallToAListener
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_aWebTransportSessionResolvesTheRecordsBeforeAClientHello
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_anEarlyRequestOnARejectedRetryIsNotSentAThirdTime
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_anEarlyRequestsRetryConfigurationsAreUsedAfterASiblingWasDisabled
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_anEarlyRetrySecurelyDisabledGoesOnceMoreWithEchOff
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_anEndpointClosedBeforeSettingsIsLeftAtOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_anEndpointWithoutExtendedConnectIsFollowedByTheNext
@@ -2339,6 +2341,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_oneFailureOfAQuicOnlyEndpointBlocksNoLaterRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_overTcpAloneQuicOnlyRecordsAreIgnored
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_proxyHopOffersNoEchConfiguration
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_retryConfigurationsAreUsedAfterASiblingWasDisabled
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_serverWithoutEchIsRetriedWithoutEch
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.negative_theEchRetryIsHeldToTheOriginsPins
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.preferredAndH3OnlyGoThroughAnEchRecordEndpoint
