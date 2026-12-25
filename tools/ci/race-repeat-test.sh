@@ -206,7 +206,8 @@ qn=$(sed -n 's/^self pri=[0-9]* nice=//p' <<< "$p"); pn=$(sed -n 's/^self pri=[0
 if [ -n "$qn" ] && [ -n "$pn" ] && { [ "$qn" -gt "$pn" ] || [ "$qn" = 20 ]; }; then echo "ok: --quiet nices the build ($pn -> $qn)"
 else echo "FAIL: --quiet nice: '$qn', without: '$pn'"; rc=1; fi
 if [ "$(uname -s)" = Darwin ]; then
-  if grep -q "^self pri=4 " <<< "$p" && grep -qx "child pri=4" <<< "$p" && ! grep -q "^self pri=4 " <<< "$pp"; then
+  # the background band is priority 4 and below: the scheduler lowers a busy process a little further
+  if grep -q "^self pri=[0-4] " <<< "$p" && grep -qx "child pri=[0-4]" <<< "$p" && ! grep -q "^self pri=[0-4] " <<< "$pp"; then
     echo "ok: --quiet runs the build and what it starts in the background band (taskpolicy -b)"
   else echo "FAIL: background band: quiet '$p', plain '$pp'"; rc=1; fi
 fi
