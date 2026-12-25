@@ -942,7 +942,7 @@ default.
 
 Tests: `ServerH2cTest.negative_http11OnAnH2cOnlyConnectorIsRefused`, `.negative_invalidPrefaceOnAnH2cOnlyConnectorIsAProtocolError`,
 `.negative_slowPrefaceIsCutAtTheHeaderDeadline`, `.negative_aStopDoesNotWaitForAPrefaceInProgress`, `.negative_shortHttp11RequestIsNotHeldForThePreface`,
-`.negative_aPrefixOfThePrefaceIsHttp11`, `.negative_brokenPrefaceWithHttp11Gets505`, `.negative_httpsSchemeOverH2cIsMisdirected`,
+`.negative_aPrefixOfThePrefaceIsHttp11`, `.negative_brokenPrefaceWithHttp11Gets505`, `.negative_unfinishedPrefaceWithHttp11IsAnsweredAsAnHttp11Head`, `.negative_httpsSchemeOverH2cIsMisdirected`,
 `.negative_smugglingFieldsOverH2cAreMalformed`, `.negative_rapidResetOverH2cEndsCalm`,
 `.negative_h2cOnAConnectorTheIdentityMakesTlsIsRefused`, `.upgradeH2cIsServedAsHttp11`; `H2cPrefaceCheckTest.negative_theFirstOctetThatDiffersDecides`,
 `.negative_anInputThatEndsInsideThePreface`; `ClientH2cTest.negative_anUnlistedHttpOriginStaysHttp11`,

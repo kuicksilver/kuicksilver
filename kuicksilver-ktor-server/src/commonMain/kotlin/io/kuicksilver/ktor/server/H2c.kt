@@ -45,7 +45,8 @@ public enum class H2cMode {
      * same deadline (and the stop's grace period), as a request head that started on HTTP/1.1 is: a whole preface is
      * HTTP/2, which serves the requests that came with it and ends with the graceful GOAWAY (RFC 9113 section 6.8), and
      * the first octet that differs hands the connection to HTTP/1.1, which answers that request with `Connection: close`.
-     * A client that stops part way is closed at the deadline (as HTTP/1.1, so with 408).
+     * A client that stops part way is answered at the deadline as HTTP/1.1 answers what came, then closed: 408, or 505 once
+     * the line `PRI * HTTP/2.0` is whole (its first 16 octets).
      */
     WithHttp11,
 

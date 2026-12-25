@@ -169,6 +169,24 @@ class ServerH2cTest {
             }
         }
 
+    /**
+     * A preface left unfinished is answered at the deadline as the HTTP/1.1 it is then taken for: 408 while its first line
+     * is not whole, 505 once it is (`PRI * HTTP/2.0` and its CRLF, 16 octets).
+     */
+    @Test fun negative_unfinishedPrefaceWithHttp11IsAnsweredAsAnHttp11Head() =
+        serverTest {
+            val (server, port) = h2cServer(H2cMode.WithHttp11, configure = { requestHeaderTimeout = 1.seconds })
+            try {
+                val preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+                for ((octets, status) in listOf(1 to 408, 15 to 408, 16 to 505, 23 to 505)) {
+                    val r = rawHttp(port, preface.take(octets), tls = null)
+                    assertTrue(r.startsWith("HTTP/1.1 $status "), "$octets octets: $r")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
     /** Section 3.4: "Clients and servers MUST treat an invalid connection preface as a connection error ... PROTOCOL_ERROR". */
     @Test fun negative_invalidPrefaceOnAnH2cOnlyConnectorIsAProtocolError() =
         serverTest {

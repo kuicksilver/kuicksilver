@@ -5215,6 +5215,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.negative_shortHttp11RequestIsNotHeldForThePreface
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.negative_slowPrefaceIsCutAtTheHeaderDeadline
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.negative_smugglingFieldsOverH2cAreMalformed
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.negative_unfinishedPrefaceWithHttp11IsAnsweredAsAnHttp11Head
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.priorKnowledgeOnAnH2cOnlyConnector
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.stopSendsTwoStepGoAwayOnH2c
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH2cTest.upgradeH2cIsServedAsHttp11
